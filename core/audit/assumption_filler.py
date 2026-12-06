@@ -2035,14 +2035,18 @@ _ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN
 # PHONE, and PETROV replied "on my way"'): the one clock time may be the other act's.
 _REPLY_VERB_RE = re.compile(
     r"\b(?:replied|replies|replying|responded|responds|responding|answered|answers|answering|"
-    r"reacted|reacts|reacting)\b|\bwrote\s+back\b",
+    r"reacted|reacts|reacting)\b|\b(?:wrote|writes|texted|texts|messaged|typed)\s+back\b",
     re.IGNORECASE,
 )
 _FIRST_ACT_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|called|calls|calling|placed|"
-    r"texted|messaged|posted|shared|forwarded|delivered|uploaded|asked|asks|asking)\b",
+    r"posted|shared|forwarded|delivered|uploaded|asked|asks|asking|said|says|told|tells)\b|"
+    r"\b(?:wrote|writes|writing|texted|texts|messaged)\b(?!\s+back\b)",
     re.IGNORECASE,
 )
+# A leading clause that times one act by another: 'When REYES sent a picture at about 9:04
+# p.m., PETROV wrote "..."' (Claude review on #283).
+_WHEN_RE = re.compile(r"\b(?:when|once|as\s+soon\s+as)\b", re.IGNORECASE)
 
 
 def _open_after_joining_word(range_words: str, start: datetime, end: datetime) -> bool:
@@ -2058,8 +2062,35 @@ def _open_after_joining_word(range_words: str, start: datetime, end: datetime) -
     )
 
 
+def _own_act_before_joining_word(claim_text: str, quote: str) -> bool:
+    """Whether the row's quote and every clock time the claim writes come before its first
+    joining word: 'At 9:10 p.m. PETROV wrote "on my way", then went offline' times the quoted
+    message itself, and the time is its own."""
+    flat = _flat(_nfc(claim_text))
+    bare = _unquoted(flat)
+    seq = _SEQUENCE_RE.search(bare)
+    q = _flat(_nfc(quote.strip()))
+    if seq is None or not q:
+        return False
+    at = flat.find(q)
+    return (
+        0 <= at
+        and at + len(q) <= seq.start()
+        and all(m.end() <= seq.start() for m in _ANY_TIME_RE.finditer(bare))
+    )
+
+
+def _quote_after_joining_word(claim_text: str, quote: str) -> bool:
+    """Whether the row's quote first appears after the claim's first joining word: the act
+    the open range after the first act's time is for."""
+    flat = _flat(_nfc(claim_text))
+    seq = _SEQUENCE_RE.search(_unquoted(flat))
+    q = _flat(_nfc(quote.strip()))
+    return seq is not None and bool(q) and flat.find(q) >= seq.end()
+
+
 def _clock_time_of_another_act(
-    claim_text: str, range_words: str, start: datetime, end: datetime
+    claim_text: str, range_words: str, start: datetime, end: datetime, quote: str = ""
 ) -> bool:
     """Whether a clock-time range may belong to another act than the records it would time:
     the claim joins two acts in order, or the quoted message is what an answer answered. A
@@ -2081,14 +2112,19 @@ def _clock_time_of_another_act(
     ):
         return True
     if not _SEQUENCE_RE.search(bare_claim):
-        # a reply to another act with no joining word: only for a quoted message, since a
-        # call "that was answered" is one act with its own time
+        # a reply to another act, or a "when" clause timing one, with no joining word: only
+        # for a quoted message, since a call "that was answered" is one act with its own time
         return bool(
             _QUOTE_SPAN_RE.search(flat_claim)
-            and _REPLY_VERB_RE.search(bare_claim)
+            and (_REPLY_VERB_RE.search(bare_claim) or _WHEN_RE.search(bare_claim))
             and _FIRST_ACT_RE.search(bare_claim)
         )
-    return not _open_after_joining_word(range_words, start, end)
+    if _own_act_before_joining_word(claim_text, quote):
+        return False
+    return not (
+        _open_after_joining_word(range_words, start, end)
+        and _quote_after_joining_word(claim_text, quote)
+    )
 
 
 # What a message refers to is another act, and when the claim times it ("the message ... was
@@ -5040,16 +5076,19 @@ class LocalAssumptionFiller:
                     p.window,
                     device_ids,
                     tpl.id,
+                    p.quoted_text,
                 )
             except Reject as refused:
                 # The model's range is refused; use the range the claim states that day.
                 try:
-                    params["window"] = self._stated(claim, para, device_ids, tpl.id, p.window.start)
+                    params["window"] = self._stated(
+                        claim, para, device_ids, tpl.id, p.window.start, p.quoted_text
+                    )
                     code_made = True
                 except Reject as e:
                     raise Reject(f"{refused}, and {e}") from None
         elif "window" in tpl.required:
-            params["window"] = self._stated(claim, para, device_ids, tpl.id, None)
+            params["window"] = self._stated(claim, para, device_ids, tpl.id, None, p.quoted_text)
             code_made = True
 
         if (
@@ -5372,7 +5411,13 @@ class LocalAssumptionFiller:
         return sorted(accounts) if side == "accounts" else [side]
 
     def _stated(
-        self, claim: Claim, para: str, device_ids: list[str], template_id: str, near: str | None
+        self,
+        claim: Claim,
+        para: str,
+        device_ids: list[str],
+        template_id: str,
+        near: str | None,
+        quote: str = "",
     ) -> Any:
         """The claim's own stated range: the one on the model's start day, or its only one.
         Raises Reject when there is none, or more than one could be meant."""
@@ -5441,7 +5486,7 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
-        if _clock_time_of_another_act(claim.text, w.raw, w.start, w.end):
+        if _clock_time_of_another_act(claim.text, w.raw, w.start, w.end, quote):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -6504,7 +6549,14 @@ class LocalAssumptionFiller:
             return out
         sender = dict(senders[0].params)
         try:
-            window = self._stated(claim, para, sender.get("device_ids", []), "record_time", None)
+            window = self._stated(
+                claim,
+                para,
+                sender.get("device_ids", []),
+                "record_time",
+                None,
+                str(sender.get("quoted_text", "")),
+            )
         except Reject as e:
             self._drop(claim, None, f"record_time from the claim's date: {e}", None)
             return out
@@ -8164,6 +8216,7 @@ class LocalAssumptionFiller:
         w: _Window,
         device_ids: list[str],
         template_id: str,
+        quote: str = "",
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
@@ -8236,16 +8289,21 @@ class LocalAssumptionFiller:
         # claim's range, and the model's, held to the claim's dates by check_window, stands.
         # Read as written, "March 9, 2026" would search an absence on one day of four (Codex
         # on #211).
-        # An open range from the first act's time is the model's, held to the claim's dates by
-        # check_window: code's reading of "At 10:05 p.m." would give the second act the first
-        # act's minute (filler 16, case01 C11).
-        plain = (
-            None
-            if _open_after_joining_word(w.as_written, start, end)
-            else stated_windows(w.as_written, f"{claim_text}\n{para}")
-        )
+        plain = stated_windows(w.as_written, f"{claim_text}\n{para}")
         stated: tuple[datetime, ...] = ()
-        if (
+        if _open_after_joining_word(w.as_written, start, end) and _quote_after_joining_word(
+            claim_text, quote
+        ):
+            # An open range from the first act's time, for the act after the joining word: its
+            # start is code's reading of the stated time, never the model's (held only to 15
+            # minutes of it), and its end the day's end. Code's narrow reading of "At 10:05
+            # p.m." alone would give the second act the first act's minute (filler 16, case01
+            # C11).
+            if plain is None or len(plain) != 1 or plain[0].end - plain[0].start >= _DAY:
+                raise Reject("the open range after the first act's time is not one code reads")
+            start, stated = plain[0].start, plain[0].stated
+            check_window(start, end, w.as_written, claim_text, para, template_id)
+        elif (
             plain is not None
             and len(plain) == 1
             and (plain[0].start, plain[0].end) != (start, end)
@@ -8263,7 +8321,7 @@ class LocalAssumptionFiller:
             stated = plain[0].stated
         # Asked of the final range, after code's reading of the words replaced the model's
         # ends: a model's open end never keeps code's narrow reading (Claude review on #283).
-        if _clock_time_of_another_act(claim_text, w.as_written, start, end):
+        if _clock_time_of_another_act(claim_text, w.as_written, start, end, quote):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
