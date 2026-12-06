@@ -34,5 +34,5 @@
   container; it measures time, not accuracy: recall 75% and no-sheet accuracy 70% are below the
   2026-10-15 bars); the Mac local half is open." Section 7, "case01, real pipeline, simulated
   expert" table, add this row (one line) after the 2026-10-20 Opus row:
-  `| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 | 14.3 min (242 calls) | $4.21 | Anthropic API, from a cloud container | 2026-12-06 |`
+  `| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 | 14.3 min audit only (242 calls; claim proposal of 67 s not included) | $4.21 audit only | Anthropic API, from a cloud container | 2026-12-06 |`
 
