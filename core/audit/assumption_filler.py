@@ -216,7 +216,13 @@ MAX_PROPOSALS = 8
 #      reads, keep the core event ('the phone number "X"', '"X" (a number)', "contact Marc
 #      Garage", '"X", who is his contact', '"X" on WhatsApp, his contact'), as filler 14's
 #      'the contact "X"' and 'the number "X"' do (Claude review on #279, 2026-11-25).
-FILLER_VERSION = "15"
+#  16: a clock time beside two acts joined in order (", after which X wrote", "followed by",
+#      "and then", "subsequently") is the first act's, so no range is read from it unless
+#      its own words hold the joining word; a quoted message an answer answered ('answered
+#      X's question "..."') does not get the answer's clock time, and "answered" is another
+#      act on a quoted message, as "replied" is (v5 fidelity audit, V150 and V068,
+#      2026-12-05).
+FILLER_VERSION = "16"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1980,6 +1986,7 @@ _ONE_DIRECTION_RE = re.compile(
 _OTHER_ACT_RE = re.compile(
     r"\b(?:deleted|deletes|deleting|forwarded|forwards|forwarding|read|viewed|opened|saved|"
     r"edited|copied|shared|archived|starred|pinned|screenshotted|replied|responded|reacted|"
+    r"answered|answering|answers|"
     r"recovered|found|located|retrieved|extracted|reviewed|discovered|refers|referred|"
     r"referring|refer)\b",
     re.IGNORECASE,
@@ -1992,6 +1999,41 @@ _RELATIVE_TIME_RE = re.compile(
     r"\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?|days?)\s+(?:of|after|before)\b",
     re.IGNORECASE,
 )
+# Two acts joined in order, one clock time (filler 16, v5 fidelity audit V150): "at
+# approximately 3:38 p.m., SUBJECT-3 sent a picture, after which SUBJECT-2 wrote "Got it."".
+# The clock time is the first act's; the second has only "after it". A range whose own words
+# hold the joining word ("and after that call", read as an open range from the call's time)
+# is the claim's, and a day ("On March 12, PETROV replied ..., and then wrote ...") dates both.
+_SEQUENCE_RE = re.compile(
+    r"\b(?:after|before|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|"
+    r"(?:\band|,)\s+then\b|\bsubsequently\b",
+    re.IGNORECASE,
+)
+# A quoted message that is what another act answered (filler 16, V068): 'answered SUBJECT-3's
+# question "Are you here yet?" within a minute, at about 3:04 p.m.'. The clock time is the
+# answer's, not the quoted question's.
+_ANSWERED_QUOTE_RE = re.compile(
+    r"\b(?:answered|answering|replied\s+to|replying\s+to|responded\s+to|responding\s+to)\s+"
+    r"(?:[^\"\u201c\u201d.;]{0,80}?\s)?(?:question|message|text|request|query)\s*[,:]?\s*"
+    r"[\"\u201c]",
+    re.IGNORECASE,
+)
+
+
+def _clock_time_of_another_act(claim_text: str, range_words: str) -> bool:
+    """Whether a clock-time range the claim writes belongs to another act than the records it
+    would time: a joining word puts the timed act first and another after (or before) it, and
+    the range's own words hold no joining word; or the quoted message is what an answer
+    answered. A range of whole days is not refused here."""
+    if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
+        return False
+    if _SEQUENCE_RE.search(_unquoted(_flat(_nfc(claim_text)))) and not _SEQUENCE_RE.search(
+        _flat(_nfc(range_words))
+    ):
+        return True
+    return bool(_ANSWERED_QUOTE_RE.search(_flat(_nfc(claim_text))))
+
+
 # What a message refers to is another act, and when the claim times it ("the message ... was
 # referring to the picture REYES sent at about 8:10 p.m.") the stated time may be that act's.
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
@@ -5342,6 +5384,10 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
+        if _clock_time_of_another_act(claim.text, w.raw):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
+            )
         check_window(
             w.start,
             w.end,
@@ -8071,6 +8117,10 @@ class LocalAssumptionFiller:
         if _times_what_it_refers_to(claim_text):
             raise Reject(
                 "the claim says what a message refers to, so its stated time may be that act's"
+            )
+        if _clock_time_of_another_act(claim_text, w.as_written):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
             )
         try:
             start = datetime.fromisoformat(w.start)
