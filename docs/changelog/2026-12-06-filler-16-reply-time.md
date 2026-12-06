@@ -1,4 +1,4 @@
-## 2026-12-06: Filler 16: a reply or an answer does not get another act's clock time (#PRNUM)
+## 2026-12-06: Filler 16: a reply or an answer does not get another act's clock time (#283)
 - Changed: the v5 fidelity audit (2026-12-05) found one wrong window, V150: in "at approximately
   3:38 p.m., SUBJECT-3 sent the SECOND PHONE a picture, after which SUBJECT-2 wrote "Got it."" the
   reply got the picture's time, the class v4 failed on. V068 was the same kind of mistake inside
@@ -13,7 +13,7 @@
   borrowed window. A range of whole days still dates both acts ("On March 12, PETROV replied
   ..., and then wrote ..."), and a range whose words hold the joining word stays read
   ("and after that call", case01 C11).
-- Where: branch claude/project-thread-pe8xn9
+- Where: PR #283
 - Verified: `tests/test_fill_quotes.py`: `test_a_reply_after_another_act_does_not_get_that_act_s_time`
   (5 wordings) and `test_an_answer_within_a_minute_does_not_date_the_question` fail on filler 15
   and pass; `test_one_act_with_its_own_time_keeps_it` (2). `tests/test_fill*.py`,
