@@ -13,19 +13,20 @@
     a comma or a place ('replied to the TARGET PHONE by iMessage: "..."', v5 V004, V008) is
     the reply's own words and keeps its time;
   - the claim names a second act: a joining word (", after which", "followed by", "then",
-    "subsequently", "whereupon", "to which", "in response"), a "when", "once", "as soon as"
-    or "next" clause, "within a minute", or, in a claim that quotes a message, a reply verb
+    "subsequently", "whereupon", "to which", "in response"), a "when", "once" (not "at
+    once"), "as soon as" or "next" (not "next to", "next day") clause, "within a minute", or, in a claim that quotes a message, a reply verb
     after another act or a quote ('a picture arrived ... and PETROV replied "..."') or a
-    second act verb ('REYES sent a picture and PETROV wrote "..."'). One rule
+    second finite act verb ('REYES sent a picture and PETROV wrote "..."'; a participle or a
+    relative clause is the same act: 'sent ... an iMessage asking, "..."', v5 V002). One rule
     then decides by position: the time stays only for a row whose quote is the one quoted
     span before the second act, with every clock time before it too ('At 9:10 p.m. PETROV
     wrote "...", then went offline'), or for a row with no quote (a call, an event) when every
-    clock time comes before the only second-act word and every quote comes after it (case01
-    C11's call). The quoted message after the second act gets an open range only when the
+    clock time comes before the only second-act word, every quote comes after it, and no call
+    word does (case01 C11's call). The quoted message after the second act gets an open range only when the
     model's range words hold the second act's word ("and after that call", case01 C11): it
     starts at code's reading of the stated time, never the model's, and ends at 6 a.m. the
-    next day, as the signed C11 key's range "after the 10:05 p.m. call" does; an answered
-    quote never gets one.
+    next day, as the signed C11 key's range "after the 10:05 p.m. call" does, and at most 12
+    hours after its start; an answered quote never gets one.
   "answered" is also another act on a quoted message for code's own time row, as "replied"
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
@@ -46,7 +47,9 @@
   2026-12-06.
 - Open: the refusal is broad and fails safe: it reaches every claim type's clock-time range (a
   call claim with "followed by" loses its window too), any "when" outside quotes counts as a
-  second act, and a model quote that is not exactly one quoted span in the claim is refused.
+  second act, a model quote that is not exactly one quoted span in the claim is refused, an
+  answered quote refuses every row of its claim (the answer's own quote too), and two finite
+  verbs for one message ('texted REYES and asked "..."') read as two acts.
   On code's own stated-range path the open range never applies (its words are only the date
   and time), so the act after the first goes untested there. Not read yet, so the first act's
   time can still reach the second: "after" alone joining two clauses ("after SUBJECT-3 sent a

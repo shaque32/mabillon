@@ -2044,7 +2044,8 @@ _ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN
 # the act after it has no time of its own.
 _SECOND_ACT_RE = re.compile(
     _SEQUENCE_RE.pattern
-    + r"|\b(?:when|once|as\s+soon\s+as|next)\b"
+    + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
+    + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
@@ -2070,12 +2071,15 @@ _ACT_BEFORE_REPLY_RE = re.compile(
 
 # An act verb after another act verb, in a claim that quotes a message, starts a second act
 # too: 'REYES sent a picture and PETROV wrote "on my way"' (Claude review on #283).
-_ACT_VERB_RE = re.compile(
+_SECOND_ACT_VERB_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged)\b",
     re.IGNORECASE,
 )
+
+
+_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which|who)\s+(?:\w+\s+)?$", re.IGNORECASE)
 
 
 def _second_act_at(flat_claim: str) -> int | None:
@@ -2091,7 +2095,14 @@ def _second_act_at(flat_claim: str) -> int | None:
             if _ACT_BEFORE_REPLY_RE.search(before) or any(q.end() <= m.start() for q in quotes):
                 at.append(m.start())
                 break
-        verbs = list(_ACT_VERB_RE.finditer(bare))
+        # A participle or a relative clause describes the same act: 'sent SUBJECT-4 an
+        # iMessage ... asking, "..."', 'received a text that said "..."' (v5 V002, V013).
+        verbs = [
+            m
+            for m in _SECOND_ACT_VERB_RE.finditer(bare)
+            if not m.group().casefold().endswith("ing")
+            and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+        ]
         if len(verbs) > 1:
             at.append(verbs[1].start())
     return min(at) if at else None
@@ -2156,13 +2167,15 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         span = _quote_span(flat, quote)
         return not (span is not None and span[1] <= at and times_before)
     # A row with no quote is the first act's only in a claim of exactly two acts whose second
-    # is the quoted message: one second-act word, no quote before it, a quote after it.
+    # is the quoted message: one second-act word, no quote before it, a quote after it, and
+    # no call after it ('... and PETROV called REYES, saying "..."': the call is the second).
     quotes = list(_QUOTE_SPAN_RE.finditer(flat))
     return not (
         times_before
         and len(_SECOND_ACT_RE.findall(bare)) <= 1
         and quotes
         and all(q.start() >= at for q in quotes)
+        and not _CALL_WORD_RE.search(bare[at:])
     )
 
 
@@ -8343,7 +8356,7 @@ class LocalAssumptionFiller:
         if open_after:
             # An open range from the first act's time, for the quoted message after it: its
             # start is code's reading of the stated time, never the model's (held only to 15
-            # minutes of it), and its end runs past the case's last dated record below. Code's
+            # minutes of it), and its end is set below. Code's
             # narrow reading of "At 10:05 p.m." alone would give the second act the first
             # act's minute (filler 16, case01 C11).
             if plain is None or len(plain) != 1 or plain[0].end - plain[0].start >= _DAY:
@@ -8351,9 +8364,10 @@ class LocalAssumptionFiller:
             # It ends at 6 a.m. the next day, as the signed case01 C11 key's range "after the
             # 10:05 p.m. call" does: a reply after midnight is inside it, and a copy of the same
             # words weeks later is not (Claude review on #283).
+            # At most 12 hours: a first act after midnight never runs into the next evening.
             start, stated = plain[0].start, plain[0].stated
             end = datetime.combine(start.date() + timedelta(days=1), datetime.min.time())
-            end += timedelta(hours=6)
+            end = min(end + timedelta(hours=6), start + timedelta(hours=12))
         elif (
             plain is not None
             and len(plain) == 1

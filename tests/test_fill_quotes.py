@@ -567,6 +567,9 @@ def _timed(made):
         f'a picture was sent to the TARGET PHONE. Within a minute PETROV wrote "{MY_WAY}".',
         # fifth Claude review on #283: two acts joined by a plain "and"
         f'REYES sent a picture and PETROV wrote "{MY_WAY}".',
+        # sixth Claude review on #283: verbs only the new second-act list holds
+        f'a picture was shared to the TARGET PHONE and PETROV wrote "{MY_WAY}".',
+        f'a picture was uploaded to the TARGET PHONE and PETROV wrote "{MY_WAY}".',
     ],
 )
 def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
@@ -649,6 +652,9 @@ def test_an_answer_does_not_date_the_question(conn, question):
         # the quote is the reply's own words, not what it answered (v5 V004, V008)
         f'PETROV replied to REYES on Telegram: "{MY_WAY}"',
         f'PETROV replied to REYES from the TARGET PHONE, "{MY_WAY}"',
+        # one act told with a participle or a relative clause (v5 V002, V013, V014)
+        f'PETROV sent a Telegram message asking, "{MY_WAY}"',
+        f'PETROV sent a Telegram message that said "{MY_WAY}"',
         f'PETROV answered REYES: "{MY_WAY}"',
     ],
 )
@@ -833,3 +839,38 @@ def test_a_call_between_two_quoted_messages_does_not_get_the_first_one_s_time(co
     props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=window)]
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
     assert not _timed(made), _timed(made)
+
+
+def test_a_call_after_the_first_act_does_not_get_its_time(conn):
+    # sixth Claude review on #283: the call is the second act, though a quote follows it
+    text = (
+        f"{AT_910} a picture was sent to the TARGET PHONE and PETROV called REYES, saying"
+        f' "{MY_WAY}".'
+    )
+    props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=W_910)]
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert not _timed(made), _timed(made)
+
+
+def test_an_open_range_after_midnight_ends_within_twelve_hours(conn):
+    # sixth Claude review on #283: a first act at 1:30 a.m. never runs into the next evening
+    at = "On March 20, 2026, at approximately 1:30 a.m.,"
+    text = f'{at} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
+    words = f"{at} a picture was sent to the TARGET PHONE, after which"
+    w = W(words, "2026-03-20T01:22", "2026-03-21T00:00")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(w))
+    ((_, win),) = _timed(made)
+    assert timedelta(hours=11) < win.end_utc - win.start_utc <= timedelta(hours=12), win
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'standing next to REYES, PETROV wrote "{MY_WAY}".',
+        f'PETROV wrote "{MY_WAY}" at once.',
+    ],
+)
+def test_next_to_and_at_once_are_no_second_act(conn, rest):
+    # sixth Claude review on #283
+    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, _reply_props())
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
