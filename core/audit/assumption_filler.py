@@ -2001,37 +2001,51 @@ _RELATIVE_TIME_RE = re.compile(
 )
 # Two acts joined in order, one clock time (filler 16, v5 fidelity audit V150): "at
 # approximately 3:38 p.m., SUBJECT-3 sent a picture, after which SUBJECT-2 wrote "Got it."".
-# The clock time is the first act's; the second has only "after it". A range whose own words
-# hold the joining word ("and after that call", read as an open range from the call's time)
-# is the claim's, and a day ("On March 12, PETROV replied ..., and then wrote ...") dates both.
+# The clock time is the first act's; the second has only "after it". A day ("On March 12,
+# PETROV replied ..., and then wrote ...") dates both acts, and so does nothing here.
 _SEQUENCE_RE = re.compile(
     r"\b(?:after|before|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|"
-    r"(?:\band|,)\s+then\b|\bsubsequently\b",
+    r"(?:\band|[,;.:])\s+then\b|\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|"
+    r"\bin\s+(?:response|reply)\b",
     re.IGNORECASE,
 )
 # A quoted message that is what another act answered (filler 16, V068): 'answered SUBJECT-3's
 # question "Are you here yet?" within a minute, at about 3:04 p.m.'. The clock time is the
-# answer's, not the quoted question's.
+# answer's, not the quoted question's. The quote is the answered message only right after a
+# message's noun or a possessive ("X's question "...", "X's "...""); after anything else it is
+# the reply's own words ('replied to the TARGET PHONE by iMessage: "..."', v5 V004 and V008),
+# and the clock time is theirs. The words between may hold a title's dot ("Mr."); the quote
+# opens with any mark `_QUOTE_SPAN_RE` reads, a straight single mark only where it is no
+# possessive.
 _ANSWERED_QUOTE_RE = re.compile(
-    r"\b(?:answered|answering|replied\s+to|replying\s+to|responded\s+to|responding\s+to)\s+"
-    r"(?:[^\"\u201c\u201d.;]{0,80}?\s)?(?:question|message|text|request|query)\s*[,:]?\s*"
-    r"[\"\u201c]",
+    r"\b(?:answered|answering|answers|replied\s+to|replying\s+to|replies\s+to|"
+    r"responded\s+to|responding\s+to|responds\s+to|in\s+(?:response|reply)\s+to)\s+"
+    r"[^\"\u201c\u201d\u2018\u2019;]{0,80}?"
+    r"(?:\b(?:questions?|messages?|texts?|requests?|quer(?:y|ies)|words?)\s*[,:]?\s*"
+    r"|(?:['\u2019]s|s['\u2019])\s+)"
+    r"(?:\"|\u201c|\u2018|'(?!s\b))",
     re.IGNORECASE,
 )
 
 
-def _clock_time_of_another_act(claim_text: str, range_words: str) -> bool:
-    """Whether a clock-time range the claim writes belongs to another act than the records it
-    would time: a joining word puts the timed act first and another after (or before) it, and
-    the range's own words hold no joining word; or the quoted message is what an answer
-    answered. A range of whole days is not refused here."""
+def _clock_time_of_another_act(
+    claim_text: str, range_words: str, start: datetime, end: datetime
+) -> bool:
+    """Whether a clock-time range may belong to another act than the records it would time:
+    the claim joins two acts in order, or the quoted message is what an answer answered. A
+    range of whole days is not refused here. With a joining word, only an open range read
+    from the first act's time stays ("At 10:05 p.m. ... a call ..., and after that call
+    PETROV wrote ...", 10:05 p.m. to midnight): its words hold the joining word and it runs
+    well past the slack a stated time gets, so the model's choice of words alone never keeps
+    a narrow range (Claude review on #283)."""
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
-    if _SEQUENCE_RE.search(_unquoted(_flat(_nfc(claim_text)))) and not _SEQUENCE_RE.search(
-        _flat(_nfc(range_words))
-    ):
+    if _ANSWERED_QUOTE_RE.search(_flat(_nfc(claim_text))):
         return True
-    return bool(_ANSWERED_QUOTE_RE.search(_flat(_nfc(claim_text))))
+    if not _SEQUENCE_RE.search(_unquoted(_flat(_nfc(claim_text)))):
+        return False
+    open_after = _SEQUENCE_RE.search(_flat(_nfc(range_words))) and end - start > 2 * TIME_SLACK
+    return not open_after
 
 
 # What a message refers to is another act, and when the claim times it ("the message ... was
@@ -5384,7 +5398,7 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
-        if _clock_time_of_another_act(claim.text, w.raw):
+        if _clock_time_of_another_act(claim.text, w.raw, w.start, w.end):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -8118,15 +8132,15 @@ class LocalAssumptionFiller:
             raise Reject(
                 "the claim says what a message refers to, so its stated time may be that act's"
             )
-        if _clock_time_of_another_act(claim_text, w.as_written):
-            raise Reject(
-                "the claim times one act from another, so its stated time is not this one's"
-            )
         try:
             start = datetime.fromisoformat(w.start)
             end = datetime.fromisoformat(w.end)
         except ValueError:
             raise Reject("window start or end is not 'YYYY-MM-DDTHH:MM'") from None
+        if _clock_time_of_another_act(claim_text, w.as_written, start, end):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
+            )
         if start.tzinfo is not None or end.tzinfo is not None:
             raise Reject("window times must be wall-clock, without an offset")
         # The zone comes from the document's words, never the model's: "11:11 a.m. EDT" is

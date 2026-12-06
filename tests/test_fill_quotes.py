@@ -518,73 +518,126 @@ def test_a_fragment_never_fails_the_time_check(conn):
 
 # --- one act timed from another by a joining word (filler 16, v5 fidelity audit V150, V068)
 
+AT_910 = "On March 19, 2026, at approximately 9:10 p.m.,"
+W_910 = W("On March 19, 2026, at approximately 9:10 p.m.", "2026-03-19T21:02",
+          "2026-03-19T21:17")  # fmt: skip
+MY_WAY = "on my way"
+
+
+def _reply_props(window=W_910):
+    return [P("sender", people=["PETROV"], quoted_text=MY_WAY),
+            P("record_time", people=["PETROV"], quoted_text=MY_WAY, window=window)]  # fmt: skip
+
+
+def _timed(made):
+    return [(a.template_id, a.params.window) for a in made
+            if getattr(a.params, "window", None) is not None]  # fmt: skip
+
 
 @pytest.mark.parametrize(
-    "text",
+    "rest",
     [
         # V150's shape: the time is the picture's; the quoted reply comes after it
-        "On March 19, 2026, at approximately 9:10 p.m., REYES sent the TARGET PHONE a picture,"
-        ' after which PETROV wrote "on my way".',
-        "On March 19, 2026, at approximately 9:10 p.m., REYES sent a picture, followed by"
-        ' PETROV writing "on my way".',
-        "On March 19, 2026, at approximately 9:10 p.m., REYES sent a picture and then PETROV"
-        ' wrote "on my way".',
-        "On March 19, 2026, at approximately 9:10 p.m., REYES sent a picture. Subsequently,"
-        ' PETROV wrote "on my way".',
-        "On March 19, 2026, at approximately 9:10 p.m., REYES sent a picture; after that PETROV"
-        ' wrote "on my way".',
+        f'REYES sent the TARGET PHONE a picture, after which PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture, followed by PETROV writing "{MY_WAY}".',
+        f'REYES sent a picture and then PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture. Subsequently, PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture; after that PETROV wrote "{MY_WAY}".',
+        # Claude review on #283
+        f'a picture was sent to the TARGET PHONE. Then PETROV wrote "{MY_WAY}".',
+        f'a picture was sent to the TARGET PHONE; then PETROV wrote "{MY_WAY}".',
+        f'a picture was sent to the TARGET PHONE, to which PETROV replied "{MY_WAY}".',
+        f'REYES sent a picture. In response, PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture, whereupon PETROV wrote "{MY_WAY}".',
     ],
 )
-def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, text):
-    quote = "on my way"
-    window = W("On March 19, 2026, at approximately 9:10 p.m.", "2026-03-19T21:02",
-               "2026-03-19T21:17")  # fmt: skip
-    props = [P("sender", people=["PETROV"], quoted_text=quote),
-             P("record_time", people=["PETROV"], quoted_text=quote, window=window)]  # fmt: skip
-    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
-    timed = [a for a in made if getattr(a.params, "window", None) is not None]
-    assert not timed, [(a.template_id, a.params.window) for a in timed]
+def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
+    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, _reply_props())
+    assert not _timed(made), _timed(made)
     assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
 
 
-def test_an_answer_within_a_minute_does_not_date_the_question(conn):
-    # V068's shape: the time is the answer's; the quoted words are the other side's question
+def test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time(conn):
+    # Claude review on #283: range words that hold the joining word keep only an open range
+    # read from the first act's time, never the narrow one the model wrote beside them
+    text = f'{AT_910} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
+    words = f"{AT_910} a picture was sent to the TARGET PHONE, after which"
+    narrow = W(words, "2026-03-19T21:02", "2026-03-19T21:17")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(narrow))
+    assert not _timed(made), _timed(made)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        'answered REYES\'s question "are you close?"',
+        "answered REYES's question \u2018are you close?\u2019",  # Claude review on #283
+        "answered REYES's 'are you close?'",
+        'answered REYES\'s "are you close?"',
+        'answered Mr. REYES\'s question "are you close?"',
+        'answered REYES\'s two messages "are you close?"',
+    ],
+)
+def test_an_answer_does_not_date_the_question(conn, question):
+    # V068's shape: the time is the answer's; the quoted words are the other side's question.
+    # As V068 was filled: an event with both people, the question's time row with both
+    # parties, and its sender.
     quote = "are you close?"
-    text = (
-        f'PETROV answered REYES\'s question "{quote}" within a minute, at about 9:04 p.m. on'
-        " March 19, 2026."
-    )
+    text = f"PETROV {question} within a minute, at about 9:04 p.m. on March 19, 2026."
     window = W("at about 9:04 p.m. on March 19, 2026", "2026-03-19T20:56", "2026-03-19T21:11")
-    # as V068 was filled: an event with both people, the question's time row with both
-    # parties, and its sender
     props = [P("event", people=["PETROV", "REYES"], window=window),
              P("record_time", people=["PETROV", "REYES"], quoted_text=quote, window=window),
              P("sender", people=["REYES"], quoted_text=quote)]  # fmt: skip
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
-    assert not [a for a in made if getattr(a.params, "window", None) is not None]
-    assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
-    # no record_time from code either: "answered" is another act on the quoted message
+    assert not _timed(made), _timed(made)
+    # no time row from code either: "answered" is another act on the quoted message
     assert "record_time" not in {a.template_id for a in made}, reasons(filler)
 
 
 @pytest.mark.parametrize(
-    "text",
+    "rest",
     [
-        'On March 19, 2026, at approximately 9:10 p.m., PETROV wrote "on my way" to REYES.',
-        # "after" before a time is the claim's open range, not another act
-        'On March 19, 2026, at approximately 9:10 p.m., PETROV wrote "on my way" to REYES, then'
-        " went offline.",
+        f'PETROV wrote "{MY_WAY}" to REYES.',
+        # the quote is the reply's own words, not what it answered (v5 V004, V008)
+        f'PETROV replied to REYES on Telegram: "{MY_WAY}"',
+        f'PETROV replied to REYES from the TARGET PHONE, "{MY_WAY}"',
+        f'PETROV answered REYES: "{MY_WAY}"',
     ],
 )
-def test_one_act_with_its_own_time_keeps_it(conn, text):
-    quote = "on my way"
-    window = W("On March 19, 2026, at approximately 9:10 p.m.", "2026-03-19T21:02",
-               "2026-03-19T21:17")  # fmt: skip
-    props = [P("sender", people=["PETROV"], quoted_text=quote),
-             P("record_time", people=["PETROV"], quoted_text=quote, window=window)]  # fmt: skip
+def test_one_act_with_its_own_time_keeps_it(conn, rest):
+    text = f"{AT_910} {rest}"
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
+    assert any(a.template_id == "record_time" for a in made), reasons(filler)
+
+
+def test_a_joining_word_after_the_act_s_own_quote_still_holds_it(conn):
+    # ", then" joins a second act: held although the time is the first act's here, the safe
+    # direction (a small coverage cost, listed in the changelog's Open line)
+    text = f'{AT_910} PETROV wrote "{MY_WAY}" to REYES, then went offline.'
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
+    assert not _timed(made)
+    assert any("times one act from another" in d.reason for d in filler.drops)
+
+
+def test_an_open_range_after_a_time_is_still_read(conn):
+    # "after 9:10 p.m." is a range of its own, not a joining word: filler 16 leaves it alone
+    text = f'After 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}" to REYES.'
+    window = W("After 9:10 p.m. on March 19, 2026", "2026-03-19T21:10", "2026-03-20T00:00")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(window))
+    assert not any("times one act from another" in d.reason for d in filler.drops)
+    assert [t for t, _ in _timed(made)] == ["record_time"], reasons(filler)
+
+
+def test_a_reply_in_response_to_a_quoted_question_does_not_date_the_question(conn):
+    # Claude review on #283: "in response to X's question "..."" is an answer too
+    quote = "are you close?"
+    text = (
+        f'In response to REYES\'s question "{quote}", PETROV wrote back at about 9:04 p.m. on'
+        " March 19, 2026."
+    )
+    window = W("at about 9:04 p.m. on March 19, 2026", "2026-03-19T20:56", "2026-03-19T21:11")
+    props = [P("record_time", people=["PETROV", "REYES"], quoted_text=quote, window=window),
+             P("sender", people=["REYES"], quoted_text=quote)]  # fmt: skip
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
-    if ", then" in text:
-        # ", then" joins a second act: held, the safe direction (a small coverage cost)
-        assert any("times one act from another" in d.reason for d in filler.drops)
-    else:
-        assert any(a.template_id == "record_time" for a in made), reasons(filler)
+    assert not _timed(made), _timed(made)
+    assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
