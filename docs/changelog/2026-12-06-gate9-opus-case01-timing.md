@@ -12,13 +12,14 @@
   17 calls, recall 15 of 20 gold claims (53 proposed). Audit with the model filling the
   assumptions and labeling stance (AI reviewer off, as in the product default): 859 s wall,
   242 calls, 136 labels dropped because their quotes were not verbatim in the record, verdict
-  accuracy 0.70 after the simulated expert, 0 false supported. Total 927 s, 259 calls, 0 errors,
+  accuracy 0.70 after the simulated expert, 0 false supported. Whole command 927 s
+  wall (the two steps plus about 2 s of start-up and scoring), 259 calls, 0 errors,
   768,256 input and 66,027 output tokens, $4.39 at list prices on reported tokens (same order as
   the $4.59 of 2026-11-08). Synthetic data only. `make check` run on this branch.
 - Open: one sample; network and API load vary, and calls ran one at a time. Not a figure for
   real cases or larger cases. The local Mac half is not timed on current main (the last full 14B
   case01 on the M4 Mac took about 2 h 36 m on 2026-11-06, older code, from file times). The
-  sheet-free accuracy (0.70) and claim recall (75%) are below the eval bars these steps were held
+  sheet-free accuracy after the simulated expert (0.70, the audit figure above) and claim recall (75%) are below the eval bars these steps were held
   to on 2026-10-15; this run measures time, not accuracy.
 - Affects: performance (first timed full case on the cloud default), customer-facing claims
   (pilot readiness); no capability or privacy change.
