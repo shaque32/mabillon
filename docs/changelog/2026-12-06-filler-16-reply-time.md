@@ -6,56 +6,48 @@
   p.m.' gave the question the answer's time. In `core/audit/assumption_filler.py` (assumption
   filler 15 to 16) a clock-time range, for any template and claim type, on the model's path and
   on code's own stated-range path, is now refused when:
-  - the claim joins two acts in order (", after which", "after that", "followed by", "then",
-    "subsequently", "whereupon", "to which", "in response"), unless the range is an open range
-    read from the first act's time for the quoted message after the joining word: its own
-    words hold the joining word and it runs from code's reading of the stated time (never the
-    model's start) to the end of that day ("and after that call", 10:05 p.m. to midnight,
-    case01 C11). The check is asked of the final range, so a model's end short of the day's
-    end never keeps the first act's minute. A row whose quote and every clock time come
-    before the joining word times the first act itself and keeps code's narrow reading
-    ('At 9:10 p.m. PETROV wrote "...", then went offline');
-  - the claim quotes a message and has another act ("sent", "received", "called", "asked",
-    "wrote", "said", ...) with a reply verb ("replied", "responded", "answered", "reacted",
-    "wrote/texted back") or a "when", "once" or "as soon as" clause, and no joining word ('a
-    picture was sent ..., and PETROV replied "..."', 'When a picture was sent ..., PETROV
-    wrote "..."');
-  - the quoted message is what an answer or a reply answered: right after a message's noun or
-    a possessive, curly marks included ('answered X's question "..."', "a reply to X's message
-    '...'", 'in response to X's "..."', 'answered the question X sent, "..."'), or after
-    "asked" in a claim with a reply verb ('When X asked "...", Y answered'). A quote after
-    anything else is the reply's own words ('replied to the
-    TARGET PHONE by iMessage: "..."') and keeps its time.
+  - the quoted message is what an answer answered: after a message's noun or a possessive
+    ('answered X's question "..."', 'a reply to X's message "..."', 'answered the question X
+    sent, "..."'), right after the verb ('responded to "..."', 'answered "..."'), after
+    "who had written", or after "asked" in a claim with a reply verb. A quote after a colon,
+    a comma or a place ('replied to the TARGET PHONE by iMessage: "..."', v5 V004, V008) is
+    the reply's own words and keeps its time;
+  - the claim names a second act: a joining word (", after which", "followed by", "then",
+    "subsequently", "whereupon", "to which", "in response"), a "when", "once", "as soon as"
+    or "next" clause, "within a minute", or, in a claim that quotes a message, a reply verb
+    after another act or a quote ('a picture arrived ... and PETROV replied "..."'). One rule
+    then decides by position: the time stays only for a row whose quote is the one quoted
+    span before the second act, with every clock time before it too ('At 9:10 p.m. PETROV
+    wrote "...", then went offline'), or for a row with no quote (a call, an event) when every
+    clock time comes before the second act and the second act is a quoted message (case01
+    C11's call). The quoted message after the second act gets an open range only when the
+    model's range words hold the second act's word ("and after that call", case01 C11): it
+    starts at code's reading of the stated time, never the model's, and runs past the case's
+    last dated record, so a reply after midnight is never outside it.
   "answered" is also another act on a quoted message for code's own time row, as "replied"
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
 - Where: PR #283
-- Verified: `tests/test_fill_quotes.py`: `test_a_reply_after_another_act_does_not_get_that_act_s_time`
-  (16 wordings), `test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time`,
-  `test_an_open_range_never_widens_the_first_act_s_own_row`,
-  `test_an_open_range_starts_at_code_s_reading_not_the_model_s`,
-  `test_a_question_followed_by_a_reply_does_not_get_the_reply_s_time`,
-  `test_a_window_with_an_offset_is_refused_not_a_crash`, `test_an_answer_does_not_date_the_question`
-  (10), `test_an_asked_question_with_an_answer_does_not_get_the_answer_s_time` and
-  `test_a_reply_in_response_to_a_quoted_question_does_not_date_the_question` fail on filler 15
-  and pass; `test_one_act_with_its_own_time_keeps_it` (4), `test_an_asked_question_alone_keeps_its_time`,
-  `test_a_joining_word_after_the_act_s_own_quote_keeps_its_time`,
-  `test_a_time_after_the_joining_word_is_not_the_first_quote_s` and the open-range test. Tests
-  matching fill, assum, filler, window, stated, time or call: 2,329 passed.
+- Verified: `tests/test_fill_quotes.py`, filler 16 section (four Claude review rounds on #283
+  added wordings): replies after another act (19 wordings), answers that must not date the
+  question (14), the model's range words, offsets, a quote inside a word or quoted twice, and
+  open ranges, fail on filler 15 and pass; one-act claims keep their time (V004/V008 shapes,
+  a question before a reply, a "when" after the reply, a joining word after the act's own
+  quote). Tests matching fill, assum, filler, window, stated, time or call: 2,340 passed.
   Free replay of the two spent v5 passes' stored answers (no model call, $0; the v5 phones and
   claims are development data now that v5 is scored), filler 15 against 16 on the same answers:
   only V150 and V068 change, both from tested to untested (no assumption kept); every verdict
   is unchanged (140 unproven, 9 contradicted, 1 supported); false Supported 0 of 113, false
   Contradicted 0 of 88 in R1 and R2, bar 4 (v5 wording) 1 of 62 on both; code-checked 46 to
-  44. `make eval`: CI on the PR, numbers in the PR description. Cloud container, Linux x86_64,
+  44. `make eval` unchanged from main: case01 model-free 1.00, unreviewed 0.70 (report only),
+  case02 0.90 aggregate; false supported 0. Cloud container, Linux x86_64,
   2026-12-06.
-- Open: the refusal is broad: it reaches every claim type's clock-time range (a count or a
-  call claim with a clock time and "followed by" loses its window too), and so does any
-  quoted claim with another act and a reply verb or a "when" clause ("PETROV replied to the
-  text REYES sent"); "answered" anywhere stops code's own time row as "replied" already did.
-  On code's own stated-range path the open-range exception never applies (its words are only
-  the date and time), so such a claim goes untested there. Not read yet, so the first act's
-  time still reaches the second: "after" alone joining two clauses ("after SUBJECT-3 sent a
+- Open: the refusal is broad and fails safe: it reaches every claim type's clock-time range (a
+  call claim with "followed by" loses its window too), any "when" outside quotes counts as a
+  second act, and a model quote that is not exactly one quoted span in the claim is refused.
+  On code's own stated-range path the open range never applies (its words are only the date
+  and time), so the act after the first goes untested there. Not read yet, so the first act's
+  time can still reach the second: "after" alone joining two clauses ("after SUBJECT-3 sent a
   picture, SUBJECT-2 wrote ..."), since "after 3:38 p.m." is a range of its own; a trailing
   offset ('PETROV wrote "..." a minute after'), since "a minute after a Telegram call" after
   the message's own time is read today; a bare offset with no answer ("read it within a
