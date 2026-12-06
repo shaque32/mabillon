@@ -2022,7 +2022,7 @@ _ANSWERED_QUOTE_RE = re.compile(
     r"\b(?:answered|answering|answers|(?:replied|replying|replies|reply|responded|responding|"
     r"responds|response|answer)(?:\s+(?:by|on|via|over|from|in)(?:\s+[\w.-]+){1,3})?\s+to|"
     r"in\s+(?:response|reply)\s+to)\s+"
-    r"(?:[^\"\u201c\u201d\u2018\u2019;]|(?<=\w)\u2019(?=\w)){0,80}?"
+    r"(?:(?!\b(?:by|via|with|using|over)\b)(?:[^\"\u201c\u201d\u2018\u2019;]|(?<=\w)\u2019(?=\w))){0,80}?"
     r"(?:\b(?:questions?|messages?|texts?|requests?|quer(?:y|ies)|words?)"
     r"(?:\s+(?!(?:with|saying|stating|writing|by|that|and|then)\b)[\w.'\u2019-]+){0,4}"
     r"\s*[,:]?\s*"
@@ -2056,7 +2056,8 @@ _SECOND_ACT_RE = re.compile(
 # the time is its own; so is a call "answered" in a claim that quotes nothing (v5 V060).
 _REPLY_VERB_RE = re.compile(
     r"\b(?:replied|replies|replying|responded|responds|responding|answered|answers|answering|"
-    r"reacted|reacts|reacting)\b|\b(?:wrote|writes|texted|texts|messaged|typed)\s+back\b",
+    r"reacted|reacts|reacting|reply|response|responses|answer)\b|"
+    r"\b(?:wrote|writes|texted|texts|messaged|typed)\s+back\b",
     re.IGNORECASE,
 )
 _ACT_BEFORE_REPLY_RE = re.compile(
@@ -2095,17 +2096,50 @@ def _second_act_at(flat_claim: str) -> int | None:
             if _ACT_BEFORE_REPLY_RE.search(before) or any(q.end() <= m.start() for q in quotes):
                 at.append(m.start())
                 break
-        # A participle or a relative clause describes the same act: 'sent SUBJECT-4 an
-        # iMessage ... asking, "..."', 'received a text that said "..."' (v5 V002, V013).
-        verbs = [
-            m
-            for m in _SECOND_ACT_VERB_RE.finditer(bare)
-            if not m.group().casefold().endswith("ing")
-            and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
-        ]
-        if len(verbs) > 1:
-            at.append(verbs[1].start())
+    # A participle or a relative clause describes the same act: 'sent SUBJECT-4 an iMessage
+    # ... asking, "..."', 'received a text that said "..."' (v5 V002, V013). In a claim with
+    # no quote too: 'REYES sent a picture and PETROV called REYES' (Claude review on #283).
+    verbs = [
+        m
+        for m in _SECOND_ACT_VERB_RE.finditer(bare)
+        if not m.group().casefold().endswith("ing")
+        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+    ]
+    if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
+        at.append(verbs[1].start())
     return min(at) if at else None
+
+
+# Two acts the claim puts at one time: 'received a call ... at the same moment the SECOND
+# PHONE placed a call' (v5 V053). The one clock time dates both.
+_SAME_TIME_RE = re.compile(
+    r"\bat\s+(?:the\s+same|that\s+same|about\s+the\s+same)\s+(?:moment|time|minute)\b|"
+    r"\bsimultaneously\b",
+    re.IGNORECASE,
+)
+
+
+# Words that join forward: the act after them is later than the first act's time, so an
+# open range from it can test that act. "before which" points back and gets none.
+_FORWARD_RE = re.compile(
+    r"\b(?:after|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|\bthen\b|"
+    r"\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|\bin\s+(?:response|reply)\b",
+    re.IGNORECASE,
+)
+# Where a clause ends after a quote: a clock time past it belongs to the next clause.
+_CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
+
+
+def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
+    """Whether every clock time comes before the second act and before the end of the quoted
+    message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
+    call, not the quote."""
+    rest = _CLAUSE_END_RE.search(bare, quote_end, at)
+    cut = rest.start() if rest is not None else at
+    times = list(_ANY_TIME_RE.finditer(bare))
+    return all(m.end() <= at for m in times) and all(
+        m.end() <= cut or m.start() < quote_end for m in times
+    )
 
 
 def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
@@ -2128,18 +2162,22 @@ def _open_after_first_act(claim_text: str, range_words: str, quote: str) -> bool
     time comes before it, and no quote is an answered one. `_window` then starts the range at
     code's reading of the stated time and ends it at 6 a.m. the next day, never at an end the
     model gives."""
-    if not _SECOND_ACT_RE.search(_unquoted(_flat(_nfc(range_words)))) or not quote.strip():
+    if not _FORWARD_RE.search(_unquoted(_flat(_nfc(range_words)))) or not quote.strip():
         return False
     flat = _flat(_nfc(claim_text))
     if _answers_a_quote(flat):
         return False
     at = _second_act_at(flat)
     span = _quote_span(flat, quote)
+    bare = _unquoted(flat)
+    forward = _FORWARD_RE.search(bare)
     return (
         at is not None
+        and forward is not None
+        and forward.start() == at
         and span is not None
         and span[0] >= at
-        and all(m.end() <= at for m in _ANY_TIME_RE.finditer(_unquoted(flat)))
+        and all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
     )
 
 
@@ -2165,7 +2203,9 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     times_before = all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
     if quote.strip():
         span = _quote_span(flat, quote)
-        return not (span is not None and span[1] <= at and times_before)
+        return not (
+            span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
+        )
     # A row with no quote is the first act's only in a claim of exactly two acts whose second
     # is the quoted message: one second-act word, no quote before it, a quote after it, and
     # no call after it ('... and PETROV called REYES, saying "..."': the call is the second).

@@ -570,6 +570,9 @@ def _timed(made):
         # sixth Claude review on #283: verbs only the new second-act list holds
         f'a picture was shared to the TARGET PHONE and PETROV wrote "{MY_WAY}".',
         f'a picture was uploaded to the TARGET PHONE and PETROV wrote "{MY_WAY}".',
+        # seventh Claude review on #283: a reply named by its noun
+        f'a picture reached the TARGET PHONE; PETROV\'s reply was "{MY_WAY}".',
+        f'a picture reached the TARGET PHONE; PETROV\'s answer was "{MY_WAY}".',
     ],
 )
 def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
@@ -873,4 +876,54 @@ def test_an_open_range_after_midnight_ends_within_twelve_hours(conn):
 def test_next_to_and_at_once_are_no_second_act(conn, rest):
     # sixth Claude review on #283
     _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, _reply_props())
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+def test_a_message_before_the_first_act_gets_no_open_range(conn):
+    # seventh Claude review on #283: "before which" points back
+    text = f'{AT_910} a picture was sent to the TARGET PHONE, before which PETROV wrote "{MY_WAY}".'
+    words = f"{AT_910} a picture was sent to the TARGET PHONE, before which"
+    w = W(words, "2026-03-19T21:02", "2026-03-20T00:00")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(w))
+    assert not _timed(made), _timed(made)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "and on March 19, 2026, at about 9:04 p.m., someone called.",
+        "and, on March 19, 2026, at about 9:04 p.m., someone replied.",
+    ],
+)
+def test_a_time_in_the_second_clause_is_not_the_quote_s(conn, tail):
+    # seventh Claude review on #283: the time sits in the second act's clause
+    quote = "are you close?"
+    text = f'REYES wrote "{quote}" {tail}'
+    window = W("On March 19, 2026, at about 9:04 p.m.", "2026-03-19T20:56", "2026-03-19T21:11")
+    props = [P("record_time", people=["REYES"], quoted_text=quote, window=window),
+             P("sender", people=["REYES"], quoted_text=quote)]  # fmt: skip
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert "record_time" not in [t for t, _ in _timed(made)], _timed(made)
+
+
+def test_a_call_after_another_act_with_no_quote_does_not_get_its_time(conn):
+    # seventh Claude review on #283
+    text = f"{AT_910} REYES sent a picture and PETROV called REYES."
+    props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=W_910)]
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert not _timed(made), _timed(made)
+
+
+def test_a_reply_by_text_message_keeps_its_own_words_time(conn):
+    # seventh Claude review on #283: "by text message:" names how, not what was answered
+    text = f'{AT_910} PETROV replied by Telegram message: "{MY_WAY}"'
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+def test_two_calls_at_the_same_moment_keep_the_time(conn):
+    # v5 V053's shape: the one clock time dates both acts
+    text = f"{AT_910} PETROV called REYES at the same moment REYES placed a call."
+    props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=W_910)]
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)

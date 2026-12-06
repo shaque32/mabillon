@@ -16,14 +16,18 @@
     "subsequently", "whereupon", "to which", "in response"), a "when", "once" (not "at
     once"), "as soon as" or "next" (not "next to", "next day") clause, "within a minute", or, in a claim that quotes a message, a reply verb
     after another act or a quote ('a picture arrived ... and PETROV replied "..."') or a
-    second finite act verb ('REYES sent a picture and PETROV wrote "..."'; a participle or a
-    relative clause is the same act: 'sent ... an iMessage asking, "..."', v5 V002). One rule
+    reply noun ("PETROV's reply was "..."") or a second finite act verb, in any claim ('REYES
+    sent a picture and PETROV wrote "..."', '... and PETROV called REYES'; a participle or a
+    relative clause is the same act: 'sent ... an iMessage asking, "..."', v5 V002; acts "at
+    the same moment" share the time, v5 V053). One rule
     then decides by position: the time stays only for a row whose quote is the one quoted
-    span before the second act, with every clock time before it too ('At 9:10 p.m. PETROV
-    wrote "...", then went offline'), or for a row with no quote (a call, an event) when every
+    span before the second act, with every clock time before the end of the quote's own clause
+    ('At 9:10 p.m. PETROV wrote "...", then went offline'; not 'REYES wrote "..." and, at 9:04
+    p.m., PETROV called her'), or for a row with no quote (a call, an event) when every
     clock time comes before the only second-act word, every quote comes after it, and no call
     word does (case01 C11's call). The quoted message after the second act gets an open range only when the
-    model's range words hold the second act's word ("and after that call", case01 C11): it
+    model's range words hold a forward joining word ("and after that call", case01 C11; never
+    "before which"): it
     starts at code's reading of the stated time, never the model's, and ends at 6 a.m. the
     next day, as the signed C11 key's range "after the 10:05 p.m. call" does, and at most 12
     hours after its start; an answered quote never gets one.
@@ -31,12 +35,14 @@
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
 - Where: PR #283
-- Verified: `tests/test_fill_quotes.py`, filler 16 section (four Claude review rounds on #283
-  added wordings): replies after another act (19 wordings), answers that must not date the
-  question (14), the model's range words, offsets, a quote inside a word or quoted twice, and
-  open ranges, fail on filler 15 and pass; one-act claims keep their time (V004/V008 shapes,
-  a question before a reply, a "when" after the reply, a joining word after the act's own
-  quote). Tests matching fill, assum, filler, window, stated, time or call: 2,340 passed.
+- Verified: `tests/test_fill_quotes.py`, filler 16 section (seven Claude review rounds on #283
+  added wordings): replies after another act (26 wordings), answers that must not date the
+  question (19), a time in the second act's clause, calls after another act, the model's
+  range words, offsets, a quote inside a word or quoted twice, and open ranges (forward
+  words only, at most 12 hours), fail on filler 15 and pass; one-act claims keep their time
+  (V004/V008 shapes, participles, two calls "at the same moment", a question before a reply,
+  a "when" after the reply, a joining word after the act's own quote). Tests matching fill,
+  assum, filler, window, stated, time or call: 2,361 passed.
   Free replay of the two spent v5 passes' stored answers (no model call, $0; the v5 phones and
   claims are development data now that v5 is scored), filler 15 against 16 on the same answers:
   only V150 and V068 change, both from tested to untested (no assumption kept); every verdict
@@ -49,7 +55,10 @@
   call claim with "followed by" loses its window too), any "when" outside quotes counts as a
   second act, a model quote that is not exactly one quoted span in the claim is refused, an
   answered quote refuses every row of its claim (the answer's own quote too), and two finite
-  verbs for one message ('texted REYES and asked "..."') read as two acts.
+  verbs for one message ('texted REYES and asked "..."') read as two acts, and so does a
+  quoted account name before a reply verb ('the Telegram user "DFIR Two" replied'). A quote
+  written before its own reply verb ('"on my way," PETROV wrote back') is still read as the
+  first act's.
   On code's own stated-range path the open range never applies (its words are only the date
   and time), so the act after the first goes untested there. Not read yet, so the first act's
   time can still reach the second: "after" alone joining two clauses ("after SUBJECT-3 sent a
