@@ -30,9 +30,9 @@
   privacy change.
 - Status doc: pending: section 11, after the gate count sentence, add "Gate 9 was re-scoped for
   Opus on 2026-12-06; its cloud half is timed (synthetic case01 on Opus 5.5: claim proposal 67 s,
-  audit on the gold claims 859 s, $4.39, main dfee448, one run from a cloud container; it measures
-  time, not accuracy: recall 75% and no-sheet accuracy 70% are below the 2026-10-15 bars); the Mac
-  local half is open." Section 7, "case01, real pipeline, simulated expert" table, add a row after
-  the 2026-10-20 Opus row: "| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 |
-  14.3 min (242 calls) | $4.21 | Anthropic API, from a cloud container | 2026-12-06 |".
+  audit on the gold claims 859 s, $4.39 for the whole command, main dfee448, one run from a cloud
+  container; it measures time, not accuracy: recall 75% and no-sheet accuracy 70% are below the
+  2026-10-15 bars); the Mac local half is open." Section 7, "case01, real pipeline, simulated
+  expert" table, add this row (one line) after the 2026-10-20 Opus row:
+  `| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 | 14.3 min (242 calls) | $4.21 | Anthropic API, from a cloud container | 2026-12-06 |`
 
