@@ -19,8 +19,8 @@
 - Open: one sample; network and API load vary, and calls ran one at a time. Not a figure for
   real cases or larger cases. The local Mac half is not timed on current main (the last full 14B
   case01 on the M4 Mac took about 2 h 36 m on 2026-11-06, older code, from file times). The
-  sheet-free accuracy after the simulated expert (0.70, the audit figure above) and claim recall (75%) are below the eval bars these steps were held
-  to on 2026-10-15; this run measures time, not accuracy.
+  sheet-free accuracy after the simulated expert (0.70, the audit figure above) and claim
+  recall (75%) are below the eval bars these steps were held to on 2026-10-15; this run measures time, not accuracy.
 - Affects: performance (first timed full case on the cloud default), customer-facing claims
   (pilot readiness); no capability or privacy change.
 - Status doc: pending: section 11, after the gate count sentence, add "Gate 9 was re-scoped for
