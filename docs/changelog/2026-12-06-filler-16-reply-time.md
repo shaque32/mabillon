@@ -7,23 +7,25 @@
   filler 15 to 16) a clock-time range, for any template and claim type, on the model's path and
   on code's own stated-range path, is now refused when:
   - the quoted message is what an answer answered: after a message's noun or a possessive
-    ('answered X's question "..."', 'a reply to X's message "..."', 'answered the question X
-    sent, "..."'), right after the verb ('responded to "..."', 'answered "..."'), after
+    ('answered X's question "..."', 'a reply to X's message "..."', 'replied by Telegram to
+    X's question "..."', 'answered the question X sent, "..."'), right after the verb ('responded to "..."', 'answered "..."'), after
     "who had written", or after "asked" in a claim with a reply verb. A quote after a colon,
     a comma or a place ('replied to the TARGET PHONE by iMessage: "..."', v5 V004, V008) is
     the reply's own words and keeps its time;
   - the claim names a second act: a joining word (", after which", "followed by", "then",
     "subsequently", "whereupon", "to which", "in response"), a "when", "once", "as soon as"
     or "next" clause, "within a minute", or, in a claim that quotes a message, a reply verb
-    after another act or a quote ('a picture arrived ... and PETROV replied "..."'). One rule
+    after another act or a quote ('a picture arrived ... and PETROV replied "..."') or a
+    second act verb ('REYES sent a picture and PETROV wrote "..."'). One rule
     then decides by position: the time stays only for a row whose quote is the one quoted
     span before the second act, with every clock time before it too ('At 9:10 p.m. PETROV
     wrote "...", then went offline'), or for a row with no quote (a call, an event) when every
-    clock time comes before the second act and the second act is a quoted message (case01
+    clock time comes before the only second-act word and every quote comes after it (case01
     C11's call). The quoted message after the second act gets an open range only when the
     model's range words hold the second act's word ("and after that call", case01 C11): it
-    starts at code's reading of the stated time, never the model's, and runs past the case's
-    last dated record, so a reply after midnight is never outside it.
+    starts at code's reading of the stated time, never the model's, and ends at 6 a.m. the
+    next day, as the signed C11 key's range "after the 10:05 p.m. call" does; an answered
+    quote never gets one.
   "answered" is also another act on a quoted message for code's own time row, as "replied"
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
