@@ -2005,7 +2005,7 @@ _RELATIVE_TIME_RE = re.compile(
 # PETROV replied ..., and then wrote ...") dates both acts, and so does nothing here.
 _SEQUENCE_RE = re.compile(
     r"\b(?:after|before|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|"
-    r"(?:\band|[,;.:])\s+then\b|\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|"
+    r"\bthen\b|\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|"
     r"\bin\s+(?:response|reply)\b",
     re.IGNORECASE,
 )
@@ -2017,15 +2017,45 @@ _SEQUENCE_RE = re.compile(
 # and the clock time is theirs. The words between may hold a title's dot ("Mr."); the quote
 # opens with any mark `_QUOTE_SPAN_RE` reads, a straight single mark only where it is no
 # possessive.
+_QUOTE_OPEN = r"(?:\"|\u201c|\u2018|'(?!s\b))"
 _ANSWERED_QUOTE_RE = re.compile(
-    r"\b(?:answered|answering|answers|replied\s+to|replying\s+to|replies\s+to|"
-    r"responded\s+to|responding\s+to|responds\s+to|in\s+(?:response|reply)\s+to)\s+"
-    r"[^\"\u201c\u201d\u2018\u2019;]{0,80}?"
-    r"(?:\b(?:questions?|messages?|texts?|requests?|quer(?:y|ies)|words?)\s*[,:]?\s*"
-    r"|(?:['\u2019]s|s['\u2019])\s+)"
-    r"(?:\"|\u201c|\u2018|'(?!s\b))",
+    r"\b(?:answered|answering|answers|(?:replied|replying|replies|reply|responded|responding|"
+    r"responds|response|answer)\s+to|in\s+(?:response|reply)\s+to)\s+"
+    r"(?:[^\"\u201c\u201d\u2018\u2019;]|(?<=\w)\u2019(?=\w)){0,80}?"
+    r"(?:\b(?:questions?|messages?|texts?|requests?|quer(?:y|ies)|words?)"
+    r"(?:\s+(?!(?:with|saying|stating|writing|by|that|and|then)\b)[\w.'\u2019-]+){0,4}"
+    r"\s*[,:]?\s*"
+    r"|(?:['\u2019]s|s['\u2019])\s+)" + _QUOTE_OPEN,
     re.IGNORECASE,
 )
+# 'When REYES asked "are you close?", PETROV answered ...': with a reply verb in the claim, the
+# asked quote is the question, and the clock time the answer's.
+_ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN, re.I)
+# A reply verb in a claim that names another act as well ('a picture was sent to the TARGET
+# PHONE, and PETROV replied "on my way"'): the one clock time may be the other act's.
+_REPLY_VERB_RE = re.compile(
+    r"\b(?:replied|replies|replying|responded|responds|responding|answered|answers|answering|"
+    r"reacted|reacts|reacting)\b|\bwrote\s+back\b",
+    re.IGNORECASE,
+)
+_FIRST_ACT_RE = re.compile(
+    r"\b(?:sent|sends|sending|received|receives|receiving|got|called|calls|calling|placed|"
+    r"texted|messaged|posted|shared|forwarded|delivered|uploaded|asked|asks|asking)\b",
+    re.IGNORECASE,
+)
+
+
+def _open_after_joining_word(range_words: str, start: datetime, end: datetime) -> bool:
+    """Whether a range is open from the first act's time: its own words hold the joining word
+    ("At 10:05 p.m. ... a call ..., and after that call") and it runs well past the slack a
+    stated time gets to the end of that day (case01 C11, 10:05 p.m. to midnight). An end the
+    model sets anywhere else ("9:02 to 9:40 p.m.") is a bound the words do not write."""
+    day_end = datetime.combine(start.date() + timedelta(days=1), datetime.min.time())
+    return (
+        bool(_SEQUENCE_RE.search(_unquoted(_flat(_nfc(range_words)))))
+        and end == day_end
+        and end - start > 2 * TIME_SLACK
+    )
 
 
 def _clock_time_of_another_act(
@@ -2036,16 +2066,29 @@ def _clock_time_of_another_act(
     range of whole days is not refused here. With a joining word, only an open range read
     from the first act's time stays ("At 10:05 p.m. ... a call ..., and after that call
     PETROV wrote ...", 10:05 p.m. to midnight): its words hold the joining word and it runs
-    well past the slack a stated time gets, so the model's choice of words alone never keeps
-    a narrow range (Claude review on #283)."""
-    if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
+    well past the slack a stated time gets. `_window` asks this of the final range, after
+    code's own reading of the words replaces the model's ends, so the model's choice of words
+    alone never keeps a narrow range (Claude review on #283). A claim with a reply verb and
+    another act but no joining word ("... was sent ..., and PETROV replied ...") is refused
+    too, with no open-range exception."""
+    bare_range = _unquoted(_flat(_nfc(range_words)))
+    if not _ANY_TIME_RE.search(bare_range):
         return False
-    if _ANSWERED_QUOTE_RE.search(_flat(_nfc(claim_text))):
+    flat_claim = _flat(_nfc(claim_text))
+    bare_claim = _unquoted(flat_claim)
+    if _ANSWERED_QUOTE_RE.search(flat_claim) or (
+        _ASKED_QUOTE_RE.search(flat_claim) and _REPLY_VERB_RE.search(bare_claim)
+    ):
         return True
-    if not _SEQUENCE_RE.search(_unquoted(_flat(_nfc(claim_text)))):
-        return False
-    open_after = _SEQUENCE_RE.search(_flat(_nfc(range_words))) and end - start > 2 * TIME_SLACK
-    return not open_after
+    if not _SEQUENCE_RE.search(bare_claim):
+        # a reply to another act with no joining word: only for a quoted message, since a
+        # call "that was answered" is one act with its own time
+        return bool(
+            _QUOTE_SPAN_RE.search(flat_claim)
+            and _REPLY_VERB_RE.search(bare_claim)
+            and _FIRST_ACT_RE.search(bare_claim)
+        )
+    return not _open_after_joining_word(range_words, start, end)
 
 
 # What a message refers to is another act, and when the claim times it ("the message ... was
@@ -8137,10 +8180,6 @@ class LocalAssumptionFiller:
             end = datetime.fromisoformat(w.end)
         except ValueError:
             raise Reject("window start or end is not 'YYYY-MM-DDTHH:MM'") from None
-        if _clock_time_of_another_act(claim_text, w.as_written, start, end):
-            raise Reject(
-                "the claim times one act from another, so its stated time is not this one's"
-            )
         if start.tzinfo is not None or end.tzinfo is not None:
             raise Reject("window times must be wall-clock, without an offset")
         # The zone comes from the document's words, never the model's: "11:11 a.m. EDT" is
@@ -8197,7 +8236,14 @@ class LocalAssumptionFiller:
         # claim's range, and the model's, held to the claim's dates by check_window, stands.
         # Read as written, "March 9, 2026" would search an absence on one day of four (Codex
         # on #211).
-        plain = stated_windows(w.as_written, f"{claim_text}\n{para}")
+        # An open range from the first act's time is the model's, held to the claim's dates by
+        # check_window: code's reading of "At 10:05 p.m." would give the second act the first
+        # act's minute (filler 16, case01 C11).
+        plain = (
+            None
+            if _open_after_joining_word(w.as_written, start, end)
+            else stated_windows(w.as_written, f"{claim_text}\n{para}")
+        )
         stated: tuple[datetime, ...] = ()
         if (
             plain is not None
@@ -8215,6 +8261,12 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
+        # Asked of the final range, after code's reading of the words replaced the model's
+        # ends: a model's open end never keeps code's narrow reading (Claude review on #283).
+        if _clock_time_of_another_act(claim_text, w.as_written, start, end):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
+            )
         return self._zoned_window(zone, start, end, device_ids, w.as_written.strip(), stated)
 
     def _zoned_window(

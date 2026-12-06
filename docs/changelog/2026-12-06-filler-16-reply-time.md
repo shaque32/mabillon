@@ -6,26 +6,34 @@
   p.m.' gave the question the answer's time. In `core/audit/assumption_filler.py` (assumption
   filler 15 to 16) a clock-time range, for any template and claim type, on the model's path and
   on code's own stated-range path, is now refused when:
-  - the claim joins two acts in order (", after which", "after that", "followed by", "and
-    then", ". Then", "; then", "subsequently", "whereupon", "to which", "in response"), unless
-    the range is an open range read from the first act's time: its own words hold the joining
-    word and it runs past twice the 15-minute slack ("and after that call", 10:05 p.m. to
-    midnight, case01 C11). The model's choice of range words alone never keeps a narrow range;
+  - the claim joins two acts in order (", after which", "after that", "followed by", "then",
+    "subsequently", "whereupon", "to which", "in response"), unless the range is an open range
+    read from the first act's time: its own words hold the joining word and it runs from the
+    first act's time to the end of that day ("and after that call", 10:05 p.m. to midnight,
+    case01 C11). Code's narrow reading of "At 10:05 p.m." no longer replaces that open range,
+    and the check is asked of the final range, so a model's end short of the day's end never
+    keeps the first act's minute;
+  - the claim quotes a message and has a reply verb ("replied", "responded", "answered",
+    "reacted", "wrote back") and another act ("sent", "received", "called", "asked", ...) with
+    no joining word ('a picture was sent ..., and PETROV replied "..."');
   - the quoted message is what an answer or a reply answered: right after a message's noun or
-    a possessive ('answered X's question "..."', "replied to X's message '...'", 'in response
-    to X's "..."'). A quote after anything else is the reply's own words ('replied to the
+    a possessive, curly marks included ('answered X's question "..."', "a reply to X's message
+    '...'", 'in response to X's "..."', 'answered the question X sent, "..."'), or after
+    "asked" in a claim with a reply verb ('When X asked "...", Y answered'). A quote after
+    anything else is the reply's own words ('replied to the
     TARGET PHONE by iMessage: "..."') and keeps its time.
   "answered" is also another act on a quoted message for code's own time row, as "replied"
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
 - Where: PR #283
 - Verified: `tests/test_fill_quotes.py`: `test_a_reply_after_another_act_does_not_get_that_act_s_time`
-  (10 wordings), `test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time`,
-  `test_an_answer_does_not_date_the_question` (6) and
+  (14 wordings), `test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time`,
+  `test_a_window_with_an_offset_is_refused_not_a_crash`, `test_an_answer_does_not_date_the_question`
+  (10), `test_an_asked_question_with_an_answer_does_not_get_the_answer_s_time` and
   `test_a_reply_in_response_to_a_quoted_question_does_not_date_the_question` fail on filler 15
-  and pass; `test_one_act_with_its_own_time_keeps_it` (4), the joining-word and open-range
-  tests. `tests/test_fill*.py`, `tests/*filler*.py`, `tests/test_call_parties.py`,
-  `tests/test_fewer_calls.py`, `tests/test_changelog.py`: 1,501 passed.
+  and pass; `test_one_act_with_its_own_time_keeps_it` (4), `test_an_asked_question_alone_keeps_its_time`,
+  the joining-word and open-range tests. Tests matching fill, assum, filler, window, stated or
+  time: 2,056 passed.
   Free replay of the two spent v5 passes' stored answers (no model call, $0; the v5 phones and
   claims are development data now that v5 is scored), filler 15 against 16 on the same answers:
   only V150 and V068 change, both from tested to untested (no assumption kept); every verdict
@@ -36,7 +44,9 @@
 - Open: the refusal is broad: it reaches every claim type's clock-time range (a count or a
   call claim with a clock time and "followed by" loses its window too), and a joining word
   after the timed act's own quote (', then went offline') also holds the claim, a small
-  coverage cost in the safe direction. "after" alone joining two clauses ("after SUBJECT-3 sent
+  coverage cost in the safe direction; so does any quoted claim with a reply verb and another
+  act verb ("PETROV replied to the text REYES sent"), and "answered" anywhere stops code's own
+  time row as "replied" already did. "after" alone joining two clauses ("after SUBJECT-3 sent
   a picture, SUBJECT-2 wrote ...") is not read as a joining word, since "after 3:38 p.m." is a
   range of its own; a bare offset with no answer ("read it within a minute") still leaves the
   clock time to the first act, as filler 10 did. Checked on the spent v5 set and the synthetic
