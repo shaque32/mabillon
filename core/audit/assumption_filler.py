@@ -216,7 +216,13 @@ MAX_PROPOSALS = 8
 #      reads, keep the core event ('the phone number "X"', '"X" (a number)', "contact Marc
 #      Garage", '"X", who is his contact', '"X" on WhatsApp, his contact'), as filler 14's
 #      'the contact "X"' and 'the number "X"' do (Claude review on #279, 2026-11-25).
-FILLER_VERSION = "15"
+#  16: a clock time beside two acts joined in order (", after which X wrote", "followed by",
+#      "and then", "subsequently") is the first act's, so no range is read from it unless
+#      its own words hold the joining word; a quoted message an answer answered ('answered
+#      X's question "..."') does not get the answer's clock time, and "answered" is another
+#      act on a quoted message, as "replied" is (v5 fidelity audit, V150 and V068,
+#      2026-12-05).
+FILLER_VERSION = "16"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1980,6 +1986,7 @@ _ONE_DIRECTION_RE = re.compile(
 _OTHER_ACT_RE = re.compile(
     r"\b(?:deleted|deletes|deleting|forwarded|forwards|forwarding|read|viewed|opened|saved|"
     r"edited|copied|shared|archived|starred|pinned|screenshotted|replied|responded|reacted|"
+    r"answered|answering|answers|"
     r"recovered|found|located|retrieved|extracted|reviewed|discovered|refers|referred|"
     r"referring|refer)\b",
     re.IGNORECASE,
@@ -1992,6 +1999,235 @@ _RELATIVE_TIME_RE = re.compile(
     r"\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?|days?)\s+(?:of|after|before)\b",
     re.IGNORECASE,
 )
+# Two acts joined in order, one clock time (filler 16, v5 fidelity audit V150): "at
+# approximately 3:38 p.m., SUBJECT-3 sent a picture, after which SUBJECT-2 wrote "Got it."".
+# The clock time is the first act's; the second has only "after it". A day ("On March 12,
+# PETROV replied ..., and then wrote ...") dates both acts, and so does nothing here.
+_SEQUENCE_RE = re.compile(
+    r"\b(?:after|before|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|"
+    r"\bthen\b|\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|"
+    r"\bin\s+(?:response|reply)\b",
+    re.IGNORECASE,
+)
+# A quoted message that is what another act answered (filler 16, V068): 'answered SUBJECT-3's
+# question "Are you here yet?" within a minute, at about 3:04 p.m.'. The clock time is the
+# answer's, not the quoted question's. The quote is the answered message only right after a
+# message's noun or a possessive ("X's question "...", "X's "...""); after anything else it is
+# the reply's own words ('replied to the TARGET PHONE by iMessage: "..."', v5 V004 and V008),
+# and the clock time is theirs. The words between may hold a title's dot ("Mr."); the quote
+# opens with any mark `_QUOTE_SPAN_RE` reads, a straight single mark only where it is no
+# possessive.
+_QUOTE_OPEN = r"(?:\"|\u201c|\u2018|'(?!s\b))"
+_ANSWERED_QUOTE_RE = re.compile(
+    r"\b(?:answered|answering|answers|(?:replied|replying|replies|reply|responded|responding|"
+    r"responds|response|answer)(?:\s+(?:by|on|via|over|from|in)(?:\s+[\w.-]+){1,3})?\s+to|"
+    r"in\s+(?:response|reply)\s+to)\s+"
+    r"(?:(?!\b(?:by|via|with|using|over)\b)(?:[^\"\u201c\u201d\u2018\u2019;]|(?<=\w)\u2019(?=\w))){0,80}?"
+    r"(?:\b(?:questions?|messages?|texts?|requests?|quer(?:y|ies)|words?)"
+    r"(?:\s+(?!(?:with|saying|stating|writing|by|that|and|then)\b)[\w.'\u2019-]+){0,4}"
+    r"\s*[,:]?\s*"
+    r"|(?:['\u2019]s|s['\u2019])\s+)"
+    + _QUOTE_OPEN
+    # the quote right after the verb: 'responded to "are you close?"', 'answered "..."' (which
+    # may name either side's words); and 'REYES, who had written "..."' (Claude review on #283)
+    + r"|\b(?:(?:replied|replying|replies|responded|responding|responds)\s+to|answered|"
+    r"answering|answers)\s+"
+    + _QUOTE_OPEN
+    + r"|\b(?:who|which)\s+had\s+(?:written|sent|asked|texted|said)\b",
+    re.IGNORECASE,
+)
+# 'When REYES asked "are you close?", PETROV answered ...': with a reply verb in the claim, the
+# asked quote is the question, and the clock time the answer's.
+_ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN, re.I)
+# Words that start a second act (filler 16): a joining word, a "when", "once", "as soon as"
+# or "next" clause, or "within a minute". A clock time written before one is the first act's;
+# the act after it has no time of its own.
+_SECOND_ACT_RE = re.compile(
+    _SEQUENCE_RE.pattern
+    + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
+    + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
+    + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    re.IGNORECASE,
+)
+# A reply verb is a second act too, in a claim that quotes a message, when the claim names an
+# act or a quote before it: 'a picture arrived on the TARGET PHONE and PETROV replied "..."',
+# 'REYES's question "..." was answered by PETROV at 9:04'. A reply with nothing before it
+# ('SUBJECT-4 replied to the TARGET PHONE by iMessage: "..."', v5 V004, V008) is one act, and
+# the time is its own; so is a call "answered" in a claim that quotes nothing (v5 V060).
+_REPLY_VERB_RE = re.compile(
+    r"\b(?:replied|replies|replying|responded|responds|responding|answered|answers|answering|"
+    r"reacted|reacts|reacting|reply|response|responses|answer)\b|"
+    r"\b(?:wrote|writes|texted|texts|messaged|typed)\s+back\b",
+    re.IGNORECASE,
+)
+_ACT_BEFORE_REPLY_RE = re.compile(
+    r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
+    r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
+    r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
+    r"files?|emails?|requests?|links?)\b",
+    re.IGNORECASE,
+)
+
+
+# An act verb after another act verb, in a claim that quotes a message, starts a second act
+# too: 'REYES sent a picture and PETROV wrote "on my way"' (Claude review on #283).
+_SECOND_ACT_VERB_RE = re.compile(
+    r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
+    r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
+    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged)\b",
+    re.IGNORECASE,
+)
+
+
+_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which|who)\s+(?:\w+\s+)?$", re.IGNORECASE)
+
+
+def _second_act_at(flat_claim: str) -> int | None:
+    """Where the claim's second act starts (`_SECOND_ACT_RE`; in a claim that quotes a
+    message, a reply verb after another act or a quote, or an act verb after another act
+    verb), or None for a claim of one act."""
+    bare = _unquoted(flat_claim)
+    at = [m.start() for m in _SECOND_ACT_RE.finditer(bare)][:1]
+    quotes = list(_QUOTE_SPAN_RE.finditer(flat_claim))
+    if quotes:
+        for m in _REPLY_VERB_RE.finditer(bare):
+            before = bare[: m.start()]
+            if _ACT_BEFORE_REPLY_RE.search(before) or any(q.end() <= m.start() for q in quotes):
+                at.append(m.start())
+                break
+    # A participle or a relative clause describes the same act: 'sent SUBJECT-4 an iMessage
+    # ... asking, "..."', 'received a text that said "..."' (v5 V002, V013). In a claim with
+    # no quote too: 'REYES sent a picture and PETROV called REYES' (Claude review on #283).
+    verbs = [
+        m
+        for m in _SECOND_ACT_VERB_RE.finditer(bare)
+        if not m.group().casefold().endswith("ing")
+        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+    ]
+    if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
+        at.append(verbs[1].start())
+    return min(at) if at else None
+
+
+# Two acts the claim puts at one time: 'received a call ... at the same moment the SECOND
+# PHONE placed a call' (v5 V053). The one clock time dates both.
+_SAME_TIME_RE = re.compile(
+    r"\bat\s+(?:the\s+same|that\s+same|about\s+the\s+same)\s+(?:moment|time|minute)\b|"
+    r"\bsimultaneously\b",
+    re.IGNORECASE,
+)
+
+
+# Words that join forward: the act after them is later than the first act's time, so an
+# open range from it can test that act. "before which" points back and gets none.
+_FORWARD_RE = re.compile(
+    r"\b(?:after|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|\bthen\b|"
+    r"\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|\bin\s+(?:response|reply)\b",
+    re.IGNORECASE,
+)
+# Where a clause ends after a quote: a clock time past it belongs to the next clause.
+_CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
+
+
+def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
+    """Whether every clock time comes before the second act and before the end of the quoted
+    message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
+    call, not the quote."""
+    rest = _CLAUSE_END_RE.search(bare, quote_end, at)
+    cut = rest.start() if rest is not None else at
+    times = list(_ANY_TIME_RE.finditer(bare))
+    return all(m.end() <= at for m in times) and all(
+        m.end() <= cut or m.start() < quote_end for m in times
+    )
+
+
+def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
+    """Where the row's quote is in the claim: the one quoted span whose words are exactly the
+    quote, never a part of a word or of another quote ("pic" in "picture"). None when no span,
+    or more than one, holds it."""
+    want = " ".join(_nfc(quote).split()).casefold()
+    spans = [
+        (m.start(), m.end())
+        for m in _QUOTE_SPAN_RE.finditer(flat_claim)
+        if " ".join(m.group()[1:-1].split()).casefold() == want
+    ]
+    return spans[0] if len(spans) == 1 else None
+
+
+def _open_after_first_act(claim_text: str, range_words: str, quote: str) -> bool:
+    """Whether the range is open from the first act's time for the quoted message after it:
+    the range's own words hold the second act's word ("At 10:05 p.m. ... a call ..., and after
+    that call", case01 C11), the row's quote is the one quoted span after it, and every clock
+    time comes before it, and no quote is an answered one. `_window` then starts the range at
+    code's reading of the stated time and ends it at 6 a.m. the next day, never at an end the
+    model gives."""
+    if not _FORWARD_RE.search(_unquoted(_flat(_nfc(range_words)))) or not quote.strip():
+        return False
+    flat = _flat(_nfc(claim_text))
+    if _answers_a_quote(flat):
+        return False
+    at = _second_act_at(flat)
+    span = _quote_span(flat, quote)
+    bare = _unquoted(flat)
+    forward = _FORWARD_RE.search(bare)
+    return (
+        at is not None
+        and forward is not None
+        and forward.start() == at
+        and span is not None
+        and span[0] >= at
+        and all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
+    )
+
+
+def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
+    """Whether a clock-time range may belong to another act than the records it would time.
+    A range of whole days is not refused here: a day dates both acts. Refused: a quoted
+    message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
+    (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
+    one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
+    PETROV wrote "...", then went offline'), or a row with no quote (a call, an event) when
+    every clock time comes before the second act and the second act is a quoted message
+    (case01 C11's call). The open range for the act after the first is `_window`'s
+    (`_open_after_first_act`)."""
+    if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
+        return False
+    flat = _flat(_nfc(claim_text))
+    bare = _unquoted(flat)
+    if _answers_a_quote(flat):
+        return True
+    at = _second_act_at(flat)
+    if at is None:
+        return False
+    times_before = all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
+    if quote.strip():
+        span = _quote_span(flat, quote)
+        return not (
+            span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
+        )
+    # A row with no quote is the first act's only in a claim of exactly two acts whose second
+    # is the quoted message: one second-act word, no quote before it, a quote after it, and
+    # no call after it ('... and PETROV called REYES, saying "..."': the call is the second).
+    quotes = list(_QUOTE_SPAN_RE.finditer(flat))
+    return not (
+        times_before
+        and len(_SECOND_ACT_RE.findall(bare)) <= 1
+        and quotes
+        and all(q.start() >= at for q in quotes)
+        and not _CALL_WORD_RE.search(bare[at:])
+    )
+
+
+def _answers_a_quote(flat_claim: str) -> bool:
+    """Whether a quoted message in the claim is what an answer answered (`_ANSWERED_QUOTE_RE`,
+    or an asked quote in a claim with a reply verb)."""
+    return bool(
+        _ANSWERED_QUOTE_RE.search(flat_claim)
+        or (_ASKED_QUOTE_RE.search(flat_claim) and _REPLY_VERB_RE.search(_unquoted(flat_claim)))
+    )
+
+
 # What a message refers to is another act, and when the claim times it ("the message ... was
 # referring to the picture REYES sent at about 8:10 p.m.") the stated time may be that act's.
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
@@ -4941,16 +5177,19 @@ class LocalAssumptionFiller:
                     p.window,
                     device_ids,
                     tpl.id,
+                    p.quoted_text,
                 )
             except Reject as refused:
                 # The model's range is refused; use the range the claim states that day.
                 try:
-                    params["window"] = self._stated(claim, para, device_ids, tpl.id, p.window.start)
+                    params["window"] = self._stated(
+                        claim, para, device_ids, tpl.id, p.window.start, p.quoted_text
+                    )
                     code_made = True
                 except Reject as e:
                     raise Reject(f"{refused}, and {e}") from None
         elif "window" in tpl.required:
-            params["window"] = self._stated(claim, para, device_ids, tpl.id, None)
+            params["window"] = self._stated(claim, para, device_ids, tpl.id, None, p.quoted_text)
             code_made = True
 
         if (
@@ -5273,7 +5512,13 @@ class LocalAssumptionFiller:
         return sorted(accounts) if side == "accounts" else [side]
 
     def _stated(
-        self, claim: Claim, para: str, device_ids: list[str], template_id: str, near: str | None
+        self,
+        claim: Claim,
+        para: str,
+        device_ids: list[str],
+        template_id: str,
+        near: str | None,
+        quote: str = "",
     ) -> Any:
         """The claim's own stated range: the one on the model's start day, or its only one.
         Raises Reject when there is none, or more than one could be meant."""
@@ -5342,6 +5587,10 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
+        if _clock_time_of_another_act(claim.text, w.raw, quote):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
+            )
         check_window(
             w.start,
             w.end,
@@ -6401,7 +6650,14 @@ class LocalAssumptionFiller:
             return out
         sender = dict(senders[0].params)
         try:
-            window = self._stated(claim, para, sender.get("device_ids", []), "record_time", None)
+            window = self._stated(
+                claim,
+                para,
+                sender.get("device_ids", []),
+                "record_time",
+                None,
+                str(sender.get("quoted_text", "")),
+            )
         except Reject as e:
             self._drop(claim, None, f"record_time from the claim's date: {e}", None)
             return out
@@ -8061,6 +8317,7 @@ class LocalAssumptionFiller:
         w: _Window,
         device_ids: list[str],
         template_id: str,
+        quote: str = "",
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
@@ -8135,7 +8392,23 @@ class LocalAssumptionFiller:
         # on #211).
         plain = stated_windows(w.as_written, f"{claim_text}\n{para}")
         stated: tuple[datetime, ...] = ()
-        if (
+        open_after = _open_after_first_act(claim_text, w.as_written, quote)
+        if open_after:
+            # An open range from the first act's time, for the quoted message after it: its
+            # start is code's reading of the stated time, never the model's (held only to 15
+            # minutes of it), and its end is set below. Code's
+            # narrow reading of "At 10:05 p.m." alone would give the second act the first
+            # act's minute (filler 16, case01 C11).
+            if plain is None or len(plain) != 1 or plain[0].end - plain[0].start >= _DAY:
+                raise Reject("the open range after the first act's time is not one code reads")
+            # It ends at 6 a.m. the next day, as the signed case01 C11 key's range "after the
+            # 10:05 p.m. call" does: a reply after midnight is inside it, and a copy of the same
+            # words weeks later is not (Claude review on #283).
+            # At most 12 hours: a first act after midnight never runs into the next evening.
+            start, stated = plain[0].start, plain[0].stated
+            end = datetime.combine(start.date() + timedelta(days=1), datetime.min.time())
+            end = min(end + timedelta(hours=6), start + timedelta(hours=12))
+        elif (
             plain is not None
             and len(plain) == 1
             and (plain[0].start, plain[0].end) != (start, end)
@@ -8151,6 +8424,10 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
+        if not open_after and _clock_time_of_another_act(claim_text, w.as_written, quote):
+            raise Reject(
+                "the claim times one act from another, so its stated time is not this one's"
+            )
         return self._zoned_window(zone, start, end, device_ids, w.as_written.strip(), stated)
 
     def _zoned_window(
