@@ -2213,7 +2213,7 @@ def _main_clause_after_time(bare: str, pos: int) -> bool:
     start = m.start("subj")
     stop = _CLAUSE_STOP_RE.search(bare, start)
     end = len(bare) if stop is None else stop.start()
-    if _predicate_at(bare, m.end("subj"), end):
+    if _predicate_at(bare, m.end("subj"), end, bare[start : m.end("subj")]):
         return True
     # A bare subject set off by one modifier ('PETROV, using the TARGET PHONE, wrote', 'PETROV,
     # the defendant, wrote') takes its verb right after the modifier's closing comma
@@ -2225,63 +2225,81 @@ def _main_clause_after_time(bare: str, pos: int) -> bool:
     if mod is None or _MAIN_ACT_VERB_RE.search(bare, mod.start(), mod.end()):
         return False
     after = _CLAUSE_STOP_RE.search(bare, mod.end() + 1)
-    return _predicate_at(bare, mod.end() + 1, len(bare) if after is None else after.start())
+    return _predicate_at(
+        bare, mod.end() + 1, len(bare) if after is None else after.start(), bare[start:end]
+    )
 
 
 # The main clause's own verb: an act verb or a reply verb, never a reply noun ('his reply in
 # hand') (CodeRabbit review on #285).
 _MAIN_ACT_VERB_RE = re.compile(
-    _SECOND_ACT_VERB_RE.pattern
-    + r"|\b(?:replied|responded|answered|reacted|responds|reacts|replying|responding|answering|"
-    r"reacting)\b",
+    _SECOND_ACT_VERB_RE.pattern + r"|\b(?:replied|responded|answered|reacted|responds|reacts)\b",
     re.IGNORECASE,
+)
+# A reply verb's -ing form is the main verb only after a helper ('PETROV was replying'); after
+# a determiner it is part of a noun ('the answering machine') (CodeRabbit review on #285).
+_ING_REPLY_RE = re.compile(r"(?:replying|responding|answering|reacting)\b", re.IGNORECASE)
+_HELPERS = frozenset(
+    {"was", "were", "is", "are", "am", "be", "been", "being", "kept", "started", "began"}
 )
 # One word that may stand between the subject and its verb ('the night shift supervisor
-# wrote', 'PETROV from Chicago wrote', 'the chief of staff wrote', 'PETROV was replying'): at
-# most three, none a joining word, so 'REYES hung up before PETROV wrote' is not PETROV's
-# clause (CodeRabbit review on #285).
+# wrote', 'PETROV from Chicago wrote', 'the chief of staff wrote', 'PETROV was replying',
+# 'PETROV that night wrote'): at most three, none a joining word or a relative word, so
+# 'REYES hung up before PETROV wrote' and 'the man who REYES called wrote' are not the
+# subject's own clause (CodeRabbit review on #285).
 _GAP_WORD_RE = re.compile(
     r"\s*(?!(?:before|after|and|then|when|while|as|until|once|so|but|or|because|since|"
-    r"whereupon|who|whom|whose|which|that)\b)[\w.'\u2019-]+\s+",
+    r"whereupon|who|whom|whose|which)\b|that\b(?!\s+(?:night|morning|evening|afternoon|day|"
+    r"week|time)\b))[\w.'\u2019-]+\s+",
     re.IGNORECASE,
 )
 
 
-def _predicate_at(bare: str, start: int, end: int) -> bool:
+def _predicate_at(bare: str, start: int, end: int, subject: str) -> bool:
     """True when the main clause's act or reply verb follows `start` within bare[:end], with
     at most three words before it, none a joining word (`_GAP_WORD_RE`). The subject word
     itself never counts ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
     pos = start
+    words = subject.split()
     for _ in range(4):
         lead = re.compile(r"\s*").match(bare, pos, end)
-        if lead is not None and (
-            _MAIN_ACT_VERB_RE.match(bare, lead.end(), end)
-            or _finite_reply_at(bare, lead.end(), end)
-        ):
+        at = pos if lead is None else lead.end()
+        if _MAIN_ACT_VERB_RE.match(bare, at, end):
+            return True
+        if _FINITE_REPLY_RE.match(bare, at, end) and not _reply_is_noun(words):
+            return True
+        if _ING_REPLY_RE.match(bare, at, end) and words and words[-1].lower() in _HELPERS:
             return True
         word = _GAP_WORD_RE.match(bare, pos, end)
         if word is None:
             return False
+        words.append(word.group().strip())
         pos = word.end()
     return False
 
 
-# 'replies' and 'answers' are verbs after a name or a pronoun ('PETROV replies'), nouns after
-# a determiner or a possessive ('his replies in hand', "PETROV's answers") (CodeRabbit review
-# on #285).
+# 'replies' and 'answers' are verbs after a name or a pronoun ('PETROV replies', 'the chief of
+# staff replies'), nouns in a phrase that a determiner or a possessive opens ('his replies in
+# hand', 'his new replies', "PETROV's answers") (CodeRabbit review on #285).
 _FINITE_REPLY_RE = re.compile(r"(?:replies|answers)\b", re.IGNORECASE)
-_NOUN_BEFORE_RE = re.compile(
-    r"(?:\b(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|any|no|some|"
-    r"all|both|two|three|several|many|few)|['\u2019]s?)\s+$",
-    re.IGNORECASE,
-)
+_NOUN_OPENERS = frozenset(
+    {
+        "the", "a", "an", "his", "her", "their", "its", "my", "your", "our", "this", "that",
+        "these", "those", "any", "no", "some", "all", "both", "several", "many", "few",
+    }
+)  # fmt: skip
+_PREPOSITIONS = frozenset({"of", "from", "in", "at", "on", "with", "for", "by", "near", "to"})
 
 
-def _finite_reply_at(bare: str, pos: int, end: int) -> bool:
-    """True when 'replies' or 'answers' at `pos` is a verb, not a noun."""
-    return bool(_FINITE_REPLY_RE.match(bare, pos, end)) and not _NOUN_BEFORE_RE.search(
-        bare[max(0, pos - 40) : pos]
-    )
+def _reply_is_noun(words: list[str]) -> bool:
+    """True when the words before 'replies' or 'answers' open a noun phrase that runs up to
+    it: a determiner or a possessive with no preposition after it."""
+    last = -1
+    for i, w in enumerate(words):
+        low = w.lower()
+        if low in _NOUN_OPENERS or low.endswith(("'s", "\u2019s", "s'", "s\u2019")):
+            last = i
+    return last >= 0 and not any(w.lower() in _PREPOSITIONS for w in words[last + 1 :])
 
 
 def _second_act_at(flat_claim: str) -> int | None:
