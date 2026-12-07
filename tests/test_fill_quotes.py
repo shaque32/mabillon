@@ -1263,6 +1263,31 @@ def test_round_18_second_acts(text, leading):
     assert _clock_time_of_another_act(text, text if leading else A_910, MY_WAY)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Following 12 messages from REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        "REYES met PETROV on March 19, 2026. After the meeting at about 9:10 p.m. on March 19, "
+        f'2026, PETROV wrote "{MY_WAY}".',
+        f'Upon arrival of a picture at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'{A_910} REYES got a picture and PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_round_19_second_acts(text):
+    # nineteenth Claude review (#285): a count after "Following", a clause after a period,
+    # "arrival of", and "got" as an act verb
+    words = A_910 if text.startswith(A_910) else text
+    assert _clock_time_of_another_act(text, words, MY_WAY)
+
+
+def test_a_punctuation_only_quote_is_not_placed():
+    # nineteenth Claude review (#285)
+    from core.audit.assumption_filler import _quote_span
+
+    assert _quote_span('PETROV wrote "?"', "!") is None
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'

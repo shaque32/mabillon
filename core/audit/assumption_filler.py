@@ -231,7 +231,7 @@ MAX_PROPOSALS = 8
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
 #      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
 #      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
-#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 18 on #285).
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 19 on #285).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2061,7 +2061,7 @@ _ACT_VERBS = (
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
-    r"contacted|pinged|"
+    r"contacted|pinged|got|gets|typed|"
     r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
     r"(?<=\bto\s)reach"
 )
@@ -2099,9 +2099,10 @@ _SECOND_ACT_RE = re.compile(
 # 9:10 p.m. ..., after the meeting, PETROV wrote') the time is the main clause's (Claude review
 # rounds 9, 17 and 18 on #285).
 _LEADING_ACT_RE = re.compile(
-    r"(?:^|[,;:]\s*)\W*(?:after|following|upon|before|prior\s+to)\s+"
-    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d|midnight\b|noon\b))"
-    r"(?!(?:request|arrival|return|review|instruction|information)\b)",
+    r"(?:^|[,;:]\s*|[.!?]\s+)\W*(?:after|following|upon|before|prior\s+to)\s+"
+    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d{1,2}:\d{2}|"
+    r"\d{1,2}\s*[ap]\.?\s?m\b|midnight\b|noon\b))"
+    r"(?!(?:request|arrival|return|review|instruction|information)\b(?!\s+(?:of|from)\b))",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
@@ -2221,6 +2222,8 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
         return " ".join(re.sub(r"[\s,.;:!?\u2026]+$", "", _nfc(text)).split()).casefold()
 
     want = words(quote)
+    if not want:
+        return None  # a quote of punctuation alone is no quote code can place
     spans = [
         (m.start(), m.end())
         for m in _QUOTE_SPAN_RE.finditer(flat_claim)
