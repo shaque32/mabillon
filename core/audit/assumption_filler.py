@@ -2248,19 +2248,40 @@ _GAP_WORD_RE = re.compile(
 
 
 def _predicate_at(bare: str, start: int, end: int) -> bool:
-    """True when the main clause's act or reply verb follows `start` within bare[:end], with at
-    most three words before it, none a joining word (`_GAP_WORD_RE`). The subject word itself never counts
-    ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
+    """True when the main clause's act or reply verb follows `start` within bare[:end], with
+    at most three words before it, none a joining word (`_GAP_WORD_RE`). The subject word
+    itself never counts ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
     pos = start
     for _ in range(4):
         lead = re.compile(r"\s*").match(bare, pos, end)
-        if lead is not None and _MAIN_ACT_VERB_RE.match(bare, lead.end(), end):
+        if lead is not None and (
+            _MAIN_ACT_VERB_RE.match(bare, lead.end(), end)
+            or _finite_reply_at(bare, lead.end(), end)
+        ):
             return True
         word = _GAP_WORD_RE.match(bare, pos, end)
         if word is None:
             return False
         pos = word.end()
     return False
+
+
+# 'replies' and 'answers' are verbs after a name or a pronoun ('PETROV replies'), nouns after
+# a determiner or a possessive ('his replies in hand', "PETROV's answers") (CodeRabbit review
+# on #285).
+_FINITE_REPLY_RE = re.compile(r"(?:replies|answers)\b", re.IGNORECASE)
+_NOUN_BEFORE_RE = re.compile(
+    r"(?:\b(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|any|no|some|"
+    r"all|both|two|three|several|many|few)|['\u2019]s?)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _finite_reply_at(bare: str, pos: int, end: int) -> bool:
+    """True when 'replies' or 'answers' at `pos` is a verb, not a noun."""
+    return bool(_FINITE_REPLY_RE.match(bare, pos, end)) and not _NOUN_BEFORE_RE.search(
+        bare[max(0, pos - 40) : pos]
+    )
 
 
 def _second_act_at(flat_claim: str) -> int | None:

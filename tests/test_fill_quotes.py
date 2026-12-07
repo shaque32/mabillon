@@ -1344,6 +1344,10 @@ def test_a_punctuation_only_quote_is_not_placed():
             "at 9:10 p.m. on March 19, 2026",
         ),
         (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV replies "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
             f"After the meeting, at 9:10 p.m. on March 19, 2026, PETROV from Chicago wrote "
             f'"{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
@@ -1447,6 +1451,11 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
             f"After the meeting, at 9:10 p.m. on March 19, 2026, the man who REYES called wrote "
             f'"{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., his replies in hand, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
         ),
         (
             f'On March 19, 2026, AFTER REYES, AT 9:10 P.M., ANSWERED, PETROV WROTE "{MY_WAY}".',
