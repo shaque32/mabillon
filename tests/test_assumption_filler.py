@@ -250,9 +250,10 @@ CODE_ADDS: dict[str, list[tuple[str, CheckOutcome | None]]] = {
 }
 
 
-# C11's answer times the message from the call ("after that call", an open range): filler 16
-# leaves the act after the first with no range of its own
-# (`test_c11_s_open_range_is_left_untested`).
+# C11's answer times the message from the call ("after that call", an open range). Filler 17
+# gives the act after the first no range of its own, so on the model path C11 loses the
+# record_time FAIL that EXPECTED lists, the contradiction C11 is built to catch: a lost catch,
+# pinned in `test_c11_s_open_range_is_left_untested` and said in the filler 17 changelog.
 @pytest.mark.parametrize("cid", sorted(set(GOOD) - {"C11"}))
 def test_good_answers_become_checkable_assumptions(conn, cid):
     assumptions, filler, builder = build(conn, cid)
@@ -5276,11 +5277,16 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
 def test_c11_s_open_range_is_left_untested(conn):
     # "and after that call PETROV sent ...": "after" sets no end, so any end code chose could
     # fail a true claim with a reply sent later; the message's row is refused, and nothing
-    # times it with the call's minute either (filler 16, Claude review on #283)
+    # times it with the call's minute either (filler 17, Claude review on #283). The FAIL
+    # that EXPECTED lists for C11 is lost on the model path, and this test says so.
     assumptions, filler, _ = build(conn, "C11")
     assert not [a for a in assumptions if getattr(a.params, "window", None) is not None
                 and a.template_id == "record_time"]  # fmt: skip
     assert any("times one act from another" in d.reason for d in filler.drops), filler.drops
+    outcomes = [CHECKS[n].run(a, conn).outcome for a in assumptions
+                for n in TEMPLATES[a.template_id].checks]  # fmt: skip
+    assert CheckOutcome.FAIL in EXPECTED["C11"]
+    assert CheckOutcome.FAIL not in outcomes
 
 
 def test_c11_s_call_keeps_its_own_minute(conn):

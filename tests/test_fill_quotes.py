@@ -14,6 +14,7 @@ import pytest
 from core.audit.assumption_filler import (
     _MESSAGE_CUE_RE,
     LocalAssumptionFiller,
+    _clock_time_of_another_act,
     _without_claims_comma,
 )
 from core.audit.assumptions import TemplateAssumptionBuilder, is_code_made
@@ -902,6 +903,65 @@ def test_a_time_after_a_leading_first_act_is_not_the_reply_s(conn):
     window = W("at about 9:10 p.m. on March 19, 2026", "2026-03-19T21:02", "2026-03-19T21:17")
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(window))
     assert not _timed(made), _timed(made)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'standing next to REYES, PETROV wrote "{MY_WAY}".',
+        f'PETROV wrote "{MY_WAY}" at once.',
+        # ninth Claude review (#285): an event's noun after "after the" is no second act
+        f'the day after the RAID, PETROV wrote "{MY_WAY}".',
+        f'after the meeting, PETROV wrote "{MY_WAY}".',
+        # a "that" clause on a picture or a message is the same act
+        f'PETROV sent a message to REYES that said "{MY_WAY}".',
+        'PETROV wrote "Got it!" then went offline.',
+    ],
+)
+def test_next_to_and_at_once_are_no_second_act(conn, rest):
+    # sixth Claude review on #283
+    quote = "Got it" if "Got it" in rest else MY_WAY
+    props = _reply_props()
+    for p in props:
+        p["quoted_text"] = quote
+    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, props)
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'{AT_910} REYES phoned PETROV and PETROV replied "{MY_WAY}".',
+        f'{AT_910} REYES dialed PETROV and PETROV responded "{MY_WAY}".',
+        f'{AT_910} REYES reached PETROV, who replied "{MY_WAY}".',
+    ],
+)
+def test_a_reply_after_a_phoned_act_gets_no_clock_time(conn, text):
+    # ninth Claude review (#285): the call verbs are acts before a reply too
+    assert _clock_time_of_another_act(text, AT_910, MY_WAY)
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
+    assert "record_time" not in [t for t, _ in _timed(made)], _timed(made)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES sent a picture, after which calls were placed and PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture; after a call PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_later_call_does_not_get_the_first_act_s_minute(rest):
+    # ninth Claude review (#285): a call in the joining phrase is a second call when the first
+    # act is no call
+    text = f"{AT_910} {rest}"
+    assert _clock_time_of_another_act(text, AT_910, "")
+
+
+@pytest.mark.parametrize("join", ["after that call", "after the call"])
+def test_after_the_call_names_the_first_call(join):
+    # ninth Claude review (#285): "after the call" reads as "after that call" does
+    text = f'{AT_910} REYES called PETROV, and {join} PETROV wrote "{MY_WAY}".'
+    assert not _clock_time_of_another_act(text, AT_910, "")
 
 
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):

@@ -230,7 +230,9 @@ MAX_PROPOSALS = 8
 #      arrival and call verbs ("reached", "phoned", "dialed") and a leading "Following a
 #      call at ..." start a second act; "call" in "after that call" names the first act, so
 #      case01 C11's call keeps its minute; punctuation inside the marks is not part of the
-#      quote (Claude review round 8 on #283, 2026-12-07).
+#      quote (Claude review round 8 on #283, 2026-12-07). Round 9 (#285): "after the" starts
+#      a second act only before an act's noun; any "that"/"which" clause is the same act; a
+#      reply after "phoned" is a second act; the phrase's call is skipped only after a call.
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2055,8 +2057,11 @@ _SECOND_ACT_RE = re.compile(
     _SEQUENCE_RE.pattern
     + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
-    # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's
-    + r"|\b(?:following|after|upon)\s+(?:a|an|the|his|her|their|its)\s+(?=[a-z])"
+    # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
+    # an act's noun: "the day after the RAID" is no second act (Claude review on #285).
+    + r"|\b(?:following|after|upon)\s+(?:a|an|the|his|her|their|its)\s+(?:\w+\s+)?"
+    r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
+    r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
@@ -2075,6 +2080,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    r"reached|reaches|phoned|phones|dialed|dialled|dials|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2090,13 +2096,10 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"reaches|phoned|phones|dialed|dialled|dials)\b",
     re.IGNORECASE,
 )
-# A relative clause on the message itself is the same act ('a text that said "..."'); one on
-# a person ('sent to PETROV, who wrote "..."') is that person's own act (Claude review on #283).
-_RELATIVE_BEFORE_RE = re.compile(
-    r"\b(?:messages?|texts?|iMessages?|emails?|notes?|posts?|chats?|it)\s*,?\s+(?:that|which)\s+"
-    r"(?:\w+\s+)?$",
-    re.IGNORECASE,
-)
+# A "that" or "which" clause describes the same act ('a text that said "..."', 'a picture that
+# was sent by REYES'); a "who" clause on a person ('sent to PETROV, who wrote "..."') is that
+# person's own act (Claude review on #283 and #285).
+_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which)\s+(?:\w+\s+)?$", re.IGNORECASE)
 
 
 def _second_act_at(flat_claim: str) -> int | None:
@@ -2159,7 +2162,7 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     def words(text: str) -> str:
         # punctuation the claim puts inside the marks ("on my way," / "Got it.") is not part
         # of what the model quotes (Claude review on #283)
-        return " ".join(_nfc(text).split()).casefold().rstrip(",.;:")
+        return " ".join(_nfc(text).split()).casefold().rstrip(",.;:!?")
 
     want = words(quote)
     spans = [
@@ -2209,17 +2212,18 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
 
 
 def _after_second_act_phrase(bare: str, at: int) -> int:
-    """Where the words after the second act's own phrase begin: past "after that call" in
-    case01 C11, whose "call" names the first act, not a second call."""
+    """Where the words after the second act's own phrase begin, when that phrase's call is the
+    first act: past "after that call" or "after the call" in case01 C11. When the first act is
+    no call, a call in the phrase is a second call, and the words begin at the phrase (Claude
+    review on #285)."""
     m = _SECOND_ACT_RE.match(bare, at)
-    if m is None:
+    if m is None or not _CALL_WORD_RE.search(bare[:at]):
         return at
-    tail = (
-        re.match(r"\s+(?:phone\s+)?\w+", bare[m.end() :])
-        if re.search(r"(?:which|that|this)$", m.group(), re.IGNORECASE)
-        else None
-    )
-    return m.end() + (tail.end() if tail else 0)
+    end = m.end()
+    if re.search(r"(?:which|that|this)$", m.group(), re.IGNORECASE):
+        tail = re.match(r"\s+(?:phone\s+)?call\b", bare[end:], re.IGNORECASE)
+        end += tail.end() if tail else 0
+    return end
 
 
 def _answers_a_quote(flat_claim: str) -> bool:

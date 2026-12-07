@@ -11,9 +11,22 @@
     9:10 p.m., PETROV wrote ..." gives the time to the call, not the message;
   - "call" in "after that call" names the first act, so case01 C11's call row keeps 10:05
     p.m. (filler 16 refused it, against its own docstring);
-  - punctuation the claim puts inside the quote marks ("on my way,") is not part of the quote.
+  - punctuation the claim puts inside the quote marks ("on my way," / "Got it!") is not part
+    of the quote;
+  - ninth review round (on #285): "after the" or "following a" starts a second act only before
+    an act's noun (call, message, picture, ...), so "the day after the RAID" no longer refuses
+    a message's own time; a "that"/"which" clause is the same act again for any noun ('a
+    picture that was sent by REYES'), only a "who" clause on a person is a second act; "phoned",
+    "dialed" and "reached" count as an act before a reply ('REYES phoned PETROV and PETROV
+    replied "..."' no longer gives the reply the call's time); "after the call" names the first
+    call as "after that call" does, but only when the first act is a call ('REYES sent a
+    picture, after which calls were placed' no longer gives the calls the picture's minute).
 - Where: PR #285
-- Verified: 9 new or changed tests in `tests/test_fill_quotes.py` and
+- Verified: round 9: 4 new or widened tests (16 cases) in `tests/test_fill_quotes.py`, 6 of
+  them failing on the round 8 head 04dc44a, and the restored "next to" / "at once" test; filler
+  tests 887 passed; full suite less case02 passed except 16 encryption and recovery-key tests
+  that need sqlcipher3, which this container lacks (CI runs them); `make eval` and the free v5
+  replay identical to round 8. Round 8: 9 new or changed tests in `tests/test_fill_quotes.py` and
   `tests/test_assumption_filler.py` fail on main 39e3fa8 and pass. Tests matching fill,
   assum, filler, window, stated, time or call: 2,364 passed. `make eval` unchanged from main
   (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90 aggregate, false supported
@@ -21,7 +34,9 @@
   it). Free replay of the two spent v5 passes' stored answers ($0, no model call): against
   filler 15 only V150 and V068 change, as with filler 16; every verdict is unchanged.
   Cloud container, Linux x86_64, 2026-12-07.
-- Open: a model-filled claim shaped like case01 C11 now leaves the message untested (the
+- Open: a model-filled claim shaped like case01 C11 now loses the record_time FAIL its key
+  expects (a lost catch on the model path; `test_c11_s_open_range_is_left_untested` pins it)
+  and leaves the message untested (the
   signed C11 key carries an open range "after the 10:05 p.m. call" to 05:59 the next day);
   testing it safely needs a check that fails only on a record before the first act, which no
   check has today. The filler 16 entry's Open gaps still hold.
