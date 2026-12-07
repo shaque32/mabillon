@@ -1288,6 +1288,45 @@ def test_a_punctuation_only_quote_is_not_placed():
     assert _quote_span('PETROV wrote "?"', "!") is None
 
 
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        (f'{A_910} PETROV got sent a message reading "{MY_WAY}".', A_910),
+        (
+            f'Before long, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+    ],
+)
+def test_coderabbit_one_act_wordings_keep_their_time(text, words):
+    # CodeRabbit review on #285: "got" as a passive helper, "Before long", and a leading clause
+    # that ends before the clock time
+    assert not _clock_time_of_another_act(text, words, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        (f'After the meeting at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f'After the call on March 19, 2026, at 9:10 p.m., PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'Before the call at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+    ],
+)
+def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words):
+    # CodeRabbit review on #285: the controls for the clause-end rule
+    assert _clock_time_of_another_act(text, words, MY_WAY)
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'

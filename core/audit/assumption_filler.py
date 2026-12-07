@@ -2061,7 +2061,9 @@ _ACT_VERBS = (
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
-    r"contacted|pinged|got|gets|typed|"
+    r"contacted|pinged|typed|"
+    # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message')
+    r"(?:got|gets)(?!(?-i:\s+(?:[a-z]+ed|sent|told|rang|written|left)\b))|"
     r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
     r"(?<=\bto\s)reach"
 )
@@ -2102,7 +2104,17 @@ _LEADING_ACT_RE = re.compile(
     r"(?:^|[,;:]\s*|[.!?]\s+)\W*(?:after|following|upon|before|prior\s+to)\s+"
     r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d{1,2}:\d{2}|"
     r"\d{1,2}\s*[ap]\.?\s?m\b|midnight\b|noon\b))"
-    r"(?!(?:request|arrival|return|review|instruction|information)\b(?!\s+(?:of|from)\b))",
+    r"(?!(?:request|arrival|return|review|instruction|information)\b(?!\s+(?:of|from)\b))"
+    r"(?!long\b)",
+    re.IGNORECASE,
+)
+# A leading clause that ends before the clock time ('After the meeting, at 9:10 p.m. on March
+# 19, 2026, PETROV wrote', 'Before long, at 9:10 p.m., ...') leaves the time to the main
+# clause; a date's comma ('After the call on March 19, 2026, at 9:10 p.m.') does not end it
+# (CodeRabbit review on #285).
+_LEADING_CLAUSE_THEN_TIME_RE = re.compile(
+    r"[^,;:.!?]*,\s*(?:at\s+)?(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
+    r"(?:\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?\s?m\b|midnight\b|noon\b)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
@@ -2160,7 +2172,8 @@ def _second_act_at(flat_claim: str) -> int | None:
     at += [
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)
-        if first_time is None or m.start() < first_time.start()
+        if (first_time is None or m.start() < first_time.start())
+        and not _LEADING_CLAUSE_THEN_TIME_RE.match(bare, m.end())
     ][:1]
     quotes = list(_QUOTE_SPAN_RE.finditer(flat_claim))
     if quotes:
