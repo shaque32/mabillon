@@ -1317,6 +1317,15 @@ def test_a_punctuation_only_quote_is_not_placed():
             f'After the meeting, at 9:10 p.m. on March 19, 2026, someone wrote "{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
         ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, MAY wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the night shift supervisor "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
     ],
 )
 def test_coderabbit_one_act_wordings_keep_their_time(text, words):
