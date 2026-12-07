@@ -1,6 +1,6 @@
 ## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#285)
 - Changed: a follow-up to filler 16 (#283, merged as 39e3fa8), from Claude review round 8 on
-  #283 and rounds 9 to 16 on #285. In `core/audit/assumption_filler.py` (assumption filler 16
+  #283 and rounds 9 to 17 on #285. In `core/audit/assumption_filler.py` (assumption filler 16
   to 17), as the code stands at the PR head. Every change but the last refuses a clock time
   in more claims; the last finds a quote the claim punctuates inside its marks, which filler 16
   refused, and the position rule still decides whether that row keeps the time:
@@ -17,19 +17,24 @@
     'a picture, which PETROV forwarded', 'that had been sent', 'that was later forwarded'),
     while one whose verb follows at once, or after one of was/were/is/are/also/just/only/
     simply (never two words, so filler 16's one-word allowance only narrows), is the same act
-    ('a text that said', 'a picture that was sent by REYES'); "phoned", "dialed", "emailed",
-    "FaceTimed", "iMessaged", "DMed", "Snapchatted", "contacted", "pinged", and "reached" or
-    "reached out to" a person or their phone (not a place); a leading act phrase,
+    ('a text that said', 'a picture that was sent by REYES'), except a forward, share, post,
+    upload or delivery ('a picture that was forwarded to SMITH'); "phoned", "dialed",
+    "emailed", "FaceTimed", "iMessaged", "DMed", "Snapchatted", "contacted", "pinged", "left
+    ... a voicemail", "tried to reach", and "reached" or "reached out to" a person (a
+    capitalized name) or their phone, not a place; any claim that opens with "After",
+    "Following" or "Upon" (after its date at most) unless a bare time follows ("After 9:10
+    p.m.", "After midnight"); and elsewhere an act phrase,
     "Following/After/Upon" plus a determiner, possessive or participle and an act's noun
     (call, message, picture, FaceTime, voice note, DM, screenshot, ...), with up to four words
     between that are no act verb ("After the 10:05 p.m. call", "After the TARGET PHONE's brief
-    missed FaceTime", "After receiving pictures"), or plus talking, speaking, hanging up,
-    chatting or "receipt of"; never "the day after the RAID" or "sent the following message";
+    missed FaceTime", "After receiving pictures"; nouns include conversation, chat, exchange),
+    or plus talking, speaking, hanging up, chatting, hearing from, reading, seeing, viewing,
+    opening or "receipt of"; never "the day after the RAID" or "sent the following message";
   - punctuation, spaces and an ellipsis the claim puts inside the quote marks ("on my way,",
     "Got it!") are not part of the quote.
 - Where: PR #285
-- Verified: each review round's new tests fail on the round before and pass (rounds 9 to 16:
-  about 70 cases in `tests/test_fill_quotes.py`); filler tests 936 passed, 1 xfailed (C11,
+- Verified: each review round's new tests fail on the round before and pass (rounds 9 to 17:
+  about 80 cases in `tests/test_fill_quotes.py`); filler tests 946 passed, 1 xfailed (C11,
   strict, below). Full suite less case02 passed in the cloud container except encryption and
   recovery-key tests that need sqlcipher3, which it lacks (CI runs them). `make eval`
   unchanged from main (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90
@@ -46,8 +51,10 @@
   ('a picture that REYES sent'), and claims ending "after a text from SMITH" go untested.
   Older gaps, not fixed here: a whole-day range still dates both acts, so a reply after
   midnight to an 11:50 p.m. first act could fail a true claim (a fix must cover the model path
-  and code's tied-event day in `_stated`); a passive clause with another verb ('a picture that
-  was forwarded to SMITH the next day') is still read as the same act. The filler 16 entry's
+  and code's tied-event day in `_stated`); a passive clause with a verb other than forward,
+  share, post, upload or deliver ('a picture that was sent by SMITH', after "forwarded") is
+  still read as the same act; a trailing "followed" ('PETROV's text "..." followed') is not
+  read as a second act. The filler 16 entry's
   Open gaps still hold.
 - Affects: capabilities (which claims with a clock time code tests)
 - Status doc: pending: section 2 table, step 5 (Assumptions): in the filler 16 sentence, drop

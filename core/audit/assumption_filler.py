@@ -231,7 +231,7 @@ MAX_PROPOSALS = 8
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
 #      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
 #      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
-#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 16 on #285).
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 17 on #285).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2049,6 +2049,22 @@ _ANSWERED_QUOTE_RE = re.compile(
 # 'When REYES asked "are you close?", PETROV answered ...': with a reply verb in the claim, the
 # asked quote is the question, and the clock time the answer's.
 _ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN, re.I)
+# "reached" or "reached out to" a person or their phone, never a place ("reached the area near
+# the house"); a name is capitalized (Claude review rounds 12 to 17 on #285).
+_REACHED = (
+    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|"
+    r"her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][\w-]*)\b))"
+)
+# Finite act verbs (`_SECOND_ACT_VERB_RE`), shared with the leading act phrase's guard.
+_ACT_VERBS = (
+    r"sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
+    r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
+    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|"
+    r"contacted|pinged|"
+    r"left(?=\s+(?:[\w-]+\s+){0,2}(?:a|an)\s+(?:voicemail|message|note)\b)|"
+    r"(?<=\bto\s)reach"
+)
 # Words that start a second act (filler 16): a joining word, a "when", "once", "as soon as"
 # or "next" clause, or "within a minute". A clock time written before one is the first act's;
 # the act after it has no time of its own.
@@ -2061,16 +2077,23 @@ _SECOND_ACT_RE = re.compile(
     # possessive or a participle, with up to four words before it that are no act verb ("After
     # the 10:05 p.m. call", "After the TARGET PHONE's call"); never the adjective in "sent the
     # following message" (Claude review rounds 9 to 15 on #285).
-    + r"|\b(?:following|after|upon)\s+(?:talking|speaking|hanging\s+up|chatting|receipt\s+of)\b"
+    # A claim that opens with "After ..." or "Following ..." (after its date at most) times the
+    # act it names, unless the words are a bare time ("After 9:10 p.m., ..."), as in 'After a
+    # conversation with REYES at about 9:10 p.m., PETROV wrote "..."' (Claude review round 17).
+    + r"|^\W*(?:(?:on\s+)?(?-i:[A-Z][a-z]+)\s+\d{1,2},\s*\d{4},?\s+)?(?:after|following|upon)\s+"
+    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d|midnight\b|noon\b))"
+    + r"|\b(?:following|after|upon)\s+(?:talking|speaking|hanging\s+up|chatting|receipt\s+of|"
+    r"hearing\s+from|reading|seeing|viewing|opening)\b"
     + r"|(?<!\bthe\s)\b(?:following|after|upon)\s+(?:(?:(?:receiving|getting|placing|making|"
     r"taking|answering)\s+)?(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|"
-    r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:sent|sends|wrote|writes|texted|texts|messaged|"
-    r"called|calls|received|receives|replied|replies|said|says|told|tells|forwarded)\b)"
-    r"[\w:.-]+(?:['\u2019]s)?\s+){0,4}?|(?:receiving|getting|placing|making|taking|answering)"
+    r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:"
+    + _ACT_VERBS
+    + r"|replied|replies)\b)[\w:.-]+(?:['\u2019]s)?\s+){0,4}?|"
+    r"(?:receiving|getting|placing|making|taking|answering)"
     r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
-    r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?)\b"
-    + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?|conversations?|"
+    r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
@@ -2088,7 +2111,8 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))|phoned|dialed|dialled|emailed|"
+    + _REACHED
+    + r"|phoned|dialed|dialled|emailed|"
     r"e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|contacted|pinged|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
@@ -2099,13 +2123,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
 # An act verb after another act verb, in a claim that quotes a message, starts a second act
 # too: 'REYES sent a picture and PETROV wrote "on my way"' (Claude review on #283).
 _SECOND_ACT_VERB_RE = re.compile(
-    r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
-    r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
-    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|"
-    r"contacted|pinged)\b"
-    # "reached" a person or a phone, never a place ("reached the area near the house")
-    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))",
+    r"\b(?:" + _ACT_VERBS + r")\b|\b" + _REACHED,
     re.IGNORECASE,
 )
 # A "that" or "which" clause whose verb follows it at once, or after one of these words,
@@ -2114,6 +2132,9 @@ _SECOND_ACT_VERB_RE = re.compile(
 # that subject's act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV
 # forwarded'), and so is a "who" clause on a person ('sent to PETROV, who wrote "..."')
 # (Claude review on #283, #285).
+# A forward, share, post, upload or delivery is another act even in a "that was" clause ('a
+# picture that was forwarded to SMITH') (Claude review round 17 on #285).
+_ALWAYS_ANOTHER_ACT = frozenset({"forwarded", "shared", "posted", "uploaded", "delivered"})
 _RELATIVE_BEFORE_RE = re.compile(
     r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|just|only|simply)\s+)?$",
     re.IGNORECASE,
@@ -2140,7 +2161,10 @@ def _second_act_at(flat_claim: str) -> int | None:
         m
         for m in _SECOND_ACT_VERB_RE.finditer(bare)
         if not m.group().casefold().endswith("ing")
-        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+        and not (
+            _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+            and m.group().casefold() not in _ALWAYS_ANOTHER_ACT
+        )
     ]
     if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
         at.append(verbs[1].start())
@@ -2200,13 +2224,13 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     "...", then went offline'). A row with no quote is refused, since code cannot tell which
     act it times. The act after the first gets no range of its own: "after which" sets no end,
     so any end code chose could fail a true claim (Claude review on #283 and #285)."""
-    flat = _flat(_nfc(claim_text))
-    bare = _unquoted(flat)
-    at = _second_act_at(flat)
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
+    flat = _flat(_nfc(claim_text))
+    bare = _unquoted(flat)
     if _answers_a_quote(flat):
         return True
+    at = _second_act_at(flat)
     if at is None:
         return False
     if quote.strip():
