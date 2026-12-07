@@ -226,19 +226,13 @@ MAX_PROPOSALS = 8
 #      act, or a second finite act verb; only a row whose quote and times come before it
 #      keeps the time, and the act after "after which" got an open range to 6 a.m.
 #  17: the act after the first gets no range at all ("after which" writes no end, so any end
-#      could fail a true claim); a person's relative clause ('PETROV, who wrote "..."'),
-#      arrival and call verbs ("reached", "phoned", "dialed") and a leading "Following a
-#      call at ..." start a second act; "call" in "after that call" names the first act, so
-#      case01 C11's call keeps its minute; punctuation inside the marks is not part of the
-#      quote (Claude review round 8 on #283, 2026-12-07). Round 9 (#285): "after the" starts
-#      a second act only before an act's noun; any "that"/"which" clause is the same act; a
-#      reply after "phoned" is a second act; the phrase's call is skipped only after a call.
-#      Round 10: only "after the/that call" points back; "phones" is a noun; a possessive or
-#      participle may stand before the act's noun; "told X that" opens a second act.
-#      Round 11: "after the call" points back only to a call made or taken; up to three words
-#      before the act's noun; a that/which clause is one act only when its verb follows at once.
-#      Round 12: "that had been sent" is an earlier act; a day range no longer dates the act
-#      after a first act with a clock time; "reached" a place is no act.
+#      could fail a true claim), and a whole-day range does not date it when the first act has
+#      a clock time (it may fall past midnight). More second acts read: a "who" clause on a
+#      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
+#      'that had been sent'), "phoned", "dialed", "reached" a person, and a leading "Following
+#      (REYES's) call at ...". A quoteless row keeps the first act's time only with no call or
+#      picture after the second act word. Punctuation inside the marks is not part of the quote
+#      (Claude review round 8 on #283 and rounds 9 to 13 on #285, 2026-12-07).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2068,7 +2062,7 @@ _SECOND_ACT_RE = re.compile(
     # three words may stand before it ("After the 10:05 p.m. call", "his brief FaceTime call").
     + r"|\b(?:following|after|upon)\s+(?:(?:receiving|getting|placing|making|taking|answering)"
     r"\s+)?(?:(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|several|some|"
-    r"[\w-]+['\u2019]s)\s+(?:[\w:.-]+\s+){0,3}?)?"
+    r"[\w-]+['\u2019]s)\s+(?:(?!(?-i:[A-Z][A-Z0-9-]+)\b)[\w:.-]+\s+){0,3}?)?"
     r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
@@ -2089,7 +2083,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached|phoned|dialed|dialled|"
+    r"reached(?=\s+(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)|phoned|dialed|dialled|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2112,7 +2106,7 @@ _SECOND_ACT_VERB_RE = re.compile(
 # act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV forwarded'), and so is a
 # "who" clause on a person ('sent to PETROV, who wrote "..."') (Claude review on #283, #285).
 _RELATIVE_BEFORE_RE = re.compile(
-    r"\b(?:that|which)\s+(?:(?:was|were|is|are)\s+)?$",
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|then|just|only|later|\w+ly)\s+){0,2}$",
     re.IGNORECASE,
 )
 
@@ -2196,8 +2190,9 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
     one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
     PETROV wrote "...", then went offline'), or a row with no quote (a call, an event) when
-    every clock time comes before the second act and the second act is a quoted message
-    (case01 C11's call). The act after the first gets no range of its own: "after which" sets
+    every clock time comes before the second act, the second act is a quoted message, and no
+    call or picture comes after it (so case01 C11's call row, "and after that call", is
+    refused). The act after the first gets no range of its own: "after which" sets
     no end, so any end code chose could fail a true claim (Claude review on #283)."""
     flat = _flat(_nfc(claim_text))
     bare = _unquoted(flat)
@@ -2207,7 +2202,7 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         # act after it may fall past midnight, into another day ('At 11:50 p.m. on March 19
         # ..., after which PETROV wrote "..."'), and only the first act's row keeps the day
         # (Claude review round 12 on #285).
-        if at is None or not any(m.end() <= at for m in _ANY_TIME_RE.finditer(bare)):
+        if at is None or not _dates_the_first_act(bare, at, range_words):
             return False
     elif _answers_a_quote(flat):
         return True
@@ -2221,58 +2216,45 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         )
     # A row with no quote is the first act's only in a claim of exactly two acts whose second
     # is the quoted message: one second-act word, no quote before it, a quote after it, and
-    # no call after it ('... and PETROV called REYES, saying "..."': the call is the second).
+    # no call or picture after it ('... and PETROV called REYES, saying "..."': the call is
+    # the second; so is a call in "after that call", which may name either act, and a picture
+    # sent with a caption) (Claude review rounds 8 to 13 on #283 and #285).
     quotes = list(_QUOTE_SPAN_RE.finditer(flat))
     return not (
         times_before
         and len(_SECOND_ACT_RE.findall(bare)) <= 1
         and quotes
         and all(q.start() >= at for q in quotes)
-        and not _CALL_WORD_RE.search(bare, _after_second_act_phrase(bare, at))
+        and not _CALL_WORD_RE.search(bare, at)
+        and not _MEDIA_WORD_RE.search(bare, at)
     )
 
 
-# A call made or taken, the first act that "after that call" can point back to: never "to
-# call him", "the call log" or "a group called CREW" (Claude review round 11 on #285).
-_CALL_ACT_RE = re.compile(
-    r"\b(?:called|phoned|rang|dialed|dialled)\b|\b(?:placed|received|made|answered|got|missed|"
-    r"took)\s+(?:a|an|the|one|his|her|their|its)\s+(?:[\w-]+\s+){0,2}?call\b(?!\s+(?:log|"
-    r"history|list|record)s?\b)",
+def _dates_the_first_act(bare: str, at: int, range_words: str) -> bool:
+    """Whether the range's day is the one written with the first act's clock time: before the
+    claim's first act verb, or within a few words of a clock time before the second act ('At
+    10:05 p.m. on March 14, 2026', 'at 11:50 p.m. on March 19'). A day written later with the
+    second act ('and on March 15, 2026 PETROV wrote') is its own (Claude review round 13)."""
+    day = _unquoted(_flat(_nfc(range_words))).strip(" ,.;:").casefold()
+    times = [m for m in _ANY_TIME_RE.finditer(bare) if m.end() <= at]
+    if not day or not times:
+        return False
+    first_verb = _SECOND_ACT_VERB_RE.search(bare)
+    head = first_verb.start() if first_verb else at
+    low = bare.casefold()
+    for d in re.finditer(re.escape(day), low[:at]):
+        if d.end() <= head or any(
+            0 <= d.start() - t.end() <= 30 or 0 <= t.start() - d.end() <= 30 for t in times
+        ):
+            return True
+    return False
+
+
+_MEDIA_WORD_RE = re.compile(
+    r"\b(?:pictures?|photos?|photographs?|images?|videos?|files?|attachments?|links?|"
+    r"screenshots?|captions?)\b",
     re.IGNORECASE,
 )
-_NAMED_BEFORE_RE = re.compile(
-    r"\b(?:group|chat|contact|account|app|thread|channel|company|business|place|someone|"
-    r"man|woman|person|number|entry|it)\s+$",
-    re.IGNORECASE,
-)
-
-
-def _names_a_call_act(before: str) -> bool:
-    """Whether the words before the second act name a call made or taken (`_CALL_ACT_RE`), not
-    a thing "called" something."""
-    return any(
-        not (m.group().casefold() == "called" and _NAMED_BEFORE_RE.search(before[: m.start()]))
-        for m in _CALL_ACT_RE.finditer(before)
-    )
-
-
-def _after_second_act_phrase(bare: str, at: int) -> int:
-    """Where the words after the second act's own phrase begin, when that phrase's call is the
-    first act: past "after that call" or "after the call" in case01 C11. When the first act is
-    no call, a call in the phrase is a second call, and the words begin at the phrase (Claude
-    review on #285)."""
-    m = _SECOND_ACT_RE.match(bare, at)
-    if m is None or not _names_a_call_act(bare[:at]):
-        return at
-    # "after the call" points back to the call already named; "after a call", "after his
-    # call", "after the second call" name another one (Claude review round 10 on #285)
-    if re.fullmatch(r"(?:after|following|upon)\s+the\s+(?:phone\s+)?call", m.group(), re.I):
-        return m.end()
-    if re.search(r"(?:which|that|this)$", m.group(), re.IGNORECASE):
-        tail = re.match(r"\s+(?:phone\s+)?call\b", bare[m.end() :], re.IGNORECASE)
-        if tail:
-            return m.end() + tail.end()
-    return at
 
 
 def _answers_a_quote(flat_claim: str) -> bool:

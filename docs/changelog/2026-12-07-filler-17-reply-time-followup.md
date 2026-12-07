@@ -10,8 +10,9 @@
   - "reached", "phoned" and "dialed" are act verbs, and in a leading "Following a call at
     about 9:10 p.m., PETROV wrote ..." the time is the call's: neither row gets a range, as the
     clock time comes after the second act starts (CodeRabbit on #285);
-  - "call" in "after that call" names the first act, so case01 C11's call row keeps 10:05
-    p.m. (filler 16 refused it, against its own docstring);
+  - (round 8 let "after that call" keep case01 C11's call row at 10:05 p.m.; rounds 9 to 13
+    kept finding wordings where that shortcut gave a later call or picture the first act's
+    minute, so round 13 removed it: the call row is refused, as #283 merged it);
   - punctuation the claim puts inside the quote marks ("on my way," / "Got it!") is not part
     of the quote;
   - ninth review round (on #285): "after the" or "following a" starts a second act only before
@@ -42,9 +43,17 @@
     second act (words before the act's noun need a determiner); "reached" is an act only with a
     person or a phone after it, not a place; and a whole-day range no longer dates the act after
     a first act with a clock time ('At 11:50 p.m. on March 19 ..., after which PETROV wrote':
-    the reply may fall past midnight), so that row is refused too.
+    the reply may fall past midnight), so that row is refused too;
+  - thirteenth review round (on #285): the "after that call" shortcut is gone (above); a
+    picture, file or link after the second act word keeps a quoteless row from the first act's
+    time; an all-caps name is no word before an act's noun ("the day after the RAID PETROV
+    sent"); an adverb may stand in a same-act clause ("a text that also said"); the day-range
+    refusal applies only to the day written with the first act's clock time; and C11 stays in
+    the good-answers test as a strict xfail.
 - Where: PR #285
-- Verified: round 12: 3 new tests (4 cases), all failing on 1f97b8b; filler tests 915 passed;
+- Verified: round 13: 3 new or flipped tests (6 cases) and the C11 call test flipped, all
+  failing on 8b63064; filler tests 920 passed, 1 xfailed (C11, strict); `make eval` and the
+  free v5 replay identical to round 8. Round 12: 3 new tests (4 cases), all failing on 1f97b8b; filler tests 915 passed;
   `make eval` and the free v5 replay identical to round 8. Round 11: 3 new tests (13 cases), all failing on 11265d2; filler tests 911
   passed; `make eval` and the free v5 replay identical to round 8. Round 10: 3 new tests (9 cases) in `tests/test_fill_quotes.py`, all failing on
   10b33d3; `test_c11_s_open_range_is_left_untested` now pins every check the good-answers test
@@ -63,8 +72,7 @@
   Cloud container, Linux x86_64, 2026-12-07.
 - Open: a model-filled claim shaped like case01 C11 now loses the record_time FAIL its key
   expects (a lost catch on the model path; `test_c11_s_open_range_is_left_untested` pins it)
-  and leaves the message untested (the
-  signed C11 key carries an open range "after the 10:05 p.m. call" to 05:59 the next day);
+  and leaves the message and the call untested (the signed C11 key carries an open range "after the 10:05 p.m. call" to 05:59 the next day);
   testing it safely needs a check that fails only on a record before the first act, which no
   check has today. The filler 16 entry's Open gaps still hold. A claim that quotes nothing and
   ends with "after a text from SMITH" or "upon receiving the message" now leaves its call or

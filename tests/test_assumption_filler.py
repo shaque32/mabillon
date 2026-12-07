@@ -253,8 +253,24 @@ CODE_ADDS: dict[str, list[tuple[str, CheckOutcome | None]]] = {
 # C11's answer times the message from the call ("after that call", an open range). Filler 17
 # gives the act after the first no range of its own, so on the model path C11 loses the
 # record_time FAIL that EXPECTED lists, the contradiction C11 is built to catch: a lost catch,
-# pinned in `test_c11_s_open_range_is_left_untested` and said in the filler 17 changelog.
-@pytest.mark.parametrize("cid", sorted(set(GOOD) - {"C11"}))
+# marked xfail (strict) here, pinned in `test_c11_s_open_range_is_left_untested` and said in
+# the filler 17 changelog.
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(
+            c,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="filler 17: the act after the first gets no range, so C11's record_time"
+                " FAIL is lost on the model path (test_c11_s_open_range_is_left_untested)",
+            ),
+        )
+        if c == "C11"
+        else c
+        for c in sorted(GOOD)
+    ],
+)
 def test_good_answers_become_checkable_assumptions(conn, cid):
     assumptions, filler, builder = build(conn, cid)
     assert not filler.drops, filler.drops
@@ -5292,12 +5308,11 @@ def test_c11_s_open_range_is_left_untested(conn):
     assert EXPECTED["C11"] == [CheckOutcome.FAIL]  # the catch the model path loses
 
 
-def test_c11_s_call_keeps_its_own_minute(conn):
-    # eighth Claude review on #283: "call" in "after that call" names the first act, so the
-    # call row (no quote, every clock time before "after that") keeps 10:05 p.m.
+def test_c11_s_call_row_is_refused_too(conn):
+    # thirteenth Claude review (#285): "after that call" may name the first call or another,
+    # so the call row (no quote) is refused as #283 merged it; filler 17 round 8 had kept it
     window = W("At 10:05 p.m. on March 14, 2026", "2026-03-14T22:05", "2026-03-14T22:06")
     props = [P("record_time", people=["REYES"], channels=["call"], window=window)]
     made, filler, _ = build(conn, "C11", {"C11": props})
-    assert any(a.template_id == "record_time" and a.params.window is not None for a in made), (
-        filler.drops
-    )
+    assert not [a for a in made if a.template_id == "record_time" and a.params.window is not None]
+    assert any("times one act from another" in d.reason for d in filler.drops), filler.drops

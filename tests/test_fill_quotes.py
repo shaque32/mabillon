@@ -963,10 +963,11 @@ def test_a_later_call_does_not_get_the_first_act_s_minute(rest):
 
 
 @pytest.mark.parametrize("join", ["after that call", "after the call"])
-def test_after_the_call_names_the_first_call(join):
-    # ninth Claude review (#285): "after the call" reads as "after that call" does
+def test_after_the_call_may_name_either_call(join):
+    # ninth and thirteenth Claude reviews (#285): "after that call" may name the first call or
+    # a call after it, so a row with no quote is refused either way
     text = f'{AT_910} REYES called PETROV, and {join} PETROV wrote "{MY_WAY}".'
-    assert not _clock_time_of_another_act(text, AT_910, "")
+    assert _clock_time_of_another_act(text, AT_910, "")
 
 
 A_910 = "At 9:10 p.m. on March 19, 2026,"
@@ -1082,6 +1083,40 @@ def test_a_day_does_not_date_the_act_after_a_late_first_act():
     assert _clock_time_of_another_act(after, day, MY_WAY)
     assert not _clock_time_of_another_act(first, day, MY_WAY)
     assert not _clock_time_of_another_act(no_time, day, MY_WAY)
+
+
+A_1005 = "At 10:05 p.m. on March 14, 2026,"
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f"REYES called PETROV, and after that call PETROV sent a picture with the caption "
+        f'"{MY_WAY}".',
+        f'the user called SMOKE got a picture, and after the call PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_picture_or_call_after_the_second_act_word_keeps_no_quoteless_time(rest):
+    # thirteenth Claude review (#285)
+    assert _clock_time_of_another_act(f"{A_1005} {rest}", A_1005, "")
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "quote"),
+    [
+        (f"{A_1005} the day after the RAID PETROV sent messages to REYES.", A_1005, ""),
+        (f'{A_1005} PETROV sent REYES a text that also said "{MY_WAY}".', A_1005, MY_WAY),
+        (
+            f'{A_1005} REYES sent a picture, and on March 15, 2026 PETROV wrote "{MY_WAY}".',
+            "on March 15, 2026",
+            MY_WAY,
+        ),
+    ],
+)
+def test_one_act_wordings_keep_their_time(text, words, quote):
+    # thirteenth Claude review (#285): an all-caps name is no word before an act's noun, an
+    # adverb may stand in a relative clause, and the second act's own day is its own
+    assert not _clock_time_of_another_act(text, words, quote)
 
 
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
