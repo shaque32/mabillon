@@ -2136,7 +2136,7 @@ _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     rf"(?!{_ZONE}|(?:Eastern|Central|Mountain|Pacific)\b|(?:Monday|Tuesday|Wednesday|Thursday|"
     r"Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|"
     r"October|November|December)\b\s*[,\d])"
-    r"(?:(?-i:[A-Z])\w*\b|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
+    r"(?P<subj>(?-i:[A-Z])\w*\b|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
     r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)"
     r"(?!(?:\s+[\w-]+){0,2}?\s+(?:time|night|evening|morning|afternoon|day|week|hour)s?\s*,)",
     re.IGNORECASE,
@@ -2186,6 +2186,22 @@ _RELATIVE_BEFORE_RE = re.compile(
 )
 
 
+def _main_clause_after_time(bare: str, pos: int) -> bool:
+    """True when the leading clause at `pos` ends at a comma right before a clock time that
+    opens the main clause (`_LEADING_CLAUSE_THEN_TIME_RE`), and that main clause's act verb
+    comes before its next comma: 'After the meeting, at 9:10 p.m., PETROV wrote'. A clause
+    that goes on past the time ('after REYES, at 9:10 p.m. Tuesday in Chicago, hung up,
+    PETROV wrote') still belongs to the leading act (CodeRabbit review on #285)."""
+    m = _LEADING_CLAUSE_THEN_TIME_RE.match(bare, pos)
+    if m is None:
+        return False
+    start = m.start("subj")
+    stop = re.compile(r"[,;:]").search(bare, start)
+    return bool(
+        _SECOND_ACT_VERB_RE.search(bare, start, len(bare) if stop is None else stop.start())
+    )
+
+
 def _second_act_at(flat_claim: str) -> int | None:
     """Where the claim's second act starts (`_SECOND_ACT_RE`; in a claim that quotes a
     message, a reply verb after another act or a quote, or an act verb after another act
@@ -2197,7 +2213,7 @@ def _second_act_at(flat_claim: str) -> int | None:
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)
         if (first_time is None or m.start() < first_time.start())
-        and not _LEADING_CLAUSE_THEN_TIME_RE.match(bare, m.end())
+        and not _main_clause_after_time(bare, m.end())
     ][:1]
     quotes = list(_QUOTE_SPAN_RE.finditer(flat_claim))
     if quotes:

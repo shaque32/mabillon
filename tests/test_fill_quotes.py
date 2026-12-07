@@ -1368,6 +1368,20 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
         ),
         (f'After REYES, at 9:10 p.m. Eastern, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
         (f'After REYES, at 9:10 p.m. Tuesday, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f"On March 17, 2026, after REYES, at 9:10 p.m. Tuesday in Chicago, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m. Thursday (March 19), hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After REYES, at 9:10 p.m. that night in Chicago, hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
         (f'{A_910} PETROV got encrypted pictures and later wrote "{MY_WAY}".', A_910),
     ],
 )
