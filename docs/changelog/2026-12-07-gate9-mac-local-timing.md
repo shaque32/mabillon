@@ -34,4 +34,6 @@
   and replace "A full local case01 run on current main has not been timed. Treat any local runtime
   as **unverified** until `eval/probe/time_case.py` is re-run on the Mac." with "A full local
   case01 run was timed on 2026-12-07 (main 39e3fa8, one run, gate 9): claim proposal 9 min 26 s,
-  audit 3 h 31 min, key evidence retrieved 6%."
+  audit 3 h 31 min, key evidence retrieved 6%." Rename that subsection's heading "**Local 14B
+  speed (unverified for today's code)**" to "**Local 14B speed (one timed case01 run on
+  2026-12-07; the other figures are per call or projected)**".
