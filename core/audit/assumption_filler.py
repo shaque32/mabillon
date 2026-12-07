@@ -2118,7 +2118,8 @@ _LEADING_ACT_RE = re.compile(
 # p.m., ...') does not end the clause. The clock time must open the main clause: a name, a
 # determiner or a pronoun follows it (after its date, if any), never a verb that ends the
 # leading clause ('after REYES, at 9:10 p.m., hung up, PETROV wrote' keeps the leading act).
-# A zone after the time ('9:10 p.m. (EDT)') is part of the time.
+# A zone after the time ('9:10 p.m. (EDT)') is part of the time; a zone, weekday, month or time
+# phrase after it ('our time', 'that night') never opens the main clause.
 _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     r"(?:[^,;:.!?]|\b(?:Mr|Mrs|Ms|Dr|Sgt|Det|Lt|Capt|Ofc|Jr|Sr|St)\.)*,\s*(?:at\s+)?"
     r"(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
@@ -2126,8 +2127,15 @@ _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     rf"(?:\s*\(?{_ZONE}\)?)?"
     r"(?:\s+on\s+(?:[A-Za-z]+,\s+)?(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|"
     r"\d{1,2}/\d{1,2}/\d{2,4}))?"
-    r",?\s+(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
-    r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)",
+    r",?\s+"
+    # never a zone, a weekday or a month, nor a time phrase ('our time', 'that night', 'the
+    # next day'): those still belong to the leading clause
+    rf"(?!{_ZONE}|(?:Eastern|Central|Mountain|Pacific|Monday|Tuesday|Wednesday|Thursday|"
+    r"Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\b)"
+    r"(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
+    r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)"
+    r"(?!(?:\s+[\w-]+){0,2}?\s+(?:time|night|evening|morning|afternoon|day|week|hour)s?\b)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
