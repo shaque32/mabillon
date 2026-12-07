@@ -7,8 +7,9 @@
     (false Contradicted). That row is now refused and the act goes untested;
   - a relative clause on a person ('a picture was sent to PETROV, who wrote "..."') starts a
     second act; one on the message ('a text that said "..."') is still the same act;
-  - "reached", "phoned" and "dialed" are act verbs, and a leading "Following a call at about
-    9:10 p.m., PETROV wrote ..." gives the time to the call, not the message;
+  - "reached", "phoned" and "dialed" are act verbs, and in a leading "Following a call at
+    about 9:10 p.m., PETROV wrote ..." the time is the call's: neither row gets a range, as the
+    clock time comes after the second act starts (CodeRabbit on #285);
   - "call" in "after that call" names the first act, so case01 C11's call row keeps 10:05
     p.m. (filler 16 refused it, against its own docstring);
   - punctuation the claim puts inside the quote marks ("on my way," / "Got it!") is not part
@@ -22,7 +23,7 @@
     call as "after that call" does, but only when the first act is a call ('REYES sent a
     picture, after which calls were placed' no longer gives the calls the picture's minute).
 - Where: PR #285
-- Verified: round 9: 4 new or widened tests (16 cases) in `tests/test_fill_quotes.py`, 6 of
+- Verified: round 9: 4 new or widened tests (18 cases) in `tests/test_fill_quotes.py`, 6 of
   them failing on the round 8 head 04dc44a, and the restored "next to" / "at once" test; filler
   tests 887 passed; full suite less case02 passed except 16 encryption and recovery-key tests
   that need sqlcipher3, which this container lacks (CI runs them); `make eval` and the free v5

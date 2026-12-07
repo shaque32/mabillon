@@ -898,7 +898,9 @@ def test_two_calls_at_the_same_moment_keep_the_time(conn):
 
 
 def test_a_time_after_a_leading_first_act_is_not_the_reply_s(conn):
-    # eighth Claude review on #283: "Following a call at about 9:10 p.m." times the call
+    # eighth Claude review on #283: the time in "Following a call at about 9:10 p.m." is the
+    # call's, not the message's; it comes after the second act starts, so code times neither
+    # row (CodeRabbit on #285)
     text = f'Following a call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".'
     window = W("at about 9:10 p.m. on March 19, 2026", "2026-03-19T21:02", "2026-03-19T21:17")
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(window))
@@ -948,6 +950,9 @@ def test_a_reply_after_a_phoned_act_gets_no_clock_time(conn, text):
     [
         f'REYES sent a picture, after which calls were placed and PETROV wrote "{MY_WAY}".',
         f'REYES sent a picture; after a call PETROV wrote "{MY_WAY}".',
+        # CodeRabbit on #285: "called" after "after that" is the second act, never skipped
+        f'PETROV received a picture and after that called REYES, saying "{MY_WAY}".',
+        f'REYES called PETROV and after that called SMITH, saying "{MY_WAY}".',
     ],
 )
 def test_a_later_call_does_not_get_the_first_act_s_minute(rest):
