@@ -1,4 +1,4 @@
-## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#PR)
+## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#285)
 - Changed: a follow-up to filler 16 (#283, merged as 39e3fa8), from an eighth Claude review
   round. In `core/audit/assumption_filler.py` (assumption filler 16 to 17):
   - the quoted message after a forward joining word ("after which", "and after that call")
@@ -12,7 +12,7 @@
   - "call" in "after that call" names the first act, so case01 C11's call row keeps 10:05
     p.m. (filler 16 refused it, against its own docstring);
   - punctuation the claim puts inside the quote marks ("on my way,") is not part of the quote.
-- Where: branch claude/project-thread-pe8xn9
+- Where: PR #285
 - Verified: 9 new or changed tests in `tests/test_fill_quotes.py` and
   `tests/test_assumption_filler.py` fail on main 39e3fa8 and pass. Tests matching fill,
   assum, filler, window, stated, time or call: 2,364 passed. `make eval` unchanged from main
