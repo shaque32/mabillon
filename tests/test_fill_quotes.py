@@ -1351,6 +1351,8 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
             f'After REYES, at 9:10 p.m. that night, hung up, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m.",
         ),
+        (f'AFTER REYES, AT 9:10 P.M. OUR TIME, HUNG UP, PETROV WROTE "{MY_WAY}".', "AT 9:10 P.M."),
+        (f'After REYES, at 9:10 p.m. Our Time, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
         (
             f'After REYES, at 9:10 p.m. the next day, hung up, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m.",

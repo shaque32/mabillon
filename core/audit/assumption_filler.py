@@ -2123,7 +2123,9 @@ _LEADING_ACT_RE = re.compile(
 _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     r"(?:[^,;:.!?]|\b(?:Mr|Mrs|Ms|Dr|Sgt|Det|Lt|Capt|Ofc|Jr|Sr|St)\.)*,\s*(?:at\s+)?"
     r"(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
-    r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?|midnight|noon)"
+    # the a.m. or p.m. is taken whole, never left for the main clause ('AT 9:10 P.M. OUR TIME')
+    r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\b\.?|(?!\s*[ap]\.?\s?m\b))|\d{1,2}\s*[ap]\.?\s?m\b\.?|"
+    r"midnight|noon)"
     rf"(?:\s*\(?{_ZONE}\)?)?"
     r"(?:\s+on\s+(?:[A-Za-z]+,\s+)?(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|"
     r"\d{1,2}/\d{1,2}/\d{2,4}))?"
@@ -2133,7 +2135,7 @@ _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     rf"(?!{_ZONE}|(?:Eastern|Central|Mountain|Pacific|Monday|Tuesday|Wednesday|Thursday|"
     r"Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|"
     r"October|November|December)\b)"
-    r"(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
+    r"(?:(?-i:[A-Z])\w*\b|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
     r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)"
     r"(?!(?:\s+[\w-]+){0,2}?\s+(?:time|night|evening|morning|afternoon|day|week|hour)s?\b)",
     re.IGNORECASE,
