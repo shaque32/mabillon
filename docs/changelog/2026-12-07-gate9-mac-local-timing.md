@@ -18,9 +18,18 @@
   case. The cloud half ran on `dfee448` and the local half on `39e3fa8`, which includes #283's
   assumption-filler changes, so the two halves are not on the same code.
 - Affects: performance (first timed local case01 on current main), customer-facing claims (pilot
-  readiness: gate 9 met); no capability or privacy change.
+  readiness: gate 9 met; `docs/PILOT_ONBOARDING.md` now states the measured synthetic-case
+  runtimes); no capability or privacy change.
 - Status doc: pending: section 11, change the gate count to "16 of 19 met" and add "Gate 9 is met:
   the local half was timed on 2026-12-07 on the MacBook Air M4 24 GB (main 39e3fa8, Qwen3-14B
   Q4_K_M: claim proposal 9 min 26 s, recall 85%; audit on the gold claims with the model filling
   the assumptions 3 h 31 min, key evidence retrieved 6%, accuracy not scored). Open for the first
   pilot: gate 16." This replaces the "Mac local half is open" clause from the 2026-12-06 entry.
+  Section 11, "Before a first real case": remove item 1 ("Time a full local case01 on the Mac")
+  and renumber. Section 7, "case01, real pipeline, simulated expert" table: replace the
+  "Qwen3-14B Q4 | not measured end to end on current code" row with this one line:
+  `| Qwen3-14B Q4_K_M, no sheet (model fills the assumptions) | not scored (2 contradicted, 3 supported, 15 unproven) | not scored | 3 h 31 min audit only (claim proposal of 9 min 26 s not included) | $0 | MacBook Air M4, 24 GB | 2026-12-07 |`
+  and replace "A full local case01 run on current main has not been timed. Treat any local runtime
+  as **unverified** until `eval/probe/time_case.py` is re-run on the Mac." with "A full local
+  case01 run was timed on 2026-12-07 (main 39e3fa8, one run, gate 9): claim proposal 9 min 26 s,
+  audit 3 h 31 min, key evidence retrieved 6%."

@@ -188,4 +188,6 @@ sample records and is case content.
 ## Not covered yet
 
 - No one outside the project has completed this kit on a clean Mac without help (pilot gate 11).
-- The runtime on the current version is not measured (pilot gate 9).
+- Runtime is measured only on the synthetic demo case, one run each (pilot gate 9): about 15 minutes
+  with cloud AI, and about 3 h 40 min on this computer on a MacBook Air M4 with 24 GB. A real case
+  with more records or claims takes longer; it is not measured yet.
