@@ -969,6 +969,50 @@ def test_after_the_call_names_the_first_call(join):
     assert not _clock_time_of_another_act(text, AT_910, "")
 
 
+A_910 = "At 9:10 p.m. on March 19, 2026,"
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES called PETROV; after a call from SMITH, PETROV wrote "{MY_WAY}".',
+        f'REYES called PETROV; after the second call, PETROV wrote "{MY_WAY}".',
+        f'REYES called PETROV; after his call to SMITH, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_another_call_after_the_first_does_not_get_its_minute(rest):
+    # tenth Claude review (#285): only "after the call" and "after that call" point back
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{A_910} REYES called PETROV on one of his two phones.",
+        f'{A_910} on one of his phones, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_phones_as_a_noun_is_no_second_act(text):
+    # tenth Claude review (#285): "phones" is a plural noun far more often than a verb
+    quote = MY_WAY if MY_WAY in text else ""
+    assert not _clock_time_of_another_act(text, A_910, quote)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'Following REYES\'s call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'After receiving a call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'{A_910} REYES told PETROV that SMITH wrote "{MY_WAY}".',
+        f'{A_910} REYES called PETROV so that SMITH sent "{MY_WAY}".',
+    ],
+)
+def test_a_possessive_participle_or_that_clause_starts_a_second_act(text):
+    # tenth Claude review (#285): the time is the call's or the telling's, not the message's
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'

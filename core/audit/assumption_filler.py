@@ -233,6 +233,8 @@ MAX_PROPOSALS = 8
 #      quote (Claude review round 8 on #283, 2026-12-07). Round 9 (#285): "after the" starts
 #      a second act only before an act's noun; any "that"/"which" clause is the same act; a
 #      reply after "phoned" is a second act; the phrase's call is skipped only after a call.
+#      Round 10: only "after the/that call" points back; "phones" is a noun; a possessive or
+#      participle may stand before the act's noun; "told X that" opens a second act.
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2059,7 +2061,8 @@ _SECOND_ACT_RE = re.compile(
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
     # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
     # an act's noun: "the day after the RAID" is no second act (Claude review on #285).
-    + r"|\b(?:following|after|upon)\s+(?:a|an|the|his|her|their|its)\s+(?:\w+\s+)?"
+    + r"|\b(?:following|after|upon)\s+(?:(?:receiving|getting|placing|making|taking|answering)"
+    r"\s+)?(?:a|an|the|his|her|their|its|[\w-]+['\u2019]s)\s+(?:\w+\s+)?"
     r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
@@ -2080,7 +2083,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached|reaches|phoned|phones|dialed|dialled|dials|"
+    r"reached|phoned|dialed|dialled|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2093,13 +2096,21 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|reached|"
-    r"reaches|phoned|phones|dialed|dialled|dials)\b",
+    r"phoned|dialed|dialled)\b",
     re.IGNORECASE,
 )
 # A "that" or "which" clause describes the same act ('a text that said "..."', 'a picture that
 # was sent by REYES'); a "who" clause on a person ('sent to PETROV, who wrote "..."') is that
 # person's own act (Claude review on #283 and #285).
 _RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which)\s+(?:\w+\s+)?$", re.IGNORECASE)
+# "that" after a verb of telling or after "so" opens a clause with its own act: 'REYES told
+# PETROV that SMITH wrote "..."', 'called PETROV so that SMITH sent ...' (Claude review round
+# 10 on #285).
+_THAT_CLAUSE_BEFORE_RE = re.compile(
+    r"\b(?:so|said|says|saying|told\s+[\w-]+|tells\s+[\w-]+|telling\s+[\w-]+)\s+that\s+"
+    r"(?:[\w-]+\s+)?$",
+    re.IGNORECASE,
+)
 
 
 def _second_act_at(flat_claim: str) -> int | None:
@@ -2122,7 +2133,10 @@ def _second_act_at(flat_claim: str) -> int | None:
         m
         for m in _SECOND_ACT_VERB_RE.finditer(bare)
         if not m.group().casefold().endswith("ing")
-        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+        and not (
+            _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+            and not _THAT_CLAUSE_BEFORE_RE.search(bare[: m.start()])
+        )
     ]
     if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
         at.append(verbs[1].start())
@@ -2219,11 +2233,15 @@ def _after_second_act_phrase(bare: str, at: int) -> int:
     m = _SECOND_ACT_RE.match(bare, at)
     if m is None or not _CALL_WORD_RE.search(bare[:at]):
         return at
-    end = m.end()
+    # "after the call" points back to the call already named; "after a call", "after his
+    # call", "after the second call" name another one (Claude review round 10 on #285)
+    if re.fullmatch(r"(?:after|following|upon)\s+the\s+(?:phone\s+)?call", m.group(), re.I):
+        return m.end()
     if re.search(r"(?:which|that|this)$", m.group(), re.IGNORECASE):
-        tail = re.match(r"\s+(?:phone\s+)?call\b", bare[end:], re.IGNORECASE)
-        end += tail.end() if tail else 0
-    return end
+        tail = re.match(r"\s+(?:phone\s+)?call\b", bare[m.end() :], re.IGNORECASE)
+        if tail:
+            return m.end() + tail.end()
+    return at
 
 
 def _answers_a_quote(flat_claim: str) -> bool:

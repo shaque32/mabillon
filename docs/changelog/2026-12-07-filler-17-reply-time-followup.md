@@ -21,9 +21,19 @@
     "dialed" and "reached" count as an act before a reply ('REYES phoned PETROV and PETROV
     replied "..."' no longer gives the reply the call's time); "after the call" names the first
     call as "after that call" does, but only when the first act is a call ('REYES sent a
-    picture, after which calls were placed' no longer gives the calls the picture's minute).
+    picture, after which calls were placed' no longer gives the calls the picture's minute);
+  - tenth review round (on #285): only "after the call" and "after that/which call" point back
+    to the first call ("after a call from SMITH", "after his call", "after the second call" are
+    another call); "phones", "dials" and "reaches" left the verb lists (mostly plural nouns:
+    "one of his two phones"); a possessive or a participle can stand before the act's noun
+    ("Following REYES's call at ...", "After receiving a call at ..."); a "that" after a verb
+    of telling or "so" opens a clause with its own act ('REYES told PETROV that SMITH wrote
+    "..."').
 - Where: PR #285
-- Verified: round 9: 4 new or widened tests (18 cases) in `tests/test_fill_quotes.py`, 6 of
+- Verified: round 10: 3 new tests (9 cases) in `tests/test_fill_quotes.py`, all failing on
+  10b33d3; `test_c11_s_open_range_is_left_untested` now pins every check the good-answers test
+  made for C11; filler tests 898 passed; `make eval` and the free v5 replay identical to round
+  8 (only V150, V068 change against filler 15; no verdict changes). Round 9: 4 new or widened tests (18 cases) in `tests/test_fill_quotes.py`, 6 of
   them failing on the round 8 head 04dc44a, and the restored "next to" / "at once" test; filler
   tests 887 passed; full suite less case02 passed except 16 encryption and recovery-key tests
   that need sqlcipher3, which this container lacks (CI runs them); `make eval` and the free v5

@@ -5279,14 +5279,17 @@ def test_c11_s_open_range_is_left_untested(conn):
     # fail a true claim with a reply sent later; the message's row is refused, and nothing
     # times it with the call's minute either (filler 17, Claude review on #283). The FAIL
     # that EXPECTED lists for C11 is lost on the model path, and this test says so.
-    assumptions, filler, _ = build(conn, "C11")
-    assert not [a for a in assumptions if getattr(a.params, "window", None) is not None
-                and a.template_id == "record_time"]  # fmt: skip
-    assert any("times one act from another" in d.reason for d in filler.drops), filler.drops
-    outcomes = [CHECKS[n].run(a, conn).outcome for a in assumptions
-                for n in TEMPLATES[a.template_id].checks]  # fmt: skip
-    assert CheckOutcome.FAIL in EXPECTED["C11"]
-    assert CheckOutcome.FAIL not in outcomes
+    # The good-answers test's checks, with C11's one model row refused: the builder rejects
+    # nothing, the filler drops only that row and then the claim (no usable record_time row),
+    # so code adds none of its own rows (sender, event) and the claim stays unproven.
+    assumptions, filler, builder = build(conn, "C11")
+    assert not builder.rejected, builder.rejected
+    reasons = [d.reason for d in filler.drops]
+    assert "times one act from another" in reasons[0], reasons
+    assert reasons[-1].startswith("no usable no_contact or record_time assumption"), reasons
+    assert all("times one act from another" in r for r in reasons[:-1]), reasons
+    assert assumptions == []
+    assert EXPECTED["C11"] == [CheckOutcome.FAIL]  # the catch the model path loses
 
 
 def test_c11_s_call_keeps_its_own_minute(conn):
