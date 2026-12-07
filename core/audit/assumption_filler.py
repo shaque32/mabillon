@@ -2186,6 +2186,21 @@ _RELATIVE_BEFORE_RE = re.compile(
 )
 
 
+_CLAUSE_STOP_RE = re.compile(r"[,;:]")
+# A main-clause subject that a modifier may follow: one name or a short "the ..." phrase, with
+# no preposition in it.
+_BARE_SUBJECT_RE = re.compile(
+    r"(?!.*\b(?:in|on|at|of|from|near|by|during|for|with)\b)[\w.'\u2019-]+(?:\s+[\w.'\u2019-]+){0,3}\s*",
+    re.IGNORECASE,
+)
+# One modifier between commas after that subject: a participle phrase ('using the TARGET
+# PHONE') or an appositive ('the defendant'), up to its closing comma.
+_SUBJECT_MODIFIER_RE = re.compile(
+    r"\s*(?:[A-Za-z]+ing\b|(?:the|a|an|his|her|their|its)\s)[^,;:.!?\"\u201c]*(?=,)",
+    re.IGNORECASE,
+)
+
+
 def _main_clause_after_time(bare: str, pos: int) -> bool:
     """True when the leading clause at `pos` ends at a comma right before a clock time that
     opens the main clause (`_LEADING_CLAUSE_THEN_TIME_RE`), and that main clause's act verb
@@ -2196,9 +2211,26 @@ def _main_clause_after_time(bare: str, pos: int) -> bool:
     if m is None:
         return False
     start = m.start("subj")
-    stop = re.compile(r"[,;:]").search(bare, start)
+    stop = _CLAUSE_STOP_RE.search(bare, start)
+    end = len(bare) if stop is None else stop.start()
+    if _main_act_between(bare, start, end):
+        return True
+    # A bare subject set off by one modifier ('PETROV, using the TARGET PHONE, wrote', 'PETROV,
+    # the defendant, wrote') takes its verb after the modifier's closing comma (CodeRabbit
+    # review on #285). A subject with more words ('Tuesday in Chicago, ...') never does.
+    if stop is None or stop.group() != "," or not _BARE_SUBJECT_RE.fullmatch(bare, start, end):
+        return False
+    mod = _SUBJECT_MODIFIER_RE.match(bare, stop.end())
+    if mod is None or _main_act_between(bare, mod.start(), mod.end()):
+        return False
+    after = _CLAUSE_STOP_RE.search(bare, mod.end() + 1)
+    return _main_act_between(bare, mod.end() + 1, len(bare) if after is None else after.start())
+
+
+def _main_act_between(bare: str, start: int, end: int) -> bool:
+    """True when an act verb or a reply verb ('PETROV replied') lies in bare[start:end]."""
     return bool(
-        _SECOND_ACT_VERB_RE.search(bare, start, len(bare) if stop is None else stop.start())
+        _SECOND_ACT_VERB_RE.search(bare, start, end) or _REPLY_VERB_RE.search(bare, start, end)
     )
 
 

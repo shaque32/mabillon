@@ -1,6 +1,6 @@
 ## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#285)
 - Changed: a follow-up to filler 16 (#283, merged as 39e3fa8), from Claude review round 8 on
-  #283, rounds 9 to 19 on #285 and seven CodeRabbit reviews. In `core/audit/assumption_filler.py` (assumption filler 16
+  #283, rounds 9 to 19 on #285 and eight CodeRabbit reviews. In `core/audit/assumption_filler.py` (assumption filler 16
   to 17), as the code stands at the PR head. Every change but the last refuses a clock time
   in more claims; the last finds a quote the claim punctuates inside its marks, which filler 16
   refused, and the position rule still decides whether that row keeps the time:
@@ -26,7 +26,7 @@
     "Before" or "Prior to" before the claim's first clock time, unless a clock time, midnight
     or noon follows ("After 9:10 p.m."), a lone "upon request" / "upon arrival", "Before long", or the clause
     ends at a comma right before a clock time that opens the main clause ("After the meeting, at 9:10 p.m., PETROV wrote",
-    a title's period and a zone such as "(EDT)" allowed, and the main clause may open with a pronoun such as "someone" or "you"; never "after REYES, at 9:10 p.m., hung up, ..." nor a zone, a weekday or month before a comma or number, or a time phrase ending at a comma such as "our time," or "that night," after the time, in any letter case; "MAY wrote" and "the night shift supervisor wrote" keep it; and the main clause's act verb must come before its next comma, so "Tuesday in Chicago, hung up, ..." stays with the leading act); and elsewhere an act phrase,
+    a title's period and a zone such as "(EDT)" allowed, and the main clause may open with a pronoun such as "someone" or "you"; never "after REYES, at 9:10 p.m., hung up, ..." nor a zone, a weekday or month before a comma or number, or a time phrase ending at a comma such as "our time," or "that night," after the time, in any letter case; "MAY wrote" and "the night shift supervisor wrote" keep it; and the main clause's act or reply verb must come before its next comma, so "Tuesday in Chicago, hung up, ..." stays with the leading act, except past one modifier after a bare subject: "PETROV, using the TARGET PHONE, wrote" and "PETROV, the defendant, wrote" keep it); and elsewhere an act phrase,
     "Following/After/Upon" plus a determiner, possessive or participle and an act's noun
     (call, message, picture, FaceTime, voice note, DM, screenshot, ...), with up to four words
     between that are no act verb ("After the 10:05 p.m. call", "After the TARGET PHONE's brief
@@ -38,7 +38,7 @@
     "Got it!") are not part of the quote.
 - Where: PR #285
 - Verified: each review round's new tests fail on the round before and pass (rounds 9 to 19 and
-  CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 981 passed, 1 xfailed (C11,
+  CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 989 passed, 1 xfailed (C11,
   strict, below). Full suite less case02 passed in the cloud container except encryption and
   recovery-key tests that need sqlcipher3, which it lacks (CI runs them). `make eval`
   unchanged from main (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90

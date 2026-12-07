@@ -1326,11 +1326,24 @@ def test_a_punctuation_only_quote_is_not_placed():
             f'wrote "{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
         ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV replied "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, PETROV, using the TARGET "
+            f'PHONE, wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m., PETROV, the defendant, wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
     ],
 )
 def test_coderabbit_one_act_wordings_keep_their_time(text, words):
-    # CodeRabbit review on #285: "got" as a passive helper, "Before long", and a leading clause
-    # that ends before the clock time
+    # CodeRabbit review on #285: "got" as a passive helper, "Before long", a leading clause
+    # that ends before the clock time, and a main clause with a reply verb or one modifier
     assert not _clock_time_of_another_act(text, words, MY_WAY)
 
 
@@ -1383,6 +1396,29 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
             "at 9:10 p.m.",
         ),
         (f'{A_910} PETROV got encrypted pictures and later wrote "{MY_WAY}".', A_910),
+        (
+            f'After REYES wrote "are you coming", at 9:10 p.m., PETROV replied "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After REYES, at 9:10 p.m., hung up, PETROV, using the TARGET PHONE, wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After REYES, at 9:10 p.m. Tuesday in Chicago, using his phone, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After the call, at 9:10 p.m., REYES, using his phone, hung up and PETROV wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m., PETROV, sending a picture, wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
     ],
 )
 def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words):
