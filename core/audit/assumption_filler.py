@@ -231,7 +231,7 @@ MAX_PROPOSALS = 8
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
 #      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
 #      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
-#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 17 on #285).
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 18 on #285).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2060,9 +2060,9 @@ _ACT_VERBS = (
     r"sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|"
+    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
     r"contacted|pinged|"
-    r"left(?=\s+(?:[\w-]+\s+){0,2}(?:a|an)\s+(?:voicemail|message|note)\b)|"
+    r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
     r"(?<=\bto\s)reach"
 )
 # Words that start a second act (filler 16): a joining word, a "when", "once", "as soon as"
@@ -2077,13 +2077,9 @@ _SECOND_ACT_RE = re.compile(
     # possessive or a participle, with up to four words before it that are no act verb ("After
     # the 10:05 p.m. call", "After the TARGET PHONE's call"); never the adjective in "sent the
     # following message" (Claude review rounds 9 to 15 on #285).
-    # A claim that opens with "After ..." or "Following ..." (after its date at most) times the
-    # act it names, unless the words are a bare time ("After 9:10 p.m., ..."), as in 'After a
-    # conversation with REYES at about 9:10 p.m., PETROV wrote "..."' (Claude review round 17).
-    + r"|^\W*(?:(?:on\s+)?(?-i:[A-Z][a-z]+)\s+\d{1,2},\s*\d{4},?\s+)?(?:after|following|upon)\s+"
-    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d|midnight\b|noon\b))"
-    + r"|\b(?:following|after|upon)\s+(?:talking|speaking|hanging\s+up|chatting|receipt\s+of|"
-    r"hearing\s+from|reading|seeing|viewing|opening)\b"
+    + r"|\b(?:following|after|upon|before)\s+(?:talking|speaking|hanging\s+up|chatting|"
+    r"receipt\s+of|hearing\s+from|reading|seeing|viewing|opening|calling|texting|messaging|"
+    r"phoning|dialing|dialling|emailing|e-mailing|sending|receiving|getting|FaceTiming|DMing)\b"
     + r"|(?<!\bthe\s)\b(?:following|after|upon)\s+(?:(?:(?:receiving|getting|placing|making|"
     r"taking|answering)\s+)?(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|"
     r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:"
@@ -2094,6 +2090,18 @@ _SECOND_ACT_RE = re.compile(
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
     r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?|conversations?|"
     r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    re.IGNORECASE,
+)
+# A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
+# clock time in the claim, times the act it names, unless the words are a bare time ("After 9:10
+# p.m., ..."): 'After a conversation with REYES at about 9:10 p.m., PETROV wrote "..."', 'On
+# Thursday, March 19, 2026, after calling REYES at 9:10 p.m., ...'. After the clock time ('At
+# 9:10 p.m. ..., after the meeting, PETROV wrote') the time is the main clause's (Claude review
+# rounds 9, 17 and 18 on #285).
+_LEADING_ACT_RE = re.compile(
+    r"(?:^|[,;:]\s*)\W*(?:after|following|upon|before|prior\s+to)\s+"
+    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d|midnight\b|noon\b))"
+    r"(?!(?:request|arrival|return|review|instruction|information)\b)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
@@ -2113,7 +2121,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     + _REACHED
     + r"|phoned|dialed|dialled|emailed|"
-    r"e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|contacted|pinged|"
+    r"e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|contacted|pinged|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2147,6 +2155,12 @@ def _second_act_at(flat_claim: str) -> int | None:
     verb), or None for a claim of one act."""
     bare = _unquoted(flat_claim)
     at = [m.start() for m in _SECOND_ACT_RE.finditer(bare)][:1]
+    first_time = _ANY_TIME_RE.search(bare)
+    at += [
+        m.start()
+        for m in _LEADING_ACT_RE.finditer(bare)
+        if first_time is None or m.start() < first_time.start()
+    ][:1]
     quotes = list(_QUOTE_SPAN_RE.finditer(flat_claim))
     if quotes:
         for m in _REPLY_VERB_RE.finditer(bare):

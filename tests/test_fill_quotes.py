@@ -1191,18 +1191,15 @@ def test_round_16_second_acts(text, quote):
     assert _clock_time_of_another_act(text, words, quote)
 
 
-A_1005_ = "At 10:05 p.m. on March 14, 2026,"
-
-
 @pytest.mark.parametrize(
     ("text", "leading"),
     [
-        (f'{A_1005_} Reyes reached out to Petrov, and Petrov replied "{MY_WAY}".', False),
-        (f'{A_1005_} Reyes reached Petrov and Petrov wrote "{MY_WAY}".', False),
-        (f'{A_1005_} REYES left PETROV a voicemail and PETROV wrote "{MY_WAY}".', False),
-        (f'{A_1005_} REYES tried to reach PETROV; PETROV wrote "{MY_WAY}".', False),
+        (f'{A_1005} Reyes reached out to Petrov, and Petrov replied "{MY_WAY}".', False),
+        (f'{A_1005} Reyes reached Petrov and Petrov wrote "{MY_WAY}".', False),
+        (f'{A_1005} REYES left PETROV a voicemail and PETROV wrote "{MY_WAY}".', False),
+        (f'{A_1005} REYES tried to reach PETROV; PETROV wrote "{MY_WAY}".', False),
         (
-            f"{A_1005_} REYES sent a picture that was forwarded to SMITH with the caption "
+            f"{A_1005} REYES sent a picture that was forwarded to SMITH with the caption "
             f'"{MY_WAY}".',
             False,
         ),
@@ -1226,13 +1223,13 @@ A_1005_ = "At 10:05 p.m. on March 14, 2026,"
 def test_round_17_second_acts(text, leading):
     # seventeenth Claude review (#285): capitalized names, a voicemail left, "tried to reach",
     # a forward in a "that was" clause, and any claim opening with "After ..." name two acts
-    assert _clock_time_of_another_act(text, text if leading else A_1005_, MY_WAY)
+    assert _clock_time_of_another_act(text, text if leading else A_1005, MY_WAY)
 
 
 @pytest.mark.parametrize(
     ("text", "words", "quote"),
     [
-        (f"{A_1005_} the day after the RAID PETROV posted messages to REYES.", A_1005_, ""),
+        (f"{A_1005} the day after the RAID PETROV posted messages to REYES.", A_1005, ""),
         (
             f'After midnight on March 19, 2026, PETROV wrote "{MY_WAY}".',
             "After midnight on March 19, 2026",
@@ -1244,6 +1241,26 @@ def test_round_17_one_act_wordings_keep_their_time(text, words, quote):
     # seventeenth Claude review (#285): every act verb guards the leading phrase; a bare time
     # after "After" is no act
     assert not _clock_time_of_another_act(text, words, quote)
+
+
+@pytest.mark.parametrize(
+    ("text", "leading"),
+    [
+        (
+            "On Thursday, March 19, 2026, after calling REYES at about 9:10 p.m., PETROV wrote "
+            f'"{MY_WAY}".',
+            True,
+        ),
+        (f'On March 19, 2026, PETROV wrote "{MY_WAY}" after calling REYES at 9:10 p.m.', True),
+        (f'Before the call at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".', True),
+        (f'{A_910} REYES DM\u2019d PETROV and PETROV wrote "{MY_WAY}".', False),
+        (f'{A_910} REYES left voicemails for PETROV and PETROV wrote "{MY_WAY}".', False),
+    ],
+)
+def test_round_18_second_acts(text, leading):
+    # eighteenth Claude review (#285): a leading phrase after any date, "after/before calling",
+    # a curly apostrophe in DM'd, plural voicemails left, "before" as the mirror of "after"
+    assert _clock_time_of_another_act(text, text if leading else A_910, MY_WAY)
 
 
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
