@@ -27,7 +27,8 @@ case you set up that way. A cloud case needs internet while it runs.
 How long a real case takes is **not yet measured**. On the 20-claim synthetic test case (one run
 each, 2026-12-06 and 2026-12-07), the audit took about 14 minutes with cloud AI and about 3 h 31 min
 on this computer on a 24 GB M4 Mac ("Not covered yet" below has the details). A 4-core Windows
-PC without an NVIDIA card was far too slow for real cases. Plan to run a local case overnight. A run can stop and resume; finished claims are kept.
+PC without an NVIDIA card was far too slow for real cases. Plan to run a local case overnight.
+A run can stop and resume; finished claims are kept.
 
 Turn on your computer's disk encryption first (FileVault on a Mac, BitLocker on Windows).
 
