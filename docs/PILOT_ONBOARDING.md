@@ -30,8 +30,8 @@ on this computer on a 24 GB M4 Mac (two slightly different versions of Mabillon,
 cloud-versus-local comparison; "Not covered yet" below has the details). A 4-core Windows
 PC without an NVIDIA card was far too slow for real cases. Plan to run a local case overnight.
 A run can stop and resume. The resumed run reuses the model's work on finished claims and your
-evidence decisions, but a verdict you confirmed or overrode before the stop must be confirmed
-again.
+evidence decisions. A verdict you confirmed or overrode before the stop is set again by the
+rules. Check it again. If it differs from your decision, override it again with a note.
 
 Turn on your computer's disk encryption first (FileVault on a Mac, BitLocker on Windows).
 
