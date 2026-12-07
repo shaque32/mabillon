@@ -2231,22 +2231,25 @@ def _main_clause_after_time(bare: str, pos: int) -> bool:
 # The main clause's own verb: an act verb or a reply verb, never a reply noun ('his reply in
 # hand') (CodeRabbit review on #285).
 _MAIN_ACT_VERB_RE = re.compile(
-    _SECOND_ACT_VERB_RE.pattern + r"|\b(?:replied|responded|answered|reacted|responds|reacts)\b",
+    _SECOND_ACT_VERB_RE.pattern
+    + r"|\b(?:replied|responded|answered|reacted|responds|reacts|replying|responding|answering|"
+    r"reacting)\b",
     re.IGNORECASE,
 )
 # One word that may stand between the subject and its verb ('the night shift supervisor
-# wrote'): at most three, none a joining word or a preposition, so 'REYES hung up before
-# PETROV wrote' is not PETROV's clause.
+# wrote', 'PETROV from Chicago wrote', 'the chief of staff wrote', 'PETROV was replying'): at
+# most three, none a joining word, so 'REYES hung up before PETROV wrote' is not PETROV's
+# clause (CodeRabbit review on #285).
 _GAP_WORD_RE = re.compile(
-    r"\s*(?!(?:before|after|and|then|when|while|as|until|once|so|but|or|in|on|at|of|from|to|"
-    r"with|by|for|near|during)\b)[\w.'\u2019-]+\s+",
+    r"\s*(?!(?:before|after|and|then|when|while|as|until|once|so|but|or|because|since|"
+    r"whereupon|who|whom|whose|which|that)\b)[\w.'\u2019-]+\s+",
     re.IGNORECASE,
 )
 
 
 def _predicate_at(bare: str, start: int, end: int) -> bool:
     """True when the main clause's act or reply verb follows `start` within bare[:end], with at
-    most three plain words before it (`_GAP_WORD_RE`). The subject word itself never counts
+    most three words before it, none a joining word (`_GAP_WORD_RE`). The subject word itself never counts
     ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
     pos = start
     for _ in range(4):
