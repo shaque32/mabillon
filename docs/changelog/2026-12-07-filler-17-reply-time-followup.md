@@ -36,9 +36,16 @@
     same act only when its verb follows at once ('a text that said', 'a picture that was
     sent'), so one with its own subject ('texted PETROV that SMITH sent', 'a picture, which
     PETROV forwarded') is a second act; a space or an ellipsis before the closing mark is not
-    part of the quote.
+    part of the quote;
+  - twelfth review round (on #285): "that had been sent" is an earlier act again (only
+    was/were/is/are may stand between "that" and its verb); "After 9:10 p.m. two messages" is no
+    second act (words before the act's noun need a determiner); "reached" is an act only with a
+    person or a phone after it, not a place; and a whole-day range no longer dates the act after
+    a first act with a clock time ('At 11:50 p.m. on March 19 ..., after which PETROV wrote':
+    the reply may fall past midnight), so that row is refused too.
 - Where: PR #285
-- Verified: round 11: 3 new tests (13 cases), all failing on 11265d2; filler tests 911
+- Verified: round 12: 3 new tests (4 cases), all failing on 1f97b8b; filler tests 915 passed;
+  `make eval` and the free v5 replay identical to round 8. Round 11: 3 new tests (13 cases), all failing on 11265d2; filler tests 911
   passed; `make eval` and the free v5 replay identical to round 8. Round 10: 3 new tests (9 cases) in `tests/test_fill_quotes.py`, all failing on
   10b33d3; `test_c11_s_open_range_is_left_untested` now pins every check the good-answers test
   made for C11; filler tests 898 passed; `make eval` and the free v5 replay identical to round

@@ -237,6 +237,8 @@ MAX_PROPOSALS = 8
 #      participle may stand before the act's noun; "told X that" opens a second act.
 #      Round 11: "after the call" points back only to a call made or taken; up to three words
 #      before the act's noun; a that/which clause is one act only when its verb follows at once.
+#      Round 12: "that had been sent" is an earlier act; a day range no longer dates the act
+#      after a first act with a clock time; "reached" a place is no act.
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2066,7 +2068,7 @@ _SECOND_ACT_RE = re.compile(
     # three words may stand before it ("After the 10:05 p.m. call", "his brief FaceTime call").
     + r"|\b(?:following|after|upon)\s+(?:(?:receiving|getting|placing|making|taking|answering)"
     r"\s+)?(?:(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|several|some|"
-    r"[\w-]+['\u2019]s)\s+)?(?:[\w:.-]+\s+){0,3}?"
+    r"[\w-]+['\u2019]s)\s+(?:[\w:.-]+\s+){0,3}?)?"
     r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
@@ -2099,8 +2101,10 @@ _ACT_BEFORE_REPLY_RE = re.compile(
 _SECOND_ACT_VERB_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
-    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|reached|"
-    r"phoned|dialed|dialled)\b",
+    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    r"phoned|dialed|dialled)\b"
+    # "reached" a person or a phone, never a place ("reached the area near the house")
+    r"|\breached(?=\s+(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)",
     re.IGNORECASE,
 )
 # A "that" or "which" clause whose verb follows it at once describes the same act ('a text that
@@ -2108,7 +2112,7 @@ _SECOND_ACT_VERB_RE = re.compile(
 # act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV forwarded'), and so is a
 # "who" clause on a person ('sent to PETROV, who wrote "..."') (Claude review on #283, #285).
 _RELATIVE_BEFORE_RE = re.compile(
-    r"\b(?:that|which)\s+(?:(?:was|were|is|are|had|has|have|been|being)\s+){0,2}$",
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are)\s+)?$",
     re.IGNORECASE,
 )
 
@@ -2186,7 +2190,8 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
 
 def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
     """Whether a clock-time range may belong to another act than the records it would time.
-    A range of whole days is not refused here: a day dates both acts. Refused: a quoted
+    A range of whole days is refused only for a row after the second act in a claim whose
+    first act has a clock time (the act after may fall past midnight). Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
     (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
     one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
@@ -2194,13 +2199,18 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     every clock time comes before the second act and the second act is a quoted message
     (case01 C11's call). The act after the first gets no range of its own: "after which" sets
     no end, so any end code chose could fail a true claim (Claude review on #283)."""
-    if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
-        return False
     flat = _flat(_nfc(claim_text))
     bare = _unquoted(flat)
-    if _answers_a_quote(flat):
-        return True
     at = _second_act_at(flat)
+    if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
+        # A day dates both acts, unless the claim gives the first act a clock time: then the
+        # act after it may fall past midnight, into another day ('At 11:50 p.m. on March 19
+        # ..., after which PETROV wrote "..."'), and only the first act's row keeps the day
+        # (Claude review round 12 on #285).
+        if at is None or not any(m.end() <= at for m in _ANY_TIME_RE.finditer(bare)):
+            return False
+    elif _answers_a_quote(flat):
+        return True
     if at is None:
         return False
     times_before = all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
