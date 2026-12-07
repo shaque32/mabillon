@@ -226,12 +226,12 @@ MAX_PROPOSALS = 8
 #      act, or a second finite act verb; only a row whose quote and times come before it
 #      keeps the time, and the act after "after which" got an open range to 6 a.m.
 #  17: the act after the first gets no range at all ("after which" writes no end, so any end
-#      could fail a true claim). More second acts read: a "who" clause on a
+#      could fail a true claim), and in a claim of two acts a row with no quote keeps no time
+#      (code cannot tell which act it times). More second acts read: a "who" clause on a
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
-#      'that had been sent'), "phoned", "dialed", "reached" a person, and a leading "Following
-#      (REYES's) call at ...". A quoteless row keeps the first act's time only with no call or
-#      picture after the second act word. Punctuation inside the marks is not part of the quote
-#      (Claude review round 8 on #283 and rounds 9 to 13 on #285, 2026-12-07).
+#      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
+#      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 15 on #285).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2057,13 +2057,18 @@ _SECOND_ACT_RE = re.compile(
     + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
     # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
-    # an act's noun: "the day after the RAID" is no second act (Claude review on #285). Up to
-    # three words may stand before it ("After the 10:05 p.m. call", "his brief FaceTime call").
-    + r"|\b(?:following|after|upon)\s+(?:(?:receiving|getting|placing|making|taking|answering)"
-    r"\s+)?(?:(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|several|some|"
-    r"[\w-]+['\u2019]s)\s+(?:(?!(?-i:[A-Z][A-Z0-9-]+)\b)[\w:.-]+\s+){0,3}?)?"
-    r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
-    r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
+    # an act's noun ("the day after the RAID" is no second act), after a determiner, a
+    # possessive or a participle, with up to three words before it that are no act verb ("After
+    # the 10:05 p.m. call", "After the TARGET PHONE's call"); never the adjective in "sent the
+    # following message" (Claude review rounds 9 to 15 on #285).
+    + r"|(?<!\bthe\s)\b(?:following|after|upon)\s+(?:(?:(?:receiving|getting|placing|making|"
+    r"taking|answering)\s+)?(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|"
+    r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:sent|sends|wrote|writes|texted|texts|messaged|"
+    r"called|calls|received|receives|replied|replies|said|says|told|tells|forwarded)\b)"
+    r"[\w:.-]+(?:['\u2019]s)?\s+){0,3}?|(?:receiving|getting|placing|making|taking|answering)"
+    r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
+    r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
+    r"notes?|Snapchats?|MMS|DMs?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
@@ -2082,7 +2087,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)|phoned|dialed|dialled|"
+    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))|phoned|dialed|dialled|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2097,7 +2102,7 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     r"phoned|dialed|dialled)\b"
     # "reached" a person or a phone, never a place ("reached the area near the house")
-    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)",
+    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))",
     re.IGNORECASE,
 )
 # A "that" or "which" clause whose verb follows it at once describes the same act ('a text that
@@ -2185,13 +2190,11 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     """Whether a clock-time range may belong to another act than the records it would time.
     A range of whole days is not refused here: a day dates both acts. Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
-    (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
-    one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
-    PETROV wrote "...", then went offline'), or a row with no quote (a call, an event) when
-    every clock time comes before the second act, the second act is a quoted message, and no
-    call or picture comes after it (so case01 C11's call row, "and after that call", is
-    refused). The act after the first gets no range of its own: "after which" sets
-    no end, so any end code chose could fail a true claim (Claude review on #283)."""
+    (`_second_act_at`), every row but a quoted row whose quote is the one quoted span before
+    the second act, with every clock time in its first clause ('At 9:10 p.m. PETROV wrote
+    "...", then went offline'). A row with no quote is refused, since code cannot tell which
+    act it times. The act after the first gets no range of its own: "after which" sets no end,
+    so any end code chose could fail a true claim (Claude review on #283 and #285)."""
     flat = _flat(_nfc(claim_text))
     bare = _unquoted(flat)
     at = _second_act_at(flat)
@@ -2201,33 +2204,16 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         return True
     if at is None:
         return False
-    times_before = all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
     if quote.strip():
         span = _quote_span(flat, quote)
         return not (
             span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
         )
-    # A row with no quote is the first act's only in a claim of exactly two acts whose second
-    # is the quoted message: one second-act word, no quote before it, a quote after it, and
-    # no call or picture after it ('... and PETROV called REYES, saying "..."': the call is
-    # the second; so is a call in "after that call", which may name either act, and a picture
-    # sent with a caption) (Claude review rounds 8 to 13 on #283 and #285).
-    quotes = list(_QUOTE_SPAN_RE.finditer(flat))
-    return not (
-        times_before
-        and len(_SECOND_ACT_RE.findall(bare)) <= 1
-        and quotes
-        and all(q.start() >= at for q in quotes)
-        and not _CALL_WORD_RE.search(bare, at)
-        and not _MEDIA_WORD_RE.search(bare, at)
-    )
-
-
-_MEDIA_WORD_RE = re.compile(
-    r"\b(?:pictures?|photos?|photographs?|images?|videos?|files?|attachments?|links?|"
-    r"screenshots?|captions?)\b",
-    re.IGNORECASE,
-)
+    # A row with no quote (a call, an event, or a message the model gave no quote for) could be
+    # either act's: code cannot tell which act it times, so it keeps no time in a claim of two
+    # acts (Claude review rounds 8 to 15 on #283 and #285: each narrower rule left a wording
+    # where a later call, picture or message got the first act's minute).
+    return True
 
 
 def _answers_a_quote(flat_claim: str) -> bool:

@@ -1121,6 +1121,45 @@ def test_one_act_wordings_keep_their_time(text, words, quote):
     assert not _clock_time_of_another_act(text, words, quote)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"After the TARGET PHONE's call at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f'After the REYES call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'Following a FaceTime at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_leading_act_named_in_capitals_or_by_app_is_a_second_act(text):
+    # fifteenth Claude review (#285)
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES texted PETROV, after which PETROV reached REYES, saying "{MY_WAY}".',
+        f'REYES called PETROV, after which PETROV sent a message reading "{MY_WAY}".',
+    ],
+)
+def test_a_row_with_no_quote_keeps_no_time_in_a_claim_of_two_acts(rest):
+    # fifteenth Claude review (#285): code cannot tell which act a quoteless row times
+    assert _clock_time_of_another_act(f"{A_910} {rest}", A_910, "")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'PETROV sent REYES the following message: "{MY_WAY}".',
+        f'upon request, PETROV wrote "{MY_WAY}".',
+        f'REYES reached her house and wrote "{MY_WAY}".',
+    ],
+)
+def test_more_one_act_wordings_keep_their_time(rest):
+    # fifteenth Claude review (#285)
+    assert not _clock_time_of_another_act(f"{A_910} {rest}", A_910, MY_WAY)
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'
