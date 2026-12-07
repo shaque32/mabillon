@@ -1300,6 +1300,11 @@ def test_a_punctuation_only_quote_is_not_placed():
             f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
         ),
+        (
+            f"After the meeting with Mr. REYES, at 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
     ],
 )
 def test_coderabbit_one_act_wordings_keep_their_time(text, words):
@@ -1320,6 +1325,12 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
             f'Before the call at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
         ),
+        (
+            f'On March 19, 2026, after REYES, at 9:10 p.m., hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (f'After the caller, at 9:10 p.m., hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'{A_910} PETROV got encrypted pictures and later wrote "{MY_WAY}".', A_910),
     ],
 )
 def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words):

@@ -1,6 +1,6 @@
 ## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#285)
 - Changed: a follow-up to filler 16 (#283, merged as 39e3fa8), from Claude review round 8 on
-  #283, rounds 9 to 19 on #285 and two CodeRabbit reviews. In `core/audit/assumption_filler.py` (assumption filler 16
+  #283, rounds 9 to 19 on #285 and three CodeRabbit reviews. In `core/audit/assumption_filler.py` (assumption filler 16
   to 17), as the code stands at the PR head. Every change but the last refuses a clock time
   in more claims; the last finds a quote the claim punctuates inside its marks, which filler 16
   refused, and the position rule still decides whether that row keeps the time:
@@ -19,13 +19,14 @@
     simply (never two words, so filler 16's one-word allowance only narrows), is the same act
     ('a text that said', 'a picture that was sent by REYES'), except a forward, share, post,
     upload or delivery ('a picture that was forwarded to SMITH'); "phoned", "dialed",
-    "emailed", "FaceTimed", "iMessaged", "DMed"/"DM'd", "Snapchatted", "contacted", "pinged", "got" (not the passive "got sent"), "typed",
+    "emailed", "FaceTimed", "iMessaged", "DMed"/"DM'd", "Snapchatted", "contacted", "pinged", "got" (not the passive "got sent", "got forwarded", ...), "typed",
     "left ... voicemail(s)/message(s)/note(s)", "tried to reach", and "reached" or "reached out to" a person (a
     capitalized name) or their phone, not a place; any clause (after the claim's start, a
     comma, semicolon, colon or sentence end) that opens with "After", "Following", "Upon",
     "Before" or "Prior to" before the claim's first clock time, unless a clock time, midnight
     or noon follows ("After 9:10 p.m."), a lone "upon request" / "upon arrival", "Before long", or the clause
-    ends at a comma right before the clock time ("After the meeting, at 9:10 p.m., PETROV wrote"); and elsewhere an act phrase,
+    ends at a comma right before a clock time that opens the main clause ("After the meeting, at 9:10 p.m., PETROV wrote",
+    a title's period allowed; never "after REYES, at 9:10 p.m., hung up, ..."); and elsewhere an act phrase,
     "Following/After/Upon" plus a determiner, possessive or participle and an act's noun
     (call, message, picture, FaceTime, voice note, DM, screenshot, ...), with up to four words
     between that are no act verb ("After the 10:05 p.m. call", "After the TARGET PHONE's brief
@@ -37,7 +38,7 @@
     "Got it!") are not part of the quote.
 - Where: PR #285
 - Verified: each review round's new tests fail on the round before and pass (rounds 9 to 19 and
-  CodeRabbit: about 95 cases in `tests/test_fill_quotes.py`); filler tests 962 passed, 1 xfailed (C11,
+  CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 966 passed, 1 xfailed (C11,
   strict, below). Full suite less case02 passed in the cloud container except encryption and
   recovery-key tests that need sqlcipher3, which it lacks (CI runs them). `make eval`
   unchanged from main (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90

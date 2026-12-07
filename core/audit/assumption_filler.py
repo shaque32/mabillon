@@ -2063,7 +2063,9 @@ _ACT_VERBS = (
     r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
     r"contacted|pinged|typed|"
     # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message')
-    r"(?:got|gets)(?!(?-i:\s+(?:[a-z]+ed|sent|told|rang|written|left)\b))|"
+    r"(?:got|gets)(?!(?-i:\s+(?:sent|told|rang|written|left|called|texted|messaged|emailed|"
+    r"e-mailed|forwarded|delivered|shared|posted|asked|added|tagged|notified|pinged|contacted|"
+    r"phoned|dialed|blocked)\b))|"
     r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
     r"(?<=\bto\s)reach"
 )
@@ -2111,10 +2113,17 @@ _LEADING_ACT_RE = re.compile(
 # A leading clause that ends before the clock time ('After the meeting, at 9:10 p.m. on March
 # 19, 2026, PETROV wrote', 'Before long, at 9:10 p.m., ...') leaves the time to the main
 # clause; a date's comma ('After the call on March 19, 2026, at 9:10 p.m.') does not end it
-# (CodeRabbit review on #285).
+# (CodeRabbit review on #285). A title's period ('After the meeting with Mr. REYES, at 9:10
+# p.m., ...') does not end the clause. The clock time must open the main clause: a name, a
+# determiner or a pronoun follows it (after its date, if any), never a verb that ends the
+# leading clause ('after REYES, at 9:10 p.m., hung up, PETROV wrote' keeps the leading act).
 _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
-    r"[^,;:.!?]*,\s*(?:at\s+)?(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
-    r"(?:\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?\s?m\b|midnight\b|noon\b)",
+    r"(?:[^,;:.!?]|\b(?:Mr|Mrs|Ms|Dr|Sgt|Det|Lt|Capt|Ofc|Jr|Sr|St)\.)*,\s*(?:at\s+)?"
+    r"(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
+    r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?|midnight|noon)"
+    r"(?:\s+on\s+(?:[A-Za-z]+,\s+)?(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|"
+    r"\d{1,2}/\d{1,2}/\d{2,4}))?"
+    r",?\s+(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|he|she|they|we|I)\b)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
