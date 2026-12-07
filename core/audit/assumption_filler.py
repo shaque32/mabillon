@@ -2064,8 +2064,9 @@ _ACT_VERBS = (
     r"contacted|pinged|typed|"
     # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message')
     r"(?:got|gets)(?!(?-i:\s+(?:sent|told|rang|written|left|called|texted|messaged|emailed|"
-    r"e-mailed|forwarded|delivered|shared|posted|asked|added|tagged|notified|pinged|contacted|"
-    r"phoned|dialed|blocked)\b))|"
+    r"e-mailed|forwarded|delivered|shared|posted|uploaded|asked|added|tagged|notified|pinged|"
+    r"contacted|phoned|dialed|dialled|blocked|rung|received|placed|answered|replied|typed|"
+    r"FaceTimed|iMessaged|DMed|Snapchatted)\b))|"
     r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
     r"(?<=\bto\s)reach"
 )
@@ -2117,13 +2118,16 @@ _LEADING_ACT_RE = re.compile(
 # p.m., ...') does not end the clause. The clock time must open the main clause: a name, a
 # determiner or a pronoun follows it (after its date, if any), never a verb that ends the
 # leading clause ('after REYES, at 9:10 p.m., hung up, PETROV wrote' keeps the leading act).
+# A zone after the time ('9:10 p.m. (EDT)') is part of the time.
 _LEADING_CLAUSE_THEN_TIME_RE = re.compile(
     r"(?:[^,;:.!?]|\b(?:Mr|Mrs|Ms|Dr|Sgt|Det|Lt|Capt|Ofc|Jr|Sr|St)\.)*,\s*(?:at\s+)?"
     r"(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
     r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?|midnight|noon)"
+    rf"(?:\s*\(?{_ZONE}\)?)?"
     r"(?:\s+on\s+(?:[A-Za-z]+,\s+)?(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|"
     r"\d{1,2}/\d{1,2}/\d{2,4}))?"
-    r",?\s+(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|he|she|they|we|I)\b)",
+    r",?\s+(?:(?-i:[A-Z])|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
+    r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
