@@ -29,7 +29,9 @@ each, 2026-12-06 and 2026-12-07), the audit took about 14 minutes with cloud AI 
 on this computer on a 24 GB M4 Mac (two slightly different versions of Mabillon, so not a direct
 cloud-versus-local comparison; "Not covered yet" below has the details). A 4-core Windows
 PC without an NVIDIA card was far too slow for real cases. Plan to run a local case overnight.
-A run can stop and resume; finished claims are kept.
+A run can stop and resume. The resumed run reuses the model's work on finished claims and your
+evidence decisions, but a verdict you confirmed or overrode before the stop must be confirmed
+again.
 
 Turn on your computer's disk encryption first (FileVault on a Mac, BitLocker on Windows).
 
