@@ -41,17 +41,19 @@
   - twelfth review round (on #285): "that had been sent" is an earlier act again (only
     was/were/is/are may stand between "that" and its verb); "After 9:10 p.m. two messages" is no
     second act (words before the act's noun need a determiner); "reached" is an act only with a
-    person or a phone after it, not a place; and a whole-day range no longer dates the act after
-    a first act with a clock time ('At 11:50 p.m. on March 19 ..., after which PETROV wrote':
-    the reply may fall past midnight), so that row is refused too;
+    person or a phone after it, not a place;
   - thirteenth review round (on #285): the "after that call" shortcut is gone (above); a
     picture, file or link after the second act word keeps a quoteless row from the first act's
     time; an all-caps name is no word before an act's noun ("the day after the RAID PETROV
-    sent"); an adverb may stand in a same-act clause ("a text that also said"); the day-range
-    refusal applies only to the day written with the first act's clock time; and C11 stays in
-    the good-answers test as a strict xfail.
+    sent"); "also", "just", "only" or "simply" may stand in a same-act clause ("a text that
+    also said"); and C11 stays in the good-answers test as a strict xfail;
+  - fourteenth review round (on #285): "that was later forwarded" is a second act ("later"
+    moves the act, so it is not among the same-act words); "reached out to PETROV" is an act;
+    the whole-day refusal added in rounds 12 and 13 is taken back (it needed more code paths
+    than this PR covers; see Open).
 - Where: PR #285
-- Verified: round 13: 3 new or flipped tests (6 cases) and the C11 call test flipped, all
+- Verified: round 14: 1 new test (2 cases), failing on b404121; filler tests 921 passed, 1
+  xfailed; `make eval` and the free v5 replay identical to round 8. Round 13: 3 new or flipped tests (6 cases) and the C11 call test flipped, all
   failing on 8b63064; filler tests 920 passed, 1 xfailed (C11, strict); `make eval` and the
   free v5 replay identical to round 8. Round 12: 3 new tests (4 cases), all failing on 1f97b8b; filler tests 915 passed;
   `make eval` and the free v5 replay identical to round 8. Round 11: 3 new tests (13 cases), all failing on 11265d2; filler tests 911
@@ -77,7 +79,11 @@
   check has today. The filler 16 entry's Open gaps still hold. A claim that quotes nothing and
   ends with "after a text from SMITH" or "upon receiving the message" now leaves its call or
   picture row untested (the safe side; before #285 it was timed). An object relative clause
-  ('a picture that REYES sent') is refused the same way.
+  ('a picture that REYES sent') is refused the same way. Older gap, not fixed here: a
+  whole-day range still dates both acts, so in 'At 11:50 p.m. on March 19 ..., after which
+  PETROV wrote "..."' a model range of all of March 19 for the reply could fail a true claim
+  whose reply came after midnight; a fix must cover the model path and code's tied-event day
+  (`_stated`), and a claim that quotes nothing loses its first act's day row.
 - Affects: capabilities (which claims with a clock time code tests)
 - Status doc: pending: section 2 table, step 5 (Assumptions): in the filler 16 sentence, drop
   "except an open range from the first act's time" (the act after the first gets no range).

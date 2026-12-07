@@ -226,8 +226,7 @@ MAX_PROPOSALS = 8
 #      act, or a second finite act verb; only a row whose quote and times come before it
 #      keeps the time, and the act after "after which" got an open range to 6 a.m.
 #  17: the act after the first gets no range at all ("after which" writes no end, so any end
-#      could fail a true claim), and a whole-day range does not date it when the first act has
-#      a clock time (it may fall past midnight). More second acts read: a "who" clause on a
+#      could fail a true claim). More second acts read: a "who" clause on a
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
 #      'that had been sent'), "phoned", "dialed", "reached" a person, and a leading "Following
 #      (REYES's) call at ...". A quoteless row keeps the first act's time only with no call or
@@ -2083,7 +2082,7 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached(?=\s+(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)|phoned|dialed|dialled|"
+    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)|phoned|dialed|dialled|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2098,7 +2097,7 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     r"phoned|dialed|dialled)\b"
     # "reached" a person or a phone, never a place ("reached the area near the house")
-    r"|\breached(?=\s+(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)",
+    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him|her|them|(?-i:[A-Z][A-Z0-9-]+))\b)",
     re.IGNORECASE,
 )
 # A "that" or "which" clause whose verb follows it at once describes the same act ('a text that
@@ -2106,7 +2105,7 @@ _SECOND_ACT_VERB_RE = re.compile(
 # act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV forwarded'), and so is a
 # "who" clause on a person ('sent to PETROV, who wrote "..."') (Claude review on #283, #285).
 _RELATIVE_BEFORE_RE = re.compile(
-    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|then|just|only|later|\w+ly)\s+){0,2}$",
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|just|only|simply)\s+){0,2}$",
     re.IGNORECASE,
 )
 
@@ -2184,8 +2183,7 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
 
 def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
     """Whether a clock-time range may belong to another act than the records it would time.
-    A range of whole days is refused only for a row after the second act in a claim whose
-    first act has a clock time (the act after may fall past midnight). Refused: a quoted
+    A range of whole days is not refused here: a day dates both acts. Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
     (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
     one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
@@ -2198,13 +2196,8 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     bare = _unquoted(flat)
     at = _second_act_at(flat)
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
-        # A day dates both acts, unless the claim gives the first act a clock time: then the
-        # act after it may fall past midnight, into another day ('At 11:50 p.m. on March 19
-        # ..., after which PETROV wrote "..."'), and only the first act's row keeps the day
-        # (Claude review round 12 on #285).
-        if at is None or not _dates_the_first_act(bare, at, range_words):
-            return False
-    elif _answers_a_quote(flat):
+        return False
+    if _answers_a_quote(flat):
         return True
     if at is None:
         return False
@@ -2228,26 +2221,6 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         and not _CALL_WORD_RE.search(bare, at)
         and not _MEDIA_WORD_RE.search(bare, at)
     )
-
-
-def _dates_the_first_act(bare: str, at: int, range_words: str) -> bool:
-    """Whether the range's day is the one written with the first act's clock time: before the
-    claim's first act verb, or within a few words of a clock time before the second act ('At
-    10:05 p.m. on March 14, 2026', 'at 11:50 p.m. on March 19'). A day written later with the
-    second act ('and on March 15, 2026 PETROV wrote') is its own (Claude review round 13)."""
-    day = _unquoted(_flat(_nfc(range_words))).strip(" ,.;:").casefold()
-    times = [m for m in _ANY_TIME_RE.finditer(bare) if m.end() <= at]
-    if not day or not times:
-        return False
-    first_verb = _SECOND_ACT_VERB_RE.search(bare)
-    head = first_verb.start() if first_verb else at
-    low = bare.casefold()
-    for d in re.finditer(re.escape(day), low[:at]):
-        if d.end() <= head or any(
-            0 <= d.start() - t.end() <= 30 or 0 <= t.start() - d.end() <= 30 for t in times
-        ):
-            return True
-    return False
 
 
 _MEDIA_WORD_RE = re.compile(

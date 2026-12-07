@@ -1074,15 +1074,17 @@ def test_a_time_after_after_or_a_place_reached_is_no_second_act(text):
     assert not _clock_time_of_another_act(text, text.split(" two")[0].split(" the")[0], "")
 
 
-def test_a_day_does_not_date_the_act_after_a_late_first_act():
-    # twelfth Claude review (#285): the reply may come after midnight
-    day = "on March 19, 2026"
-    first = f'At 11:50 p.m. {day}, PETROV wrote "{MY_WAY}", after which a picture was sent.'
-    after = f'At 11:50 p.m. {day}, a picture was sent, after which PETROV wrote "{MY_WAY}".'
-    no_time = f'On March 19, 2026, a picture was sent, after which PETROV wrote "{MY_WAY}".'
-    assert _clock_time_of_another_act(after, day, MY_WAY)
-    assert not _clock_time_of_another_act(first, day, MY_WAY)
-    assert not _clock_time_of_another_act(no_time, day, MY_WAY)
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES received a picture that was later forwarded to PETROV with the caption "{MY_WAY}".',
+        f'REYES reached out to PETROV and PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_later_forward_or_a_reach_out_is_a_second_act(rest):
+    # fourteenth Claude review (#285): "later" moves the act; "reached out to" is an act
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, MY_WAY)
 
 
 A_1005 = "At 10:05 p.m. on March 14, 2026,"
