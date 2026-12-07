@@ -28,9 +28,18 @@
     "one of his two phones"); a possessive or a participle can stand before the act's noun
     ("Following REYES's call at ...", "After receiving a call at ..."); a "that" after a verb
     of telling or "so" opens a clause with its own act ('REYES told PETROV that SMITH wrote
-    "..."').
+    "...");
+  - eleventh review round (on #285): "after the call" points back only to a call made or
+    taken ("called", "received a phone call"), never "to call him", "the call log" or "a group
+    called CREW"; up to three words, a count or "another" may stand before the act's noun
+    ("After the 10:05 p.m. call", "Following several messages"); a "that"/"which" clause is the
+    same act only when its verb follows at once ('a text that said', 'a picture that was
+    sent'), so one with its own subject ('texted PETROV that SMITH sent', 'a picture, which
+    PETROV forwarded') is a second act; a space or an ellipsis before the closing mark is not
+    part of the quote.
 - Where: PR #285
-- Verified: round 10: 3 new tests (9 cases) in `tests/test_fill_quotes.py`, all failing on
+- Verified: round 11: 3 new tests (13 cases), all failing on 11265d2; filler tests 911
+  passed; `make eval` and the free v5 replay identical to round 8. Round 10: 3 new tests (9 cases) in `tests/test_fill_quotes.py`, all failing on
   10b33d3; `test_c11_s_open_range_is_left_untested` now pins every check the good-answers test
   made for C11; filler tests 898 passed; `make eval` and the free v5 replay identical to round
   8 (only V150, V068 change against filler 15; no verdict changes). Round 9: 4 new or widened tests (18 cases) in `tests/test_fill_quotes.py`, 6 of
@@ -50,7 +59,10 @@
   and leaves the message untested (the
   signed C11 key carries an open range "after the 10:05 p.m. call" to 05:59 the next day);
   testing it safely needs a check that fails only on a record before the first act, which no
-  check has today. The filler 16 entry's Open gaps still hold.
+  check has today. The filler 16 entry's Open gaps still hold. A claim that quotes nothing and
+  ends with "after a text from SMITH" or "upon receiving the message" now leaves its call or
+  picture row untested (the safe side; before #285 it was timed). An object relative clause
+  ('a picture that REYES sent') is refused the same way.
 - Affects: capabilities (which claims with a clock time code tests)
 - Status doc: pending: section 2 table, step 5 (Assumptions): in the filler 16 sentence, drop
   "except an open range from the first act's time" (the act after the first gets no range).

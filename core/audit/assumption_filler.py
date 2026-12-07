@@ -235,6 +235,8 @@ MAX_PROPOSALS = 8
 #      reply after "phoned" is a second act; the phrase's call is skipped only after a call.
 #      Round 10: only "after the/that call" points back; "phones" is a noun; a possessive or
 #      participle may stand before the act's noun; "told X that" opens a second act.
+#      Round 11: "after the call" points back only to a call made or taken; up to three words
+#      before the act's noun; a that/which clause is one act only when its verb follows at once.
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2060,9 +2062,11 @@ _SECOND_ACT_RE = re.compile(
     + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
     # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
-    # an act's noun: "the day after the RAID" is no second act (Claude review on #285).
+    # an act's noun: "the day after the RAID" is no second act (Claude review on #285). Up to
+    # three words may stand before it ("After the 10:05 p.m. call", "his brief FaceTime call").
     + r"|\b(?:following|after|upon)\s+(?:(?:receiving|getting|placing|making|taking|answering)"
-    r"\s+)?(?:a|an|the|his|her|their|its|[\w-]+['\u2019]s)\s+(?:\w+\s+)?"
+    r"\s+)?(?:(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|several|some|"
+    r"[\w-]+['\u2019]s)\s+)?(?:[\w:.-]+\s+){0,3}?"
     r"(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
@@ -2099,16 +2103,12 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"phoned|dialed|dialled)\b",
     re.IGNORECASE,
 )
-# A "that" or "which" clause describes the same act ('a text that said "..."', 'a picture that
-# was sent by REYES'); a "who" clause on a person ('sent to PETROV, who wrote "..."') is that
-# person's own act (Claude review on #283 and #285).
-_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which)\s+(?:\w+\s+)?$", re.IGNORECASE)
-# "that" after a verb of telling or after "so" opens a clause with its own act: 'REYES told
-# PETROV that SMITH wrote "..."', 'called PETROV so that SMITH sent ...' (Claude review round
-# 10 on #285).
-_THAT_CLAUSE_BEFORE_RE = re.compile(
-    r"\b(?:so|said|says|saying|told\s+[\w-]+|tells\s+[\w-]+|telling\s+[\w-]+)\s+that\s+"
-    r"(?:[\w-]+\s+)?$",
+# A "that" or "which" clause whose verb follows it at once describes the same act ('a text that
+# said "..."', 'a picture that was sent by REYES'); one with its own subject is that subject's
+# act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV forwarded'), and so is a
+# "who" clause on a person ('sent to PETROV, who wrote "..."') (Claude review on #283, #285).
+_RELATIVE_BEFORE_RE = re.compile(
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are|had|has|have|been|being)\s+){0,2}$",
     re.IGNORECASE,
 )
 
@@ -2133,10 +2133,7 @@ def _second_act_at(flat_claim: str) -> int | None:
         m
         for m in _SECOND_ACT_VERB_RE.finditer(bare)
         if not m.group().casefold().endswith("ing")
-        and not (
-            _RELATIVE_BEFORE_RE.search(bare[: m.start()])
-            and not _THAT_CLAUSE_BEFORE_RE.search(bare[: m.start()])
-        )
+        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
     ]
     if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
         at.append(verbs[1].start())
@@ -2176,7 +2173,7 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     def words(text: str) -> str:
         # punctuation the claim puts inside the marks ("on my way," / "Got it.") is not part
         # of what the model quotes (Claude review on #283)
-        return " ".join(_nfc(text).split()).casefold().rstrip(",.;:!?")
+        return " ".join(re.sub(r"[\s,.;:!?\u2026]+$", "", _nfc(text)).split()).casefold()
 
     want = words(quote)
     spans = [
@@ -2225,13 +2222,37 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     )
 
 
+# A call made or taken, the first act that "after that call" can point back to: never "to
+# call him", "the call log" or "a group called CREW" (Claude review round 11 on #285).
+_CALL_ACT_RE = re.compile(
+    r"\b(?:called|phoned|rang|dialed|dialled)\b|\b(?:placed|received|made|answered|got|missed|"
+    r"took)\s+(?:a|an|the|one|his|her|their|its)\s+(?:[\w-]+\s+){0,2}?call\b(?!\s+(?:log|"
+    r"history|list|record)s?\b)",
+    re.IGNORECASE,
+)
+_NAMED_BEFORE_RE = re.compile(
+    r"\b(?:group|chat|contact|account|app|thread|channel|company|business|place|someone|"
+    r"man|woman|person|number|entry|it)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _names_a_call_act(before: str) -> bool:
+    """Whether the words before the second act name a call made or taken (`_CALL_ACT_RE`), not
+    a thing "called" something."""
+    return any(
+        not (m.group().casefold() == "called" and _NAMED_BEFORE_RE.search(before[: m.start()]))
+        for m in _CALL_ACT_RE.finditer(before)
+    )
+
+
 def _after_second_act_phrase(bare: str, at: int) -> int:
     """Where the words after the second act's own phrase begin, when that phrase's call is the
     first act: past "after that call" or "after the call" in case01 C11. When the first act is
     no call, a call in the phrase is a second call, and the words begin at the phrase (Claude
     review on #285)."""
     m = _SECOND_ACT_RE.match(bare, at)
-    if m is None or not _CALL_WORD_RE.search(bare[:at]):
+    if m is None or not _names_a_call_act(bare[:at]):
         return at
     # "after the call" points back to the call already named; "after a call", "after his
     # call", "after the second call" name another one (Claude review round 10 on #285)

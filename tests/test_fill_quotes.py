@@ -1013,6 +1013,48 @@ def test_a_possessive_participle_or_that_clause_starts_a_second_act(text):
     assert _clock_time_of_another_act(text, text, MY_WAY)
 
 
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES texted PETROV to call him, and after the call PETROV wrote "{MY_WAY}".',
+        f'REYES asked PETROV to call, and after that call PETROV wrote "{MY_WAY}".',
+        f'REYES sent PETROV the call log, and after the call PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_after_the_call_points_back_only_to_a_call_made(rest):
+    # eleventh Claude review (#285): "to call him" and "the call log" are no call made
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'After the 10:05 p.m. call on March 14, 2026, PETROV wrote "{MY_WAY}".',
+        f'After another call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f"Following several messages at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f"After receiving pictures from REYES at about 9:10 p.m. on March 19, 2026, PETROV "
+        f'wrote "{MY_WAY}".',
+        f"After his brief FaceTime call at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f'{A_910} REYES texted PETROV that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES wrote to PETROV that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES told the TARGET PHONE that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES sent a picture, which PETROV forwarded to SMITH with the words "{MY_WAY}".',
+    ],
+)
+def test_a_leading_act_or_a_clause_with_its_own_subject_is_a_second_act(text):
+    # eleventh Claude review (#285)
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
+def test_a_space_before_the_closing_punctuation_is_not_part_of_the_quote():
+    # eleventh Claude review (#285)
+    text = f'{A_910} PETROV wrote "{MY_WAY} ." and then went offline.'
+    assert not _clock_time_of_another_act(text, A_910, MY_WAY)
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'
