@@ -1,8 +1,8 @@
-## 2026-12-07: Pilot gate 9 met; Mac local case01 timed (PR pending)
+## 2026-12-07: Pilot gate 9 met; Mac local case01 timed (#286)
 - Changed: Arsh timed the local half of gate 9 on his MacBook Air M4 (24 GB) on 2026-12-07, so
   `docs/PILOT_GATES.md` now records both halves and marks gate 9 Met (16 of 19 gates met; gate
   16 is the only gate still open for the first pilot).
-- Where: branch claude/project-thread-a2qum8
+- Where: PR #286
 - Verified: from the logs Arsh pasted in the project chat (UTC dates printed before and after
   each command; summary in project files, baker/gate9-2026-12-07/README.md). Main `39e3fa8`
   (main's head when the run started; the hash comes from main's history, not the logs), Qwen3-14B
