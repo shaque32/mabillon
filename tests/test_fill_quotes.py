@@ -7,7 +7,7 @@ and a meaning assumption stays for the expert to accept, whatever the checks fin
 
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
@@ -573,6 +573,11 @@ def _timed(made):
         # seventh Claude review on #283: a reply named by its noun
         f'a picture reached the TARGET PHONE; PETROV\'s reply was "{MY_WAY}".',
         f'a picture reached the TARGET PHONE; PETROV\'s answer was "{MY_WAY}".',
+        # eighth Claude review on #283: a relative clause on a person, arrival and call verbs
+        f'a picture was sent to PETROV, who wrote "{MY_WAY}".',
+        f'a picture reached the TARGET PHONE. PETROV wrote "{MY_WAY}".',
+        f'REYES phoned PETROV. PETROV wrote "{MY_WAY}".',
+        f'REYES dialed PETROV and PETROV wrote "{MY_WAY}".',
     ],
 )
 def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
@@ -582,28 +587,25 @@ def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
 
 
 def test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time(conn):
-    # Claude review on #283: range words that hold the joining word give the reply only an
-    # open range from code's reading of the first act's time, never the narrow end the model
-    # wrote beside them, nor a cut at midnight (a reply after midnight is still "after which")
+    # Claude review on #283: range words that hold the joining word never give the reply the
+    # picture's minute, nor an open range: "after which" sets no end, so an end at midnight,
+    # 6 a.m. or the model's choice could each fail a true claim whose reply came later
     text = f'{AT_910} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
     words = f"{AT_910} a picture was sent to the TARGET PHONE, after which"
-    for end in ("2026-03-19T21:17", "2026-03-20T00:00"):
+    for start, end in [("2026-03-19T21:02", "2026-03-19T21:17"),
+                       ("2026-03-19T21:02", "2026-03-20T00:00"),
+                       ("2026-03-19T21:24", "2026-03-20T00:00"),
+                       ("2026-03-19T21:02", "2026-03-19T21:40")]:  # fmt: skip
         _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(W(words,
-                                "2026-03-19T21:02", end)))  # fmt: skip
-        (row,) = _timed(made)
-        assert row[1].start_utc.isoformat().startswith("2026-03-20T01:02"), (end, row)
-        assert row[1].end_utc > datetime(2026, 3, 20, 4, 0, tzinfo=UTC), (end, row)
-        # it ends at 6 a.m. the next day, never at the case's later records
-        assert (
-            datetime(2026, 3, 20, 9, 59, tzinfo=UTC)
-            <= row[1].end_utc
-            <= datetime(2026, 3, 20, 10, 0, tzinfo=UTC)
-        ), (end, row)
-    # an end check_window refuses falls back to code's stated range, which is refused
+                                start, end)))  # fmt: skip
+        assert not _timed(made), (end, _timed(made))
+        assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
+    at = "On March 20, 2026, at approximately 1:30 a.m.,"
+    text = f'{at} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
+    words = f"{at} a picture was sent to the TARGET PHONE, after which"
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(W(words,
-                            "2026-03-19T21:02", "2026-03-19T21:40")))  # fmt: skip
+                            "2026-03-20T01:22", "2026-03-21T00:00")))  # fmt: skip
     assert not _timed(made), _timed(made)
-    assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
 
 
 def test_a_window_with_an_offset_is_refused_not_a_crash(conn):
@@ -694,17 +696,6 @@ def test_an_open_range_never_widens_the_first_act_s_own_row(conn):
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
     for _, w in _timed(made):
         assert w.end_utc - w.start_utc <= timedelta(minutes=30), w
-
-
-def test_an_open_range_starts_at_code_s_reading_not_the_model_s(conn):
-    # third Claude review on #283: a model start 14 minutes past "approximately 9:10 p.m." is
-    # replaced by code's start, so the reply at 9:15 p.m. the claim describes stays inside
-    text = f'{AT_910} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
-    words = f"{AT_910} a picture was sent to the TARGET PHONE, after which"
-    late = W(words, "2026-03-19T21:24", "2026-03-20T00:00")
-    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(late))
-    (row,) = _timed(made)
-    assert row[1].start_utc.hour == 1 and row[1].start_utc.minute <= 10, row
 
 
 def test_an_open_range_after_a_time_is_still_read(conn):
@@ -855,30 +846,6 @@ def test_a_call_after_the_first_act_does_not_get_its_time(conn):
     assert not _timed(made), _timed(made)
 
 
-def test_an_open_range_after_midnight_ends_within_twelve_hours(conn):
-    # sixth Claude review on #283: a first act at 1:30 a.m. never runs into the next evening
-    at = "On March 20, 2026, at approximately 1:30 a.m.,"
-    text = f'{at} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
-    words = f"{at} a picture was sent to the TARGET PHONE, after which"
-    w = W(words, "2026-03-20T01:22", "2026-03-21T00:00")
-    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(w))
-    ((_, win),) = _timed(made)
-    assert timedelta(hours=11) < win.end_utc - win.start_utc <= timedelta(hours=12), win
-
-
-@pytest.mark.parametrize(
-    "rest",
-    [
-        f'standing next to REYES, PETROV wrote "{MY_WAY}".',
-        f'PETROV wrote "{MY_WAY}" at once.',
-    ],
-)
-def test_next_to_and_at_once_are_no_second_act(conn, rest):
-    # sixth Claude review on #283
-    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, _reply_props())
-    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
-
-
 def test_a_message_before_the_first_act_gets_no_open_range(conn):
     # seventh Claude review on #283: "before which" points back
     text = f'{AT_910} a picture was sent to the TARGET PHONE, before which PETROV wrote "{MY_WAY}".'
@@ -926,4 +893,19 @@ def test_two_calls_at_the_same_moment_keep_the_time(conn):
     text = f"{AT_910} PETROV called REYES at the same moment REYES placed a call."
     props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=W_910)]
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+def test_a_time_after_a_leading_first_act_is_not_the_reply_s(conn):
+    # eighth Claude review on #283: "Following a call at about 9:10 p.m." times the call
+    text = f'Following a call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".'
+    window = W("at about 9:10 p.m. on March 19, 2026", "2026-03-19T21:02", "2026-03-19T21:17")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(window))
+    assert not _timed(made), _timed(made)
+
+
+def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
+    # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
+    text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)

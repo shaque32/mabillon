@@ -221,8 +221,17 @@ MAX_PROPOSALS = 8
 #      its own words hold the joining word; a quoted message an answer answered ('answered
 #      X's question "..."') does not get the answer's clock time, and "answered" is another
 #      act on a quoted message, as "replied" is (v5 fidelity audit, V150 and V068,
-#      2026-12-05).
-FILLER_VERSION = "16"
+#      2026-12-05). As merged (#283), one position rule decides which row keeps the time:
+#      a second act starts at a joining word, a "when" clause, a reply word after another
+#      act, or a second finite act verb; only a row whose quote and times come before it
+#      keeps the time, and the act after "after which" got an open range to 6 a.m.
+#  17: the act after the first gets no range at all ("after which" writes no end, so any end
+#      could fail a true claim); a person's relative clause ('PETROV, who wrote "..."'),
+#      arrival and call verbs ("reached", "phoned", "dialed") and a leading "Following a
+#      call at ..." start a second act; "call" in "after that call" names the first act, so
+#      case01 C11's call keeps its minute; punctuation inside the marks is not part of the
+#      quote (Claude review round 8 on #283, 2026-12-07).
+FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -2046,6 +2055,8 @@ _SECOND_ACT_RE = re.compile(
     _SEQUENCE_RE.pattern
     + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
+    # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's
+    + r"|\b(?:following|after|upon)\s+(?:a|an|the|his|her|their|its)\s+(?=[a-z])"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
@@ -2075,12 +2086,17 @@ _ACT_BEFORE_REPLY_RE = re.compile(
 _SECOND_ACT_VERB_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
-    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged)\b",
+    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|reached|"
+    r"reaches|phoned|phones|dialed|dialled|dials)\b",
     re.IGNORECASE,
 )
-
-
-_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which|who)\s+(?:\w+\s+)?$", re.IGNORECASE)
+# A relative clause on the message itself is the same act ('a text that said "..."'); one on
+# a person ('sent to PETROV, who wrote "..."') is that person's own act (Claude review on #283).
+_RELATIVE_BEFORE_RE = re.compile(
+    r"\b(?:messages?|texts?|iMessages?|emails?|notes?|posts?|chats?|it)\s*,?\s+(?:that|which)\s+"
+    r"(?:\w+\s+)?$",
+    re.IGNORECASE,
+)
 
 
 def _second_act_at(flat_claim: str) -> int | None:
@@ -2119,13 +2135,6 @@ _SAME_TIME_RE = re.compile(
 )
 
 
-# Words that join forward: the act after them is later than the first act's time, so an
-# open range from it can test that act. "before which" points back and gets none.
-_FORWARD_RE = re.compile(
-    r"\b(?:after|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|\bthen\b|"
-    r"\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|\bin\s+(?:response|reply)\b",
-    re.IGNORECASE,
-)
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
 _CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
 
@@ -2146,39 +2155,19 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     """Where the row's quote is in the claim: the one quoted span whose words are exactly the
     quote, never a part of a word or of another quote ("pic" in "picture"). None when no span,
     or more than one, holds it."""
-    want = " ".join(_nfc(quote).split()).casefold()
+
+    def words(text: str) -> str:
+        # punctuation the claim puts inside the marks ("on my way," / "Got it.") is not part
+        # of what the model quotes (Claude review on #283)
+        return " ".join(_nfc(text).split()).casefold().rstrip(",.;:")
+
+    want = words(quote)
     spans = [
         (m.start(), m.end())
         for m in _QUOTE_SPAN_RE.finditer(flat_claim)
-        if " ".join(m.group()[1:-1].split()).casefold() == want
+        if words(m.group()[1:-1]) == want
     ]
     return spans[0] if len(spans) == 1 else None
-
-
-def _open_after_first_act(claim_text: str, range_words: str, quote: str) -> bool:
-    """Whether the range is open from the first act's time for the quoted message after it:
-    the range's own words hold the second act's word ("At 10:05 p.m. ... a call ..., and after
-    that call", case01 C11), the row's quote is the one quoted span after it, and every clock
-    time comes before it, and no quote is an answered one. `_window` then starts the range at
-    code's reading of the stated time and ends it at 6 a.m. the next day, never at an end the
-    model gives."""
-    if not _FORWARD_RE.search(_unquoted(_flat(_nfc(range_words)))) or not quote.strip():
-        return False
-    flat = _flat(_nfc(claim_text))
-    if _answers_a_quote(flat):
-        return False
-    at = _second_act_at(flat)
-    span = _quote_span(flat, quote)
-    bare = _unquoted(flat)
-    forward = _FORWARD_RE.search(bare)
-    return (
-        at is not None
-        and forward is not None
-        and forward.start() == at
-        and span is not None
-        and span[0] >= at
-        and all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
-    )
 
 
 def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
@@ -2189,8 +2178,8 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
     PETROV wrote "...", then went offline'), or a row with no quote (a call, an event) when
     every clock time comes before the second act and the second act is a quoted message
-    (case01 C11's call). The open range for the act after the first is `_window`'s
-    (`_open_after_first_act`)."""
+    (case01 C11's call). The act after the first gets no range of its own: "after which" sets
+    no end, so any end code chose could fail a true claim (Claude review on #283)."""
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
     flat = _flat(_nfc(claim_text))
@@ -2215,8 +2204,22 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         and len(_SECOND_ACT_RE.findall(bare)) <= 1
         and quotes
         and all(q.start() >= at for q in quotes)
-        and not _CALL_WORD_RE.search(bare[at:])
+        and not _CALL_WORD_RE.search(bare, _after_second_act_phrase(bare, at))
     )
+
+
+def _after_second_act_phrase(bare: str, at: int) -> int:
+    """Where the words after the second act's own phrase begin: past "after that call" in
+    case01 C11, whose "call" names the first act, not a second call."""
+    m = _SECOND_ACT_RE.match(bare, at)
+    if m is None:
+        return at
+    tail = (
+        re.match(r"\s+(?:phone\s+)?\w+", bare[m.end() :])
+        if re.search(r"(?:which|that|this)$", m.group(), re.IGNORECASE)
+        else None
+    )
+    return m.end() + (tail.end() if tail else 0)
 
 
 def _answers_a_quote(flat_claim: str) -> bool:
@@ -8392,23 +8395,7 @@ class LocalAssumptionFiller:
         # on #211).
         plain = stated_windows(w.as_written, f"{claim_text}\n{para}")
         stated: tuple[datetime, ...] = ()
-        open_after = _open_after_first_act(claim_text, w.as_written, quote)
-        if open_after:
-            # An open range from the first act's time, for the quoted message after it: its
-            # start is code's reading of the stated time, never the model's (held only to 15
-            # minutes of it), and its end is set below. Code's
-            # narrow reading of "At 10:05 p.m." alone would give the second act the first
-            # act's minute (filler 16, case01 C11).
-            if plain is None or len(plain) != 1 or plain[0].end - plain[0].start >= _DAY:
-                raise Reject("the open range after the first act's time is not one code reads")
-            # It ends at 6 a.m. the next day, as the signed case01 C11 key's range "after the
-            # 10:05 p.m. call" does: a reply after midnight is inside it, and a copy of the same
-            # words weeks later is not (Claude review on #283).
-            # At most 12 hours: a first act after midnight never runs into the next evening.
-            start, stated = plain[0].start, plain[0].stated
-            end = datetime.combine(start.date() + timedelta(days=1), datetime.min.time())
-            end = min(end + timedelta(hours=6), start + timedelta(hours=12))
-        elif (
+        if (
             plain is not None
             and len(plain) == 1
             and (plain[0].start, plain[0].end) != (start, end)
@@ -8424,7 +8411,7 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
-        if not open_after and _clock_time_of_another_act(claim_text, w.as_written, quote):
+        if _clock_time_of_another_act(claim_text, w.as_written, quote):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )

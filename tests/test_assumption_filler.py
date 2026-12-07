@@ -250,7 +250,10 @@ CODE_ADDS: dict[str, list[tuple[str, CheckOutcome | None]]] = {
 }
 
 
-@pytest.mark.parametrize("cid", sorted(GOOD))
+# C11's answer times the message from the call ("after that call", an open range): filler 16
+# leaves the act after the first with no range of its own
+# (`test_c11_s_open_range_is_left_untested`).
+@pytest.mark.parametrize("cid", sorted(set(GOOD) - {"C11"}))
 def test_good_answers_become_checkable_assumptions(conn, cid):
     assumptions, filler, builder = build(conn, cid)
     assert not filler.drops, filler.drops
@@ -5268,3 +5271,24 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
         ) == ["texts"]
     finally:
         actions.set_aliases(conn, REYES, [], "expert:test")
+
+
+def test_c11_s_open_range_is_left_untested(conn):
+    # "and after that call PETROV sent ...": "after" sets no end, so any end code chose could
+    # fail a true claim with a reply sent later; the message's row is refused, and nothing
+    # times it with the call's minute either (filler 16, Claude review on #283)
+    assumptions, filler, _ = build(conn, "C11")
+    assert not [a for a in assumptions if getattr(a.params, "window", None) is not None
+                and a.template_id == "record_time"]  # fmt: skip
+    assert any("times one act from another" in d.reason for d in filler.drops), filler.drops
+
+
+def test_c11_s_call_keeps_its_own_minute(conn):
+    # eighth Claude review on #283: "call" in "after that call" names the first act, so the
+    # call row (no quote, every clock time before "after that") keeps 10:05 p.m.
+    window = W("At 10:05 p.m. on March 14, 2026", "2026-03-14T22:05", "2026-03-14T22:06")
+    props = [P("record_time", people=["REYES"], channels=["call"], window=window)]
+    made, filler, _ = build(conn, "C11", {"C11": props})
+    assert any(a.template_id == "record_time" and a.params.window is not None for a in made), (
+        filler.drops
+    )
