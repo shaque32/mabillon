@@ -1419,6 +1419,25 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
             f'After the meeting, at 9:10 p.m., PETROV, sending a picture, wrote "{MY_WAY}".',
             "at 9:10 p.m.",
         ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, REYES, using his phone, hung "
+            f'up before PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, REYES hung up before PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'On March 19, 2026, AFTER REYES, AT 9:10 P.M., ANSWERED, PETROV WROTE "{MY_WAY}".',
+            "AT 9:10 P.M.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., his reply in hand, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
     ],
 )
 def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words):

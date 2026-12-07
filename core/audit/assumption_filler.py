@@ -2203,8 +2203,8 @@ _SUBJECT_MODIFIER_RE = re.compile(
 
 def _main_clause_after_time(bare: str, pos: int) -> bool:
     """True when the leading clause at `pos` ends at a comma right before a clock time that
-    opens the main clause (`_LEADING_CLAUSE_THEN_TIME_RE`), and that main clause's act verb
-    comes before its next comma: 'After the meeting, at 9:10 p.m., PETROV wrote'. A clause
+    opens the main clause (`_LEADING_CLAUSE_THEN_TIME_RE`), and that main clause's subject is
+    followed by its own act verb: 'After the meeting, at 9:10 p.m., PETROV wrote'. A clause
     that goes on past the time ('after REYES, at 9:10 p.m. Tuesday in Chicago, hung up,
     PETROV wrote') still belongs to the leading act (CodeRabbit review on #285)."""
     m = _LEADING_CLAUSE_THEN_TIME_RE.match(bare, pos)
@@ -2213,25 +2213,51 @@ def _main_clause_after_time(bare: str, pos: int) -> bool:
     start = m.start("subj")
     stop = _CLAUSE_STOP_RE.search(bare, start)
     end = len(bare) if stop is None else stop.start()
-    if _main_act_between(bare, start, end):
+    if _predicate_at(bare, m.end("subj"), end):
         return True
     # A bare subject set off by one modifier ('PETROV, using the TARGET PHONE, wrote', 'PETROV,
-    # the defendant, wrote') takes its verb after the modifier's closing comma (CodeRabbit
-    # review on #285). A subject with more words ('Tuesday in Chicago, ...') never does.
+    # the defendant, wrote') takes its verb right after the modifier's closing comma
+    # (CodeRabbit review on #285). A subject with more words ('Tuesday in Chicago, ...') never
+    # does.
     if stop is None or stop.group() != "," or not _BARE_SUBJECT_RE.fullmatch(bare, start, end):
         return False
     mod = _SUBJECT_MODIFIER_RE.match(bare, stop.end())
-    if mod is None or _main_act_between(bare, mod.start(), mod.end()):
+    if mod is None or _MAIN_ACT_VERB_RE.search(bare, mod.start(), mod.end()):
         return False
     after = _CLAUSE_STOP_RE.search(bare, mod.end() + 1)
-    return _main_act_between(bare, mod.end() + 1, len(bare) if after is None else after.start())
+    return _predicate_at(bare, mod.end() + 1, len(bare) if after is None else after.start())
 
 
-def _main_act_between(bare: str, start: int, end: int) -> bool:
-    """True when an act verb or a reply verb ('PETROV replied') lies in bare[start:end]."""
-    return bool(
-        _SECOND_ACT_VERB_RE.search(bare, start, end) or _REPLY_VERB_RE.search(bare, start, end)
-    )
+# The main clause's own verb: an act verb or a reply verb, never a reply noun ('his reply in
+# hand') (CodeRabbit review on #285).
+_MAIN_ACT_VERB_RE = re.compile(
+    _SECOND_ACT_VERB_RE.pattern + r"|\b(?:replied|responded|answered|reacted|responds|reacts)\b",
+    re.IGNORECASE,
+)
+# One word that may stand between the subject and its verb ('the night shift supervisor
+# wrote'): at most three, none a joining word or a preposition, so 'REYES hung up before
+# PETROV wrote' is not PETROV's clause.
+_GAP_WORD_RE = re.compile(
+    r"\s*(?!(?:before|after|and|then|when|while|as|until|once|so|but|or|in|on|at|of|from|to|"
+    r"with|by|for|near|during)\b)[\w.'\u2019-]+\s+",
+    re.IGNORECASE,
+)
+
+
+def _predicate_at(bare: str, start: int, end: int) -> bool:
+    """True when the main clause's act or reply verb follows `start` within bare[:end], with at
+    most three plain words before it (`_GAP_WORD_RE`). The subject word itself never counts
+    ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
+    pos = start
+    for _ in range(4):
+        lead = re.compile(r"\s*").match(bare, pos, end)
+        if lead is not None and _MAIN_ACT_VERB_RE.match(bare, lead.end(), end):
+            return True
+        word = _GAP_WORD_RE.match(bare, pos, end)
+        if word is None:
+            return False
+        pos = word.end()
+    return False
 
 
 def _second_act_at(flat_claim: str) -> int | None:
