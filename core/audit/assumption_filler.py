@@ -231,7 +231,7 @@ MAX_PROPOSALS = 8
 #      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
 #      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
 #      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
-#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 15 on #285).
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 16 on #285).
 FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2058,17 +2058,18 @@ _SECOND_ACT_RE = re.compile(
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
     # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
     # an act's noun ("the day after the RAID" is no second act), after a determiner, a
-    # possessive or a participle, with up to three words before it that are no act verb ("After
+    # possessive or a participle, with up to four words before it that are no act verb ("After
     # the 10:05 p.m. call", "After the TARGET PHONE's call"); never the adjective in "sent the
     # following message" (Claude review rounds 9 to 15 on #285).
+    + r"|\b(?:following|after|upon)\s+(?:talking|speaking|hanging\s+up|chatting|receipt\s+of)\b"
     + r"|(?<!\bthe\s)\b(?:following|after|upon)\s+(?:(?:(?:receiving|getting|placing|making|"
     r"taking|answering)\s+)?(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|"
     r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:sent|sends|wrote|writes|texted|texts|messaged|"
     r"called|calls|received|receives|replied|replies|said|says|told|tells|forwarded)\b)"
-    r"[\w:.-]+(?:['\u2019]s)?\s+){0,3}?|(?:receiving|getting|placing|making|taking|answering)"
+    r"[\w:.-]+(?:['\u2019]s)?\s+){0,4}?|(?:receiving|getting|placing|making|taking|answering)"
     r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
-    r"notes?|Snapchats?|MMS|DMs?)\b"
+    r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?)\b"
     + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
@@ -2087,7 +2088,8 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))|phoned|dialed|dialled|"
+    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))|phoned|dialed|dialled|emailed|"
+    r"e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|contacted|pinged|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2100,17 +2102,20 @@ _SECOND_ACT_VERB_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
     r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
-    r"phoned|dialed|dialled)\b"
+    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM'd|Snapchatted|"
+    r"contacted|pinged)\b"
     # "reached" a person or a phone, never a place ("reached the area near the house")
-    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))",
+    r"|\breached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][A-Z0-9-]+)\b))",
     re.IGNORECASE,
 )
-# A "that" or "which" clause whose verb follows it at once describes the same act ('a text that
-# said "..."', 'a picture that was sent by REYES'); one with its own subject is that subject's
-# act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV forwarded'), and so is a
-# "who" clause on a person ('sent to PETROV, who wrote "..."') (Claude review on #283, #285).
+# A "that" or "which" clause whose verb follows it at once, or after one of these words,
+# describes the same act ('a text that said "..."', 'a picture that was sent by REYES'); never
+# two words ('that was also forwarded', 'that had been sent'). One with its own subject is
+# that subject's act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV
+# forwarded'), and so is a "who" clause on a person ('sent to PETROV, who wrote "..."')
+# (Claude review on #283, #285).
 _RELATIVE_BEFORE_RE = re.compile(
-    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|just|only|simply)\s+){0,2}$",
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|just|only|simply)\s+)?$",
     re.IGNORECASE,
 )
 

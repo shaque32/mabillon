@@ -1160,6 +1160,37 @@ def test_more_one_act_wordings_keep_their_time(rest):
     assert not _clock_time_of_another_act(f"{A_910} {rest}", A_910, MY_WAY)
 
 
+@pytest.mark.parametrize(
+    ("text", "quote"),
+    [
+        (f"{A_910} REYES received a picture that was also forwarded to SMITH.", ""),
+        (f'{A_910} REYES emailed PETROV and PETROV wrote "{MY_WAY}".', MY_WAY),
+        (f'{A_910} REYES FaceTimed PETROV, and PETROV responded "{MY_WAY}".', MY_WAY),
+        (f'{A_910} REYES reached his phone and PETROV wrote "{MY_WAY}".', MY_WAY),
+        (
+            f"After talking to REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            MY_WAY,
+        ),
+        (
+            f"After a screenshot from REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            MY_WAY,
+        ),
+        (
+            f"After the TARGET PHONE's brief missed FaceTime at about 9:10 p.m. on March 19, "
+            f'2026, PETROV wrote "{MY_WAY}".',
+            MY_WAY,
+        ),
+    ],
+)
+def test_round_16_second_acts(text, quote):
+    # sixteenth Claude review (#285): two words after "that" hide a second verb; contact verbs
+    # and a leading gerund or screenshot are acts
+    words = text if text.startswith("After") else A_910
+    assert _clock_time_of_another_act(text, words, quote)
+
+
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'

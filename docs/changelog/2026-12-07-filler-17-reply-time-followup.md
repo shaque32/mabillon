@@ -1,6 +1,6 @@
 ## 2026-12-07: Filler 17: the act after "after which" gets no range; more second acts read (#285)
 - Changed: a follow-up to filler 16 (#283, merged as 39e3fa8), from Claude review round 8 on
-  #283 and rounds 9 to 15 on #285. In `core/audit/assumption_filler.py` (assumption filler 16
+  #283 and rounds 9 to 16 on #285. In `core/audit/assumption_filler.py` (assumption filler 16
   to 17), as the code stands at the PR head. Every change but the last refuses a clock time
   in more claims; the last finds a quote the claim punctuates inside its marks, which filler 16
   refused, and the position rule still decides whether that row keeps the time:
@@ -15,19 +15,21 @@
   - more second acts are read: a "who" clause on a person ('sent to PETROV, who wrote "..."');
     a "that"/"which" clause with its own subject or tense ('told PETROV that SMITH wrote',
     'a picture, which PETROV forwarded', 'that had been sent', 'that was later forwarded'),
-    while one whose verb follows at once, after at most was/were/is/are/also/just/only/simply,
-    is the same act ('a text that said', 'a picture that was sent by REYES'); "phoned",
-    "dialed" and "reached" or "reached out to" a person (not a place); a leading act phrase,
+    while one whose verb follows at once, or after one of was/were/is/are/also/just/only/
+    simply (never two words, so filler 16's one-word allowance only narrows), is the same act
+    ('a text that said', 'a picture that was sent by REYES'); "phoned", "dialed", "emailed",
+    "FaceTimed", "iMessaged", "DMed", "Snapchatted", "contacted", "pinged", and "reached" or
+    "reached out to" a person or their phone (not a place); a leading act phrase,
     "Following/After/Upon" plus a determiner, possessive or participle and an act's noun
-    (call, message, picture, FaceTime, voice note, DM, ...), with up to three words between
-    that are no act verb ("After the 10:05 p.m. call", "After the TARGET PHONE's call",
-    "After receiving pictures"); never "the day after the RAID" or "sent the following
-    message";
+    (call, message, picture, FaceTime, voice note, DM, screenshot, ...), with up to four words
+    between that are no act verb ("After the 10:05 p.m. call", "After the TARGET PHONE's brief
+    missed FaceTime", "After receiving pictures"), or plus talking, speaking, hanging up,
+    chatting or "receipt of"; never "the day after the RAID" or "sent the following message";
   - punctuation, spaces and an ellipsis the claim puts inside the quote marks ("on my way,",
     "Got it!") are not part of the quote.
 - Where: PR #285
-- Verified: each review round's new tests fail on the round before and pass (rounds 9 to 15:
-  about 60 cases in `tests/test_fill_quotes.py`); filler tests 929 passed, 1 xfailed (C11,
+- Verified: each review round's new tests fail on the round before and pass (rounds 9 to 16:
+  about 70 cases in `tests/test_fill_quotes.py`); filler tests 936 passed, 1 xfailed (C11,
   strict, below). Full suite less case02 passed in the cloud container except encryption and
   recovery-key tests that need sqlcipher3, which it lacks (CI runs them). `make eval`
   unchanged from main (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90
