@@ -30,6 +30,14 @@ DOES_NOT = (
 )
 
 
+# The page's four sections in one row of links, so the glossary at the foot is one click away
+ON_THIS_PAGE = (
+    "<nav class='onpage' aria-label='On this page'>"
+    "<a href='#support'>Support</a><a href='#bug-report'>Send a bug report</a>"
+    "<a href='#about'>What Mabillon does</a><a href='#words'>Words on the screen</a></nav>"
+)
+
+
 def help_page(page: Page, report_text: str | None, withheld: str | None, case_open: bool) -> str:
     placeholder = (
         " <span class='muted'>(placeholder: the Mabillon team sets the real address before any "
@@ -38,7 +46,7 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
         else ""
     )
     contact = (
-        "<section class='hs support'><h2>Support</h2>"
+        "<section class='hs support' id='support'><h2>Support</h2>"
         f"<p>Email <a href='mailto:{e(SUPPORT_EMAIL)}'>{e(SUPPORT_EMAIL)}</a>{placeholder}.</p>"
         "<p>Say what you did, what you saw and what you expected. "
         "<strong>Never send case content</strong>: no case files, no case database, no "
@@ -46,7 +54,7 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
         "instead.</p></section>"
     )
     about = (
-        "<section class='hs about'><h2>What Mabillon does and doesn't do</h2>"
+        "<section class='hs about' id='about'><h2>What Mabillon does and doesn't do</h2>"
         "<p>Mabillon is a verification layer on top of Cellebrite and AXIOM.</p>"
         "<div class='dodont'><div><h3>It does</h3><ul>"
         + "".join(f"<li>{e(x)}</li>" for x in DOES)
@@ -77,14 +85,20 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
             f"<pre class='bugreport'>{e(report_text)}</pre></details>"
         )
     report = (
-        "<section class='hs report'><h2>Send a bug report</h2>"
+        "<section class='hs report' id='bug-report'><h2>Send a bug report</h2>"
         "<p>Versions, this computer's system and model setup, the last background job and "
         f"recent errors, with no case data. {e(scope)} You send it yourself.</p>"
         f"{body}</section>"
     )
     return page.wrap(
         "Help",
-        "<div class='pg-help'><h1>Help</h1>" + contact + report + about + WORDS + "</div>",
+        "<div class='pg-help'><h1>Help</h1>"
+        + ON_THIS_PAGE
+        + contact
+        + report
+        + about
+        + WORDS
+        + "</div>",
     )
 
 

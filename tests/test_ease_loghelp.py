@@ -44,3 +44,14 @@ def test_a_long_evidence_id_in_the_trail_wraps_on_a_phone():
     phone = css.CSS.split("@media (max-width: 600px)", 1)[1]
     item = phone.split(".pg-activity .trail td:nth-child(5) {", 1)[1].split("}", 1)[0]
     assert "overflow-wrap: anywhere" in item and "min-width: 0" in item
+
+
+def test_help_opens_with_a_link_to_each_of_its_sections(app):  # noqa: F811
+    page = get(app, "/help")
+    nav = page.split("<nav class='onpage' aria-label='On this page'>", 1)[1].split("</nav>", 1)[0]
+    targets = [part.split("'", 1)[0] for part in nav.split("href='#")[1:]]
+    assert targets == ["support", "bug-report", "about", "words"]
+    for target in targets:  # each link lands on its section
+        assert page.count(f"id='{target}'") == 1
+    # the row comes right under the title, before Support
+    assert page.index("<h1>Help</h1>") < page.index("class='onpage'") < page.index("id='support'")
