@@ -16,13 +16,13 @@ from __future__ import annotations
 import sqlite3
 
 from core.report.paired import paired_html
-from core.report.selection import INTRO, Links, mark_html, selection_html
+from core.report.selection import INTRO, Links, anchor, mark_html, selection_html, totals
 from core.restore.view import context_view
-from core.review.status import claim_states
-from core.selection.audit import selection_audit
+from core.review.status import ClaimState, claim_states
+from core.selection.audit import SelectionAudit, Unit, selection_audit
 from core.selection.paired import paired_check
 from core.timeline.settings import Settings
-from ui.pages import Page, _folded, e, link, read_more
+from ui.pages import Page, _folded, e, link, q, read_more
 from ui.restore_pages import conversation
 
 COVERAGE_HEAD = "<div class='banner'><strong>What this can show.</strong>"
@@ -103,22 +103,85 @@ def _paired_calmer(html: str) -> str:
     )
 
 
+# The table of paragraphs with no quote placed: the report prints it without an anchor, so the
+# screen gives it one for the list at the top to jump to.
+UNPLACED_HEAD = "<h4>Paragraphs with no quote placed on a message</h4>"
+JUMP_ID = "sel-jump"
+
+_LEFT_WORD = {"document": "not quoted", "exhibit": "not in the exhibit", "tags": "not tagged"}
+
+
+def _jump_row(unit: Unit, audit: SelectionAudit, claims: list[str]) -> str:
+    """One line of the list at the top: the paragraph or exhibit, the words it quotes (cited),
+    its claims, and how many messages of its exchanges it left out, linking to its card."""
+    if unit.kind == "document":
+        name = f"<strong>{e(unit.label)}</strong>"
+        words = ", ".join(f'"{q(lk.text)}"' for lk in unit.lookups if lk.places)
+        if words:
+            name += f" <span class='w'>{words}</span>"
+    elif unit.kind == "exhibit":
+        name = f"<strong>{q(unit.label)}</strong>"
+    else:
+        name = "<strong>Examiner tags</strong>"
+    left = totals([unit], audit.same).left_out
+    meta = [", ".join(e(c) for c in claims)] if claims else []
+    meta.append(f"{left:,} {_LEFT_WORD[unit.kind]}")
+    return (
+        f"<li><a href='#{e(anchor(unit.id))}'>{name}</a>"
+        f"<span class='muted'>{' · '.join(meta)}</span></li>"
+    )
+
+
+def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paired: bool) -> str:
+    """The list at the top of a long page: every paragraph, exhibit and tag set shown below,
+    each one click away. Only links: the cards themselves say everything."""
+    by_para: dict[str, list[str]] = {}
+    for st in states:
+        by_para.setdefault(st.claim.paragraph_id, []).append(st.claim.id)
+    rows = [
+        _jump_row(u, audit, [c for pid in (u.ids or (u.id,)) for c in by_para.get(pid, [])])
+        for u in audit.units
+        if u.passages
+    ]
+    if not rows:
+        return ""
+    if unplaced:
+        rows.append("<li><a href='#sel-unplaced'>Paragraphs with no quote placed</a></li>")
+    if paired:
+        rows.append("<li><a href='#paired-audit'>Curated report against a larger source</a></li>")
+    return (
+        f"<nav class='sel-jump' id='{JUMP_ID}' aria-label='On this page'>"
+        "<h3>On this page</h3><ul>" + "".join(rows) + "</ul></nav>"
+    )
+
+
+def _arranged(html: str, jump: str) -> str:
+    """The selection audit with the list of paragraphs above the first card, and the table of
+    paragraphs with no quote placed given an anchor."""
+    html = html.replace(UNPLACED_HEAD, UNPLACED_HEAD.replace("<h4>", "<h4 id='sel-unplaced'>"), 1)
+    head, sep, rest = html.partition("<h3 class='eyebrow'>")
+    if not sep:
+        return html
+    return head + jump + sep + rest
+
+
 def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> str:
     """timeline: the case's timeline settings, for the quiet stretches the Gaps tab lists."""
     audit = selection_audit(conn, timeline=timeline)
     states = claim_states(conn)
+    sel = selection_html(audit, _links(), states)
+    paired = paired_html(
+        paired_check(conn, states, audit),
+        claim_link=lambda cid: link("/claim", id=cid),
+        context=lambda rid: link("/selection/context", id=rid),
+    )
+    jump = _jump(audit, states, UNPLACED_HEAD in sel, "id='paired-audit'" in paired)
     body = (
         "<div class='pg-selection'><h1>Selection audit</h1>"
         "<p class='lede'>What the government quoted from the phones, each quote in its "
         "conversation, and the messages around it that it left out.</p>"
-        + _calmer(selection_html(audit, _links(), states))
-        + _paired_calmer(
-            paired_html(
-                paired_check(conn, states, audit),
-                claim_link=lambda cid: link("/claim", id=cid),
-                context=lambda rid: link("/selection/context", id=rid),
-            )
-        )
+        + _calmer(_arranged(sel, jump))
+        + _paired_calmer(paired)
         + "<p class='letter-link'><a href='/request-letter'>Draft request for the full "
         "extraction</a></p></div>"
     )

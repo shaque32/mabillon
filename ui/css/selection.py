@@ -18,6 +18,21 @@ CSS = """
 .pg-selection > ul > li { margin: 0; max-width: none; padding: var(--s2) 0;
   border-bottom: 1px solid var(--line); }
 
+/* the list at the top: each paragraph, exhibit and tag set, one line each, a link to its card */
+.pg-selection nav.sel-jump { margin: var(--s6) 0 0; max-width: 860px; }
+.pg-selection nav.sel-jump > h3 { font: 600 var(--t3)/var(--l3) var(--sans);
+  margin: 0 0 var(--s2); }
+.pg-selection nav.sel-jump ul { list-style: none; padding: 0; margin: 0;
+  border-top: 1px solid var(--line); }
+.pg-selection nav.sel-jump li { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 0 var(--s4); margin: 0; max-width: none;
+  padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.pg-selection nav.sel-jump li > a { text-decoration: none; color: var(--accent); }
+.pg-selection nav.sel-jump li > a .w { color: var(--muted); }
+.pg-selection nav.sel-jump li > a:hover strong { text-decoration: underline; }
+.pg-selection nav.sel-jump li > .muted { font-size: var(--t1); line-height: var(--l1);
+  white-space: nowrap; }
+
 /* section headings read as headings, not small labels */
 .pg-selection > h3.eyebrow, .pg-selection > h3#paired-audit {
   font: 600 var(--t3)/var(--l3) var(--sans); margin: var(--s8) 0 var(--s2); }
