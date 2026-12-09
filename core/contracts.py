@@ -19,7 +19,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Bump on every change to this file or core/schema.sql. pipeline_runs records it.
-CONTRACTS_VERSION = "0.10.0"
+CONTRACTS_VERSION = "0.9.0"
 
 # ---------------------------------------------------------------- enums
 
@@ -199,23 +199,6 @@ class CallDirection(StrEnum):
     UNKNOWN = "unknown"
 
 
-class MessageService(StrEnum):
-    """How a phone message went, when the source says (iOS: iMessage or SMS in one chat)."""
-
-    IMESSAGE = "imessage"
-    SMS = "sms"
-    MMS = "mms"
-    RCS = "rcs"
-
-
-class CallKind(StrEnum):
-    """What a call-log row was, when the source says."""
-
-    VOICE = "voice"
-    VIDEO = "video"
-    VOICEMAIL = "voicemail"
-
-
 class DocKind(StrEnum):
     AFFIDAVIT = "affidavit"
     POLICE_REPORT = "police_report"
@@ -292,7 +275,6 @@ class Message(Model):
     bookmarked: bool | None = None
     forwarded: bool | None = None  # None = source did not say
     forwarded_from_raw: str | None = None  # the original author as the source wrote it
-    service: MessageService | None = None  # None = source did not say
 
 
 class SourceCoverage(Model):
@@ -393,14 +375,6 @@ class AssumptionParams(Model):
     sent_by: tuple[str, ...] = ()
     # "exchanged messages": at least one message each way inside the window.
     each_way: bool = False
-    # The side that placed the calls a call count or absence reads, as ids that are also in
-    # person_ids or account_ids ("SUBJECT-2 called SUBJECT-1 three times": called_by is
-    # SUBJECT-2's id). Empty: calls either way. Only with 'call' in channels.
-    called_by: tuple[str, ...] = ()
-    # The kinds of call-log row the claim names ("two FaceTime video calls": video). Empty:
-    # any kind. Only with 'call' in channels; a row whose kind the source did not give never
-    # counts toward a stated kind.
-    call_kinds: tuple[CallKind, ...] = ()
 
     @model_validator(mode="after")
     def _count_pair(self) -> AssumptionParams:
@@ -410,14 +384,6 @@ class AssumptionParams(Model):
             raise ValueError("sent_by names a party the assumption does not name")
         if self.sent_by and self.each_way:
             raise ValueError("sent_by and each_way do not go together")
-        if (self.called_by or self.call_kinds) and "call" not in self.channels:
-            raise ValueError("called_by and call_kinds need 'call' in channels")
-        if self.called_by and not set(self.called_by) <= set(self.person_ids) | set(
-            self.account_ids
-        ):
-            raise ValueError("called_by names a party the assumption does not name")
-        if self.called_by and self.each_way:
-            raise ValueError("called_by and each_way do not go together")
         if self.duration_s is not None:
             lo, hi = self.duration_s
             if lo < 0 or hi < lo:
