@@ -52,6 +52,9 @@ CSS = """
   padding-top: var(--s4); border-top: 1px solid var(--ink); }
 .sel-unit > h3 .muted { font: 400 var(--t1)/var(--l1) var(--sans); }
 .sel-unit > blockquote { margin: var(--s2) 0 var(--s3); }
+/* the paragraph as printed reads as one paragraph: the PDF's line ends are where the page ran
+   out, not breaks the author wrote, so they wrap like spaces (the words are unchanged) */
+.sel-unit > blockquote .q { white-space: normal; }
 ul.sel-quotes { list-style: none; padding: 0; margin: var(--s2) 0 var(--s3); }
 ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .sel-claims { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s4);

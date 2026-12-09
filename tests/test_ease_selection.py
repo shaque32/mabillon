@@ -43,3 +43,10 @@ def test_a_one_line_key_says_what_each_kind_of_message_bubble_means(app):  # noq
         page.count("<p class='sel-legend'>") == 1
     )  # once, above the first card, not on every card
     assert "sent from this phone" in visible(key)
+
+
+def test_a_quoted_paragraph_wraps_as_one_paragraph_not_at_the_pdf_line_ends(app):  # noqa: F811
+    page = get(app, "/selection")
+    assert ".sel-unit > blockquote .q { white-space: normal; }" in page
+    # the words themselves are unchanged: the line end is still in the cited text
+    assert "The package in\nthe message" in page
