@@ -1,4 +1,4 @@
-## 2026-12-09: Call-only absences and counts are tested; a call naming only the other side is read through the phone's owner (#PR)
+## 2026-12-09: Call-only absences and counts are tested; a call naming only the other side is read through the phone's owner (#287)
 - Changed: the v5 accuracy diagnosis (2026-12-08, 89 misses, all "unproven" where gold had a
   verdict) found that every absence or count scoped to calls was refused before any record was
   read ("no call history with X", "four calls with X"), because a number the model put on the
@@ -16,7 +16,7 @@
   owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A
   call count still never fails, and an absence still passes only on a full extraction whose
   records span the window. No verdict rule, prompt, contract or schema changed.
-- Where: branch claude/project-thread-ftbgdp
+- Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
   call; eleven wordings with a side, a kind, a second kind of contact or more words stay
