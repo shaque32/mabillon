@@ -2310,6 +2310,17 @@ _CALL_SCOPE_WORD_RE = re.compile(
 )
 
 
+# "call" or "calls" as a verb ("did not call X", "never calls X", "to call X"): a side of the
+# call, which a call-only absence or count reading both directions does not keep (Claude review
+# on #287).
+_CALL_VERB_BEFORE_RE = re.compile(
+    r"\b(?:did|does|do|didn['\u2019]?t|doesn['\u2019]?t|don['\u2019]?t|never|not|to|will|"
+    r"would|could|can|cannot|can['\u2019]?t|won['\u2019]?t|may|might|should|must|ever|also|"
+    r"often|always|rarely|sometimes|usually|then)\s+$",
+    re.IGNORECASE,
+)
+
+
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
     "calls" ("no call history with X", "four calls with X"), with no word for messages, for
@@ -2319,9 +2330,11 @@ def calls_alone(claim_text: str) -> bool:
     # Read with any quoted words too: a quoted word still narrows or widens the scope
     # ('no "missed" calls', 'no calls or "communications"'; CodeRabbit on #287).
     whole = _nfc(claim_text)
-    words = [m.group(0) for m in _CALL_WORD_RE.finditer(whole)]
+    found = list(_CALL_WORD_RE.finditer(whole))
+    words = [m.group(0) for m in found]
     return (
         bool(words)
+        and not any(_CALL_VERB_BEFORE_RE.search(whole[: m.start()]) for m in found)
         # any quoted words: a quoted app ('no "Telegram" calls') is masked where the claim's
         # apps are read, so a call-only scope is never taken beside a quote (CodeRabbit on #287)
         and _unquoted(whole) == whole
