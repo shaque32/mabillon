@@ -221,8 +221,18 @@ MAX_PROPOSALS = 8
 #      its own words hold the joining word; a quoted message an answer answered ('answered
 #      X's question "..."') does not get the answer's clock time, and "answered" is another
 #      act on a quoted message, as "replied" is (v5 fidelity audit, V150 and V068,
-#      2026-12-05).
-FILLER_VERSION = "16"
+#      2026-12-05). As merged (#283), one position rule decides which row keeps the time:
+#      a second act starts at a joining word, a "when" clause, a reply word after another
+#      act, or a second finite act verb; only a row whose quote and times come before it
+#      keeps the time, and the act after "after which" got an open range to 6 a.m.
+#  17: the act after the first gets no range at all ("after which" writes no end, so any end
+#      could fail a true claim), and in a claim of two acts a row with no quote keeps no time
+#      (code cannot tell which act it times). More second acts read: a "who" clause on a
+#      person, a that/which clause with its own subject ('told PETROV that SMITH wrote',
+#      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
+#      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
+#      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 19 on #285).
+FILLER_VERSION = "17"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -2039,6 +2049,27 @@ _ANSWERED_QUOTE_RE = re.compile(
 # 'When REYES asked "are you close?", PETROV answered ...': with a reply verb in the claim, the
 # asked quote is the question, and the clock time the answer's.
 _ASKED_QUOTE_RE = re.compile(r"\b(?:asked|asking|asks)\s*[,:]?\s*" + _QUOTE_OPEN, re.I)
+# "reached" or "reached out to" a person or their phone, never a place ("reached the area near
+# the house"); a name is capitalized (Claude review rounds 12 to 17 on #285).
+_REACHED = (
+    r"reached(?=\s+(?:out\s+to\s+)?(?:the\s+)?(?:him\b|them\b|(?:his|her|their)\s+phone\b|"
+    r"her(?=\s*(?:[,.;:]|$)|\s+(?:and|at|on|by|via|over|from|then)\b)|(?-i:[A-Z][\w-]*)\b))"
+)
+# Finite act verbs (`_SECOND_ACT_VERB_RE`), shared with the leading act phrase's guard.
+_ACT_VERBS = (
+    r"sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
+    r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
+    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
+    r"contacted|pinged|typed|"
+    # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message')
+    r"(?:got|gets)(?!(?-i:\s+(?:sent|told|rang|written|left|called|texted|messaged|emailed|"
+    r"e-mailed|forwarded|delivered|shared|posted|uploaded|asked|added|tagged|notified|pinged|"
+    r"contacted|phoned|dialed|dialled|blocked|rung|received|placed|answered|replied|typed|"
+    r"FaceTimed|iMessaged|DMed|Snapchatted)\b))|"
+    r"left(?=\s+(?:[\w-]+\s+){0,3}?(?:voicemails?|messages?|notes?)\b)|"
+    r"(?<=\bto\s)reach"
+)
 # Words that start a second act (filler 16): a joining word, a "when", "once", "as soon as"
 # or "next" clause, or "within a minute". A clock time written before one is the first act's;
 # the act after it has no time of its own.
@@ -2046,7 +2077,68 @@ _SECOND_ACT_RE = re.compile(
     _SEQUENCE_RE.pattern
     + r"|\b(?:when|as\s+soon\s+as)\b|(?<!\bat\s)(?<!\bthan\s)\bonce\b"
     + r"|\bnext\b(?!\s+(?:to|day|week|month|morning|afternoon|evening|night|time)\b)"
-    + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    # 'Following a call at about 9:10 p.m., PETROV wrote "..."': the time is the call's. Only
+    # an act's noun ("the day after the RAID" is no second act), after a determiner, a
+    # possessive or a participle, with up to four words before it that are no act verb ("After
+    # the 10:05 p.m. call", "After the TARGET PHONE's call"); never the adjective in "sent the
+    # following message" (Claude review rounds 9 to 15 on #285).
+    + r"|\b(?:following|after|upon|before)\s+(?:talking|speaking|hanging\s+up|chatting|"
+    r"receipt\s+of|hearing\s+from|reading|seeing|viewing|opening|calling|texting|messaging|"
+    r"phoning|dialing|dialling|emailing|e-mailing|sending|receiving|getting|FaceTiming|DMing)\b"
+    + r"|(?<!\bthe\s)\b(?:following|after|upon)\s+(?:(?:(?:receiving|getting|placing|making|"
+    r"taking|answering)\s+)?(?:a|an|the|his|her|their|its|my|your|our|another|one|two|three|"
+    r"several|some|[\w-]+['\u2019]s)\s+(?:(?!(?:"
+    + _ACT_VERBS
+    + r"|replied|replies)\b)[\w:.-]+(?:['\u2019]s)?\s+){0,4}?|"
+    r"(?:receiving|getting|placing|making|taking|answering)"
+    r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
+    r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
+    r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?|conversations?|"
+    r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    re.IGNORECASE,
+)
+# A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
+# clock time in the claim, times the act it names, unless the words are a bare time ("After 9:10
+# p.m., ..."): 'After a conversation with REYES at about 9:10 p.m., PETROV wrote "..."', 'On
+# Thursday, March 19, 2026, after calling REYES at 9:10 p.m., ...'. After the clock time ('At
+# 9:10 p.m. ..., after the meeting, PETROV wrote') the time is the main clause's (Claude review
+# rounds 9, 17 and 18 on #285).
+_LEADING_ACT_RE = re.compile(
+    r"(?:^|[,;:]\s*|[.!?]\s+)\W*(?:after|following|upon|before|prior\s+to)\s+"
+    r"(?!(?:about|approximately|around|roughly|nearly|just|shortly)?\s*(?:\d{1,2}:\d{2}|"
+    r"\d{1,2}\s*[ap]\.?\s?m\b|midnight\b|noon\b))"
+    r"(?!(?:request|arrival|return|review|instruction|information)\b(?!\s+(?:of|from)\b))"
+    r"(?!long\b)",
+    re.IGNORECASE,
+)
+# A leading clause that ends before the clock time ('After the meeting, at 9:10 p.m. on March
+# 19, 2026, PETROV wrote', 'Before long, at 9:10 p.m., ...') leaves the time to the main
+# clause; a date's comma ('After the call on March 19, 2026, at 9:10 p.m.') does not end it
+# (CodeRabbit review on #285). A title's period ('After the meeting with Mr. REYES, at 9:10
+# p.m., ...') does not end the clause. The clock time must open the main clause: a name, a
+# determiner or a pronoun follows it (after its date, if any), never a verb that ends the
+# leading clause ('after REYES, at 9:10 p.m., hung up, PETROV wrote' keeps the leading act).
+# A zone after the time ('9:10 p.m. (EDT)') is part of the time; a zone, a weekday or month
+# before a comma or a number, or a time phrase ending at a comma ('our time,', 'that night,') never
+# opens the main clause ('MAY wrote' and 'the night shift supervisor wrote' do).
+_LEADING_CLAUSE_THEN_TIME_RE = re.compile(
+    r"(?:[^,;:.!?]|\b(?:Mr|Mrs|Ms|Dr|Sgt|Det|Lt|Capt|Ofc|Jr|Sr|St)\.)*,\s*(?:at\s+)?"
+    r"(?:about\s+|approximately\s+|around\s+|roughly\s+)?"
+    # the a.m. or p.m. is taken whole, never left for the main clause ('AT 9:10 P.M. OUR TIME')
+    r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?\s?m\b\.?|(?!\s*[ap]\.?\s?m\b))|\d{1,2}\s*[ap]\.?\s?m\b\.?|"
+    r"midnight|noon)"
+    rf"(?:\s*\(?{_ZONE}\)?)?"
+    r"(?:\s+on\s+(?:[A-Za-z]+,\s+)?(?:[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4}|"
+    r"\d{1,2}/\d{1,2}/\d{2,4}))?"
+    r",?\s+"
+    # never a zone, a weekday or a month, nor a time phrase ('our time', 'that night', 'the
+    # next day'): those still belong to the leading clause
+    rf"(?!{_ZONE}|(?:Eastern|Central|Mountain|Pacific)\b|(?:Monday|Tuesday|Wednesday|Thursday|"
+    r"Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\b\s*[,\d])"
+    r"(?P<subj>(?-i:[A-Z])\w*\b|(?:the|a|an|his|her|their|its|my|your|our|this|that|these|those|"
+    r"he|she|they|we|I|you|it|someone|somebody|anyone|anybody|everyone|nobody|no\s+one)\b)"
+    r"(?!(?:\s+[\w-]+){0,2}?\s+(?:time|night|evening|morning|afternoon|day|week|hour)s?\s*,)",
     re.IGNORECASE,
 )
 # A reply verb is a second act too, in a claim that quotes a message, when the claim names an
@@ -2064,6 +2156,9 @@ _ACT_BEFORE_REPLY_RE = re.compile(
     r"\b(?:sent|sends|sending|received|receives|receiving|got|gets|called|calls|calling|placed|"
     r"posted|shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|"
     r"asks|asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
+    + _REACHED
+    + r"|phoned|dialed|dialled|emailed|"
+    r"e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|contacted|pinged|"
     r"pictures?|photos?|photographs?|images?|videos?|messages?|texts?|questions?|voicemails?|"
     r"files?|emails?|requests?|links?)\b",
     re.IGNORECASE,
@@ -2073,14 +2168,138 @@ _ACT_BEFORE_REPLY_RE = re.compile(
 # An act verb after another act verb, in a claim that quotes a message, starts a second act
 # too: 'REYES sent a picture and PETROV wrote "on my way"' (Claude review on #283).
 _SECOND_ACT_VERB_RE = re.compile(
-    r"\b(?:sent|sends|sending|received|receives|receiving|called|calls|calling|placed|posted|"
-    r"shared|forwarded|delivered|uploaded|arrived|arrives|came|comes|rang|rings|asked|asks|"
-    r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged)\b",
+    r"\b(?:" + _ACT_VERBS + r")\b|\b" + _REACHED,
+    re.IGNORECASE,
+)
+# A "that" or "which" clause whose verb follows it at once, or after one of these words,
+# describes the same act ('a text that said "..."', 'a picture that was sent by REYES'); never
+# two words ('that was also forwarded', 'that had been sent'). One with its own subject is
+# that subject's act ('told PETROV that SMITH wrote "..."', 'a picture, which PETROV
+# forwarded'), and so is a "who" clause on a person ('sent to PETROV, who wrote "..."')
+# (Claude review on #283, #285).
+# A forward, share, post, upload or delivery is another act even in a "that was" clause ('a
+# picture that was forwarded to SMITH') (Claude review round 17 on #285).
+_ALWAYS_ANOTHER_ACT = frozenset({"forwarded", "shared", "posted", "uploaded", "delivered"})
+_RELATIVE_BEFORE_RE = re.compile(
+    r"\b(?:that|which)\s+(?:(?:was|were|is|are|also|just|only|simply)\s+)?$",
     re.IGNORECASE,
 )
 
 
-_RELATIVE_BEFORE_RE = re.compile(r"\b(?:that|which|who)\s+(?:\w+\s+)?$", re.IGNORECASE)
+_CLAUSE_STOP_RE = re.compile(r"[,;:]")
+# A main-clause subject that a modifier may follow: one name or a short "the ..." phrase, with
+# no preposition in it.
+_BARE_SUBJECT_RE = re.compile(
+    r"(?!.*\b(?:in|on|at|of|from|near|by|during|for|with)\b)[\w.'\u2019-]+(?:\s+[\w.'\u2019-]+){0,3}\s*",
+    re.IGNORECASE,
+)
+# One modifier between commas after that subject: a participle phrase ('using the TARGET
+# PHONE') or an appositive ('the defendant'), up to its closing comma.
+_SUBJECT_MODIFIER_RE = re.compile(
+    r"\s*(?:[A-Za-z]+ing\b|(?:the|a|an|his|her|their|its)\s)[^,;:.!?\"\u201c]*(?=,)",
+    re.IGNORECASE,
+)
+
+
+def _main_clause_after_time(bare: str, pos: int) -> bool:
+    """True when the leading clause at `pos` ends at a comma right before a clock time that
+    opens the main clause (`_LEADING_CLAUSE_THEN_TIME_RE`), and that main clause's subject is
+    followed by its own act verb: 'After the meeting, at 9:10 p.m., PETROV wrote'. A clause
+    that goes on past the time ('after REYES, at 9:10 p.m. Tuesday in Chicago, hung up,
+    PETROV wrote') still belongs to the leading act (CodeRabbit review on #285)."""
+    m = _LEADING_CLAUSE_THEN_TIME_RE.match(bare, pos)
+    if m is None:
+        return False
+    start = m.start("subj")
+    stop = _CLAUSE_STOP_RE.search(bare, start)
+    end = len(bare) if stop is None else stop.start()
+    if _predicate_at(bare, m.end("subj"), end, bare[start : m.end("subj")]):
+        return True
+    # A bare subject set off by one modifier ('PETROV, using the TARGET PHONE, wrote', 'PETROV,
+    # the defendant, wrote') takes its verb right after the modifier's closing comma
+    # (CodeRabbit review on #285). A subject with more words ('Tuesday in Chicago, ...') never
+    # does.
+    if stop is None or stop.group() != "," or not _BARE_SUBJECT_RE.fullmatch(bare, start, end):
+        return False
+    mod = _SUBJECT_MODIFIER_RE.match(bare, stop.end())
+    if mod is None or _MAIN_ACT_VERB_RE.search(bare, mod.start(), mod.end()):
+        return False
+    after = _CLAUSE_STOP_RE.search(bare, mod.end() + 1)
+    return _predicate_at(
+        bare, mod.end() + 1, len(bare) if after is None else after.start(), bare[start:end]
+    )
+
+
+# The main clause's own verb: an act verb or a reply verb, never a reply noun ('his reply in
+# hand') (CodeRabbit review on #285).
+_MAIN_ACT_VERB_RE = re.compile(
+    _SECOND_ACT_VERB_RE.pattern + r"|\b(?:replied|responded|answered|reacted|responds|reacts)\b",
+    re.IGNORECASE,
+)
+# A reply verb's -ing form is the main verb only after a helper ('PETROV was replying'); after
+# a determiner it is part of a noun ('the answering machine') (CodeRabbit review on #285).
+_ING_REPLY_RE = re.compile(r"(?:replying|responding|answering|reacting)\b", re.IGNORECASE)
+_HELPERS = frozenset(
+    {"was", "were", "is", "are", "am", "be", "been", "being", "kept", "started", "began"}
+)
+# One word that may stand between the subject and its verb ('the night shift supervisor
+# wrote', 'PETROV from Chicago wrote', 'the chief of staff wrote', 'PETROV was replying',
+# 'PETROV that night wrote'): at most three, none a joining word or a relative word, so
+# 'REYES hung up before PETROV wrote' and 'the man who REYES called wrote' are not the
+# subject's own clause (CodeRabbit review on #285).
+_GAP_WORD_RE = re.compile(
+    r"\s*(?!(?:before|after|and|then|when|while|as|until|once|so|but|or|because|since|"
+    r"whereupon|who|whom|whose|which)\b|that\b(?!\s+(?:night|morning|evening|afternoon|day|"
+    r"week|time)\b))[\w.'\u2019-]+\s+",
+    re.IGNORECASE,
+)
+
+
+def _predicate_at(bare: str, start: int, end: int, subject: str) -> bool:
+    """True when the main clause's act or reply verb follows `start` within bare[:end], with
+    at most three words before it, none a joining word (`_GAP_WORD_RE`). The subject word
+    itself never counts ('AFTER REYES, AT 9:10 P.M., ANSWERED, ...')."""
+    pos = start
+    words = subject.split()
+    for _ in range(4):
+        lead = re.compile(r"\s*").match(bare, pos, end)
+        at = pos if lead is None else lead.end()
+        if _MAIN_ACT_VERB_RE.match(bare, at, end):
+            return True
+        if _FINITE_REPLY_RE.match(bare, at, end) and not _reply_is_noun(words):
+            return True
+        if _ING_REPLY_RE.match(bare, at, end) and words and words[-1].lower() in _HELPERS:
+            return True
+        word = _GAP_WORD_RE.match(bare, pos, end)
+        if word is None:
+            return False
+        words.append(word.group().strip())
+        pos = word.end()
+    return False
+
+
+# 'replies' and 'answers' are verbs after a name or a pronoun ('PETROV replies', 'the chief of
+# staff replies'), nouns in a phrase that a determiner or a possessive opens ('his replies in
+# hand', 'his new replies', "PETROV's answers") (CodeRabbit review on #285).
+_FINITE_REPLY_RE = re.compile(r"(?:replies|answers)\b", re.IGNORECASE)
+_NOUN_OPENERS = frozenset(
+    {
+        "the", "a", "an", "his", "her", "their", "its", "my", "your", "our", "this", "that",
+        "these", "those", "any", "no", "some", "all", "both", "several", "many", "few",
+    }
+)  # fmt: skip
+_PREPOSITIONS = frozenset({"of", "from", "in", "at", "on", "with", "for", "by", "near", "to"})
+
+
+def _reply_is_noun(words: list[str]) -> bool:
+    """True when the words before 'replies' or 'answers' open a noun phrase that runs up to
+    it: a determiner or a possessive with no preposition after it."""
+    last = -1
+    for i, w in enumerate(words):
+        low = w.lower()
+        if low in _NOUN_OPENERS or low.endswith(("'s", "\u2019s", "s'", "s\u2019")):
+            last = i
+    return last >= 0 and not any(w.lower() in _PREPOSITIONS for w in words[last + 1 :])
 
 
 def _second_act_at(flat_claim: str) -> int | None:
@@ -2089,6 +2308,13 @@ def _second_act_at(flat_claim: str) -> int | None:
     verb), or None for a claim of one act."""
     bare = _unquoted(flat_claim)
     at = [m.start() for m in _SECOND_ACT_RE.finditer(bare)][:1]
+    first_time = _ANY_TIME_RE.search(bare)
+    at += [
+        m.start()
+        for m in _LEADING_ACT_RE.finditer(bare)
+        if (first_time is None or m.start() < first_time.start())
+        and not _main_clause_after_time(bare, m.end())
+    ][:1]
     quotes = list(_QUOTE_SPAN_RE.finditer(flat_claim))
     if quotes:
         for m in _REPLY_VERB_RE.finditer(bare):
@@ -2103,7 +2329,10 @@ def _second_act_at(flat_claim: str) -> int | None:
         m
         for m in _SECOND_ACT_VERB_RE.finditer(bare)
         if not m.group().casefold().endswith("ing")
-        and not _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+        and not (
+            _RELATIVE_BEFORE_RE.search(bare[: m.start()])
+            and m.group().casefold() not in _ALWAYS_ANOTHER_ACT
+        )
     ]
     if len(verbs) > 1 and not _SAME_TIME_RE.search(bare):
         at.append(verbs[1].start())
@@ -2119,13 +2348,6 @@ _SAME_TIME_RE = re.compile(
 )
 
 
-# Words that join forward: the act after them is later than the first act's time, so an
-# open range from it can test that act. "before which" points back and gets none.
-_FORWARD_RE = re.compile(
-    r"\b(?:after|following|upon)\s+(?:which|that|this)\b|\bfollowed\s+by\b|\bthen\b|"
-    r"\bsubsequently\b|\bwhereupon\b|\bto\s+which\b|\bin\s+(?:response|reply)\b",
-    re.IGNORECASE,
-)
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
 _CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
 
@@ -2146,51 +2368,32 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     """Where the row's quote is in the claim: the one quoted span whose words are exactly the
     quote, never a part of a word or of another quote ("pic" in "picture"). None when no span,
     or more than one, holds it."""
-    want = " ".join(_nfc(quote).split()).casefold()
+
+    def words(text: str) -> str:
+        # punctuation the claim puts inside the marks ("on my way," / "Got it.") is not part
+        # of what the model quotes (Claude review on #283)
+        return " ".join(re.sub(r"[\s,.;:!?\u2026]+$", "", _nfc(text)).split()).casefold()
+
+    want = words(quote)
+    if not want:
+        return None  # a quote of punctuation alone is no quote code can place
     spans = [
         (m.start(), m.end())
         for m in _QUOTE_SPAN_RE.finditer(flat_claim)
-        if " ".join(m.group()[1:-1].split()).casefold() == want
+        if words(m.group()[1:-1]) == want
     ]
     return spans[0] if len(spans) == 1 else None
-
-
-def _open_after_first_act(claim_text: str, range_words: str, quote: str) -> bool:
-    """Whether the range is open from the first act's time for the quoted message after it:
-    the range's own words hold the second act's word ("At 10:05 p.m. ... a call ..., and after
-    that call", case01 C11), the row's quote is the one quoted span after it, and every clock
-    time comes before it, and no quote is an answered one. `_window` then starts the range at
-    code's reading of the stated time and ends it at 6 a.m. the next day, never at an end the
-    model gives."""
-    if not _FORWARD_RE.search(_unquoted(_flat(_nfc(range_words)))) or not quote.strip():
-        return False
-    flat = _flat(_nfc(claim_text))
-    if _answers_a_quote(flat):
-        return False
-    at = _second_act_at(flat)
-    span = _quote_span(flat, quote)
-    bare = _unquoted(flat)
-    forward = _FORWARD_RE.search(bare)
-    return (
-        at is not None
-        and forward is not None
-        and forward.start() == at
-        and span is not None
-        and span[0] >= at
-        and all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
-    )
 
 
 def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
     """Whether a clock-time range may belong to another act than the records it would time.
     A range of whole days is not refused here: a day dates both acts. Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
-    (`_second_act_at`), every row but one the time is certainly for: a row whose quote is the
-    one quoted span before the second act, with every clock time before it too ('At 9:10 p.m.
-    PETROV wrote "...", then went offline'), or a row with no quote (a call, an event) when
-    every clock time comes before the second act and the second act is a quoted message
-    (case01 C11's call). The open range for the act after the first is `_window`'s
-    (`_open_after_first_act`)."""
+    (`_second_act_at`), every row but a quoted row whose quote is the one quoted span before
+    the second act, with every clock time in its first clause ('At 9:10 p.m. PETROV wrote
+    "...", then went offline'). A row with no quote is refused, since code cannot tell which
+    act it times. The act after the first gets no range of its own: "after which" sets no end,
+    so any end code chose could fail a true claim (Claude review on #283 and #285)."""
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
     flat = _flat(_nfc(claim_text))
@@ -2200,23 +2403,16 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     at = _second_act_at(flat)
     if at is None:
         return False
-    times_before = all(m.end() <= at for m in _ANY_TIME_RE.finditer(bare))
     if quote.strip():
         span = _quote_span(flat, quote)
         return not (
             span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
         )
-    # A row with no quote is the first act's only in a claim of exactly two acts whose second
-    # is the quoted message: one second-act word, no quote before it, a quote after it, and
-    # no call after it ('... and PETROV called REYES, saying "..."': the call is the second).
-    quotes = list(_QUOTE_SPAN_RE.finditer(flat))
-    return not (
-        times_before
-        and len(_SECOND_ACT_RE.findall(bare)) <= 1
-        and quotes
-        and all(q.start() >= at for q in quotes)
-        and not _CALL_WORD_RE.search(bare[at:])
-    )
+    # A row with no quote (a call, an event, or a message the model gave no quote for) could be
+    # either act's: code cannot tell which act it times, so it keeps no time in a claim of two
+    # acts (Claude review rounds 8 to 15 on #283 and #285: each narrower rule left a wording
+    # where a later call, picture or message got the first act's minute).
+    return True
 
 
 def _answers_a_quote(flat_claim: str) -> bool:
@@ -8392,23 +8588,7 @@ class LocalAssumptionFiller:
         # on #211).
         plain = stated_windows(w.as_written, f"{claim_text}\n{para}")
         stated: tuple[datetime, ...] = ()
-        open_after = _open_after_first_act(claim_text, w.as_written, quote)
-        if open_after:
-            # An open range from the first act's time, for the quoted message after it: its
-            # start is code's reading of the stated time, never the model's (held only to 15
-            # minutes of it), and its end is set below. Code's
-            # narrow reading of "At 10:05 p.m." alone would give the second act the first
-            # act's minute (filler 16, case01 C11).
-            if plain is None or len(plain) != 1 or plain[0].end - plain[0].start >= _DAY:
-                raise Reject("the open range after the first act's time is not one code reads")
-            # It ends at 6 a.m. the next day, as the signed case01 C11 key's range "after the
-            # 10:05 p.m. call" does: a reply after midnight is inside it, and a copy of the same
-            # words weeks later is not (Claude review on #283).
-            # At most 12 hours: a first act after midnight never runs into the next evening.
-            start, stated = plain[0].start, plain[0].stated
-            end = datetime.combine(start.date() + timedelta(days=1), datetime.min.time())
-            end = min(end + timedelta(hours=6), start + timedelta(hours=12))
-        elif (
+        if (
             plain is not None
             and len(plain) == 1
             and (plain[0].start, plain[0].end) != (start, end)
@@ -8424,7 +8604,7 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
-        if not open_after and _clock_time_of_another_act(claim_text, w.as_written, quote):
+        if _clock_time_of_another_act(claim_text, w.as_written, quote):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )

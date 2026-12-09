@@ -250,7 +250,27 @@ CODE_ADDS: dict[str, list[tuple[str, CheckOutcome | None]]] = {
 }
 
 
-@pytest.mark.parametrize("cid", sorted(GOOD))
+# C11's answer times the message from the call ("after that call", an open range). Filler 17
+# gives the act after the first no range of its own, so on the model path C11 loses the
+# record_time FAIL that EXPECTED lists, the contradiction C11 is built to catch: a lost catch,
+# marked xfail (strict) here, pinned in `test_c11_s_open_range_is_left_untested` and said in
+# the filler 17 changelog.
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(
+            c,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="filler 17: the act after the first gets no range, so C11's record_time"
+                " FAIL is lost on the model path (test_c11_s_open_range_is_left_untested)",
+            ),
+        )
+        if c == "C11"
+        else c
+        for c in sorted(GOOD)
+    ],
+)
 def test_good_answers_become_checkable_assumptions(conn, cid):
     assumptions, filler, builder = build(conn, cid)
     assert not filler.drops, filler.drops
@@ -5268,3 +5288,31 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
         ) == ["texts"]
     finally:
         actions.set_aliases(conn, REYES, [], "expert:test")
+
+
+def test_c11_s_open_range_is_left_untested(conn):
+    # "and after that call PETROV sent ...": "after" sets no end, so any end code chose could
+    # fail a true claim with a reply sent later; the message's row is refused, and nothing
+    # times it with the call's minute either (filler 17, Claude review on #283). The FAIL
+    # that EXPECTED lists for C11 is lost on the model path, and this test says so.
+    # The good-answers test's checks, with C11's one model row refused: the builder rejects
+    # nothing, the filler drops only that row and then the claim (no usable record_time row),
+    # so code adds none of its own rows (sender, event) and the claim stays unproven.
+    assumptions, filler, builder = build(conn, "C11")
+    assert not builder.rejected, builder.rejected
+    reasons = [d.reason for d in filler.drops]
+    assert "times one act from another" in reasons[0], reasons
+    assert reasons[-1].startswith("no usable no_contact or record_time assumption"), reasons
+    assert all("times one act from another" in r for r in reasons[:-1]), reasons
+    assert assumptions == []
+    assert EXPECTED["C11"] == [CheckOutcome.FAIL]  # the catch the model path loses
+
+
+def test_c11_s_call_row_is_refused_too(conn):
+    # thirteenth Claude review (#285): "after that call" may name the first call or another,
+    # so the call row (no quote) is refused as #283 merged it; filler 17 round 8 had kept it
+    window = W("At 10:05 p.m. on March 14, 2026", "2026-03-14T22:05", "2026-03-14T22:06")
+    props = [P("record_time", people=["REYES"], channels=["call"], window=window)]
+    made, filler, _ = build(conn, "C11", {"C11": props})
+    assert not [a for a in made if a.template_id == "record_time" and a.params.window is not None]
+    assert any("times one act from another" in d.reason for d in filler.drops), filler.drops
