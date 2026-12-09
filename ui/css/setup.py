@@ -62,6 +62,11 @@ table.files .coverage { margin-top: var(--s1); font-size: var(--t1); line-height
 table.files .coverage ul { margin: var(--s1) 0 0; padding-left: var(--s4); }
 table.files .rec-note { display: block; white-space: normal; max-width: 14rem;
   font-size: var(--t1); line-height: var(--l1); }
+/* a file row: the untested format's short notice in view, the detail in the row's Read more */
+table.files p.format-short { margin: var(--s1) 0 0; font-size: var(--t1); line-height: var(--l1); }
+table.files p.format-short strong { font-weight: 600; }
+table.files .coverage details.readmore { margin: var(--s1) 0 0; }
+table.files .coverage details.readmore > p { margin: 0 0 var(--s1); }
 table.hashes td.hash { white-space: normal; overflow-wrap: anywhere; }
 details.add-files { margin: var(--s1) 0 var(--s2); }
 .uploads { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
