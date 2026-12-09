@@ -1594,10 +1594,8 @@ def flags_overview(conn: sqlite3.Connection) -> str:
     return (
         "<section class='logflags'>"
         "<h2 id='flags'>Flags</h2>"
-        "<p class='muted'>A flag is your note that a label or verdict looks wrong. Flags never "
-        "change a verdict. The summary below is a download of counts only, for you to share "
-        "with the Mabillon team if you choose.</p>"
-        f"<p><strong>{n} flag{'' if n == 1 else 's'}</strong>{': ' + e(counts) if counts else ''}"
+        + read_more(e(FLAGS_SHORT), f"<p>{e(FLAGS_EXPLAINED)}</p>")
+        + f"<p><strong>{n} flag{'' if n == 1 else 's'}</strong>{': ' + e(counts) if counts else ''}"
         "</p>"
         "<form method='get' action='/flags/summary.json' class='flagform'>"
         "<input type='text' name='pilot' maxlength='60' "
@@ -2632,6 +2630,22 @@ def new_claim_page(
 # ---------------------------------------------------------------- audit log
 
 
+# The log's and the flags' explanations: their first sentences show, the whole text folds
+# under them (the demo text trim, 2026-12-09). Nothing is cut.
+LOG_SHORT = "Every step taken in this case, by Mabillon and by you, in order."
+LOG_EXPLAINED = (
+    f"{LOG_SHORT} Each entry is chained to the one before, so a changed or missing entry shows. "
+    "Page views are entries too, so the count grows as you look around."
+)
+FLAGS_SHORT = (
+    "A flag is your note that a label or verdict looks wrong. Flags never change a verdict."
+)
+FLAGS_EXPLAINED = (
+    f"{FLAGS_SHORT} The summary below is a download of counts only, for you to share with the "
+    "Mabillon team if you choose."
+)
+
+
 def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: bool = False) -> str:
     """The audit log, newest first. Page views (action `view`) are left out unless asked for;
     the Activity page shows them with the expert's actions."""
@@ -2687,9 +2701,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     out = [
         "<div class='pg-log'>",
         "<h1>Audit log</h1>",
-        "<p class='lede'>Every step taken in this case, by Mabillon and by you, in order. Each "
-        "entry is chained to the one before, so a changed or missing entry shows. Page views "
-        "are entries too, so the count grows as you look around.</p>",
+        read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>"),
         status,
         f"<p class='chainmeta'>{summary['entries']} entries · last hash <span class='mono'>"
         f"{e(summary['last_hash'])}</span></p>",
@@ -2721,6 +2733,13 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
 # ---------------------------------------------------------------- activity
 
 ACTIVITY_NEWEST = 500
+# The intro's first sentence shows; the whole intro folds under it. Its warning (once included,
+# anyone who reads the report sees it) also shows beside the report switch.
+ACTIVITY_SHORT = "Which claims and evidence you opened, and for how long."
+ACTIVITY_EXPLAINED = (
+    f"{ACTIVITY_SHORT} It stays out of the report unless you include it below; once included, "
+    "anyone who reads the report sees it."
+)
 
 
 def _step_item(s: activity.Step) -> str:
@@ -2754,10 +2773,12 @@ def _step_item(s: activity.Step) -> str:
 def _report_switch(conn: sqlite3.Connection, page: Page) -> str:
     """The per-case switch for the report's Examiner activity table (off by default)."""
     on = activity.in_report(conn)
+    # the intro's warning, said again where the choice is made, so it is never only in a fold
     state = (
-        "<strong>In the report: included.</strong>"
+        "<strong>In the report: included.</strong> Anyone who reads the report sees it."
         if on
-        else "<strong>In the report: left out.</strong>"
+        else "<strong>In the report: left out.</strong> Once included, anyone who reads the "
+        "report sees it."
     )
     return page.form(
         "/activity/report",
@@ -2793,9 +2814,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     out = [
         "<div class='pg-activity'>",
         "<h1>Activity</h1>",
-        "<p class='lede'>Which claims and evidence you opened, and for how long. It stays out "
-        "of the report unless you include it below; once included, anyone who reads the report "
-        "sees it.</p>",
+        read_more(e(ACTIVITY_SHORT), f"<p>{e(ACTIVITY_EXPLAINED)}</p>"),
         "<details class='howcounted'><summary>How time on page is counted</summary>"
         "<p class='muted'>Time on page runs from opening a page to the next page opened. "
         "The screen runs no scripts, so Mabillon cannot tell what was on screen or read; a "
