@@ -103,6 +103,7 @@ REPORT_SAID_CSS = (
     ".screen-said,.screen-back{margin:0 0 12px}.screen-said{font-size:.9em}"
     ".screen-said.err{color:#b3261e}"
     "@media print{.screen-said{display:none}}"
+    "@media print{.screen-back{display:none}}"  # the screen's links never print
 )
 
 
@@ -693,14 +694,19 @@ class App:
             download = req.query.get("download") == "1" or p == "/report.html"
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
-                # On screen only: a way back into the app and a way to save it.
-                body = body.replace(
-                    "<h1>Mabillon claims report</h1>",
+                # On screen only: a way back into the app and a way to save it, at the top and
+                # again at the end, so a reader at the foot of a long report need not scroll up.
+                links = (
                     "<p class='screen-only screen-back'><a href='/'>Back to the "
                     "case</a> · <a href='/report?download=1'>Save this report (HTML)</a></p>"
-                    f"{report_said(page.flash)}<h1>Mabillon claims report</h1>",
+                )
+                body = body.replace(
+                    "<h1>Mabillon claims report</h1>",
+                    f"{links}{report_said(page.flash)}<h1>Mabillon claims report</h1>",
                     1,
                 )
+                head, end, tail = body.rpartition("</body>")
+                body = f"{head}{links}{end}{tail}" if end else body
             resp = self._html(body)
             if download:
                 name = _report_file_name(case.name, made)

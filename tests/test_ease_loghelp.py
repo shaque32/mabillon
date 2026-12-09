@@ -85,3 +85,18 @@ def test_the_bug_reports_text_sits_right_under_the_step_that_says_read_it(app): 
     assert after_steps.startswith("<details class='filetext'><summary>Exactly what the file holds")
     assert "Read it. It is the text below." in section
     assert section.index("</pre></details>") < section.index("<h3>Left out on purpose</h3>")
+
+
+def test_the_on_screen_report_offers_save_and_back_at_both_ends_and_never_prints_them(app):  # noqa: F811
+    page = get(app, "/report")
+    links = (
+        "<p class='screen-only screen-back'><a href='/'>Back to the case</a> · "
+        "<a href='/report?download=1'>Save this report (HTML)</a></p>"
+    )
+    assert page.count(links) == 2
+    assert page.index(links) < page.index("<h1>Mabillon claims report</h1>")
+    assert page.rindex(links) > page.index("<h2>Versions</h2>")  # after the report's last part
+    assert links + "</body>" in page  # the last thing on the page
+    assert "@media print{.screen-back{display:none}}" in page  # a printout has no screen links
+    saved = get(app, "/report", download="1")
+    assert "screen-back" not in saved and "Save this report" not in saved
