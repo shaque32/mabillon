@@ -17,7 +17,9 @@ from ui.app import App, Request
 
 PORT = 8766
 HOST = {"host": f"127.0.0.1:{PORT}"}
-FOLD = re.compile(r"<details class='readmore'><summary>([^<]*)</summary>(.*?)</details>", re.S)
+FOLD = re.compile(
+    r"<details class='readmore'(?: open)?><summary>(.*?)</summary>(.*?)</details>", re.S
+)
 
 
 @pytest.fixture(scope="module")
@@ -54,17 +56,48 @@ def test_read_more_is_a_native_fold_with_the_whole_text_inside():
     assert pages.read_more("", "<p>x</p>").startswith("<details class='readmore'>")
 
 
+def test_a_fold_says_what_it_holds_to_a_screen_reader(app):
+    out = pages.read_more("One line.", "<p>x</p>", "about the backup")
+    assert "<summary>Read more<span class='vh'>: about the backup</span></summary>" in out
+    for path in ("/setup", "/selection", "/log"):  # no two folds of a page read the same
+        heads = [head for head, _ in FOLD.findall(get(app, path))]
+        assert heads and all("<span class='vh'>" in h for h in heads), path
+
+
 def test_the_short_fast_line_is_the_signed_text_word_for_word():
     for sentence in pages.FAST_SHORT:
         assert sentence in cloud_policy.FAST_EXPLAINED
 
 
-def test_set_up_shows_two_sentences_of_the_fast_explanation_and_folds_all_of_it(app):
+def test_set_up_shows_one_sentence_of_the_fast_explanation_and_folds_all_of_it(app):
     page = get(app, "/setup")
     cloud = page.split("<div id='cloud'>", 1)[1].split("</form>", 1)[0]
     assert cloud_policy.FAST_EXPLAINED in folds(cloud)[0]  # every signed word, on the page
     shown = visible(cloud)
-    assert " ".join(pages.FAST_SHORT) in shown
+    assert "With Fast, Mabillon sends one question at a time to Anthropic." in shown
+    # "never leave this computer" does not show without the list of what is sent beside it
+    assert "never leave this computer" not in shown
     assert "kept up to 2 years" not in shown  # the detail waits in the fold
-    # the expert's own statement and the stay-local box are never folded
+    # the expert's own statement, which says excerpts of the evidence are sent, and the
+    # stay-local box are never folded
     assert cloud_policy.ATTESTATION in shown and cloud_policy.CSAM_NOTE in shown
+    assert "excerpts of its evidence to be sent" in shown
+
+
+def test_folds_are_drawn_open_on_a_page_that_reloads_itself(app, monkeypatch):
+    """Set up reloads every 10 s while a job runs; a fold the expert opened would snap shut on
+    each reload, so while it reloads the folds are open and the long text shows."""
+    still = get(app, "/setup")
+    assert "<details class='readmore'>" in still and "http-equiv='refresh'" not in still
+    real = pages.setup_page
+
+    def while_a_job_runs(conn, page, **kw):  # the same page, as drawn during a model check
+        return real(conn, page, **{**kw, "job_kind": "model_check"})
+
+    monkeypatch.setattr(pages, "setup_page", while_a_job_runs)
+    busy = get(app, "/setup")
+    assert "http-equiv='refresh'" in busy
+    assert "<details class='readmore'>" not in busy
+    assert busy.count("<details class='readmore' open>") == still.count(
+        "<details class='readmore'>"
+    )

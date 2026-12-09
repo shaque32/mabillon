@@ -122,19 +122,25 @@ def test_not_checked_yet_shows_and_how_the_check_runs_folds(app: App):  # noqa: 
 def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App):  # noqa: F811
     run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
     shown = _shown(run)
-    m = re.search(r"Rough estimate for 23 claims: ([^.(]+)\.", shown)
-    assert m is not None
-    assert "model calls per claim" not in shown and "not this computer" not in shown
+    m = re.search(
+        r"Rough estimate for 23 claims: ([^.,(]+), not measured on this computer\.", shown
+    )
+    assert m is not None  # a time measured elsewhere says so in view
+    assert "model calls per claim" not in shown
     (full,) = [f for f in folds(run) if f.startswith("<p>Rough estimate")]
     assert f"Rough estimate for 23 claims: {m[1]} (about" in full
     assert "not this computer)." in full
 
 
-def test_running_a_finished_audit_again_says_decisions_are_kept_and_folds_the_rest(app: App):  # noqa: F811
+def test_running_a_finished_audit_again_points_to_re_run_verdicts_and_folds_the_rest(app: App):  # noqa: F811
     run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
     shown = _shown(run)
-    assert re.search(r"This case was audited on \S+\. Your evidence decisions are kept\.", shown)
-    assert "Re-run verdicts" not in shown
+    assert re.search(
+        r"This case was audited on \S+\. To apply decisions you made since, use Re-run "
+        r"verdicts instead\.",
+        shown,
+    )
+    assert "for hours" not in shown  # the rest waits in the fold
     assert any(
         "Running it again sends every claim through the model again, for hours; your evidence "
         "decisions are kept. To apply decisions you made since, use Re-run verdicts in the "

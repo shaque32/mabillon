@@ -4,14 +4,18 @@
   under `core/` changes, so the report, the audit log and `verify-bundle` are untouched and
   REPORT_VERSION stays 0.41.0. A shared `read_more()` in `ui/pages.py` draws one short line and a
   native fold (the screen runs no scripts) that holds the whole earlier wording.
-  - Set up and run: the Fast explanation shows two of its own sentences, word for word ("With
-    Fast, Mabillon sends one question at a time to Anthropic." and "The phone extractions
-    themselves and the case database never leave this computer."); the whole approved paragraph
-    is in the fold. The consent box and the stay-local box are unchanged and never folded. A
+  - Set up and run: the Fast explanation shows its own first sentence, word for word ("With
+    Fast, Mabillon sends one question at a time to Anthropic."); the whole approved paragraph
+    is in the fold. "Never leave this computer" is not shown without the list of what is sent
+    beside it. The consent box, which says excerpts of the evidence are sent, and the stay-local
+    box are unchanged and never folded. A
     phone file's row shows "Untested export format. Check results against the source tool." and
     "cannot show absence"; the full notice, a clean import's headline and the records note are
-    in the row's fold (a headline with something to review stays in view). The local model note,
-    the time estimate, the run-again note and Backup each show one line.
+    in the row's fold (a headline with something to review, an import that read no rows and
+    "N rows not stored as records" stay in view). The local model note, the time estimate (with
+    "not measured on this computer"), the run-again note (which points to Re-run verdicts) and
+    Backup each show one line. While a job runs and the page reloads itself, the folds are drawn
+    open.
   - Selection: the opening shows "Code places every quote and counts every message; no model is
     involved. Nothing here changes a claim's verdict." over one fold with the whole opening and
     the definitions; the paired check shows "Not yet checked on real Cellebrite or AXIOM exports:
@@ -20,9 +24,10 @@
   - Audit log: the intro and the Flags intro show their first sentences ("Flags never change a
     verdict." stays in view). Activity: the intro is one line, and the report switch itself says
     "Once included, anyone who reads the report sees it."
-  - The unfinished-audit banner and the withheld-rationale card show one line and fold the rest.
+  - Each fold names what it holds for a screen reader ("Read more: about the backup").
     Identities: a missing `</p>` in "How links work" is closed.
-  - Left whole on purpose: passphrase and recovery key warnings, error messages, Help, the
+  - Left whole on purpose: passphrase and recovery key warnings, the unfinished-audit banner,
+    the withheld-rationale card, error messages, Help, the
     request letter, the single-claim and evidence pages (another thread), Timeline and Gaps (a
     follow-up PR on top of #291).
 - Where: PR #292

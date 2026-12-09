@@ -74,7 +74,7 @@ def _calmer(html: str) -> str:
     if all(s in lead for s in INTRO_SHORT):
         # one fold, not two in a row: the opening paragraph, then how exchanges and counts are
         # defined
-        out = read_more(e(" ".join(INTRO_SHORT)), lead + sep + terms)
+        out = read_more(e(" ".join(INTRO_SHORT)), lead + sep + terms, "about the selection audit")
     else:
         out = (
             lead
@@ -98,7 +98,9 @@ def _paired_calmer(html: str) -> str:
     more", under its untested-on-real-exports sentence, which stays in view."""
     if PAIRED_INTRO not in html:
         return html
-    return html.replace(PAIRED_INTRO, read_more(e(PAIRED_SHORT), PAIRED_INTRO), 1)
+    return html.replace(
+        PAIRED_INTRO, read_more(e(PAIRED_SHORT), PAIRED_INTRO, "about the paired check"), 1
+    )
 
 
 def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> str:
