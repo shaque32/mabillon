@@ -2319,6 +2319,17 @@ _CALL_SCOPE_WORD_RE = re.compile(
 
 
 _AND_JOIN_RE = re.compile(r"\band\b|&", re.IGNORECASE)
+# A month name as a word: a full name capitalized or in capitals ("April", "APRIL"; never the
+# verbs "may" and "march"), or a capitalized short form with its period ("Apr.").
+_FULL_MONTHS = [m for m in _MONTHS if len(m) > 4 or m in ("may", "june", "july")]
+_SHORT_MONTHS = [m for m in _MONTHS if m not in _FULL_MONTHS]
+_BARE_MONTH_RE = re.compile(
+    r"\b(?:"
+    + "|".join(a for m in _FULL_MONTHS for a in (m.capitalize(), m.upper()))
+    + "|"
+    + "|".join(re.escape(m.capitalize() + ".") for m in _SHORT_MONTHS)
+    + r")(?!\w)"
+)
 _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
 
 
@@ -2337,7 +2348,14 @@ def one_absence_period(bare: str) -> bool:
         for m in _MONTH_YEAR_RE.finditer(bare)
         if not any(d.start() <= m.start() < d.end() for d in dates)
     ]
-    if len(dates) + len(months) > 1:
+    # a month name without a year ("in March 2026 and in April") is a period too, unless it
+    # sits in a date match, a month with its year or one run of months with one year ("In
+    # April and May 2023")
+    taken = [m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare))]
+    bare_months = [
+        m for m in _BARE_MONTH_RE.finditer(bare) if not any(a <= m.start() < b for a, b in taken)
+    ]
+    if len(dates) + len(months) + len(bare_months) > 1:
         return False
     if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
         return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))

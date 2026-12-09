@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from core.audit._llm_json import prompt_body
-from core.audit.assumption_filler import LocalAssumptionFiller
+from core.audit.assumption_filler import LocalAssumptionFiller, one_absence_period
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import CHECKS
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType
@@ -567,6 +567,10 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         # a month beside the day (CodeRabbit on #287)
         "PETROV had no contact with REYES on March 7, 2026 or in April 2026.",
         "PETROV had no contact with REYES in March 2026 and in April 2026.",
+        # a month without its year is a period too (CodeRabbit on #287)
+        "PETROV had no contact with REYES in March 2026 and in April.",
+        "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
+        "PETROV had no contact with REYES on March 7, 2026 or in Apr.",
     ],
 )
 def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
@@ -575,6 +579,22 @@ def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
     made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
     assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
     assert any("lists days" in d.reason for d in filler.drops), filler.drops
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "PETROV had no contact with REYES in March 2026.",
+        "PETROV had no contact with REYES in April and May 2023.",
+        "PETROV had no contact with REYES from March 7 to April 2, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026, and REYES may say otherwise.",
+        "PETROV had no contact with REYES during the march on March 7, 2026.",
+    ],
+)
+def test_one_period_stays_one_period(claim):
+    # One month with its year, one run of months with one year, one range across months, and
+    # the verbs "may" and "march" are one period (`one_absence_period`).
+    assert one_absence_period(claim)
 
 
 @pytest.mark.parametrize(
