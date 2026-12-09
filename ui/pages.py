@@ -3466,11 +3466,20 @@ def setup_page(
 
     out.append("<h2 id='run'>Run the audit</h2>")
     blocking = [r for r in ready if not r.ok and r.blocks and r.acknowledge is None]
+    # A line still to do links to its step above, so the list is also the way there.
+    steps = {"files": "files", "claims": "claims", "owners": "owners", "model": "model"}
+
+    def todo(text: str, step: str) -> str:
+        anchor = steps.get(step)
+        return f"<a href='#{anchor}'>{text}</a>" if anchor else text
+
     out.append(
         "<ul class='ready'>"
         + "".join(
-            f"<li class='{'ok' if r.ok else 'todo'}'>"
-            f"{'Done' if r.ok else '<strong>To do</strong>'}: {e(r.text)}</li>"
+            f"<li class='ok'>Done: {e(r.text)}</li>"
+            if r.ok
+            else "<li class='todo'><strong>To do</strong>: "
+            f"{todo(e(r.text), getattr(r, 'step', ''))}</li>"
             for r in ready
         )
         + (
@@ -3479,7 +3488,7 @@ def setup_page(
             else "<li class='ok'>Done: the model passed its check.</li>"
             if model_ok
             else "<li class='todo'><strong>To do</strong>: the model failed its check. "
-            "See step 4.</li>"
+            "<a href='#model'>See step 4.</a></li>"
         )
         + "</ul>"
     )
