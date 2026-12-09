@@ -221,16 +221,21 @@ class Page:
         )
 
 
-# the top tabs in three groups: the review itself, tools to look closer, and the case's set-up
+# the top tabs in three groups: the review itself and what it hands over (the report, the
+# request letter), tools to look closer, and the case's set-up
 TAB_GROUPS = [
-    [("/", "Case"), ("/claims", "Claims"), ("/report", "Report")],
+    [
+        ("/", "Case"),
+        ("/claims", "Claims"),
+        ("/report", "Report"),
+        ("/request-letter", "Request letter"),
+    ],
     [
         ("/identities", "Identities"),
         ("/exhibits", "Exhibits"),
         ("/selection", "Selection"),
         ("/timeline", "Timeline"),
         ("/gaps", "Gaps"),
-        ("/request-letter", "Request letter"),
     ],
     [
         ("/setup", "Set up and run"),

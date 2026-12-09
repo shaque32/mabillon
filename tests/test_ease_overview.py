@@ -99,3 +99,16 @@ def test_add_a_claim_keeps_its_button_near_the_fields():
     assert ".pg-newclaim .para-list { max-height: min(22rem, 40vh);" in CSS
     phone = CSS.rsplit("@media (max-width: 600px) {", 1)[1]  # last, so it wins over the base
     assert ".pg-newclaim .para-list { max-height: 15rem; }" in phone
+
+
+def test_the_request_letter_sits_beside_the_report_in_the_menu(app):  # noqa: F811
+    """Both are what the review hands over, so they sit together in the first group, after the
+    review; the tools to look closer follow. No page is added or removed."""
+    from ui import pages
+
+    first, closer = pages.TAB_GROUPS[0], pages.TAB_GROUPS[1]
+    assert [h for h, _ in first] == ["/", "/claims", "/report", "/request-letter"]
+    assert "/request-letter" not in [h for h, _ in closer]
+    assert sum(len(g) for g in pages.TAB_GROUPS) == 13
+    nav = get(app, "/").split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
+    assert nav.index(">Report<") < nav.index(">Request letter<") < nav.index("class='sep'")
