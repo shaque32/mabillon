@@ -186,20 +186,21 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "<a href='/request-letter'>Draft request for the full extraction</a></p>"
         )
     if exhibits:
+        rows = [(ex, _found_counts(conn, ex.id), stale_reason(conn, ex.id)) for ex in exhibits]
+        # the Status column shows only when an exhibit needs searching again; when every one
+        # is current it would say "Current" on every row
+        stale_any = any(stale is not None for _, _, stale in rows)
         out.append(
             "<table class='exhibits'><thead><tr><th>Exhibit</th><th>Quoted messages found</th>"
-            "<th>Added</th><th>Status</th></tr></thead>"
+            "<th>Added</th>" + ("<th>Status</th>" if stale_any else "") + "</tr></thead>"
         )
-        stale_any = False
-        for ex in exhibits:
-            found, total = _found_counts(conn, ex.id)
-            stale = stale_reason(conn, ex.id)
-            stale_any = stale_any or stale is not None
+        for ex, (found, total), stale in rows:
             out.append(
                 f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
                 f"<td class='n'>{found} of {total}</td><td class='meta'>{e(ex.added_by)}, "
                 f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
-                f"<td class='meta'>{e(stale or 'Current')}</td></tr>"
+                + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
+                + "</tr>"
             )
         out.append("</table>")
         if stale_any:

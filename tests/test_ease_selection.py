@@ -101,3 +101,18 @@ def test_a_conversation_stacks_each_row_at_phone_width_so_the_message_shows(app)
     assert '"what what what"' in rule.split("}", 1)[0]  # the message gets the whole width
     # only on these two pages: the claim page's tables are left as they are
     assert ".pg-claim table.recs" not in page.split("A conversation on a phone", 1)[1][:3000]
+
+
+def test_the_exhibit_list_drops_its_status_column_while_every_exhibit_is_current(app):  # noqa: F811
+    page = get(app, "/exhibits")
+    table = page.split("<table class='exhibits'>", 1)[1].split("</table>", 1)[0]
+    assert "<th>Status</th>" not in table and ">Current<" not in table
+    assert "<th>Quoted messages found</th>" in table and "2 of 2" in table
+
+
+def test_a_stale_exhibit_brings_the_status_column_back(app, monkeypatch):  # noqa: F811
+    from ui import restore_pages
+
+    monkeypatch.setattr(restore_pages, "stale_reason", lambda conn, ex_id: "Searched before X")
+    table = get(app, "/exhibits").split("<table class='exhibits'>", 1)[1]
+    assert "<th>Status</th>" in table and ">Searched before X<" in table
