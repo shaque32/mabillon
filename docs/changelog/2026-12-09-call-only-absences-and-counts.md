@@ -1,0 +1,48 @@
+## 2026-12-09: Call-only absences and counts are tested; a call naming only the other side is read through the phone's owner (#287)
+- Changed: the v5 accuracy diagnosis (2026-12-08, 89 misses, all "unproven" where gold had a
+  verdict) found that every absence or count scoped to calls was refused before any record was
+  read ("no call history with X", "four calls with X"), because a number the model put on the
+  call channel was never read as the call log's for a count or an absence (Greptile on #253:
+  "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18
+  (`core/audit/assumption_filler.py`, `calls_alone`): when the claim's one kind of contact is
+  calls, written as the noun ("call", "calls", "call history", "call log"), with no message
+  word, no word for contact of any kind ("calls or communications"), no text message app or app word ("calls or SMS", "the Phone app", "telephone calls"), no
+  quoted words, no "by phone", no side ("called", "calls from", "placed", "received", "incoming") and no
+  kind ("missed", "video", "FaceTime", "voice"), a count reads the number on the call log as
+  one call's time already does (ruling R1), and an absence is filled on the call channel alone,
+  which the absence check reads as every app's calls with the number and no message, only on
+  the two sides code reads from the claim's own words (two sides the model gave skip that
+  reading, so they are refused; CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
+  (`core/audit/checks/`): a call on a phone that names only the other side is a call with the
+  phone's owner when the phone's one confirmed device_owner stipulation makes one party its
+  owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A
+  call count on some apps ("exactly" or "at most" N) is held open when the phone holds a call
+  in the window on another app with an account of the same number (last ten digits; other
+  people's accounts only), which those apps' rows do not hold, and cites those calls (Claude review and CodeRabbit on
+  #287). A
+  call count still never fails, and an absence still passes only on a full extraction whose
+  records span the window. No verdict rule, prompt, contract or schema changed.
+- Where: PR #287 (branch claude/project-thread-ftbgdp)
+- Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
+  tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
+  call; twenty-three wordings with a quote, a side or a kind (quoted too), a second kind of contact, a
+  text message app or the Phone app, a second period or more words stay refused, and so are two sides the model gave; a call count with a side or kind keeps the number off the log; an exact call count on
+  one app is held open by another app's call with the same number; a call naming only
+  the other side fails an absence only through a confirmed owner stipulation). Free replay of
+  stored filler answers (no model call), recount tool: v5 held-out phones (now development
+  data) 61 to 63 of 150 correct (V093, V100 now Contradicted by a failed absence check, as gold
+  says), code-checked 44 to 46, V081 tested (3 calls found, claim says 4: inconclusive, since a
+  call count never fails); Android 13 and iOS 15 development phones unchanged; 0 false
+  Supported and 0 false Contradicted on all three. `make eval` unchanged (case01 model-free
+  1.00, unreviewed 0.70, hostile PASS, case02 aggregate 0.90).
+- Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them.
+  Absences and counts with a side or a kind of call (missed, outgoing, voicemail, "calls from
+  X") need a call-direction field in `core/contracts.py` (Arsh-signed, drafted separately).
+  A call-only absence reads every account on the phone whose identifier is the number, on any
+  app with calls, as `_absence_parties` already does for an absence that names no app.
+- Affects: capabilities (more absence and count claims tested); no privacy, performance or
+  customer-facing claim change.
+- Status doc: pending: in "Other versions (main)", set the absence check to 1.1.0 and the count
+  check to 1.4.0, and the assumption filler to 18 (`FILLER_VERSION`); in the "6. Checks" row
+  of section 2 (Pipeline), add "absences scoped to calls alone are tested on every app's calls,
+  and call counts with no app named on the phone's own call log (filler 18)".

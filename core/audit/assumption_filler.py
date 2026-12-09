@@ -232,7 +232,13 @@ MAX_PROPOSALS = 8
 #      'that had been sent', 'that was later forwarded'), "phoned", "dialed", "reached (out to)"
 #      a person, and a leading "Following (REYES's) call at ...". Punctuation inside the marks
 #      is not part of the quote (Claude review round 8 on #283 and rounds 9 to 19 on #285).
-FILLER_VERSION = "17"
+#  18: a count or an absence whose one kind of contact is calls, written as the noun ("no
+#      call history with X", "four calls with X"), reads a number the model put on the call
+#      channel as the call log's; an absence of that kind is filled on the call channel
+#      alone, so it reads every app's calls with the number and no message. A verb, a side
+#      or a kind of call ("never called", "calls from", "missed calls") is still refused
+#      (v5 accuracy diagnosis, 2026-12-08).
+FILLER_VERSION = "18"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1985,6 +1991,11 @@ _PLAIN_CONTACT_WORDS = frozenset(
     "a an on by via over using through telephone phone number before after since until prior "
     "to or of from app".split()
 )
+# The words of a call log in a call-only absence ("has no call history with", "logged no
+# calls with", "shows no calls with"): plain only when the claim's one kind is calls.
+_CALL_LOG_WORDS = frozenset(
+    "call calls history log logged logs record records recorded shows in during".split()
+)
 # One way only: "never sent anything to REYES", "never received anything from" (Codex on #169).
 _ONE_DIRECTION_RE = re.compile(
     r"\b(?:sent|sends|sending|send|received|receives|receiving|receive|got|gets|heard|"
@@ -2462,6 +2473,59 @@ _MESSAGE_WORD_RE = re.compile(
     r"spoke|speak|speaks|speaking|spoken|talked|talks?|talking)\b",
     re.IGNORECASE,
 )
+# A call-only absence or count names calls only as a noun ("no call history with X", "four
+# calls with X"). A verb or a word for one side or one kind of call ("never called X", "calls
+# from X", "missed calls", "a voicemail") is a scope the absence check cannot keep: it reads
+# calls both ways and of every kind.
+_CALL_NOUN_RE = re.compile(r"\bcalls?\b", re.IGNORECASE)
+_CALL_ONE_SIDE_RE = re.compile(
+    r"\b(?:calls?\s+(?:from|to|by|made|placed|received)|placed|placing|made|making|returned|"
+    r"returning|missed|answered|unanswered|declined|rejected|dialed|dialled|video|audio|"
+    r"facetime|voice)\b",
+    re.IGNORECASE,
+)
+# "no calls or communications with X": calls and contact of any kind, a scope wider than the
+# call log (CodeRabbit on #287).
+_CONTACT_WORD_RE = re.compile(
+    r"\b(?:contact\w*|communicat\w*|correspond\w*|interact\w*|exchang\w*)\b", re.IGNORECASE
+)
+
+
+# A text message app or kind ("calls or SMS", "iMessages"), or words for the phone's own
+# call app ("telephone calls", "calls in the Phone app"), which a call-only absence reading
+# every app's calls does not keep (Claude review on #287).
+_CALL_SCOPE_WORD_RE = re.compile(
+    r"\b(?:sms|mms|rcs|i-?messages?|text[\s-]?messages?|tele\s?phones?|cellular|landline|"
+    r"dialer|apps?)\b",
+    re.IGNORECASE,
+)
+
+
+def calls_alone(claim_text: str) -> bool:
+    """True when the claim's only kind of contact is calls, written as the noun "call" or
+    "calls" ("no call history with X", "four calls with X"), with no word for messages, for
+    one side of a call or for one kind of call, no word for contact of any kind ("calls or
+    communications"), no text message app or app word ("calls or SMS", "the Phone app",
+    "telephone calls"), no quoted words, and no "by phone" (which may be a text)."""
+    # Read with any quoted words too: a quoted word still narrows or widens the scope
+    # ('no "missed" calls', 'no calls or "communications"'; CodeRabbit on #287).
+    whole = _nfc(claim_text)
+    words = [m.group(0) for m in _CALL_WORD_RE.finditer(whole)]
+    return (
+        bool(words)
+        # any quoted words: a quoted app ('no "Telegram" calls') is masked where the claim's
+        # apps are read, so a call-only scope is never taken beside a quote (CodeRabbit on #287)
+        and _unquoted(whole) == whole
+        and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
+        and not _MESSAGE_WORD_RE.search(whole)
+        and not _CONTACT_WORD_RE.search(whole)
+        and not _CALL_SCOPE_WORD_RE.search(whole)
+        and not _BY_PHONE_RE.search(whole)
+        and not _CALL_ONE_SIDE_RE.search(whole)
+        and not _ONE_DIRECTION_RE.search(whole)
+    )
+
+
 # A person written right before a number as theirs: "SUBJECT-2's number, (919) 888-7386",
 # "SUBJECT-2's cell phone number (919) 888-7386", "SUBJECT-2 at (919) 888-7386".
 _PERSON_S_NUMBER_RE = re.compile(
@@ -5351,6 +5415,16 @@ class LocalAssumptionFiller:
             # one other party; the phone is the other side, as its own accounts.
             device_ids = self._phone_as_party(claim, params, device_ids, para)
             code_made = True
+        elif tpl.id == "no_contact" and calls_alone(claim.text):
+            # A call-only absence is read only on the two sides `_absence_parties` takes from
+            # the claim's own words, which also checks them for any word beyond a call log and
+            # reads a number on every app's calls. Two sides the model gave skip both, so a
+            # topic ("no calls about the car") or another app's calls with the number would go
+            # unread (CodeRabbit on #287).
+            raise Reject(
+                "no contact by call: code reads a call-only absence only on the two sides the"
+                " claim writes"
+            )
         open_range = tpl.id == "no_contact" and _open_range_wording(_unquoted(_nfc(claim.text)))
         if open_range and not device_ids:
             # "On dev:item1, there was no contact between PETROV and REYES before ...": the
@@ -6407,7 +6481,12 @@ class LocalAssumptionFiller:
             p = out[i]
             if p.template_id not in WHOLE_APP_TEMPLATES:
                 continue
-            if p.template_id == "no_contact" and one_kind:
+            calls_only = [c.casefold() for c in p.params.get("channels") or ()] == [CALL_CHANNEL]
+            if (
+                p.template_id == "no_contact"
+                and one_kind
+                and not (calls_only and calls_alone(claim.text))
+            ):
                 # "SUBJECT-1 did not message SUBJECT-2", "never messaged on Telegram", "no
                 # contact by telephone": one kind of contact, and the absence check reads
                 # messages and calls alike on every app it searches
@@ -7327,14 +7406,17 @@ class LocalAssumptionFiller:
         """A number the model wrote on the call channel ("call") as if it were an app is a
         number in the phone's call log, on the terms ruling R1 reads a call there: the claim
         is about a call and names no app, the case has a call log, and the words are a phone
-        number. Never for a count or an absence, which read every record on the app they
-        search: "no contact with (212) 555-0199" read on the call log alone would miss texts
-        with the number (Greptile on #253). Otherwise the account is left as written, and an
-        app no account is on still matches nothing."""
+        number. A count or an absence reads every record on the app it searches, so only when
+        the claim's one kind of contact is calls (`calls_alone`: "no call history with
+        (212) 555-0199"); "no contact with (212) 555-0199" read on the call log alone would
+        miss texts with the number (Greptile on #253). A count of calls reads the call log
+        (`_count_calls`), and an absence reads every app's calls with the number
+        (`_absence_parties`). Otherwise the account is left as written, and an app no account
+        is on still matches nothing."""
         app = acc.app.strip().casefold()
         if (
             app in _CALL_CHANNEL_WORDS
-            and template_id not in WHOLE_APP_TEMPLATES
+            and (template_id not in WHOLE_APP_TEMPLATES or calls_alone(claim_text))
             and _CALL_WORD_RE.search(_unquoted(_nfc(claim_text)))
             and not any(a.app.casefold() == app for a in self.data.accounts.values())
             and NATIVE_CALL_APP in self.channels()
@@ -8168,8 +8250,12 @@ class LocalAssumptionFiller:
             raise Reject("no contact: the model's party is not the one party the claim writes")
         # "never called X" says nothing of messages, whatever channels the model gave: the
         # absence check would search both, so a call-only claim is not filled (Codex on #169).
-        if _CALL_WORD_RE.search(bare):
-            raise Reject("no contact by call: code reads no call-only scope")
+        # "No call history with X" is filled on the call channel alone, which the absence check
+        # reads as every app's calls and no message (`calls_alone`); a verb or a side ("never
+        # called X", "calls from X") is a direction the check does not read.
+        call_scope = calls_alone(claim.text)
+        if _CALL_WORD_RE.search(bare) and not call_scope:
+            raise Reject("no contact by call: code reads no one-side or one-kind call scope")
         if _MESSAGE_WORD_RE.search(bare):
             raise Reject("no contact by message or by voice: code reads no one-kind scope")
         if _ONE_DIRECTION_RE.search(bare):
@@ -8198,7 +8284,10 @@ class LocalAssumptionFiller:
             # "never communicated by Signal" on a case with no Signal: the scope cannot be
             # kept, so code does not widen it to every app (Codex on #169).
             raise Reject("no contact: the claim names an app the case does not hold")
-        if self._absence_leftover(bare, phones[0], [*spans, *part_day]):
+        if call_scope:
+            # the call channel alone: every app's calls with the party, and no message
+            params["channels"] = [CALL_CHANNEL]
+        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope):
             # "never communicated with REYES about narcotics": a topic, or any word beyond
             # plain contact, is a scope the absence check cannot keep (Codex on #169).
             raise Reject("no contact: the claim says more than plain contact code can check")
@@ -8322,10 +8411,20 @@ class LocalAssumptionFiller:
             for start, end in spans
         )
 
-    def _absence_leftover(self, bare: str, phone: str, spans: list[tuple[int, int]]) -> bool:
+    def _absence_leftover(
+        self, bare: str, phone: str, spans: list[tuple[int, int]], calls: bool = False
+    ) -> bool:
         """True when the claim writes any word beyond plain no-contact wording, once the
-        phone's name, the party, the range's date and the case's app names are taken out."""
+        phone's name, the party, the range's date and the case's app names are taken out.
+        With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
+        too ("no call history with", "logged no calls with")."""
         cut = [*spans, *(m.span() for m in _DATE_RE.finditer(bare))]
+        months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
+        if calls and len(months) == 1 and not _DATE_RE.search(bare):
+            # "in January 2024": the window's one month, which `_window` reads and checks. Two
+            # months, or a month beside a day ("on March 7, 2026 or in April 2026"), may be two
+            # ranges the one window does not cover (CodeRabbit on #287).
+            cut += months
         named = logged_names(self.conn)
         for did, sid, label in self.conn.execute(
             "SELECT id, source_id, label FROM devices WHERE id = ?", (phone,)
@@ -8339,7 +8438,8 @@ class LocalAssumptionFiller:
             kept[start:end] = " " * (end - start)
         apps = {w for app in self.channels() for w in re.findall(r"[a-z0-9]+", app.casefold())}
         words = re.findall(r"[^\W_]+", "".join(kept).casefold())
-        return any(w not in _PLAIN_CONTACT_WORDS and w not in apps for w in words)
+        plain = _PLAIN_CONTACT_WORDS | (_CALL_LOG_WORDS if calls else frozenset())
+        return any(w not in plain and w not in apps for w in words)
 
     @staticmethod
     def _absence_joiner(bare: str) -> str | None:

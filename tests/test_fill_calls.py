@@ -1989,7 +1989,7 @@ def test_an_owner_with_no_accounts_is_never_given_a_row(conn: sqlite3.Connection
     # Claude review on #273: as the caller check, a side with no accounts in the data reads
     # no call
     from core.audit.checks._common import CaseData
-    from core.audit.checks.timing import _owners_calls
+    from core.audit.checks._common import owners_calls as _owners_calls
 
     params = {"person_ids": [PETROV], "account_ids": NUM, "window": day(2), "channels": ["call"]}
     p = instantiate("CT", "record_time", params).params
