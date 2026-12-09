@@ -1,4 +1,6 @@
--- Baker canonical schema v0.9.0 (matches CONTRACTS_VERSION in core/contracts.py).
+-- Baker canonical schema v0.10.0 (matches CONTRACTS_VERSION in core/contracts.py).
+-- 0.10.0: message_services and call_kinds; AssumptionParams.called_by and call_kinds
+--         (signed by Arsh 2026-12-09).
 -- 0.9.0: sources.kind 'leapp', iLEAPP and ALEAPP output (signed by Arsh 2026-11-16).
 -- 0.8.0: counsel reviews and the checked and counsel_reviewed bases (signed by Arsh 2026-11-06).
 -- 0.7.0: case_events, the dated events the document defines (signed by Arsh 2026-11-01).
@@ -185,6 +187,21 @@ CREATE TABLE calls (
     ts_raw        TEXT,
     duration_s    INTEGER,
     deleted_flag  INTEGER CHECK (deleted_flag IN (0, 1))
+);
+
+-- How a message went, when the source says (iOS keeps iMessage and SMS in one chat).
+-- No row = the source did not say. Its own table so messages keeps its columns.
+CREATE TABLE message_services (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id),
+    service    TEXT NOT NULL CHECK (service IN ('imessage', 'sms', 'mms', 'rcs')),
+    raw        TEXT                  -- the value exactly as the source showed it
+);
+
+-- What a call-log row was, when the source says. No row = the source did not say.
+CREATE TABLE call_kinds (
+    call_id TEXT PRIMARY KEY REFERENCES calls(id),
+    kind    TEXT NOT NULL CHECK (kind IN ('voice', 'video', 'voicemail')),
+    raw     TEXT                     -- the value exactly as the source showed it
 );
 
 CREATE TABLE contacts (
