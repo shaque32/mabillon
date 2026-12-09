@@ -212,10 +212,11 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 /* where nothing scrolled the ledger (Safari after a form), the open claim's row still shows:
    it sticks to the ledger's top or bottom edge until the list is scrolled to it */
 .pg-claim aside.side .ledger li.on { position: sticky; top: 0; bottom: 0; z-index: 1; }
-/* only until the examiner is in a field or a control: Safari keeps a box being typed in
-   inside the padded view, and 100vh of padding leaves no room, so it scrolled the window up at
-   the first key (Arsh, 2026-12-09; packaging/safari_scroll.py step 5) */
-html:not(:focus-within):has(.pg-claim aside.side .ledger li:target) {
+/* only until the examiner is in a field: Safari keeps a box being typed in inside the padded
+   view, and 100vh of padding leaves no room, so it scrolled the window up at the first key
+   (Arsh, 2026-12-09; packaging/safari_scroll.py step 5). A focused link keeps it: Chrome
+   focuses a ledger link on click, and the open claim's own row links within the page. */
+html:not(:has(:is(input, textarea, select):focus)):has(.pg-claim aside.side .ledger li:target) {
   scroll-padding-top: 100vh; }
 
 /* ---- one evidence item */
