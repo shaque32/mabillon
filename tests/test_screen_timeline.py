@@ -6,6 +6,7 @@ only."""
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import re
 
@@ -103,6 +104,13 @@ def test_a_sentences_times_read_as_the_rows_do() -> None:
     assert timeline_rows.reading_times("at 2026-03-05 00:00:09 UTC") == (
         "at Mar 5, 2026, 12:00:09 AM UTC"
     )
+    # a zone with no letters (Asia/Dubai is "+04") reads the same way
+    assert timeline_rows.reading_times("before it (2026-03-10 03:58:02 +04).") == (
+        "before it (Mar 10, 2026, 3:58:02 AM +04)."
+    )
+    assert timeline_rows.reading_times("at 2026-03-10 03:58:02 -0330,") == (
+        "at Mar 10, 2026, 3:58:02 AM -0330,"
+    )
     # not a time: left as it is
     for text in ("page 2, ¶8", "2026-13-05 21:31:00 EST", "3/5/2026 2:31:00 AM(UTC+0)"):
         assert timeline_rows.reading_times(text) == text
@@ -138,6 +146,8 @@ def test_how_a_date_was_read_is_in_view_only_where_it_explains_the_result(app, v
     for row in views.rows:
         read = e(report.read_as(row.stated, views.data)) or e(row.zone_label)
         mine = _row(page, row.stated.id)
+        if not read:  # a date that could not be read has no "Read as" line to place
+            continue
         assert mine.count(read) == 1  # on the row once: in view or in the sentence's fold
         in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
         flagged = row.status in FLAGGED or row.status == "not_compared"
@@ -163,6 +173,9 @@ def test_every_value_the_report_prints_for_a_record_is_on_its_row(app, views) ->
             assert e(r.when()) in mine and e(r.id) in mine and e(r.locator) in mine
             if r.ts_raw:
                 assert f", printed {q(r.ts_raw)}" in mine
+            # the UTC value Mabillon stores, beside the phone-local time the report prints
+            assert r.ts_utc is not None
+            assert f"{e(r.when())} (stored as {r.ts_utc:%Y-%m-%d %H:%M:%S} UTC)" in mine
             assert q(views.data.phone(r.source_id).file_name) in mine
             checked += 1
         for lk in row.links:
@@ -176,9 +189,9 @@ def test_a_row_that_matches_folds_the_records_further_off(app, views) -> None:
     for row in views.rows:
         mine = _row(page, row.stated.id)
         for lk in row.links:
-            at = [c for c in lk.shown if c.status in ("inside", "within") or c.order_conflict]
-            off = [c for c in lk.shown if c not in at]
-            if row.status != "matches" or not at or not off:
+            off = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+            at = [c for c in lk.shown if c not in off]
+            if row.status != "matches" or lk.relation != "at" or not lk.ok or not off:
                 continue
             n = lk.total - len(at)
             fold = mine.split(f"<details><summary>{n} more, {timeline_rows.FURTHER}</summary>", 1)
@@ -193,6 +206,51 @@ def test_a_row_that_matches_folds_the_records_further_off(app, views) -> None:
     # a flagged row keeps every record it lists in view
     for row in (r for r in views.rows if r.status in FLAGGED):
         assert f"more, {timeline_rows.FURTHER}</summary>" not in _row(page, row.stated.id)
+
+
+def test_a_row_that_was_not_compared_keeps_how_its_date_was_read_in_view(views, conn) -> None:
+    # the demo case has no such row: one of its rows, drawn as not compared
+    row = dataclasses.replace(views.rows[-1], status="not_compared", links=(), nearby=())
+    read = e(report.read_as(row.stated, views.data)) or e(row.zone_label)
+    assert read
+    mine = timeline_rows.timeline_rows([row], views.data, records.Sources(conn))
+    in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
+    assert mine.count(read) == 1 and read in in_view
+    assert "<summary>The sentence</summary>" in mine
+
+
+def _matching_at_link(views):  # noqa: ANN001, ANN202
+    """A demo row that matches, with a link that folds records further off."""
+    for row in views.rows:
+        for lk in row.links:
+            far = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+            if row.status == "matches" and lk.relation == "at" and lk.ok and far:
+                return row, lk, far
+    raise AssertionError("the demo case has no matching row with a record further off")
+
+
+def test_only_a_record_known_to_be_further_off_folds(views, conn) -> None:
+    row, lk, far = _matching_at_link(views)
+    sources = records.Sources(conn)
+    summary = f"more, {timeline_rows.FURTHER}</summary>"
+    assert summary in timeline_rows.link_block(row, lk, sources)
+    # a link that states an order tests which side a record is on, not how close it is:
+    # every record it lists stays in view
+    for relation in ("after", "before", "sequence"):
+        ordered = dataclasses.replace(lk, relation=relation)
+        block = timeline_rows.link_block(row, ordered, sources)
+        assert summary not in block
+        for c in lk.shown:
+            assert report.compared_how(c) in block
+    # a record with no usable time, or on a phone with no zone, is not known to be further off
+    for status in ("no_time", "no_zone"):
+        unknown = dataclasses.replace(far[0], status=status, delta_s=None)
+        swapped = tuple(unknown if c is far[0] else c for c in lk.shown)
+        block = timeline_rows.link_block(row, dataclasses.replace(lk, shown=swapped), sources)
+        in_view = re.sub(r"<details.*?</details>", "", block, flags=re.S)
+        assert report.compared_how(unknown) in in_view
+        n = lk.total - len(lk.shown) + len(far) - 1
+        assert (f"<summary>{n} more, {timeline_rows.FURTHER}</summary>" in block) is (n > 0)
 
 
 def test_a_message_opens_in_its_conversation_and_a_call_reads_in_words(app, views) -> None:
@@ -260,6 +318,9 @@ def test_a_cards_fold_keeps_the_stored_times_and_record_ids(app, views) -> None:
         )
         assert either in report.gap_card(g, views.data)  # the report's sentence
         assert f"<summary>Exported values for these 2 records</summary><p>{either}</p>" in page
+        for r in (g.before, g.after):  # and the UTC value Mabillon stores
+            assert r.ts_utc is not None
+            assert f"{e(r.when())} (stored as {r.ts_utc:%Y-%m-%d %H:%M:%S} UTC)" in page
     in_view = re.sub(r"<details class='exported'>.*?</details>", "", page, flags=re.S)
     for g in views.gaps:
         assert e(g.before.id) not in in_view

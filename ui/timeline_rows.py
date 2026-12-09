@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from datetime import UTC
 
 from core.enrich.local_time import format_local
 from core.ingest import forwarded
@@ -51,7 +52,7 @@ _CALL = re.compile(r"^(?P<lead>[a-z]+ call from .+), (?P<s>\d+) s$", re.S)
 # a time as core/timeline/records.py Record.when writes it into a row's summary
 _WHEN = re.compile(
     r"\b(?P<y>\d{4})-(?P<mo>\d\d)-(?P<d>\d\d) (?P<h>\d\d):(?P<mi>\d\d):(?P<s>\d\d) "
-    r"(?P<zone>[A-Za-z][A-Za-z0-9+\-]{1,5})\b"
+    r"(?P<zone>[A-Za-z][A-Za-z0-9+\-]{1,5}|[+-]\d{2,4})\b"
 )
 # records further from the stated time than the tolerance, beside ones that are at it
 FURTHER = "further from the stated time"
@@ -167,14 +168,17 @@ def compared_line(c: Compared, sources: screen_records.Sources) -> str:
 
 
 def _in_view(row: TimelineRow, lk: Link) -> tuple[list[Compared], list[Compared]]:
-    """A link's records, those in view and those folded. In a row that matches, a record
-    further off than the tolerance is another message with the same words or another call
-    with the same number, not the one the sentence names: it folds away when the link has a
-    record at the stated time. A flagged row keeps every record in view."""
-    at = [c for c in lk.shown if c.status in ("inside", "within") or c.order_conflict]
-    if row.status != "matches" or not at:
+    """A link's records, those in view and those folded. In a row that matches, on a link the
+    document ties to the stated time itself ("at"), a record further off than the tolerance is
+    another message with the same words or another call with the same number, not the one the
+    sentence names: it folds away when the link has a record at the stated time. Only such a
+    record folds. A record with no usable time or no zone stays in view, since it is not known
+    to be further off; a link that states an order ("after", "before", a sequence) keeps every
+    record in view, since closeness is not what it tests; and so does a flagged row."""
+    if row.status != "matches" or lk.relation != "at" or not lk.ok:
         return list(lk.shown), []
-    return at, [c for c in lk.shown if c not in at]
+    far = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+    return [c for c in lk.shown if c not in far], far
 
 
 def link_block(row: TimelineRow, lk: Link, sources: screen_records.Sources) -> str:
@@ -201,14 +205,25 @@ def link_block(row: TimelineRow, lk: Link, sources: screen_records.Sources) -> s
     return f"<div>{link_head(lk)}<ul>{items}</ul>{more}</div>"
 
 
+def stored(r: Record) -> str:
+    """The record's time as Mabillon stores it, in UTC: "stored as 2026-03-05 02:31:00 UTC".
+    "" when the record has none, or when the report's own line is already that UTC value (a
+    phone with no zone)."""
+    if r.ts_utc is None or r.local() is None:
+        return ""
+    return f"stored as {r.ts_utc.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
+
+
 def exported(records: Iterable[Record], data: CaseRecords, lead: str = "") -> str:
-    """The values the short lines leave out, as the report prints them, folded: each record's
-    time as stored and as the source printed it, its file and locator, and its record id."""
+    """The values the short lines leave out, folded: each record's time as the report prints
+    it (the phone's local time), the UTC value Mabillon stores, the time as the source printed
+    it, its file and locator, and its record id."""
     recs = list({r.id: r for r in records}.values())
     if not recs:
         return ""
     items = "".join(
         f"<li>{e(r.when())}"
+        + (f" ({e(stored(r))})" if stored(r) else "")
         + (f", printed {q(r.ts_raw)}" if r.ts_raw else "")
         + f" <span class='mono'>{q(data.phone(r.source_id).file_name)} {e(r.locator)} · "
         f"{e(r.id)}</span></li>"
@@ -321,8 +336,8 @@ def gap_card(g: Gap, data: CaseRecords, sources: screen_records.Sources) -> str:
     """One quiet stretch: what the file holds none of and for how long, then from when to
     when. What was searched and the source's coverage stay on every card, in the report's own
     words. The phone is the heading above the cards; the pace caveat and the tier are said
-    once per phone; the stored times and record ids of the records on either side are in the
-    card's fold."""
+    once per phone; the times as the report prints them, the stored UTC times and the record ids
+    of the records on either side are in the card's fold."""
     either = (
         f"<p>Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
         f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>.</p>"

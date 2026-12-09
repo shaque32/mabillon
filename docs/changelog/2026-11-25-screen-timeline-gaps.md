@@ -13,30 +13,37 @@
     3 s" in place of "Call outgoing call from A to B, 123 s". The row's summary and notes give
     their times in the same reading words. How the date was read ("Read as ...; the end is
     exclusive.") stays in view on a row that is flagged or was not compared, and moves into the
-    row's "The sentence" fold on every other row. In a row that matches, records further off
-    than the tolerance (other calls with the same number, other messages with the same words)
-    fold under "N more, further from the stated time"; a flagged row keeps every record in view.
-    Each row has one fold, "Exported values for these N records", with each record's stored
-    time, the time as the source printed it, its file, locator and record id.
+    row's "The sentence" fold on every other row. In a row that matches, on a link
+    the document ties to the stated time itself, records further off than the tolerance (other
+    calls with the same number, other messages with the same words) fold under "N more, further
+    from the stated time". A record with no usable time or zone, every record of a link that
+    states an order ("after", "before"), and every record of a flagged row stay in view.
+    Each row has one fold, "Exported values for these N records", with each record's time as
+    the report prints it, the UTC value Mabillon stores ("stored as ... UTC"), the time as the
+    source printed it, its file, locator and record id.
   - Gaps: a card leads with what the file holds none of and for how long ("No WhatsApp messages
     for 4 days 10 h"), then from when to when in reading words. The phone is the heading above
     its cards. The tier and the pace caveat ("a rate, not a count of missing records") are said
     once per phone, above its cards. "Searched", with the source's coverage, stays on every
     card, in the report's own words, as do "Other phones", "No usable time" and "The document".
     "Either side" gives each record's file and Excel row as a link to its conversation; the
-    stored times and record ids are in the card's fold, in the report's own sentence.
+    report's own sentence with their times and record ids, and the stored UTC values, are in the
+    card's fold.
   - `core/report/timeline.py`: no output change. The sentences the screen repeats word for word
     are now public helpers both renderers call (`read_as`, `status_chip`, `summary_html`,
     `notes_html`, `compared_how`, `link_head`, `gap_what`, `gap_facts`), so the screen cannot
-    drift from the report's wording.
+    drift from the report's wording. `gap_lists` there is removed: the screen was its only
+    caller and now draws its own cards; the report section never used it.
 - Where: PR #291 (branch `claude/project-thread-4qhfdg`).
-- Verified: `tests/test_screen_timeline.py` (19 tests, synthetic demo case, cloud container,
-  built 2026-11-25, run again on main bbe1a89 on 2026-12-09): every status, every "how far off" phrase and every link heading on the screen is
-  the report's; every stored time, printed time, locator and record id the report prints for a
-  row is on that row; the "Read as" line is on every row once; every card keeps its Searched
-  line; the report section still prints its own full rows. The report's timeline section and
-  both shared fragments hash the same before and after on the demo case (checked again on
-  2026-12-09). On the demo case at 1440 px wide the Timeline page goes from 3,782 px to
+- Verified: `tests/test_screen_timeline.py` (21 tests, synthetic demo case, cloud container,
+  2026-12-09 on main bbe1a89): every status, every "how far off" phrase and every link heading
+  on the screen is the report's; every time, printed time, locator and record id the report
+  prints for a row is on that row, with the stored UTC value beside it; the "Read as" line is on
+  every row once, in view on a row that differs or was not compared; only a record known to be
+  further off folds (not one with no usable time or zone, and none on a link that states an
+  order); every card keeps its Searched line; the report section still prints its own full
+  rows. The report's timeline section and its row fragment hash the same on main and on this
+  branch on the demo case (2026-12-09). On the demo case at 1440 px wide the Timeline page goes from 3,782 px to
   3,414 px tall and Gaps from 3,897 px to 3,713 px; at 390 px, 7,515 to 6,011 and 6,170 to
   5,902, with no sideways scroll. Two pinned wordings
   changed with the headline: `tests/test_timeline_case01.py` and `tests/test_first_read_fixes.py`

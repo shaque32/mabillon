@@ -1,5 +1,7 @@
-"""The Timeline check and the quiet stretches in HTML, shared by the review screen and the report
-(the same fragments, so the two never disagree).
+"""The Timeline check and the quiet stretches in HTML, for the report. The review screen draws
+its own shorter rows and cards (ui/timeline_rows.py) and takes every sentence that states a
+finding from the public helpers here (read_as, status_chip, summary_html, notes_html,
+compared_how, link_head, gap_what, gap_facts, strip_block), so the two never disagree.
 
 Everything cited (government document text, message bodies, call parties, thread titles, file
 names) goes through q(), so the forbidden-word check can tell it from the tool's own words.
@@ -409,28 +411,6 @@ def strip_block(sp: Strip, gaps: list[Gap], data: CaseRecords) -> str:
         f"<div class='strip'><div></div><div class='axis'><span>{first:%b %d}</span>"
         f"<span>{last:%b %d}</span></div><div></div></div></div>"
     )
-
-
-def gap_lists(views: Views) -> str:
-    data = views.data
-    out = []
-    for sid in data.phones:
-        mine = [g for g in views.gaps if g.series.source_id == sid]
-        sp = next((x for x in views.strips if x.source_id == sid), None)
-        out.append(f"<h2>{q(_phone_name(data, sid))}</h2>")
-        if sp is not None:
-            out.append(strip_block(sp, mine, data))
-        wide = sorted((g for g in mine if g.series.scope != "thread"), key=lambda g: -g.expected)
-        threads = sorted((g for g in mine if g.series.scope == "thread"), key=lambda g: -g.expected)
-        if not wide and not threads:
-            out.append("<p class='muted'>No quiet stretch meets the settings on this phone.</p>")
-        out += [gap_card(g, data) for g in wide]
-        if threads:
-            out.append(
-                f"<details><summary>Quiet stretches inside single threads ({len(threads)})"
-                f"</summary>{''.join(gap_card(g, data) for g in threads)}</details>"
-            )
-    return "".join(out)
 
 
 # ---------------------------------------------------------------- report
