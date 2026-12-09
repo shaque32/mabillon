@@ -57,6 +57,9 @@ ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .sel-passage ul.sum { margin: var(--s1) 0 0; }
 .sel-passage ul.sum li { margin: 0; }
 .sel-passage > .foot > p { margin: var(--s2) 0 0; }
+.sel-passage > .foot > p.sel-go { display: flex; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--s1) var(--s4); max-width: none; }
+.sel-passage > .foot a.sel-up { color: var(--muted); }
 .sel-passage .sel-passage { margin: var(--s4) 0 0; padding-top: var(--s3);
   border-top: 1px solid var(--line); }
 .sel-convo { display: flex; flex-direction: column; gap: var(--s1); margin: var(--s3) 0;

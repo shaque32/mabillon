@@ -13,6 +13,7 @@ pg-context) so its look lives in ui/css/selection.py.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from core.report.paired import paired_html
@@ -155,13 +156,25 @@ def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paire
     )
 
 
+# Each card's last line: open the message in its whole conversation. The screen sets a way
+# back to the list beside it, so a card read at the bottom of the page is not a dead end.
+OPEN_LINK = re.compile(r"<p><a href='([^']*)'>Open in the conversation</a></p>")
+
+
 def _arranged(html: str, jump: str) -> str:
-    """The selection audit with the list of paragraphs above the first card, and the table of
-    paragraphs with no quote placed given an anchor."""
+    """The selection audit with the list of paragraphs above the first card, each card ending
+    with a way back to it, and the table of paragraphs with no quote placed given an anchor."""
     html = html.replace(UNPLACED_HEAD, UNPLACED_HEAD.replace("<h4>", "<h4 id='sel-unplaced'>"), 1)
     head, sep, rest = html.partition("<h3 class='eyebrow'>")
-    if not sep:
+    if not sep or not jump:
         return html
+    rest = OPEN_LINK.sub(
+        lambda m: (
+            f"<p class='sel-go'><a href='{m[1]}'>Open in the conversation</a>"
+            f"<a class='sel-up' href='#{JUMP_ID}'>Back to the list</a></p>"
+        ),
+        rest,
+    )
     return head + jump + sep + rest
 
 

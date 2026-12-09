@@ -22,3 +22,11 @@ def test_selection_lists_every_card_at_the_top_each_a_jump_to_its_anchor(app):  
     row = next(li for li in nav.split("<li>") if "¶6" in li)
     assert "need 2 more by friday" in row and "C05, C06" in row and "2 not quoted" in row
     assert "Paragraphs with no quote placed" in nav and "#paired-audit" in nav
+
+
+def test_every_selection_card_ends_with_a_way_back_to_the_list(app):  # noqa: F811
+    page = get(app, "/selection")
+    opens = page.count(">Open in the conversation</a>")
+    assert opens and page.count("<a class='sel-up' href='#sel-jump'>Back to the list</a>") == opens
+    # the link to the conversation is unchanged, the way back sits beside it
+    assert "<p class='sel-go'><a href='/selection/context?id=" in page
