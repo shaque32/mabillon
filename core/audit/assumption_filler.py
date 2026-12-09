@@ -2062,8 +2062,9 @@ _ACT_VERBS = (
     r"asking|said|says|told|tells|wrote|writes|writing|written|texted|texts|messaged|"
     r"phoned|dialed|dialled|emailed|e-mailed|FaceTimed|iMessaged|DMed|DM['\u2019]d|Snapchatted|"
     r"contacted|pinged|typed|"
-    # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message')
-    r"(?:got|gets)(?!(?-i:\s+(?:sent|told|rang|written|left|called|texted|messaged|emailed|"
+    # "got" or "gets" as an act, never the passive helper ('PETROV got sent a message', in any
+    # letter case: 'PETROV GOT SENT'; CodeRabbit review on #289)
+    r"(?:got|gets)(?!(?:\s+(?:sent|told|rang|written|left|called|texted|messaged|emailed|"
     r"e-mailed|forwarded|delivered|shared|posted|uploaded|asked|added|tagged|notified|pinged|"
     r"contacted|phoned|dialed|dialled|blocked|rung|received|placed|answered|replied|typed|"
     r"FaceTimed|iMessaged|DMed|Snapchatted)\b))|"
@@ -2302,13 +2303,30 @@ def _reply_is_noun(words: list[str]) -> bool:
     return last >= 0 and not any(w.lower() in _PREPOSITIONS for w in words[last + 1 :])
 
 
+# A leading act phrase's preposition, and what may come before it at a clause's start.
+_LEADING_PREPOSITION_RE = re.compile(r"(?:following|after|upon|before)\b", re.IGNORECASE)
+_CLAUSE_OPEN_RE = re.compile(r"(?:^|[,;:]|[.!?]\s)\W*$")
+
+
 def _second_act_at(flat_claim: str) -> int | None:
     """Where the claim's second act starts (`_SECOND_ACT_RE`; in a claim that quotes a
     message, a reply verb after another act or a quote, or an act verb after another act
     verb), or None for a claim of one act."""
     bare = _unquoted(flat_claim)
-    at = [m.start() for m in _SECOND_ACT_RE.finditer(bare)][:1]
     first_time = _ANY_TIME_RE.search(bare)
+    # A leading "After the call," clause that ends at a comma right before the time that opens
+    # the main clause leaves the time to the main clause, as for `_LEADING_ACT_RE` ('After the
+    # call, at 9:10 p.m., PETROV wrote'; CodeRabbit review on #289).
+    at = [
+        m.start()
+        for m in _SECOND_ACT_RE.finditer(bare)
+        if not (
+            _LEADING_PREPOSITION_RE.match(bare, m.start())
+            and _CLAUSE_OPEN_RE.search(bare[: m.start()])
+            and (first_time is None or m.start() < first_time.start())
+            and _main_clause_after_time(bare, m.start())
+        )
+    ][:1]
     at += [
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)

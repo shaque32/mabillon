@@ -9,7 +9,9 @@
     writes no end, so any end code chose could fail a true claim whose reply came later
     (false Contradicted). That row is refused and the act goes untested;
   - in a claim of two acts, a row with no quote (a call, an event, or a message the model gave
-    no quote for) keeps no clock time: code cannot tell which act it times. Filler 16 kept it
+    no quote for) keeps no clock time: code cannot tell which act it times. A claim that puts
+    both acts at one time ("at the same moment", "simultaneously") is read as one act, so its
+    rows keep the time. Filler 16 kept it
     for the first act in some claims; every narrower rule tried in rounds 8 to 13 left a
     wording where a later call, picture or message got the first act's minute;
   - more second acts are read: a "who" clause on a person ('sent to PETROV, who wrote "..."');
@@ -19,7 +21,7 @@
     simply (never two words, so filler 16's one-word allowance only narrows), is the same act
     ('a text that said', 'a picture that was sent by REYES'), except a forward, share, post,
     upload or delivery ('a picture that was forwarded to SMITH'); "phoned", "dialed",
-    "emailed", "FaceTimed", "iMessaged", "DMed"/"DM'd", "Snapchatted", "contacted", "pinged", "got" (not the passive "got sent", "got forwarded", "got uploaded", ...), "typed",
+    "emailed", "FaceTimed", "iMessaged", "DMed"/"DM'd", "Snapchatted", "contacted", "pinged", "got" (not the passive "got sent", "got forwarded", "got uploaded", ..., in any letter case), "typed",
     "left ... voicemail(s)/message(s)/note(s)", "tried to reach", and "reached" or "reached out to" a person (a
     capitalized name) or their phone, not a place; any clause (after the claim's start, a
     comma, semicolon, colon or sentence end) that opens with "After", "Following", "Upon",
@@ -33,13 +35,14 @@
     missed FaceTime", "After receiving pictures"; nouns include conversation, chat, exchange),
     or "after/before" plus talking, speaking, hanging up, chatting, hearing from, reading,
     seeing, viewing, opening, calling, texting, messaging, phoning, dialing, emailing, sending,
-    receiving, getting or "receipt of"; never "the day after the RAID" or "sent the following message";
-  - punctuation, spaces and an ellipsis the claim puts inside the quote marks ("on my way,",
-    "Got it!") are not part of the quote.
+    receiving, getting or "receipt of"; never "the day after the RAID" or "sent the following message"; such a phrase that opens the claim or a clause before the first clock time and ends at a comma right before a time that opens the main clause ("After the call, at 9:10 p.m., PETROV wrote") leaves the time to the main clause, by the same test as above;
+  - trailing punctuation, spaces and an ellipsis the claim puts inside the quote marks at the
+    end ("on my way,", "Got it!") are not part of the quote; punctuation inside the words
+    ("on, my way") still is.
 - Where: PR #285
 - Verified: each review round's new tests fail on the round before and pass (rounds 9 to 19 and
-  CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 1004 passed, 1 xfailed (C11,
-  strict, below). Full suite less case02 passed in the cloud container except encryption and
+  CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 1010 passed, 1 xfailed (C11,
+  strict, below). The full test suite, held-out tests excluded, passed in the cloud container except encryption and
   recovery-key tests that need sqlcipher3, which it lacks (CI runs them). `make eval`
   unchanged from main (case01 model-free 1.00, unreviewed 0.70 report only, case02 0.90
   aggregate, false supported 0; the model-free eval uses the signed assumption spec, so these
@@ -66,5 +69,6 @@
 - Affects: capabilities (which claims with a clock time code tests)
 - Status doc: pending: section 2 table, step 5 (Assumptions): in the filler 16 sentence, drop
   "except an open range from the first act's time" (the act after the first gets no range),
-  and add "a row with no quote in a claim of two acts keeps no clock time". Header "Other
+  and add "a row with no quote in a claim of two acts keeps no clock time, unless the claim
+  puts both acts at one time". Header "Other
   versions": assumption filler 17.
