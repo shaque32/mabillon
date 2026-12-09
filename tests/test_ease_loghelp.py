@@ -76,3 +76,12 @@ def test_the_glossary_names_each_verdict_as_the_screen_shows_it_grouped_by_famil
     ]
     assert "to finalize the verdict as contradicted; dismiss the rest." in verdicts
     assert "{n}" not in verdicts and "Re-run the verdicts" in verdicts
+
+
+def test_the_bug_reports_text_sits_right_under_the_step_that_says_read_it(app):  # noqa: F811
+    page = get(app, "/help")
+    section = page.split("id='bug-report'>", 1)[1].split("</section>", 1)[0]
+    after_steps = section.split("</ol>", 1)[1]
+    assert after_steps.startswith("<details class='filetext'><summary>Exactly what the file holds")
+    assert "Read it. It is the text below." in section
+    assert section.index("</pre></details>") < section.index("<h3>Left out on purpose</h3>")

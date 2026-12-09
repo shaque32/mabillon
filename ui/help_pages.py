@@ -89,10 +89,12 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
             "Save the bug report</a></li>"
             "<li>Read it. It is the text below.</li>"
             f"<li>Attach it to an email to {e(SUPPORT_EMAIL)}.</li></ol>"
+            # the text step 2 points to sits right under the steps
+            "<details class='filetext'><summary>Exactly what the file holds</summary>"
+            f"<pre class='bugreport'>{e(report_text)}</pre></details>"
             "<h3>Left out on purpose</h3><ul>"
             + "".join(f"<li>{e(x)}</li>" for x in bug_report.WITHHELD)
-            + "</ul><details class='filetext'><summary>Exactly what the file holds</summary>"
-            f"<pre class='bugreport'>{e(report_text)}</pre></details>"
+            + "</ul>"
         )
     report = (
         "<section class='hs report' id='bug-report'><h2>Send a bug report</h2>"
