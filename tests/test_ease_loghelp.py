@@ -100,3 +100,18 @@ def test_the_on_screen_report_offers_save_and_back_at_both_ends_and_never_prints
     assert "@media print{.screen-back{display:none}}" in page  # a printout has no screen links
     saved = get(app, "/report", download="1")
     assert "screen-back" not in saved and "Save this report" not in saved
+
+
+def test_a_report_with_verdicts_not_current_points_to_the_re_run_beside_save(app, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    import ui.app as app_module
+
+    said = "Some verdicts in this report are not current."
+    assert said not in get(app, "/report")  # the demo as built: every verdict is current
+    stale = [SimpleNamespace(decision=object(), stale=True)]
+    monkeypatch.setattr(app_module, "claim_states_now", lambda conn: stale)
+    page = get(app, "/report")
+    top = page.split("<h1>Mabillon claims report</h1>", 1)[0]
+    assert said in top and "<a href='/'>Go to the case page</a> to re-run them" in top
+    assert said not in get(app, "/report", download="1")  # never in the saved copy
