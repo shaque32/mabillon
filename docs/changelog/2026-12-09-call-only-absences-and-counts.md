@@ -20,8 +20,8 @@
 - Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
-  call; fifteen wordings with a side, a kind, a second kind of contact or more words stay
-  refused, and so are two sides the model gave; a call count with a side or kind keeps the number off the log; a call naming only
+  call; eighteen wordings with a side or a kind (quoted too), a second kind of contact, a
+  second period or more words stay refused, and so are two sides the model gave; a call count with a side or kind keeps the number off the log; a call naming only
   the other side fails an absence only through a confirmed owner stipulation). Free replay of
   stored filler answers (no model call), recount tool: v5 held-out phones (now development
   data) 61 to 63 of 150 correct (V093, V100 now Contradicted by a failed absence check, as gold
@@ -37,6 +37,6 @@
 - Affects: capabilities (more absence and count claims tested); no privacy, performance or
   customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the absence check to 1.1.0 and the count
-  check to 1.4.0, and the assumption filler to 18 (`FILLER_VERSION`); in the checks row
-  (section 6), add "absences scoped to calls alone are tested on every app's calls, and call
-  counts with no app named on the phone's own call log (filler 18)".
+  check to 1.4.0, and the assumption filler to 18 (`FILLER_VERSION`); in the "6. Checks" row
+  of section 2 (Pipeline), add "absences scoped to calls alone are tested on every app's calls,
+  and call counts with no app named on the phone's own call log (filler 18)".
