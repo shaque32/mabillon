@@ -177,3 +177,16 @@ def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_
     assert "class='primary'" not in locked  # its button unlocks: the passphrase comes first
     assert "Mabillon cannot recover a lost passphrase" in visible(one)  # the warning stays
     assert get(app, "/cases").count("class='primary'") == 1
+
+
+# ---------------------------------------------------------------- the step strip
+
+
+def test_the_step_still_to_do_reads_as_a_link_to_its_section(app: App):  # noqa: F811
+    from ui.css import setup as setup_css
+
+    page = get(app, "/setup")
+    strip = page.split("<ol class='steps'", 1)[1].split("</ol>", 1)[0]
+    todo = re.findall(r"<li class='step todo'><a href='#(\w+)'>", strip)
+    assert todo == ["model"] and "<h2 id='model'>" in page
+    assert "ol.steps .todo a .name { text-decoration: underline 1px;" in setup_css.CSS

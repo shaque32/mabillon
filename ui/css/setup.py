@@ -56,6 +56,8 @@ ol.steps .n { font-variant-numeric: tabular-nums; }
 ol.steps .n::after { content: "."; }
 ol.steps .state { font-size: var(--t1); line-height: var(--l1); }
 ol.steps .todo a { color: var(--ink); font-weight: 600; }
+/* the step still to do reads as the link it is: the way to the one thing left */
+ol.steps .todo a .name { text-decoration: underline 1px; text-underline-offset: 0.2em; }
 form.plain > p.muted { font-size: var(--t1); line-height: var(--l1); }
 table.files .coverage { margin-top: var(--s1); font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
