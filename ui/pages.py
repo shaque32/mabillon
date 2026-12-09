@@ -3219,7 +3219,7 @@ def setup_page(
         ):
             if sid in govdocs:
                 what = f"government document: {q(govdocs[sid][1])} ({e(govdocs[sid][2])})"
-                cov = "not applicable"
+                cov = ""  # coverage is a phone report's: a document's row says nothing there
                 n = conn.execute(
                     "SELECT COUNT(*) FROM govdoc_paragraphs p JOIN govdocs g ON g.id = p.govdoc_id"
                     " WHERE g.source_id = ?",
@@ -3262,7 +3262,7 @@ def setup_page(
                     cov += read_more("", "".join(folded), f"about file {nth}")
             out.append(
                 f"<tr><td>{q(fname)}<br><span class='mono'>{e(sid)}</span></td>"
-                f"<td>{what}<div class='coverage'>{cov}</div></td>"
+                f"<td>{what}" + (f"<div class='coverage'>{cov}</div>" if cov else "") + "</td>"
                 f"<td class='nowrap'>{recs}</td>"
                 f"<td class='when' title='{e(at)}'>{e(at[:19].replace('T', ' '))}</td></tr>"
             )

@@ -145,3 +145,14 @@ def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
     button = "<a class='button primary' href='/claims'>Review the claims</a>"
     assert button in page
     assert page.index(button) < page.index("<table class='runlist'>")  # above the long table
+
+
+# ---------------------------------------------------------------- files
+
+
+def test_the_government_document_s_row_has_no_coverage_line(app: App):  # noqa: F811
+    files = get(app, "/setup").split("<table class='tidy files'>", 1)[1].split("</table>", 1)[0]
+    (doc,) = [r for r in re.findall(r"<tr>.*?</tr>", files, re.S) if "government document" in r]
+    assert "not applicable" not in doc and "class='coverage'" not in doc
+    phones = [r for r in re.findall(r"<tr>.*?</tr>", files, re.S) if "Curated report" in r]
+    assert len(phones) == 2  # a phone report keeps its coverage line
