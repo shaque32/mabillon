@@ -506,6 +506,9 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         # word reads as the noun (CodeRabbit on #287)
         "The TARGET PHONE did not at all call (212) 555-0144 on March 14, 2026.",
         "The TARGET PHONE did not even once call (212) 555-0144 on March 14, 2026.",
+        # a first word "Call" may be an imperative verb: never read as the noun (CodeRabbit
+        # on #287)
+        "Call (212) 555-0144 from the TARGET PHONE on March 14, 2026: there were none.",
         # two months: the one window may not cover both
         "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026.",
         # a day and a month: the one window may not cover both

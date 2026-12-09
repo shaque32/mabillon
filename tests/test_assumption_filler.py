@@ -5278,19 +5278,26 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
         actions.set_aliases(conn, REYES, [], "expert:test")
 
 
-def test_a_count_of_calls_reads_the_number_the_model_puts_on_the_call_channel(call_log):
+@pytest.mark.parametrize(
+    ("number", "value"),
+    # any number word a count reads, "thirteen" too (CodeRabbit on #287)
+    [("two", 2), ("13", 13), ("thirteen", 13), ("twenty-one", 21)],
+)
+def test_a_count_of_calls_reads_the_number_the_model_puts_on_the_call_channel(
+    call_log, number, value
+):
     # "four calls with (212) 555-0199" names calls alone: the number the model wrote on the
     # call channel is the call log's, as for one call's time (ruling R1), and the count reads
     # the call log (`_count_calls`).
-    text = "On March 12, 2026, dev:item1 logged two calls with (212) 555-0199."
+    text = f"On March 12, 2026, dev:item1 logged {number} calls with (212) 555-0199."
     prop = {"template_id": "message_count", "phones": ["dev:item1"], "channels": ["call"],
-            "count": {"value": 2},
+            "count": {"value": value},
             "window": W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00"),
             "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
     assumptions, filler = build_text(call_log, text, ClaimType.COUNT, [prop])
     (p,) = [a.params for a in assumptions if a.template_id == "message_count"]
     assert p.account_ids == ("acct:t:log1", "acct:t:log2"), filler.drops
-    assert p.channels == ("call", "unknown") and p.expected_count == 2
+    assert p.channels == ("call", "unknown") and p.expected_count == value
 
 
 @pytest.mark.parametrize(

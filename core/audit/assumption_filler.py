@@ -2315,18 +2315,13 @@ _CALL_SCOPE_WORD_RE = re.compile(
 # Any other word before it may make "call" a verb with a side ("did not call X", "never calls
 # X", "did not at all call X"), which a call-only absence or count reading both directions does
 # not keep (Claude review and CodeRabbit on #287).
-_CALL_NOUN_BEFORE_RE = re.compile(
-    r"(?:^|\b(?:no|any|a|an|the|of|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"eleven|twelve|several|many|few|fewer|more|than|single|those|these|its|his|her|their|"
-    r"\d+)\s+)$",
-    re.IGNORECASE,
-)
+# (`_CALL_NOUN_BEFORE_RE` is defined after `_NUMBER_WORDS`, below.)
 
 
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
-    "calls" right after a determiner or a number ("no call history with X", "four calls with
-    X"; `_CALL_NOUN_BEFORE_RE`), with no word for messages, for
+    "calls" right after a determiner or a number, never as the first word ("no call history
+    with X", "thirteen calls with X"; `_CALL_NOUN_BEFORE_RE`), with no word for messages, for
     one side of a call or for one kind of call, no word for contact of any kind ("calls or
     communications"), no text message app or app word ("calls or SMS", "the Phone app",
     "telephone calls"), no quoted words, and no "by phone" (which may be a text)."""
@@ -2951,6 +2946,14 @@ _NUM = r"\d+|an?|[a-z]+(?:[-\s][a-z]+)?"
 # minute" of "more than a minute and a half", "30 seconds" of "two minutes and 30 seconds".
 # Read alone, the part would be another length (Codex on #153).
 _NUMBER_WORD = "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
+# The word right before a call word that reads it as the noun (`calls_alone`): a determiner or
+# a number in figures or in any word a count reads ("thirteen calls"). Never the claim's start:
+# a first word "Call" may be an imperative verb (CodeRabbit on #287).
+_CALL_NOUN_BEFORE_RE = re.compile(
+    r"\b(?:no|any|a|an|the|of|several|many|few|fewer|more|than|single|those|these|its|his|"
+    rf"her|their|\d+|{_NUMBER_WORD})\s+$",
+    re.IGNORECASE,
+)
 _LENGTH_GOES_ON_RE = re.compile(
     rf"^\s*,?\s*(?:and\s+)?(?:a\s+half\b|(?:\d+|(?:{_NUMBER_WORD})(?:[-\s](?:{_NUMBER_WORD}))?)"
     rf"\s+{_UNIT}(?!\w))",
