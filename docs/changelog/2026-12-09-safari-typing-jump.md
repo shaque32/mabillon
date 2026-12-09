@@ -10,10 +10,10 @@
 - Verified: packaging/safari_scroll.py step 5 (new) on the macos-15 runner, Safari 27.2: before
   the fix, typing moved the window from 400 to 108 px (D03) and from 855 to 456 px (C16). With
   the fix (commit 7ff6a77, run 2026-12-09) it stayed at 400 and 855 px, and Accept with no reason
-  left it at 855 px. tests/test_review_screen.py checks the rule. The button and fold-title cases
-  and the stricter probe (it now checks the typed text reached the box, and step 6 loads a fresh
-  page with an empty box) are in 2026-12-09's later commit; their Safari run is unverified until
-  CI runs it.
+  left it at 855 px. The stricter probe on 76b99b4 (same runner, same day) also checks that the
+  typed text reached the box, and step 6 loads a fresh page with an empty box: same positions,
+  text in the box. tests/test_review_screen.py checks the rule. Tab onto a button or fold title
+  is checked in Chromium only (padding auto); unverified in Safari.
 - Open: the Mac app's own window (WebKit through pywebview) is not driven by the check; it uses
   the same engine, unverified there.
 - Affects: none
