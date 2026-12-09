@@ -26,6 +26,10 @@ from ui.pages import Page, _folded, e, link, read_more
 from ui.restore_pages import conversation
 
 COVERAGE_HEAD = "<div class='banner'><strong>What this can show.</strong>"
+# The coverage notice's fold title also carries its limit, a clause of the notice word for word
+# (a test holds it to the notice), so the folded notice still says the counts cover only what
+# was supplied.
+COVERAGE_TITLE = "<strong>What this can show: the counts cover what was supplied.</strong>"
 
 # What shows of the opening paragraph before "Read more": two of its own sentences, word for
 # word (a test holds them to core.report.selection.INTRO), so the line says no more and no less
@@ -60,9 +64,9 @@ def _links() -> Links:
 def _calmer(html: str) -> str:
     """The selection audit's opening as the screen shows it: the first paragraph shows two of
     its sentences and folds whole under "Read more", the paragraph that defines exchanges and
-    counts folds under a disclosure, and the coverage notice folds to its bold first sentence.
-    Every word stays on the page. If the report's opening ever changes shape, the text is shown
-    as it is."""
+    counts folds under a disclosure, and the coverage notice folds to its bold first sentence
+    and its limit. Every word stays on the page. If the report's opening ever changes shape,
+    the text is shown as it is."""
     if not html.startswith(INTRO):
         return html
     lead, sep, terms = INTRO.partition("</p>")
@@ -79,7 +83,10 @@ def _calmer(html: str) -> str:
     )
     if rest.startswith(COVERAGE_HEAD):
         end = rest.index("</div>") + len("</div>")
-        out += _folded(rest[:end])
+        banner = rest[:end]
+        if "the counts cover what was supplied" in banner:
+            banner = banner.replace("<strong>What this can show.</strong>", COVERAGE_TITLE, 1)
+        out += _folded(banner)
         rest = rest[end:]
     return out + rest
 
