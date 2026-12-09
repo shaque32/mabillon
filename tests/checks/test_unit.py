@@ -616,6 +616,37 @@ def test_a_count_of_calls_counts_calls_and_never_fails() -> None:
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "Counted 0 calls" in r.detail
 
 
+def test_an_exact_call_count_on_one_app_is_held_open_by_another_apps_call_with_the_number():
+    # Two calls with Bee on the phone's SMS app, and one WhatsApp call with an account of
+    # Bee's number: "exactly" or "at most" two on SMS may miss it; "at least" two still holds
+    # (Claude review on #287).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wb', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000002@s.whatsapp.net', NULL)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wb', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "1 calls on other apps are with an account of the same number" in r.detail
+        assert "call:p1:w" in r.detail
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    # With no app named the count reads every app, so nothing is elsewhere.
+    r = check(conn, "message_count", expected_count=3, count_op="ge",
+              **{**common, "channels": ["call"]})  # fmt: skip
+    assert "other apps" not in r.detail
+
+
 def test_a_call_with_no_length_may_not_have_connected() -> None:
     # A zero or missing length leaves the count open: "spoke twice" needs two connected calls.
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])

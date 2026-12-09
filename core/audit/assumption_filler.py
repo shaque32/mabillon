@@ -2296,11 +2296,22 @@ _CONTACT_WORD_RE = re.compile(
 )
 
 
+# A text message app or kind ("calls or SMS", "iMessages"), or words for the phone's own
+# call app ("telephone calls", "calls in the Phone app"), which a call-only absence reading
+# every app's calls does not keep (Claude review on #287).
+_CALL_SCOPE_WORD_RE = re.compile(
+    r"\b(?:sms|mms|rcs|i-?messages?|text[\s-]?messages?|tele\s?phones?|cellular|landline|"
+    r"dialer|apps?)\b",
+    re.IGNORECASE,
+)
+
+
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
     "calls" ("no call history with X", "four calls with X"), with no word for messages, for
     one side of a call or for one kind of call, no word for contact of any kind ("calls or
-    communications"), and no "by phone" (which may be a text)."""
+    communications"), no text message app or app word ("calls or SMS", "the Phone app",
+    "telephone calls"), and no "by phone" (which may be a text)."""
     # Read with any quoted words too: a quoted word still narrows or widens the scope
     # ('no "missed" calls', 'no calls or "communications"'; CodeRabbit on #287).
     whole = _nfc(claim_text)
@@ -2310,6 +2321,7 @@ def calls_alone(claim_text: str) -> bool:
         and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
         and not _MESSAGE_WORD_RE.search(whole)
         and not _CONTACT_WORD_RE.search(whole)
+        and not _CALL_SCOPE_WORD_RE.search(whole)
         and not _BY_PHONE_RE.search(whole)
         and not _CALL_ONE_SIDE_RE.search(whole)
         and not _ONE_DIRECTION_RE.search(whole)

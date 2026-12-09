@@ -24,6 +24,7 @@ from core.audit.checks._common import (
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
+from core.enrich.text import digits
 
 _OPS = {"eq": "exactly", "ge": "at least", "le": "at most"}
 
@@ -558,7 +559,16 @@ class CountCheck(TemplateCheck):
         unread = apps_not_read(data, source_id, apps)
         if unread and op != "ge":
             lines.append(unread)
-        if twins or no_time or unconnected or ((unplaced or unread) and op != "ge"):
+        # "exactly" or "at most" N calls on some apps: another app's call with the same number
+        # may be one the claim counts, which those apps' rows do not hold (Claude review on
+        # #287). "at least" N stays a floor whatever else the phone holds.
+        elsewhere = _same_number_elsewhere(data, source_id, apps, a_ids | b_ids, p) if apps else []
+        if elsewhere and op != "ge":
+            lines.append(
+                f"{len(elsewhere)} calls on other apps are with an account of the same number, "
+                f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
+            )
+        if twins or no_time or unconnected or ((unplaced or unread or elsewhere) and op != "ge"):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
             outcome = CheckOutcome.PASS if n == want else CheckOutcome.INCONCLUSIVE
@@ -584,6 +594,41 @@ class CountCheck(TemplateCheck):
 
 
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart
+
+
+def _same_number_elsewhere(
+    data: CaseData, source_id: str, apps: set[str], account_ids: set[str], p: AssumptionParams
+) -> list[Row]:
+    """The calls in the window on the source, on an app outside `apps`, with an account whose
+    identifier has the same last ten digits as a party's account (a phone number, written in
+    any form). Only other people's accounts are matched, not the phone's own (`device_id`),
+    every call of which has the phone's number on it. Matching on ten digits may take two
+    numbers as one, which only holds a count open."""
+    keys = {
+        d[-10:]
+        for x in account_ids
+        if (acc := data.accounts.get(x)) is not None
+        and acc.device_id is None
+        and len(d := digits(acc.identifier)) >= 10
+    }
+    if not keys or p.window is None:
+        return []
+    twins = {
+        a.id
+        for a in data.accounts.values()
+        if a.source_id == source_id
+        and a.app.strip().lower() not in apps
+        and a.device_id is None
+        and len(d := digits(a.identifier)) >= 10
+        and d[-10:] in keys
+    }
+    return [
+        r
+        for r in calls_for_accounts(data, twins)
+        if r.source_id == source_id
+        and r.app.strip().lower() not in apps
+        and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+    ]
 
 
 def _sending_side(p: AssumptionParams, a: Party, b: Party) -> Party | None:
