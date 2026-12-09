@@ -7,6 +7,16 @@ examiner reads exactly what would leave the computer. Mabillon sends nothing its
 from __future__ import annotations
 
 from core.report.html import TIER_WORDS
+from core.review.status import (
+    AWAITING_EXPERT,
+    CONFIRM_STEP,
+    CONTRADICTION_FOUND,
+    NOT_TESTED,
+    STALE,
+    SUPPORTED_CHECKED,
+    SUPPORTED_COUNSEL,
+    SUPPORTED_EXPERT,
+)
 from core.support import bug_report
 from core.support.contact import SUPPORT_EMAIL, SUPPORT_IS_PLACEHOLDER
 from ui.pages import Page, e
@@ -104,33 +114,37 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
 
 # The screen's own words, defined once (first-time-user review, 2026-11-04). Definitions follow
 # the verdict rules (core/audit/rules.py) and the provenance tiers in CLAUDE.md.
+# Grouped as the screen names them: the supported family, then contradicted, then unproven and
+# a verdict a later change left behind. The labels and the two steps come from core/review/status.
 _VERDICTS = (
     (
-        "Supported",
+        SUPPORTED_EXPERT,
         "Every core part of the claim is covered and an expert accepted the records "
         "that support it.",
+    ),
+    (
+        SUPPORTED_CHECKED,
+        "Every part of the claim passed Mabillon's code checks against the records. No model "
+        "label and no reviewer was used, and no expert has confirmed it.",
+    ),
+    (
+        SUPPORTED_COUNSEL,
+        "Defense counsel, not an expert, accepted some of the support. Work product, not an "
+        "expert's opinion.",
+    ),
+    (
+        AWAITING_EXPERT,
+        "Unproven until you accept the records Mabillon read as support.",
     ),
     (
         "Contradicted",
         "The phone records contradict a core part of the claim: a check on the "
         "records failed, or an expert accepted records that contradict it.",
     ),
+    (CONTRADICTION_FOUND, CONFIRM_STEP.replace("{n} record(s)", "records")),
     ("Unproven", "Not established either way. It does not mean the claim is false."),
-    (
-        "Supported by the records (code checks)",
-        "Every part of the claim passed Mabillon's code checks against the records. No model "
-        "label and no reviewer was used, and no expert has confirmed it.",
-    ),
-    (
-        "Supported (reviewed by counsel)",
-        "Defense counsel, not an expert, accepted some of the support. Work product, not an "
-        "expert's opinion.",
-    ),
-    (
-        "Support found: do you agree?",
-        "Unproven until you accept the records Mabillon read as support.",
-    ),
-    ("Unproven, not tested", "Mabillon could not set up what to check, so no record was searched."),
+    (NOT_TESTED, "Mabillon could not set up what to check, so no record was searched."),
+    STALE,
 )
 _TIERS = TIER_WORDS  # the same words as the report's Limitations
 _TERMS = (

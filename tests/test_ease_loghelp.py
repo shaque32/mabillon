@@ -55,3 +55,24 @@ def test_help_opens_with_a_link_to_each_of_its_sections(app):  # noqa: F811
         assert page.count(f"id='{target}'") == 1
     # the row comes right under the title, before Support
     assert page.index("<h1>Help</h1>") < page.index("class='onpage'") < page.index("id='support'")
+
+
+def test_the_glossary_names_each_verdict_as_the_screen_shows_it_grouped_by_family(app):  # noqa: F811
+    from core.review import status
+
+    page = get(app, "/help")
+    verdicts = page.split("<h3>Verdicts</h3><dl>", 1)[1].split("</dl>", 1)[0]
+    terms = [t.split("</dt>", 1)[0] for t in verdicts.split("<dt>")[1:]]
+    assert terms == [
+        status.SUPPORTED_EXPERT,  # was "Supported"; the queue and report say expert-confirmed
+        status.SUPPORTED_CHECKED,
+        status.SUPPORTED_COUNSEL,
+        "Support found: do you agree?",
+        "Contradicted",
+        "Contradiction found, confirm to finalize",  # on the screen, newly defined here
+        "Unproven",
+        "Unproven, not tested",
+        "Not current",  # on a claim page and in the report, newly defined here
+    ]
+    assert "to finalize the verdict as contradicted; dismiss the rest." in verdicts
+    assert "{n}" not in verdicts and "Re-run the verdicts" in verdicts
