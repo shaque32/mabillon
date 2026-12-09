@@ -323,6 +323,15 @@ def _folded(banner: str) -> str:
     )
 
 
+def read_more(short: str, full: str, label: str = "Read more") -> str:
+    """One short line on the page, and the full wording in a native fold under it (the screen
+    runs no scripts). `short` is the HTML of the line, "" when a line already on the page says
+    it; `full` is whole elements (<p>, <ul>), already escaped. A trim that uses this cuts
+    nothing: every word the page showed before stays in the fold, on the same page."""
+    line = f"<p class='short'>{short}</p>" if short else ""
+    return f"{line}<details class='readmore'><summary>{e(label)}</summary>{full}</details>"
+
+
 def partial_banner(conn: sqlite3.Connection, run: dict) -> str:
     """Says plainly that the run shown has not finished, and which run each claim comes from."""
     order = run.get("claim_order") or ()
@@ -3430,6 +3439,15 @@ def setup_page(
     return page.wrap("Set up and run", "".join(out), refresh=refresh)
 
 
+# What shows of the Fast explanation before "Read more": its first sentence and its sentence on
+# what never leaves, word for word from core.casework.cloud.FAST_EXPLAINED (a test holds them
+# to it), so the short line cannot drift from the signed text.
+FAST_SHORT = (
+    "With Fast, Mabillon sends one question at a time to Anthropic.",
+    "The phone extractions themselves and the case database never leave this computer.",
+)
+
+
 def cloud_section(
     page: Page,
     choice: object,
@@ -3463,7 +3481,9 @@ def cloud_section(
     out = [
         "<div id='cloud'><h3>Where this case's AI runs</h3>",
         f"<p><strong>{e(now)}</strong></p>",
-        f"<p class='muted'>{e(FAST_EXPLAINED)}</p>",
+        # The whole signed explanation stays on the page, in the fold. The line above it is
+        # two of its own sentences, word for word, so nothing new is said about privacy.
+        read_more(e(" ".join(FAST_SHORT)), f"<p>{e(FAST_EXPLAINED)}</p>"),
         page.form(
             "/cloud/case",
             "<fieldset class='checks'><legend>Choose one</legend>"
