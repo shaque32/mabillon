@@ -1,4 +1,4 @@
-## 2026-12-09: contracts and schema 0.10.0: message services, call sides and call kinds
+## 2026-12-09: contracts and schema 0.10.0: message services, call sides and call kinds (#289)
 - Changed: `core/contracts.py` and `core/schema.sql` 0.9.0 -> 0.10.0, applied verbatim as Arsh
   signed them 2026-12-09 03:31Z ("Approve all three" on the decision card in the v5 accuracy
   thread; diffs in PROPOSED_CHANGES.md). New: `MessageService` (imessage, sms, mms, rcs),
@@ -8,7 +8,10 @@
   - LEAPP importer 0.4.0 stores iLEAPP `Service` (iMessage, SMS, RCS), ALEAPP SMS = sms and
     MMS = mms, iLEAPP `Call Type` (Phone Call and FaceTime Audio = voice, FaceTime Video =
     video) and ALEAPP raw call type 4 = voicemail, with the raw value. An unknown iLEAPP
-    service is flagged `service_not_read`. Older case files get the side tables on open.
+    service is flagged `service_not_read`. A case made before 0.10.0 gets the side
+    tables when an audit runs, verdicts are re-decided, or an import writes service or kind
+    rows; until then its messages and calls read as of no stated service or kind, and the
+    export preview counts the missing tables as empty.
   - Checks: count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0. A channel naming a service
     ('imessage', 'sms') admits a message stored as that service on a phone's own messages app.
     A message with no stored service, or a call with no stored kind, never counts toward a
@@ -23,9 +26,13 @@
     channel, so the labeler sees the records the checks read; a source that read "Native
     Messages" in full counts as reading its services in full (absence and exact counts on
     LEAPP); the "another app" alternative 1.1.0 never lists a message of unknown service as
-    outside the service named, and says "other services, apps or calls" (Claude review).
+    outside the service named, and says "other services, apps or calls" (Claude review). A
+    handle on a service channel resolves on the app holding it ("Native Messages"), and a
+    one-party time check keeps an incomplete copy of unknown service from anyone as possible.
+    An absence whose claim quotes words ('no "urgent" iMessages') is refused, for any
+    absence, since the quoted words were read as blank (CodeRabbit).
   - Case removal and the reproducibility bundle carry the side rows.
-- Where: open PR (branch `claude/project-thread-p2sp0n`), which also holds #285, #287 and
+- Where: PR #289 (branch `claude/project-thread-p2sp0n`), which also holds #285, #287 and
   #288 until they merge.
 - Verified: free replay of stored v5 filler answers and labels (no model call, $0, cloud
   container Linux x86_64, 2026-12-09) on a v5 case db with side rows filled from the public

@@ -400,6 +400,32 @@ def test_an_absence_on_one_stored_service_reads_that_service(conn, word, service
     assert r.outcome is outcome, text(r)
 
 
+@pytest.mark.parametrize(
+    ("claim", "app"),
+    [
+        (
+            'The TARGET PHONE did not exchange any "urgent" iMessages with (212) 555-0144'
+            " between March 1 and March 10, 2026.",
+            "Native Messages",
+        ),
+        (
+            'There was no "urgent" contact between the TARGET PHONE and (212) 555-0144 between'
+            " March 1 and March 10, 2026.",
+            "SMS",
+        ),
+    ],
+)
+def test_quoted_words_in_an_absence_are_refused(conn, claim, app):
+    # A quoted word narrows the scope (a topic, a kind) and was read as blank, so the absence
+    # check would fail on any message between the sides (CodeRabbit on #289).
+    if app == "Native Messages":
+        _native_with_services(conn)
+    prop = P(accounts=[acc("(212) 555-0144", app)], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    reasons = _refused(conn, claim, prop)
+    assert any("quotes words" in r for r in reasons), reasons
+
+
 def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
     # A message with the party whose service the source did not give may be an iMessage:
     # never taken as absent.

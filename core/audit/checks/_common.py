@@ -311,10 +311,14 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     """Accounts a display name was seen on, and where. A handle is a name, not an identity:
     this reports every account it was seen on, and how."""
     out = Party(handle)
-    ns_wanted = namespace(app) if app else None
+    ns_wanted = {namespace(app)} if app else None
+    if app and app.strip().lower() in SERVICE_CHANNELS:
+        # a phone message service ('imessage'): its accounts are on an app named for a
+        # service or one holding several ("Native Messages") (CodeRabbit on #289)
+        ns_wanted |= {namespace(a) for a in _MIXED_PHONE_APPS}
 
     def take(acc: Account, how: str, rid: str) -> None:
-        if acc.is_owner or (ns_wanted is not None and namespace(acc.app) != ns_wanted):
+        if acc.is_owner or (ns_wanted is not None and namespace(acc.app) not in ns_wanted):
             return
         if acc.key not in out.keys:
             out.notes.append(f'"{handle}" -> {fmt_key(acc.key)} ({how})')
@@ -360,7 +364,7 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     ):
         if _same_text(name, handle) and ident.strip().startswith("+"):
             k = key("Phone", ident)
-            if ns_wanted is None or k[0] == ns_wanted:
+            if ns_wanted is None or k[0] in ns_wanted:
                 if k not in out.keys:
                     out.notes.append(f'"{handle}" -> {fmt_key(k)} (saved contact {cid})')
                 out.keys.add(k)

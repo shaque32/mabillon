@@ -87,7 +87,12 @@ class TimeCheck(TemplateCheck):
             and (
                 not party_ids
                 or involves_all(r, party_ids)
-                or (incomplete(r) and (r.sender is None or r.sender in everyone))
+                # as `unplaced` below: with one party named, an incomplete message from anyone
+                # may be to that party (CodeRabbit on #289)
+                or (
+                    incomplete(r)
+                    and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
+                )
             )
         ]
         rows = [

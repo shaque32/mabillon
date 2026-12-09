@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -1422,6 +1423,20 @@ def test_an_unknown_part_is_refused_and_the_preview_names_what_stays_out(reviewe
     text = export.preview(conn, ())
     assert "Left out unless you include them" in text and "dismissed:" in text
     assert "whole case" in export.preview(conn, export.PARTS)
+
+
+def test_the_preview_reads_a_case_made_before_the_side_tables(reviewed, tmp_path):
+    # A case made before schema 0.10.0 has no message_services or call_kinds table until an
+    # audit or an import adds them; naming what a bundle holds must not fail on it
+    # (CodeRabbit on #289).
+    conn, _path = reviewed
+    old = sqlite3.connect(tmp_path / "old.db")
+    conn.backup(old)
+    old.executescript("DROP TABLE message_services; DROP TABLE call_kinds;")
+    counts = export.contents(old)
+    assert counts["message_services"] == 0 and counts["call_kinds"] == 0
+    assert "Left out unless you include them" in export.preview(old, ())
+    old.close()
 
 
 def test_an_export_whose_bundle_would_not_verify_writes_nothing(reviewed, tmp_path, monkeypatch):

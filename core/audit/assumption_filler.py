@@ -8323,6 +8323,12 @@ class LocalAssumptionFiller:
         other side (`_phone_as_party`): it must be the party the claim's words give, the same
         person, or accounts with the same number or address."""
         bare = _unquoted(_nfc(claim.text))
+        if bare != _nfc(claim.text):
+            # 'no "urgent" iMessages with X': quoted words narrow the scope (a topic, a kind),
+            # which the absence check, reading every record between the sides, cannot keep;
+            # the words below are read with quotes blanked, so they would pass unread
+            # (CodeRabbit on #289)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         phones = sorted(set(device_ids) or self._written_phones(bare))
         if len(phones) != 1:
             raise Reject("no contact: the claim writes no one phone for its side")

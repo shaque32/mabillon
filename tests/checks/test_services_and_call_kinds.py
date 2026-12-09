@@ -191,6 +191,36 @@ def test_the_time_check_never_fails_beside_a_copy_that_may_be_on_the_service() -
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:4" in r.record_ids, text(r)
 
 
+def test_with_one_party_an_incomplete_copy_from_anyone_keeps_a_time_fail_away() -> None:
+    # One party named: a message from someone else that names no receiver, of no stated
+    # service, may be the one sent to that party (CodeRabbit on #289).
+    q = {"person_ids": [A], "quoted_text": "ok then", "channels": ["sms"]}
+    assert check(build(), "record_time", window=day(20), **q).outcome is CheckOutcome.FAIL
+    conn = build()
+    conn.execute("INSERT INTO accounts VALUES ('a:z', 'p1', 'x', NULL, ?, '+15550000007', NULL)",
+                 (NM,))  # fmt: skip
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:5', 'p1', 'x', 't1', 'a:z', 'incoming',"
+        " '2026-03-20T15:00:00Z', 'ok then')"
+    )
+    r = check(conn, "record_time", window=day(20), **q)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:5" in r.record_ids, text(r)
+
+
+def test_a_handle_on_a_service_resolves_on_the_app_that_holds_it() -> None:
+    # "imessage" is in the phone-number space; the handle's account is on "Native Messages"
+    # (CodeRabbit on #289).
+    conn = build()
+    conn.execute("UPDATE accounts SET display_name = 'northstar' WHERE id = 'a:x'")
+    q = {"person_ids": [A], "handles": ["northstar"], "quoted_text": "see you at noon"}
+    r = check(conn, "record_time", window=day(10), channels=["imessage"], **q)
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    # stored as iMessage, so an SMS reading does not find it
+    r = check(conn, "record_time", window=day(10), channels=["sms"], **q)
+    assert r.outcome is not CheckOutcome.PASS, text(r)
+
+
 # ---------------------------------------------------------------- call kinds and sides
 
 

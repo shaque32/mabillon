@@ -356,6 +356,11 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             ("message_services", "message_id", "messages"),
             ("call_kinds", "call_id", "calls"),
         ):
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone():
+                keep[table] = set()  # a case made before schema 0.10.0
+                continue
             keep[table] = {
                 r
                 for r, rid in conn.execute(f"SELECT rowid, {col} FROM {table}")  # noqa: S608
@@ -416,8 +421,9 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
         {"kind": "audit_log", "seq": seq, **stub} for seq, stub in sorted(withheld_log.items())
     ]
     left_out = {}
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     for table in tables:
-        if keep[table] is not None:
+        if keep[table] is not None and table in have:  # a side table a 0.9.0 case lacks
             total = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
             if total - len(keep[table]):
                 left_out[table] = total - len(keep[table])
@@ -633,8 +639,12 @@ def changed_rows(
 def contents(conn: sqlite3.Connection) -> dict[str, int]:
     """What a bundle of this case holds: every table and its row count. The export names it
     before the examiner confirms, and bundle.json and the export's log entry record it."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     return {
+        # a side table a case made before schema 0.10.0 lacks holds no rows (db.SIDE_TABLES)
         table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
+        if table in have
+        else 0
         for table, _cols in schema_tables()
     }
 
