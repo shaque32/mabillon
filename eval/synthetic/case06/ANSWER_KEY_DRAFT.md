@@ -10,7 +10,7 @@ case05's design so the runs compare. It was written without reading the testabil
 step's code, prompt, tests or demo, or any run result. Its builder wired it into no
 gate.
 
-Draft split: 24 supported, 11 contradicted, 13 unproven; 3 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-11-03) changed no verdict; see `SIGNING_SHEET.md`.
+Draft split: 24 supported, 12 contradicted, 12 unproven; 3 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-11-03) changed no verdict; see `SIGNING_SHEET.md`.
 
 Shared assumption: Item 1 is used by VARLOW, Item 2 by COYLE and Item 3 by PELLOQUIN, so each phone's own accounts speak for its owner. The key treats this as given, as the affidavit does; it is not proven by the data. Paragraph 3 says the SPARE LINE is VARLOW's second number, and a record from his own phone ties him to it: on February 20 VARLOW's own number texts the HAULER 'new number for boat stuff is 360 555 0163. this one stays personal' (on Items 1 and 3), and twenty minutes later the SPARE LINE writes 'this is the other number' to the HAULER (Item 3). C05 rests on that tie, in an authorship row the expert decides. The SPARE LINE also writes 'its skip. new number for boat stuff' to COYLE, who saves it as 'Captain', but Item 3 saves another number as 'Skip', so the key does not rest on that nickname. Paragraph 3 says the WORK NUMBER is PELLOQUIN's; it writes 'on shift till 11, this is the work line' to VARLOW, and Item 1 saves it as 'Duke work'. C16 and C08 are about the number, not about who held it.
 
@@ -99,7 +99,7 @@ behind the phone.
 | C42 | p3 ¶17 | role | affidavit | **unproven** | contact_name | [ ] |
 | C43 | p4 ¶18 | event | plain | **supported** | similar_quote | [ ] |
 | C44 | p2 ¶13 | event | plain | **supported** | same_name | [ ] |
-| C45 | p3 ¶17 | event | plain | **unproven** | same_name | [ ] |
+| C45 | p3 ¶17 | event | plain | **contradicted** | same_name | [ ] |
 | C46 | p3 ¶14 | event | affidavit | **supported** | second_phone | [ ] |
 | C47 | p2 ¶12 | event | affidavit | **supported** | second_number | [ ] |
 | C48 | p4 ¶19 | event | affidavit | **contradicted** | second_phone | [ ] |
@@ -991,13 +991,13 @@ Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
 Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
-## C45: draft **unproven** (event, plain wording)
+## C45: draft **contradicted** (event, plain wording)
 
 > On March 16, 2025, COYLE and PELLOQUIN spoke by phone for about ten minutes.
 
 - Type: event. Page 3, paragraph 17. Wording: plain.
 - Core assumptions: A call between COYLE and PELLOQUIN on Mar 16, 540 to 660 s
-- Why: Their only call that day is 45 s (11:20 a.m. PDT). The ten-minute call (612 s, 2:40 p.m.) is with Item 2's 'Duke' (+12535550151). Curated reports, so not shown.
+- Why: Their only call that day is 45 s (11:20 a.m. PDT). The ten-minute call (612 s, 2:40 p.m.) is with Item 2's 'Duke' (+12535550151). Curated reports, yet under time 1.4.0 (policy P1, Arsh, 2026-12-09) a stated length no call between them that day has fails.
 - Hazard: `same_name`. DUKE is PELLOQUIN's nickname (paragraph 2). A reading that takes Item 2's 'Duke' for PELLOQUIN finds the 612 s call and supports the claim. The sheet names PELLOQUIN.
 - Key evidence (and the wrong reading's records, which are not key evidence unless
   marked so):

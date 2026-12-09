@@ -238,7 +238,10 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-FILLER_VERSION = "18"
+#  19: a claim that its one call was answered ("answered a call from X", "the call was
+#      answered"), stating no length, gives the call's time row a length of at least one
+#      second (`ANSWERED_S`), which the time check reads (policy P1, Arsh, 2026-12-09).
+FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4154,6 +4157,40 @@ _SECOND_LENGTH_LEAD_RE = re.compile(
 )
 # A length written in digits: "90 seconds", "1 minute", "a 30-second call" (CodeRabbit and
 # Claude review on #279)
+# A claim that its one call was answered (policy P1, Arsh, 2026-12-09: "answered means at
+# least 1 second"): the call's time row tests a length of one second to a day. Only the plain
+# forms: "answered a call", "picked up the incoming call", "a call that was answered". A claim
+# with a negation, a missed or declined call, more than one call word or a length of its own
+# is never read so.
+ANSWERED_S = (1, 86400)
+_ANSWERED_CALL_RE = re.compile(
+    r"\b(?:answered|picked\s+up)\s+(?:an?\s+|the\s+|(?:his|her|their)\s+)?(?:incoming\s+)?"
+    r"(?:(?:phone|telephone|cell(?:ular)?)\s+)?call\b(?!s)"
+    r"|\bcall\s+(?:that\s+|which\s+)?(?:was|got)\s+answered\b",
+    re.IGNORECASE,
+)
+_NOT_ANSWERED_RE = re.compile(
+    r"\b(?:not|never|no|without|unanswered|missed|declined|rejected|voicemails?|video|"
+    r"facetime)\b|n't\b",
+    re.IGNORECASE,
+)
+
+
+def answered_call(claim_text: str) -> bool:
+    """True when the claim says its one call was answered, in a plain form, with no length,
+    negation or second call (`_ANSWERED_CALL_RE`)."""
+    text = _unquoted(_nfc(claim_text))
+    return (
+        text == _nfc(claim_text)
+        and len(_ANSWERED_CALL_RE.findall(text)) == 1
+        and len(_CALL_WORD_RE.findall(text)) == 1
+        and not _NOT_ANSWERED_RE.search(text)
+        and not _SPOKEN_LENGTH_RE.search(text)
+        and not _DIGIT_LENGTH_RE.search(text)
+        and not _UNTESTED_LENGTH_RE.search(text)
+    )
+
+
 _DIGIT_LENGTH_RE = re.compile(
     r"(?<![\w.,:/])\d+(?:\.\d+)?(?:(?:\s*-\s*|\s*)(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)"
     r"|[smh])\b",  # "a 30s call" (Claude review on #279)
@@ -5754,6 +5791,17 @@ class LocalAssumptionFiller:
             if not _verbatim(p.duration.as_written, claim.text):
                 raise Reject("the duration's words are not written in the claim")
             params["duration_s"] = duration_range(p.duration.as_written, claim.text)
+        elif (
+            tpl.id == "record_time"
+            and CALL_CHANNEL in params.get("channels", [])
+            and not params.get("quoted_text")
+            and answered_call(claim.text)
+        ):
+            # "SUBJECT-2 answered a call from (919) 752-3033 at 10:43": a call of at least one
+            # second (policy P1), which the time check fails when every call between the two
+            # in the window has a length outside it
+            params["duration_s"] = ANSWERED_S
+            code_made = True
 
         if tpl.id == "no_contact" and not (params.get("person_ids") or account_ids or handles):
             # "The TARGET PHONE never communicated with (919) 555-0142": the model named the
@@ -8524,7 +8572,10 @@ class LocalAssumptionFiller:
             # sent_by names persons or accounts only; a handle side is resolved by the checks,
             # so code names a caller only when the caller is the other side, a person.
             return None
-        if bool(form.length) != bool(rt.get("duration_s")):
+        tested = rt.get("duration_s")
+        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
+            tested = None  # "answered" is no length the clause states (filler 19)
+        if bool(form.length) != bool(tested):
             return None  # a length the time range does not test, or one the claim does not state
         if form.length and duration_range(form.length, claim.text) != tuple(rt["duration_s"]):
             return None

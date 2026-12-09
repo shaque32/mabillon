@@ -13,10 +13,12 @@ from pathlib import Path
 import pytest
 
 from core.audit.assumption_filler import (
+    ANSWERED_S,
     CallForm,
     LocalAssumptionFiller,
     Reject,
     _Account,
+    answered_call,
 )
 from core.audit.assumptions import (
     CODE_MADE_NOTE,
@@ -2167,3 +2169,48 @@ def test_a_person_not_written_as_the_number_s_holder_stays_a_party(
 ) -> None:
     made, f = fill(conn, f"{AT2} {words}", items=items)
     assert REYES in made["record_time"].params.person_ids, [d.reason for d in f.drops]
+
+
+# ---------------------------------------------------------------- filler 19 (policy P1)
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("SUBJECT-2 answered a call on the SECOND PHONE from (919) 752-3033.", True),
+        ("Item 1 answered the incoming call from (212) 555-0199.", True),
+        ("Item 1 picked up a phone call from (212) 555-0199.", True),
+        ("A call that was answered came from (212) 555-0199.", True),
+        # "was answered" away from its call noun is not read: the words between may be another
+        # act's ("a call came in after the message was answered")
+        ("A call from (212) 555-0199 to Item 1 was answered.", False),
+        ("Item 1 did not answer a call from (212) 555-0199.", False),
+        ("Item 1 never answered a call from (212) 555-0199.", False),
+        ("Item 1 answered a call from (212) 555-0199 that lasted two minutes.", False),
+        ("Item 1 answered a 30 second call from (212) 555-0199.", False),
+        ("Item 1 answered a video call from (212) 555-0199.", False),
+        ("Item 1 answered two calls from (212) 555-0199.", False),
+        ("Item 1 missed a call, then answered a call from (212) 555-0199.", False),
+        ("Item 1 answered a call from (212) 555-0199 and called back.", False),
+        ('Item 1 wrote "answered a call" to (212) 555-0199.', False),
+        ("Item 1 answered a text from (212) 555-0199.", False),
+    ],
+)
+def test_a_claim_reads_as_its_one_call_answered_only_in_the_plain_forms(text, read) -> None:
+    assert answered_call(text) is read
+
+
+def test_an_answered_call_is_a_call_of_at_least_one_second(conn: sqlite3.Connection) -> None:
+    # June 2, 9:00 p.m. EDT: the number called the phone (100 s).
+    june2 = W("June 2, 2026", "2026-06-02T20:52", "2026-06-02T21:09")
+    text = "On June 2, 2026, at about 9:00 p.m. EDT, Item 1 answered a call from (212) 555-0199."
+    made, f = fill(conn, text, window=june2)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    (r,) = run_checks(made["record_time"], conn)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    # June 5: logged missed with no length: that may still be the call, so never a fail.
+    june5 = W("June 5, 2026", "2026-06-05T20:52", "2026-06-05T21:09")
+    made, f = fill(conn, text.replace("June 2", "June 5"), window=june5)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    (r,) = run_checks(made["record_time"], conn)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail

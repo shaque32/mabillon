@@ -1,0 +1,44 @@
+## 2026-12-09: A call's stated length, or "answered", can fail the time check (policy P1)
+- Changed: Arsh approved policy P1 on 2026-12-09: "When a claim states a call's length or that
+  it was answered, and every call between the two sides in the claim's window has a recorded
+  length outside that range (answered means at least 1 second), the time check fails. A
+  matching call with no recorded length, no usable time, or a side that cannot be placed keeps
+  it open. A call the log does not hold is not seen, and the report says so." Time check 1.2.0
+  to 1.4.0 (`core/audit/checks/timing.py`; 1.3.0 is #289's): a call picked by its parties with
+  a stated length fails when the window holds a call between the two sides (two parties, or
+  one party and the one phone searched) and every such call has a recorded length outside the
+  range. It stays open when a call between them has no length, or has no usable time and a
+  length that is unknown or fits; when a call with a party on it names no other side; or when
+  a call on the phone names no side at all (`calls_with_no_side`: an Android voicemail row in a
+  LEAPP export names no number) and its length is unknown or fits. The detail lists each call
+  and its length, says "A call the log does not hold is not seen", and names a curated report.
+  Assumption filler 18 to 19 (`answered_call`, `ANSWERED_S`): a claim that its one call was
+  answered ("answered a call from X", "picked up the incoming call", "a call that was
+  answered"), with no length, negation, missed, video or voicemail word and one call word,
+  gives the call's time row a length of 1 second to a day. No verdict rule, prompt, contract
+  or schema changed.
+- Where: local patch stacked on PR #287 (baker/plans/v5-accuracy-patches/), not yet a PR.
+- Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
+  call in the window has another length; one party fails only with one phone searched; no call
+  in the window never fails; five kinds of row keep it open, three never do) and
+  tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
+  open on a missed call with no length). Case01 C09's "about ten minutes" row now fails (was
+  inconclusive). Free replay of stored filler answers (no model call): v5 63 to 64 of 150
+  (V037 Contradicted, as gold says), Android 13 development phone D119 and iOS 15 C25
+  Contradicted (gold Contradicted); 0 false Supported and 0 false Contradicted on all three.
+  V043 and V164 stay open on a voicemail row with no number in the window. `make eval`: gated
+  numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
+  unreviewed run moves one claim from unproven to contradicted (aggregate only).
+- Open: the signed keys of case04, case05 and case06 hold C45 ("spoke by phone for about ten
+  minutes", their only call 45 s) as unproven with an inconclusive time row; under P1 it is
+  contradicted. The drafts and their tests are moved; the signed copies in eval/gold/ need
+  Arsh's re-sign (exact diff in baker/plans/v5-accuracy-patches/p1-gold-resign-case04-06.diff),
+  and so does one case02 sheet row (C08 record_time), which no agent may read. A curated report
+  may omit the call the claim describes; the policy fails it anyway and the detail says so.
+  Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
+- Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
+  performance change; no customer-facing claim change.
+- Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the
+  assumption filler to 19 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
+  add "a call's stated length or 'answered' fails when every call between the two sides in the
+  window has another recorded length (policy P1)".

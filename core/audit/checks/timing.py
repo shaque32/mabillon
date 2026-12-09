@@ -14,11 +14,13 @@ from core.audit.checks._common import (
     CaseData,
     Row,
     calls_for_accounts,
+    calls_with_no_side,
     channel_ok,
     in_window,
     incomplete,
     involves_all,
     local_str,
+    may_be_between,
     messages_with_text,
     owners_calls,
     parties,
@@ -28,7 +30,7 @@ from core.audit.checks._common import (
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
-from core.contracts import AssumptionParams, CheckOutcome, CheckResult
+from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 
 
 class TimeCheck(TemplateCheck):
@@ -40,7 +42,14 @@ class TimeCheck(TemplateCheck):
     that app only; "call" alone admits every app's calls. A call row that leaves the phone's
     own side blank (an iOS call log, or a UFDR's, names only the other side) is a call between
     the phone's owner and that side when the phone's one confirmed device_owner stipulation
-    makes one of the two parties its owner, as the caller check reads it."""
+    makes one of the two parties its owner, as the caller check reads it.
+
+    A call with a stated length (or "answered", at least one second) fails when every call
+    between the two sides (two parties, or one party and the one phone searched) in the window
+    has a recorded length outside it (policy P1, Arsh, 2026-12-09). A call between them with no
+    length or no usable time, a call with a party on it that names no other side, and a call
+    on the phone that names no side at all keep it open when its length is unknown or inside
+    the range. A call the log does not hold is not seen, and the detail says so."""
 
     name = "time"
     # 1.0.2: a call is on the app named beside "call". 1.0.3: the text match folds (TEXT_MATCH).
@@ -49,7 +58,10 @@ class TimeCheck(TemplateCheck):
     # 1.1.1: a message with the words that names no sender or no receiver keeps it from failing
     # (Greptile on #264).
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
-    version = "1.2.1"
+    # 1.2.1: the searched line keeps the claim's case.
+    # 1.4.0: a call whose stated length no call between the two sides in the window has fails
+    # (policy P1, Arsh, 2026-12-09; 1.3.0 is #289's).
+    version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -58,17 +70,15 @@ class TimeCheck(TemplateCheck):
         found = parties(data, p)
         party_ids = [data.account_ids(x.keys) for x in found]
         by_text = bool(p.quoted_text)
+        length = None if by_text else p.duration_s
         if by_text:
             rows = messages_with_text(data, p.quoted_text or "")
             what = f"messages containing {p.quoted_text!r} ({TEXT_MATCH})"
         else:
             rows = calls_for_accounts(data, set().union(*party_ids))
             what = "calls"
-            if p.duration_s is not None:
-                lo, hi = p.duration_s
-                # A call with no recorded duration never matches a stated duration.
-                rows = [r for r in rows if r.duration_s is not None and lo <= r.duration_s <= hi]
-                what += f" lasting {lo} to {hi} s"
+            if length is not None:
+                what += f" lasting {length[0]} to {length[1]} s"
         if found:
             what += " between " + " and ".join(x.describe() for x in found)
         apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
@@ -90,6 +100,7 @@ class TimeCheck(TemplateCheck):
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
+            and (length is None or _fits(r, length))
         ]
         owner_rows = (
             set() if by_text or len(party_ids) != 2 else owners_calls(data, p, rows, party_ids)
@@ -101,14 +112,37 @@ class TimeCheck(TemplateCheck):
             if owner_rows
             else ""
         )
+        pool = rows
         rows = [
             r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
         ]
+        between = rows
+        if length is not None:
+            # A call with no recorded duration never matches a stated duration.
+            rows = [r for r in rows if _fits(r, length)]
         # first letter only: str.capitalize() lowercased the claim's quote and the parties
         # (fidelity validation on #287)
         lead = what[:1].upper() + what[1:]
         searched = f"{lead} in {', '.join(sources)}; window {window_str(p.window)}."
         notes = [n for x in found for n in x.notes] + zone_notes(data, p.window, sources)
+        # The two sides: two parties, or one party and the one phone whose log is searched
+        # ("the SECOND PHONE received a call from (919) 205-9852 that lasted about four
+        # minutes"): a call on that phone's log with the number is a call between the two.
+        two_sides = len(party_ids) == 2 or (len(party_ids) == 1 and len(p.device_ids) == 1)
+        if not rows and length is not None and two_sides:
+            failed = self._wrong_length(
+                data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
+            )
+            if failed is not None:
+                lines, ids = failed
+                return self.done(
+                    assumption_id,
+                    CheckOutcome.FAIL,
+                    searched,
+                    sentences(lines, notes),
+                    ids,
+                    sources,
+                )
         if not rows:
             return self.done(
                 assumption_id,
@@ -168,3 +202,72 @@ class TimeCheck(TemplateCheck):
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)
+
+    def _wrong_length(
+        self,
+        data: CaseData,
+        p: AssumptionParams,
+        length: tuple[int, int],
+        pool: list[Row],
+        between: list[Row],
+        owner_rows: set[str],
+        party_ids: list[set[str]],
+        sources: list[str],
+        owner_note: str,
+    ) -> tuple[list[str], list[str]] | None:
+        """The lines and record ids of a fail when every call between the two sides in the
+        window has a recorded length outside `length` (policy P1), else None. Any call that may
+        be the claim's call and whose length is unknown or fits keeps it open: one between them
+        with no usable time, one with a party on it that names no other side, and one on the
+        phone that names no side at all."""
+        window = p.window
+        if window is None:
+            return None
+        lo, hi = length
+
+        def may_fit(r: Row) -> bool:
+            return r.duration_s is None or lo <= r.duration_s <= hi
+
+        timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
+        if not timed or any(r.duration_s is None for r in timed):
+            return None
+        if any(r.ts_utc is None and may_fit(r) for r in between):
+            return None
+        # With one party every row naming it is already between the two sides.
+        a_ids, b_ids = party_ids if len(party_ids) == 2 else (set(), set())
+        unplaced = [
+            r
+            for r in pool
+            if len(party_ids) == 2
+            and r.id not in owner_rows
+            and incomplete(r)
+            and may_be_between(r, a_ids, b_ids)
+            and (r.ts_utc is None or in_window(r.ts_utc, window))
+            and may_fit(r)
+        ]
+        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+        sideless = [
+            r
+            for r in calls_with_no_side(data, sources)
+            if (not apps or r.app.strip().lower() in apps)
+            and (r.ts_utc is None or in_window(r.ts_utc, window))
+            and may_fit(r)
+        ]
+        if unplaced or sideless:
+            return None
+        lines = [
+            owner_note,
+            f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
+            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
+            "A call the log does not hold is not seen",
+            *(
+                f"{sid} is a curated report, so it may omit calls"
+                for sid in sources
+                if data.sources[sid].fidelity is not Fidelity.FULL_EXTRACTION
+            ),
+        ]
+        return lines, [r.id for r in timed]
+
+
+def _fits(row: Row, length: tuple[int, int]) -> bool:
+    return row.duration_s is not None and length[0] <= row.duration_s <= length[1]

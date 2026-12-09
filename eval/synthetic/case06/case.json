@@ -547,7 +547,7 @@
     "C45": {
       "claim_type": "event",
       "wording": "plain",
-      "verdict": "unproven",
+      "verdict": "contradicted",
       "hazard": "same_name",
       "wrong_records": [
         "call:item2:Call Log!6",

@@ -542,9 +542,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     assert CHECKS["sender"].version == "1.2.0"
-    # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
-    # case
-    assert CHECKS["time"].version == "1.2.1"
+    # time 1.2.1: the searched line keeps the claim's case.
+    # time 1.4.0: a stated call length no call in the window has fails (policy P1).
+    assert CHECKS["time"].version == "1.4.0"  # and a call is on the app named beside "call"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0)
@@ -1221,3 +1221,79 @@ def test_a_count_reads_look_alikes_just_outside_the_window() -> None:
     conn.execute("UPDATE messages SET body = 'see you' WHERE id = 'msg:p1:2'")
     r = check(conn, "message_count", expected_count=1, count_op="ge", sent_by=[A], **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+# time 1.4.0 (policy P1, Arsh, 2026-12-09): a stated call length, or "answered" (at least one
+# second), fails when every call between the two sides in the window has a length outside it.
+_P1_WINDOW = window(D(2026, 3, 10, 10, 45), D(2026, 3, 10, 11, 15), "about 11 a.m. on March 10")
+
+
+def _side_call(conn: sqlite3.Connection, cid: str, frm: str | None, to: str | None,
+               ts: str | None, dur: int | None) -> None:  # fmt: skip
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'dev:p1',"
+        " 'SMS', ?, ?, 'unknown', ?, ?)",
+        (cid, frm, to, ts, dur),
+    )
+
+
+def test_a_call_length_no_call_in_the_window_has_fails_the_time_check() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])
+    r = check(conn, "record_time", duration_s=(1, 86400), **common)  # "answered"
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    assert r.record_ids == ("call:p1:0",)
+    assert "0 s" in r.detail and "A call the log does not hold is not seen" in r.detail
+    # A length the call has passes as before.
+    r = check(conn, "record_time", duration_s=(0, 30), **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    # One party and the one phone searched are the two sides too.
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[B], device_ids=["dev:p1"],
+              window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    # With no phone named, one party has no second side: never a fail.
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[B], window=_P1_WINDOW,
+              channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_no_call_in_the_window_is_never_a_length_fail() -> None:
+    conn = _with_calls(build(), ["2026-03-12T15:00:00Z"], [0])
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur"),
+    [
+        ("a:p1:own", "a:p1:b", "2026-03-10T15:01:00Z", None),  # between them, no length
+        ("a:p1:own", "a:p1:b", None, 40),  # between them, no usable time, length fits
+        ("a:p1:own", None, "2026-03-10T15:02:00Z", 40),  # Ay's line, no other side named
+        (None, None, "2026-03-10T15:02:00Z", 66),  # no side at all (a LEAPP voicemail row)
+        (None, None, None, None),  # no side, no time, no length
+    ],
+)
+def test_a_call_that_may_be_the_claims_and_may_fit_keeps_a_length_open(frm, to, ts, dur) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:m", frm, to, ts, dur)
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur"),
+    [
+        ("a:p1:own", "a:p1:b", None, 0),  # between them, no usable time, length known outside
+        (None, None, "2026-03-10T15:02:00Z", 0),  # no side at all, length known outside
+        (None, None, "2026-03-11T15:02:00Z", 66),  # no side at all, outside the window
+    ],
+)
+def test_a_call_whose_length_is_known_not_to_fit_never_keeps_it_open(frm, to, ts, dur) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:m", frm, to, ts, dur)
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
