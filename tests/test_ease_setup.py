@@ -93,3 +93,14 @@ def test_propose_names_the_case_s_model_and_waits_for_step_4(own: App):
     post(own, "/cloud/case", mode="fast", allowed="1")
     form = _propose(get(own, "/setup"))
     assert "<button type='submit'>Propose claims with Opus</button>" in form
+
+
+# ---------------------------------------------------------------- the model
+
+
+def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
+    cloud_box = get(app, "/setup").split("<div id='cloud'>", 1)[1]
+    assert (
+        "Not chosen yet. Choose where this case&#x27;s AI runs before proposing claims or "
+        "running the audit." in cloud_box
+    )

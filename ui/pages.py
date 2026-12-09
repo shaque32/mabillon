@@ -3609,7 +3609,10 @@ def cloud_section(
     allowed = saved.get("allowed") is True
     csam = saved.get("csam") is True
     if not chosen:
-        now = "Not chosen yet. Choose where this case's AI runs before proposing claims."
+        now = (
+            "Not chosen yet. Choose where this case's AI runs before proposing claims or "
+            "running the audit."
+        )
     elif use:
         now = f"{FAST}. {why}"
     elif allowed:
