@@ -3,9 +3,11 @@
   three" on the decision card in the v5 accuracy thread, on the exact diff). Rule 3d' (an open
   model "complicates" on a core time assumption whose checks all passed and named records does
   not block a code-checked SUPPORTED) now also applies to a communication, timing or count
-  claim with no core identity assumption when no core assumption names a person: it names only
-  accounts, numbers or the phone, so there is no shared-account doubt for an identity check to
-  settle. A claim that names a person on any core assumption keeps the 0.6.0 guard. A label any
+  claim with no core identity assumption when no core assumption names a person in
+  `person_ids` (only accounts, numbers or the phone), on the reading that such a claim has no
+  "who" for an identity check to settle. Empty `person_ids` do not prove that, since an account
+  may belong to a person the claim names (see Open). A claim that names a person in
+  `person_ids` on any core assumption keeps the 0.6.0 guard. A label any
   reviewer accepted still blocks, accepted expert or counsel support still takes its own basis,
   and the label stays listed for the expert ("Rule 3d': ..."). Communication claims always
   carry a core identity assumption (rule 3e), so in practice this reaches timing and count
