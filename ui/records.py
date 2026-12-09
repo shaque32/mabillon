@@ -105,11 +105,11 @@ def zone_names(sources: Sources, devices: Iterable[str] | None = None) -> str:
     return "; ".join(parts)
 
 
-def time_note(locals_: Iterable[str], zones: str = "") -> str:
+def time_note(locals_: Iterable[str], zones: str = "", unknown: str = "device zone unknown") -> str:
     """How to read the times of a set of rows, said once above them, as HTML: the phone's
     local time, UTC where the phone's zone is unknown, or both; "" when no row has a time in
     either form. zones: zone_names(...) (HTML), named once so a short zone name in a row is
-    not ambiguous."""
+    not ambiguous. unknown: the mark the rows put on a time whose phone states no zone."""
     readings = [r for r in (reading(x) for x in locals_ if x) if r is not None]
     if not readings:
         return ""
@@ -123,7 +123,7 @@ def time_note(locals_: Iterable[str], zones: str = "") -> str:
         return f"{local}."
     if zoned == 0:
         return e("Times are UTC: the phone's time zone is unknown.")
-    return f"{local}, except those marked device zone unknown, which are UTC."
+    return f"{local}, except those marked {e(unknown)}, which are UTC."
 
 
 def local_day(sources: Sources, ts_utc: str | None, device_id: str | None) -> str:
