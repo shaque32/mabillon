@@ -20,6 +20,7 @@ CSS = """
   gap: var(--s2) var(--s3); margin: 0; }
 .pg-ids .idbar form.look .muted { font-size: var(--t1); line-height: var(--l1); }
 .pg-ids > .banner { margin: var(--s4) 0 0; }
+.pg-ids > p.idnext { margin: var(--s3) 0 0; }
 
 /* Names with no person yet: name left, its actions on one line at the right */
 .pg-ids ul.unplaced .head { align-items: center; }

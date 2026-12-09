@@ -336,10 +336,14 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         "unresolved link only widens what the audit searches for that person. Adding a name "
         "ties it to nothing; Mabillon then proposes links for you to decide.</p></details>",
         "<div class='idbar'><div class='counts'><span class='muted'>Account links</span> "
-        + "".join(
-            f"<span class='stpill st-{s}{' zero' if not n else ''}'>{e(STATUS_LABEL[s])} "
-            f"<b>{n}</b></span>"
-            for s, n in counts.items()
+        + (
+            "".join(
+                f"<span class='stpill st-{s}{' zero' if not n else ''}'>{e(STATUS_LABEL[s])} "
+                f"<b>{n}</b></span>"
+                for s, n in counts.items()
+            )
+            if any(counts.values())
+            else "None yet"  # four pills each saying 0 say less than this
         )
         + "</div>"
         + page.form(
@@ -350,6 +354,18 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         )
         + "</div>",
     ]
+    if not any(counts.values()):
+        # with no link at all, the one line that says what to do next
+        yourself = (
+            ", or <a href='#link-yourself'>link an account yourself</a>"
+            if case.persons and case.groups
+            else ""
+        )
+        out.append(
+            "<p class='idnext'>Code proposes a link only where a record puts a person's name on "
+            "an account: add the names the claims use as people below, then confirm or reject "
+            f"what it proposes{yourself}.</p>"
+        )
     changed = _changed_since_audit(conn)
     if changed:
         out.append(

@@ -116,3 +116,14 @@ def test_a_stale_exhibit_brings_the_status_column_back(app, monkeypatch):  # noq
     monkeypatch.setattr(restore_pages, "stale_reason", lambda conn, ex_id: "Searched before X")
     table = get(app, "/exhibits").split("<table class='exhibits'>", 1)[1]
     assert "<th>Status</th>" in table and ">Searched before X<" in table
+
+
+def test_identities_with_no_link_says_what_to_do_in_one_line(app):  # noqa: F811
+    page = get(app, "/identities")
+    bar = page.split("<div class='idbar'>", 1)[1].split("</form>", 1)[0]
+    assert "None yet" in bar and "<b>0</b>" not in bar  # not four pills that each say 0
+    line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
+    assert "Code proposes a link only where a record puts a person's name" in line
+    assert "href='#link-yourself'" in line and "id='link-yourself'" in page
+    # the line sits above the names and the add-a-person form it points to
+    assert page.index("<p class='idnext'>") < page.index("Names the claims use with no person yet")
