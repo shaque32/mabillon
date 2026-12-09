@@ -2697,6 +2697,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         " WHERE ? OR action != ? ORDER BY seq DESC LIMIT ?",
         (show_views, VIEW, -1 if show_all else 200),
     )
+    n_flags = len(F.active_flags(conn))
     status = (
         "<p class='chain ok'>Hash chain verified</p>"
         if summary["chain_ok"]
@@ -2744,9 +2745,10 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         "<h1>Audit log</h1>",
         read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>", "about the audit log"),
         status,
-        f"<p class='chainmeta'>{summary['entries']} entries · last hash <span class='mono'>"
+        # the flags tool waits under the entries; its count here links down to it
+        f"<p class='chainmeta'>{summary['entries']} entries · <a href='#flags'>{n_flags} flag"
+        f"{'' if n_flags == 1 else 's'}</a> · last hash <span class='mono'>"
         f"{e(summary['last_hash'])}</span></p>",
-        flags_overview(conn),
         "<h2>Entries</h2>",
         f"<div class='logbar'>{''.join(controls)}</div>",
         "<table class='logtable'><thead><tr><th>#</th><th>When (UTC)</th><th>Actor</th>"
@@ -2767,7 +2769,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
             )
             + "</td></tr>"
         )
-    out.append("</table></div>")
+    out.append("</table>" + flags_overview(conn) + "</div>")
     return page.wrap("Audit log", "".join(out))
 
 
