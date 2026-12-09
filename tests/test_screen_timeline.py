@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import html
 import re
+from datetime import UTC
 
 import pytest
 
@@ -16,6 +17,7 @@ from core.casework import cases
 from core.db import connect
 from core.report import timeline as report
 from core.report.fmt import e, q
+from core.timeline import check
 from core.timeline.check import FLAGGED, STATUS_TEXT
 from core.timeline.settings import Settings
 from eval import demo
@@ -65,10 +67,21 @@ def _row(page: str, stated_id: str) -> str:
     return re.split(r"</li>(?:<li(?: class='flag')? id='|</ol>)", rest, maxsplit=1)[0]
 
 
-def _far(c) -> bool:  # noqa: ANN001
+def _noted(row, c) -> bool:  # noqa: ANN001
+    """The row carries this record's note on its printed clock."""
+    return bool(c.printed_parts) and c.printed_note in row.notes
+
+
+def _far(row, c) -> bool:  # noqa: ANN001
     """A record the screen may fold in a row that matches: known to be further off, and not
     one a note about its printed clock speaks of."""
-    return c.status == "differs" and not c.order_conflict and not c.printed_parts
+    return c.status == "differs" and not c.order_conflict and not _noted(row, c)
+
+
+def _own_zone(row, data) -> bool:  # noqa: ANN001
+    """The stated time was not read in the one zone the row's records are shown in."""
+    st = row.stated
+    return (st.zone is not None and st.zone != data.shared_zone()) or not report.read_as(st, data)
 
 
 def _shown(row) -> list:  # noqa: ANN001
@@ -117,8 +130,16 @@ def test_a_sentences_times_read_as_the_rows_do() -> None:
     assert timeline_rows.reading_times("at 2026-03-10 03:58:02 -0330,") == (
         "at Mar 10, 2026, 3:58:02 AM -0330,"
     )
-    # not a time: left as it is
-    for text in ("page 2, ¶8", "2026-13-05 21:31:00 EST", "3/5/2026 2:31:00 AM(UTC+0)"):
+    # not a time, or not followed by a zone (the next word of the sentence): left as it is
+    for text in (
+        "page 2, ¶8",
+        "2026-13-05 21:31:00 EST",
+        "3/5/2026 2:31:00 AM(UTC+0)",
+        "2026-03-04 21:31:00 and then",
+        "2026-03-04 24:31:00 EST",
+        "2026-03-04 21:61:00 EST",
+        "2026-03-00 21:31:00 EST",
+    ):
         assert timeline_rows.reading_times(text) == text
 
 
@@ -156,12 +177,46 @@ def test_how_a_date_was_read_is_in_view_only_where_it_explains_the_result(app, v
             continue
         assert mine.count(read) == 1  # on the row once: in view or in the sentence's fold
         in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
-        flagged = row.status in FLAGGED or row.status == "not_compared"
-        assert (read in in_view) is flagged
-        assert ("The sentence and how its date was read</summary>" in mine) is not flagged
+        needed = row.status in FLAGGED or _own_zone(row, views.data)
+        assert (read in in_view) is needed
+        assert ("The sentence and how its date was read</summary>" in mine) is not needed
         assert q(" ".join(row.stated.sentence.split())) in mine  # the sentence, always folded
-        seen[flagged] += 1
+        seen[needed] += 1
     assert seen[True] and seen[False]
+
+
+def test_a_time_read_in_another_zone_than_its_records_says_so_in_view(views, conn) -> None:
+    # a row that matches, with its stated time moved to UTC and said in UTC: the record still
+    # sits inside it, and its line reads in the phone's zone, hours from the document's clock
+    data, sources = views.data, records.Sources(conn)
+    tz = check.zone(data.shared_zone())
+    assert tz is not None
+    row = next(
+        r
+        for r in views.rows
+        if r.status == "matches" and r.stated.kind == "moment" and r.stated.zone is None
+    )
+    st = row.stated
+    assert st.start is not None and st.end is not None
+    start, end = (
+        t.replace(tzinfo=tz).astimezone(UTC).replace(tzinfo=None) for t in (st.start, st.end)
+    )
+    said = dataclasses.replace(st, start=start, end=end, zone="UTC", zone_words="UTC")
+    (drawn,) = check.timeline(data, [said], S)
+    assert drawn.status in ("matches", "not_tied")
+    read = e(report.read_as(said, data))
+    assert read.startswith("Read as ") and " UTC (" in read
+    mine = timeline_rows.timeline_rows([drawn], data, sources)
+    in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
+    assert mine.count(read) == 1 and read in in_view
+    assert "<summary>The sentence</summary>" in mine
+    # the same zone as the phones', stated by the document: one clock, so the line folds
+    same = dataclasses.replace(st, zone=data.shared_zone(), zone_words="local time")
+    (drawn,) = check.timeline(data, [same], S)
+    mine = timeline_rows.timeline_rows([drawn], data, sources)
+    in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
+    assert e(report.read_as(same, data)) not in in_view
+    assert "The sentence and how its date was read</summary>" in mine
 
 
 def test_every_value_the_report_prints_for_a_record_is_on_its_row(app, views) -> None:
@@ -195,7 +250,7 @@ def test_a_row_that_matches_folds_the_records_further_off(app, views) -> None:
     for row in views.rows:
         mine = _row(page, row.stated.id)
         for lk in row.links:
-            off = [c for c in lk.shown if _far(c)]
+            off = [c for c in lk.shown if _far(row, c)]
             at = [c for c in lk.shown if c not in off]
             if row.status != "matches" or lk.relation != "at" or not lk.ok or not off:
                 continue
@@ -214,22 +269,28 @@ def test_a_row_that_matches_folds_the_records_further_off(app, views) -> None:
         assert f"more, {timeline_rows.FURTHER}</summary>" not in _row(page, row.stated.id)
 
 
-def test_a_row_that_was_not_compared_keeps_how_its_date_was_read_in_view(views, conn) -> None:
-    # the demo case has no such row: one of its rows, drawn as not compared
-    row = dataclasses.replace(views.rows[-1], status="not_compared", links=(), nearby=())
-    read = e(report.read_as(row.stated, views.data)) or e(row.zone_label)
-    assert read
+def test_a_row_that_was_not_compared_says_why_and_has_no_read_as_line(views, conn) -> None:
+    # the demo case has no such row: one of its stated times as a date that reads two ways
+    st = dataclasses.replace(
+        views.rows[-1].stated, kind="ambiguous", note="the date reads two ways"
+    )
+    (row,) = check.timeline(views.data, [st], S)
+    assert row.status == "not_compared" and not row.zone_label
+    assert not report.read_as(st, views.data)
     mine = timeline_rows.timeline_rows([row], views.data, records.Sources(conn))
-    in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
-    assert mine.count(read) == 1 and read in in_view
+    assert "Not compared: the date reads two ways." in _text(mine)
+    assert STATUS_TEXT["not_compared"] in mine
+    # nothing says how the date was read, in view or folded, and no empty line stands for it
+    assert "Read as" not in mine and "<div class='meta'></div>" not in mine
     assert "<summary>The sentence</summary>" in mine
+    assert q(" ".join(st.sentence.split())) in mine
 
 
 def _matching_at_link(views):  # noqa: ANN001, ANN202
     """A demo row that matches, with a link that folds records further off."""
     for row in views.rows:
         for lk in row.links:
-            far = [c for c in lk.shown if _far(c)]
+            far = [c for c in lk.shown if _far(row, c)]
             if row.status == "matches" and lk.relation == "at" and lk.ok and far:
                 return row, lk, far
     raise AssertionError("the demo case has no matching row with a record further off")
@@ -263,11 +324,32 @@ def test_only_a_record_known_to_be_further_off_folds(views, conn) -> None:
             line = timeline_rows.compared_line(dataclasses.replace(unknown, record=lone), sources)
             assert line.startswith(f"<li>Printed {q(lone.ts_raw)}: ")
     # a record the row's note about a printed clock speaks of stays in view, with that value
-    noted = dataclasses.replace(far[0], printed_parts=(("The report printed ", False),))
+    parts = (("The report printed another clock.", False),)
+    noted = dataclasses.replace(far[0], printed_parts=parts)
     swapped = tuple(noted if c is far[0] else c for c in lk.shown)
+    speaks = dataclasses.replace(
+        row, notes=(*row.notes, noted.printed_note), note_parts=(*row.note_parts, parts)
+    )
+    line = f", printed {q(noted.record.ts_raw)}: {report.compared_how(noted)}"
+    block = timeline_rows.link_block(speaks, dataclasses.replace(lk, shown=swapped), sources)
+    assert line in re.sub(r"<details.*?</details>", "", block, flags=re.S)
+    # with no such note on the row, nothing explains a second clock: the value stays folded
     block = timeline_rows.link_block(row, dataclasses.replace(lk, shown=swapped), sources)
-    in_view = re.sub(r"<details.*?</details>", "", block, flags=re.S)
-    assert f", printed {q(noted.record.ts_raw)}: {report.compared_how(noted)}" in in_view
+    assert line not in block
+
+
+def test_a_phone_with_no_zone_is_marked_one_way_on_the_page(views, conn) -> None:
+    data, sources = views.data, records.Sources(conn)
+    known = next(c.record for row in views.rows for c in _shown(row))
+    bare = dataclasses.replace(known, tz=None)
+    assert bare.when().endswith("UTC (phone zone unknown)")  # the report's lines
+    # the row's time in view, a summary's time and the page's note all say it that way
+    assert _text(timeline_rows.clock(bare)).endswith(" UTC (phone zone unknown)")
+    assert "device zone unknown" not in timeline_rows.clock(bare)
+    assert timeline_rows.reading_times(bare.when()).endswith(" UTC (phone zone unknown)")
+    note = _text(timeline_rows.reading_note([known, bare], data, sources))
+    assert "except those marked phone zone unknown, which are UTC." in note
+    assert "device zone unknown" not in note
 
 
 def test_one_record_left_unlisted_reads_in_the_singular() -> None:
@@ -277,15 +359,21 @@ def test_one_record_left_unlisted_reads_in_the_singular() -> None:
 
 def test_the_demos_printed_clock_note_has_its_printed_value_beside_the_record(app, views) -> None:
     page = _get(app, "/timeline")
-    seen = 0
+    seen = quiet = 0
     for row in views.rows:
         mine = _row(page, row.stated.id)
         in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
+        said = {c.record.id for c in _shown(row) if _noted(row, c) and c.record.ts_raw}
         for c in _shown(row):
+            # a record can be on the row twice (tied, and near it): noted once is noted
             printed = f", printed {q(c.record.ts_raw)}: "
-            assert (printed in in_view) is bool(c.printed_parts and c.record.ts_raw)
-            seen += bool(c.printed_parts)
-    assert seen
+            assert (printed in in_view) is (c.record.id in said) or not c.record.ts_raw
+            seen += _noted(row, c)
+        # a record that is only near the stated time has no such note, so no second clock
+        if not any(_noted(row, c) for c in _shown(row)):
+            assert ", printed " not in in_view
+            quiet += any(c.printed_parts for c in row.nearby)
+    assert seen and quiet
 
 
 def test_a_message_opens_in_its_conversation_and_a_call_reads_in_words(app, views) -> None:

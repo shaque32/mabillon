@@ -49,11 +49,19 @@ from ui.pages import link
 
 # a call as the timeline holds it: "outgoing call from A to B, 123 s"
 _CALL = re.compile(r"^(?P<lead>[a-z]+ call from .+), (?P<s>\d+) s$", re.S)
-# a time as core/timeline/records.py Record.when writes it into a row's summary
+# a time as core/timeline/records.py Record.when writes it into a row's summary. After the
+# seconds comes what a zone's tzname() can be: an upper-case abbreviation ("EST", "UTC"; tzdata
+# has one mixed-case name, "ChST") or a signed number ("+04", "-0330"). Any other word is the
+# sentence's next word, not a zone, and a clock no day holds (hour 24) is not a time.
 _WHEN = re.compile(
-    r"\b(?P<y>\d{4})-(?P<mo>\d\d)-(?P<d>\d\d) (?P<h>\d\d):(?P<mi>\d\d):(?P<s>\d\d) "
-    r"(?P<zone>[A-Za-z][A-Za-z0-9+\-]{1,5}|[+-]\d{2,4})\b"
+    r"\b(?P<y>\d{4})-(?P<mo>\d\d)-(?P<d>\d\d) "
+    r"(?P<h>[01]\d|2[0-3]):(?P<mi>[0-5]\d):(?P<s>[0-5]\d) "
+    r"(?P<zone>[A-Z]{2,6}|ChST|[+-]\d{2,4})\b"
 )
+# a phone with no zone: format_local's mark on its time, and the mark the report's own lines
+# on these two pages carry (Record.when in a summary, a note and the fold; the day strip).
+# The rows' times and the page's note take the report's, so a page says it one way.
+_NO_ZONE = ("device zone unknown", "phone zone unknown")
 # records further from the stated time than the tolerance, beside ones that are at it
 FURTHER = "further from the stated time"
 PACE_NOTE = (
@@ -75,8 +83,11 @@ def local(r: Record) -> str:
 
 def clock(r: Record) -> str:
     """A record's time as HTML in reading words, "Mar 4, 2026, 9:31:00 PM EST", with the full
-    value and its UTC offset in the hover title."""
-    return screen_records.when(local(r)) if r.ts_utc is not None else e(r.when())
+    value and its UTC offset in the hover title. A phone with no zone is marked as the
+    report's lines mark it, "UTC (phone zone unknown)"."""
+    if r.ts_utc is None:
+        return e(r.when())
+    return screen_records.when(local(r)).replace(*_NO_ZONE)  # the tool's own words only
 
 
 def duration(seconds: int) -> str:
@@ -102,7 +113,7 @@ def reading_times(text: str) -> str:
     rows' reading words ("Mar 4, 2026, 9:31:00 PM EST"). Text with no such time is unchanged."""
 
     def words(m: re.Match[str]) -> str:
-        if not 1 <= int(m["mo"]) <= 12:
+        if not (1 <= int(m["mo"]) <= 12 and 1 <= int(m["d"]) <= 31):
             return m[0]
         hour = int(m["h"])
         return (
@@ -141,7 +152,7 @@ def reading_note(
     rows give neither."""
     recs = list(records)
     ids = [r.source_id for r in recs]
-    times = screen_records.time_note((local(r) for r in recs), zones(data, ids))
+    times = screen_records.time_note((local(r) for r in recs), zones(data, ids), _NO_ZONE[1])
     excel = e(screen_records.EXCEL_ROW_NOTE) if sources.excel(ids) else ""
     return " ".join(x for x in (times, excel) if x)
 
@@ -157,17 +168,24 @@ def _what(r: Record) -> str:
     return what + (f" <strong class='warn'>{e(label)}</strong>" if label else "")
 
 
-def compared_line(c: Compared, sources: screen_records.Sources) -> str:
+def _noted(row: TimelineRow, c: Compared) -> bool:
+    """Whether the row carries this record's note on its printed clock. The check writes that
+    note for a record the document ties to the stated time, not for one that is only near
+    it."""
+    return bool(c.printed_parts) and c.printed_note in row.notes
+
+
+def compared_line(c: Compared, sources: screen_records.Sources, noted: bool = False) -> str:
     """One record against the stated time: when, how far off (the report's own words), what
     it says and where it sits in its file. The time as the source printed it is in the row's
     fold, except where the line needs it: on a record with no usable time, and on one the
-    row's note about a printed clock speaks of."""
+    row's note about a printed clock speaks of (noted)."""
     r = c.record
     printed = f"printed {q(r.ts_raw)}" if r.ts_raw else ""
     if r.ts_utc is None:
         # no time was read: the value the source printed is all there is to show for it
         lead = f"P{printed[1:]}: " if printed else ""
-    elif c.printed_parts and printed:
+    elif noted and printed:
         # the row's note speaks of this record's printed clock: keep that value beside it
         lead = f"{clock(r)}, {printed}: "
     else:
@@ -190,9 +208,7 @@ def _in_view(row: TimelineRow, lk: Link) -> tuple[list[Compared], list[Compared]
     if row.status != "matches" or lk.relation != "at" or not lk.ok:
         return list(lk.shown), []
     far = [
-        c
-        for c in lk.shown
-        if c.status == "differs" and not c.order_conflict and not c.printed_parts
+        c for c in lk.shown if c.status == "differs" and not c.order_conflict and not _noted(row, c)
     ]
     return [c for c in lk.shown if c not in far], far
 
@@ -206,7 +222,7 @@ def link_block(row: TimelineRow, lk: Link, sources: screen_records.Sources) -> s
         return f"<div>{link_head(lk)}</div>"
     shown, folded = _in_view(row, lk)
     unlisted = lk.total - len(lk.shown)
-    items = "".join(compared_line(c, sources) for c in shown)
+    items = "".join(compared_line(c, sources, _noted(row, c)) for c in shown)
     if folded:
         rest = "".join(compared_line(c, sources) for c in folded)
         more = (
@@ -279,10 +295,16 @@ def _notes(row: TimelineRow) -> str:
 
 def _stated(st: StatedTime, row: TimelineRow, data: CaseRecords) -> str:
     """What the document states: where, its words, the sentence folded. How the date was read
-    is in view on a row that is flagged or was not compared, where it explains the result,
-    and in the sentence's fold on every other row."""
-    how = f"<div class='meta'>{e(read_as(st, data)) or e(row.zone_label)}</div>"
-    open_ = row.status in FLAGGED or row.status == "not_compared"
+    is in view where the row needs it: on a flagged row, where it explains the result, and on
+    any row whose stated time was not read in the one zone its records are shown in (the
+    document states a zone of its own, or the phones do not share one), since the two clocks
+    then differ. On every other row it is in the sentence's fold. A date that was not
+    compared has no such line."""
+    read = read_as(st, data)
+    said = read or row.zone_label
+    how = f"<div class='meta'>{e(said)}</div>" if said else ""
+    own_zone = st.zone is not None and st.zone != data.shared_zone()
+    open_ = row.status in FLAGGED or own_zone or not read
     sentence = q(" ".join(st.sentence.split()))
     return (
         f"<div><div class='meta'>{e(st.location)}</div><div class='said'>{q(st.text)}</div>"
@@ -307,7 +329,7 @@ def timeline_rows(
         seen = [c.record for lk in row.links for c in lk.shown] + [c.record for c in row.nearby]
         recs = "".join(link_block(row, lk, sources) for lk in row.links)
         if row.nearby:
-            near = "".join(compared_line(c, sources) for c in row.nearby)
+            near = "".join(compared_line(c, sources, _noted(row, c)) for c in row.nearby)
             more = row.nearby_total - len(row.nearby)
             recs += (
                 f"<div>Records around it (not tied by the document)<ul>{near}</ul>"
