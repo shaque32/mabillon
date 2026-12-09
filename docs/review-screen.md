@@ -93,8 +93,12 @@ eval or re-decided.
    the report list what the case holds (each imported extraction file, the devices in it, its
    kind, coverage and SHA-256), so a claim about the case's own material, such as "based on
    extraction reports for two phones", can be compared at a glance.
-3. **Claim page.** The claim, its paragraph as printed, the verdict and the rules' reasons, the
-   assumptions and what each check searched, and every evidence item grouped by review state.
+3. **Claim page.** The claim, its paragraph as printed, the verdict with its reasons in plain
+   words under it (a reason that only says a part is backed, and by what, folds under "How each
+   part is shown"; the rules' own text under "Technical details"), then "What has to be true":
+   one line per assumption, written once, with that assumption's evidence under it, grouped by
+   review state, and the records a failed check cites under the line it failed on. Evidence
+   that names no assumption on the list, and an untested claim's search, stay under Evidence.
    Accept, dismiss or reopen each item with a one-sentence reason. "Messages around it" opens
    the item's own page, with the conversation around the record in the phone's local time. A
    record reads as

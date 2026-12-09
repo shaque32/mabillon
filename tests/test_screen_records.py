@@ -514,7 +514,8 @@ def test_an_open_card_says_the_record_once_and_keeps_the_report_line_in_its_fold
         assert record_line(conn, item.record_id) in fold
         assert "spreadsheet row" in fold and "not the report's # column" in fold
         assert item.record_id in fold
-    evidence = body.split("<h2 id='evidence'>Evidence</h2>", 1)[1].split("<div class='item'", 1)[0]
+    # the note follows the lines of "What has to be true", which carry the cards
+    evidence = body.split("<section class='truths'>", 1)[1].split("</section>", 1)[1]
     sources = records.Sources(conn)
     carded = [x.record_id for x in st.evidence if x.stance.value != "irrelevant"]
     how = records.note(records.record_rows(conn, carded), sources)
@@ -589,8 +590,9 @@ def test_a_call_or_an_attachment_whose_quote_is_its_whole_text_is_not_marked_quo
 
 def test_a_review_every_decided_row_shares_is_said_once(app, conn) -> None:
     body = _get(app, "/claim", id="C03")
-    group = body.split("Evidence the expert already decided", 1)[1]
-    assert "<strong>Review, all 12:</strong> Accepted by" in group.split("<div class='item'", 1)[0]
+    # said once above the lines of "What has to be true", which carry the rows
+    truths = body.split("<section class='truths'>", 1)[1]
+    assert "<strong>Review, all 12:</strong> Accepted by" in truths.split("<div class='item'", 1)[0]
     for i in _decided(claim_state(conn, "C03")):
         visible = _card(body, i).split("<details class='ev-detail'>", 1)[0]
         assert "<strong>Review:</strong>" not in visible
@@ -684,10 +686,12 @@ def test_the_evidence_note_speaks_for_the_messages_drawn_around_a_record(app, co
     conn.commit()
     try:
         body = _get(app, "/claim", id="C05")
-        evidence = body.split("<h2 id='evidence'>Evidence</h2>", 1)[1]
-        above, cards = evidence.split("<div class='item'", 1)
-        assert "class='lt'" in cards.split("<details id='irrelevant'", 1)[0]
-        assert "Times are the phone's local time (America/New_York)" in html.unescape(above)
+        # the cards sit under the lines of "What has to be true"; the note follows the lines
+        truths = body.split("<section class='truths'>", 1)[1]
+        cards, after = truths.split("</section>", 1)
+        assert "class='lt'" in cards
+        note = after.split("<p class='muted cited-note'>", 1)[1].split("</p>", 1)[0]
+        assert "Times are the phone's local time (America/New_York)" in html.unescape(note)
     finally:
         conn.executemany("UPDATE messages SET ts_utc = ?, ts_raw = ? WHERE id = ?", kept)
         conn.commit()
@@ -909,3 +913,72 @@ def test_related_threads_get_the_same_table_and_fold(app, conn) -> None:
     assert related.count("<table class='recs'>") == len(with_lines)
     for r in with_lines:
         assert context_table(r.lines) in related
+
+
+# ---- claim page layout (2026-12-09): each line of "What has to be true" carries its evidence
+
+
+def _lines(body: str) -> list[str]:
+    """The lines of "What has to be true", each with the evidence drawn under it."""
+    truths = body.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
+    return truths.split("<ul class='checklist'>", 1)[1].split("<li ")[1:]
+
+
+def test_each_assumption_is_written_once_with_its_evidence_under_it(app, conn) -> None:
+    body = _get(app, "/claim", id="C09")
+    st = claim_state(conn, "C09")
+    lines = _lines(body)
+    assert len(lines) == len(st.assumptions)
+    order = [a.id for a in sorted(st.assumptions, key=lambda a: not a.is_core)]
+    for x in st.evidence:
+        if x.stance.value == "irrelevant":
+            continue
+        (line,) = [ln for ln in lines if f"id='{x.id}'" in ln]
+        assert "<div class='asm-ev'>" in line
+        assert lines.index(line) == order.index(x.assumption_id)  # under its own line
+    # no "Assumption:" line repeats a line's text, and nothing is left for an Evidence heading
+    assert "class='ev-asm'" not in body and "<h2 id='evidence'>" not in body
+
+
+def test_the_failed_checks_records_sit_under_the_line_it_failed_on(app, conn) -> None:
+    body = _get(app, "/claim", id="C10")
+    (failed,) = [ln for ln in _lines(body) if "Contradicted by the records" in ln]
+    assert "Records the failed check cites (2)" in failed and "item1.xlsx" in failed
+    assert "Assumption:" not in body.split("<section class='truths'>", 1)[1]
+    assert "under the line it failed on, is the evidence" in body
+
+
+def test_the_why_lines_show_under_the_verdict_and_backed_parts_fold(app, conn) -> None:
+    c10 = _get(app, "/claim", id="C10")
+    shown = c10.split("<div class='why'>", 1)[1].split("</ul>", 1)[0]
+    assert "Both phones record the message at 9:31 PM" in html.unescape(_text(shown))
+    c09 = _get(app, "/claim", id="C09")
+    why = c09.split("<div class='why'>", 1)[1]
+    shown, rest = why.split("</ul>", 1)
+    assert "Every part of the claim that has to be true is backed" in _text(shown)
+    assert "Shown by a check of the phone records" not in shown
+    parts = rest.split("<details class='why-tech why-parts'>", 1)[1].split("</details>", 1)[0]
+    assert "<summary>How each part is shown (2)</summary>" in parts
+    assert parts.count("Shown by a check of the phone records") == 2
+
+
+def test_a_review_names_the_expert_as_entered_and_quotes_the_reason(app, conn) -> None:
+    body = _get(app, "/claim", id="C09")
+    assert "expert:Demo expert" not in body
+    assert "Accepted by Demo expert (scripted from the answer key): “" in html.unescape(body)
+
+
+def test_the_messages_around_a_record_count_only_its_neighbours(app, conn) -> None:
+    body = _get(app, "/claim", id="C09")
+    st = claim_state(conn, "C09")
+    first = next(x for x in st.evidence if x.record_id.startswith("call:") and x.id in body)
+    # one message either side: two neighbours, the record itself not counted
+    assert "The messages around it (2)" in _card(body, first.id)
+
+
+def test_a_contact_repeated_under_another_assumption_is_called_a_contact(app, conn) -> None:
+    from ui.pages import _kind_word
+
+    assert _kind_word("contact:item1:Contacts!3#1") == "contact"
+    assert _kind_word("call:item1:Call Log!9") == "call"
+    assert _kind_word("acct:item1:Phone:+1") == "record"

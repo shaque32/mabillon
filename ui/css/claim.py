@@ -64,7 +64,8 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim ol.cited { margin: var(--s1) 0 var(--s4); }
 .pg-claim #verdict details.fmt p.format-notice { margin-left: var(--s4); }
 .pg-claim #verdict details.fmt > summary strong { font-weight: 400; }
-.pg-claim #verdict ul.why-lines { margin: var(--s2) 0 0; }
+.pg-claim #verdict ul.why-lines { margin: var(--s2) 0 0; padding: 0; list-style: none; }
+.pg-claim #verdict ul.why-lines li { margin: 0 0 var(--s1); }
 .pg-claim #verdict details.why-tech { margin: var(--s2) 0 0 var(--s4); }
 .pg-claim #verdict details.why-tech > summary, .pg-claim #verdict details.why-tech ul,
 .pg-claim #verdict details.why-tech p { font-size: var(--t1); line-height: var(--l1);
@@ -111,6 +112,14 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .checklist li.ok.unopposed[data-tier=counsel_reviewed] .said,
 .pg-claim .checklist li.ok.unopposed[data-tier=confirmed] .said { color: var(--support); }
 .pg-claim .checklist li.con .said { color: var(--signal); font-weight: 600; }
+/* each line's evidence sits under it (claim_page), so the line is written once: indented
+   under its words, the group's name small above its items */
+.pg-claim .checklist .asm-ev { grid-column: 1 / -1; margin: 0 0 0 var(--s4); }
+.pg-claim .checklist .asm-ev h3.ev-group { margin: var(--s3) 0 0; font-size: var(--t1);
+  line-height: var(--l1); color: var(--muted); }
+.pg-claim .checklist .asm-ev .item:last-child { border-bottom: 0; }
+.pg-claim .truths > p { margin: 0 0 var(--s3); }
+.pg-claim .truths + p.cited-note { margin: var(--s3) 0 0; }
 
 /* other explanations: one line per lead, the records behind them folded */
 .pg-claim details.alts-fold { margin: var(--s5) 0 var(--s2); }
