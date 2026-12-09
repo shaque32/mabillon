@@ -5,17 +5,12 @@ from __future__ import annotations
 
 import pytest
 
-from core.audit import rules
 from core.contracts import AssumptionKind as K
 from core.contracts import CheckOutcome as O
 from core.contracts import EvidenceStatus as S
 from core.contracts import Stance, SupportedBasis, Verdict
 from tests.contract.test_rules import asm, decide, ev
 from tests.contract.test_rules_050 import COMMUNICATION, SENDER, TIME, TIMING, chk
-
-
-def test_version_0_6_0():
-    assert rules.RULE_VERSION == "0.6.0"
 
 
 def test_a_complicates_label_on_a_checked_time_no_longer_blocks():
@@ -121,11 +116,14 @@ def test_an_expert_accepted_support_keeps_the_label_blocking():
     assert any(r.startswith("Rule 3d:") and flag.record_id in r for r in d.reasons)
 
 
-def test_a_claim_without_a_core_identity_assumption_keeps_the_label_blocking():
+def test_a_claim_naming_a_person_without_a_core_identity_assumption_keeps_the_label_blocking():
     """Claude review, #275: a timing claim can rest on its time alone, and the time check does
-    not show who wrote the record, so a doubt about the account must still block."""
-    flag = ev(2, TIME, Stance.COMPLICATES, S.OPEN)
-    d = decide([TIME], [flag], [chk(TIME)], claim=TIMING)
+    not show who wrote the record, so a doubt about the account must still block. Under 0.7.0
+    this holds whenever a core assumption names a person (rule 3d'' covers only claims that
+    name none)."""
+    timed = asm(1, K.TIME, people=("person:petrov",))
+    flag = ev(2, timed, Stance.COMPLICATES, S.OPEN)
+    d = decide([timed], [flag], [chk(timed)], claim=TIMING)
     assert d.verdict is Verdict.UNPROVEN
     assert any(r.startswith("Rule 3d:") and flag.record_id in r for r in d.reasons)
 
