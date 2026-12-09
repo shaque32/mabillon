@@ -391,6 +391,7 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     the record of runs, versions and the audit log, kept quiet."""
     run = pipeline.view_run(conn)
     summary = audit_log_summary(conn)
+    banners = run_banner(conn, page, "/")
     # the case name is the expert's own text, so it is cited, not Mabillon's words
     out = [f"<h1>{q(page.case_name) if page.case_name else 'Case overview'}</h1>"]
     if not summary["chain_ok"]:
@@ -415,8 +416,9 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         states: list[ClaimState] = []
     else:
         states = claim_states(conn, run=run)
-        # without a name nothing can be decided, so the name form keeps the one solid button
-        out.append(_case_status(states, primary=bool(page.expert)))
+        # the page's one solid button is its next step: the name form's without a name, Re-run
+        # verdicts while they are out of date, else the claims waiting on the expert
+        out.append(_case_status(states, primary=bool(page.expert) and "/redecide" not in banners))
         out.append(_withheld_overview(states))
     out.append("</section>")
     out.append(_case_setup(conn))
@@ -426,7 +428,7 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     # the two first lines read as one stack under one hairline (ui/theme.py). The folded lines
     # come first and together; a banner with something to do (re-run the verdicts) comes last,
     # next to the page it acts on
-    notices = page.stand_in + _format_notices(conn) + run_banner(conn, page, "/")
+    notices = page.stand_in + _format_notices(conn) + banners
     page.stand_in = ""
     if notices:
         notices = f"<div class='ov-notices'>{notices}</div>"
@@ -436,7 +438,8 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
 def _case_status(states: list[ClaimState], primary: bool = True) -> str:
     """One action (the claims waiting on the expert), then the counts grouped as the Claims
     screen groups them, each linking to its section there. primary=False (no reviewer's name
-    yet) draws the action as a plain button, so the name form's is the page's one solid one."""
+    yet, or verdicts to re-run first) draws the action as a plain button, so the page's next
+    step keeps the one solid one."""
     by = Counter(_verdict_group(st) for st in states)
     waiting = sum(1 for st in states if needs_you(st))
     action = (

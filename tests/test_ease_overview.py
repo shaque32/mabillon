@@ -125,3 +125,16 @@ def test_on_the_case_page_a_banner_with_an_action_follows_the_folded_lines(app, 
     stack = page.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
     demo_at, formats_at = stack.index("Demo case"), stack.index("untested export format")
     assert demo_at < formats_at < stack.index("Verdicts are out of date")
+
+
+def test_while_verdicts_are_out_of_date_re_run_is_the_one_solid_button(app, monkeypatch):  # noqa: F811
+    from ui import pages
+
+    stale = (
+        "<div class='banner'><strong>Verdicts are out of date.</strong>"
+        "<form method='post' action='/redecide' class=''>"
+        "<button type='submit' class='primary'>Re-run verdicts</button></form></div>"
+    )
+    monkeypatch.setattr(pages, "run_banner", lambda conn, page, back: stale)
+    monkeypatch.setattr(app, "expert", "Test Examiner")
+    assert _solid(get(app, "/")) == ["Re-run verdicts"]
