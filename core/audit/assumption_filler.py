@@ -2335,7 +2335,7 @@ _BARE_MONTH_RE = re.compile(
 _VERB_MONTHS = ("may", "march")
 _MONTH_LEAD_RE = re.compile(
     r"\b(?:in|of|by|to|or|and|since|until|till|through|thru|after|before|during|throughout|"
-    r"early|late|mid)[\s-]+$",
+    r"early|late|mid|about|around|approximately|circa|near|within|last|next|this)[\s-]+$",
     re.IGNORECASE,
 )
 

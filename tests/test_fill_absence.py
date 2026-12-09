@@ -603,6 +603,8 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
             "PETROV had no contact with APRIL on March 7, 2026 or in May.",
             # the alias written as the month (CodeRabbit on #287)
             "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
+            "PETROV had no contact with REYES on March 7, 2026 or around APRIL.",
+            "PETROV had no contact with REYES on March 7, 2026 or about APRIL.",
         ):
             made, filler = build(conn, text, P(people=["PETROV", "REYES"], window=MARCH_7))
             assert not made, [a.text for a in made]
