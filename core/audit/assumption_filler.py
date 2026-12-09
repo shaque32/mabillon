@@ -8063,11 +8063,15 @@ class LocalAssumptionFiller:
         # reads as every app's calls and no message (`calls_alone`); a verb or a side ("never
         # called X", "calls from X") is a direction the check does not read.
         call_scope = calls_alone(claim.text)
-        if _CALL_WORD_RE.search(bare) and not call_scope:
+        # Read on the claim's whole text, quotes and all: 'no "calls" between X and Y' still
+        # scopes calls, and with the quote blanked it would be read as contact of every kind
+        # (CodeRabbit on #287).
+        whole = _nfc(claim.text)
+        if _CALL_WORD_RE.search(whole) and not call_scope:
             raise Reject("no contact by call: code reads no one-side or one-kind call scope")
-        if _MESSAGE_WORD_RE.search(bare):
+        if _MESSAGE_WORD_RE.search(whole):
             raise Reject("no contact by message or by voice: code reads no one-kind scope")
-        if _ONE_DIRECTION_RE.search(bare):
+        if _ONE_DIRECTION_RE.search(whole):
             # "never sent anything to REYES": the absence check reads both ways (Codex on #169)
             raise Reject("no contact one way: code reads no one-direction scope")
         # The phone's own name is no word for a channel: "the TARGET PHONE" says nothing of
