@@ -62,25 +62,27 @@ def _links() -> Links:
 
 
 def _calmer(html: str) -> str:
-    """The selection audit's opening as the screen shows it: the first paragraph shows two of
-    its sentences and folds whole under "Read more", the paragraph that defines exchanges and
-    counts folds under a disclosure, and the coverage notice folds to its bold first sentence
-    and its limit. Every word stays on the page. If the report's opening ever changes shape,
-    the text is shown as it is."""
+    """The selection audit's opening as the screen shows it: two sentences of the first
+    paragraph show, and one "Read more" holds that paragraph whole and the paragraph that
+    defines exchanges and counts; the coverage notice folds to its bold first sentence and its
+    limit. Every word stays on the page. If the report's opening ever changes shape, the text
+    is shown as it is."""
     if not html.startswith(INTRO):
         return html
     lead, sep, terms = INTRO.partition("</p>")
     rest = html[len(INTRO) :]
     if all(s in lead for s in INTRO_SHORT):
-        lead = read_more(e(" ".join(INTRO_SHORT)), lead + sep)
+        # one fold, not two in a row: the opening paragraph, then how exchanges and counts are
+        # defined
+        out = read_more(e(" ".join(INTRO_SHORT)), lead + sep + terms)
     else:
-        lead += sep
-    out = (
-        lead
-        + "<details class='terms'><summary>How exchanges and counts are defined</summary>"
-        + terms
-        + "</details>"
-    )
+        out = (
+            lead
+            + sep
+            + "<details class='terms'><summary>How exchanges and counts are defined</summary>"
+            + terms
+            + "</details>"
+        )
     if rest.startswith(COVERAGE_HEAD):
         end = rest.index("</div>") + len("</div>")
         banner = rest[:end]

@@ -347,12 +347,19 @@ def partial_banner(conn: sqlite3.Connection, run: dict) -> str:
         if older
         else ""
     )
+    finished = f"{len(run['manifest'])} of {len(order)} claims are finished and can be reviewed."
+    # The count and the way to the progress show; which run is shown and what the unfinished
+    # claims mean open under them, with every word of the earlier banner.
     return (
         f"<div class='banner'><strong>Labeling incomplete: this audit "
-        f"{state.get(run['status'], 'has not finished')}.</strong> Showing run "
-        f"<span class='mono'>{e(run['run_id'])}</span>: {len(run['manifest'])} of {len(order)} "
-        'claims are finished and can be reviewed. Claims marked "Labeling incomplete" have no '
-        f"verdict yet. <a href='/run'>See the audit's progress</a>.{hidden}</div>"
+        f"{state.get(run['status'], 'has not finished')}.</strong> {finished} "
+        "<a href='/run'>See the audit's progress</a>."
+        + read_more(
+            "",
+            f"<p>Showing run <span class='mono'>{e(run['run_id'])}</span>: {finished} Claims "
+            f'marked "Labeling incomplete" have no verdict yet.{hidden}</p>',
+        )
+        + "</div>"
     )
 
 
@@ -571,9 +578,14 @@ def _withheld_overview(states: list[ClaimState]) -> str:
         + "</li>"
         for st, w in rows
     )
+    # The count shows, in the summary's own words (up to its colon); the whole summary, as the
+    # report prints it, opens under it. Each item below says whether it is acknowledged.
+    summary = W.summary([w for _st, w in rows])
     return (
         f"<div class='card' id='withheld'><div class='in'><p><strong>"
-        f"{e(W.summary([w for _st, w in rows]))}</strong></p><ul>{items}</ul></div></div>"
+        f"{e(summary.split(':', 1)[0])}</strong></p>"
+        + read_more("", f"<p>{e(summary)}</p>")
+        + f"<ul>{items}</ul></div></div>"
     )
 
 
@@ -2733,13 +2745,10 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
 # ---------------------------------------------------------------- activity
 
 ACTIVITY_NEWEST = 500
-# The intro's first sentence shows; the whole intro folds under it. Its warning (once included,
-# anyone who reads the report sees it) also shows beside the report switch.
-ACTIVITY_SHORT = "Which claims and evidence you opened, and for how long."
-ACTIVITY_EXPLAINED = (
-    f"{ACTIVITY_SHORT} It stays out of the report unless you include it below; once included, "
-    "anyone who reads the report sees it."
-)
+# The intro is one line. What it used to add (the trail stays out of the report unless included,
+# and once included anyone who reads the report sees it) is said beside the report switch, where
+# the choice is made.
+ACTIVITY_LEDE = "Which claims and evidence you opened, and for how long."
 
 
 def _step_item(s: activity.Step) -> str:
@@ -2773,7 +2782,7 @@ def _step_item(s: activity.Step) -> str:
 def _report_switch(conn: sqlite3.Connection, page: Page) -> str:
     """The per-case switch for the report's Examiner activity table (off by default)."""
     on = activity.in_report(conn)
-    # the intro's warning, said again where the choice is made, so it is never only in a fold
+    # the warning sits where the choice is made
     state = (
         "<strong>In the report: included.</strong> Anyone who reads the report sees it."
         if on
@@ -2814,7 +2823,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     out = [
         "<div class='pg-activity'>",
         "<h1>Activity</h1>",
-        read_more(e(ACTIVITY_SHORT), f"<p>{e(ACTIVITY_EXPLAINED)}</p>"),
+        f"<p class='lede'>{e(ACTIVITY_LEDE)}</p>",
         "<details class='howcounted'><summary>How time on page is counted</summary>"
         "<p class='muted'>Time on page runs from opening a page to the next page opened. "
         "The screen runs no scripts, so Mabillon cannot tell what was on screen or read; a "
@@ -3453,10 +3462,14 @@ def setup_page(
     )
     if resumable:
         out.append(f"<p><strong>{e(resumable)}</strong></p>")
+    # "Rough estimate for 23 claims: about 6 h 52 min." shows; how it was worked out (calls per
+    # claim, seconds per call, the computer it was measured on) folds. A case audited before
+    # has a second note to fold, and the two share one Read more (below), not one each.
     head, how = estimate.partition(" (")[::2]
-    if how:
-        # "Rough estimate for 23 claims: about 6 h 52 min." shows; how it was worked out (calls
-        # per claim, seconds per call, the computer it was measured on) folds.
+    again_too = bool(audited) and not resumable and not audit_busy
+    if how and again_too:
+        out.append(f"<p class='short'>{e(head + '.')}</p>")
+    elif how:
         out.append(read_more(e(head + "."), f"<p>{e(estimate)}</p>"))
     else:
         out.append(f"<p>{e(estimate)}</p>")
@@ -3474,8 +3487,9 @@ def setup_page(
         if audited and not resumable:
             start = "Run the full audit again"
             again = read_more(
-                f"This case was audited on {e(audited)}. A full run again takes hours.",
-                f"<p>This case was audited on {e(audited)}. Running it again "
+                f"This case was audited on {e(audited)}. Your evidence decisions are kept.",
+                (f"<p>{e(estimate)}</p>" if how else "")
+                + f"<p>This case was audited on {e(audited)}. Running it again "
                 "sends every claim through the model again, for hours; your evidence decisions "
                 "are kept. To apply decisions you made since, use Re-run verdicts in the "
                 "Verdicts are out of date banner instead (rules only, no model).</p>",
@@ -3484,15 +3498,14 @@ def setup_page(
         out.append(
             page.form(
                 "/audit/start",
-                acks + "<details class='options'><summary>More options</summary>"
+                acks + again + "<details class='options'><summary>More options</summary>"
                 "<div class='checks'><label><input type='checkbox' name='ai_review' value='1'> "
                 "Also run the AI reviewer. It sorts evidence and decides nothing.</label>"
                 "<label><input type='checkbox' name='label_all' value='1'> Also label claims a "
                 "failed check already decides. Their verdict cannot change.</label><label><input "
                 "type='checkbox' name='no_challenge' value='1'> Skip the challenge step, code's "
                 "search for what undercuts a claim close to supported.</label></div></details>"
-                + again
-                + "<div class='inline-actions'>"
+                "<div class='inline-actions'>"
                 f"<button type='submit' class='primary'{off}>{start}</button>"
                 "</div>",
                 back="/run",
@@ -3630,33 +3643,20 @@ def recovery_box(page: Page, key: str | None, unconfirmed: bool = False) -> str:
     if key is None:
         if not unconfirmed:
             return ""
-        # The warning stays in view, in the box's own color, not a muted short line; why the
-        # key may be missing folds.
         return (
             "<div class='flash err recovery' id='recovery' role='alert'><p><strong>This case "
-            "may have no usable recovery key.</strong> Without it, a lost passphrase loses the "
-            "case. <a href='/setup#encryption'>Make a new recovery key</a></p>"
-            + read_more(
-                "",
-                "<p>This case may have no usable recovery key. One was made, but Mabillon "
-                "stopped or the case was locked before anyone said it was written down. If you "
-                "did not write it down, make a new one now: without it, a lost passphrase loses "
-                "the case.</p>",
-            )
-            + "</div>"
+            "may have no usable recovery key.</strong> One was made, but Mabillon stopped or the "
+            "case was locked before anyone said it was written down. If you did not write it "
+            "down, make a new one now: without it, a lost passphrase loses the case. "
+            "<a href='/setup#encryption'>Make a new recovery key</a></p></div>"
         )
     return (
         "<div class='flash recovery' id='recovery' role='alert'><h2>Recovery key</h2>"
         "<p><strong>Write down this case's recovery key now.</strong> It opens the case if the "
-        "passphrase is lost. Mabillon keeps no copy anywhere.</p>"
-        + read_more(
-            "",
-            "<p>Write down this case's recovery key now. It opens the case if the passphrase is "
-            "lost. Mabillon keeps no copy anywhere: once you press the button below, it cannot "
-            "be shown again. Keep it away from this computer (on paper, or in your password "
-            "manager). Until then, this case cannot be locked.</p>",
-        )
-        + f"<p class='mono recovery-key'>{e(key)}</p>"
+        "passphrase is lost. Mabillon keeps no copy anywhere: once you press the button below, "
+        "it cannot be shown again. Keep it away from this computer (on paper, or in your "
+        "password manager). Until then, this case cannot be locked.</p>"
+        f"<p class='mono recovery-key'>{e(key)}</p>"
         + page.form(
             "/case/recovery/done",
             "<button type='submit'>I have written it down</button>",
@@ -3730,13 +3730,8 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
     if protection == "partial":
         out.append(
             "<p><strong>Encryption did not finish.</strong> Part of this case is still not "
-            "encrypted.</p>"
-            + read_more(
-                "",
-                "<p>Encryption did not finish. Part of this case is still not encrypted. Enter "
-                "the passphrase chosen when it started (or the recovery key) to finish; nothing "
-                "is lost either way.</p>",
-            )
+            "encrypted. Enter the passphrase chosen when it started (or the recovery key) to "
+            "finish; nothing is lost either way.</p>"
             + wait
             + page.form(
                 "/case/encrypt",
@@ -3783,13 +3778,9 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
         + "<h3>Make a new recovery key</h3>"
         + page.form(
             "/case/recovery/new",
-            read_more(
-                "For a lost or never written down recovery key. The old one stops opening the "
-                "case.",
-                "<p>For a lost or never written down recovery key. The new key is shown once at "
-                "the top of this page; the old one stops opening the case.</p>",
-            )
-            + "<input type='password' name='passphrase' required size='34' "
+            "<p class='muted'>For a lost or never written down recovery key. The new key is "
+            "shown once at the top of this page; the old one stops opening the case.</p>"
+            "<input type='password' name='passphrase' required size='34' "
             "autocomplete='current-password' placeholder='Passphrase' aria-label='Passphrase'> "
             f"<button type='submit'{off}>Make a new recovery key</button>",
             back="/setup",

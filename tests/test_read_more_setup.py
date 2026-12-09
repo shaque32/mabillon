@@ -130,10 +130,10 @@ def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App):
     assert "not this computer)." in full
 
 
-def test_running_a_finished_audit_again_says_it_takes_hours_and_folds_the_rest(app: App):  # noqa: F811
+def test_running_a_finished_audit_again_says_decisions_are_kept_and_folds_the_rest(app: App):  # noqa: F811
     run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
     shown = _shown(run)
-    assert re.search(r"This case was audited on \S+\. A full run again takes hours\.", shown)
+    assert re.search(r"This case was audited on \S+\. Your evidence decisions are kept\.", shown)
     assert "Re-run verdicts" not in shown
     assert any(
         "Running it again sends every claim through the model again, for hours; your evidence "
@@ -171,59 +171,17 @@ def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):  # n
     assert BACKUP_FULL.format(kept=SEALED_KEPT) in folds(out)[0]
 
 
-def test_unfinished_encryption_says_so_in_view(app: App):  # noqa: F811
-    out = pages.encryption_section(app._page(), "partial", False)
-    shown = _shown(out)
-    assert "Encryption did not finish. Part of this case is still not encrypted." in shown
-    assert "nothing is lost either way" not in shown
-    assert (
-        "Encryption did not finish. Part of this case is still not encrypted. Enter the "
-        "passphrase chosen when it started (or the recovery key) to finish; nothing is lost "
-        "either way." in folds(out)[0]
-    )
-    assert "Finish encrypting" in shown
-
-
-def test_a_new_recovery_key_says_the_old_one_stops_working_in_view(app: App):  # noqa: F811
-    out = pages.encryption_section(app._page(), "encrypted", False)
-    shown = _shown(out)
-    assert (
-        "For a lost or never written down recovery key. The old one stops opening the case."
-        in shown
-    )
-    assert (
-        "For a lost or never written down recovery key. The new key is shown once at the top of "
-        "this page; the old one stops opening the case." in folds(out)[0]
-    )
-
-
-def test_the_recovery_key_box_keeps_the_lost_passphrase_warning_in_view(app: App):  # noqa: F811
-    out = pages.recovery_box(app._page(), "AAAA-BBBB")
-    shown = _shown(out)
-    assert (
-        "Write down this case's recovery key now. It opens the case if the passphrase is lost. "
-        "Mabillon keeps no copy anywhere." in shown
-    )
-    assert "AAAA-BBBB" in shown and "I have written it down" in shown
-    assert (
-        "Write down this case's recovery key now. It opens the case if the passphrase is lost. "
-        "Mabillon keeps no copy anywhere: once you press the button below, it cannot be shown "
-        "again. Keep it away from this computer (on paper, or in your password manager). Until "
-        "then, this case cannot be locked." in folds(out)[0]
-    )
-
-
-def test_a_maybe_missing_recovery_key_keeps_its_warning_in_view(app: App):  # noqa: F811
-    out = pages.recovery_box(app._page(), None, unconfirmed=True)
-    shown = _shown(out)
-    assert "This case may have no usable recovery key." in shown
-    assert "Without it, a lost passphrase loses the case." in shown
-    assert "Make a new recovery key" in shown
-    assert (
-        "This case may have no usable recovery key. One was made, but Mabillon stopped or the "
-        "case was locked before anyone said it was written down. If you did not write it down, "
-        "make a new one now: without it, a lost passphrase loses the case." in folds(out)[0]
-    )
+def test_warnings_about_the_passphrase_and_the_recovery_key_are_never_folded(app: App):  # noqa: F811
+    """A warning at the moment of acting stays whole and in view: no Read more inside it."""
+    page = app._page()
+    for out in (
+        pages.recovery_box(page, "AAAA-BBBB"),
+        pages.recovery_box(page, None, unconfirmed=True),
+        pages.encryption_section(page, "partial", False),
+    ):
+        assert "<details class='readmore'>" not in out
+    assert "it cannot be shown again" in _shown(pages.recovery_box(page, "AAAA-BBBB"))
+    assert "nothing is lost either way" in _shown(pages.encryption_section(page, "partial", False))
 
 
 # ---------------------------------------------------------------- what stays as it was
