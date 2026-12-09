@@ -397,7 +397,8 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         out.append(
             page.form(
                 "/expert",
-                "<p><strong>Your name</strong></p><div class='row'><input type='text' name='name' "
+                "<p><strong>Your name</strong> <span class='muted'>goes with every decision you "
+                "make</span></p><div class='row'><input type='text' name='name' "
                 "required maxlength='60' placeholder='Your name' aria-label='Your name'> "
                 "<button type='submit' class='primary'>Start reviewing</button></div>",
                 "box nameform",
@@ -409,7 +410,8 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         states: list[ClaimState] = []
     else:
         states = claim_states(conn, run=run)
-        out.append(_case_status(states))
+        # without a name nothing can be decided, so the name form keeps the one solid button
+        out.append(_case_status(states, primary=bool(page.expert)))
         out.append(_withheld_overview(states))
     out.append("</section>")
     out.append(_case_setup(conn))
@@ -422,9 +424,10 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     return page.wrap("Case", f"<div class='pg-overview'>{''.join(out)}</div>", notices)
 
 
-def _case_status(states: list[ClaimState]) -> str:
+def _case_status(states: list[ClaimState], primary: bool = True) -> str:
     """One action (the claims waiting on the expert), then the counts grouped as the Claims
-    screen groups them, each linking to its section there."""
+    screen groups them, each linking to its section there. primary=False (no reviewer's name
+    yet) draws the action as a plain button, so the name form's is the page's one solid one."""
     by = Counter(_verdict_group(st) for st in states)
     waiting = sum(1 for st in states if needs_you(st))
     action = (
@@ -442,7 +445,7 @@ def _case_status(states: list[ClaimState]) -> str:
     # (_support_mark; the rules that read the class are in ui/css/overview.py)
     return (
         "<div class='casestatus'>"
-        f"<a class='button primary' href='/claims'>{e(action)}</a>"
+        f"<a class='button{' primary' if primary else ''}' href='/claims'>{e(action)}</a>"
         f"<ul class='findings{_support_mark(states)}'>{counts}</ul></div>"
     )
 
