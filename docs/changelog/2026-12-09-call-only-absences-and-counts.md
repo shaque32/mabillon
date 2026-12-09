@@ -1,12 +1,14 @@
 ## 2026-12-09: Call-only absences and counts are tested; a call naming only the other side is read through the phone's owner (#287)
 - Changed: the v5 accuracy diagnosis (2026-12-08, 89 misses, all "unproven" where gold had a
-  verdict) found that every absence or count scoped to calls was refused before any record was
-  read ("no call history with X", "four calls with X"), because a number the model put on the
-  call channel was never read as the call log's for a count or an absence (Greptile on #253:
+  verdict) found that absences scoped to calls ("no call history with X"), and count proposals in
+  which the model put the number on the call channel ("four calls with X"), were refused
+  before any record was read, because such a number was never read as the call log's for a
+  count or an absence (a count code read from a call's time proposal could already reach the
+  call log) (Greptile on #253:
   "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18
   (`core/audit/assumption_filler.py`, `calls_alone`): when the claim's one kind of contact is
   calls, written as the noun ("call", "calls", "call history", "call log"), with no message
-  word, no word for contact of any kind ("calls or communications"), no text message app or app word ("calls or SMS", "the Phone app", "telephone calls"), no
+  word, no word for contact of any kind ("calls or communications"), no text message app or app word ("calls or SMS", "the Phone app", "on Phone", "telephone calls"), no
   quoted words, no "by phone", no side ("called", "calls from", "placed", "received", "incoming") and no
   kind ("missed", "video", "FaceTime", "voice"), a count reads the number on the call log as
   one call's time already does (ruling R1), and an absence is filled on the call channel alone,
