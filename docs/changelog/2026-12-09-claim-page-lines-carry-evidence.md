@@ -1,0 +1,25 @@
+## 2026-12-09: Claim page: the reason under the verdict, each assumption once with its evidence (#PR)
+- Changed: Arsh, 2026-12-09: the single-claim page "has so much text". Screen only. The
+  verdict's plain reasons (core/report/why.py) now show under the verdict instead of in a
+  closed "Why" fold; a reason that only says a part is backed, and by what, folds under "How
+  each part is shown", since the line for that part already says "Records found"; the rules' own
+  text stays under "Technical details". "What has to be true" now carries each assumption's
+  evidence under its line, grouped by review state, so the assumption text is written once (the
+  "Assumption:" lines over the evidence are gone); the records a failed check cites sit under
+  the line it failed on. A review every decided item shares is said once above the lines. A
+  review names the expert as they entered their name ("Accepted by Dana: "agreed"", not
+  "expert:Dana: agreed"). Also, from the post-merge review of #280: "The messages around it (N)"
+  counts the neighbours only, a repeated contact is called a contact (core's KIND_BY_PREFIX),
+  and the sentence over a contradicted claim's cited records no longer says "that check" when
+  several checks failed.
+- Where: branch claude/project-thread-sqrzcb
+- Verified: tests/test_screen_records.py (6 new tests), test_demo.py, test_review_screen.py,
+  test_first_read_fixes.py, test_flags.py, test_withheld_rationale.py, test_why_lines.py,
+  test_design_system.py, test_report_consistency.py pass locally; full `make check` in CI.
+  Checked by eye on the synthetic demo at 1440 px (C09, C10, C13, C16, D03).
+- Open: the tier of an account or thread a failed check cites is still not shown (from #280's
+  review; needs a decision on that tier). Undecided items keep their full card with the
+  decision form in view, now under their line.
+- Affects: none (screen layout and wording; verdicts, the report, the audit log and
+  verify-bundle are unchanged)
+- Status doc: no change

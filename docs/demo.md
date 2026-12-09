@@ -119,8 +119,8 @@ or you accept it yourself. Every finding says which."
    agent, accepted by examiner" beside the assumption here and in the report. Say it plainly: the
    model's answers on D02 and D03 are scripted, code's checks on them are real, and what the
    agent does with the local model is not measured yet.
-6. **The traps (pick three or four from the answer key below).** On each claim open "Why
-   (reasons from the verdict rules)" and the Checks table: the reason is written out, with the
+6. **The traps (pick three or four from the answer key below).** On each claim read the reasons
+   under the verdict and the Checks table: the reason is written out, with the
    records it rests on.
 7. **Report.** The printable claims report: verdicts, cited records with their source rows,
    limitations (the owner stipulations, curated reports), source hashes and the audit log.

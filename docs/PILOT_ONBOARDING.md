@@ -77,8 +77,8 @@ so it opens in seconds. Run it before you open anything real.
    expert has confirmed it yet.
 4. Enter your name, type a short reason, click **Accept** on both items, then **Re-run verdicts**.
    C05 becomes "Supported (expert-confirmed)", with your name in the audit log.
-5. Open two contradicted claims (C10 and C04 are good ones) and read "Why (reasons from the verdict
-   rules)" and the Checks table.
+5. Open two contradicted claims (C10 and C04 are good ones) and read the reasons under the verdict
+   and the Checks table.
 6. Open the **Report**. Look for the source hashes, the rule version, the model runs and the
    audit-log result.
 

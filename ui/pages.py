@@ -36,6 +36,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
+from core.enrich.records import KIND_BY_PREFIX
 from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
@@ -1029,11 +1030,27 @@ def _acknowledge_form(page: Page, item: EvidenceItem, back: str) -> str:
     )
 
 
+def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """The latest review of an item for the screen, as HTML: "Accepted by Dana: "agreed"". The
+    report's review_label says the same with the stored reviewer id ("expert:Dana"); the screen
+    names the expert as they entered their name and quotes their reason as theirs."""
+    r = conn.execute(
+        "SELECT reviewer_kind, reviewer, status, reason FROM evidence_reviews"
+        " WHERE evidence_id = ? ORDER BY seq DESC LIMIT 1",
+        (item.id,),
+    ).fetchone()
+    if r is None or r[0] != "expert":
+        return review_label(conn, item)  # not reviewed, or the AI reviewer: as the report says
+    _kind, who, status, reason = r
+    what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
+    words = f": \u201c{said(reason)}\u201d" if reason and reason.strip() else ""
+    return f"{what} by {e(str(who).removeprefix('expert:'))}{words}"
+
+
 def _kind_word(record_id: str) -> str:
     """What a row calls its record when it points at another item for the same one: a call or
     an attachment is never called a message."""
-    kind = record_id.split(":", 1)[0]
-    return {"msg": "message", "call": "call", "att": "attachment"}.get(kind, "record")
+    return KIND_BY_PREFIX.get(record_id.split(":", 1)[0], "record")
 
 
 def evidence_card(
@@ -1136,7 +1153,7 @@ def evidence_card(
             if withheld
             else ""
         )
-        + f"<p class='ev-review'><strong>Review:</strong> {review_label(conn, item)}</p>"
+        + f"<p class='ev-review'><strong>Review:</strong> {review_words(conn, item)}</p>"
         + form
         + f"<div class='ev-foot'>{folds}"
         "<details class='more'><summary>Exported values and model note</summary>"
@@ -1248,7 +1265,7 @@ def decided_row(
         if same_as
         else f"<p class='ev-q'>{mark}{q(item.quote)}</p><p class='ev-rec'>{rec}</p>"
     )
-    review = f"<p class='ev-review'><strong>Review:</strong> {review_label(conn, item)}</p>"
+    review = f"<p class='ev-review'><strong>Review:</strong> {review_words(conn, item)}</p>"
     flag = _flag_label_form(page, claim_id, item, back, run_id) if claim_id is not None else ""
     return (
         f"<div class='item' id='{e(item.id)}'><div class='ev-row'>"
@@ -1263,7 +1280,11 @@ def decided_row(
         )
         + ("" if review_said else review)
         + "<details class='ev-detail'><summary>Details</summary>"
-        + (f"<p class='ev-sub'>The messages around it ({len(lines)})</p>{thread}" if thread else "")
+        + (
+            f"<p class='ev-sub'>The messages around it ({len(lines) - 1})</p>{thread}"
+            if thread
+            else ""
+        )
         + (review if review_said else "")
         + f"<p class='ev-sub'>Change your decision</p>{_decide_form(page, item, True, back)}"
         + "<p class='ev-sub'>Exported values and model note</p>"
@@ -1350,7 +1371,7 @@ def _conversation(
         quoted = quoted or quote  # the neighbours fold away; the quote itself stays in view
         return (
             quoted,
-            f"<details class='ev-thread'><summary>The messages around it ({len(lines)})"
+            f"<details class='ev-thread'><summary>The messages around it ({len(lines) - 1})"
             f"</summary>{thread}</details>",
             False,
         )
@@ -1701,42 +1722,51 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             f"<blockquote>{q(st.paragraph_text)}</blockquote></details>"
             f"{_selection_note(conn, st)}</div>"
         )
-    out.append(_must_be_true(conn, st, testability.used_repairs(conn, pipeline.view_run(conn))))
+    truths_at = len(out)  # the lines, with their evidence under them, go here once drawn
     out.append(_alternatives(conn, st))
     if st.agent_fails:
         proposed = testability.proposals(conn, pipeline.view_run(conn)).get(c.id)
         out.append(_agent_fail_card(page, conn, st, proposed, back))
 
-    out.append("<h2 id='evidence'>Evidence</h2>")
+    # Each assumption's evidence is drawn under its line in "What has to be true", so the
+    # assumption is written once. Evidence that names no assumption on the list, an untested
+    # claim's search and the agent's proposal stay under Evidence.
+    lead: list[str] = []
+    ev: list[str] = []
+    under: dict[str, list[str]] = {}
     claim_flags = F.active_flags(conn, c.id)
     flagged = {f.evidence_id for f in claim_flags if f.evidence_id}
     d0 = st.decision
     if st.unlabeled and d0 is not None and d0.verdict is Verdict.CONTRADICTED and not st.stale:
         # The run's own note (pipeline.unlabeled_reason) stays in the report; here, plainly,
         # and only while the verdict the rules gave is the contradiction that note leads to.
-        cited_ids = [
-            rid for ch in st.checks if ch.outcome is CheckOutcome.FAIL for rid in ch.record_ids
+        failed_checks = [
+            ch for ch in st.checks if ch.outcome is CheckOutcome.FAIL and ch.record_ids
         ]
+        cited_ids = [rid for ch in failed_checks for rid in ch.record_ids]
         # a check can cite accounts or threads alone (same_account): those are not records
         ids_only = bool(cited_ids) and all(screen_records.not_a_record(r) for r in cited_ids)
-        out.append(
+        what = "What that check cites" if ids_only else "The records that check cites"
+        if len(failed_checks) > 1:
+            what = "What each failed check cites"
+        lead.append(
             "<p class='muted'>A check on the phone records failed on a core part of this claim, "
             "so the verdict rules contradict it whatever the evidence says. "
-            + ("What that check cites is" if ids_only else "The records that check cites are")
-            + " the evidence; the model was not asked to label any.</p>"
+            f"{what}, under the line it failed on, is the evidence; the model was not asked to "
+            "label any.</p>"
         )
-        out.append(_failed_check_records(conn, st))
+        ev.append(_failed_check_records(conn, st, nested=under))
     elif st.unlabeled:
-        out.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
+        ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
     if st.untested:
-        out.append(_not_tested_block(conn, st))
+        ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
-            out.append(
+            ev.append(
                 "<p><a href='/identities'>Add the name on Identities</a>; the next audit can then "
                 "test the claim.</p>"
             )
-        out.append(_holdings(conn))
-        out.append(
+        ev.append(_holdings(conn))
+        ev.append(
             _agent_card(
                 page, conn, testability.proposals(conn, pipeline.view_run(conn)).get(c.id), back
             )
@@ -1745,8 +1775,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
     failed_cited = any(ch.outcome is CheckOutcome.FAIL and ch.record_ids for ch in st.checks)
     if not groups and not st.untested and not (st.unlabeled and failed_cited):
         # an untested claim searched nothing, as it says above; a failed check's records show
-        # above as that check's evidence
-        out.append("<p class='muted'>No relevant evidence items.</p>")
+        # under the line they failed on
+        ev.append("<p class='muted'>No relevant evidence items.</p>")
     # every card's and irrelevant line's record, read in one call for the page
     sources = screen_records.Sources(conn)
     of = {
@@ -1755,59 +1785,69 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             conn, dict.fromkeys(x.record_id for x in st.evidence), strip=True, sources=sources
         )
     }
-    note_at = len(out)  # the Evidence note goes here once the cards say which times they draw
     around: list[str] = []
     by_assumption = {a.id: a for a in st.assumptions}
     found = forwarded.affected(conn)
     threads: dict[str, list[str]] = {}  # each thread read once for the page's cards
     challenged = challenge.found_items(conn, pipeline.view_run(conn))
     drawn: dict[str, str] = {}  # record id -> the first card on the page that draws it
+    # a decided group whose items all carry the same review says it once, above the lines
+    said_once = False
     for title, group in groups:
-        out.append(f"<h3 class='ev-group'>{e(title)} <span>({len(group)})</span></h3>")
-        # a decided group whose items all carry the same review says it once, above the rows
-        reviews: set[str] = set()
         if title == "Evidence the expert already decided" and len(group) > 1:
-            reviews = {review_label(conn, x) for x in group}
-        said_once = len(reviews) == 1
-        if said_once:
-            out.append(
-                f"<p class='ev-review ev-said'><strong>Review, all {len(group)}:</strong> "
-                f"{next(iter(reviews))}</p>"
-            )
-        shown_on = None
-        order = {a.id: i for i, a in enumerate(st.assumptions)}
-        for x in sorted(group, key=lambda x: order.get(x.assumption_id, len(order))):
-            a = by_assumption.get(x.assumption_id)
-            if a is not None and a.id != shown_on:
-                out.append(f"<p class='ev-asm'>Assumption: {plain_ids(conn, a.text)}</p>")
-                shown_on = a.id
-            out.append(
-                evidence_card(
-                    conn,
-                    page,
-                    x,
-                    st.last_reviewer.get(x.id),
-                    back,
-                    found,
-                    claim_id=c.id,
-                    flagged=x.id in flagged,
-                    run_id=st.run_id,
-                    confirm=title == CONTRADICTION_FOUND,
-                    around=AROUND,
-                    threads=threads,
-                    challenged=challenged,
-                    same_as=drawn.get(x.record_id),
-                    compact=True,
-                    review_said=said_once,
-                    sources=sources,
-                    row=of.get(x.record_id),
-                    times=around,
+            reviews = {review_words(conn, x) for x in group}
+            said_once = len(reviews) == 1
+            if said_once:
+                lead.append(
+                    f"<p class='ev-review ev-said'><strong>Review, all {len(group)}:</strong> "
+                    f"{next(iter(reviews))}</p>"
                 )
+
+    def card(x: EvidenceItem, title: str) -> str:
+        html = evidence_card(
+            conn,
+            page,
+            x,
+            st.last_reviewer.get(x.id),
+            back,
+            found,
+            claim_id=c.id,
+            flagged=x.id in flagged,
+            run_id=st.run_id,
+            confirm=title == CONTRADICTION_FOUND,
+            around=AROUND,
+            threads=threads,
+            challenged=challenged,
+            same_as=drawn.get(x.record_id),
+            compact=True,
+            review_said=said_once and title == "Evidence the expert already decided",
+            sources=sources,
+            row=of.get(x.record_id),
+            times=around,
+        )
+        drawn.setdefault(x.record_id, x.id)
+        return html
+
+    # in the page's order: the lines as "What has to be true" lists them, then each line's
+    # groups in their usual order, so "the item above" is above
+    for a in sorted(st.assumptions, key=lambda a: not a.is_core):
+        for title, group in groups:
+            mine = [x for x in group if x.assumption_id == a.id]
+            if not mine:
+                continue
+            under.setdefault(a.id, []).append(
+                f"<h3 class='ev-group'>{e(title)} <span>({len(mine)})</span></h3>"
             )
-            drawn.setdefault(x.record_id, x.id)
+            under[a.id].extend(card(x, title) for x in mine)
+    for title, group in groups:
+        rest = [x for x in group if x.assumption_id not in by_assumption]
+        if rest:
+            ev.append(f"<h3 class='ev-group'>{e(title)} <span>({len(rest)})</span></h3>")
+            ev.extend(card(x, title) for x in rest)
+    note = ""
     if groups:
-        # the cards give times and Excel rows in reading words: say once, above them, how to
-        # read them, the messages drawn around each record included
+        # the cards give times and Excel rows in reading words: say once, under the lines, how
+        # to read them, the messages drawn around each record included
         carded = [x for _, group in groups for x in group]
         how = screen_records.note(
             (of[x.record_id] for x in carded if x.record_id in of),
@@ -1815,11 +1855,23 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             also=(x.ref.source_id for x in carded),
             around=around,
         )
-        out.insert(
-            note_at,
-            f"<p class='muted cited-note'>{how}{' ' if how else ''}Each card's fold gives the "
-            "values as exported.</p>",
+        note = (
+            f"<p class='muted cited-note'>{how}{' ' if how else ''}Each item's Details fold "
+            "gives the values as exported.</p>"
         )
+    truths = _must_be_true(
+        conn,
+        st,
+        testability.used_repairs(conn, pipeline.view_run(conn)),
+        under=under,
+        lead="".join(lead),
+    )
+    if not truths:  # no assumptions: the evidence and the note stand on their own
+        ev[:0] = lead
+    out.insert(truths_at, truths + note)
+    if any(ev):
+        out.append("<h2 id='evidence'>Evidence</h2>")
+        out.extend(ev)
     hidden = [x for x in st.evidence if x.stance == Stance.IRRELEVANT]
     out.append("<div class='claim-more'>")
     if hidden:
@@ -1914,11 +1966,16 @@ def _carrier_line(conn: sqlite3.Connection, row: screen_records.Row | None) -> s
     )
 
 
-def _failed_check_records(conn: sqlite3.Connection, st: ClaimState) -> str:
+def _failed_check_records(
+    conn: sqlite3.Connection, st: ClaimState, nested: dict[str, list[str]] | None = None
+) -> str:
     """The records each failed check cites, as the evidence of a claim the rules contradict on
     that check, so the page never says "no evidence" beside a contradiction. Display only: the
     check, its records and the verdict are as stored. One row a record, in reading words; the
-    values as exported (UTC, the time as printed, the record id) fold under the table."""
+    values as exported (UTC, the time as printed, the record id) fold under the table.
+    nested: a check whose assumption is in st.assumptions puts its block there, under that
+    assumption's key, without repeating the assumption (the page draws it under that line);
+    the rest are returned."""
     by_assumption = {a.id: a for a in st.assumptions}
     sources = screen_records.Sources(conn)
     out = []
@@ -1927,13 +1984,14 @@ def _failed_check_records(conn: sqlite3.Connection, st: ClaimState) -> str:
             continue
         a = by_assumption.get(ch.assumption_id)
         n = len(ch.record_ids)
+        here = nested is not None and a is not None
         # the line above the table speaks for every record the heading counts, so it is taken
         # over all of them; the table draws the first few
         cited = screen_records.record_rows(conn, ch.record_ids, sources=sources)
         rows = cited[:FAILED_CITED_SHOWN]
         assumed = (
             f"<p class='muted cited-note'>Assumption: {plain_ids(conn, a.text)}</p>"
-            if a is not None
+            if a is not None and not here
             else ""
         )
         same = screen_records.shared(cited, sources)
@@ -2022,7 +2080,7 @@ def _failed_check_records(conn: sqlite3.Connection, st: ClaimState) -> str:
             else ""
         )
         more = n - FAILED_CITED_SHOWN
-        out.append(
+        block = (
             f"<h3 class='ev-group'>{heading} the failed check cites ({n})</h3>"
             f"{assumed}<p class='muted cited-note'>{note}</p>"
             + screen_records.table(
@@ -2046,6 +2104,10 @@ def _failed_check_records(conn: sqlite3.Connection, st: ClaimState) -> str:
                 else ""
             )
         )
+        if here:
+            nested.setdefault(ch.assumption_id, []).append(block)
+        else:
+            out.append(block)
     return "".join(out)
 
 
@@ -2075,13 +2137,31 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     plain = why.lines(
         conn, d.reasons, st.assumptions, st.checks, st.evidence, names=names, href=href
     )
+
+    # the plain lines are the answer to "why", so they show under the verdict. A line that only
+    # says a part is backed, and by what, repeats that part's line under "What has to be true"
+    # ("Records found"): those fold, and the reasons as the rules stored them stay one click away
+    def backed(ln: why.Line) -> bool:
+        return all(r.startswith("Rule 2:") and " covered at tier " in r for r in ln.reasons)
+
+    shown = [ln for ln in plain if not backed(ln)] or plain
+    folded = [ln for ln in plain if ln not in shown]
     return (
-        "<details class='why'><summary>Why</summary><ul class='why-lines'>"
-        + "".join(f"<li>{ln.html}</li>" for ln in plain)
-        + "</ul><details class='why-tech'><summary>Technical details</summary><ul>"
+        "<div class='why'><h3 class='vh'>Why</h3><ul class='why-lines'>"
+        + "".join(f"<li>{ln.html}</li>" for ln in shown)
+        + "</ul>"
+        + (
+            f"<details class='why-tech why-parts'><summary>How each part is shown "
+            f"({len(folded)})</summary><ul class='why-lines'>"
+            + "".join(f"<li>{ln.html}</li>" for ln in folded)
+            + "</ul></details>"
+            if folded
+            else ""
+        )
+        + "<details class='why-tech'><summary>Technical details</summary><ul>"
         + "".join(f"<li>{names.cite(r)}</li>" for r in d.reasons)
         + f"</ul><p class='muted'>Rule version {e(d.rule_version)}, run "
-        f"{e(d.pipeline_run_id)}.</p></details></details>"
+        f"{e(d.pipeline_run_id)}.</p></details></div>"
     )
 
 
@@ -2262,11 +2342,16 @@ def _must_be_true(
     conn: sqlite3.Connection,
     st: ClaimState,
     repaired: dict[str, testability.Used] | None = None,
+    under: dict[str, list[str]] | None = None,
+    lead: str = "",
 ) -> str:
     """What has to be true for the claim, one line per assumption, core ones first, with what the
     verdict rules found. Read from the stored coverage; it decides nothing. `repaired`: the
     assumptions the shown audit took from the testability step under an examiner's acceptance
-    (testability.used_repairs, as the report reads it)."""
+    (testability.used_repairs, as the report reads it). `under`: each assumption's evidence on
+    the claim page, drawn under its line, so the assumption is written once. `lead`: what the
+    page says once above the lines (a review every decided item shares)."""
+    under = under or {}
     repaired = repaired or {}
     if not st.assumptions:
         return ""
@@ -2309,10 +2394,12 @@ def _must_be_true(
             f"<li class='{mark}'{tier_attr}><span class='mark'></span>"
             f"<div><div>{plain_ids(conn, a.text)}</div>"
             f"<div class='meta'>{e(GAP_TOPICS[a.kind])} · {e(role)}</div></div>"
-            f"<span class='said'>{e(said_)}</span></li>"
+            f"<span class='said'>{e(said_)}</span>"
+            + (f"<div class='asm-ev'>{''.join(under[a.id])}</div>" if under.get(a.id) else "")
+            + "</li>"
         )
     return (
-        "<section class='truths'><h2>What has to be true</h2>"
+        f"<section class='truths'><h2>What has to be true</h2>{lead}"
         f"<ul class='checklist'>{''.join(rows)}</ul></section>"
     )
 
