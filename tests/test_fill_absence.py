@@ -564,6 +564,9 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
     [
         "PETROV had no contact with REYES on March 7, 2026 or March 14, 2026.",
         "PETROV had no contact with REYES on March 7 and March 14, 2026.",
+        # a month beside the day (CodeRabbit on #287)
+        "PETROV had no contact with REYES on March 7, 2026 or in April 2026.",
+        "PETROV had no contact with REYES in March 2026 and in April 2026.",
     ],
 )
 def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):

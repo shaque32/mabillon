@@ -2323,13 +2323,21 @@ _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
 
 
 def one_absence_period(bare: str) -> bool:
-    """True when a no-contact claim writes at most one date match, and that match is one day
-    or one range: "from March 7 to March 14, 2026", "between March 7 and March 14, 2026".
+    """True when a no-contact claim writes at most one period, a date match or a month, and
+    a date match is one day or one range: "from March 7 to March 14, 2026", "between March 7
+    and March 14, 2026".
     Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), or two days joined
     by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
     range), are days or ranges the one window may not cover (CodeRabbit on #287)."""
     dates = list(_DATE_RE.finditer(bare))
-    if len(dates) > 1:
+    # a month beside a day or another month ("on March 7, 2026 or in April 2026", "in January
+    # 2024 and February 2024", "from January 2024 to March 2024") is a second period too
+    months = [
+        m
+        for m in _MONTH_YEAR_RE.finditer(bare)
+        if not any(d.start() <= m.start() < d.end() for d in dates)
+    ]
+    if len(dates) + len(months) > 1:
         return False
     if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
         return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))
