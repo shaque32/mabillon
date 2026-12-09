@@ -599,6 +599,21 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
     assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]
 
 
+@pytest.mark.parametrize(
+    "claim",
+    [
+        'There were no "calls" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+        'There were no "texts" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+    ],
+)
+def test_a_quoted_kind_of_contact_never_makes_an_absence_of_every_kind(conn, claim):
+    # With no parties or channels from the model, `_absence_parties` reads the claim; with
+    # the quoted noun blanked it read as contact of every kind, so a text that day would fail
+    # a claim about calls (CodeRabbit on #287).
+    made, filler = build(conn, claim, P(phones=["TARGET PHONE"], window=MARCH_7))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
 def test_a_call_log_month_is_plain_only_when_it_is_the_claims_one_period(conn):
     # One month is the window `_window` reads; two, or a month beside a day, may be two
     # ranges one window does not cover, so their words stay and the claim says more than plain
