@@ -29,11 +29,12 @@
   V043 and V164 stay open on a voicemail row with no number in the window. `make eval`: gated
   numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
   unreviewed run moves one claim from unproven to contradicted (aggregate only).
-- Open: the signed keys of case04, case05 and case06 hold C45 ("spoke by phone for about ten
-  minutes", their only call 45 s) as unproven with an inconclusive time row; under P1 it is
-  contradicted. The drafts and their tests are moved; the signed copies in eval/gold/ need
-  Arsh's re-sign (exact diff in baker/plans/v5-accuracy-patches/p1-gold-resign-case04-06.diff),
-  and so does one case02 sheet row (C08 record_time), which no agent may read. A curated report
+- Re-signed: the signed keys of case04, case05 and case06 held C45 ("spoke by phone for about
+  ten minutes", their only call 45 to 50 s) as unproven with an inconclusive time row; under P1
+  it is contradicted with a failed time row. Arsh approved re-signing those rows on 2026-12-09
+  (labeled_by kept), applied verbatim with the drafts, keys and their tests.
+- Open: case02's C08 record_time sheet row (a 62 s call where the claim says about ten
+  minutes) now fails; its re-sign waits for Arsh's "approved" on the exact wording. A curated report
   may omit the call the claim describes; the policy fails it anyway and the detail says so.
   Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
