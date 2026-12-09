@@ -2614,7 +2614,9 @@ def new_claim_page(
     n = 1
     while f"C{n:02d}" in ids:
         n += 1
-    chosen = draft.get("paragraph") or (paras[0][0] if paras else "")
+    # nothing is picked until the expert picks: the first entry is often the document's title,
+    # and a claim filed under it would cite the wrong text (a refused add keeps its pick)
+    chosen = draft.get("paragraph", "")
     groups: dict[str, list[str]] = {}
     for pid, pg, no, label, text, title in paras:
         groups.setdefault(title or "", []).append(

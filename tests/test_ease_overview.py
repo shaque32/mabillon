@@ -78,3 +78,12 @@ def test_a_refused_add_comes_back_to_the_refilled_form_not_the_case_page(app):  
     assert r.status == 303 and r.header("location") == "/claim/new"
     again = get(app, "/claim/new")
     assert "A claim with a used id.</textarea>" in again and "C05" in again
+
+
+def test_add_a_claim_picks_no_paragraph_for_the_expert(app):  # noqa: F811
+    """Before, the first entry was picked, which in the demo is the document's title line; a claim
+    added without a look cited it. Now nothing is picked and the browser asks for one."""
+    form = get(app, "/claim/new")
+    picks = re.findall(r"<input type='radio' name='paragraph'[^>]*>", form)
+    assert len(picks) > 10 and not any(" checked" in p for p in picks)
+    assert all(" required" in p for p in picks)
