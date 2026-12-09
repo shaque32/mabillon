@@ -7,8 +7,9 @@
   call log) (Greptile on #253:
   "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18
   (`core/audit/assumption_filler.py`, `calls_alone`): when the claim's one kind of contact is
-  calls, written as the noun right after a determiner or a number in figures or words ("no
-  calls", "no call history", "thirteen calls"; never a first word "Call", which may be a verb),
+  calls, written as the noun right after a determiner, a number in figures, or a number word
+  from zero to ninety-nine (`_NUMBER_WORDS`; "one hundred calls" is refused) ("no calls", "no
+  call history", "thirteen calls"; never a first word "Call", which may be a verb),
   with no message
   word, no word for contact of any kind ("calls or communications"), no text message app or app word ("calls or SMS", "the Phone app", "on Phone", "telephone calls"), no
   quoted words, no "by phone", no side ("called", "did not call", "did not at all call", "calls from", "placed", "received", "incoming") and no
