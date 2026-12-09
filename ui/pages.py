@@ -423,8 +423,10 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     out.append(_record(conn, page, run, summary))
     # the notices sit together above the title, as the other pages show their banners, in one
     # quiet panel (ui/css/overview.py) rather than a box each; the demo's banner joins them, so
-    # the two first lines read as one stack under one hairline (ui/theme.py)
-    notices = page.stand_in + run_banner(conn, page, "/") + _format_notices(conn)
+    # the two first lines read as one stack under one hairline (ui/theme.py). The folded lines
+    # come first and together; a banner with something to do (re-run the verdicts) comes last,
+    # next to the page it acts on
+    notices = page.stand_in + _format_notices(conn) + run_banner(conn, page, "/")
     page.stand_in = ""
     if notices:
         notices = f"<div class='ov-notices'>{notices}</div>"

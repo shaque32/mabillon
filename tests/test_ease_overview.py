@@ -112,3 +112,16 @@ def test_the_request_letter_sits_beside_the_report_in_the_menu(app):  # noqa: F8
     assert sum(len(g) for g in pages.TAB_GROUPS) == 13
     nav = get(app, "/").split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
     assert nav.index(">Report<") < nav.index(">Request letter<") < nav.index("class='sep'")
+
+
+def test_on_the_case_page_a_banner_with_an_action_follows_the_folded_lines(app, monkeypatch):  # noqa: F811
+    """The demo line and the format line stay together at the top; "Verdicts are out of date",
+    with its button, comes after them, next to the page."""
+    from ui import pages
+
+    stale = "<div class='banner'><strong>Verdicts are out of date.</strong> marker</div>"
+    monkeypatch.setattr(pages, "run_banner", lambda conn, page, back: stale)
+    page = get(app, "/")
+    stack = page.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
+    demo_at, formats_at = stack.index("Demo case"), stack.index("untested export format")
+    assert demo_at < formats_at < stack.index("Verdicts are out of date")
