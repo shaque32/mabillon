@@ -87,3 +87,15 @@ def test_add_a_claim_picks_no_paragraph_for_the_expert(app):  # noqa: F811
     picks = re.findall(r"<input type='radio' name='paragraph'[^>]*>", form)
     assert len(picks) > 10 and not any(" checked" in p for p in picks)
     assert all(" required" in p for p in picks)
+
+
+def test_add_a_claim_keeps_its_button_near_the_fields():
+    """The form's lines take its whole width, so the claim id and its type share one row, and the
+    paragraph list's box is no taller than 0.4 of the window (shorter on a phone). Measured on the
+    demo at 1440x780: Add claim's bottom edge at 739 px, in view (it was below the fold)."""
+    from ui.css.claims import CSS
+
+    assert ".pg-newclaim form.box p { margin: 0 0 var(--s4); max-width: none; }" in CSS
+    assert ".pg-newclaim .para-list { max-height: min(22rem, 40vh);" in CSS
+    phone = CSS.rsplit("@media (max-width: 600px) {", 1)[1]  # last, so it wins over the base
+    assert ".pg-newclaim .para-list { max-height: 15rem; }" in phone
