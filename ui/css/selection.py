@@ -33,6 +33,13 @@ CSS = """
 .pg-selection nav.sel-jump li > .muted { font-size: var(--t1); line-height: var(--l1);
   white-space: nowrap; }
 
+/* the key to the messages: one wrapping line, each state drawn as a small bubble */
+.pg-selection p.sel-legend { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: var(--s2) var(--s4); max-width: none; margin: var(--s5) 0 0; font-size: var(--t1);
+  line-height: var(--l1); }
+.pg-selection p.sel-legend .bub { display: inline-block; max-width: none;
+  padding: 0 var(--s2); margin-right: var(--s1); }
+
 /* section headings read as headings, not small labels */
 .pg-selection > h3.eyebrow, .pg-selection > h3#paired-audit {
   font: 600 var(--t3)/var(--l3) var(--sans); margin: var(--s8) 0 var(--s2); }

@@ -30,3 +30,16 @@ def test_every_selection_card_ends_with_a_way_back_to_the_list(app):  # noqa: F8
     assert opens and page.count("<a class='sel-up' href='#sel-jump'>Back to the list</a>") == opens
     # the link to the conversation is unchanged, the way back sits beside it
     assert "<p class='sel-go'><a href='/selection/context?id=" in page
+
+
+def test_a_one_line_key_says_what_each_kind_of_message_bubble_means(app):  # noqa: F811
+    page = get(app, "/selection")
+    key = page.split("<p class='sel-legend'>", 1)[1].split("</p>", 1)[0]
+    # drawn with the same classes the messages use, so it looks like what it explains
+    for cls in ("bub pick", "bub left", "bub dim", "bub out"):
+        assert f"<span class='{cls}'>" in key
+    assert page.index("sel-legend") < page.index("<section class='sel-unit'")
+    assert (
+        page.count("<p class='sel-legend'>") == 1
+    )  # once, above the first card, not on every card
+    assert "sent from this phone" in visible(key)

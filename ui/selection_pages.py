@@ -156,14 +156,28 @@ def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paire
     )
 
 
+# What the message bubbles mean, in one line above the first card, drawn with the bubbles' own
+# classes so the key looks exactly like what it explains. Each state also says its own words
+# on the message itself ("Quoted in ¶6", "Not quoted"), so the key only saves reading them.
+LEGEND = (
+    "<p class='sel-legend'><span class='muted'>Key:</span>"
+    "<span><span class='bub pick'>Quoted</span> by the paragraph or exhibit</span>"
+    "<span><span class='bub left'>Not quoted</span> same exchange, left out</span>"
+    "<span><span class='bub dim'><span class='body'>Grey text</span></span> outside the "
+    "exchange</span>"
+    "<span><span class='bub out'>On the right</span> sent from this phone</span></p>"
+)
+
+
 # Each card's last line: open the message in its whole conversation. The screen sets a way
 # back to the list beside it, so a card read at the bottom of the page is not a dead end.
 OPEN_LINK = re.compile(r"<p><a href='([^']*)'>Open in the conversation</a></p>")
 
 
 def _arranged(html: str, jump: str) -> str:
-    """The selection audit with the list of paragraphs above the first card, each card ending
-    with a way back to it, and the table of paragraphs with no quote placed given an anchor."""
+    """The selection audit with the list of paragraphs and the key to the messages above the
+    first card, each card ending with a way back to it, and the table of paragraphs with no
+    quote placed given an anchor."""
     html = html.replace(UNPLACED_HEAD, UNPLACED_HEAD.replace("<h4>", "<h4 id='sel-unplaced'>"), 1)
     head, sep, rest = html.partition("<h3 class='eyebrow'>")
     if not sep or not jump:
@@ -175,7 +189,7 @@ def _arranged(html: str, jump: str) -> str:
         ),
         rest,
     )
-    return head + jump + sep + rest
+    return head + jump + LEGEND + sep + rest
 
 
 def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> str:
