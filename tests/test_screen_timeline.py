@@ -65,6 +65,12 @@ def _row(page: str, stated_id: str) -> str:
     return re.split(r"</li>(?:<li(?: class='flag')? id='|</ol>)", rest, maxsplit=1)[0]
 
 
+def _far(c) -> bool:  # noqa: ANN001
+    """A record the screen may fold in a row that matches: known to be further off, and not
+    one a note about its printed clock speaks of."""
+    return c.status == "differs" and not c.order_conflict and not c.printed_parts
+
+
 def _shown(row) -> list:  # noqa: ANN001
     return [c for lk in row.links for c in lk.shown] + list(row.nearby)
 
@@ -189,7 +195,7 @@ def test_a_row_that_matches_folds_the_records_further_off(app, views) -> None:
     for row in views.rows:
         mine = _row(page, row.stated.id)
         for lk in row.links:
-            off = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+            off = [c for c in lk.shown if _far(c)]
             at = [c for c in lk.shown if c not in off]
             if row.status != "matches" or lk.relation != "at" or not lk.ok or not off:
                 continue
@@ -223,7 +229,7 @@ def _matching_at_link(views):  # noqa: ANN001, ANN202
     """A demo row that matches, with a link that folds records further off."""
     for row in views.rows:
         for lk in row.links:
-            far = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+            far = [c for c in lk.shown if _far(c)]
             if row.status == "matches" and lk.relation == "at" and lk.ok and far:
                 return row, lk, far
     raise AssertionError("the demo case has no matching row with a record further off")
@@ -251,6 +257,35 @@ def test_only_a_record_known_to_be_further_off_folds(views, conn) -> None:
         assert report.compared_how(unknown) in in_view
         n = lk.total - len(lk.shown) + len(far) - 1
         assert (f"<summary>{n} more, {timeline_rows.FURTHER}</summary>" in block) is (n > 0)
+        if status == "no_time" and unknown.record.ts_raw:
+            # with no time read, the line leads with the value the source printed
+            lone = dataclasses.replace(unknown.record, ts_utc=None)
+            line = timeline_rows.compared_line(dataclasses.replace(unknown, record=lone), sources)
+            assert line.startswith(f"<li>Printed {q(lone.ts_raw)}: ")
+    # a record the row's note about a printed clock speaks of stays in view, with that value
+    noted = dataclasses.replace(far[0], printed_parts=(("The report printed ", False),))
+    swapped = tuple(noted if c is far[0] else c for c in lk.shown)
+    block = timeline_rows.link_block(row, dataclasses.replace(lk, shown=swapped), sources)
+    in_view = re.sub(r"<details.*?</details>", "", block, flags=re.S)
+    assert f", printed {q(noted.record.ts_raw)}: {report.compared_how(noted)}" in in_view
+
+
+def test_one_record_left_unlisted_reads_in_the_singular() -> None:
+    assert timeline_rows._others(1) == "1 other is"
+    assert timeline_rows._others(3) == "The other 3 are"
+
+
+def test_the_demos_printed_clock_note_has_its_printed_value_beside_the_record(app, views) -> None:
+    page = _get(app, "/timeline")
+    seen = 0
+    for row in views.rows:
+        mine = _row(page, row.stated.id)
+        in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
+        for c in _shown(row):
+            printed = f", printed {q(c.record.ts_raw)}: "
+            assert (printed in in_view) is bool(c.printed_parts and c.record.ts_raw)
+            seen += bool(c.printed_parts)
+    assert seen
 
 
 def test_a_message_opens_in_its_conversation_and_a_call_reads_in_words(app, views) -> None:

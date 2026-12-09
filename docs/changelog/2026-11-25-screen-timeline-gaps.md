@@ -29,19 +29,27 @@
     "Either side" gives each record's file and Excel row as a link to its conversation; the
     report's own sentence with their times and record ids, and the stored UTC values, are in the
     card's fold.
-  - `core/report/timeline.py`: no output change. The sentences the screen repeats word for word
-    are now public helpers both renderers call (`read_as`, `status_chip`, `summary_html`,
-    `notes_html`, `compared_how`, `link_head`, `gap_what`, `gap_facts`), so the screen cannot
-    drift from the report's wording. `gap_lists` there is removed: the screen was its only
-    caller and now draws its own cards; the report section never used it.
+  - `core/report/timeline.py`: no output change. The sentences that state a finding are now
+    public helpers both renderers call (`read_as`, `status_chip`, `compared_how`, `link_head`,
+    `gap_what`, `gap_facts`, `strip_block`), so the screen cannot drift from the report on
+    them. A row's summary and notes are not shared that way: the screen draws the row's own
+    parts again with their times in reading words, and three fixed labels ("Records around
+    it", "Records the phones hold in this time", "No quiet stretch meets the settings") are
+    copies. `gap_lists` there is removed: the screen was its only caller and now draws its own
+    cards; the report section never used it.
+  - The time as the source printed it is in the fold, except where the line in view needs
+    it: a record with no usable time leads with "Printed ...", and a record the row's note
+    about a printed clock speaks of keeps ", printed ..." beside its time and is never folded.
+  - At 760 px and under a row's parts stack; the column names are kept for screen readers and
+    the records are headed "Phone records".
 - Where: PR #291 (branch `claude/project-thread-4qhfdg`).
-- Verified: `tests/test_screen_timeline.py` (21 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_timeline.py` (23 tests, synthetic demo case, cloud container,
   2026-12-09 on main bbe1a89): every status, every "how far off" phrase and every link heading
   on the screen is the report's; every time, printed time, locator and record id the report
   prints for a row is on that row, with the stored UTC value beside it; the "Read as" line is on
   every row once, in view on a row that differs or was not compared; only a record known to be
-  further off folds (not one with no usable time or zone, and none on a link that states an
-  order); every card keeps its Searched line; the report section still prints its own full
+  further off folds (not one with no usable time or zone, not one a printed-clock note speaks
+  of, and none on a link that states an order); every card keeps its Searched line; the report section still prints its own full
   rows. The report's timeline section and its row fragment hash the same on main and on this
   branch on the demo case (2026-12-09). On the demo case at 1440 px wide the Timeline page goes from 3,782 px to
   3,414 px tall and Gaps from 3,897 px to 3,713 px; at 390 px, 7,515 to 6,011 and 6,170 to

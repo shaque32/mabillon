@@ -159,10 +159,21 @@ def _what(r: Record) -> str:
 
 def compared_line(c: Compared, sources: screen_records.Sources) -> str:
     """One record against the stated time: when, how far off (the report's own words), what
-    it says and where it sits in its file."""
+    it says and where it sits in its file. The time as the source printed it is in the row's
+    fold, except where the line needs it: on a record with no usable time, and on one the
+    row's note about a printed clock speaks of."""
     r = c.record
+    printed = f"printed {q(r.ts_raw)}" if r.ts_raw else ""
+    if r.ts_utc is None:
+        # no time was read: the value the source printed is all there is to show for it
+        lead = f"P{printed[1:]}: " if printed else ""
+    elif c.printed_parts and printed:
+        # the row's note speaks of this record's printed clock: keep that value beside it
+        lead = f"{clock(r)}, {printed}: "
+    else:
+        lead = f"{clock(r)}: "
     return (
-        f"<li>{clock(r)}: {compared_how(c)}<br>{_what(r)} "
+        f"<li>{lead}{compared_how(c)}<br>{_what(r)} "
         f"<span class='meta'>{place(r, sources)}</span></li>"
     )
 
@@ -172,13 +183,22 @@ def _in_view(row: TimelineRow, lk: Link) -> tuple[list[Compared], list[Compared]
     document ties to the stated time itself ("at"), a record further off than the tolerance is
     another message with the same words or another call with the same number, not the one the
     sentence names: it folds away when the link has a record at the stated time. Only such a
-    record folds. A record with no usable time or no zone stays in view, since it is not known
-    to be further off; a link that states an order ("after", "before", a sequence) keeps every
-    record in view, since closeness is not what it tests; and so does a flagged row."""
+    record folds. These stay in view: a record with no usable time or no zone, since it is not
+    known to be further off; one the row's note about a printed clock speaks of; every record
+    of a link that states an order ("after", "before", a sequence), since closeness is not
+    what it tests; and every record of a flagged row."""
     if row.status != "matches" or lk.relation != "at" or not lk.ok:
         return list(lk.shown), []
-    far = [c for c in lk.shown if c.status == "differs" and not c.order_conflict]
+    far = [
+        c
+        for c in lk.shown
+        if c.status == "differs" and not c.order_conflict and not c.printed_parts
+    ]
     return [c for c in lk.shown if c not in far], far
+
+
+def _others(n: int) -> str:
+    return "1 other is" if n == 1 else f"The other {n} are"
 
 
 def link_block(row: TimelineRow, lk: Link, sources: screen_records.Sources) -> str:
@@ -193,8 +213,7 @@ def link_block(row: TimelineRow, lk: Link, sources: screen_records.Sources) -> s
             f"<details><summary>{len(folded) + unlisted} more, {FURTHER}</summary>"
             f"<ul>{rest}</ul>"
             + (
-                f"<div class='meta'>The other {unlisted} are not listed, here or in the "
-                "report.</div>"
+                f"<div class='meta'>{_others(unlisted)} not listed, here or in the report.</div>"
                 if unlisted
                 else ""
             )

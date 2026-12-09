@@ -103,7 +103,10 @@ CSS = """
 
 @media (max-width: 760px) {
   .tl > li { grid-template-columns: minmax(0, 1fr); }
-  .tl-head { display: none; }
+  .tl-head { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
+  .tl .recs::before { content: "Phone records"; display: block; color: var(--muted);
+    font-size: var(--t1); line-height: var(--l1); }
   .tl .st { order: -1; flex-direction: row; align-items: baseline; gap: var(--s2); }
 }
 @media (max-width: 600px) {

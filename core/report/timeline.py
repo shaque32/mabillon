@@ -1,7 +1,8 @@
 """The Timeline check and the quiet stretches in HTML, for the report. The review screen draws
-its own shorter rows and cards (ui/timeline_rows.py) and takes every sentence that states a
-finding from the public helpers here (read_as, status_chip, summary_html, notes_html,
-compared_how, link_head, gap_what, gap_facts, strip_block), so the two never disagree.
+its own shorter rows and cards (ui/timeline_rows.py) and takes the sentences that state a
+finding from the public helpers here (read_as, status_chip, compared_how, link_head, gap_what,
+gap_facts, strip_block), so the two never disagree on them. A row's summary and notes are the
+row's own parts (TimelineRow.summary_parts, note_parts), which each renderer draws.
 
 Everything cited (government document text, message bodies, call parties, thread titles, file
 names) goes through q(), so the forbidden-word check can tell it from the tool's own words.
