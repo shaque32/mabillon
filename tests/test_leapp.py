@@ -607,6 +607,32 @@ def test_an_mms_keeps_every_receiver_it_names(tmp_path: Path) -> None:
     assert [g[0][-4:] for g in got] == ["0003", "0004", "0005"]
 
 
+def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
+    # importer 0.4.0: Android writes the phone's own line as a sent MMS's From, so that account
+    # is one of the phone's own (device_id set), as a received MMS's From never is.
+    lv = _android()
+    for msg_id, direction, frm in (
+        ("78", "Sent", "+15550000009"),
+        ("79", "Received", "+15550000006"),
+    ):
+        lv.add(
+            "get_sms_mms_mms",
+            **{"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+               "Direction": direction, "From Address": frm, "To Address": "+15550000003",
+               "Body": "pic"},
+        )  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    got = dict(
+        conn.execute(
+            "SELECT m.direction, a.device_id FROM messages m JOIN accounts a"
+            " ON a.id = m.sender_account_id WHERE m.locator LIKE '%msg_id=7_'"
+        ).fetchall()
+    )
+    dev = conn.execute("SELECT id FROM devices").fetchone()[0]
+    assert got == {"outgoing": dev, "incoming": None}
+
+
 @pytest.mark.parametrize(
     ("values", "zone"), [(["UTC"], "UTC"), (["UTC", "America/New_York"], None)]
 )

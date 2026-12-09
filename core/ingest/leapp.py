@@ -110,7 +110,7 @@ from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.3.0"
+IMPORTER_VERSION = "0.4.0"  # 0.4.0: a sent MMS's From is the phone's own account
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -913,7 +913,14 @@ def _android_mms(c: _Ctx) -> None:
             # names receivers may leave it out; like a received SMS, it stores none and the
             # checks hold it open as possibly to anyone (Claude review, #264).
             to = []
-        sender = _party(frm) if frm and frm.lower() != "insert-address-token" else None
+        # A sent MMS's From is the phone's own line (Android writes it there, or the token
+        # below), so its account is one of the phone's own, as iLEAPP's Destination Caller ID is
+        # for a sent iMessage; the device_owner stipulation then reads it as the owner's.
+        sender = (
+            _party(frm, owner=direction is MessageDirection.OUTGOING)
+            if frm and frm.lower() != "insert-address-token"
+            else None
+        )
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)
