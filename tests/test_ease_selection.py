@@ -93,3 +93,11 @@ def test_the_match_page_repeats_its_way_back_under_the_conversation(app):  # noq
     backs = re.findall(r"<p class='back[^']*'><a href='([^']*)'>Back to ", page)
     assert len(backs) == 2 and backs[0] == backs[1]
     assert page.rindex("Back to ") > page.index("<table")  # the second one under the rows
+
+
+def test_a_conversation_stacks_each_row_at_phone_width_so_the_message_shows(app):  # noqa: F811
+    page = get(app, "/exhibits")  # the screen's stylesheet is the same on every page
+    rule = page.split(".pg-match table.recs tr, .pg-context table.recs tr {", 1)[1]
+    assert '"what what what"' in rule.split("}", 1)[0]  # the message gets the whole width
+    # only on these two pages: the claim page's tables are left as they are
+    assert ".pg-claim table.recs" not in page.split("A conversation on a phone", 1)[1][:3000]

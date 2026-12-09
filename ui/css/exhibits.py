@@ -110,4 +110,29 @@ table.ctx tr.target td:nth-child(6) { font-weight: 600; }
 table.ctx strong.warn { display: inline-block; margin-top: var(--s1); font-size: var(--t1);
   line-height: var(--l1); }
 details.related { margin: var(--s5) 0 var(--s2); }
+
+/* A conversation on a phone (the match page and a message in its conversation): a five-column
+   table scrolled sideways hid the message itself, so each row stacks instead: the date when it
+   changes, then the time, the sender and the row in the file on one line, the message under
+   them across the width. The header row stays for screen readers. */
+@media (max-width: 600px) {
+  .pg-match table.recs, .pg-context table.recs,
+  .pg-match table.recs tbody, .pg-context table.recs tbody { display: block; overflow: visible; }
+  .pg-match table.recs thead, .pg-context table.recs thead { position: absolute; width: 1px;
+    height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pg-match table.recs tr, .pg-context table.recs tr { display: grid; gap: 0 var(--s3);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "d d d" "t from src" "what what what" "tier tier tier";
+    padding: var(--s2); border-bottom: 1px solid var(--line); }
+  .pg-match table.recs td, .pg-context table.recs td { display: block; padding: 0; border: 0;
+    min-width: 0; }
+  .pg-match table.recs td.d, .pg-context table.recs td.d { grid-area: d; }
+  .pg-match table.recs td.d:empty, .pg-context table.recs td.d:empty { display: none; }
+  .pg-match table.recs td.t, .pg-context table.recs td.t { grid-area: t; }
+  .pg-match table.recs td.from, .pg-context table.recs td.from { grid-area: from; }
+  .pg-match table.recs td.src, .pg-context table.recs td.src { grid-area: src; }
+  .pg-match table.recs td.what, .pg-context table.recs td.what { grid-area: what; }
+  .pg-match table.recs td.tier, .pg-context table.recs td.tier { grid-area: tier; }
+  .pg-match table.recs tr.target, .pg-context table.recs tr.target { background: var(--line); }
+}
 """
