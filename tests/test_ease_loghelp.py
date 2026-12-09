@@ -34,3 +34,13 @@ def test_newest_200_or_all_shows_only_when_there_are_more_than_200(app, monkeypa
     bar = longer.split("<div class='logbar'>", 1)[1].split("</div>", 1)[0]
     assert "<span class='on' aria-current='true'>Newest 200</span>" in bar
     assert "All " in bar and "?all=1'>All " in bar
+
+
+def test_a_long_evidence_id_in_the_trail_wraps_on_a_phone():
+    # at 390 px an evidence id such as ev:asm:C05:sender:...|msg:item1:Chats!948|... widened
+    # the whole Activity page by about 90 px; in the stacked trail it now wraps in its line
+    from ui.css import activity as css
+
+    phone = css.CSS.split("@media (max-width: 600px)", 1)[1]
+    item = phone.split(".pg-activity .trail td:nth-child(5) {", 1)[1].split("}", 1)[0]
+    assert "overflow-wrap: anywhere" in item and "min-width: 0" in item
