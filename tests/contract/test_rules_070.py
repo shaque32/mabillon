@@ -77,3 +77,14 @@ def test_an_identity_label_still_blocks_under_0_7_0():
     flag = ev(2, SENDER, Stance.COMPLICATES, S.OPEN)
     d = decide([SENDER, TIME], [flag], [chk(SENDER, name="sender"), chk(TIME)], claim=COMMUNICATION)
     assert d.verdict is Verdict.UNPROVEN
+
+
+def test_the_invariants_accept_what_rule_3d2_supports():
+    """Claude review on #288: the invariant check must not refuse a 3d'' SUPPORTED, or the run
+    rolls back and stops on every such claim."""
+    from core.audit.invariants import _check_open_labels_on_checked
+
+    flag = ev(2, TIME, Stance.COMPLICATES, S.OPEN)
+    d = decide([TIME], [flag], [chk(TIME)], claim=TIMING)
+    assert d.verdict is Verdict.SUPPORTED
+    _check_open_labels_on_checked(TIMING, [TIME], [flag], [chk(TIME)])
