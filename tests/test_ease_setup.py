@@ -120,3 +120,21 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App):
     assert "Check the model now" in fold and "Check the model now" not in visible(page)
     post(own, "/cloud/case", mode="local")
     assert "<h3>The local model</h3>" in get(own, "/setup")
+
+
+# ---------------------------------------------------------------- audit progress
+
+
+def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F811
+    from ui.css import setup as setup_css
+
+    page = get(app, "/run")
+    table = page.split("<table class='runlist'>", 1)[1].split("</table>", 1)[0]
+    row = re.findall(r"<tr><td>.*?</tr>", table, re.S)[0]
+    # the counts say what they count when the header row is hidden
+    assert "<td data-label='Labeled'>" in row and "<td data-label='New model calls'>" in row
+    phone = setup_css.CSS.split("@media (max-width: 600px)", 1)[1]
+    assert "table.runlist thead" in phone and "clip-path: inset(50%)" in phone
+    assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
+    desktop = setup_css.CSS.split("@media")[0]
+    assert "attr(data-label)" in phone and "attr(data-label)" not in desktop

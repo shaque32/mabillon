@@ -4087,9 +4087,11 @@ def run_page(
             "<p class='muted'>Findings show here and on Claims once this run is the one on "
             "screen.</p>"
         )
+    # On a phone each row stacks (ui/css/setup.py): the claim and its finding on one line, the
+    # counts under it, each named by its data-label since the header row is hidden there.
     out.append(
-        "<table><thead><tr><th>#</th><th>Claim</th><th>State</th><th>Candidates labeled</th>"
-        "<th>New model calls</th><th>Finding</th></tr></thead>"
+        "<table class='runlist'><thead><tr><th>#</th><th>Claim</th><th>State</th>"
+        "<th>Candidates labeled</th><th>New model calls</th><th>Finding</th></tr></thead>"
     )
     paragraphs = dict(conn.execute("SELECT id, paragraph_id FROM claims"))
     for pos, cid, state, total, labeled, calls in rows:
@@ -4104,7 +4106,8 @@ def run_page(
         out.append(
             f"<tr><td>{pos}</td><td><a href='{e(link('/claim', id=cid))}'>"
             f"{e(claim_name(conn, cid, paragraphs.get(cid, '')))}</a></td>"
-            f"<td>{e(STATE_TEXT.get(state, state))}</td><td>{cands}</td><td>{calls}</td>"
+            f"<td>{e(STATE_TEXT.get(state, state))}</td>"
+            f"<td data-label='Labeled'>{cands}</td><td data-label='New model calls'>{calls}</td>"
             f"<td>{finding}</td></tr>"
         )
     out.append("</table>")

@@ -111,5 +111,20 @@ details.options > summary { color: var(--muted); }
   table.tidy .row-actions, table.tidy .row-actions form.inline { flex-wrap: wrap; }
   table.tidy .row-actions input[type=text] { flex: 1 1 160px; width: auto; }
   table.files .rec-note { max-width: none; }
+  /* Audit progress: the claim and its finding first, so the finding is never off-screen;
+     the state and counts on a small line under it, each count named by its data-label. */
+  table.runlist, table.runlist tbody { display: block; }
+  table.runlist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); }
+  table.runlist tbody tr { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr);
+    gap: var(--s1) var(--s3); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+  table.runlist tbody td { display: block; padding: 0; border: 0; grid-row: 2;
+    font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
+  table.runlist tbody td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; }
+  table.runlist tbody td:nth-child(2) { grid-column: 2; grid-row: 1; }
+  table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }
+  table.runlist tbody td:nth-child(2), table.runlist tbody td:nth-child(6) {
+    font-size: var(--t2); line-height: var(--l2); color: var(--ink); }
+  table.runlist tbody td[data-label]::before { content: attr(data-label) " "; }
 }
 """
