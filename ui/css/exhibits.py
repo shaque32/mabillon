@@ -18,6 +18,8 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
 .pg-exhibit p.back, .pg-match p.back, .pg-context p.back { margin: 0 0 var(--s3);
   font-size: var(--t1); line-height: var(--l1); }
 .pg-exhibit p.back a, .pg-match p.back a, .pg-context p.back a { color: var(--muted); }
+/* the same way back again under a long conversation, so its end is not a dead end */
+.pg-match p.back.end, .pg-context p.back.end { margin: var(--s5) 0 0; }
 
 /* Exhibits: the list, then one form with one main action */
 .pg-exhibits table.exhibits td.n { white-space: nowrap; }

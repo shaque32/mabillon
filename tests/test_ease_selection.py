@@ -3,7 +3,9 @@ action in view, a way to find one card on a long page and a way back from every 
 
 from __future__ import annotations
 
+import html
 import re
+from urllib.parse import unquote
 
 from tests.test_read_more import app, get, visible  # noqa: F401
 
@@ -50,3 +52,30 @@ def test_a_quoted_paragraph_wraps_as_one_paragraph_not_at_the_pdf_line_ends(app)
     assert ".sel-unit > blockquote .q { white-space: normal; }" in page
     # the words themselves are unchanged: the line end is still in the cited text
     assert "The package in\nthe message" in page
+
+
+def _card_links(page: str) -> dict[str, str]:
+    """Each Selection card's anchor and the href of its Open in the conversation link."""
+    out = {}
+    for card in page.split("<section class='sel-unit' id='")[1:]:
+        m = re.search(r"<a href='([^']*)'>Open in the conversation</a>", card)
+        if m:
+            out[card.split("'", 1)[0]] = html.unescape(m[1])
+    return out
+
+
+def test_the_conversation_page_leads_back_to_the_card_it_was_opened_from(app):  # noqa: F811
+    links = _card_links(get(app, "/selection"))
+    exhibit = next(a for a in links if "¶" not in a and a != "sel-tags")
+    for card in (next(iter(links)), exhibit):
+        path, _, query = links[card].partition("?")
+        params = dict(p.split("=", 1) for p in query.split("&"))
+        assert unquote(params["from"]) == card
+        page = get(app, path, **{k: unquote(v) for k, v in params.items()})
+        backs = re.findall(r"<p class='back[^']*'><a href='([^']*)'>([^<]*)", page)
+        assert len(backs) == 2  # above the conversation and again under it
+        assert all(html.unescape(href) == f"/selection#{card}" for href, _ in backs)
+    # opened with no card named, it still goes back to a card that picks the message
+    rid = unquote(links[next(iter(links))].split("id=", 1)[1].split("&", 1)[0])
+    page = get(app, "/selection/context", id=rid)
+    assert "<a href='/selection#sel-" in page and "in the selection audit</a>" in page

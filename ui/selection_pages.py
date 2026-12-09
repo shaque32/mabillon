@@ -13,11 +13,22 @@ pg-context) so its look lives in ui/css/selection.py.
 
 from __future__ import annotations
 
+import html as html_mod
 import re
 import sqlite3
+from urllib.parse import quote as urlquote
 
 from core.report.paired import paired_html
-from core.report.selection import INTRO, Links, anchor, mark_html, selection_html, totals
+from core.report.selection import (
+    INTRO,
+    Links,
+    anchor,
+    exhibit_name,
+    mark_html,
+    paragraph_name,
+    selection_html,
+    totals,
+)
 from core.restore.view import context_view
 from core.review.status import ClaimState, claim_states
 from core.selection.audit import SelectionAudit, Unit, selection_audit
@@ -171,6 +182,7 @@ LEGEND = (
 
 # Each card's last line: open the message in its whole conversation. The screen sets a way
 # back to the list beside it, so a card read at the bottom of the page is not a dead end.
+CARD_OPEN = "<section class='sel-unit' id='"
 OPEN_LINK = re.compile(r"<p><a href='([^']*)'>Open in the conversation</a></p>")
 
 
@@ -182,13 +194,18 @@ def _arranged(html: str, jump: str) -> str:
     head, sep, rest = html.partition("<h3 class='eyebrow'>")
     if not sep or not jump:
         return html
-    rest = OPEN_LINK.sub(
-        lambda m: (
-            f"<p class='sel-go'><a href='{m[1]}'>Open in the conversation</a>"
-            f"<a class='sel-up' href='#{JUMP_ID}'>Back to the list</a></p>"
-        ),
-        rest,
-    )
+    cards = rest.split(CARD_OPEN)
+    for i in range(1, len(cards)):
+        # the conversation page's way back returns to this card, not the top of the page
+        here = urlquote(html_mod.unescape(cards[i].split("'", 1)[0]), safe="")
+        cards[i] = OPEN_LINK.sub(
+            lambda m, here=here: (
+                f"<p class='sel-go'><a href='{m[1]}&amp;from={here}'>Open in the conversation</a>"
+                f"<a class='sel-up' href='#{JUMP_ID}'>Back to the list</a></p>"
+            ),
+            cards[i],
+        )
+    rest = CARD_OPEN.join(cards)
     return head + jump + LEGEND + sep + rest
 
 
@@ -215,23 +232,43 @@ def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> 
     return page.wrap("Selection audit", body)
 
 
-def context_page(conn: sqlite3.Connection, page: Page, record_id: str) -> str | None:
-    """One message in its conversation: 20 messages either side, and related threads."""
+def _back(units: list[Unit], came_from: str) -> str:
+    """The way back from a message's conversation: to the card the examiner opened it from
+    (came_from, that card's anchor, when it is one of the cards that pick this message), else
+    to the first card that picks it, else to the top of the selection audit."""
+    unit = next((u for u in units if anchor(u.id) == came_from), None)
+    unit = unit or next((u for u in units if u.kind == "document"), None)
+    unit = unit or next(iter(units), None)
+    if unit is None:
+        return "<a href='/selection'>Back to the selection audit</a>"
+    name = {
+        "document": paragraph_name(unit),
+        "exhibit": exhibit_name(unit.label, True),
+        "tags": "Examiner tags",
+    }[unit.kind]
+    return f"<a href='/selection#{e(anchor(unit.id))}'>Back to {name} in the selection audit</a>"
+
+
+def context_page(
+    conn: sqlite3.Connection, page: Page, record_id: str, came_from: str = ""
+) -> str | None:
+    """One message in its conversation: 20 messages either side, and related threads.
+    came_from: the anchor of the Selection card it was opened from, for the way back."""
     try:
         view = context_view(conn, record_id)
     except LookupError:
         return None
     marks = selection_audit(conn).marks().get(record_id, [])
+    back = _back([m.unit for m in marks], came_from)
     picked = (
         "<p class='picked'>This message: " + " ".join(mark_html(m) for m in marks) + "</p>"
         if marks
         else "<p class='muted'>Nothing in the selection picks this message.</p>"
     )
     body = (
-        "<div class='pg-context'><p class='back'><a href='/selection'>Back to the selection "
-        "audit</a></p><h1>Message in its conversation</h1>"
+        f"<div class='pg-context'><p class='back'>{back}</p><h1>Message in its conversation</h1>"
         + picked
         + conversation(conn, view)
-        + "</div>"
+        + f"<p class='back end'>{back}</p></div>"
     )
     return page.wrap("Message in its conversation", body, wide=True)

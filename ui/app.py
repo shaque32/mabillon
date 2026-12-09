@@ -635,7 +635,9 @@ class App:
         if p == "/selection":
             return self._html(selection_pages.selection_page(conn, page, self._timeline()))
         if p == "/selection/context":
-            body = selection_pages.context_page(conn, page, req.query.get("id", ""))
+            body = selection_pages.context_page(
+                conn, page, req.query.get("id", ""), req.query.get("from", "")
+            )
             return self._html(body) if body else self._not_found(page, "no such message")
         if p == "/request-letter":
             return self._html(restore_pages.letter_page(conn, page))
