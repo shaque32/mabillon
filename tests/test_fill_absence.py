@@ -529,6 +529,38 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
 @pytest.mark.parametrize(
     "claim",
     [
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026,"
+        " March 14, 2026, or March 21, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026,"
+        " March 14, 2026, or March 21, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026 or"
+        " March 14, 2026.",
+    ],
+)
+def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
+    # One window cannot cover a list of days: with the dates taken out as plain words, the
+    # model's one day survived and a call on another listed day went unread (CodeRabbit on
+    # #287). Only one date, or the two ends of one range, are a window's own words.
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_7)  # fmt: skip
+    made, filler = build(conn, claim, prop)
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
+def test_an_absence_over_a_two_date_range_reads_the_whole_range(conn):
+    claim = (
+        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7, 2026"
+        " to March 14, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.window.raw == "from March 7, 2026 to March 14, 2026", filler.drops
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
         'There were no "calls" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
         'There were no "texts" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
     ],

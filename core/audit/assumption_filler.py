@@ -2318,6 +2318,31 @@ _CALL_SCOPE_WORD_RE = re.compile(
 # (`_CALL_NOUN_BEFORE_RE` is defined after `_NUMBER_WORDS`, below.)
 
 
+# Two dates that are one range's ends: "between March 7, 2026 and March 14, 2026", "from
+# March 7, 2026 to March 14, 2026".
+_RANGE_START_BEFORE_RE = re.compile(r"\b(?:between|from)\s+$", re.IGNORECASE)
+_RANGE_JOIN_RE = re.compile(
+    r"\s*,?\s*(?:and|to|through|thru|until|till|-|\u2013|\u2014)\s*", re.IGNORECASE
+)
+
+
+def _absence_range_dates(bare: str) -> list[tuple[int, int]]:
+    """The spans of the dates a no-contact claim's one window reads: its one date, or the two
+    ends of one range. Any other set of dates ("on March 7, 2026, March 14, 2026, or March 21,
+    2026") is a list of days the one window may not cover, so no date is taken out and the
+    claim says more than plain contact (CodeRabbit on #287)."""
+    dates = list(_DATE_RE.finditer(bare))
+    if len(dates) == 1:
+        return [dates[0].span()]
+    if (
+        len(dates) == 2
+        and _RANGE_START_BEFORE_RE.search(bare[: dates[0].start()])
+        and _RANGE_JOIN_RE.fullmatch(bare[dates[0].end() : dates[1].start()])
+    ):
+        return [dates[0].span(), dates[1].span()]
+    return []
+
+
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
     "calls" right after a determiner or a number, never as the first word ("no call history
@@ -8253,7 +8278,7 @@ class LocalAssumptionFiller:
         phone's name, the party, the range's date and the case's app names are taken out.
         With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
         too ("no call history with", "logged no calls with")."""
-        cut = [*spans, *(m.span() for m in _DATE_RE.finditer(bare))]
+        cut = [*spans, *_absence_range_dates(bare)]
         months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
         if calls and len(months) == 1 and not _DATE_RE.search(bare):
             # "in January 2024": the window's one month, which `_window` reads and checks. Two
