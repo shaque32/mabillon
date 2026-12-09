@@ -300,14 +300,17 @@ def _check_open_labels_on_checked(
     evidence: list[EvidenceItem],
     checks: list[CheckResult],
 ) -> None:
-    """A checked SUPPORTED leaves open only what rule 3d' (rules 0.6.0) lets through: no
-    undismissed "contradicts", and each undismissed "complicates" open (no reviewer accepted
-    it), on a core time assumption whose checks all passed and named records, in a claim with
-    a core identity assumption."""
+    """A checked SUPPORTED leaves open only what rules 3d' (0.6.0) and 3d'' (0.7.0) let
+    through: no undismissed "contradicts", and each undismissed "complicates" open (no reviewer
+    accepted it), on a core time assumption whose checks all passed and named records, in a
+    claim with a core identity assumption or whose core assumptions name no person."""
     who = claim.id
     by_id = {a.id: a for a in assumptions}
     core = [a for a in assumptions if a.is_core]
-    has_identity = any(a.kind == AssumptionKind.IDENTITY for a in core)
+    # rule 3d'' (0.7.0): a claim naming no person has no who for an identity check to settle
+    has_identity = any(a.kind == AssumptionKind.IDENTITY for a in core) or not any(
+        a.params.person_ids for a in core
+    )
     for e in evidence:
         if e.status == EvidenceStatus.DISMISSED:
             continue

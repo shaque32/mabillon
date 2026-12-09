@@ -11,6 +11,9 @@
   carry a core identity assumption (rule 3e), so in practice this reaches timing and count
   claims. Why: v5 V063 ("The SECOND PHONE's call log records its outgoing call to ... at 5:40
   p.m.") stayed UNPROVEN on a model flag about a time the check had computed.
+  `core/audit/invariants.py` accepts the same case (Claude review on #288: without it every 3d''
+  SUPPORTED failed the invariant check, which rolls the claim back and stops the run), and
+  `docs/METHODS.md` describes 3d''.
 - Where: PR #288
 - Verified: free replay of stored filler answers and stored labels (no model call, $0, recount
   tool in baker/validation/coverage-recount, cloud container Linux x86_64, 2026-12-09), main
@@ -20,7 +23,12 @@
   `tests/contract/test_rules_070.py`; the 0.6.0 test for a claim without a core identity
   assumption now uses a time that names a person and still blocks. Eval and full suite: see
   the PR body.
-- Open: v5 is development data now (its key shaped this change), so the +1 overstates a fresh
+- Open: rule 3d'' reads `person_ids` only. A claim whose named person the filler bound only
+  through an account (a confirmed identity link or a phone-owner stipulation), with no core
+  identity assumption, would pass 3d'' with that person's account doubt unread; not seen on the
+  three replay phones (every timing or count claim there that names a person carries the
+  person in `person_ids`), and closing it needs Arsh's call (Claude review on #288). A 3d'' pass
+  shows the same "Rule 3d':" reason line as a 3d' pass. v5 is development data now (its key shaped this change), so the +1 overstates a fresh
   set; v6 measures it. A person named only on a non-core assumption does not keep the guard
   (rule 3d'' reads core assumptions, as 3d' does). Synthetic and public data, not real-case
   validation.
