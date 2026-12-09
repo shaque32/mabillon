@@ -982,3 +982,22 @@ def test_a_contact_repeated_under_another_assumption_is_called_a_contact(app, co
     assert _kind_word("contact:item1:Contacts!3#1") == "contact"
     assert _kind_word("call:item1:Call Log!9") == "call"
     assert _kind_word("acct:item1:Phone:+1") == "record"
+
+
+def test_a_counsel_review_says_counsel_not_an_expert() -> None:
+    import sqlite3
+    from types import SimpleNamespace
+
+    from ui.pages import review_words
+
+    db = sqlite3.connect(":memory:")
+    db.execute(
+        "CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,"
+        " reviewer TEXT, status TEXT, reason TEXT)"
+    )
+    db.execute(
+        "INSERT INTO evidence_reviews VALUES ('ev:1', 1, 'counsel', 'counsel:Lee',"
+        " 'counsel_accepted', 'fits the timeline')"
+    )
+    words = _text(review_words(db, SimpleNamespace(id="ev:1")))  # type: ignore[arg-type]
+    assert words == "Accepted by counsel Lee, not an expert: “fits the timeline”"
