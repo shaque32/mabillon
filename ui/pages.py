@@ -3454,8 +3454,15 @@ def setup_page(
                 encrypted=protection != "plain",
             )
         )
-        out.append("<h3>The local model</h3>")
-        out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
+        if local:
+            out.append("<h3>The local model</h3>")
+            out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
+        else:
+            # A case on Fast does not use the local model: its check folds away under one line.
+            out.append(
+                "<details class='fold' id='local-model'><summary>The local model: not used "
+                "while this case runs on Fast</summary>"
+            )
     if model_lines:
         out.append(
             "<ul>"
@@ -3482,6 +3489,8 @@ def setup_page(
             anchor="model",
         )
     )
+    if cloud is not None and not local:
+        out.append("</details>")
 
     out.append("<h2 id='run'>Run the audit</h2>")
     blocking = [r for r in ready if not r.ok and r.blocks and r.acknowledge is None]

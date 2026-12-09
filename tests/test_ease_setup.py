@@ -104,3 +104,19 @@ def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
         "Not chosen yet. Choose where this case&#x27;s AI runs before proposing claims or "
         "running the audit." in cloud_box
     )
+
+
+def test_the_local_model_folds_while_the_case_runs_on_fast(own: App):
+    post(own, "/expert", name="Dana Reyes")
+    page = get(own, "/setup")
+    assert "<h3>The local model</h3>" in page  # no choice yet: it may be needed
+    assert "Check the model now" in visible(page)
+    post(own, "/cloud/key", api_key=KEY)
+    post(own, "/cloud/case", mode="fast", allowed="1")
+    page = get(own, "/setup")
+    assert "<h3>The local model</h3>" not in page
+    fold = page.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
+    assert "The local model: not used while this case runs on Fast" in fold
+    assert "Check the model now" in fold and "Check the model now" not in visible(page)
+    post(own, "/cloud/case", mode="local")
+    assert "<h3>The local model</h3>" in get(own, "/setup")
