@@ -638,9 +638,10 @@ def test_an_exact_call_count_on_one_app_is_held_open_by_another_apps_call_with_t
         r = check(conn, "message_count", expected_count=2, count_op=op, **common)
         assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
         assert "1 calls on other apps are with an account of the same number" in r.detail
-        assert "call:p1:w" in r.detail
+        assert "call:p1:w" in r.detail and "call:p1:w" in r.record_ids
     r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "call:p1:w" not in r.record_ids
     # With no app named the count reads every app, so nothing is elsewhere.
     r = check(conn, "message_count", expected_count=3, count_op="ge",
               **{**common, "channels": ["call"]})  # fmt: skip

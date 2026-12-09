@@ -485,6 +485,9 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         " March 14, 2026.",
         'There were no calls or "communications" between the TARGET PHONE and (212) 555-0144'
         " on March 14, 2026.",
+        # a quoted app is masked where the claim's apps are read (CodeRabbit on #287)
+        'There were no "Telegram" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
         # a text message app, or the phone's own call app, beside calls (Claude review on #287)
         "There were no calls or SMS between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
         "There were no calls or iMessages between the TARGET PHONE and (212) 555-0144 on"

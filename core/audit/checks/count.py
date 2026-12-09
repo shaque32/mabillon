@@ -581,8 +581,10 @@ class CountCheck(TemplateCheck):
                 "A call count never fails: the log keeps calls that did not connect, and one call"
                 " can be stored twice"
             )
-        held_open = outcome is CheckOutcome.INCONCLUSIVE and unplaced and op != "ge"
-        ids = [r.id for r in counted + no_time + (unplaced if held_open else [])]
+        held_open = outcome is CheckOutcome.INCONCLUSIVE and op != "ge"
+        # The rows that hold an "exactly" or "at most" count open are records it rests on
+        # (CodeRabbit on #287).
+        ids = [r.id for r in counted + no_time + ((unplaced + elsewhere) if held_open else [])]
         return self.done(
             assumption_id,
             outcome,

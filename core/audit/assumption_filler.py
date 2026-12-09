@@ -2311,13 +2311,16 @@ def calls_alone(claim_text: str) -> bool:
     "calls" ("no call history with X", "four calls with X"), with no word for messages, for
     one side of a call or for one kind of call, no word for contact of any kind ("calls or
     communications"), no text message app or app word ("calls or SMS", "the Phone app",
-    "telephone calls"), and no "by phone" (which may be a text)."""
+    "telephone calls"), no quoted words, and no "by phone" (which may be a text)."""
     # Read with any quoted words too: a quoted word still narrows or widens the scope
     # ('no "missed" calls', 'no calls or "communications"'; CodeRabbit on #287).
     whole = _nfc(claim_text)
     words = [m.group(0) for m in _CALL_WORD_RE.finditer(whole)]
     return (
         bool(words)
+        # any quoted words: a quoted app ('no "Telegram" calls') is masked where the claim's
+        # apps are read, so a call-only scope is never taken beside a quote (CodeRabbit on #287)
+        and _unquoted(whole) == whole
         and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
         and not _MESSAGE_WORD_RE.search(whole)
         and not _CONTACT_WORD_RE.search(whole)
