@@ -1288,7 +1288,8 @@ def decided_row(
 
 def _records_note(conn: sqlite3.Connection, source_id: str, records: int) -> str:
     """Why Records differs from the rows the coverage line says were imported: rows kept as
-    accounts are not records, and one row can hold several records (a contact's two numbers)."""
+    accounts are not records, and one row can hold several records (a contact's two numbers).
+    Escaped text, "" when they match; Set up shows it in the file row's Read more."""
     row = conn.execute(
         "SELECT payload_json FROM source_coverage WHERE source_id = ?", (source_id,)
     ).fetchone()
@@ -1308,7 +1309,7 @@ def _records_note(conn: sqlite3.Connection, source_id: str, records: int) -> str
         parts.append(f"{extra} more from rows that hold two or more records (a contact's numbers)")
     elif extra < 0:
         parts.append(f"{-extra} row{'s' if extra != -1 else ''} not stored as records")
-    return f"<span class='muted rec-note'>{e('; '.join(parts))}</span>" if parts else ""
+    return e("; ".join(parts))
 
 
 _EXCEL_ROW = re.compile(r"^(?P<sheet>.+)!(?P<row>\d+)$")
@@ -3025,17 +3026,39 @@ def name_form(page: Page) -> str:
 # ---------------------------------------------------------------- set up and run
 
 
-def _import_coverage(conn: sqlite3.Connection, source_id: str) -> str:
+def _import_coverage(conn: sqlite3.Connection, source_id: str) -> tuple[str, str]:
     """What the import read and what it did not (core/ingest/coverage.py): the headline, then
-    the items to review. Text from the report goes through q()."""
+    the items to review. Text from the report goes through q(). Returns (shown, folded): a clean
+    import's headline ("Imported all ... Nothing needs review.") waits in the row's Read more;
+    a headline that says the format is unverified, that rows or parts were not imported or that
+    items wait for review stays in view, with its items."""
     s = import_coverage.summary(conn, source_id)
     if s is None:
-        return ""
+        return "", ""
+    clean = (
+        not s.attention
+        and not s.format_unverified
+        and s.headline.startswith("Imported all ")
+        and "not imported" not in s.headline
+    )
+    if clean:
+        return "", f"<p>{e(s.headline)}</p>"
     out = f"<br>{e(s.headline)}"
     if s.attention:
         lis = "".join(f"<li>{import_coverage.render(i, q, e)}</li>" for i in s.attention)
         out += f"<ul>{lis}</ul>"
-    return out
+    return out, ""
+
+
+# The short form of an untested format notice that stays in view on a file's row: the
+# notice's own opening words and its check step (core/ingest/tested.py), so it cannot drift
+# from them. The whole notice, with the stated version and the file name, is in the row's fold.
+UNTESTED_SHORT = (
+    tested.NOT_TESTED.split(":", 1)[0] + ". " + tested.CHECK_STEP.strip()
+)  # "Untested export format. Check results against the source tool."
+# The model note's first sentence, which stays in view when the model has not been checked
+# (ui/app.py writes the note); the rest of the note folds under it.
+NOT_CHECKED = "Not checked yet."
 
 
 def _date_order_choice(off: str) -> str:
@@ -3168,10 +3191,24 @@ def setup_page(
                     f"<div class='coverage made-by' title='{e(kind)}, {e(extraction)}'>Made by "
                     f"{e(tool)} {e(tver or '')}</div>"
                 )
+                # One short line per limit stays in view (an untested format, a report that
+                # cannot show absence, an import with something to review); the full notice,
+                # a clean import's headline and the records note wait in the row's Read more.
+                folded = []
                 fc = tested.for_source(conn, sid)
-                what += format_notice(fc) if fc is not None else ""
-                cov = e(COVERAGE.get(fidelity, fidelity)) + _import_coverage(conn, sid)
-                recs = str(counts.get(sid, 0)) + _records_note(conn, sid, counts.get(sid, 0))
+                if fc is not None and not fc.tested:
+                    what += f"<p class='format-short'><strong>{e(UNTESTED_SHORT)}</strong></p>"
+                    folded.append(format_notice(fc))
+                elif fc is not None:
+                    what += format_notice(fc)
+                shown, quiet = _import_coverage(conn, sid)
+                cov = e(COVERAGE.get(fidelity, fidelity)) + shown
+                folded.append(quiet)
+                recs = str(counts.get(sid, 0))
+                note = _records_note(conn, sid, counts.get(sid, 0))
+                folded.append(f"<p>{note}.</p>" if note else "")
+                if any(folded):
+                    cov += read_more("", "".join(folded))
             out.append(
                 f"<tr><td>{q(fname)}<br><span class='mono'>{e(sid)}</span></td>"
                 f"<td>{what}<div class='coverage'>{cov}</div></td>"
@@ -3359,7 +3396,11 @@ def setup_page(
             )
             + "</ul>"
         )
-    out.append(f"<p class='muted'>{e(model_note)}</p>")
+    if model_note.startswith(NOT_CHECKED + " "):
+        # "Not checked yet." shows; how the check runs and how long the first one takes fold.
+        out.append(read_more(e(NOT_CHECKED), f"<p>{e(model_note)}</p>"))
+    else:
+        out.append(f"<p class='muted'>{e(model_note)}</p>")
     out.append(
         page.form(
             "/model/check",
@@ -3393,7 +3434,13 @@ def setup_page(
     )
     if resumable:
         out.append(f"<p><strong>{e(resumable)}</strong></p>")
-    out.append(f"<p>{e(estimate)}</p>")
+    head, how = estimate.partition(" (")[::2]
+    if how:
+        # "Rough estimate for 23 claims: about 6 h 52 min." shows; how it was worked out (calls
+        # per claim, seconds per call, the computer it was measured on) folds.
+        out.append(read_more(e(head + "."), f"<p>{e(estimate)}</p>"))
+    else:
+        out.append(f"<p>{e(estimate)}</p>")
     acks = "".join(
         f"<p><label><input type='checkbox' name='{e(r.acknowledge)}' value='1'> Run without it: "
         "I accept that checks on who sent a message may come back inconclusive.</label></p>"
@@ -3407,11 +3454,12 @@ def setup_page(
         again = ""
         if audited and not resumable:
             start = "Run the full audit again"
-            again = (
-                f"<p class='muted'>This case was audited on {e(audited)}. Running it again "
+            again = read_more(
+                f"This case was audited on {e(audited)}. A full run again takes hours.",
+                f"<p>This case was audited on {e(audited)}. Running it again "
                 "sends every claim through the model again, for hours; your evidence decisions "
                 "are kept. To apply decisions you made since, use Re-run verdicts in the "
-                "Verdicts are out of date banner instead (rules only, no model).</p>"
+                "Verdicts are out of date banner instead (rules only, no model).</p>",
             )
         off = " disabled" if (busy or blocking) else ""
         out.append(
@@ -3563,20 +3611,33 @@ def recovery_box(page: Page, key: str | None, unconfirmed: bool = False) -> str:
     if key is None:
         if not unconfirmed:
             return ""
+        # The warning stays in view, in the box's own color, not a muted short line; why the
+        # key may be missing folds.
         return (
             "<div class='flash err recovery' id='recovery' role='alert'><p><strong>This case "
-            "may have no usable recovery key.</strong> One was made, but Mabillon stopped or the "
-            "case was locked before anyone said it was written down. If you did not write it "
-            "down, make a new one now: without it, a lost passphrase loses the case. "
-            "<a href='/setup#encryption'>Make a new recovery key</a></p></div>"
+            "may have no usable recovery key.</strong> Without it, a lost passphrase loses the "
+            "case. <a href='/setup#encryption'>Make a new recovery key</a></p>"
+            + read_more(
+                "",
+                "<p>This case may have no usable recovery key. One was made, but Mabillon "
+                "stopped or the case was locked before anyone said it was written down. If you "
+                "did not write it down, make a new one now: without it, a lost passphrase loses "
+                "the case.</p>",
+            )
+            + "</div>"
         )
     return (
         "<div class='flash recovery' id='recovery' role='alert'><h2>Recovery key</h2>"
         "<p><strong>Write down this case's recovery key now.</strong> It opens the case if the "
-        "passphrase is lost. Mabillon keeps no copy anywhere: once you press the button below, "
-        "it cannot be shown again. Keep it away from this computer (on paper, or in your "
-        "password manager). Until then, this case cannot be locked.</p>"
-        f"<p class='mono recovery-key'>{e(key)}</p>"
+        "passphrase is lost. Mabillon keeps no copy anywhere.</p>"
+        + read_more(
+            "",
+            "<p>Write down this case's recovery key now. It opens the case if the passphrase is "
+            "lost. Mabillon keeps no copy anywhere: once you press the button below, it cannot "
+            "be shown again. Keep it away from this computer (on paper, or in your password "
+            "manager). Until then, this case cannot be locked.</p>",
+        )
+        + f"<p class='mono recovery-key'>{e(key)}</p>"
         + page.form(
             "/case/recovery/done",
             "<button type='submit'>I have written it down</button>",
@@ -3596,12 +3657,20 @@ def backup_section(page: Page, busy: bool, root: str, protection: str) -> str:
         if protection != "plain"
         else "This case is not encrypted, so neither is its backup."
     )
+    # The short line keeps the plain case's warning that its backup is not encrypted in view;
+    # what is copied, where to keep it and how to restore fold.
+    short = "Makes a new folder with a verified copy of this case." + (
+        f" {kept}" if protection == "plain" else ""
+    )
     return (
         "<h2 id='backup'>Backup</h2>"
-        "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
-        f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
-        "computer. To restore, copy the backup folder whole into the cases folder; it opens as a "
-        "case.</p>"
+        + read_more(
+            e(short),
+            "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
+            f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
+            "computer. To restore, copy the backup folder whole into the cases folder; it opens "
+            "as a case.</p>",
+        )
         + wait
         + page.form(
             "/case/backup",
@@ -3642,8 +3711,13 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
     if protection == "partial":
         out.append(
             "<p><strong>Encryption did not finish.</strong> Part of this case is still not "
-            "encrypted. Enter the passphrase chosen when it started (or the recovery key) to "
-            "finish; nothing is lost either way.</p>"
+            "encrypted.</p>"
+            + read_more(
+                "",
+                "<p>Encryption did not finish. Part of this case is still not encrypted. Enter "
+                "the passphrase chosen when it started (or the recovery key) to finish; nothing "
+                "is lost either way.</p>",
+            )
             + wait
             + page.form(
                 "/case/encrypt",
@@ -3690,9 +3764,13 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
         + "<h3>Make a new recovery key</h3>"
         + page.form(
             "/case/recovery/new",
-            "<p class='muted'>For a lost or never written down recovery key. The new key is "
-            "shown once at the top of this page; the old one stops opening the case.</p>"
-            "<input type='password' name='passphrase' required size='34' "
+            read_more(
+                "For a lost or never written down recovery key. The old one stops opening the "
+                "case.",
+                "<p>For a lost or never written down recovery key. The new key is shown once at "
+                "the top of this page; the old one stops opening the case.</p>",
+            )
+            + "<input type='password' name='passphrase' required size='34' "
             "autocomplete='current-password' placeholder='Passphrase' aria-label='Passphrase'> "
             f"<button type='submit'{off}>Make a new recovery key</button>",
             back="/setup",
