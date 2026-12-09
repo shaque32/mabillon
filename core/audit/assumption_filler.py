@@ -2310,20 +2310,23 @@ _CALL_SCOPE_WORD_RE = re.compile(
 )
 
 
-# "call" or "calls" as a verb ("did not call X", "never calls X", "to call X"): a side of the
-# call, which a call-only absence or count reading both directions does not keep (Claude review
-# on #287).
-_CALL_VERB_BEFORE_RE = re.compile(
-    r"\b(?:did|does|do|didn['\u2019]?t|doesn['\u2019]?t|don['\u2019]?t|never|not|to|will|"
-    r"would|could|can|cannot|can['\u2019]?t|won['\u2019]?t|may|might|should|must|ever|also|"
-    r"often|always|rarely|sometimes|usually|then)\s+$",
+# A call-only absence or count names calls as a noun only: every call word comes right after a
+# determiner or a number ("no calls", "no call history", "any calls", "four calls", "13 calls").
+# Any other word before it may make "call" a verb with a side ("did not call X", "never calls
+# X", "did not at all call X"), which a call-only absence or count reading both directions does
+# not keep (Claude review and CodeRabbit on #287).
+_CALL_NOUN_BEFORE_RE = re.compile(
+    r"(?:^|\b(?:no|any|a|an|the|of|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|several|many|few|fewer|more|than|single|those|these|its|his|her|their|"
+    r"\d+)\s+)$",
     re.IGNORECASE,
 )
 
 
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
-    "calls" ("no call history with X", "four calls with X"), with no word for messages, for
+    "calls" right after a determiner or a number ("no call history with X", "four calls with
+    X"; `_CALL_NOUN_BEFORE_RE`), with no word for messages, for
     one side of a call or for one kind of call, no word for contact of any kind ("calls or
     communications"), no text message app or app word ("calls or SMS", "the Phone app",
     "telephone calls"), no quoted words, and no "by phone" (which may be a text)."""
@@ -2334,7 +2337,7 @@ def calls_alone(claim_text: str) -> bool:
     words = [m.group(0) for m in found]
     return (
         bool(words)
-        and not any(_CALL_VERB_BEFORE_RE.search(whole[: m.start()]) for m in found)
+        and all(_CALL_NOUN_BEFORE_RE.search(whole[: m.start()]) for m in found)
         # any quoted words: a quoted app ('no "Telegram" calls') is masked where the claim's
         # apps are read, so a call-only scope is never taken beside a quote (CodeRabbit on #287)
         and _unquoted(whole) == whole
