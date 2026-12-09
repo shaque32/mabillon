@@ -2364,7 +2364,7 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
     range), or a day number after a date ("on March 7 or 14, 2026") are days or ranges the one
     window may not cover (CodeRabbit on #287). `names` are the spans of the parties' names, so
-    a person called April is not read as a month."""
+    a person called April is not read as a month, unless a dating word comes right before it."""
     dates = list(_DATE_RE.finditer(bare))
     if any(_MORE_DAYS_RE.match(bare, d.end()) for d in dates):
         return False
@@ -2378,6 +2378,9 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     # a month name without a year ("in March 2026 and in April") is a period too, unless it
     # sits in a date match, a month with its year or one run of months with one year ("In
     # April and May 2023")
+    # a party's name is not a month ("no contact with APRIL"), unless a word that dates it
+    # comes right before ("or in APRIL", "and APRIL"): that may be the month, so it counts
+    names = [(a, b) for a, b in names if not _MONTH_LEAD_RE.search(bare[:a])]
     taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
     if len(dates) + len(months) + len(bare_months) > 1:

@@ -599,10 +599,13 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         prop = P(people=["PETROV", "APRIL"], window=MARCH_7)
         (a,), filler = build(conn, "PETROV had no contact with APRIL on March 7, 2026.", prop)
         assert a.params.person_ids == (PETROV, REYES), filler.drops
-        made, filler = build(
-            conn, "PETROV had no contact with APRIL on March 7, 2026 or in May.", prop
-        )
-        assert not made, [a.text for a in made]
+        for text in (
+            "PETROV had no contact with APRIL on March 7, 2026 or in May.",
+            # the alias written as the month (CodeRabbit on #287)
+            "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
+        ):
+            made, filler = build(conn, text, P(people=["PETROV", "REYES"], window=MARCH_7))
+            assert not made, [a.text for a in made]
     finally:
         conn.execute("DELETE FROM person_aliases WHERE alias = 'APRIL'")
 
