@@ -360,6 +360,64 @@ def test_a_wider_app_named_by_a_narrower_word_refuses(conn):
         _refused(conn, claim, prop)
 
 
+def _native_with_services(conn: sqlite3.Connection) -> None:
+    """The phone's SMS app made iOS "Native Messages", which holds iMessage and SMS together,
+    with every message stored as SMS but one iMessage with someone else (LEAPP 0.4.0,
+    contracts and schema 0.10.0)."""
+    conn.executescript(
+        "UPDATE threads SET app = 'Native Messages' WHERE app = 'SMS';"
+        "UPDATE accounts SET app = 'Native Messages' WHERE app = 'SMS';"
+        "INSERT INTO message_services SELECT m.id, 'sms', 'SMS' FROM messages m"
+        " JOIN threads t ON t.id = m.thread_id WHERE t.app = 'Native Messages';"
+        "UPDATE message_services SET service = 'imessage', raw = 'iMessage' WHERE message_id ="
+        " (SELECT s.message_id FROM message_services s JOIN messages m ON m.id = s.message_id"
+        " WHERE m.sender_account_id NOT LIKE '%0144' ORDER BY s.message_id LIMIT 1);"
+    )
+
+
+EARLY_MARCH = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-03-11T00:00")
+
+
+@pytest.mark.parametrize(
+    ("word", "service", "outcome"),
+    [("iMessages", "imessage", CheckOutcome.PASS), ("SMS", "sms", CheckOutcome.FAIL)],
+)
+def test_an_absence_on_one_stored_service_reads_that_service(conn, word, service, outcome):
+    # The phone texted (212) 555-0144 by SMS in early March, never by iMessage. With the
+    # service stored per message, "no iMessages" reads the iMessage rows alone and passes,
+    # and "no SMS" fails on the texts; the other service never counts.
+    _native_with_services(conn)
+    full_extraction(conn)
+    claim = (
+        f"The TARGET PHONE did not exchange any {word} with (212) 555-0144 between March 1 and"
+        " March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == (service,), filler.drops
+    r = run(conn, a)
+    assert r.outcome is outcome, text(r)
+
+
+def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
+    # A message with the party whose service the source did not give may be an iMessage:
+    # never taken as absent.
+    _native_with_services(conn)
+    full_extraction(conn)
+    conn.execute("DELETE FROM message_services WHERE message_id = 'msg:item1:Chats!243'")
+    claim = (
+        "The TARGET PHONE did not exchange any iMessages with (212) 555-0144 between March 1"
+        " and March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), _ = build(conn, claim, prop)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "msg:item1:Chats!243" in r.detail
+
+
 # ---------------------------------------------------------------- readings that do not change
 
 

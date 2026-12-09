@@ -4063,6 +4063,77 @@ def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
 
 
+_NATIVE = "UPDATE threads SET app = 'Native Messages' WHERE app = 'Telegram'"
+
+
+def _stored(*services: str) -> list[str]:
+    """SQL storing these services, in turn, for the messages on "Native Messages" (contracts
+    and schema 0.10.0): the first for every message, each later one for a single message."""
+    first, *rest = services
+    sql = [
+        "INSERT INTO message_services SELECT m.id, '" + first + "', 'x' FROM messages m"
+        " JOIN threads t ON t.id = m.thread_id WHERE t.app = 'Native Messages'"
+    ]
+    for n, s in enumerate(rest):
+        sql.append(
+            "UPDATE message_services SET service = '" + s + "' WHERE message_id = (SELECT"
+            " message_id FROM message_services ORDER BY message_id LIMIT 1 OFFSET " + str(n) + ")"
+        )
+    return sql
+
+
+@pytest.mark.parametrize(
+    ("said", "service"),
+    [("sent @northstar an iMessage", "imessage"), ("sent @northstar an SMS", "sms")],
+)
+def test_one_phone_service_reads_the_stored_service_not_an_event(tmp_path, said, service):
+    # LEAPP 0.4.0 stores which service each iOS message was: "sent an iMessage" on "Native
+    # Messages" reads the iMessage service alone, as a channel the checks admit, with no
+    # expert-only event (contracts 0.10.0).
+    c = _case_with(tmp_path, _NATIVE, *_stored("imessage", "sms"))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = f'On March 12, 2026, PETROV {said}: "need 2 more by friday".'
+    made, filler = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    assert sorted(a.template_id for a in made) == ["record_time", "sender"], filler.drops
+    (channels,) = {a.params.channels for a in made}
+    # case01's own "SMS" app is searched beside the SMS service of "Native Messages"
+    assert channels == {"imessage": ("imessage",), "sms": ("sms", "SMS")}[service]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        (),  # no service stored: a case imported before LEAPP 0.4.0, or a UFDR
+        ("sms",),  # the claim's iMessage is not among those stored
+    ],
+)
+def test_a_service_the_case_does_not_store_keeps_the_event(tmp_path, stored):
+    c = _case_with(tmp_path, _NATIVE, *(_stored(*stored) if stored else ()))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = 'On March 12, 2026, PETROV sent @northstar an iMessage: "need 2 more by friday".'
+    made, _ = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    assert {a.template_id for a in made} == {"record_time", "sender", "event"}
+    assert {a.params.channels for a in made if a.template_id != "event"} == {("Native Messages",)}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "texted @northstar",
+        "sent @northstar a text message",
+        # two services as alternatives: refused, as two apps are
+        "sent @northstar an iMessage or an SMS",
+    ],
+)
+def test_words_that_may_be_either_service_never_bind_one(tmp_path, said):
+    c = _case_with(tmp_path, _NATIVE, *_stored("imessage", "sms"))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = f'On March 12, 2026, PETROV {said}: "need 2 more by friday".'
+    made, _ = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    channels = {c for a in made for c in a.params.channels}
+    assert not channels & {"imessage", "sms"}, channels
+
+
 _Q = '"need 2 more by friday"'
 
 
