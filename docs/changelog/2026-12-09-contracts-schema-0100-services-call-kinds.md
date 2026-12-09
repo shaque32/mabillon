@@ -19,6 +19,11 @@
     both (iOS "Native Messages"), the service the case stores there, with no expert-only event
     for the word; a count or an absence then reads that service alone. "Texted", "a text
     message", or a service the case does not store keep the old reading.
+  - Around the checks: retrieval 0.3.0 searches every phone messages app for a service
+    channel, so the labeler sees the records the checks read; a source that read "Native
+    Messages" in full counts as reading its services in full (absence and exact counts on
+    LEAPP); the "another app" alternative 1.1.0 never lists a message of unknown service as
+    outside the service named, and says "other services, apps or calls" (Claude review).
   - Case removal and the reproducibility bundle carry the side rows.
 - Where: open PR (branch `claude/project-thread-p2sp0n`), which also holds #285, #287 and
   #288 until they merge.
@@ -42,6 +47,7 @@
   source kind #264, 0.10.0 message services, call sides and kinds #<this PR>"). "Importers
   (main)" line: add "iLEAPP and ALEAPP `leapp` 0.4.0 (`core/ingest/leapp.py`; message
   services and call kinds since 0.4.0)". "Other versions (main)" line: count 1.5.0, absence
-  1.2.0, sender 1.3.0, time 1.3.0, assumption filler 19. Pipeline table row 5: add "A claim
+  1.2.0, sender 1.3.0, time 1.3.0, assumption filler 19, retriever 0.3.0, alternatives
+  (`core/hypotheses/explain.py`) 1.1.0. Pipeline table row 5: add "A claim
   writing only "iMessage" or only "SMS" reads that stored service on an app holding both
   (filler 19, schema 0.10.0)."

@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     owners_calls,
     parties,
     placed_by,
+    read_apps_for,
     sentences,
     window_str,
     zone_notes,
@@ -415,7 +416,8 @@ class CountCheck(TemplateCheck):
         if not full:
             lines.append(f"{source_id} is a curated report, so it may omit messages")
         # "At most" and "exactly" need every record on the apps counted (CodeRabbit on #264).
-        unread = apps_not_read(data, source_id, {c.strip().lower() for c in p.channels})
+        # a service ('imessage') needs the apps that hold it read in full (`read_apps_for`)
+        unread = apps_not_read(data, source_id, read_apps_for(data, source_id, p.channels))
         if unread and op != "ge":
             lines.append(unread)
 

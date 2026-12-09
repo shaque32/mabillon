@@ -4,13 +4,18 @@ stated one, and holds a count or an absence open (fail closed)."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime as D
 
 import pytest
 
+from core.audit.assumptions import instantiate
+from core.audit.retrieval import query_for, search
 from core.contracts import CheckOutcome
 from core.db import apply_schema, connect
+from core.hypotheses import explain
+from core.ingest.cellebrite_common import APPS_READ_KEY
 from tests.checks.helpers import check, stipulate, text, window
 
 A = "person:a"
@@ -237,3 +242,56 @@ def test_a_side_or_a_kind_of_call_is_never_read_beside_messages() -> None:
         instantiate("CT", "no_contact", {**calls(call_kinds=["video"]), "channels": ["call", NM],
                                          "window": MARCH})  # fmt: skip
     assert TEMPLATES["no_contact"].allowed >= {"called_by", "call_kinds"}
+
+
+# ---------------------------------------------------------------- around the checks
+
+
+def read_only(conn: sqlite3.Connection, *apps: str) -> sqlite3.Connection:
+    """The source imported only these apps in full, as LEAPP lists them (APPS_READ_KEY)."""
+    conn.execute(
+        "INSERT INTO source_coverage VALUES ('p1', 'leapp', '0.4.0', ?)",
+        (json.dumps({APPS_READ_KEY: list(apps)}),),
+    )
+    return conn
+
+
+def test_a_service_is_read_in_full_when_the_app_holding_it_is() -> None:
+    # LEAPP lists "native messages", never a service: an absence or an exact count on
+    # 'imessage' rests on that app's full read (Claude review on #289).
+    conn = read_only(build(), "native messages")
+    r = check(conn, "no_contact", window=day(11), **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    assert count(conn, 1, window=MARCH, **msgs(channels=["imessage"])).outcome is (
+        CheckOutcome.PASS
+    )
+    # the app not read in full: held open, as before
+    conn = read_only(build(), "whatsapp")
+    r = check(conn, "no_contact", window=day(11), **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "did not read every" in text(r), text(r)
+    r = count(conn, 1, window=MARCH, **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "did not read every" in text(r), text(r)
+
+
+def test_retrieval_on_a_service_searches_the_apps_that_hold_it() -> None:
+    # "imessage" is no thread's app: the labeler must still see the Native Messages records
+    # the checks read (Claude review on #289).
+    conn = build()
+    a = instantiate("CT", "no_contact", {"window": MARCH, **msgs(channels=["imessage"])})
+    q = query_for(a, conn, claim="no iMessages")
+    assert NM in q.apps
+    found = {c.record_id for c in search(conn, q, 20)}
+    assert {"msg:p1:2", "msg:p1:3"} <= found
+
+
+def test_the_other_app_reading_never_calls_a_message_of_unknown_service_outside_it() -> None:
+    # A Native Messages message whose service the source did not give may be an iMessage: it
+    # is not "contact outside iMessage" (Claude review on #289). One stored as SMS is, and says
+    # so.
+    conn = unset(build(), "message_services", "msg:p1:2")
+    a = instantiate("CT", "no_contact", {"window": MARCH, **msgs(channels=["imessage"])})
+    alt = explain._other_app(explain.load(conn), [a])
+    assert alt is not None
+    assert {f.record_id for f in alt.fits} == {"msg:p1:3"}
+    assert "other services, apps or calls" in alt.summary
+    assert any("stored as sms" in f.note for f in alt.fits)

@@ -475,6 +475,30 @@ def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
     return not recips or bool(recips & (a | b))
 
 
+def read_apps_for(data: CaseData, source_id: str, channels: Iterable[str]) -> set[str]:
+    """The apps (lowercase) whose full read a source needs for these channels: each app as
+    named, and for a phone message service ('imessage', SERVICE_CHANNELS) every app of a
+    phone's own messages among the source's threads ("Native Messages", "SMS"), any of which
+    may hold a message of that service. A service on a source with no such app needs none:
+    the source then holds no record of it, which the checks report on their own."""
+    out: set[str] = set()
+    for c in channels:
+        name = c.strip().lower()
+        if name not in SERVICE_CHANNELS:
+            out.add(name)
+            continue
+        out |= {
+            str(app).strip().lower()
+            for (app,) in data.conn.execute(
+                "SELECT DISTINCT t.app FROM threads t JOIN messages m ON m.thread_id = t.id"
+                " WHERE m.source_id = ? AND t.app IS NOT NULL",
+                (source_id,),
+            )
+            if phone_message_app(str(app))
+        }
+    return out
+
+
 def apps_not_read(data: CaseData, source_id: str, apps: set[str]) -> str | None:
     """Why the source cannot hold every record on the named apps (lowercase; every app when
     empty), when it read only some apps in full (APPS_READ_KEY); None when it can."""

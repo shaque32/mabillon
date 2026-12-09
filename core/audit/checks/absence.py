@@ -30,6 +30,7 @@ from core.audit.checks._common import (
     owners_calls,
     parties,
     placed_by,
+    read_apps_for,
     sentences,
     window_str,
     zone_notes,
@@ -283,8 +284,9 @@ def _coverage_gaps(
             )
         for app in channels:
             service = app.strip().lower() in SERVICE_CHANNELS
-            if read is not None and app.strip().lower() not in read:
-                # a service ('imessage') is never an app such a source lists, so it is held open
+            # a service ('imessage') is read in full when every app on the source that may
+            # hold it is (`read_apps_for`), as LEAPP lists "native messages", never a service
+            if read is not None and read_apps_for(data, sid, [app]) - read:
                 gaps.append(
                     f"{sid} did not read every {app} record (only some apps' records were "
                     "imported from it), so contact there is not ruled out"
