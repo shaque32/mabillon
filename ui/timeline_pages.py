@@ -10,17 +10,18 @@ from __future__ import annotations
 import sqlite3
 
 from core.report.timeline import NOT_FOUND, compute, timeline_summary
-from core.timeline.check import FLAGGED
+from core.timeline.check import FLAGGED, STATUS_TEXT, TimelineRow
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.settings import GAP_RANGE, TOLERANCE_RANGE, Settings
 from ui import records as screen_records
-from ui.pages import Page, e
+from ui.pages import Page, e, read_more
 from ui.timeline_rows import (
     TIMELINE_TIERS,
+    excel_note,
     gap_lists,
-    reading_note,
     shown_records,
     timeline_rows,
+    times_note,
 )
 
 
@@ -45,6 +46,19 @@ def _settings_form(page: Page, s: Settings, back: str) -> str:
         "<details class='case-settings'><summary>Case settings: tolerance "
         f"{s.tolerance_min} min, shortest quiet stretch {s.gap_hours} h</summary>{form}</details>"
     )
+
+
+def counts_line(rows: list[TimelineRow]) -> str:
+    """The page's summary in one line, in the status chips' own words: "19 dates or times: 1
+    differs, 1 order differs, 6 matches, 11 no record tied." The full sentence
+    (timeline_summary) is in the Read more under it."""
+    n = len(rows)
+    each = [
+        f"{k} {STATUS_TEXT[status].lower()}"
+        for status in STATUS_TEXT
+        if (k := sum(1 for r in rows if r.status == status))
+    ]
+    return f"{n} {'date or time' if n == 1 else 'dates or times'}: {', '.join(each)}."
 
 
 def _count(n: int) -> str:
@@ -79,11 +93,20 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     flagged = [r for r in rows if r.status in FLAGGED]
     sources = screen_records.Sources(conn)
     data = views.data
-    # said once for the page: the tiers, and how to read the records' times and Excel rows
-    how = reading_note(shown_records(rows), data, sources)
+    # said once for the page: the counts, the tiers and what an Excel row is in view; the
+    # full summary and how to read the records' times in one Read more
+    shown = shown_records(rows)
+    excel = excel_note(shown, sources)
+    times = times_note(shown, data)
     out.append(
-        f"<p class='tl-summary'>{e(timeline_summary(rows, s))}</p>"
-        f"<p class='muted cited-note'>{e(TIMELINE_TIERS)}{' ' if how else ''}{how}</p>"
+        f"<p class='tl-summary'>{e(counts_line(rows))}</p>"
+        "<div class='cited-note'>"
+        + read_more(
+            e(TIMELINE_TIERS) + (f" {excel}" if excel else ""),
+            f"<p>{e(timeline_summary(rows, s))}</p>" + (f"<p>{times}</p>" if times else ""),
+            "about the comparisons and the times",
+        )
+        + "</div>"
     )
     out.append(folds)
     if flagged:
