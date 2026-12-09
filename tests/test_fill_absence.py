@@ -571,6 +571,9 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES in March 2026 and in April.",
         "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
         "PETROV had no contact with REYES on March 7, 2026 or in Apr.",
+        "PETROV had no contact with REYES on March 7, 2026 or in april.",
+        "PETROV had no contact with REYES on March 7, 2026 or in may.",
+        "PETROV had no contact with REYES on March 7, 2026 or during march.",
     ],
 )
 def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
@@ -589,6 +592,8 @@ def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
         "PETROV had no contact with REYES from March 7 to April 2, 2026.",
         "PETROV had no contact with REYES on March 7, 2026, and REYES may say otherwise.",
         "PETROV had no contact with REYES during the march on March 7, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026; REYES and PETROV may march later.",
+        "PETROV had no contact with REYES in april and may 2023.",
     ],
 )
 def test_one_period_stays_one_period(claim):
