@@ -6,9 +6,9 @@ Pure functions of the case database, like ui/pages.py, and rendered with the sam
 as the report (core/report/selection.py), so the screen and the report never disagree. Nothing
 here writes to the case: the selection audit is derived each time it is shown.
 
-On the screen the long opening explanations fold under a disclosure (every word stays on the
-page), and each page's body sits in its own wrapper (pg-selection, pg-context) so its look lives
-in ui/css/selection.py.
+On the screen the long opening explanations, and the paired check's, fold under a disclosure
+(every word stays on the page), and each page's body sits in its own wrapper (pg-selection,
+pg-context) so its look lives in ui/css/selection.py.
 """
 
 from __future__ import annotations
@@ -22,10 +22,30 @@ from core.review.status import claim_states
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
 from core.timeline.settings import Settings
-from ui.pages import Page, _folded, link
+from ui.pages import Page, _folded, e, link, read_more
 from ui.restore_pages import conversation
 
 COVERAGE_HEAD = "<div class='banner'><strong>What this can show.</strong>"
+
+# What shows of the opening paragraph before "Read more": two of its own sentences, word for
+# word (a test holds them to core.report.selection.INTRO), so the line says no more and no less
+# than the paragraph about models and verdicts.
+INTRO_SHORT = (
+    "Code places every quote and counts every message; no model is involved.",
+    "Nothing here changes a claim's verdict.",
+)
+
+# The paired check's opening paragraph as core/report/paired.py prints it, and the sentence of
+# it that shows before "Read more": its limit, that real exports are untested. If the report's
+# paragraph ever changes, it is shown as it is (a test holds the two to the report).
+PAIRED_INTRO = (
+    "<p>Each record of an examiner-curated report is looked for in a larger source of the "
+    "same phone: found once, found more than once, or not found. Records found more than "
+    "once, and records near a report record not found, may be in the report and are never "
+    "counted as left out. Code does all of it; no model ranks anything. It never changes a "
+    "verdict. Not yet checked on real Cellebrite or AXIOM exports: synthetic data only.</p>"
+)
+PAIRED_SHORT = "Not yet checked on real Cellebrite or AXIOM exports: synthetic data only."
 
 
 def _links() -> Links:
@@ -38,17 +58,21 @@ def _links() -> Links:
 
 
 def _calmer(html: str) -> str:
-    """The selection audit's opening as the screen shows it: the first paragraph stays, the
-    paragraph that defines exchanges and counts folds under a disclosure, and the coverage notice
-    folds to its bold first sentence. Every word stays on the page. If the report's opening ever
-    changes shape, the text is shown as it is."""
+    """The selection audit's opening as the screen shows it: the first paragraph shows two of
+    its sentences and folds whole under "Read more", the paragraph that defines exchanges and
+    counts folds under a disclosure, and the coverage notice folds to its bold first sentence.
+    Every word stays on the page. If the report's opening ever changes shape, the text is shown
+    as it is."""
     if not html.startswith(INTRO):
         return html
     lead, sep, terms = INTRO.partition("</p>")
     rest = html[len(INTRO) :]
+    if all(s in lead for s in INTRO_SHORT):
+        lead = read_more(e(" ".join(INTRO_SHORT)), lead + sep)
+    else:
+        lead += sep
     out = (
         lead
-        + sep
         + "<details class='terms'><summary>How exchanges and counts are defined</summary>"
         + terms
         + "</details>"
@@ -60,6 +84,14 @@ def _calmer(html: str) -> str:
     return out + rest
 
 
+def _paired_calmer(html: str) -> str:
+    """The paired check as the screen shows it: its opening paragraph folds whole under "Read
+    more", under its untested-on-real-exports sentence, which stays in view."""
+    if PAIRED_INTRO not in html:
+        return html
+    return html.replace(PAIRED_INTRO, read_more(e(PAIRED_SHORT), PAIRED_INTRO), 1)
+
+
 def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> str:
     """timeline: the case's timeline settings, for the quiet stretches the Gaps tab lists."""
     audit = selection_audit(conn, timeline=timeline)
@@ -69,10 +101,12 @@ def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> 
         "<p class='lede'>What the government quoted from the phones, each quote in its "
         "conversation, and the messages around it that it left out.</p>"
         + _calmer(selection_html(audit, _links(), states))
-        + paired_html(
-            paired_check(conn, states, audit),
-            claim_link=lambda cid: link("/claim", id=cid),
-            context=lambda rid: link("/selection/context", id=rid),
+        + _paired_calmer(
+            paired_html(
+                paired_check(conn, states, audit),
+                claim_link=lambda cid: link("/claim", id=cid),
+                context=lambda rid: link("/selection/context", id=rid),
+            )
         )
         + "<p class='letter-link'><a href='/request-letter'>Draft request for the full "
         "extraction</a></p></div>"
