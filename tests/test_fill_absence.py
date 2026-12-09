@@ -410,3 +410,75 @@ def test_a_party_with_no_account_on_the_named_app_is_never_a_pass(conn):
     r = check(conn, "no_contact", person_ids=[PETROV, SMITH], device_ids=["dev:item1"],
               window=w)  # fmt: skip
     assert "has no" not in r.detail
+
+
+# ---------------------------------------------------------------- calls alone (calls_alone)
+
+MARCH_7 = W("on March 7, 2026", "2026-03-07T00:00", "2026-03-08T00:00")
+MARCH_14 = W("on March 14, 2026", "2026-03-14T00:00", "2026-03-15T00:00")
+
+
+def test_a_call_only_absence_reads_calls_and_never_the_texts(conn):
+    # On March 7, 2026 the TARGET PHONE holds texts with (212) 555-0144 and no call. A claim
+    # about calls alone is filled on the call channel alone: the texts neither fail it nor
+    # keep it open (the adversary: a call-only claim read on every kind of contact).
+    claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    p = a.params
+    assert p.channels == ("call",), filler.drops
+    assert p.person_ids == (PETROV,) and set(JAKE) <= set(p.account_ids)
+    # A curated report cannot show an absence.
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "Found none" in r.detail and "curated report" in r.detail
+    full_extraction(conn)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    assert r.searched.startswith("Messages and calls on call between")
+
+
+def test_a_call_only_absence_fails_on_the_call(conn):
+    # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
+    claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_14)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == ("call",), filler.drops
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.FAIL, text(r)
+    assert "Found 1 inside the window" in r.detail and "(call on Phone)" in r.detail
+    assert "SMS" not in r.detail  # the day's texts are not contact the claim names
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        # one side of a call: the absence check reads calls both ways
+        "The TARGET PHONE never called (212) 555-0144 on March 14, 2026.",
+        "There were no calls from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE placed no calls to (212) 555-0144 on March 14, 2026.",
+        "The TARGET PHONE received no calls from (212) 555-0144 on March 14, 2026.",
+        "There were no outgoing calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # one kind of call: the call log keeps no kind
+        "There were no missed calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no video calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no FaceTime calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # calls and another kind of contact, or "by phone", which may be a text
+        "There were no calls or texts between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There was no contact by phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # a word beyond a call log's plain wording
+        "There were no calls about the car between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+    ],
+)
+def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim):
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_14)  # fmt: skip
+    made, filler = build(conn, claim, prop)
+    assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]

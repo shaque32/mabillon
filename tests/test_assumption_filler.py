@@ -1899,21 +1899,29 @@ def test_a_number_the_model_puts_on_the_call_channel_is_read_in_the_call_log(cal
     assert t.account_ids == ("acct:t:log1", "acct:t:log2"), filler.drops
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "On March 12, 2026, PETROV had no contact with (212) 555-0199 on dev:item1.",
-        "On March 12, 2026, there were no calls between dev:item1 and (212) 555-0199.",
-    ],
-)
-def test_the_call_channel_as_an_app_is_never_the_call_log_for_an_absence(call_log, text):
+def test_the_call_channel_as_an_app_is_never_the_call_log_for_an_absence(call_log):
     # Read on the call log alone, an absence would miss texts with the number (Greptile on #253).
+    text = "On March 12, 2026, PETROV had no contact with (212) 555-0199 on dev:item1."
     window = W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00")
     prop = {"template_id": "no_contact", "phones": ["dev:item1"], "window": window,
             "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
     assumptions, filler = build_text(call_log, text, ClaimType.ABSENCE, [prop])
     made = [a.params for a in assumptions if a.template_id == "no_contact"]
     assert not any(set(p.account_ids) & {"acct:t:log1", "acct:t:log2"} for p in made), made
+
+
+def test_a_call_only_absence_reads_the_number_on_every_apps_calls_and_no_message(call_log):
+    # "no calls between" names calls alone: filled on the call channel alone, which the absence
+    # check reads as every app's calls and no message, so the texts Greptile on #253 worried
+    # about are out of its scope; the number is every account on the phone that holds it.
+    text = "On March 12, 2026, there were no calls between dev:item1 and (212) 555-0199."
+    window = W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00")
+    prop = {"template_id": "no_contact", "phones": ["dev:item1"], "window": window,
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.ABSENCE, [prop])
+    (p,) = [a.params for a in assumptions if a.template_id == "no_contact"]
+    assert p.channels == ("call",), filler.drops
+    assert {"acct:t:log1", "acct:t:log2"} <= set(p.account_ids)
 
 
 def test_the_call_channel_as_an_app_is_not_the_call_log_when_the_claim_names_an_app(call_log):
@@ -2286,12 +2294,12 @@ def test_absence_parties_keep_the_app_the_claim_names(conn):
         conn, "dev:item1 never texted (212) 555-0122.", phones=["dev:item1"]
     )
     assert not any(a.template_id == "no_contact" for a in assumptions)
-    # A call-only claim is not filled: the absence check would also search messages.
+    # "never called" is one side of a call, which the absence check does not read.
     assumptions, filler = _no_contact(
         conn, "dev:item1 never called (212) 555-0144.", phones=["dev:item1"]
     )
     assert not any(a.template_id == "no_contact" for a in assumptions)
-    assert any("call-only" in d.reason for d in filler.drops), filler.drops
+    assert any("no contact by call" in d.reason for d in filler.drops), filler.drops
     # ... even when the model gave a channel (Codex on #169).
     assumptions, filler = _no_contact(
         conn, "dev:item1 never called (212) 555-0122 on WhatsApp.", phones=["dev:item1"],
@@ -5268,3 +5276,36 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
         ) == ["texts"]
     finally:
         actions.set_aliases(conn, REYES, [], "expert:test")
+
+
+def test_a_count_of_calls_reads_the_number_the_model_puts_on_the_call_channel(call_log):
+    # "four calls with (212) 555-0199" names calls alone: the number the model wrote on the
+    # call channel is the call log's, as for one call's time (ruling R1), and the count reads
+    # the call log (`_count_calls`).
+    text = "On March 12, 2026, dev:item1 logged two calls with (212) 555-0199."
+    prop = {"template_id": "message_count", "phones": ["dev:item1"], "channels": ["call"],
+            "count": {"value": 2},
+            "window": W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00"),
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.COUNT, [prop])
+    (p,) = [a.params for a in assumptions if a.template_id == "message_count"]
+    assert p.account_ids == ("acct:t:log1", "acct:t:log2"), filler.drops
+    assert p.channels == ("call", "unknown") and p.expected_count == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On March 12, 2026, dev:item1 logged two calls and texts with (212) 555-0199.",
+        "On March 12, 2026, dev:item1 logged two missed calls with (212) 555-0199.",
+        "On March 12, 2026, dev:item1 placed two calls to (212) 555-0199.",
+    ],
+)
+def test_a_count_of_calls_with_another_kind_or_a_side_keeps_the_number_off_the_log(call_log, text):
+    prop = {"template_id": "message_count", "phones": ["dev:item1"], "channels": ["call"],
+            "count": {"value": 2},
+            "window": W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00"),
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.COUNT, [prop])
+    made = [a.params for a in assumptions if a.template_id == "message_count"]
+    assert not any(set(p.account_ids) & {"acct:t:log1", "acct:t:log2"} for p in made), made

@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     involves_all,
     may_be_between,
     messages_for_accounts,
+    owners_calls,
     parties,
     sentences,
     window_str,
@@ -197,7 +198,9 @@ class CountCheck(TemplateCheck):
     # 1.3.1: both guards together (#264 and #265 merged), and look-alikes read over both
     # sides before a side is chosen and beside timed rows just outside the window, which are
     # never counted (CodeRabbit on #265).
-    version = "1.3.1"
+    # 1.4.0: a call on the phone that names only the other side is counted as a call with the
+    # phone's owner (`owners_calls`), not left unplaced.
+    version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -504,13 +507,18 @@ class CountCheck(TemplateCheck):
             for r in calls_for_accounts(data, a_ids | b_ids)
             if r.source_id == source_id and (not apps or r.app.strip().lower() in apps)
         ]
-        rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+        # A call on the phone that names only the other side is a call with the phone's owner
+        # when the phone's one confirmed device_owner stipulation makes one party its owner
+        # (`owners_calls`, as the time and absence checks read it).
+        owner_rows = owners_calls(data, p, pool, [a_ids, b_ids])
+        rows = [r for r in pool if involves_all(r, [a_ids, b_ids]) or r.id in owner_rows]
         # A call with a party on it that names no other side (LEAPP names the other side of a
         # phone's call but not the phone's own line) may be a call between them.
         unplaced = [
             r
             for r in pool
-            if incomplete(r)
+            if r.id not in owner_rows
+            and incomplete(r)
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
