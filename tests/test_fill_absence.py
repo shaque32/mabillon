@@ -530,6 +530,15 @@ def test_a_quoted_kind_of_contact_never_makes_an_absence_of_every_kind(conn, cla
     assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
 
 
+@pytest.mark.parametrize("kind", ["calls", "texts"])
+def test_a_quoted_kind_between_two_named_parties_is_refused(conn, kind):
+    # The model names both sides and no channel, so `_absence_parties` never runs: the kind
+    # guard on every absence row must still read the quoted word (CodeRabbit on #287).
+    claim = f'PETROV had no "{kind}" with REYES on March 14, 2026.'
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_14))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
 def test_a_call_log_month_is_plain_only_when_it_is_the_claims_one_period(conn):
     # One month is the window `_window` reads; two, or a month beside a day, may be two
     # ranges one window does not cover, so their words stay and the claim says more than plain

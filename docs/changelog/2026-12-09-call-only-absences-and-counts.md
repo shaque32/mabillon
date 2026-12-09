@@ -14,7 +14,7 @@
   one call's time already does (ruling R1), and an absence is filled on the call channel alone,
   which the absence check reads as every app's calls with the number and no message, only on
   the two sides code reads from the claim's own words (two sides the model gave skip that
-  reading, so they are refused; CodeRabbit on #287). A kind of contact written only inside quotes (no "calls" with X) is still read as that kind, so it is refused, never filled as contact of every kind (CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
+  reading, so they are refused; CodeRabbit on #287). A kind of contact written only inside quotes (no "calls" with X) is still read as that kind, so it is refused, never filled as contact of every kind, whether code or the model names the two sides (CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
   (`core/audit/checks/`): a call on a phone that names only the other side is a call with the
   phone's owner when the phone's one confirmed device_owner stipulation makes one party its
   owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A

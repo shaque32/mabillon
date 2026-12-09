@@ -6279,9 +6279,12 @@ class LocalAssumptionFiller:
         # words after, so a phone named "Messages Phone" is no kind of contact (CodeRabbit on
         # #265)
         with_names = _ADDRESS_RE.sub(" ", _unquoted(_nfc(claim.text)))
+        # A kind written only inside quotes ('no "calls" with REYES') is still the claim's one
+        # kind (CodeRabbit on #287); handles and addresses are no kind words.
+        quoted_too = _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", text))
         one_kind = bool(
-            _MESSAGE_WORD_RE.search(bare)
-            or _CALL_WORD_RE.search(bare)
+            _MESSAGE_WORD_RE.search(quoted_too)
+            or _CALL_WORD_RE.search(quoted_too)
             or _BY_PHONE_RE.search(with_names)
         )
         # Guards on every count and absence row, whether code or the model chose its apps
