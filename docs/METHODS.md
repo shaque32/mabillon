@@ -76,8 +76,8 @@ the examiner's decisions into a verdict. No model decides a verdict. In brief (r
   supporting record that was observed directly (or, for communication, timing and count claims,
   every core assumption passed its checks instead), nothing complicating or contradicting remains
   open, and the assumption the claim turns on (for example who sent it, for a communication
-  claim) is among those covered. The one open label allowed (rules 0.7.0, rules 3d' and 3d'') is described
-  in section 3.
+  claim) is among those covered. The open labels allowed (unreviewed "complicates" on a checked
+  core time, rules 0.7.0, rules 3d' and 3d'') are described in section 3.
 - **Unproven** otherwise, naming each assumption left uncovered.
 
 **Invariants.** After the rules run, separate code re-checks every decision against the stored
@@ -95,7 +95,9 @@ claims only, when every core assumption passed all its deterministic checks agai
 it, it sits on a core time assumption whose checks all passed and named their records, every
 other "complicates" on that time that nobody dismissed is also unreviewed, the claim has a core
 identity assumption (which passed its checks) or, since rules 0.7.0 (rule 3d''), no core
-assumption names a person (only accounts, numbers or the phone), and no examiner or counsel
+assumption names a person by its person field (only accounts, numbers or the phone; the rule
+does not check whether one of those accounts belongs to a person the claim names), and no
+examiner or counsel
 accepted a supporting item on an observed record of a core assumption. The label
 is listed for the examiner. Any other open "complicates" or "contradicts" still blocks. Otherwise the screen
 asks "Support found: do you agree?". An optional
