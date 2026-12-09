@@ -1359,6 +1359,10 @@ class App:
             note = f"Checking: SHA-256 of the model file, {done * 100 // max(total, 1)}%."
         spc, source = jobs.seconds_per_call()
         cloud_spc = jobs.CLOUD_SECONDS_PER_CALL if self._cloud_choice(conn).use else None
+        if cloud_spc is not None:
+            # the cloud rate is a constant from a test run on the synthetic case, whatever this
+            # computer's own speed file says about the local model
+            source = "measured in a test run on the cloud model; not this computer"
         n = len(order)
         if cloud_spc is None:
             calls = f"about {jobs.CALLS_PER_CLAIM} model calls per claim at {spc:.0f} s per call"

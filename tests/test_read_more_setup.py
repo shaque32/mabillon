@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import html
 import re
+import types
 
+from core.casework import jobs
 from core.db import connect
 from core.ingest import coverage as import_coverage
 from core.ingest import tested
@@ -100,6 +102,22 @@ def test_an_import_with_something_to_say_keeps_its_headline_in_view(monkeypatch)
     assert pages._import_coverage(None, "src:x") == ("", f"<p>{clean}</p>")  # type: ignore[arg-type]
 
 
+def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
+    app: App,  # noqa: F811
+    monkeypatch,
+):
+    """A note that explains why Records differs from the import headline folds only with that
+    headline: where the headline shows (an unverified format, something to review), so does it."""
+    monkeypatch.setattr(
+        pages, "_import_coverage", lambda conn, sid: ("<p>Unverified format. Imported.</p>", "")
+    )
+    rows = [r for r in _rows(get(app, "/setup")) if "account rows kept as accounts" in r]
+    assert len(rows) == 2
+    for row in rows:
+        assert "account rows kept as accounts" in _shown(row)
+        assert "<span class='muted rec-note'>" in row
+
+
 # ---------------------------------------------------------------- the model, run the audit
 
 
@@ -119,7 +137,10 @@ def test_not_checked_yet_shows_and_how_the_check_runs_folds(app: App):  # noqa: 
     )
 
 
-def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App):  # noqa: F811
+def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App, monkeypatch):  # noqa: F811
+    # the wording depends on this computer's own speed file, so the test pins the source
+    elsewhere = "measured on a 24 GB Mac with the 14B model; not this computer"
+    monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (43.0, elsewhere))
     run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
     shown = _shown(run)
     m = re.search(
@@ -130,6 +151,30 @@ def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App):
     (full,) = [f for f in folds(run) if f.startswith("<p>Rough estimate")]
     assert f"Rough estimate for 23 claims: {m[1]} (about" in full
     assert "not this computer)." in full
+
+
+def test_a_time_measured_on_this_computer_drops_the_caveat(app: App, monkeypatch):  # noqa: F811
+    here = "measured on this computer (45 calls, 2026-12-01)"
+    monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (40.0, here))
+    shown = _shown(get(app, "/setup").split("<h2 id='run'>", 1)[1])
+    assert re.search(r"Rough estimate for 23 claims: [^.,(]+\.", shown)
+    assert "not measured on this computer" not in shown
+
+
+def test_a_cloud_estimate_never_borrows_the_local_models_source(app: App, monkeypatch):  # noqa: F811
+    """The cloud rate is a constant from a test run: it is not credited to this computer's own
+    speed file or to the Mac the local model was timed on."""
+    here = "measured on this computer (45 calls, 2026-12-01)"
+    monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (40.0, here))
+    monkeypatch.setattr(App, "_cloud_choice", lambda self, conn: types.SimpleNamespace(use=True))
+    run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
+    assert re.search(
+        r"Rough estimate for 23 claims: [^.,(]+, not measured on this computer\.", _shown(run)
+    )
+    (full,) = [f for f in folds(run) if f.startswith("<p>Rough estimate")]
+    assert "cloud model calls per claim" in full
+    assert "measured in a test run on the cloud model; not this computer)." in full
+    assert "24 GB Mac" not in full and here not in full
 
 
 def test_running_a_finished_audit_again_points_to_re_run_verdicts_and_folds_the_rest(app: App):  # noqa: F811
@@ -175,6 +220,15 @@ def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):  # n
     assert "Makes a new folder with a verified copy of this case." in _shown(out)
     assert SEALED_KEPT not in _shown(out)
     assert BACKUP_FULL.format(kept=SEALED_KEPT) in folds(out)[0]
+
+
+def test_a_partly_encrypted_case_says_its_backup_is_not_all_encrypted(app: App):  # noqa: F811
+    out = pages.backup_section(app._page(), False, "backups", "partial")
+    partial = (
+        "Encryption of this case did not finish, so part of its backup is not encrypted either."
+    )
+    assert partial in _shown(out)
+    assert SEALED_KEPT not in out and BACKUP_FULL.format(kept=partial) in folds(out)[0]
 
 
 def test_warnings_about_the_passphrase_and_the_recovery_key_are_never_folded(app: App):  # noqa: F811

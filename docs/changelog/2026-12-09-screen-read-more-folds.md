@@ -15,7 +15,12 @@
     "N rows not stored as records" stay in view). The local model note, the time estimate (with
     "not measured on this computer"), the run-again note (which points to Re-run verdicts) and
     Backup each show one line. While a job runs and the page reloads itself, the folds are drawn
-    open.
+    open, without a short line the open text repeats. A records note folds only where its import
+    headline folds.
+  - Two older wordings on Set up are corrected, found in review: a Fast case's estimate named
+    the local model's timing source for the cloud rate (it now says "measured in a test run on
+    the cloud model; not this computer"), and a partly encrypted case's Backup said the backup
+    stays encrypted (it now says in view that part of the backup is not encrypted either).
   - Selection: the opening shows "Code places every quote and counts every message; no model is
     involved. Nothing here changes a claim's verdict." over one fold with the whole opening and
     the definitions; the paired check shows "Not yet checked on real Cellebrite or AXIOM exports:
@@ -31,10 +36,11 @@
     request letter, the single-claim and evidence pages (another thread), Timeline and Gaps (a
     follow-up PR on top of #291).
 - Where: PR #292
-- Verified: `tests/test_read_more*.py` (new, 24 tests) hold each full text to its fold and each
+- Verified: `tests/test_read_more*.py` (new, 29 tests) hold each full text to its fold and each
   limit to the visible page; design system, cloud, demo, first-read, selection, activity and
   start-case tests pass locally (encryption tests need sqlcipher3 and run in CI). Checked by eye
-  at 1440 and 390 px on the scripted demo. Eval numbers: no audit code is touched.
+  at 1440 and 390 px on the scripted demo. No audit code is touched; the eval numbers from
+  GitHub's `make check` are in the PR description.
 - Open: the single-claim page and the Set up claims table are other threads' work; an
   ease-of-use pass per page follows in this thread.
 - Affects: none (wording and layout of the review screen only; no capability, privacy or claim

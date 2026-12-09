@@ -335,6 +335,25 @@ def read_more(short: str, full: str, about: str = "", label: str = "Read more") 
     return f"{line}<details class='readmore'><summary>{e(label)}{what}</summary>{full}</details>"
 
 
+_FOLD = re.compile(
+    r"(?:<p class='short'>(?P<short>(?:(?!</p>).)*)</p>)?<details class='readmore'>", re.S
+)
+
+
+def _drawn_open(m: re.Match[str]) -> str:
+    """A Read more fold drawn open, for a page that reloads itself (the reload would snap an
+    opened fold shut). The short line above it is left out when the open text says the same
+    words, so the page does not say a sentence twice; a short line that adds something stays."""
+    short = m["short"]
+    if short is None:
+        return "<details class='readmore' open>"
+    end = m.string.find("</details>", m.end())
+    full = m.string[m.end() : end if end >= 0 else None]
+    said = [part.rstrip(".") for part in re.split(r"(?<=\.)\s+", short) if part]
+    line = "" if all(part in full for part in said) else f"<p class='short'>{short}</p>"
+    return f"{line}<details class='readmore' open>"
+
+
 def partial_banner(conn: sqlite3.Connection, run: dict) -> str:
     """Says plainly that the run shown has not finished, and which run each claim comes from."""
     order = run.get("claim_order") or ()
@@ -3192,7 +3211,9 @@ def setup_page(
             "<table class='tidy files'><thead><tr><th>File</th><th>What it is</th>"
             "<th>Records</th><th>Imported (UTC)</th></tr></thead>"
         )
-        for sid, kind, fidelity, extraction, fname, sha, tool, tver, at in srcs:
+        for nth, (sid, kind, fidelity, extraction, fname, sha, tool, tver, at) in enumerate(
+            srcs, 1
+        ):
             if sid in govdocs:
                 what = f"government document: {q(govdocs[sid][1])} ({e(govdocs[sid][2])})"
                 cov = "not applicable"
@@ -3226,13 +3247,16 @@ def setup_page(
                 folded.append(quiet)
                 recs = str(counts.get(sid, 0))
                 note = _records_note(conn, sid, counts.get(sid, 0))
-                if "not stored as records" in note:
-                    # rows the import dropped stay in view beside the count they explain
+                if note and ("not stored as records" in note or shown):
+                    # rows the import dropped stay in view beside the count they explain, and
+                    # so does any note whose import headline is in view (it explains why the
+                    # count differs from that headline's)
                     recs += f"<span class='muted rec-note'>{note}</span>"
-                else:  # rows kept as accounts, or a row holding two records: nothing lost
+                else:  # a clean import: rows kept as accounts, or a row holding two records
                     folded.append(f"<p>{note}.</p>" if note else "")
                 if any(folded):
-                    cov += read_more("", "".join(folded), "about this file")
+                    # numbered, so no two folds on the page read the same to a screen reader
+                    cov += read_more("", "".join(folded), f"about file {nth}")
             out.append(
                 f"<tr><td>{q(fname)}<br><span class='mono'>{e(sid)}</span></td>"
                 f"<td>{what}<div class='coverage'>{cov}</div></td>"
@@ -3520,7 +3544,7 @@ def setup_page(
     if refresh:
         # A page that reloads itself every few seconds would snap an opened fold shut each
         # time, so while a job runs the folds are drawn open: the long text shows, as before.
-        body = body.replace("<details class='readmore'>", "<details class='readmore' open>")
+        body = _FOLD.sub(_drawn_open, body)
     return page.wrap("Set up and run", body, refresh=refresh)
 
 
@@ -3680,15 +3704,18 @@ def backup_section(page: Page, busy: bool, root: str, protection: str) -> str:
     """Back up this case (core/casework/backup.py): a verified copy of the whole folder."""
     off = " disabled" if busy else ""
     wait = "<p class='muted'>Wait until the background work finishes.</p>" if busy else ""
-    kept = (
-        "The backup stays encrypted and opens with the same passphrase or recovery key."
-        if protection != "plain"
-        else "This case is not encrypted, so neither is its backup."
+    kept = {
+        "plain": "This case is not encrypted, so neither is its backup.",
+        # a key file exists but the database or a copied input is still plain (protect.state)
+        "partial": "Encryption of this case did not finish, so part of its backup is not "
+        "encrypted either.",
+    }.get(
+        protection, "The backup stays encrypted and opens with the same passphrase or recovery key."
     )
-    # The short line keeps the plain case's warning that its backup is not encrypted in view;
+    # The short line keeps the warning that a backup is not (or not all) encrypted in view;
     # what is copied, where to keep it and how to restore fold.
     short = "Makes a new folder with a verified copy of this case." + (
-        f" {kept}" if protection == "plain" else ""
+        f" {kept}" if protection in ("plain", "partial") else ""
     )
     return (
         "<h2 id='backup'>Backup</h2>"
