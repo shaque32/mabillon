@@ -1476,6 +1476,7 @@ def run_audit(
         "build": build.build_info(),  # release and git commit; nor this
     }
     db.upgrade_verdicts(conn)  # a case made before 0.8.0 cannot store a checked verdict
+    db.ensure_side_tables(conn)  # nor, before 0.10.0, export the service and kind tables
     with conn:
         conn.execute(
             "INSERT INTO pipeline_runs (id, started_at_utc, finished_at_utc, status, baker_version,"

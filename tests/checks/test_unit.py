@@ -317,7 +317,7 @@ def test_checks_never_write_to_the_database() -> None:
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.1.0"
+    assert r.id == f"chk:{a.id}|absence@1.2.0"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -519,23 +519,26 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     participants), so every check resolving handles records a bumped version."""
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
-    assert r.id.endswith("|sender@1.2.0")
+    assert r.id.endswith("|sender@1.3.0")
     assert CHECKS["same_account"].version == "1.0.1"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
-    # 1.1.0: a call naming only the other side is read through the phone's owner
-    assert CHECKS["absence"].version == "1.1.0"
+    # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
+    # phone message service, and a call's side and kind (contracts 0.10.0)
+    assert CHECKS["absence"].version == "1.2.0"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
     assert CHECKS["weekday"].version == "1.0.3"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
-    assert CHECKS["sender"].version == "1.2.0"
-    assert CHECKS["time"].version == "1.2.0"  # and a call is on the app named beside "call"
+    # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
+    assert CHECKS["sender"].version == "1.3.0"
+    assert CHECKS["time"].version == "1.3.0"  # and a call is on the app named beside "call"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
-    # a call naming only the other side through the phone's owner (1.4.0)
-    assert CHECKS["count"].version == "1.4.0"
+    # a call naming only the other side through the phone's owner (1.4.0), and reads a
+    # service, a call's side and kind (1.5.0)
+    assert CHECKS["count"].version == "1.5.0"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:

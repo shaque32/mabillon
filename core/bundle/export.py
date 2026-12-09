@@ -351,6 +351,16 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             keep[table] = {r for i, r in _ids(conn, table).items() if i in want[table]}
         for table in ("locations", "message_recipients", "translations"):
             keep[table] = set()
+        # each shipped message's service and call's kind (schema 0.10.0), which the checks read
+        for table, col, parent in (
+            ("message_services", "message_id", "messages"),
+            ("call_kinds", "call_id", "calls"),
+        ):
+            keep[table] = {
+                r
+                for r, rid in conn.execute(f"SELECT rowid, {col} FROM {table}")  # noqa: S608
+                if rid in want[parent]
+            }
         keep["exhibit_matches"] = {
             r
             for r, rid in conn.execute("SELECT rowid, record_id FROM exhibit_matches")
