@@ -2501,7 +2501,11 @@ _CONTACT_WORD_RE = re.compile(
 # every app's calls does not keep (Claude review on #287).
 _CALL_SCOPE_WORD_RE = re.compile(
     r"\b(?:sms|mms|rcs|i-?messages?|text[\s-]?messages?|tele\s?phones?|cellular|landline|"
-    r"dialer|apps?)\b",
+    r"dialer|apps?)\b"
+    # "no calls on Phone": the phone's own call app, which `_named_apps` does not read as an app
+    # (CodeRabbit on #289)
+    r"|\b(?:on|in|via|over|through|using|from)\s+(?:the\s+|its\s+|his\s+|her\s+|their\s+)?"
+    r"phone\b",
     re.IGNORECASE,
 )
 

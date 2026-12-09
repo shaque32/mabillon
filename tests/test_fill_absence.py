@@ -580,6 +580,8 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         " March 14, 2026.",
         "There were no telephone calls between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
+        "There were no calls on Phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
         # two months: the one window may not cover both
         "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026.",
         # a day and a month: the one window may not cover both
