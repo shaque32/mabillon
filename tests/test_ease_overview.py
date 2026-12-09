@@ -37,3 +37,22 @@ def test_with_a_name_the_claims_waiting_are_the_one_solid_button(app):  # noqa: 
         app.expert = before
     assert "name='name' required maxlength='60' placeholder='Your name' aria-label" not in page
     assert len(_solid(page)) == 1 and _solid(page)[0].endswith("need you")
+
+
+def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app):  # noqa: F811
+    """The demo's banner and the untested-format notice sit in one block under one hairline,
+    each first line in view, each whole text in its fold; the demo banner shows once."""
+    from ui.theme import THEME_CSS
+
+    page = get(app, "/")
+    main = page.split("<main", 1)[1]
+    assert main.split(">", 1)[1].startswith("<div class='ov-notices'><div class='banner'><details>")
+    stack = main.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
+    assert stack.index("Demo case: synthetic data") < stack.index("untested export format")
+    assert page.count("Demo case: synthetic data") == 1
+    assert (
+        ".banner:has(+ .banner) { margin-bottom: var(--s1); padding-bottom: 0; border-bottom: 0; }"
+        in THEME_CSS
+    )
+    # every other page keeps the demo banner at its top
+    assert "Demo case: synthetic data" in get(app, "/claims").split("<main", 1)[1]

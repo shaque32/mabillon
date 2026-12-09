@@ -417,8 +417,10 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     out.append(_case_setup(conn))
     out.append(_record(conn, page, run, summary))
     # the notices sit together above the title, as the other pages show their banners, in one
-    # quiet panel (ui/css/overview.py) rather than a box each
-    notices = run_banner(conn, page, "/") + _format_notices(conn)
+    # quiet panel (ui/css/overview.py) rather than a box each; the demo's banner joins them, so
+    # the two first lines read as one stack under one hairline (ui/theme.py)
+    notices = page.stand_in + run_banner(conn, page, "/") + _format_notices(conn)
+    page.stand_in = ""
     if notices:
         notices = f"<div class='ov-notices'>{notices}</div>"
     return page.wrap("Case", f"<div class='pg-overview'>{''.join(out)}</div>", notices)
