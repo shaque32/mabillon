@@ -6,8 +6,32 @@ from __future__ import annotations
 
 import re
 
-from tests.test_read_more import HOST, app, get, visible  # noqa: F401
+import pytest
+
+from core.casework import cases
+from core.llm import cloud
+from eval import demo
+from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
 from ui.app import App, Request
+
+KEY = "sk-ant-test-0123456789abcdef"
+
+
+@pytest.fixture
+def own(tmp_path, monkeypatch) -> App:
+    """A demo case of the test's own, whose choices may change, with a cloud config of its own."""
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    demo.reset(tmp_path)
+    (case,) = cases.list_cases(demo.cases_dir(tmp_path))
+    a = App(home=demo.cases_dir(tmp_path), port=PORT, model_check=None,
+            cloud_config=tmp_path / "cloud.json")  # fmt: skip
+    a.open_case(case)
+    return a
+
+
+def post(screen: App, path: str, **form: str) -> None:
+    form.setdefault("token", screen.token)
+    screen.handle(Request("POST", path, {}, dict(HOST), form))
 
 
 def _next(form: str) -> str:
@@ -46,3 +70,26 @@ def test_a_step_still_to_do_in_the_run_checklist_links_to_its_step(app: App):  #
     for anchor in re.findall(r"href='#(\w+)'", ready):
         assert f"id='{anchor}'" in page  # each link lands on a step that is there
     assert "<a " not in "".join(re.findall(r"<li class='ok'>(.*?)</li>", ready))  # done stays plain
+
+
+# ---------------------------------------------------------------- claims
+
+
+def _propose(page: str) -> str:
+    return page.split('action="/claims/propose"', 1)[1].split("</form>", 1)[0]
+
+
+def test_propose_names_the_case_s_model_and_waits_for_step_4(own: App):
+    post(own, "/expert", name="Dana Reyes")
+    form = _propose(get(own, "/setup"))  # the demo has not chosen where its AI runs
+    assert "<button type='submit' disabled>Propose claims</button>" in form
+    assert "local model" not in form  # it would not run there before a choice
+    assert "First, step 4: <a href='#model'>Choose where the AI runs" in form
+    post(own, "/cloud/case", mode="local")
+    form = _propose(get(own, "/setup"))
+    assert "<button type='submit'>Propose claims with the local model</button>" in form
+    assert "step 4" not in form
+    post(own, "/cloud/key", api_key=KEY)
+    post(own, "/cloud/case", mode="fast", allowed="1")
+    form = _propose(get(own, "/setup"))
+    assert "<button type='submit'>Propose claims with Opus</button>" in form

@@ -3336,15 +3336,34 @@ def setup_page(
     if not has_paras:
         out.append("<p class='muted'>Import the government document first.</p>")
     else:
+        # Claims are proposed on the case's model, so the button names it, and waits (with a
+        # link to step 4) until where the AI runs is chosen and can run: the app refuses then.
+        where = [r for r in ready if getattr(r, "step", "") == "model"]
+        unready = [r for r in where if not r.ok]
+        saved = cloud_case or {}
+        on = (
+            ""
+            if unready or saved.get("chosen") is not True
+            else " with Opus"
+            if saved.get("allowed") is True
+            else " with the local model"
+        )
+        if not where:  # no choice to make on this screen: the local model, as before
+            on = " with the local model"
+        wait = (
+            f"<p class='muted'>First, step 4: <a href='#model'>{e(unready[0].text)}</a></p>"
+            if unready
+            else ""
+        )
         out.append(
             page.form(
                 "/claims/propose",
                 "<div class='inline-actions'><button type='submit'"
-                + (" disabled" if busy else "")
-                + ">"
-                "Propose claims with the local model</button>"
+                + (" disabled" if busy or unready else "")
+                + f">Propose claims{on}</button>"
                 "<a class='button' href='/claim/new'>Add a claim yourself</a></div>"
-                "<p class='muted'>Nothing is audited until you accept it.</p>",
+                + wait
+                + "<p class='muted'>Nothing is audited until you accept it.</p>",
                 "plain",
                 back="/setup",
                 anchor="claims",
