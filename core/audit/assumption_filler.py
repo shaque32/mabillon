@@ -2350,16 +2350,24 @@ def _bare_months(bare: str) -> list[re.Match[str]]:
 
 
 _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+# another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21"
+_MORE_DAYS_RE = re.compile(
+    r"\s*,?\s*(?:or|and|&|,|/)\s*\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)", re.IGNORECASE
+)
 
 
-def one_absence_period(bare: str) -> bool:
+def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool:
     """True when a no-contact claim writes at most one period, a date match or a month, and
     a date match is one day or one range: "from March 7 to March 14, 2026", "between March 7
     and March 14, 2026".
-    Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), or two days joined
+    Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), two days joined
     by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
-    range), are days or ranges the one window may not cover (CodeRabbit on #287)."""
+    range), or a day number after a date ("on March 7 or 14, 2026") are days or ranges the one
+    window may not cover (CodeRabbit on #287). `names` are the spans of the parties' names, so
+    a person called April is not read as a month."""
     dates = list(_DATE_RE.finditer(bare))
+    if any(_MORE_DAYS_RE.match(bare, d.end()) for d in dates):
+        return False
     # a month beside a day or another month ("on March 7, 2026 or in April 2026", "in January
     # 2024 and February 2024", "from January 2024 to March 2024") is a second period too
     months = [
@@ -2370,7 +2378,7 @@ def one_absence_period(bare: str) -> bool:
     # a month name without a year ("in March 2026 and in April") is a period too, unless it
     # sits in a date match, a month with its year or one run of months with one year ("In
     # April and May 2023")
-    taken = [m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare))]
+    taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
     if len(dates) + len(months) + len(bare_months) > 1:
         return False
@@ -2379,12 +2387,12 @@ def one_absence_period(bare: str) -> bool:
     return True
 
 
-def _absence_range_dates(bare: str) -> list[tuple[int, int]]:
+def _absence_range_dates(bare: str, names: Iterable[tuple[int, int]] = ()) -> list[tuple[int, int]]:
     """The span of the one date a no-contact claim's one window reads (`one_absence_period`):
     a day, or a whole range `_DATE_RE` reads as one match. Any other dates are left in the
     words, so the claim says more than plain contact (CodeRabbit on #287)."""
     dates = list(_DATE_RE.finditer(bare))
-    return [dates[0].span()] if len(dates) == 1 and one_absence_period(bare) else []
+    return [dates[0].span()] if len(dates) == 1 and one_absence_period(bare, names) else []
 
 
 def calls_alone(claim_text: str) -> bool:
@@ -5322,7 +5330,9 @@ class LocalAssumptionFiller:
                 "no contact by call: code reads a call-only absence only on the two sides the"
                 " claim writes"
             )
-        if tpl.id == "no_contact" and not one_absence_period(_unquoted(_nfc(claim.text))):
+        if tpl.id == "no_contact" and not one_absence_period(
+            bare_claim := _unquoted(_nfc(claim.text)), self._party_name_spans(bare_claim)
+        ):
             # "no contact with REYES on March 7, 2026 or March 14, 2026": whoever names the
             # parties, one window may not cover every listed day (CodeRabbit on #287).
             raise Reject("no contact: the claim lists days or ranges one window may not cover")
@@ -7075,6 +7085,14 @@ class LocalAssumptionFiller:
             return False
         return not (":" in tail and "," in between[:last_end])
 
+    def _party_name_spans(self, text: str) -> list[tuple[int, int]]:
+        """Where the text names any person the expert created (`_person_spans`), or none when
+        an alias is written in another case: a month name there still counts as a period."""
+        try:
+            return [sp for spans in self._person_spans(text).values() for sp in spans]
+        except Reject:
+            return []
+
     def _person_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         """Person id -> where the text names that person the expert created: their name
         (whole, or the last name, _name_spans) or an alias the expert gave them, whole only,
@@ -8326,7 +8344,7 @@ class LocalAssumptionFiller:
         phone's name, the party, the range's date and the case's app names are taken out.
         With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
         too ("no call history with", "logged no calls with")."""
-        cut = [*spans, *_absence_range_dates(bare)]
+        cut = [*spans, *_absence_range_dates(bare, spans)]
         months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
         if calls and len(months) == 1 and not _DATE_RE.search(bare):
             # "in January 2024": the window's one month, which `_window` reads and checks. Two

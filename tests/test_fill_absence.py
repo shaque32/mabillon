@@ -574,6 +574,9 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026 or in april.",
         "PETROV had no contact with REYES on March 7, 2026 or in may.",
         "PETROV had no contact with REYES on March 7, 2026 or during march.",
+        # a day number after a date (CodeRabbit on #287)
+        "PETROV had no contact with REYES on March 7 or 14, 2026.",
+        "PETROV had no contact with REYES on March 7, 14 and 21, 2026.",
     ],
 )
 def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
@@ -582,6 +585,26 @@ def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
     made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
     assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
     assert any("lists days" in d.reason for d in filler.drops), filler.drops
+
+
+def test_a_party_named_like_a_month_is_not_a_second_period(conn):
+    # REYES's alias APRIL is a name, not a month (CodeRabbit on #287); a month written beside
+    # the day is still a second period.
+    conn.execute(
+        "INSERT INTO person_aliases (person_id, alias, created_by, created_at_utc)"
+        " VALUES (?, 'APRIL', 'expert:test', '2026-10-30T00:00:00Z')",
+        (REYES,),
+    )
+    try:
+        prop = P(people=["PETROV", "APRIL"], window=MARCH_7)
+        (a,), filler = build(conn, "PETROV had no contact with APRIL on March 7, 2026.", prop)
+        assert a.params.person_ids == (PETROV, REYES), filler.drops
+        made, filler = build(
+            conn, "PETROV had no contact with APRIL on March 7, 2026 or in May.", prop
+        )
+        assert not made, [a.text for a in made]
+    finally:
+        conn.execute("DELETE FROM person_aliases WHERE alias = 'APRIL'")
 
 
 @pytest.mark.parametrize(
@@ -594,6 +617,8 @@ def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
         "PETROV had no contact with REYES during the march on March 7, 2026.",
         "PETROV had no contact with REYES on March 7, 2026; REYES and PETROV may march later.",
         "PETROV had no contact with REYES in april and may 2023.",
+        "PETROV had no contact with REYES between March 7 and 14, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 at 14:00.",
     ],
 )
 def test_one_period_stays_one_period(claim):
