@@ -1039,12 +1039,22 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         " WHERE evidence_id = ? ORDER BY seq DESC LIMIT 1",
         (item.id,),
     ).fetchone()
-    if r is None or r[0] != "expert":
+    if r is None or r[0] == "ai":
         return review_label(conn, item)  # not reviewed, or the AI reviewer: as the report says
-    _kind, who, status, reason = r
-    what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
+    kind, who, status, reason = r
     words = f": \u201c{said(reason)}\u201d" if reason and reason.strip() else ""
+    if kind == "counsel":
+        # work product for the lawyer, never an expert's acceptance
+        what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
+        name = e(str(who).removeprefix("counsel:"))
+        return f"{what} by counsel {name}, not an expert{words}"
+    what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
     return f"{what} by {e(str(who).removeprefix('expert:'))}{words}"
+
+
+def _neighbours(lines: list[ContextLine]) -> int:
+    """The messages drawn around a record: its thread's lines other than the record's own."""
+    return sum(1 for ln in lines if not ln.is_target)
 
 
 def _kind_word(record_id: str) -> str:
@@ -1281,7 +1291,7 @@ def decided_row(
         + ("" if review_said else review)
         + "<details class='ev-detail'><summary>Details</summary>"
         + (
-            f"<p class='ev-sub'>The messages around it ({len(lines) - 1})</p>{thread}"
+            f"<p class='ev-sub'>The messages around it ({_neighbours(lines)})</p>{thread}"
             if thread
             else ""
         )
@@ -1371,7 +1381,7 @@ def _conversation(
         quoted = quoted or quote  # the neighbours fold away; the quote itself stays in view
         return (
             quoted,
-            f"<details class='ev-thread'><summary>The messages around it ({len(lines) - 1})"
+            f"<details class='ev-thread'><summary>The messages around it ({_neighbours(lines)})"
             f"</summary>{thread}</details>",
             False,
         )
@@ -1749,11 +1759,18 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
         what = "What that check cites" if ids_only else "The records that check cites"
         if len(failed_checks) > 1:
             what = "What each failed check cites"
+        # a check on a listed line draws its records under that line (_failed_check_records);
+        # any other check's records are drawn below, under Evidence
+        listed = {a.id for a in st.assumptions}
+        where = (
+            "under the line it failed on"
+            if all(ch.assumption_id in listed for ch in failed_checks)
+            else "below"
+        )
         lead.append(
             "<p class='muted'>A check on the phone records failed on a core part of this claim, "
             "so the verdict rules contradict it whatever the evidence says. "
-            f"{what}, under the line it failed on, is the evidence; the model was not asked to "
-            "label any.</p>"
+            f"{what}, {where}, is the evidence; the model was not asked to label any.</p>"
         )
         ev.append(_failed_check_records(conn, st, nested=under))
     elif st.unlabeled:
@@ -1794,7 +1811,13 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
     # a decided group whose items all carry the same review says it once, above the lines
     said_once = False
     for title, group in groups:
-        if title == "Evidence the expert already decided" and len(group) > 1:
+        # said once only above the lines, so only when every item is drawn under one of them;
+        # otherwise each card says its own review
+        if (
+            title == "Evidence the expert already decided"
+            and len(group) > 1
+            and all(x.assumption_id in by_assumption for x in group)
+        ):
             reviews = {review_words(conn, x) for x in group}
             said_once = len(reviews) == 1
             if said_once:
@@ -2142,7 +2165,13 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     # says a part is backed, and by what, repeats that part's line under "What has to be true"
     # ("Records found"): those fold, and the reasons as the rules stored them stay one click away
     def backed(ln: why.Line) -> bool:
-        return all(r.startswith("Rule 2:") and " covered at tier " in r for r in ln.reasons)
+        # only parts backed by the records or by an expert; a part the AI reviewer or counsel
+        # covered, or one only inferred, stays in view because that is what the reader must weigh
+        return all(
+            r.startswith("Rule 2:")
+            and any(f" covered at tier {t}" in r for t in ("observed", "derived", "confirmed"))
+            for r in ln.reasons
+        )
 
     shown = [ln for ln in plain if not backed(ln)] or plain
     folded = [ln for ln in plain if ln not in shown]

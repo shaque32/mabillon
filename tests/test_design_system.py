@@ -55,7 +55,7 @@ SUPPORT_HOOKS = re.compile(
     r"(?:\.v-earned"
     r"|\.t-sup(?: \.name| \.n)?"
     r"|#sup \.ghead h2"
-    r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] \.said"
+    r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] (?:> )?\.said"
     r"|\.tl \.chip\.ok"
     r"|\.tl > li:has\(\.chip\.ok\) \.d-ok)$"
 )
