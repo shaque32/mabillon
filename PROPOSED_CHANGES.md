@@ -2179,3 +2179,76 @@ Diff:
              reasons.append(
                  f"Rule 2: '{f.assumption.text}' covered at tier derived by "
 ```
+
+## 2026-12-09 claude/project-thread-os36w5: rules 0.7.0, rule 3d'': rule 3d' also for a claim whose core assumptions name no person
+SIGNED by Arsh on 2026-12-09 03:31Z ("Approve all three" on the decision card in the thread
+"Raise v5 verdict accuracy", on this exact diff in baker/plans/v5-accuracy-signed-drafts.md).
+APPLIED verbatim on branch claude/project-thread-os36w5, with tests/contract/test_rules_070.py,
+the 0.6.0 guard test rewritten for a claim that names a person, the version pins and a
+changelog entry.
+File: core/audit/rules.py
+Why: rule 3d' (0.6.0) lets an open model "complicates" on a code-checked core time through only
+when the claim has a core identity assumption, because a time check does not show who wrote
+the record. A claim whose core assumptions name no person (only accounts, numbers or the phone,
+v5 V063: "The SECOND PHONE's call log records its outgoing call to (919) 579-4674 at 5:40
+p.m.") has no "who" for an identity check to settle, so the label blocked it for nothing. Free
+replay: v5 V063 UNPROVEN -> SUPPORTED (gold SUPPORTED), 0 false Supported, 0 false
+Contradicted on v5, the Android 13 and iOS 15 dev phones; nothing else moves.
+Diff:
+--- a/core/audit/rules.py
++++ b/core/audit/rules.py
+@@ -82,7 +82,10 @@
+         and it has a core identity assumption, a complicating item that no reviewer accepted, on
+         a core time assumption whose checks all passed and named their records, does not block;
+         the time check computed that time from the records, and who the claim is about passed
+-        its own checks. The reasons list the item for the expert. A complicating item that the
++        its own checks. Rule 3d'' (0.7.0, Arsh): the same holds for a claim with no core
++        identity assumption when no core assumption names a person (it names only accounts,
++        numbers or the phone), so no shared-account doubt is left for an identity check to
++        settle. The reasons list the item for the expert. A complicating item that the
+         AI reviewer, counsel or an expert accepted, or one on any other assumption, identity
+         included, still blocks;
+     (e) the core assumptions include the kind the claim type turns on: identity for a
+@@ -131,6 +134,10 @@
+ whose only blocker was an open (unreviewed) "complicates" label on a core time assumption that
+ passed its checks, is SUPPORTED (checked) under 0.6.0, where 0.5.0 left it UNPROVEN until an
+ expert dismissed the label.
++0.7.0 (Arsh) adds rule 3d''. A claim decides as under 0.6.0, except that rule 3d' also
++applies to a COMMUNICATION, TIMING or COUNT claim with no core identity assumption when no
++core assumption names a person, so such a claim whose only blocker was an open "complicates"
++label on a passing core time assumption is SUPPORTED (checked) where 0.6.0 left it UNPROVEN.
+ """
+ 
+ from __future__ import annotations
+@@ -161,7 +168,7 @@
+     verdict_id,
+ )
+ 
+-RULE_VERSION = "0.6.0"
++RULE_VERSION = "0.7.0"
+ 
+ _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
+ _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
+@@ -527,14 +534,18 @@
+             by_code
+             # an expert's or counsel's accepted support takes another basis: 3d' never applies
+             and not supports
+-            # who the claim is about passed its own checks, so identity doubts block there
+-            and any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
++            # who the claim is about passed its own checks, so identity doubts block there;
++            # rule 3d'' (0.7.0): or the claim names no person, so there is no who to doubt
++            and (
++                any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
++                or not any(g.assumption.params.person_ids for g in core)
++            )
+             and _time_settled_by_check(f, ck_by[f.assumption.id])
+             # only open model labels: one that any reviewer accepted keeps blocking
+             and all(e.status is EvidenceStatus.OPEN for e in f.complicating)
+         ):
+-            # rule 3d' (0.6.0): a time the check computed is not left open by a model's
+-            # "complicates"; the label stays on the claim for the expert
++            # rules 3d' (0.6.0) and 3d'' (0.7.0): a time the check computed is not left open
++            # by a model's "complicates"; the label stays on the claim for the expert
+             notes += [
+                 f"Rule 3d': {e.record_id} complicates '{f.assumption.text}' and is not "
+                 "dismissed. The time check computed this time from the records, so the label "

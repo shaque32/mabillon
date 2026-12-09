@@ -1,0 +1,37 @@
+## 2026-12-09: rules 0.7.0, rule 3d'': a checked time on a claim naming no person (#PR)
+- Changed: `core/audit/rules.py` 0.6.0 -> 0.7.0, signed by Arsh 2026-12-09 03:31Z ("Approve all
+  three" on the decision card in the v5 accuracy thread, on the exact diff). Rule 3d' (an open
+  model "complicates" on a core time assumption whose checks all passed and named records does
+  not block a code-checked SUPPORTED) now also applies to a communication, timing or count
+  claim with no core identity assumption when no core assumption names a person: it names only
+  accounts, numbers or the phone, so there is no shared-account doubt for an identity check to
+  settle. A claim that names a person on any core assumption keeps the 0.6.0 guard. A label any
+  reviewer accepted still blocks, accepted expert or counsel support still takes its own basis,
+  and the label stays listed for the expert ("Rule 3d': ..."). Communication claims always
+  carry a core identity assumption (rule 3e), so in practice this reaches timing and count
+  claims. Why: v5 V063 ("The SECOND PHONE's call log records its outgoing call to ... at 5:40
+  p.m.") stayed UNPROVEN on a model flag about a time the check had computed.
+- Where: branch claude/project-thread-os36w5
+- Verified: free replay of stored filler answers and stored labels (no model call, $0, recount
+  tool in baker/validation/coverage-recount, cloud container Linux x86_64, 2026-12-09), main
+  `39e3fa8` against this branch: v5 V063 UNPROVEN -> SUPPORTED (gold SUPPORTED), v5 correct
+  61 -> 62 of 150; Android 13 and iOS 15 dev phones unchanged; 0 false Supported and 0 false
+  Contradicted on all three, with and without labels. New tests in
+  `tests/contract/test_rules_070.py`; the 0.6.0 test for a claim without a core identity
+  assumption now uses a time that names a person and still blocks. Eval and full suite: see
+  the PR body.
+- Open: v5 is development data now (its key shaped this change), so the +1 overstates a fresh
+  set; v6 measures it. A person named only on a non-core assumption does not keep the guard
+  (rule 3d'' reads core assumptions, as 3d' does). Synthetic and public data, not real-case
+  validation.
+- Affects: capabilities (a verdict path); customer-facing claims (a few more claims can show
+  "Supported by the records (code checks)" with a model flag listed)
+- Status doc: pending: Header "Rule version" line: 0.7.0 on main (add "0.7.0 #PR"). Section 4
+  bullet "Verdicts come from code or the expert": "rules 0.7.0". Section 4 "Opus's influence on
+  verdicts", rule 3d' sub-bullet: replace "on a code-checked claim with a core identity
+  assumption" with "on a code-checked claim with a core identity assumption, or whose core
+  assumptions name no person (rule 3d'', rules 0.7.0, #PR)". Pipeline table row 11: "applies
+  rules 0.7.0 (0.6.0 #275, 0.7.0 #PR)". Outcome table heading: "(rules 0.7.0)", and in the
+  code-checked Supported row after "in a claim with a core identity assumption" add "or whose
+  core assumptions name no person (rule 3d'', #PR)". Claims table rows 1 and 8:
+  `RULE_VERSION = "0.7.0"`.
