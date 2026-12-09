@@ -2994,7 +2994,7 @@ def cases_page(
             "<span class='mono'>--db</span> to make and open cases in a cases folder.</p>"
         )
         if single_locked:
-            out.append(name_form(page))
+            out.append(name_form(page, "/cases"))
             out.append(
                 "<p>This case is encrypted and locked.</p>"
                 + page.form("/case/open", _unlock_fields(""))
@@ -3005,7 +3005,7 @@ def cases_page(
             )
         out.append("</div>")
         return page.wrap("Cases", "".join(out))
-    out.append(name_form(page))
+    out.append(name_form(page, "/cases"))
     if rows:
         out.append(
             "<table class='caselist'><thead><tr><th>Case</th><th>State</th><th>Encryption</th>"
@@ -3049,7 +3049,9 @@ def cases_page(
     return page.wrap("Cases", "".join(out))
 
 
-def name_form(page: Page) -> str:
+def name_form(page: Page, back: str = "") -> str:
+    """The enter-your-name form; `back` is the page it sits on, so saving the name leaves the
+    expert where they were instead of on the case page."""
     if page.expert:
         return ""
     return page.form(
@@ -3058,6 +3060,7 @@ def name_form(page: Page) -> str:
         "maxlength='60' placeholder='Your name' aria-label='Your name'> "
         "<button type='submit'>Continue</button></div>",
         "box nameform",
+        back,
     )
 
 
@@ -3196,7 +3199,7 @@ def setup_page(
     out = [
         "<h1>Set up and run</h1>",
         recovery_box(page, recovery_key, recovery_unconfirmed),
-        name_form(page),
+        name_form(page, "/setup"),
     ]
     local = not (cloud_case or {}).get("allowed")
     out.append(_step_strip(ready, audit_busy, model_ok, local))
