@@ -540,7 +540,12 @@ def test_the_side_ledger_keeps_the_open_claim_in_view(db, conn):
     assert "<a href='/claim?id=C10#lg-C10'>" in side
     assert "<li id='lg-C01'>" in side and "<a href='/claim?id=C01#lg-C01'>" in side
     assert ".pg-claim aside.side .ledger li.on { scroll-initial-target: nearest;" in page
-    assert "html:has(.pg-claim aside.side .ledger li:target) { scroll-padding-top: 100vh; }" in page
+    # the padding holds only until a field has focus: with it, Safari scrolled the window up
+    # at the first key typed in a reason box (Arsh, 2026-12-09)
+    assert (
+        "html:not(:focus-within):has(.pg-claim aside.side .ledger li:target) {\n"
+        "  scroll-padding-top: 100vh; }"
+    ) in page
     # an overflow:hidden ledger would itself be the nearest scroll box and nothing would move
     assert ".pg-claim aside.side .ledger { overflow: clip; }" in page
     # Safari has no scroll-initial-target: the open claim's row is pinned to the ledger's edge
