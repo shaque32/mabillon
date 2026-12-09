@@ -2301,13 +2301,16 @@ def calls_alone(claim_text: str) -> bool:
     "calls" ("no call history with X", "four calls with X"), with no word for messages, for
     one side of a call or for one kind of call, no word for contact of any kind ("calls or
     communications"), and no "by phone" (which may be a text)."""
-    bare = _unquoted(_nfc(claim_text))
+    whole = _nfc(claim_text)
+    bare = _unquoted(whole)
     words = [m.group(0) for m in _CALL_WORD_RE.finditer(bare)]
     return (
         bool(words)
         and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
-        and not _MESSAGE_WORD_RE.search(bare)
-        and not _CONTACT_WORD_RE.search(bare)
+        # read with any quoted words too: 'no calls or "communications"' is no narrower
+        # (CodeRabbit on #287)
+        and not _MESSAGE_WORD_RE.search(whole)
+        and not _CONTACT_WORD_RE.search(whole)
         and not _BY_PHONE_RE.search(bare)
         and not _CALL_ONE_SIDE_RE.search(bare)
         and not _ONE_DIRECTION_RE.search(bare)
@@ -8207,9 +8210,11 @@ class LocalAssumptionFiller:
         With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
         too ("no call history with", "logged no calls with")."""
         cut = [*spans, *(m.span() for m in _DATE_RE.finditer(bare))]
-        if calls:
-            # "in January 2024": the window's month, which `_window` reads and checks
-            cut += [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
+        months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
+        if calls and len(months) == 1:
+            # "in January 2024": the window's one month, which `_window` reads and checks; two
+            # months may be two ranges the one window does not cover (CodeRabbit on #287)
+            cut += months
         named = logged_names(self.conn)
         for did, sid, label in self.conn.execute(
             "SELECT id, source_id, label FROM devices WHERE id = ?", (phone,)

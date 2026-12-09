@@ -10,6 +10,7 @@ Everything else is refused. Every value here is invented by the synthetic genera
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import UTC, datetime
@@ -477,6 +478,10 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         " on March 14, 2026.",
         "There were no calls or other contact between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
+        'There were no calls or "communications" between the TARGET PHONE and (212) 555-0144'
+        " on March 14, 2026.",
+        # two months: the one window may not cover both
+        "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026.",
         # a word beyond a call log's plain wording
         "There were no calls about the car between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
@@ -487,6 +492,17 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
              channels=["call"], window=MARCH_14)  # fmt: skip
     made, filler = build(conn, claim, prop)
     assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]
+
+
+def test_a_call_log_month_is_plain_only_when_the_claim_writes_one(conn):
+    # One month is the window `_window` reads; two may be two ranges one window does not
+    # cover, so their words stay and the claim says more than plain contact (CodeRabbit on #287).
+    _, filler = build(conn, "x", P())
+    one = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026."
+    two = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026."
+    party = [(m.start(), m.end()) for m in re.finditer(r"\(212\) 555-0144", one)]
+    assert not filler._absence_leftover(one, "dev:item1", party, calls=True)
+    assert filler._absence_leftover(two, "dev:item1", party, calls=True)
 
 
 @pytest.mark.parametrize(

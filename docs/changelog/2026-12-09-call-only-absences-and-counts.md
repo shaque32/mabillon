@@ -20,7 +20,7 @@
 - Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
-  call; thirteen wordings with a side, a kind, a second kind of contact or more words stay
+  call; fifteen wordings with a side, a kind, a second kind of contact or more words stay
   refused, and so are two sides the model gave; a call count with a side or kind keeps the number off the log; a call naming only
   the other side fails an absence only through a confirmed owner stipulation). Free replay of
   stored filler answers (no model call), recount tool: v5 held-out phones (now development
@@ -38,5 +38,5 @@
   customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the absence check to 1.1.0 and the count
   check to 1.4.0, and the assumption filler to 18 (`FILLER_VERSION`); in the checks row
-  (section 6), add "absences and counts scoped to calls alone are tested on every app's calls
-  (filler 18)".
+  (section 6), add "absences scoped to calls alone are tested on every app's calls, and call
+  counts with no app named on the phone's own call log (filler 18)".
