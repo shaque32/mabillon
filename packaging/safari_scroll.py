@@ -213,6 +213,39 @@ def main() -> int:
                     "C09's row shows in the ledger after the form",
                     lambda s: 0 <= s["open_row"] and s["open_row"] + 40 <= s["ledger_h"],
                 )
+
+        # 5. Type a reason on a claim opened from the side ledger (#lg-<id> is the target).
+        #    Arsh, 2026-12-09: the page jumped to the top at the first key typed.
+        for claim, box_css in (
+            ("D03", "#agent input[name=reason]"),
+            ("C16", "form[action='/evidence/decide'] input[name=reason]"),
+        ):
+            d.get(demo + f"/claim?id={claim}#lg-{claim}")
+            sel = json.dumps(box_css)
+            placed = d.js(
+                f"const b = document.querySelector({sel}); if (!b) return null;"
+                " for (let x = b.closest('details'); x; x = x.parentElement.closest('details'))"
+                " x.open = true;"
+                " scrollBy(0, b.getBoundingClientRect().top - innerHeight / 2);"
+                " return Math.round(scrollY)"
+            )
+            box = d.find(box_css) if placed is not None else None
+            if box is None:
+                note(f"{claim} from the ledger: reason box", False, error="no reason box")
+                continue
+            refused = d.try_click(box)
+            before = note(
+                f"{claim} from the ledger: click the reason box",
+                False if refused else None,
+                error=refused,
+                placed=placed,
+            )
+            d.type(box, "Safari check: agreed")
+            time.sleep(0.5)
+            note(
+                f"{claim} from the ledger: typed a reason",
+                lambda s, y=before["y"]: y > 0 and abs(s["y"] - y) < 40,
+            )
     finally:
         d.quit()
     print(json.dumps({"summary": {"steps": len(out), "landed_wrong": bad}}), flush=True)
