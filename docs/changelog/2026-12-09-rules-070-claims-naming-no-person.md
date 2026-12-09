@@ -40,8 +40,10 @@
   bullet "Verdicts come from code or the expert": "rules 0.7.0". Section 4 "Opus's influence on
   verdicts", rule 3d' sub-bullet: replace "on a code-checked claim with a core identity
   assumption" with "on a code-checked claim with a core identity assumption, or whose core
-  assumptions name no person (rule 3d'', rules 0.7.0, #288)". Pipeline table row 11: "applies
+  assumptions have no person_ids (rule 3d'', rules 0.7.0, #288; it can pass when an account
+  belongs to a person the claim names, a known gap with a follow-up owed)". Pipeline table row 11: "applies
   rules 0.7.0 (0.6.0 #275, 0.7.0 #288)". Outcome table heading: "(rules 0.7.0)", and in the
   code-checked Supported row after "in a claim with a core identity assumption" add "or whose
-  core assumptions name no person (rule 3d'', #288)". Claims table rows 1 and 8:
+  core assumptions have no person_ids (rule 3d'', #288; an account that belongs to a named
+  person is not detected)". Claims table rows 1 and 8:
   `RULE_VERSION = "0.7.0"`.
