@@ -543,8 +543,8 @@ def test_the_side_ledger_keeps_the_open_claim_in_view(db, conn):
     # the padding holds only until a field has focus: with it, Safari scrolled the window up
     # at the first key typed in a reason box (Arsh, 2026-12-09)
     assert (
-        "html:not(:has(:is(input, textarea, select):focus))"
-        ":has(.pg-claim aside.side .ledger li:target) {\n"
+        "html:not(:has(:is(input, textarea, select, button,\n"
+        "  summary):focus)):has(.pg-claim aside.side .ledger li:target) {\n"
         "  scroll-padding-top: 100vh; }"
     ) in page
     # an overflow:hidden ledger would itself be the nearest scroll box and nothing would move

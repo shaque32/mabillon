@@ -87,16 +87,23 @@ class Driver:
     def type(self, el: str, text: str) -> None:
         self.s("POST", f"/element/{el}/value", {"text": text})
 
-    def keys(self, text: str) -> None:
+    def keys(self, text: str) -> str | None:
         """Type into whatever has focus, key by key (WebDriver actions): unlike typing into an
-        element, the driver does not scroll anything into view first."""
+        element, the driver does not scroll anything into view first. Returns safaridriver's
+        refusal instead of raising it, as try_click does."""
         acts = [
             a
             for ch in text
             for a in ({"type": "keyDown", "value": ch}, {"type": "keyUp", "value": ch})
         ]
-        self.s("POST", "/actions", {"actions": [{"type": "key", "id": "kb", "actions": acts}]})
-        self.s("DELETE", "/actions")
+        try:
+            self.s("POST", "/actions", {"actions": [{"type": "key", "id": "kb", "actions": acts}]})
+            self.s("DELETE", "/actions")
+        except urllib.error.HTTPError as err:
+            body = err.read().decode()[:300]
+            print(json.dumps({"keys": text, "error": str(err), "body": body}), flush=True)
+            return body or str(err)
+        return None
 
     def quit(self) -> None:
         try:
@@ -104,6 +111,8 @@ class Driver:
         except Exception as err:  # noqa: BLE001 - the session may already be gone
             print(json.dumps({"quit": str(err)}), flush=True)
 
+
+TYPED = "Safari check: agreed"  # what step 5 types into each reason box
 
 STATE = """
 const h = decodeURIComponent(location.hash.slice(1));
@@ -260,31 +269,49 @@ def main() -> int:
             )
             # key by key into the focused box, so only Safari's own keeping of the caret in
             # view can move the window (typing into an element scrolls it into view first)
-            d.keys("Safari check: agreed")
+            refused = d.keys(TYPED)
             time.sleep(0.5)
+            # the window staying still proves nothing unless the keys reached the box
+            value = d.js(f"return document.querySelector({sel}).value")
             note(
                 f"{claim} from the ledger: typed a reason",
-                lambda s, y=before["y"]: s["y"] > 0 and abs(s["y"] - y) < 40,
+                lambda s, y=before["y"], v=value, r=refused: (
+                    r is None and v == TYPED and s["y"] > 0 and abs(s["y"] - y) < 40
+                ),
+                value=value,
+                **({"error": refused} if refused else {}),
             )
 
         # 6. Accept with the reason box empty, on a claim opened from the ledger: the browser
         #    shows the required box. Report only: no examiner has seen a jump here yet.
+        #    A fresh load first: step 5 left C16's box filled, and the same URL with only its
+        #    fragment would not reload, so the submit would send a real Accept.
+        d.get("about:blank")
         d.get(demo + "/claim?id=C16#lg-C16")
         placed = d.js(
-            "const b = [...document.querySelectorAll("
-            "\"form[action='/evidence/decide'] input[name=reason]\")]"
-            ".find(x => x.offsetParent !== null);"  # an open item's box, in view
-            " if (!b) return null; scrollBy(0, b.getBoundingClientRect().top - innerHeight / 2);"
+            "const b = document.querySelector("
+            "\"form[action='/evidence/decide'] input[name=reason]\");"
+            " if (!b) return {error: 'no reason box'};"
+            " for (let x = b.closest('details'); x; x = x.parentElement.closest('details'))"
+            " x.open = true;"
+            " b.value = '';"
+            " scrollBy(0, b.getBoundingClientRect().top - innerHeight / 2);"
             " const k = b.form.querySelector('button[value=accepted]');"
-            " setTimeout(() => b.form.requestSubmit(k), 0); return Math.round(scrollY)"
+            " if (!k) return {error: 'no Accept button'};"
+            " window.__submitError = null;"
+            " setTimeout(() => { try { b.form.requestSubmit(k); }"
+            " catch (err) { window.__submitError = String(err); } }, 0);"
+            " return {placed: Math.round(scrollY)}"
         )
         time.sleep(1)
         st = d.js(STATE)
+        err = d.js("return window.__submitError || null")
         print(
             json.dumps(
                 {
                     "step": "C16 from the ledger: Accept with no reason (report only)",
-                    "placed": placed,
+                    **(placed or {"error": "no result"}),
+                    **({"submit_error": err} if err else {}),
                     **st,
                 }
             ),
