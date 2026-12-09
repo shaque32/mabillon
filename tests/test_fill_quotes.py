@@ -1292,6 +1292,11 @@ def test_a_punctuation_only_quote_is_not_placed():
     "text, words",
     [
         (f'{A_910} PETROV got sent a message reading "{MY_WAY}".', A_910),
+        # CodeRabbit review on #289: the passive in any letter case, and a leading act noun
+        # whose clause ends at the comma before the time
+        (f'{A_910} PETROV GOT SENT a message reading "{MY_WAY}".', A_910),
+        (f'After the call, at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'Following a call, at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
         (
             f'Before long, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m. on March 19, 2026",
@@ -1379,6 +1384,9 @@ def test_coderabbit_one_act_wordings_keep_their_time(text, words):
     "text, words",
     [
         (f'After the meeting at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'After the call at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'Following a call at about 9:10 p.m., PETROV wrote "{MY_WAY}".', "at about 9:10 p.m."),
+        (f'PETROV GOT a call at 9:10 p.m. and REYES wrote "{MY_WAY}".', "at 9:10 p.m."),
         (
             f'After the call on March 19, 2026, at 9:10 p.m., PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m.",
