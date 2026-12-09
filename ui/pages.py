@@ -2650,6 +2650,8 @@ def new_claim_page(
             f" <label>Type <select name='type'>{types}</select></label></p>"
             "<p class='act'><button type='submit' class='primary'>Add claim</button>"
             "<span class='muted'>Set up lists it as added by the expert, not the model.</span></p>",
+            # a refused add comes back here, to the refilled form; an added one opens its claim
+            back="/claim/new",
         )
     return page.wrap("Add a claim", f"<div class='pg-newclaim'>{body}</div>")
 

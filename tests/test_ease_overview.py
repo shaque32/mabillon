@@ -56,3 +56,25 @@ def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app)
     )
     # every other page keeps the demo banner at its top
     assert "Demo case: synthetic data" in get(app, "/claims").split("<main", 1)[1]
+
+
+def test_a_refused_add_comes_back_to_the_refilled_form_not_the_case_page(app):  # noqa: F811
+    """Before, a refused add (a claim id already used) landed on the Case page, and the refilled
+    form was two clicks away. The form now names itself as the way back; an added claim still
+    opens its own page (ui/app.py)."""
+    from tests.test_read_more import HOST
+    from ui.app import Request
+
+    form = get(app, "/claim/new")
+    assert '<input type="hidden" name="next" value="/claim/new">' in form
+    before, app.expert = app.expert, "Test Examiner"
+    try:
+        para = re.search(r"name='paragraph' value='([^']+)'", form)[1]  # type: ignore[index]
+        fields = {"token": app.token, "next": "/claim/new", "id": "C05", "paragraph": para}
+        fields |= {"type": "event", "text": "A claim with a used id."}
+        r = app.handle(Request("POST", "/claim/add", {}, dict(HOST), fields))
+    finally:
+        app.expert = before
+    assert r.status == 303 and r.header("location") == "/claim/new"
+    again = get(app, "/claim/new")
+    assert "A claim with a used id.</textarea>" in again and "C05" in again
