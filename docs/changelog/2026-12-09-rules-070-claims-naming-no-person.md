@@ -1,4 +1,4 @@
-## 2026-12-09: rules 0.7.0, rule 3d'': a checked time on a claim naming no person (#PR)
+## 2026-12-09: rules 0.7.0, rule 3d'': a checked time on a claim naming no person (#288)
 - Changed: `core/audit/rules.py` 0.6.0 -> 0.7.0, signed by Arsh 2026-12-09 03:31Z ("Approve all
   three" on the decision card in the v5 accuracy thread, on the exact diff). Rule 3d' (an open
   model "complicates" on a core time assumption whose checks all passed and named records does
@@ -11,7 +11,7 @@
   carry a core identity assumption (rule 3e), so in practice this reaches timing and count
   claims. Why: v5 V063 ("The SECOND PHONE's call log records its outgoing call to ... at 5:40
   p.m.") stayed UNPROVEN on a model flag about a time the check had computed.
-- Where: branch claude/project-thread-os36w5
+- Where: PR #288
 - Verified: free replay of stored filler answers and stored labels (no model call, $0, recount
   tool in baker/validation/coverage-recount, cloud container Linux x86_64, 2026-12-09), main
   `39e3fa8` against this branch: v5 V063 UNPROVEN -> SUPPORTED (gold SUPPORTED), v5 correct
@@ -26,12 +26,12 @@
   validation.
 - Affects: capabilities (a verdict path); customer-facing claims (a few more claims can show
   "Supported by the records (code checks)" with a model flag listed)
-- Status doc: pending: Header "Rule version" line: 0.7.0 on main (add "0.7.0 #PR"). Section 4
+- Status doc: pending: Header "Rule version" line: 0.7.0 on main (add "0.7.0 #288"). Section 4
   bullet "Verdicts come from code or the expert": "rules 0.7.0". Section 4 "Opus's influence on
   verdicts", rule 3d' sub-bullet: replace "on a code-checked claim with a core identity
   assumption" with "on a code-checked claim with a core identity assumption, or whose core
-  assumptions name no person (rule 3d'', rules 0.7.0, #PR)". Pipeline table row 11: "applies
-  rules 0.7.0 (0.6.0 #275, 0.7.0 #PR)". Outcome table heading: "(rules 0.7.0)", and in the
+  assumptions name no person (rule 3d'', rules 0.7.0, #288)". Pipeline table row 11: "applies
+  rules 0.7.0 (0.6.0 #275, 0.7.0 #288)". Outcome table heading: "(rules 0.7.0)", and in the
   code-checked Supported row after "in a claim with a core identity assumption" add "or whose
-  core assumptions name no person (rule 3d'', #PR)". Claims table rows 1 and 8:
+  core assumptions name no person (rule 3d'', #288)". Claims table rows 1 and 8:
   `RULE_VERSION = "0.7.0"`.
