@@ -2318,14 +2318,30 @@ _CALL_SCOPE_WORD_RE = re.compile(
 # (`_CALL_NOUN_BEFORE_RE` is defined after `_NUMBER_WORDS`, below.)
 
 
-def _absence_range_dates(bare: str) -> list[tuple[int, int]]:
-    """The span of the one date a no-contact claim's one window reads: a day, or a whole range
-    `_DATE_RE` reads as one match ("from March 7, 2026 to March 14, 2026", "between March 7,
-    2026 and March 14, 2026"). Two or more matches ("on March 7, 2026, March 14, 2026, or
-    March 21, 2026", or two whole ranges) are days or ranges the one window may not cover, so
-    no date is taken out and the claim says more than plain contact (CodeRabbit on #287)."""
+_AND_JOIN_RE = re.compile(r"\band\b|&", re.IGNORECASE)
+_BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+
+
+def one_absence_period(bare: str) -> bool:
+    """True when a no-contact claim writes at most one date match, and that match is one day
+    or one range: "from March 7 to March 14, 2026", "between March 7 and March 14, 2026".
+    Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), or two days joined
+    by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
+    range), are days or ranges the one window may not cover (CodeRabbit on #287)."""
     dates = list(_DATE_RE.finditer(bare))
-    return [dates[0].span()] if len(dates) == 1 else []
+    if len(dates) > 1:
+        return False
+    if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
+        return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))
+    return True
+
+
+def _absence_range_dates(bare: str) -> list[tuple[int, int]]:
+    """The span of the one date a no-contact claim's one window reads (`one_absence_period`):
+    a day, or a whole range `_DATE_RE` reads as one match. Any other dates are left in the
+    words, so the claim says more than plain contact (CodeRabbit on #287)."""
+    dates = list(_DATE_RE.finditer(bare))
+    return [dates[0].span()] if len(dates) == 1 and one_absence_period(bare) else []
 
 
 def calls_alone(claim_text: str) -> bool:
@@ -5263,6 +5279,10 @@ class LocalAssumptionFiller:
                 "no contact by call: code reads a call-only absence only on the two sides the"
                 " claim writes"
             )
+        if tpl.id == "no_contact" and not one_absence_period(_unquoted(_nfc(claim.text))):
+            # "no contact with REYES on March 7, 2026 or March 14, 2026": whoever names the
+            # parties, one window may not cover every listed day (CodeRabbit on #287).
+            raise Reject("no contact: the claim lists days or ranges one window may not cover")
         open_range = tpl.id == "no_contact" and _open_range_wording(_unquoted(_nfc(claim.text)))
         if open_range and not device_ids:
             # "On dev:item1, there was no contact between PETROV and REYES before ...": the

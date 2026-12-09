@@ -542,6 +542,11 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
         " March 14, 2026 and March 21, 2026 to March 28, 2026.",
         "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7 to 14,"
         " 2026 and March 21 to 28, 2026.",
+        # two days joined by "and", which `_DATE_RE` reads as one range (CodeRabbit on #287)
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7 and"
+        " March 14, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026 and"
+        " March 14, 2026.",
     ],
 )
 def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
@@ -555,8 +560,27 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
 
 
 @pytest.mark.parametrize(
+    "claim",
+    [
+        "PETROV had no contact with REYES on March 7, 2026 or March 14, 2026.",
+        "PETROV had no contact with REYES on March 7 and March 14, 2026.",
+    ],
+)
+def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
+    # Two parties the model gave skip `_absence_leftover`; the list of days is still refused,
+    # never read on the one day the model picked (CodeRabbit on #287).
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+    assert any("lists days" in d.reason for d in filler.drops), filler.drops
+
+
+@pytest.mark.parametrize(
     "span",
-    ["from March 7, 2026 to March 14, 2026", "between March 7, 2026 and March 14, 2026"],
+    [
+        "from March 7, 2026 to March 14, 2026",
+        "between March 7, 2026 and March 14, 2026",
+        "between March 7 and March 14, 2026",
+    ],
 )
 def test_an_absence_over_a_two_date_range_reads_the_whole_range(conn, span):
     claim = f"There was no contact between the TARGET PHONE and (212) 555-0144 {span}."
