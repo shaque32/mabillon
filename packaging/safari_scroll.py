@@ -233,11 +233,14 @@ def main() -> int:
             if box is None:
                 note(f"{claim} from the ledger: reason box", False, error="no reason box")
                 continue
-            refused = d.try_click(box)
+            # Focus the box without the driver's click: safaridriver scrolls an element into view
+            # before it clicks, honouring the page's scroll padding, so on the 2026-12-09 run the
+            # click itself moved the window (400 -> 115) before a key was typed. The box is
+            # already in view here, as it is when a person clicks it.
+            d.js(f"document.querySelector({sel}).focus({{preventScroll: true}}); return 1")
             before = note(
-                f"{claim} from the ledger: click the reason box",
-                False if refused else None,
-                error=refused,
+                f"{claim} from the ledger: focus the reason box",
+                lambda s, y=placed: abs(s["y"] - y) < 40,
                 placed=placed,
             )
             d.type(box, "Safari check: agreed")
