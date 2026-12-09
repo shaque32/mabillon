@@ -79,3 +79,17 @@ def test_the_conversation_page_leads_back_to_the_card_it_was_opened_from(app):  
     rid = unquote(links[next(iter(links))].split("id=", 1)[1].split("&", 1)[0])
     page = get(app, "/selection/context", id=rid)
     assert "<a href='/selection#sel-" in page and "in the selection audit</a>" in page
+
+
+def _exhibit(app) -> str:  # noqa: F811
+    exhibits = get(app, "/exhibits")
+    return html.unescape(re.search(r"href='/exhibit\?id=([^']+)'", exhibits)[1])
+
+
+def test_the_match_page_repeats_its_way_back_under_the_conversation(app):  # noqa: F811
+    exhibit = get(app, "/exhibit", id=unquote(_exhibit(app)))
+    match = html.unescape(re.search(r"href='/exhibit/match\?id=([^']+)'", exhibit)[1])
+    page = get(app, "/exhibit/match", id=unquote(match))
+    backs = re.findall(r"<p class='back[^']*'><a href='([^']*)'>Back to ", page)
+    assert len(backs) == 2 and backs[0] == backs[1]
+    assert page.rindex("Back to ") > page.index("<table")  # the second one under the rows

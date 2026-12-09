@@ -300,7 +300,8 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
         f"<p class='muted tiers'>Match tier derived: found and verified by code (matcher "
         f"{e(m.matcher_version)}). Messages are observed.</p>",
         conversation(conn, match_view(conn, m)),
-        "</div>",
+        f"<p class='back end'><a href='{e(link('/exhibit', id=ex.id))}'>Back to "
+        f"{e(ex.label)}</a></p></div>",
     ]
     return page.wrap(f"{ex.label}, message {excerpt.seq}", "".join(out), wide=True)
 
