@@ -2289,18 +2289,25 @@ _CALL_ONE_SIDE_RE = re.compile(
     r"facetime|voice)\b",
     re.IGNORECASE,
 )
+# "no calls or communications with X": calls and contact of any kind, a scope wider than the
+# call log (CodeRabbit on #287).
+_CONTACT_WORD_RE = re.compile(
+    r"\b(?:contact\w*|communicat\w*|correspond\w*|interact\w*|exchang\w*)\b", re.IGNORECASE
+)
 
 
 def calls_alone(claim_text: str) -> bool:
     """True when the claim's only kind of contact is calls, written as the noun "call" or
     "calls" ("no call history with X", "four calls with X"), with no word for messages, for
-    one side of a call or for one kind of call, and no "by phone" (which may be a text)."""
+    one side of a call or for one kind of call, no word for contact of any kind ("calls or
+    communications"), and no "by phone" (which may be a text)."""
     bare = _unquoted(_nfc(claim_text))
     words = [m.group(0) for m in _CALL_WORD_RE.finditer(bare)]
     return (
         bool(words)
         and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
         and not _MESSAGE_WORD_RE.search(bare)
+        and not _CONTACT_WORD_RE.search(bare)
         and not _BY_PHONE_RE.search(bare)
         and not _CALL_ONE_SIDE_RE.search(bare)
         and not _ONE_DIRECTION_RE.search(bare)
@@ -5196,6 +5203,16 @@ class LocalAssumptionFiller:
             # one other party; the phone is the other side, as its own accounts.
             device_ids = self._phone_as_party(claim, params, device_ids, para)
             code_made = True
+        elif tpl.id == "no_contact" and calls_alone(claim.text):
+            # A call-only absence is read only on the two sides `_absence_parties` takes from
+            # the claim's own words, which also checks them for any word beyond a call log and
+            # reads a number on every app's calls. Two sides the model gave skip both, so a
+            # topic ("no calls about the car") or another app's calls with the number would go
+            # unread (CodeRabbit on #287).
+            raise Reject(
+                "no contact by call: code reads a call-only absence only on the two sides the"
+                " claim writes"
+            )
         open_range = tpl.id == "no_contact" and _open_range_wording(_unquoted(_nfc(claim.text)))
         if open_range and not device_ids:
             # "On dev:item1, there was no contact between PETROV and REYES before ...": the

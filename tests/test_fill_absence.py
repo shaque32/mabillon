@@ -472,6 +472,11 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         " March 14, 2026.",
         "There was no contact by phone between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
+        # calls and contact of any kind (CodeRabbit on #287)
+        "There were no calls or communications between the TARGET PHONE and (212) 555-0144"
+        " on March 14, 2026.",
+        "There were no calls or other contact between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
         # a word beyond a call log's plain wording
         "There were no calls about the car between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
@@ -482,3 +487,25 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
              channels=["call"], window=MARCH_14)  # fmt: skip
     made, filler = build(conn, claim, prop)
     assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]
+
+
+@pytest.mark.parametrize(
+    ("claim", "people", "accounts"),
+    [
+        # a topic: `_absence_parties` would refuse its words (CodeRabbit on #287)
+        ("PETROV had no calls about the car with REYES on March 14, 2026.",
+         ["PETROV", "REYES"], []),
+        # a number the model put on one app: another app's calls with it unread
+        ("PETROV had no calls with (212) 555-0144 on March 14, 2026.",
+         ["PETROV"], [acc("(212) 555-0144", "Phone")]),
+    ],
+)  # fmt: skip
+def test_a_call_only_absence_on_two_sides_the_model_gave_is_refused(conn, claim, people, accounts):
+    # Both sides from the model skip `_absence_parties`, which reads the claim's words and a
+    # number on every app's calls, so no call-only absence is filled on them.
+    prop = P(people=people, accounts=accounts, channels=["call"], window=MARCH_14)
+    made, filler = build(conn, claim, prop)
+    assert not made, [a.text for a in made]
+    assert any("only on the two sides the claim writes" in d.reason for d in filler.drops), [
+        d.reason for d in filler.drops
+    ]

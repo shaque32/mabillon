@@ -6,11 +6,12 @@
   "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18
   (`core/audit/assumption_filler.py`, `calls_alone`): when the claim's one kind of contact is
   calls, written as the noun ("call", "calls", "call history", "call log"), with no message
-  word, no "by phone", no side ("called", "calls from", "placed", "received", "incoming") and no
+  word, no word for contact of any kind ("calls or communications"), no "by phone", no side ("called", "calls from", "placed", "received", "incoming") and no
   kind ("missed", "video", "FaceTime", "voice"), a count reads the number on the call log as
   one call's time already does (ruling R1), and an absence is filled on the call channel alone,
-  which the absence check reads as every app's calls with the number and no message. Anything
-  else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
+  which the absence check reads as every app's calls with the number and no message, only on
+  the two sides code reads from the claim's own words (two sides the model gave skip that
+  reading, so they are refused; CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
   (`core/audit/checks/`): a call on a phone that names only the other side is a call with the
   phone's owner when the phone's one confirmed device_owner stipulation makes one party its
   owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A
@@ -19,8 +20,8 @@
 - Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
-  call; eleven wordings with a side, a kind, a second kind of contact or more words stay
-  refused; a call count with a side or kind keeps the number off the log; a call naming only
+  call; thirteen wordings with a side, a kind, a second kind of contact or more words stay
+  refused, and so are two sides the model gave; a call count with a side or kind keeps the number off the log; a call naming only
   the other side fails an absence only through a confirmed owner stipulation). Free replay of
   stored filler answers (no model call), recount tool: v5 held-out phones (now development
   data) 61 to 63 of 150 correct (V093, V100 now Contradicted by a failed absence check, as gold
