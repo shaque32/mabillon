@@ -17,7 +17,7 @@
   one call's time already does (ruling R1), and an absence is filled on the call channel alone,
   which the absence check reads as every app's calls with the number and no message, only on
   the two sides code reads from the claim's own words (two sides the model gave skip that
-  reading, so they are refused; CodeRabbit on #287). A kind of contact written only inside quotes (no "calls" with X) is still read as that kind, so it is refused, never filled as contact of every kind, whether code or the model names the two sides (CodeRabbit on #287). Any absence, call-only or of every kind, takes a date out of its words only when it is the claim's one date or the two ends of one range ("from March 7, 2026 to March 14, 2026"); a list of days ("on March 7, 2026, March 14, 2026, or March 21, 2026") is refused, since one window may not cover them (`_absence_range_dates`; this also closes the gap on main for absences of every kind; CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
+  reading, so they are refused; CodeRabbit on #287). A kind of contact written only inside quotes (no "calls" with X) is still read as that kind, so it is refused, never filled as contact of every kind, whether code or the model names the two sides (CodeRabbit on #287). Any absence, call-only or of every kind, takes a date out of its words only when the claim writes one date or one whole range ("from March 7, 2026 to March 14, 2026"); a list of days ("on March 7, 2026, March 14, 2026, or March 21, 2026") or two ranges are refused, since one window may not cover them (`_absence_range_dates`; this also closes the gap on main for absences of every kind; CodeRabbit on #287). Anything else is refused as before. Absence check 1.0.2 to 1.1.0 and count check 1.3.1 to 1.4.0
   (`core/audit/checks/`): a call on a phone that names only the other side is a call with the
   phone's owner when the phone's one confirmed device_owner stipulation makes one party its
   owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A
@@ -31,7 +31,7 @@
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
   call; thirty wordings with a quote, a side or a kind (quoted too), a second kind of contact, a
-  text message app or the Phone app, a second period, a list of days or more words stay refused (a two-date range still reads the whole range), and so are two sides the model gave; a call count with a side or kind keeps the number off the log; an exact call count on
+  text message app or the Phone app, a second period, a list of days, two ranges or more words stay refused (one from/to or between/and range still reads the whole range), and so are two sides the model gave; a call count with a side or kind keeps the number off the log; an exact call count on
   one app is held open by another app's call with the same number; a call naming only
   the other side fails an absence only through a confirmed owner stipulation). Free replay of
   stored filler answers (no model call), recount tool: v5 held-out phones (now development

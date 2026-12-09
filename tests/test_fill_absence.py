@@ -535,6 +535,13 @@ def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim)
         " March 14, 2026, or March 21, 2026.",
         "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026 or"
         " March 14, 2026.",
+        # two whole ranges: the window reads one (CodeRabbit on #287)
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from March 7, 2026 to"
+        " March 14, 2026 and March 21, 2026 to March 28, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7, 2026 to"
+        " March 14, 2026 and March 21, 2026 to March 28, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7 to 14,"
+        " 2026 and March 21 to 28, 2026.",
     ],
 )
 def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
@@ -547,15 +554,16 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
     assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
 
 
-def test_an_absence_over_a_two_date_range_reads_the_whole_range(conn):
-    claim = (
-        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7, 2026"
-        " to March 14, 2026."
-    )
+@pytest.mark.parametrize(
+    "span",
+    ["from March 7, 2026 to March 14, 2026", "between March 7, 2026 and March 14, 2026"],
+)
+def test_an_absence_over_a_two_date_range_reads_the_whole_range(conn, span):
+    claim = f"There was no contact between the TARGET PHONE and (212) 555-0144 {span}."
     prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
              window=MARCH_7)  # fmt: skip
     (a,), filler = build(conn, claim, prop)
-    assert a.params.window.raw == "from March 7, 2026 to March 14, 2026", filler.drops
+    assert a.params.window.raw == span, filler.drops
 
 
 @pytest.mark.parametrize(

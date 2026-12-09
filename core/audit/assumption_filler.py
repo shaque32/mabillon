@@ -2318,29 +2318,14 @@ _CALL_SCOPE_WORD_RE = re.compile(
 # (`_CALL_NOUN_BEFORE_RE` is defined after `_NUMBER_WORDS`, below.)
 
 
-# Two dates that are one range's ends: "between March 7, 2026 and March 14, 2026", "from
-# March 7, 2026 to March 14, 2026".
-_RANGE_START_BEFORE_RE = re.compile(r"\b(?:between|from)\s+$", re.IGNORECASE)
-_RANGE_JOIN_RE = re.compile(
-    r"\s*,?\s*(?:and|to|through|thru|until|till|-|\u2013|\u2014)\s*", re.IGNORECASE
-)
-
-
 def _absence_range_dates(bare: str) -> list[tuple[int, int]]:
-    """The spans of the dates a no-contact claim's one window reads: its one date, or the two
-    ends of one range. Any other set of dates ("on March 7, 2026, March 14, 2026, or March 21,
-    2026") is a list of days the one window may not cover, so no date is taken out and the
-    claim says more than plain contact (CodeRabbit on #287)."""
+    """The span of the one date a no-contact claim's one window reads: a day, or a whole range
+    `_DATE_RE` reads as one match ("from March 7, 2026 to March 14, 2026", "between March 7,
+    2026 and March 14, 2026"). Two or more matches ("on March 7, 2026, March 14, 2026, or
+    March 21, 2026", or two whole ranges) are days or ranges the one window may not cover, so
+    no date is taken out and the claim says more than plain contact (CodeRabbit on #287)."""
     dates = list(_DATE_RE.finditer(bare))
-    if len(dates) == 1:
-        return [dates[0].span()]
-    if (
-        len(dates) == 2
-        and _RANGE_START_BEFORE_RE.search(bare[: dates[0].start()])
-        and _RANGE_JOIN_RE.fullmatch(bare[dates[0].end() : dates[1].start()])
-    ):
-        return [dates[0].span(), dates[1].span()]
-    return []
+    return [dates[0].span()] if len(dates) == 1 else []
 
 
 def calls_alone(claim_text: str) -> bool:
