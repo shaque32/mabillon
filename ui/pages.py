@@ -2721,15 +2721,19 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
 
     views_p = {"views": "1"} if show_views else {}
     all_p = {"all": "1"} if show_all else {}
-    controls = [
-        seg(
-            "Show",
-            [
-                ("Newest 200", link("/log", **views_p), not show_all),
-                ("All", link("/log", all="1", **views_p), show_all),
-            ],
+    # Newest 200 or All only when there are more than 200 to choose from: else both are the same
+    listed = summary["entries"] - (0 if show_views else views)
+    controls = []
+    if listed > 200:
+        controls.append(
+            seg(
+                "Show",
+                [
+                    ("Newest 200", link("/log", **views_p), not show_all),
+                    (f"All {listed}", link("/log", all="1", **views_p), show_all),
+                ],
+            )
         )
-    ]
     if views or show_views:
         controls.append(
             seg(
