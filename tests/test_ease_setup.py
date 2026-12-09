@@ -138,3 +138,10 @@ def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F81
     assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
     desktop = setup_css.CSS.split("@media")[0]
     assert "attr(data-label)" in phone and "attr(data-label)" not in desktop
+
+
+def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
+    page = get(app, "/run")
+    button = "<a class='button primary' href='/claims'>Review the claims</a>"
+    assert button in page
+    assert page.index(button) < page.index("<table class='runlist'>")  # above the long table

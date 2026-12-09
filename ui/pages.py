@@ -4072,6 +4072,12 @@ def run_page(
             "<p>This audit did not finish. Finished claims are kept. "
             "<a href='/setup'>Resume it</a></p>"
         )
+    elif not running:
+        # A finished audit's next step is the review: one way forward, above the long table.
+        out.append(
+            "<div class='inline-actions'><a class='button primary' href='/claims'>Review the claims"
+            "</a></div>"
+        )
     view = pipeline.view_run(conn)
     labels = {}
     # the verdicts on screen come from this audit, or from a verdict re-run on its labels
