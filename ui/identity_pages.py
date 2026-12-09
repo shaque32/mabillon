@@ -209,7 +209,8 @@ def _person_card(
             "/person/aliases",
             f"<input type='hidden' name='id' value='{e(person.id)}'>"
             "<label>Also called in the document "
-            "<input type='text' name='aliases' maxlength='600' placeholder='SUBJECT-1, HAL' "
+            "<input type='text' name='aliases' maxlength='600' "
+            "placeholder='For example SUBJECT-1, HAL' "
             f"value='{e(', '.join(_stored_aliases(conn, person.id)))}'></label> "
             "<button type='submit'>Save names</button>",
             "plain aliasf",

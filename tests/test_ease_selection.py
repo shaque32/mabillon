@@ -127,3 +127,10 @@ def test_identities_with_no_link_says_what_to_do_in_one_line(app):  # noqa: F811
     assert "href='#link-yourself'" in line and "id='link-yourself'" in page
     # the line sits above the names and the add-a-person form it points to
     assert page.index("<p class='idnext'>") < page.index("Names the claims use with no person yet")
+
+
+def test_the_also_called_field_does_not_look_already_filled_in(app):  # noqa: F811
+    page = get(app, "/identities")
+    # an empty field whose grey sample read like names already saved for this person
+    assert "placeholder='SUBJECT-1, HAL'" not in page
+    assert "placeholder='For example SUBJECT-1, HAL'" in page
