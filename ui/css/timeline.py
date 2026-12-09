@@ -1,9 +1,10 @@
 """Timeline (/timeline) and Gaps (/gaps).
 
-This page's own CSS, scoped to its markup (see ui/css/__init__.py). Both pages render the
-report's own fragments (core/report/timeline.py); the report keeps its look, and only the screen
-is styled here, under .pg-timeline and .pg-gaps. App pages do not load the report's stylesheet,
-so every rule these fragments need on screen is in this module or in ui/theme.py.
+This page's own CSS, scoped to its markup (see ui/css/__init__.py). Both pages draw the screen's
+own rows (ui/timeline_rows.py) in the report's class names, and the day strip is the report's
+fragment (core/report/timeline.py); the report keeps its look, and only the screen is styled
+here, under .pg-timeline and .pg-gaps. App pages do not load the report's stylesheet, so every
+rule these rows need on screen is in this module or in ui/theme.py.
 
 Timeline: the stated times read as one ledger (rows split by hairlines, not a stack of cards),
 each row the document's words, the phone records on a quiet rail, and one status.
@@ -12,9 +13,10 @@ Gaps: one panel per phone, the day strip on top and its quiet stretches below it
 
 CSS = """
 /* Timeline and Gaps. The page head is the lede, then the explanation and the settings folded
-   side by side. Both pages show fragments of the report (core/report/timeline.py). */
+   side by side. */
 .pg-gaps > .caveat { margin: 0 0 var(--s1); font-weight: 600; }
-.pg-timeline > .tl-summary { margin: 0 0 var(--s2); color: var(--muted); }
+.pg-timeline > .tl-summary { margin: 0 0 var(--s1); color: var(--muted); }
+.pg-timeline > .cited-note, .pg-gaps > .cited-note { max-width: 96ch; }
 .tl-folds { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5);
   margin: var(--s2) 0 0; }
 .tl-folds > details, .tl-folds > details.case-settings { margin: 0; }
@@ -29,9 +31,13 @@ CSS = """
 /* Timeline: one ruled row per stated time: what the document says, what the phones hold, and
    the result at the right */
 .tl { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
-.tl > li { display: grid; gap: var(--s2) var(--s6); margin: 0; max-width: none;
-  padding: var(--s4) 0; border-bottom: 1px solid var(--line);
+.tl > li, .tl-head { display: grid; gap: var(--s2) var(--s6); margin: 0; max-width: none;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 120px; }
+.tl > li { padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
+/* the three columns, named once above each list instead of on every row */
+.tl-head { padding: 0 0 var(--s1); font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.tl-head > span:last-child { text-align: right; }
 .tl > li:target { outline: 0; background: var(--line); }
 .tl .meta { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .tl .said { margin: var(--s1) 0; font-weight: 600; }
@@ -45,6 +51,9 @@ CSS = """
 .tl .recs li { margin: 0 0 var(--s2); padding: 0 0 0 var(--s3); max-width: none;
   font-size: var(--t1); line-height: var(--l1); border-left: 1px solid var(--line); }
 .tl .recs li:last-child { margin-bottom: 0; }
+.tl .recs details.exported { margin: 0; }
+.tl .recs details.exported li, .pg-gaps .gap details.exported li { border-left: 0;
+  padding-left: 0; overflow-wrap: anywhere; }
 .tl .st { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); }
 .tl .notes { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0;
   font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
@@ -77,7 +86,11 @@ CSS = """
 .axis { display: flex; justify-content: space-between; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
 .pg-gaps .gap { margin: 0; padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
-.pg-gaps .gap .stmt { margin: var(--s1) 0 var(--s2); font-weight: 600; max-width: 84ch; }
+.pg-gaps .gap .stmt { margin: 0; font-weight: 600; max-width: 84ch; }
+.pg-gaps .gap .span { margin: 0 0 var(--s2); font-variant-numeric: tabular-nums; }
+.pg-gaps .gap details.exported { margin: var(--s2) 0 0; }
+.pg-gaps .gap details.exported ul { list-style: none; margin: 0; padding: 0;
+  font-size: var(--t1); line-height: var(--l1); }
 .pg-gaps .gap dl { display: grid; grid-template-columns: 104px minmax(0, 1fr);
   gap: var(--s1) var(--s5); margin: 0; }
 .pg-gaps .gap dt { color: var(--muted); }
@@ -85,13 +98,12 @@ CSS = """
 .pg-gaps .gap dd ul { margin: var(--s1) 0 0; padding-left: var(--s4); font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
 .pg-gaps .gap dd li { margin: 0; }
-/* The page intro states the not-found caveat once; the row keeps its own Searched line. */
-.pg-gaps .gap > .meta:last-child { display: none; }
 .pg-gaps > details { margin: var(--s2) 0; }
 .pg-gaps > details > summary { color: var(--muted); }
 
 @media (max-width: 760px) {
   .tl > li { grid-template-columns: minmax(0, 1fr); }
+  .tl-head { display: none; }
   .tl .st { order: -1; flex-direction: row; align-items: baseline; gap: var(--s2); }
 }
 @media (max-width: 600px) {
