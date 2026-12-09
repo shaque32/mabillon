@@ -52,7 +52,7 @@
   of, and none on a link that states an order); every card keeps its Searched line; the report section still prints its own full
   rows. The report's timeline section and its row fragment hash the same on main and on this
   branch on the demo case (2026-12-09). On the demo case at 1440 px wide the Timeline page goes from 3,782 px to
-  3,414 px tall and Gaps from 3,897 px to 3,713 px; at 390 px, 7,515 to 6,011 and 6,170 to
+  3,430 px tall and Gaps from 3,897 px to 3,713 px; at 390 px, 7,515 to 6,487 and 6,170 to
   5,902, with no sideways scroll. Two pinned wordings
   changed with the headline: `tests/test_timeline_case01.py` and `tests/test_first_read_fixes.py`
   ("messages on" is now "messages for"). Unverified: no examiner has used the new rows.
