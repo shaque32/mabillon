@@ -156,3 +156,24 @@ def test_the_government_document_s_row_has_no_coverage_line(app: App):  # noqa: 
     assert "not applicable" not in doc and "class='coverage'" not in doc
     phones = [r for r in re.findall(r"<tr>.*?</tr>", files, re.S) if "Curated report" in r]
     assert len(phones) == 2  # a phone report keeps its coverage line
+
+
+# ---------------------------------------------------------------- cases
+
+
+def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_path):  # noqa: F811
+    from ui import pages
+
+    page = pages.Page("t", "Dana Reyes")
+    one = pages.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)
+    assert one.count("class='primary'") == 1
+    assert "<button type='submit' class='primary'>Open</button>" in one  # the demo's first click
+    assert "<button type='submit'>Make the case</button>" in one
+    none = pages.cases_page(page, tmp_path, [], None)
+    assert "<button type='submit' class='primary'>Make the case</button>" in none
+    two = [("a", "A", "Audited.", "plain"), ("b", "B", "New.", "plain")]
+    assert "class='primary'" not in pages.cases_page(page, tmp_path, two, None)
+    locked = pages.cases_page(page, tmp_path, [("a", "A", "Locked.", "locked")], None)
+    assert "class='primary'" not in locked  # its button unlocks: the passphrase comes first
+    assert "Mabillon cannot recover a lost passphrase" in visible(one)  # the warning stays
+    assert get(app, "/cases").count("class='primary'") == 1

@@ -2984,8 +2984,10 @@ def cases_page(
     which has no cases folder; single_locked when that database is encrypted and locked;
     single_blocked: why that database cannot be opened for review (a broken audit log).
 
-    The first screen after install: the case list, then one card to make a case, whose
-    "Make the case" is the page's only primary button. The cases folder is one muted line."""
+    The first screen after install: the case list, then one card to make a case. One button is
+    primary, the likely next click: "Make the case" while there are no cases, a lone case's
+    Open when it opens without a passphrase, and none among several. The cases folder is one
+    muted line."""
     out = ["<div class='pg-cases'><h1>Cases</h1>"]
     if single is not None:
         out.append(
@@ -3006,6 +3008,8 @@ def cases_page(
         out.append("</div>")
         return page.wrap("Cases", "".join(out))
     out.append(name_form(page, "/cases"))
+    lone = len(rows) == 1  # one case: opening it is the next step, as in the demo
+    solid = " class='primary'"
     if rows:
         out.append(
             "<table class='caselist'><thead><tr><th>Case</th><th>State</th><th>Encryption</th>"
@@ -3016,7 +3020,7 @@ def cases_page(
                 _unlock_fields(slug)
                 if lock in ("locked", "partial-locked")
                 else f"<input type='hidden' name='case' value='{e(slug)}'>"
-                "<button type='submit'>Open</button>"
+                f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
                 f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
@@ -3042,7 +3046,7 @@ def cases_page(
             "<input type='password' name='passphrase2' autocomplete='new-password' "
             "placeholder='The passphrase again' aria-label='The passphrase again'></div>"
             f"<p class='muted'>{e(PASSPHRASE_HINT)} The case name is not encrypted.</p></div>"
-            "<button type='submit' class='primary'>Make the case</button>",
+            f"<button type='submit'{'' if rows else solid}>Make the case</button>",
         )
         + "</section></div>"
     )
