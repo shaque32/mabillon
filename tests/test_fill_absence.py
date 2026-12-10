@@ -595,6 +595,7 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026 or the last day.",
         # a relative day, a loose weekday or a stray year (Claude review on #287)
         "PETROV had no contact with REYES on March 7, 2026 or the following day.",
+        "PETROV had no contact with REYES on March 7, 2026, then the following day.",
         "PETROV had no contact with REYES on March 7, 2026 or the day after.",
         "PETROV had no contact with REYES on March 7, 2026, and again on Friday.",
         "PETROV had no contact with REYES on March 7, 2026 or 2027.",
@@ -672,6 +673,8 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "PETROV had no contact with REYES on March 7, 2026, or may have called once.",
         "PETROV had no contact with REYES on 7 March 2026.",
         "PETROV had no contact with REYES on Saturday, March 7, 2026.",
+        "There were no calls between the TARGET PHONE and (212) 555-2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and 212 555 2026 on March 7, 2026.",
         "PETROV had no contact with REYES on March 7, 2026, two days after the seizure.",
         "PETROV had no contact with REYES in 2026.",
         "PETROV had no contact with REYES from March 7, 2025 to March 14, 2026.",
@@ -782,3 +785,22 @@ def test_a_count_of_calls_from_one_side_is_not_call_only():
         "There were no calls between the TARGET PHONE and (212) 555-0144 from March 7 to"
         " March 14, 2026."
     )
+
+
+def test_a_weekday_alias_is_a_name_not_a_day():
+    # REYES's alias FRIDAY is a party name, not a second day (CodeRabbit on #287)
+    claim = "PETROV had no contact with FRIDAY on March 7, 2026."
+    start = claim.index("FRIDAY")
+    assert one_absence_period(claim, [(start, start + len("FRIDAY"))])
+    assert not one_absence_period(
+        "PETROV had no contact with REYES on March 7, 2026, and on Friday."
+    )
+
+
+def test_a_date_range_after_extra_spaces_stays_call_only():
+    # extra spaces never turn "from March 7" into a side (CodeRabbit on #287)
+    assert calls_alone(
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from  March 7 to"
+        "  March 14, 2026."
+    )
+    assert not calls_alone("There were no calls from  (212) 555-0144 on March 14, 2026.")

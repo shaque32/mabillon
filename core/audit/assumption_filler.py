@@ -2458,10 +2458,12 @@ _MORE_RELATIVE_DAY_RE = re.compile(
 # a joining word, then at most a few filler words, right before a relative day: "or the
 # following day", "and again the day after", "as well as on the next day"
 _JOINED_BEFORE_RE = re.compile(
-    r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor)"
+    r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
     r"(?:\s+(?:again|also|then|on|in|during|until|through|to|from|or|even))*\s+$",
     re.IGNORECASE,
 )
+# a year written alone, never the digits of a phone number ("(212) 555-2026", "555 2026")
+_STRAY_YEAR_RE = re.compile(r"(?<![\d)\-\u2013./])(?<![\d)]\s)\b(?:19|20)\d\d\b(?![\-\u2013/.]\d)")
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
@@ -2501,6 +2503,8 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     # April and May 2023")
     # a party's name is not a month ("no contact with APRIL"), unless a word that dates it
     # comes right before ("or in APRIL", "and APRIL"): that may be the month, so it counts
+    names = list(names)
+    name_spans = names  # every party name, for the weekday and year scans below
     names = [(a, b) for a, b in names if not _MONTH_LEAD_RE.search(bare[:a])]
     taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
@@ -2517,10 +2521,17 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
         for r in (*_RELATIVE_DAY_RE.finditer(bare), *_MORE_RELATIVE_DAY_RE.finditer(bare))
     ):
         return False
-    if any(not _DATE_AHEAD_RE.match(bare, w.end()) for w in _WEEKDAY_WORD_RE.finditer(bare)):
+    if any(
+        not _DATE_AHEAD_RE.match(bare, w.end())
+        and not any(a <= w.start() < b for a, b in name_spans)  # an alias FRIDAY is a name
+        for w in _WEEKDAY_WORD_RE.finditer(bare)
+    ):
         return False
     spans = [*taken, *(m.span() for m in _NUM_PERIOD_RE.finditer(bare))]
-    years = [y for y in _YEAR_RE.finditer(bare) if not any(a <= y.start() < b for a, b in spans)]
+    spans += name_spans
+    years = [
+        y for y in _STRAY_YEAR_RE.finditer(bare) if not any(a <= y.start() < b for a, b in spans)
+    ]
     if len(years) > 1 or (years and len(dates) + len(months) + len(bare_months) + nums):
         return False
     if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
@@ -2541,7 +2552,7 @@ def _absence_range_dates(bare: str, names: Iterable[tuple[int, int]] = ()) -> li
 # reading both directions does not keep; "from March 7 to March 14", "by 3/14/2026" are dates
 # (Claude review on #287)
 _CALL_DIRECTION_RE = re.compile(
-    r"\b(?:from|to|by)\s+(?!(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?![-\d)])|(?:19|20)\d\d\b|"
+    r"\b(?:from|to|by)\s+(?!\s)(?!(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?![-\d)])|(?:19|20)\d\d\b|"
     rf"(?:{_MONTH_RE})\b|(?:{_WD_RE})\b|{_ORDINAL_DAY_WORD}\b|"
     r"(?:early|mid|late|end|beginning|start)\b))",
     re.IGNORECASE,
