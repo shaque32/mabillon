@@ -2376,7 +2376,8 @@ _MODAL_MAY_NEXT_RE = re.compile(
     re.IGNORECASE,
 )
 # day ordinals written as words ("the third", "the twenty-first"), so "march on the third"
-# dates the month while "march on with the group" stays a verb (CodeRabbit on #287)
+# and "march on the last day" date the month while "march on with the group" stays a verb
+# (CodeRabbit on #287)
 _ORDINAL_UNIT = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)"
 _ORDINAL_DAY_WORD = (
     r"(?:(?:twenty|thirty)[-\s]?" + _ORDINAL_UNIT + r"|tenth|eleventh|twelfth|thirteenth|"
@@ -2388,7 +2389,7 @@ _VERB_MARCH_NEXT_RE = re.compile(
     r"\s+(?:to|into|through|down|up|along|toward|towards|across|past|off|away|with|together|"
     r"out|back|forward|on(?!\s+(?:the\s+)?(?:\d|"
     + _ORDINAL_DAY_WORD
-    + r"\b|(?:"
+    + r"\b|(?:last|next|final|following|previous|prior|same|end|middle)\b|(?:"
     + _WD_RE
     + r")\b)))\b",
     re.IGNORECASE,
@@ -2430,9 +2431,12 @@ _MONTH_WORD_RE = re.compile(rf"\b(?:{_MONTH_RE})\b", re.IGNORECASE)
 _DAY_LIST_REACH = 200
 _ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
 # another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21", "March
-# 7 or on the 14th"
+# 7 or on the 14th", and in words "March 7 or the fourteenth", "or the last day" (CodeRabbit
+# on #287)
 _MORE_DAYS_RE = re.compile(
-    r"\s*,?\s*(?:or|and|&|,|/)\s*(?:on\s+)?(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)",
+    r"\s*,?\s*(?:or|and|&|,|/)\s*(?:on\s+)?(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)|"
+    + _ORDINAL_DAY_WORD
+    + r"\b|last\s+day\b)",
     re.IGNORECASE,
 )
 
