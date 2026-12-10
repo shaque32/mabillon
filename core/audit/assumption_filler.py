@@ -2369,7 +2369,7 @@ _MONTH_LEAD_RE = re.compile(
 # other word ("or may this year", "or may in spring 2026", "or march next year") may date
 # the month, so the claim counts it (CodeRabbit on #287)
 _MODAL_MAY_NEXT_RE = re.compile(
-    r"\s+(?:be|have|not|also|still|well|never|only|even|just|indeed|in\s+fact|show|suggest|"
+    r"\s+(?:[^\W\d_]+ly\s+)?(?:be|have|not|also|still|well|never|only|even|just|indeed|in\s+fact|show|suggest|"
     r"indicate|explain|mean|reflect|call|text|contact|say|claim|argue|dispute|testify|appear|"
     r"seem|help|prove|support|establish|need|want|know|recall|remember|deny|admit|contend|"
     r"assert|account|confirm|tell|affect)\b",
@@ -2377,7 +2377,7 @@ _MODAL_MAY_NEXT_RE = re.compile(
 )
 _VERB_MARCH_NEXT_RE = re.compile(
     r"\s+(?:to|into|through|down|up|along|toward|towards|across|past|off|away|with|together|"
-    r"out|back|forward|on(?!\s+(?:the\s+)?\d))\b",
+    r"out|back|forward|on(?!\s+(?:the\s+)?(?:\d|[\w-]+(?:st|nd|rd|th)\b|(?:" + _WD_RE + r")\b)))\b",
     re.IGNORECASE,
 )
 
@@ -2416,9 +2416,11 @@ _DAY_LIST_BEFORE_RE = re.compile(
 _MONTH_WORD_RE = re.compile(rf"\b(?:{_MONTH_RE})\b", re.IGNORECASE)
 _DAY_LIST_REACH = 200
 _ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
-# another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21"
+# another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21", "March
+# 7 or on the 14th"
 _MORE_DAYS_RE = re.compile(
-    r"\s*,?\s*(?:or|and|&|,|/)\s*\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)", re.IGNORECASE
+    r"\s*,?\s*(?:or|and|&|,|/)\s*(?:on\s+)?(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)",
+    re.IGNORECASE,
 )
 
 
