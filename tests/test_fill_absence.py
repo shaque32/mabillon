@@ -680,6 +680,7 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "There were no calls between the TARGET PHONE and (212) 555-2026 on March 7, 2026.",
         "There were no calls between the TARGET PHONE and 212 555 2026 on March 7, 2026.",
         "There were no calls between the TARGET PHONE and 212-555-2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and (212) 555  2026 on March 7, 2026.",
         "There were no calls between the TARGET PHONE and +1 212.555.2026 on March 7, 2026.",
         "PETROV had no contact with REYES on March 7, 2026, two days after the seizure.",
         "PETROV had no contact with REYES in 2026.",

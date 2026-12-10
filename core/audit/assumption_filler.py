@@ -2466,7 +2466,7 @@ _JOINED_BEFORE_RE = re.compile(
 # full ("(212) 555-2026", "212 555 2026", "+1 212-555-2026") are not a year (CodeRabbit on #287)
 _STRAY_YEAR_RE = re.compile(r"(?<!\d)\b(?:19|20)\d\d\b(?!\d)")
 _PHONE_DIGITS_RE = re.compile(
-    r"(?<![\w+])(?:\+?\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]\d{4}\b"
+    r"(?<![\w+])(?:\+?\d{1,3}[\s.\-]*)?(?:\(\d{3}\)|\d{3})[\s.\-]*\d{3}[\s.\-]+\d{4}\b"
 )
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
