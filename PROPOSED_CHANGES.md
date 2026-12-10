@@ -2179,3 +2179,200 @@ Diff:
              reasons.append(
                  f"Rule 2: '{f.assumption.text}' covered at tier derived by "
 ```
+
+## 2026-12-09 claude/project-thread-os36w5: rules 0.7.0, rule 3d'': rule 3d' also for a claim whose core assumptions name no person
+SIGNED by Arsh on 2026-12-09 03:31Z ("Approve all three" on the decision card in the thread
+"Raise v5 verdict accuracy", on this exact diff in baker/plans/v5-accuracy-signed-drafts.md).
+APPLIED verbatim on branch claude/project-thread-os36w5, with tests/contract/test_rules_070.py,
+the 0.6.0 guard test rewritten for a claim that names a person, the version pins and a
+changelog entry.
+File: core/audit/rules.py
+Why: rule 3d' (0.6.0) lets an open model "complicates" on a code-checked core time through only
+when the claim has a core identity assumption, because a time check does not show who wrote
+the record. A claim whose core assumptions name no person (only accounts, numbers or the phone,
+v5 V063: "The SECOND PHONE's call log records its outgoing call to (919) 579-4674 at 5:40
+p.m.") has no "who" for an identity check to settle, so the label blocked it for nothing. Free
+replay: v5 V063 UNPROVEN -> SUPPORTED (gold SUPPORTED), 0 false Supported, 0 false
+Contradicted on v5, the Android 13 and iOS 15 dev phones; nothing else moves.
+Diff:
+--- a/core/audit/rules.py
++++ b/core/audit/rules.py
+@@ -82,7 +82,10 @@
+         and it has a core identity assumption, a complicating item that no reviewer accepted, on
+         a core time assumption whose checks all passed and named their records, does not block;
+         the time check computed that time from the records, and who the claim is about passed
+-        its own checks. The reasons list the item for the expert. A complicating item that the
++        its own checks. Rule 3d'' (0.7.0, Arsh): the same holds for a claim with no core
++        identity assumption when no core assumption names a person (it names only accounts,
++        numbers or the phone), so no shared-account doubt is left for an identity check to
++        settle. The reasons list the item for the expert. A complicating item that the
+         AI reviewer, counsel or an expert accepted, or one on any other assumption, identity
+         included, still blocks;
+     (e) the core assumptions include the kind the claim type turns on: identity for a
+@@ -131,6 +134,10 @@
+ whose only blocker was an open (unreviewed) "complicates" label on a core time assumption that
+ passed its checks, is SUPPORTED (checked) under 0.6.0, where 0.5.0 left it UNPROVEN until an
+ expert dismissed the label.
++0.7.0 (Arsh) adds rule 3d''. A claim decides as under 0.6.0, except that rule 3d' also
++applies to a COMMUNICATION, TIMING or COUNT claim with no core identity assumption when no
++core assumption names a person, so such a claim whose only blocker was an open "complicates"
++label on a passing core time assumption is SUPPORTED (checked) where 0.6.0 left it UNPROVEN.
+ """
+ 
+ from __future__ import annotations
+@@ -161,7 +168,7 @@
+     verdict_id,
+ )
+ 
+-RULE_VERSION = "0.6.0"
++RULE_VERSION = "0.7.0"
+ 
+ _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
+ _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
+@@ -527,14 +534,18 @@
+             by_code
+             # an expert's or counsel's accepted support takes another basis: 3d' never applies
+             and not supports
+-            # who the claim is about passed its own checks, so identity doubts block there
+-            and any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
++            # who the claim is about passed its own checks, so identity doubts block there;
++            # rule 3d'' (0.7.0): or the claim names no person, so there is no who to doubt
++            and (
++                any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
++                or not any(g.assumption.params.person_ids for g in core)
++            )
+             and _time_settled_by_check(f, ck_by[f.assumption.id])
+             # only open model labels: one that any reviewer accepted keeps blocking
+             and all(e.status is EvidenceStatus.OPEN for e in f.complicating)
+         ):
+-            # rule 3d' (0.6.0): a time the check computed is not left open by a model's
+-            # "complicates"; the label stays on the claim for the expert
++            # rules 3d' (0.6.0) and 3d'' (0.7.0): a time the check computed is not left open
++            # by a model's "complicates"; the label stays on the claim for the expert
+             notes += [
+                 f"Rule 3d': {e.record_id} complicates '{f.assumption.text}' and is not "
+                 "dismissed. The time check computed this time from the records, so the label "
+
+## 2026-12-09 claude/project-thread-p2sp0n: contracts and schema 0.10.0, call sides and kinds, message services
+SIGNED by Arsh on 2026-12-09 03:31Z ("Approve all three" on the decision card in the thread
+"Raise v5 verdict accuracy", on these exact diffs in baker/plans/v5-accuracy-signed-drafts.md).
+APPLIED verbatim on branch claude/project-thread-p2sp0n, with <date> filled in as 2026-12-09, the
+version pins, and the importer, check and filler code that uses them.
+File: core/contracts.py, core/schema.sql
+Why: the v5 accuracy diagnosis (2026-12-08) found 12 claims no check could read for lack of two
+facts the imports drop: which service an iOS message went by (iMessage or SMS, kept together in
+one "Native Messages" chat; 7 claims) and what kind a call-log row was (voice, FaceTime video,
+voicemail; 5 claims). Call counts and absences with a side ("calls from X", "placed no calls
+to") had no field to carry it. `called_by` and `call_kinds` carry a call's side and kind, like
+`sent_by` for messages; `message_services` and `call_kinds` hold what the source said, one row
+per record, none when it did not say. Side tables, not new columns, so every existing insert
+keeps working and no row means "source did not say". Side effect, as in 0.5.0: every
+assumption id changes once (the id hashes all params); a bundle made under 0.9.0 is verified
+with Mabillon at its own commit. A case made before 0.10.0 has neither table: an import into it
+makes them from core/schema.sql, and a check reads a case without them as "source did not say".
+Diff:
+--- a/core/contracts.py
++++ b/core/contracts.py
+@@ -19,7 +19,7 @@
+ from pydantic import BaseModel, ConfigDict, Field, model_validator
+ 
+ # Bump on every change to this file or core/schema.sql. pipeline_runs records it.
+-CONTRACTS_VERSION = "0.9.0"
++CONTRACTS_VERSION = "0.10.0"
+ 
+ # ---------------------------------------------------------------- enums
+ 
+@@ -199,6 +199,23 @@
+     UNKNOWN = "unknown"
+ 
+ 
++class MessageService(StrEnum):
++    """How a phone message went, when the source says (iOS: iMessage or SMS in one chat)."""
++
++    IMESSAGE = "imessage"
++    SMS = "sms"
++    MMS = "mms"
++    RCS = "rcs"
++
++
++class CallKind(StrEnum):
++    """What a call-log row was, when the source says."""
++
++    VOICE = "voice"
++    VIDEO = "video"
++    VOICEMAIL = "voicemail"
++
++
+ class DocKind(StrEnum):
+     AFFIDAVIT = "affidavit"
+     POLICE_REPORT = "police_report"
+@@ -275,6 +292,7 @@
+     bookmarked: bool | None = None
+     forwarded: bool | None = None  # None = source did not say
+     forwarded_from_raw: str | None = None  # the original author as the source wrote it
++    service: MessageService | None = None  # None = source did not say
+ 
+ 
+ class SourceCoverage(Model):
+@@ -375,6 +393,14 @@
+     sent_by: tuple[str, ...] = ()
+     # "exchanged messages": at least one message each way inside the window.
+     each_way: bool = False
++    # The side that placed the calls a call count or absence reads, as ids that are also in
++    # person_ids or account_ids ("SUBJECT-2 called SUBJECT-1 three times": called_by is
++    # SUBJECT-2's id). Empty: calls either way. Only with 'call' in channels.
++    called_by: tuple[str, ...] = ()
++    # The kinds of call-log row the claim names ("two FaceTime video calls": video). Empty:
++    # any kind. Only with 'call' in channels; a row whose kind the source did not give never
++    # counts toward a stated kind.
++    call_kinds: tuple[CallKind, ...] = ()
+ 
+     @model_validator(mode="after")
+     def _count_pair(self) -> AssumptionParams:
+@@ -384,6 +410,14 @@
+             raise ValueError("sent_by names a party the assumption does not name")
+         if self.sent_by and self.each_way:
+             raise ValueError("sent_by and each_way do not go together")
++        if (self.called_by or self.call_kinds) and "call" not in self.channels:
++            raise ValueError("called_by and call_kinds need 'call' in channels")
++        if self.called_by and not set(self.called_by) <= set(self.person_ids) | set(
++            self.account_ids
++        ):
++            raise ValueError("called_by names a party the assumption does not name")
++        if self.called_by and self.each_way:
++            raise ValueError("called_by and each_way do not go together")
+         if self.duration_s is not None:
+             lo, hi = self.duration_s
+             if lo < 0 or hi < lo:
+--- a/core/schema.sql
++++ b/core/schema.sql
+@@ -1,4 +1,6 @@
+--- Baker canonical schema v0.9.0 (matches CONTRACTS_VERSION in core/contracts.py).
++-- Baker canonical schema v0.10.0 (matches CONTRACTS_VERSION in core/contracts.py).
++-- 0.10.0: message_services and call_kinds; AssumptionParams.called_by and call_kinds
++--         (signed by Arsh <date>).
+ -- 0.9.0: sources.kind 'leapp', iLEAPP and ALEAPP output (signed by Arsh 2026-11-16).
+ -- 0.8.0: counsel reviews and the checked and counsel_reviewed bases (signed by Arsh 2026-11-06).
+ -- 0.7.0: case_events, the dated events the document defines (signed by Arsh 2026-11-01).
+@@ -187,6 +189,21 @@
+     deleted_flag  INTEGER CHECK (deleted_flag IN (0, 1))
+ );
+ 
++-- How a message went, when the source says (iOS keeps iMessage and SMS in one chat).
++-- No row = the source did not say. Its own table so messages keeps its columns.
++CREATE TABLE message_services (
++    message_id TEXT PRIMARY KEY REFERENCES messages(id),
++    service    TEXT NOT NULL CHECK (service IN ('imessage', 'sms', 'mms', 'rcs')),
++    raw        TEXT                  -- the value exactly as the source showed it
++);
++
++-- What a call-log row was, when the source says. No row = the source did not say.
++CREATE TABLE call_kinds (
++    call_id TEXT PRIMARY KEY REFERENCES calls(id),
++    kind    TEXT NOT NULL CHECK (kind IN ('voice', 'video', 'voicemail')),
++    raw     TEXT                     -- the value exactly as the source showed it
++);
++
+ CREATE TABLE contacts (
+     id         TEXT PRIMARY KEY,
+     source_id  TEXT NOT NULL REFERENCES sources(id),

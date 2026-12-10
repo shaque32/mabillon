@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 
+from core import db
 from core.contracts import (
     CallDirection,
     ExtractionType,
@@ -1152,6 +1153,10 @@ class _Writer:
         self.attachments: list[tuple[object, ...]] = []
         self.calls: list[tuple[object, ...]] = []
         self.contacts: list[tuple[object, ...]] = []
+        # (message id, service, raw) and (call id, kind, raw), only where the source says
+        # (schema 0.10.0); no row means it did not
+        self.message_services: list[tuple[str, str, str | None]] = []
+        self.call_kinds: list[tuple[str, str, str | None]] = []
 
     # accounts ------------------------------------------------------------
 
@@ -1248,6 +1253,7 @@ class _Writer:
             " VALUES (?, ?, ?, ?, ?, ?)",
             self.contacts,
         )
+        self.write_kinds()
         counts = self.cov.counters
         counts["accounts"] = len(self.accounts)
         counts["threads"] = len(self.threads)
@@ -1256,6 +1262,26 @@ class _Writer:
         counts["attachments"] = len(self.attachments)
         counts["calls"] = len(self.calls)
         counts["contacts"] = len(self.contacts)
+
+    def write_kinds(self) -> None:
+        """Each message's service and each call's kind the source stated (schema 0.10.0), into
+        the side tables, made first in a case from before them (`db.ensure_side_tables`)."""
+        if not (self.message_services or self.call_kinds):
+            return
+        db.ensure_side_tables(self.conn)
+        self.conn.executemany(
+            "INSERT INTO message_services (message_id, service, raw) VALUES (?, ?, ?)",
+            self.message_services,
+        )
+        self.conn.executemany(
+            "INSERT INTO call_kinds (call_id, kind, raw) VALUES (?, ?, ?)", self.call_kinds
+        )
+        if self.message_services:
+            self.cov.counters["messages_with_service"] += len(self.message_services)
+        if self.call_kinds:
+            self.cov.counters["calls_with_kind"] += len(self.call_kinds)
+        self.message_services.clear()
+        self.call_kinds.clear()
 
 
 def _ts_cols(ts: Timestamp) -> tuple[str | None, int | None, str | None]:

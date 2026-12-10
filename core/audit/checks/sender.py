@@ -7,6 +7,7 @@ from core.audit.checks._common import (
     CaseData,
     Key,
     Row,
+    channel_maybe,
     channel_ok,
     fmt_key,
     messages_with_text,
@@ -81,7 +82,9 @@ class SenderCheck(TemplateCheck):
     # else's (_someone_else); otherwise it is unknown.
     # 1.2.0: a copy that holds the words only inside a longer sentence (sentence_aligned) is
     # unknown.
-    version = "1.2.0"
+    # 1.3.0 (contracts 0.10.0): a copy that may be on the service the channels name but is not
+    # stored as it (`channel_maybe`) is unknown.
+    version = "1.3.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -90,7 +93,8 @@ class SenderCheck(TemplateCheck):
         rows = [
             r
             for r in messages_with_text(data, p.quoted_text or "")
-            if r.source_id in sources and channel_ok(r, p.channels)
+            if r.source_id in sources
+            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
         ]
         on = f" on {', '.join(p.channels)}" if p.channels else ""
         searched = (
@@ -120,6 +124,14 @@ class SenderCheck(TemplateCheck):
         tied = _tied_people(data)
         for row in rows:
             acc = data.accounts.get(row.sender or "")
+            if channel_maybe(row, p.channels):
+                # it may be the message the claim names, on its service, or another one
+                unknown.append(row.id)
+                lines.append(
+                    f"{row.id} on {row.app} does not say it went by "
+                    f"{' or '.join(p.channels)}, and may have"
+                )
+                continue
             if row.id in data.forwarded:
                 # never credit forwarded or quoted words to whoever forwarded them
                 unknown.append(row.id)

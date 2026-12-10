@@ -52,6 +52,14 @@ What the tables say, and how it is read:
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
   on sent rows) and from ALEAPP's `Phone Account Address`, and marked as the owner's.
+- A message's service is stored where the table says it (contracts and schema 0.10.0,
+  `message_services`): iLEAPP's `Service` ("iMessage", "SMS", "RCS"; iOS writes "SMS" for an
+  MMS too), and SMS or MMS for a row of ALEAPP's SMS or MMS table, which hold only that service.
+  A Google Messages row, and an iLEAPP value not listed, get no service: no check counts such a
+  row toward a stated one. A call's kind is stored where the table says it (`call_kinds`):
+  iLEAPP's `Call Type` ("Phone Call" and "FaceTime Audio" are voice, "FaceTime Video" video) and
+  ALEAPP's raw type 4, voicemail. ALEAPP exports no column for video, so no other Android call
+  gets a kind. The value is kept as the source wrote it (`raw`; none for a table-wide service).
 
 A message, call or contact's locator is `<table>/<column>=<value>`: the LAVA table and the
 row id that ties it to the phone's database (iLEAPP's message row id, ALEAPP's message id), or
@@ -84,9 +92,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import db as db_errors
 from core.contracts import (
     CallDirection,
+    CallKind,
     ExtractionType,
     Fidelity,
     MessageDirection,
+    MessageService,
     Source,
     SourceKind,
     Timestamp,
@@ -110,7 +120,9 @@ from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.3.0"
+# 0.4.0: each message's service and each call's kind, where the table states it (contracts and
+# schema 0.10.0).
+IMPORTER_VERSION = "0.4.0"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -162,6 +174,21 @@ IOS_CALL_APPS = {"com.apple.telephony": "unknown", "com.apple.facetime": "FaceTi
 _ACCOUNT_PREFIX_RE = re.compile(r"^(?:[EePp]:|tel:|mailto:)")
 _SMS_IN = {"received"}
 _SMS_OUT = {"sent"}
+# What iLEAPP's `Service` says a message went by (contracts 0.10.0, MessageService). iOS
+# writes "SMS" for an MMS too, so an "SMS" row may be either; the checks read it that way.
+# Any other value is stored as no service, so no check counts it toward a stated one.
+_IOS_SERVICES = {"imessage": MessageService.IMESSAGE, "sms": MessageService.SMS,
+                 "rcs": MessageService.RCS}  # fmt: skip
+# What iLEAPP's `Call Type` says a call was. "Third-Party App" and any other value are stored
+# as no kind.
+_IOS_CALL_KINDS = {
+    "phone call": CallKind.VOICE,
+    "facetime audio": CallKind.VOICE,
+    "facetime video": CallKind.VIDEO,
+}
+# Android's call log type 4 (CallLog.Calls.VOICEMAIL_TYPE). ALEAPP exports no column for
+# video, so no other type says whether a call was voice or video, and none gets a kind.
+_ANDROID_VOICEMAIL = "4"
 _ANDROID_CALL_DIR = {
     "1": CallDirection.INCOMING,
     "2": CallDirection.OUTGOING,
@@ -787,6 +814,7 @@ def _add_message(
     ts: Timestamp,
     body: str,
     attachments: list[str],
+    service: tuple[MessageService, str | None] | None = None,
 ) -> None:
     w = c.w
     scope = chat_key
@@ -798,6 +826,8 @@ def _add_message(
         (mid, w.src, locator, tid, sender_id, direction.value, *_ts_cols(ts), body, None, None)
     )
     w.recipients.extend((mid, a) for a in dict.fromkeys(recip_ids) if a != sender_id)
+    if service is not None:
+        w.message_services.append((mid, service[0].value, service[1]))
     for n, fname in enumerate(dict.fromkeys(a for a in attachments if a), start=1):
         w.attachments.append((f"att:{w.src}:{locator}:{n}", w.src, locator, mid, fname))
     if not body.strip() and not attachments:
@@ -856,9 +886,14 @@ def _ios_sms(c: _Ctx) -> None:
             _text(x.get("Attachment Name")) or _text(x.get("Attachment Path")) or ""
             for _, x in rows
         ]
+        raw_service = _text(r.get("Service"))
+        known = _IOS_SERVICES.get((raw_service or "").casefold())
+        if raw_service is not None and known is None:
+            c.flag("service_not_read", loc)  # stored with no service, never as a known one
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, title, sender, recips, direction,
             _time(r.get("Message Timestamp")), body, [a for a in atts if a],
+            (known, raw_service) if known is not None else None,
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
@@ -888,9 +923,10 @@ def _android_sms(c: _Ctx) -> None:
         recips = [_party(other)] if direction is not MessageDirection.INCOMING and other else []
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"sms:{other}" if other else f"row:{loc}"
+        # the phone's SMS table holds SMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, other, sender, recips, direction,
-            _time(r.get("Date")), str(r.get("Body") or ""), [],
+            _time(r.get("Date")), str(r.get("Body") or ""), [], (MessageService.SMS, None),
         )  # fmt: skip
 
 
@@ -917,9 +953,10 @@ def _android_mms(c: _Ctx) -> None:
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)
+        # the phone's MMS table holds MMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, frm, sender, to, direction,
-            _time(r.get("Date")), body, media,
+            _time(r.get("Date")), body, media, (MessageService.MMS, None),
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
@@ -1548,6 +1585,7 @@ def _add_call(
     duration: int | None,
     deleted: bool | None,
     raw_duration: object = None,
+    kind: tuple[CallKind, str | None] | None = None,
 ) -> None:
     w = c.w
     if duration is not None and not 0 <= duration <= _MAX_SQLITE_INT:
@@ -1571,6 +1609,8 @@ def _add_call(
         (f"call:{w.src}:{loc}", w.src, loc, w.dev, app, from_id, to_id, direction.value,
          *_ts_cols(ts), duration, _db_bool(deleted))
     )  # fmt: skip
+    if kind is not None:
+        w.call_kinds.append((f"call:{w.src}:{loc}", kind[0].value, kind[1]))
     if ts.utc is None:
         c.flag("no_time", loc)
     c.tc.rows_imported += 1
@@ -1597,9 +1637,12 @@ def _ios_calls(c: _Ctx) -> None:
             c.flag("direction_not_stated", loc)
             if other.identifier:
                 c.w.account(app, other, loc, f"row:{loc}")
+        raw_kind = _text(r.get("Call Type"))
+        kind = _IOS_CALL_KINDS.get((raw_kind or "").casefold())
         _add_call(
             c, app, loc, frm, to, direction, _time(r.get("Starting Timestamp")),
             _seconds(r.get("Call Duration")), None, r.get("Call Duration"),
+            (kind, raw_kind) if kind is not None else None,
         )  # fmt: skip
 
 
@@ -1665,6 +1708,7 @@ def _android_calls(c: _Ctx) -> None:
             _whole_seconds(dur),
             None if deleted is None else deleted not in ("0", "False", "false"),
             dur,
+            (CallKind.VOICEMAIL, raw_type) if raw_type == _ANDROID_VOICEMAIL else None,
         )  # fmt: skip
 
 

@@ -371,6 +371,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "unknown and neither side recorded; no check finds {them}, so the call log is not "
         "treated as read in full.",
     ),
+    "service_not_read": (
+        "attention",
+        "{n} {have} a message service Mabillon does not read (not iMessage, SMS or RCS), so "
+        "{them} {be} imported with no service and no check counts {them} toward a service a "
+        "claim names.",
+    ),
     "sent_without_own_account": (
         "attention",
         "{n} {be} sent from the phone but name no account or number for it, so no sender was "

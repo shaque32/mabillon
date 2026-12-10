@@ -10,6 +10,7 @@ Everything else is refused. Every value here is invented by the synthetic genera
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import UTC, datetime
@@ -359,6 +360,90 @@ def test_a_wider_app_named_by_a_narrower_word_refuses(conn):
         _refused(conn, claim, prop)
 
 
+def _native_with_services(conn: sqlite3.Connection) -> None:
+    """The phone's SMS app made iOS "Native Messages", which holds iMessage and SMS together,
+    with every message stored as SMS but one iMessage with someone else (LEAPP 0.4.0,
+    contracts and schema 0.10.0)."""
+    conn.executescript(
+        "UPDATE threads SET app = 'Native Messages' WHERE app = 'SMS';"
+        "UPDATE accounts SET app = 'Native Messages' WHERE app = 'SMS';"
+        "INSERT INTO message_services SELECT m.id, 'sms', 'SMS' FROM messages m"
+        " JOIN threads t ON t.id = m.thread_id WHERE t.app = 'Native Messages';"
+        "UPDATE message_services SET service = 'imessage', raw = 'iMessage' WHERE message_id ="
+        " (SELECT s.message_id FROM message_services s JOIN messages m ON m.id = s.message_id"
+        " WHERE m.sender_account_id NOT LIKE '%0144' ORDER BY s.message_id LIMIT 1);"
+    )
+
+
+EARLY_MARCH = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-03-11T00:00")
+
+
+@pytest.mark.parametrize(
+    ("word", "service", "outcome"),
+    [("iMessages", "imessage", CheckOutcome.PASS), ("SMS", "sms", CheckOutcome.FAIL)],
+)
+def test_an_absence_on_one_stored_service_reads_that_service(conn, word, service, outcome):
+    # The phone texted (212) 555-0144 by SMS in early March, never by iMessage. With the
+    # service stored per message, "no iMessages" reads the iMessage rows alone and passes,
+    # and "no SMS" fails on the texts; the other service never counts.
+    _native_with_services(conn)
+    full_extraction(conn)
+    claim = (
+        f"The TARGET PHONE did not exchange any {word} with (212) 555-0144 between March 1 and"
+        " March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == (service,), filler.drops
+    r = run(conn, a)
+    assert r.outcome is outcome, text(r)
+
+
+@pytest.mark.parametrize(
+    ("claim", "app"),
+    [
+        (
+            'The TARGET PHONE did not exchange any "urgent" iMessages with (212) 555-0144'
+            " between March 1 and March 10, 2026.",
+            "Native Messages",
+        ),
+        (
+            'There was no "urgent" contact between the TARGET PHONE and (212) 555-0144 between'
+            " March 1 and March 10, 2026.",
+            "SMS",
+        ),
+    ],
+)
+def test_quoted_words_in_an_absence_are_refused(conn, claim, app):
+    # A quoted word narrows the scope (a topic, a kind) and was read as blank, so the absence
+    # check would fail on any message between the sides (CodeRabbit on #289).
+    if app == "Native Messages":
+        _native_with_services(conn)
+    prop = P(accounts=[acc("(212) 555-0144", app)], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    reasons = _refused(conn, claim, prop)
+    assert any("quotes words" in r for r in reasons), reasons
+
+
+def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
+    # A message with the party whose service the source did not give may be an iMessage:
+    # never taken as absent.
+    _native_with_services(conn)
+    full_extraction(conn)
+    conn.execute("DELETE FROM message_services WHERE message_id = 'msg:item1:Chats!243'")
+    claim = (
+        "The TARGET PHONE did not exchange any iMessages with (212) 555-0144 between March 1"
+        " and March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), _ = build(conn, claim, prop)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "msg:item1:Chats!243" in r.detail
+
+
 # ---------------------------------------------------------------- readings that do not change
 
 
@@ -410,3 +495,157 @@ def test_a_party_with_no_account_on_the_named_app_is_never_a_pass(conn):
     r = check(conn, "no_contact", person_ids=[PETROV, SMITH], device_ids=["dev:item1"],
               window=w)  # fmt: skip
     assert "has no" not in r.detail
+
+
+# ---------------------------------------------------------------- calls alone (calls_alone)
+
+MARCH_7 = W("on March 7, 2026", "2026-03-07T00:00", "2026-03-08T00:00")
+MARCH_14 = W("on March 14, 2026", "2026-03-14T00:00", "2026-03-15T00:00")
+
+
+def test_a_call_only_absence_reads_calls_and_never_the_texts(conn):
+    # On March 7, 2026 the TARGET PHONE holds texts with (212) 555-0144 and no call. A claim
+    # about calls alone is filled on the call channel alone: the texts neither fail it nor
+    # keep it open (the adversary: a call-only claim read on every kind of contact).
+    claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    p = a.params
+    assert p.channels == ("call",), filler.drops
+    assert p.person_ids == (PETROV,) and set(JAKE) <= set(p.account_ids)
+    # A curated report cannot show an absence.
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "Found none" in r.detail and "curated report" in r.detail
+    full_extraction(conn)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    assert r.searched.startswith("Messages and calls on call between")
+
+
+def test_a_call_only_absence_fails_on_the_call(conn):
+    # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
+    claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_14)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == ("call",), filler.drops
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.FAIL, text(r)
+    assert "Found 1 inside the window" in r.detail and "(call on Phone)" in r.detail
+    assert "SMS" not in r.detail  # the day's texts are not contact the claim names
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        # one side of a call: the absence check reads calls both ways
+        "The TARGET PHONE never called (212) 555-0144 on March 14, 2026.",
+        "There were no calls from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE placed no calls to (212) 555-0144 on March 14, 2026.",
+        "The TARGET PHONE received no calls from (212) 555-0144 on March 14, 2026.",
+        "There were no outgoing calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # one kind of call: the call log keeps no kind
+        "There were no missed calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no video calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no FaceTime calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # quoted, the kind or side still narrows the claim (CodeRabbit on #287)
+        'There were no "missed" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        'There were no "outgoing" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        # calls and another kind of contact, or "by phone", which may be a text
+        "There were no calls or texts between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There was no contact by phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # calls and contact of any kind (CodeRabbit on #287)
+        "There were no calls or communications between the TARGET PHONE and (212) 555-0144"
+        " on March 14, 2026.",
+        "There were no calls or other contact between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        'There were no calls or "communications" between the TARGET PHONE and (212) 555-0144'
+        " on March 14, 2026.",
+        # a quoted app is masked where the claim's apps are read (CodeRabbit on #287)
+        'There were no "Telegram" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        # a text message app, or the phone's own call app, beside calls (Claude review on #287)
+        "There were no calls or SMS between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no calls or iMessages between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no calls in the Phone app between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no telephone calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no calls on Phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # two months: the one window may not cover both
+        "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026.",
+        # a day and a month: the one window may not cover both
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026 or"
+        " in April 2026.",
+        # a word beyond a call log's plain wording
+        "There were no calls about the car between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+    ],
+)
+def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim):
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_14)  # fmt: skip
+    made, filler = build(conn, claim, prop)
+    assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        'There were no "calls" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+        'There were no "texts" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+    ],
+)
+def test_a_quoted_kind_of_contact_never_makes_an_absence_of_every_kind(conn, claim):
+    # With no parties or channels from the model, `_absence_parties` reads the claim; with
+    # the quoted noun blanked it read as contact of every kind, so a text that day would fail
+    # a claim about calls (CodeRabbit on #287).
+    made, filler = build(conn, claim, P(phones=["TARGET PHONE"], window=MARCH_7))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
+def test_a_call_log_month_is_plain_only_when_it_is_the_claims_one_period(conn):
+    # One month is the window `_window` reads; two, or a month beside a day, may be two
+    # ranges one window does not cover, so their words stay and the claim says more than plain
+    # contact (CodeRabbit on #287).
+    _, filler = build(conn, "x", P())
+    one = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026."
+    two = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026."
+    party = [(m.start(), m.end()) for m in re.finditer(r"\(212\) 555-0144", one)]
+    assert not filler._absence_leftover(one, "dev:item1", party, calls=True)
+    assert filler._absence_leftover(two, "dev:item1", party, calls=True)
+    day = "There were no calls with (212) 555-0144 on March 14, 2026 or in April 2026."
+    party = [(m.start(), m.end()) for m in re.finditer(r"\(212\) 555-0144", day)]
+    assert filler._absence_leftover(day, "dev:item1", party, calls=True)
+
+
+@pytest.mark.parametrize(
+    ("claim", "people", "accounts"),
+    [
+        # a topic: `_absence_parties` would refuse its words (CodeRabbit on #287)
+        ("PETROV had no calls about the car with REYES on March 14, 2026.",
+         ["PETROV", "REYES"], []),
+        # a number the model put on one app: another app's calls with it unread
+        ("PETROV had no calls with (212) 555-0144 on March 14, 2026.",
+         ["PETROV"], [acc("(212) 555-0144", "Phone")]),
+    ],
+)  # fmt: skip
+def test_a_call_only_absence_on_two_sides_the_model_gave_is_refused(conn, claim, people, accounts):
+    # Both sides from the model skip `_absence_parties`, which reads the claim's words and a
+    # number on every app's calls, so no call-only absence is filled on them.
+    prop = P(people=people, accounts=accounts, channels=["call"], window=MARCH_14)
+    made, filler = build(conn, claim, prop)
+    assert not made, [a.text for a in made]
+    assert any("only on the two sides the claim writes" in d.reason for d in filler.drops), [
+        d.reason for d in filler.drops
+    ]

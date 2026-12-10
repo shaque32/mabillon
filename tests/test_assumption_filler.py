@@ -250,7 +250,27 @@ CODE_ADDS: dict[str, list[tuple[str, CheckOutcome | None]]] = {
 }
 
 
-@pytest.mark.parametrize("cid", sorted(GOOD))
+# C11's answer times the message from the call ("after that call", an open range). Filler 17
+# gives the act after the first no range of its own, so on the model path C11 loses the
+# record_time FAIL that EXPECTED lists, the contradiction C11 is built to catch: a lost catch,
+# marked xfail (strict) here, pinned in `test_c11_s_open_range_is_left_untested` and said in
+# the filler 17 changelog.
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(
+            c,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="filler 17: the act after the first gets no range, so C11's record_time"
+                " FAIL is lost on the model path (test_c11_s_open_range_is_left_untested)",
+            ),
+        )
+        if c == "C11"
+        else c
+        for c in sorted(GOOD)
+    ],
+)
 def test_good_answers_become_checkable_assumptions(conn, cid):
     assumptions, filler, builder = build(conn, cid)
     assert not filler.drops, filler.drops
@@ -1899,21 +1919,29 @@ def test_a_number_the_model_puts_on_the_call_channel_is_read_in_the_call_log(cal
     assert t.account_ids == ("acct:t:log1", "acct:t:log2"), filler.drops
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "On March 12, 2026, PETROV had no contact with (212) 555-0199 on dev:item1.",
-        "On March 12, 2026, there were no calls between dev:item1 and (212) 555-0199.",
-    ],
-)
-def test_the_call_channel_as_an_app_is_never_the_call_log_for_an_absence(call_log, text):
+def test_the_call_channel_as_an_app_is_never_the_call_log_for_an_absence(call_log):
     # Read on the call log alone, an absence would miss texts with the number (Greptile on #253).
+    text = "On March 12, 2026, PETROV had no contact with (212) 555-0199 on dev:item1."
     window = W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00")
     prop = {"template_id": "no_contact", "phones": ["dev:item1"], "window": window,
             "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
     assumptions, filler = build_text(call_log, text, ClaimType.ABSENCE, [prop])
     made = [a.params for a in assumptions if a.template_id == "no_contact"]
     assert not any(set(p.account_ids) & {"acct:t:log1", "acct:t:log2"} for p in made), made
+
+
+def test_a_call_only_absence_reads_the_number_on_every_apps_calls_and_no_message(call_log):
+    # "no calls between" names calls alone: filled on the call channel alone, which the absence
+    # check reads as every app's calls and no message, so the texts Greptile on #253 worried
+    # about are out of its scope; the number is every account on the phone that holds it.
+    text = "On March 12, 2026, there were no calls between dev:item1 and (212) 555-0199."
+    window = W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00")
+    prop = {"template_id": "no_contact", "phones": ["dev:item1"], "window": window,
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.ABSENCE, [prop])
+    (p,) = [a.params for a in assumptions if a.template_id == "no_contact"]
+    assert p.channels == ("call",), filler.drops
+    assert {"acct:t:log1", "acct:t:log2"} <= set(p.account_ids)
 
 
 def test_the_call_channel_as_an_app_is_not_the_call_log_when_the_claim_names_an_app(call_log):
@@ -2286,12 +2314,12 @@ def test_absence_parties_keep_the_app_the_claim_names(conn):
         conn, "dev:item1 never texted (212) 555-0122.", phones=["dev:item1"]
     )
     assert not any(a.template_id == "no_contact" for a in assumptions)
-    # A call-only claim is not filled: the absence check would also search messages.
+    # "never called" is one side of a call, which the absence check does not read.
     assumptions, filler = _no_contact(
         conn, "dev:item1 never called (212) 555-0144.", phones=["dev:item1"]
     )
     assert not any(a.template_id == "no_contact" for a in assumptions)
-    assert any("call-only" in d.reason for d in filler.drops), filler.drops
+    assert any("no contact by call" in d.reason for d in filler.drops), filler.drops
     # ... even when the model gave a channel (Codex on #169).
     assumptions, filler = _no_contact(
         conn, "dev:item1 never called (212) 555-0122 on WhatsApp.", phones=["dev:item1"],
@@ -4035,6 +4063,77 @@ def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
 
 
+_NATIVE = "UPDATE threads SET app = 'Native Messages' WHERE app = 'Telegram'"
+
+
+def _stored(*services: str) -> list[str]:
+    """SQL storing these services, in turn, for the messages on "Native Messages" (contracts
+    and schema 0.10.0): the first for every message, each later one for a single message."""
+    first, *rest = services
+    sql = [
+        "INSERT INTO message_services SELECT m.id, '" + first + "', 'x' FROM messages m"
+        " JOIN threads t ON t.id = m.thread_id WHERE t.app = 'Native Messages'"
+    ]
+    for n, s in enumerate(rest):
+        sql.append(
+            "UPDATE message_services SET service = '" + s + "' WHERE message_id = (SELECT"
+            " message_id FROM message_services ORDER BY message_id LIMIT 1 OFFSET " + str(n) + ")"
+        )
+    return sql
+
+
+@pytest.mark.parametrize(
+    ("said", "service"),
+    [("sent @northstar an iMessage", "imessage"), ("sent @northstar an SMS", "sms")],
+)
+def test_one_phone_service_reads_the_stored_service_not_an_event(tmp_path, said, service):
+    # LEAPP 0.4.0 stores which service each iOS message was: "sent an iMessage" on "Native
+    # Messages" reads the iMessage service alone, as a channel the checks admit, with no
+    # expert-only event (contracts 0.10.0).
+    c = _case_with(tmp_path, _NATIVE, *_stored("imessage", "sms"))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = f'On March 12, 2026, PETROV {said}: "need 2 more by friday".'
+    made, filler = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    assert sorted(a.template_id for a in made) == ["record_time", "sender"], filler.drops
+    (channels,) = {a.params.channels for a in made}
+    # case01's own "SMS" app is searched beside the SMS service of "Native Messages"
+    assert channels == {"imessage": ("imessage",), "sms": ("sms", "SMS")}[service]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        (),  # no service stored: a case imported before LEAPP 0.4.0, or a UFDR
+        ("sms",),  # the claim's iMessage is not among those stored
+    ],
+)
+def test_a_service_the_case_does_not_store_keeps_the_event(tmp_path, stored):
+    c = _case_with(tmp_path, _NATIVE, *(_stored(*stored) if stored else ()))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = 'On March 12, 2026, PETROV sent @northstar an iMessage: "need 2 more by friday".'
+    made, _ = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    assert {a.template_id for a in made} == {"record_time", "sender", "event"}
+    assert {a.params.channels for a in made if a.template_id != "event"} == {("Native Messages",)}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "texted @northstar",
+        "sent @northstar a text message",
+        # two services as alternatives: refused, as two apps are
+        "sent @northstar an iMessage or an SMS",
+    ],
+)
+def test_words_that_may_be_either_service_never_bind_one(tmp_path, said):
+    c = _case_with(tmp_path, _NATIVE, *_stored("imessage", "sms"))
+    answer = [{**p, "channels": ["Native Messages"]} for p in C05_ANSWER]
+    text = f'On March 12, 2026, PETROV {said}: "need 2 more by friday".'
+    made, _ = build_text(c, text, ClaimType.COMMUNICATION, answer)
+    channels = {c for a in made for c in a.params.channels}
+    assert not channels & {"imessage", "sms"}, channels
+
+
 _Q = '"need 2 more by friday"'
 
 
@@ -5268,3 +5367,64 @@ def test_coderabbit_on_5cd6759_a_person_aliased_like_a_plural_hides_no_plural(co
         ) == ["texts"]
     finally:
         actions.set_aliases(conn, REYES, [], "expert:test")
+
+
+def test_c11_s_open_range_is_left_untested(conn):
+    # "and after that call PETROV sent ...": "after" sets no end, so any end code chose could
+    # fail a true claim with a reply sent later; the message's row is refused, and nothing
+    # times it with the call's minute either (filler 17, Claude review on #283). The FAIL
+    # that EXPECTED lists for C11 is lost on the model path, and this test says so.
+    # The good-answers test's checks, with C11's one model row refused: the builder rejects
+    # nothing, the filler drops only that row and then the claim (no usable record_time row),
+    # so code adds none of its own rows (sender, event) and the claim stays unproven.
+    assumptions, filler, builder = build(conn, "C11")
+    assert not builder.rejected, builder.rejected
+    reasons = [d.reason for d in filler.drops]
+    assert "times one act from another" in reasons[0], reasons
+    assert reasons[-1].startswith("no usable no_contact or record_time assumption"), reasons
+    assert all("times one act from another" in r for r in reasons[:-1]), reasons
+    assert assumptions == []
+    assert EXPECTED["C11"] == [CheckOutcome.FAIL]  # the catch the model path loses
+
+
+def test_c11_s_call_row_is_refused_too(conn):
+    # thirteenth Claude review (#285): "after that call" may name the first call or another,
+    # so the call row (no quote) is refused as #283 merged it; filler 17 round 8 had kept it
+    window = W("At 10:05 p.m. on March 14, 2026", "2026-03-14T22:05", "2026-03-14T22:06")
+    props = [P("record_time", people=["REYES"], channels=["call"], window=window)]
+    made, filler, _ = build(conn, "C11", {"C11": props})
+    assert not [a for a in made if a.template_id == "record_time" and a.params.window is not None]
+    assert any("times one act from another" in d.reason for d in filler.drops), filler.drops
+
+
+def test_a_count_of_calls_reads_the_number_the_model_puts_on_the_call_channel(call_log):
+    # "four calls with (212) 555-0199" names calls alone: the number the model wrote on the
+    # call channel is the call log's, as for one call's time (ruling R1), and the count reads
+    # the call log (`_count_calls`).
+    text = "On March 12, 2026, dev:item1 logged two calls with (212) 555-0199."
+    prop = {"template_id": "message_count", "phones": ["dev:item1"], "channels": ["call"],
+            "count": {"value": 2},
+            "window": W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00"),
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.COUNT, [prop])
+    (p,) = [a.params for a in assumptions if a.template_id == "message_count"]
+    assert p.account_ids == ("acct:t:log1", "acct:t:log2"), filler.drops
+    assert p.channels == ("call", "unknown") and p.expected_count == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On March 12, 2026, dev:item1 logged two calls and texts with (212) 555-0199.",
+        "On March 12, 2026, dev:item1 logged two missed calls with (212) 555-0199.",
+        "On March 12, 2026, dev:item1 placed two calls to (212) 555-0199.",
+    ],
+)
+def test_a_count_of_calls_with_another_kind_or_a_side_keeps_the_number_off_the_log(call_log, text):
+    prop = {"template_id": "message_count", "phones": ["dev:item1"], "channels": ["call"],
+            "count": {"value": 2},
+            "window": W("On March 12, 2026", "2026-03-12T00:00", "2026-03-13T00:00"),
+            "accounts": [{"as_written": "(212) 555-0199", "app": "call"}]}  # fmt: skip
+    assumptions, filler = build_text(call_log, text, ClaimType.COUNT, [prop])
+    made = [a.params for a in assumptions if a.template_id == "message_count"]
+    assert not any(set(p.account_ids) & {"acct:t:log1", "acct:t:log2"} for p in made), made
