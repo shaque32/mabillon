@@ -2375,9 +2375,22 @@ _MODAL_MAY_NEXT_RE = re.compile(
     r"assert|account|confirm|tell|affect)\b",
     re.IGNORECASE,
 )
+# day ordinals written as words ("the third", "the twenty-first"), so "march on the third"
+# dates the month while "march on with the group" stays a verb (CodeRabbit on #287)
+_ORDINAL_UNIT = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)"
+_ORDINAL_DAY_WORD = (
+    r"(?:(?:twenty|thirty)[-\s]?" + _ORDINAL_UNIT + r"|tenth|eleventh|twelfth|thirteenth|"
+    r"fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|"
+    + _ORDINAL_UNIT
+    + r")"
+)
 _VERB_MARCH_NEXT_RE = re.compile(
     r"\s+(?:to|into|through|down|up|along|toward|towards|across|past|off|away|with|together|"
-    r"out|back|forward|on(?!\s+(?:the\s+)?(?:\d|[\w-]+(?:st|nd|rd|th)\b|(?:" + _WD_RE + r")\b)))\b",
+    r"out|back|forward|on(?!\s+(?:the\s+)?(?:\d|"
+    + _ORDINAL_DAY_WORD
+    + r"\b|(?:"
+    + _WD_RE
+    + r")\b)))\b",
     re.IGNORECASE,
 )
 
