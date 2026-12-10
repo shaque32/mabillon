@@ -666,14 +666,14 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         prop = P(people=["PETROV", "APRIL"], window=MARCH_7)
         (a,), filler = build(conn, "PETROV had no contact with APRIL on March 7, 2026.", prop)
         assert a.params.person_ids == (PETROV, REYES), filler.drops
-        for text in (
+        for wording in (
             "PETROV had no contact with APRIL on March 7, 2026 or in May.",
             # the alias written as the month (CodeRabbit on #287)
             "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
             "PETROV had no contact with REYES on March 7, 2026 or around APRIL.",
             "PETROV had no contact with REYES on March 7, 2026 or about APRIL.",
         ):
-            made, filler = build(conn, text, P(people=["PETROV", "REYES"], window=MARCH_7))
+            made, filler = build(conn, wording, P(people=["PETROV", "REYES"], window=MARCH_7))
             assert not made, [a.text for a in made]
     finally:
         conn.execute("DELETE FROM person_aliases WHERE alias = 'APRIL'")
@@ -844,13 +844,13 @@ def test_a_weekday_alias_after_a_dating_word_is_refused_with_model_parties(conn)
         prop = P(people=["PETROV", "FRIDAY"], window=MARCH_7)
         (a,), filler = build(conn, "PETROV had no contact with FRIDAY on March 7, 2026.", prop)
         assert a.params.person_ids == (PETROV, REYES), filler.drops
-        for text in (
+        for wording in (
             "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY.",
             "PETROV had no contact with FRIDAY on March 7, 2026 or FRIDAY.",
             "PETROV had no contact with FRIDAY on March 7, 2026, or around FRIDAY.",
             "PETROV had no contact with FRIDAY on March 7, 2026, or about FRIDAY.",
         ):
-            made, filler = build(conn, text, P(people=["PETROV", "FRIDAY"], window=MARCH_7))
+            made, filler = build(conn, wording, P(people=["PETROV", "FRIDAY"], window=MARCH_7))
             assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]
     finally:
         conn.execute("DELETE FROM person_aliases WHERE alias = 'FRIDAY'")
