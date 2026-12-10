@@ -2364,8 +2364,13 @@ _MONTH_LEAD_RE = re.compile(
 )
 
 
-# what follows the verbs "may" and "march": a word ("this may show", "or may call"), not "of"
-_VERB_MONTH_NEXT_RE = re.compile(r"\s+(?!of\b)[^\W\d_]", re.IGNORECASE)
+# what follows the verbs "may" and "march": a word ("this may show", "or may call"), not a
+# word that dates the month ("or may this year", "and may of 2026", "or march next year")
+_VERB_MONTH_NEXT_RE = re.compile(
+    r"\s+(?!(?:of|this|next|last|that|the|following|in|on|each|every|early|late|mid|year)\b)"
+    r"[^\W\d_]",
+    re.IGNORECASE,
+)
 
 
 def _bare_months(bare: str) -> list[re.Match[str]]:
@@ -2387,6 +2392,15 @@ def _bare_months(bare: str) -> list[re.Match[str]]:
 
 
 _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+# a list of day numbers before a month: "on 7 and 14 March 2026", "the 7th, 14th or 21st of
+# March" (CodeRabbit on #287); "between 7 and 14 March" is one range
+_DAY_NUM = r"(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?"
+_DAY_LIST_MONTH_RE = re.compile(
+    rf"\b{_DAY_NUM}((?:\s*,?\s*(?:,|&|/|\bor\b|\band\b)\s*{_DAY_NUM})+)\s+(?:of\s+)?"
+    rf"(?:{_MONTH_RE})\b",
+    re.IGNORECASE,
+)
+_ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
 # another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21"
 _MORE_DAYS_RE = re.compile(
     r"\s*,?\s*(?:or|and|&|,|/)\s*\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)", re.IGNORECASE
@@ -2399,12 +2413,19 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     and March 14, 2026".
     Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), two days joined
     by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
-    range), or a day number after a date ("on March 7 or 14, 2026") are days or ranges the one
+    range), a day number after a date ("on March 7 or 14, 2026") or a list of day numbers
+    before a month ("on 7 and 14 March 2026") are days or ranges the one
     window may not cover (CodeRabbit on #287). `names` are the spans of the parties' names, so
     a person called April is not read as a month, unless a dating word comes right before it."""
     dates = list(_DATE_RE.finditer(bare))
     if any(_MORE_DAYS_RE.match(bare, d.end()) for d in dates):
         return False
+    for days in _DAY_LIST_MONTH_RE.finditer(bare):
+        if not (
+            _BETWEEN_BEFORE_RE.search(bare[: days.start()])
+            and _ONE_AND_DAY_RE.fullmatch(days.group(1))
+        ):
+            return False
     # a month beside a day or another month ("on March 7, 2026 or in April 2026", "in January
     # 2024 and February 2024", "from January 2024 to March 2024") is a second period too
     months = [
