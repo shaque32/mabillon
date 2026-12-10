@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from core.audit._llm_json import prompt_body
-from core.audit.assumption_filler import LocalAssumptionFiller, one_absence_period
+from core.audit.assumption_filler import LocalAssumptionFiller, calls_alone, one_absence_period
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import CHECKS
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType
@@ -461,6 +461,10 @@ def test_a_call_only_absence_fails_on_the_call(conn):
         "There were no calls from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
         "The TARGET PHONE placed no calls to (212) 555-0144 on March 14, 2026.",
         "The TARGET PHONE received no calls from (212) 555-0144 on March 14, 2026.",
+        # a direction word away from "calls" (Claude review on #287)
+        "There is no call record from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE has no call history to (212) 555-0144 on March 14, 2026.",
+        "There were no calls recorded from (212) 555-0144 on March 14, 2026.",
         "There were no outgoing calls between the TARGET PHONE and (212) 555-0144 on"
         " March 14, 2026.",
         # one kind of call: the call log keeps no kind
@@ -589,6 +593,12 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026 or the fourteenth.",
         "PETROV had no contact with REYES on March 7 or on the twenty-first, 2026.",
         "PETROV had no contact with REYES on March 7, 2026 or the last day.",
+        # a relative day, a loose weekday or a stray year (Claude review on #287)
+        "PETROV had no contact with REYES on March 7, 2026 or the following day.",
+        "PETROV had no contact with REYES on March 7, 2026 or the day after.",
+        "PETROV had no contact with REYES on March 7, 2026, and again on Friday.",
+        "PETROV had no contact with REYES on March 7, 2026 or 2027.",
+        "PETROV had no contact with REYES in 2026 or 2027.",
         "PETROV had no contact with REYES on March 7 or the 14th, 2026.",
         "PETROV had no contact with REYES on March 7 or on the 14th, 2026.",
         "PETROV had no contact with REYES on March 7, 2026 or march next year.",
@@ -661,6 +671,10 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "PETROV had no contact with REYES on March 7, 2026, and this may show they were apart.",
         "PETROV had no contact with REYES on March 7, 2026, or may have called once.",
         "PETROV had no contact with REYES on 7 March 2026.",
+        "PETROV had no contact with REYES on Saturday, March 7, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026, two days after the seizure.",
+        "PETROV had no contact with REYES in 2026.",
+        "PETROV had no contact with REYES from March 7, 2025 to March 14, 2026.",
         "PETROV had no contact with REYES on March 7, 2026, and the last call was later.",
         "PETROV had no contact with REYES on March 7, 2026, and this may in fact show it.",
         "PETROV had no contact with REYES on March 7, 2026, and this may actually show it.",
@@ -756,3 +770,15 @@ def test_a_call_only_absence_on_two_sides_the_model_gave_is_refused(conn, claim,
     assert any("only on the two sides the claim writes" in d.reason for d in filler.drops), [
         d.reason for d in filler.drops
     ]
+
+
+def test_a_count_of_calls_from_one_side_is_not_call_only():
+    # "all from X" names one side; a call-only count reads calls both ways (Claude review
+    # on #287)
+    assert not calls_alone(
+        "The TARGET PHONE logged four calls, all from (212) 555-0144, on March 14, 2026."
+    )
+    assert calls_alone(
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from March 7 to"
+        " March 14, 2026."
+    )

@@ -2450,6 +2450,23 @@ _MORE_DAYS_RE = re.compile(
 )
 
 
+_MORE_RELATIVE_DAY_RE = re.compile(
+    r"\b(?:today|yesterday|tonight|tomorrow|weekends?|(?:next|following|previous|prior|same)\s+"
+    r"(?:day|night|morning|evening|afternoon|week)|day\s+(?:before|after))\b",
+    re.IGNORECASE,
+)
+# a joining word, then at most a few filler words, right before a relative day: "or the
+# following day", "and again the day after", "as well as on the next day"
+_JOINED_BEFORE_RE = re.compile(
+    r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor)"
+    r"(?:\s+(?:again|also|then|on|in|during|until|through|to|from|or|even))*\s+$",
+    re.IGNORECASE,
+)
+_WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
+# right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
+_DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
+
+
 def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool:
     """True when a no-contact claim writes at most one period, a date match or a month, and
     a date match is one day or one range: "from March 7 to March 14, 2026", "between March 7
@@ -2487,7 +2504,24 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     names = [(a, b) for a, b in names if not _MONTH_LEAD_RE.search(bare[:a])]
     taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
-    if len(dates) + len(months) + len(bare_months) + _numeric_periods(bare) > 1:
+    nums = _numeric_periods(bare)
+    if len(dates) + len(months) + len(bare_months) + nums > 1:
+        return False
+    # a relative day joined on as another day ("or the following day", "and the day after"; "on
+    # March 12, 2026, two days after the seizure" names the same day), a weekday that does not name
+    # the date right after it ("and again on Friday"; "Saturday, March 7" stays one day) or a
+    # year outside every date ("on March 7, 2026 or 2027") is another period the one window may
+    # not cover (Claude review on #287)
+    if any(
+        _JOINED_BEFORE_RE.search(bare[: r.start()])
+        for r in (*_RELATIVE_DAY_RE.finditer(bare), *_MORE_RELATIVE_DAY_RE.finditer(bare))
+    ):
+        return False
+    if any(not _DATE_AHEAD_RE.match(bare, w.end()) for w in _WEEKDAY_WORD_RE.finditer(bare)):
+        return False
+    spans = [*taken, *(m.span() for m in _NUM_PERIOD_RE.finditer(bare))]
+    years = [y for y in _YEAR_RE.finditer(bare) if not any(a <= y.start() < b for a, b in spans)]
+    if len(years) > 1 or (years and len(dates) + len(months) + len(bare_months) + nums):
         return False
     if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
         return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))
@@ -2500,6 +2534,18 @@ def _absence_range_dates(bare: str, names: Iterable[tuple[int, int]] = ()) -> li
     words, so the claim says more than plain contact (CodeRabbit on #287)."""
     dates = list(_DATE_RE.finditer(bare))
     return [dates[0].span()] if len(dates) == 1 and one_absence_period(bare, names) else []
+
+
+# "from", "to" or "by" before anything but a date ("no call record from X to the TARGET PHONE",
+# "four calls, all from X") names one side of the calls, which a call-only absence or count
+# reading both directions does not keep; "from March 7 to March 14", "by 3/14/2026" are dates
+# (Claude review on #287)
+_CALL_DIRECTION_RE = re.compile(
+    r"\b(?:from|to|by)\s+(?!(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?![-\d)])|(?:19|20)\d\d\b|"
+    rf"(?:{_MONTH_RE})\b|(?:{_WD_RE})\b|{_ORDINAL_DAY_WORD}\b|"
+    r"(?:early|mid|late|end|beginning|start)\b))",
+    re.IGNORECASE,
+)
 
 
 def calls_alone(claim_text: str) -> bool:
@@ -2527,6 +2573,7 @@ def calls_alone(claim_text: str) -> bool:
         and not _BY_PHONE_RE.search(whole)
         and not _CALL_ONE_SIDE_RE.search(whole)
         and not _ONE_DIRECTION_RE.search(whole)
+        and not _CALL_DIRECTION_RE.search(whole)
     )
 
 
