@@ -2459,21 +2459,23 @@ _MORE_RELATIVE_DAY_RE = re.compile(
 # following day", "and again the day after", "as well as on the next day"
 _JOINED_BEFORE_RE = re.compile(
     r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
-    r"(?:\s+(?:again|also|then|on|in|during|until|through|to|from|or|even))*\s+$",
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even))*,?\s+$",
     re.IGNORECASE,
 )
-# a year written alone, never the digits of a phone number ("(212) 555-2026", "555 2026")
-_STRAY_YEAR_RE = re.compile(r"(?<![\d)\-\u2013./])(?<![\d)]\s)\b(?:19|20)\d\d\b(?![\-\u2013/.]\d)")
+# a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
+# full ("(212) 555-2026", "212 555 2026", "+1 212-555-2026") are not a year (CodeRabbit on #287)
+_STRAY_YEAR_RE = re.compile(r"(?<!\d)\b(?:19|20)\d\d\b(?!\d)")
+_PHONE_DIGITS_RE = re.compile(
+    r"(?<![\w+])(?:\+?\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]\d{4}\b"
+)
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
-# a word that may date a weekday written as a party's alias ("and on FRIDAY", "or FRIDAY",
-# "every FRIDAY"): that occurrence may be the day, so it counts as one (CodeRabbit on #287)
-_WEEKDAY_LEAD_RE = re.compile(
-    r"\b(?:on|and|or|nor|then|again|every|each|next|last|this|that|by|until|till|through|thru|"
-    r"since|after|before|during|from|to|following|previous|prior|same)[\s,]+$",
-    re.IGNORECASE,
-)
+# a weekday written as a party's alias is that party only right after "with" or at the start
+# of a sentence ("no contact with FRIDAY", "FRIDAY had no contact"); anywhere else ("and on
+# FRIDAY", "or around FRIDAY", "between PETROV and FRIDAY") it may be the day, so it counts as
+# one, on the safe side (CodeRabbit on #287)
+_WEEKDAY_NAME_LEAD_RE = re.compile(r"(?:^\s*|[.;:!?]\s+|\bwith\s+)$", re.IGNORECASE)
 
 
 def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool:
@@ -2530,15 +2532,16 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
         return False
     if any(
         not _DATE_AHEAD_RE.match(bare, w.end())
-        and not (  # an alias FRIDAY is a name, unless a dating word comes right before it
+        and not (  # an alias FRIDAY is a name only after "with" or at a sentence start
             any(a <= w.start() < b for a, b in name_spans)
-            and not _WEEKDAY_LEAD_RE.search(bare[: w.start()])
+            and _WEEKDAY_NAME_LEAD_RE.search(bare[: w.start()])
         )
         for w in _WEEKDAY_WORD_RE.finditer(bare)
     ):
         return False
     spans = [*taken, *(m.span() for m in _NUM_PERIOD_RE.finditer(bare))]
     spans += name_spans
+    spans += [m.span() for m in _PHONE_DIGITS_RE.finditer(bare)]
     years = [
         y for y in _STRAY_YEAR_RE.finditer(bare) if not any(a <= y.start() < b for a, b in spans)
     ]

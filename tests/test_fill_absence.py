@@ -600,6 +600,10 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026, and again on Friday.",
         "PETROV had no contact with REYES on March 7, 2026 or 2027.",
         "PETROV had no contact with REYES in 2026 or 2027.",
+        "PETROV had no contact with REYES on March 7, 2026, then, the following day.",
+        "PETROV had no contact with REYES on March 7, 2026, or, again, the following day.",
+        "PETROV had no contact with REYES on March 7, 2026 or in 2027-2028.",
+        "PETROV had no contact with REYES on March 7, 2026 or in 2027 - 2028.",
         "PETROV had no contact with REYES on March 7 or the 14th, 2026.",
         "PETROV had no contact with REYES on March 7 or on the 14th, 2026.",
         "PETROV had no contact with REYES on March 7, 2026 or march next year.",
@@ -675,6 +679,8 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "PETROV had no contact with REYES on Saturday, March 7, 2026.",
         "There were no calls between the TARGET PHONE and (212) 555-2026 on March 7, 2026.",
         "There were no calls between the TARGET PHONE and 212 555 2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and 212-555-2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and +1 212.555.2026 on March 7, 2026.",
         "PETROV had no contact with REYES on March 7, 2026, two days after the seizure.",
         "PETROV had no contact with REYES in 2026.",
         "PETROV had no contact with REYES from March 7, 2025 to March 14, 2026.",
@@ -816,6 +822,8 @@ def test_a_weekday_alias_after_a_dating_word_is_refused_with_model_parties(conn)
         for text in (
             "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY.",
             "PETROV had no contact with FRIDAY on March 7, 2026 or FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026, or around FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026, or about FRIDAY.",
         ):
             made, filler = build(conn, text, P(people=["PETROV", "FRIDAY"], window=MARCH_7))
             assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]
