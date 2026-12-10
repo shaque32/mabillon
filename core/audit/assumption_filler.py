@@ -2473,13 +2473,16 @@ _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
 # a day number written alone after a word that dates it: "the 7th", "on 7 or 14", "the
-# fourteenth", "on the seventh at noon". A number, figures or an ordinal word, with a noun right
-# after it is not a day ("the first call", "the 1st report", "on 2 calls"), and nor is a day-first
-# date ("on the 7th of March", "on 7 March"), a time ("7:30") or part of a numeric date
-_DAY_FUNCTION_WORDS = (
-    r"of|or|and|at|in|on|to|from|through|thru|until|till|nor|when|while|before|after|between|"
-    r"by|around|about|during|as|that|which|where|then|again|also|but|so|for|with|a|an|the|"
-    r"was|were|is|are|had|has|have|did|do|does|no|not|ever|never|any|either|neither"
+# fourteenth", "on the seventh at noon", "on the 7th only". Only a known noun right after the
+# number makes it something else ("the first call", "the 1st report", "on 2 calls"): any other
+# word leaves it a day, on the safe side. A day-first date ("on the 7th of March", "on 7 March"),
+# a time ("7:30") and part of a numeric date are not loose days either
+_NOT_A_DAY_NOUNS = (
+    r"calls?|messages?|texts?|times?|reports?|contacts?|attempts?|meetings?|ones?|persons?|"
+    r"people|phones?|numbers?|hours?|minutes?|seconds?|weeks?|months?|years?|sessions?|chats?|"
+    r"e-?mails?|voicemails?|witness(?:es)?|interviews?|officers?|searche?s?|warrants?|pages?|"
+    r"exhibits?|items?|records?|entr(?:y|ies)|rows?|lines?|steps?|things?|places?|accounts?|"
+    r"devices?|apps?|groups?|threads?|photos?|pictures?|images?|videos?|files?"
 )
 _LOOSE_DAY_RE = re.compile(
     r"(?:\b(?:the|on|or|and|nor|through|thru|to|until|till)\s+|[,&]\s*)(?:the\s+)?"
@@ -2487,7 +2490,7 @@ _LOOSE_DAY_RE = re.compile(
     + _ORDINAL_DAY_WORD
     + r")\b(?![:./\-\u2013]\d)"
     + rf"(?!\s+(?:of\s+)?(?:{_MONTH_RE})\b)"
-    + rf"(?!\s+(?!(?:{_DAY_FUNCTION_WORDS})\b)[A-Za-z])",
+    + rf"(?!\s+(?:{_NOT_A_DAY_NOUNS})\b)",
     re.IGNORECASE,
 )
 # one range of two day numbers before its month, "between the seventh and fourteenth of
