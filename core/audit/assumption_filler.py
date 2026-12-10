@@ -2421,7 +2421,8 @@ _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
 # a list of day numbers before a month: "on 7 and 14 March 2026", "the 7th, 14th or 21st of
 # March" (CodeRabbit on #287); "between 7 and 14 March" passes as one range (the filler does
 # not read day-first dates, so without model-given parties the claim is still refused)
-_DAY_NUM = r"(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?"
+# a day number in figures or words ("7", "7th", "the seventh"; CodeRabbit on #287)
+_DAY_NUM = r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?|" + _ORDINAL_DAY_WORD + r"\b)"
 # read only in the text just before each month name, so a long claim costs linear time
 _DAY_LIST_BEFORE_RE = re.compile(
     rf"\b{_DAY_NUM}((?:\s*(?:,\s*)?(?:,|&|/|\bor\b|\band\b)\s*{_DAY_NUM})+)\s+(?:of\s+)?$",
