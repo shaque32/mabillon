@@ -2365,10 +2365,11 @@ _MONTH_LEAD_RE = re.compile(
 
 
 # what follows the verbs "may" and "march": a word ("this may show", "or may call"), not a
-# word that dates the month ("or may this year", "and may of 2026", "or march next year")
+# word that dates the month ("or may this year", "and may of 2026", "or march next year", "or
+# may in 2026"); "may in fact show" stays a verb
 _VERB_MONTH_NEXT_RE = re.compile(
-    r"\s+(?!(?:of|this|next|last|that|the|following|in|on|each|every|early|late|mid|year)\b)"
-    r"[^\W\d_]",
+    r"\s+(?!(?:of|this|next|last|that|the|following|on|each|every|early|late|mid|year)\b"
+    r"|in\s+(?:\d|(?:this|that|the|next|last)\b))[^\W\d_]",
     re.IGNORECASE,
 )
 
@@ -2393,13 +2394,16 @@ def _bare_months(bare: str) -> list[re.Match[str]]:
 
 _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
 # a list of day numbers before a month: "on 7 and 14 March 2026", "the 7th, 14th or 21st of
-# March" (CodeRabbit on #287); "between 7 and 14 March" is one range
+# March" (CodeRabbit on #287); "between 7 and 14 March" passes as one range (the filler does
+# not read day-first dates, so without model-given parties the claim is still refused)
 _DAY_NUM = r"(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?"
-_DAY_LIST_MONTH_RE = re.compile(
-    rf"\b{_DAY_NUM}((?:\s*,?\s*(?:,|&|/|\bor\b|\band\b)\s*{_DAY_NUM})+)\s+(?:of\s+)?"
-    rf"(?:{_MONTH_RE})\b",
+# read only in the text just before each month name, so a long claim costs linear time
+_DAY_LIST_BEFORE_RE = re.compile(
+    rf"\b{_DAY_NUM}((?:\s*(?:,\s*)?(?:,|&|/|\bor\b|\band\b)\s*{_DAY_NUM})+)\s+(?:of\s+)?$",
     re.IGNORECASE,
 )
+_MONTH_WORD_RE = re.compile(rf"\b(?:{_MONTH_RE})\b", re.IGNORECASE)
+_DAY_LIST_REACH = 200
 _ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
 # another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21"
 _MORE_DAYS_RE = re.compile(
@@ -2420,9 +2424,12 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     dates = list(_DATE_RE.finditer(bare))
     if any(_MORE_DAYS_RE.match(bare, d.end()) for d in dates):
         return False
-    for days in _DAY_LIST_MONTH_RE.finditer(bare):
-        if not (
-            _BETWEEN_BEFORE_RE.search(bare[: days.start()])
+    squeezed = " ".join(bare.split())  # no long space run hides a list from the reach
+    for month in _MONTH_WORD_RE.finditer(squeezed):
+        lead = max(0, month.start() - _DAY_LIST_REACH)
+        days = _DAY_LIST_BEFORE_RE.search(squeezed, lead, month.start())
+        if days and not (
+            _BETWEEN_BEFORE_RE.search(squeezed[: days.start()])
             and _ONE_AND_DAY_RE.fullmatch(days.group(1))
         ):
             return False
