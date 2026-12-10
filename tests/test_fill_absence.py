@@ -795,6 +795,32 @@ def test_a_weekday_alias_is_a_name_not_a_day():
     assert not one_absence_period(
         "PETROV had no contact with REYES on March 7, 2026, and on Friday."
     )
+    # the alias written again after a dating word may be the day (CodeRabbit on #287)
+    claim = "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY."
+    spans = [(i, i + len("FRIDAY")) for i in (claim.index("FRIDAY"), claim.rindex("FRIDAY"))]
+    assert not one_absence_period(claim, spans)
+
+
+def test_a_weekday_alias_after_a_dating_word_is_refused_with_model_parties(conn):
+    # FRIDAY is REYES's alias; with both parties given by the model, `_absence_leftover` is
+    # skipped and the second FRIDAY may still name a day (CodeRabbit on #287).
+    conn.execute(
+        "INSERT INTO person_aliases (person_id, alias, created_by, created_at_utc)"
+        " VALUES (?, 'FRIDAY', 'expert:test', '2026-10-30T00:00:00Z')",
+        (REYES,),
+    )
+    try:
+        prop = P(people=["PETROV", "FRIDAY"], window=MARCH_7)
+        (a,), filler = build(conn, "PETROV had no contact with FRIDAY on March 7, 2026.", prop)
+        assert a.params.person_ids == (PETROV, REYES), filler.drops
+        for text in (
+            "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026 or FRIDAY.",
+        ):
+            made, filler = build(conn, text, P(people=["PETROV", "FRIDAY"], window=MARCH_7))
+            assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]
+    finally:
+        conn.execute("DELETE FROM person_aliases WHERE alias = 'FRIDAY'")
 
 
 def test_a_date_range_after_extra_spaces_stays_call_only():

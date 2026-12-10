@@ -2467,6 +2467,13 @@ _STRAY_YEAR_RE = re.compile(r"(?<![\d)\-\u2013./])(?<![\d)]\s)\b(?:19|20)\d\d\b(
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
+# a word that may date a weekday written as a party's alias ("and on FRIDAY", "or FRIDAY",
+# "every FRIDAY"): that occurrence may be the day, so it counts as one (CodeRabbit on #287)
+_WEEKDAY_LEAD_RE = re.compile(
+    r"\b(?:on|and|or|nor|then|again|every|each|next|last|this|that|by|until|till|through|thru|"
+    r"since|after|before|during|from|to|following|previous|prior|same)[\s,]+$",
+    re.IGNORECASE,
+)
 
 
 def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool:
@@ -2523,7 +2530,10 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
         return False
     if any(
         not _DATE_AHEAD_RE.match(bare, w.end())
-        and not any(a <= w.start() < b for a, b in name_spans)  # an alias FRIDAY is a name
+        and not (  # an alias FRIDAY is a name, unless a dating word comes right before it
+            any(a <= w.start() < b for a, b in name_spans)
+            and not _WEEKDAY_LEAD_RE.search(bare[: w.start()])
+        )
         for w in _WEEKDAY_WORD_RE.finditer(bare)
     ):
         return False
