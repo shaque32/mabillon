@@ -2472,12 +2472,22 @@ _PHONE_DIGITS_RE = re.compile(
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
-# a day number written alone: "the 7th", "the 14", "the fourteenth" (a bare number or an
-# ordinal word only when no noun follows it, so "the first call" and "the 2 calls" are not days)
+# a day number written alone after a word that dates it: "the 7th", "on 7 or 14", "the
+# fourteenth", "on the seventh at noon". A number, figures or an ordinal word, with a noun right
+# after it is not a day ("the first call", "the 1st report", "on 2 calls"), and nor is a day-first
+# date ("on the 7th of March", "on 7 March"), a time ("7:30") or part of a numeric date
+_DAY_FUNCTION_WORDS = (
+    r"of|or|and|at|in|on|to|from|through|thru|until|till|nor|when|while|before|after|between|"
+    r"by|around|about|during|as|that|which|where|then|again|also|but|so|for|with|a|an|the|"
+    r"was|were|is|are|had|has|have|did|do|does|no|not|ever|never|any|either|neither"
+)
 _LOOSE_DAY_RE = re.compile(
-    r"\bthe\s+(?:\d{1,2}(?:st|nd|rd|th)\b|(?:\d{1,2}|"
+    r"(?:\b(?:the|on|or|and|nor|through|thru|to|until|till)\s+|[,&]\s*)(?:the\s+)?"
+    r"(?P<day>\d{1,2}(?:st|nd|rd|th)?|"
     + _ORDINAL_DAY_WORD
-    + r")\b(?=\s*(?:[,;!?)]|\.(?!\d)|$|of\b|or\b|and\b|&|nor\b|through\b|to\b|until\b)))",
+    + r")\b(?![:./\-\u2013]\d)"
+    + rf"(?!\s+(?:of\s+)?(?:{_MONTH_RE})\b)"
+    + rf"(?!\s+(?!(?:{_DAY_FUNCTION_WORDS})\b)[A-Za-z])",
     re.IGNORECASE,
 )
 # one range of two day numbers before its month, "between the seventh and fourteenth of
@@ -2542,11 +2552,12 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
         d
         for d in _LOOSE_DAY_RE.finditer(bare)
         if not any(
-            a <= d.start() < b
+            a <= d.start("day") < b
             for a, b in (
                 *taken,
                 *(m.span() for m in _NUM_PERIOD_RE.finditer(bare)),
                 *(m.span() for m in _DAY_RANGE_OF_MONTH_RE.finditer(bare)),
+                *(m.span() for m in _PHONE_DIGITS_RE.finditer(bare)),
             )
         )
     ]
