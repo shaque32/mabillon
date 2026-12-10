@@ -2283,10 +2283,20 @@ _MESSAGE_WORD_RE = re.compile(
 # from X", "missed calls", "a voicemail") is a scope the absence check cannot keep: it reads
 # calls both ways and of every kind.
 _CALL_NOUN_RE = re.compile(r"\bcalls?\b", re.IGNORECASE)
+# Verbs for what one side did with a call, or how a call ended ("initiated two calls", "took
+# the call", "picked up", "accepted"): a count or absence of them reads one side or one kind,
+# not every call both ways (Claude review on #287). Shared with `_ONE_WAY_CALL_RE`.
+_ONE_SIDE_CALL_VERBS = (
+    r"placed|placing|made|making|returned|returning|missed|missing|answer\w*|unanswered|"
+    r"declin\w*|reject\w*|initiat\w*|originat\w*|took|take|takes|taken|taking|"
+    r"pick(?:ed|s|ing)?\s+up|accept\w*|ignor\w*|drop(?:s|ped|ping)?|screen(?:s|ed|ing)|"
+    r"attempt\w*|connect(?:s|ed|ing)?|complet\w*|fail(?:s|ed|ing)?|block\w*|"
+    r"hung\s+up|hang(?:s|ing)?\s+up|redirect\w*|divert\w*|transferr?\w*"
+)
 _CALL_ONE_SIDE_RE = re.compile(
-    r"\b(?:calls?\s+(?:from|to|by|made|placed|received)|placed|placing|made|making|returned|"
-    r"returning|missed|answered|unanswered|declined|rejected|dialed|dialled|video|audio|"
-    r"facetime|voice)\b",
+    r"\b(?:calls?\s+(?:from|to|by|made|placed|received)|"
+    + _ONE_SIDE_CALL_VERBS
+    + r"|dialed|dialled|video|audio|facetime|voice)\b",
     re.IGNORECASE,
 )
 # "no calls or communications with X": calls and contact of any kind, a scope wider than the
@@ -2452,14 +2462,15 @@ _MORE_DAYS_RE = re.compile(
 
 _MORE_RELATIVE_DAY_RE = re.compile(
     r"\b(?:today|yesterday|tonight|tomorrow|weekends?|(?:next|following|previous|prior|same)\s+"
-    r"(?:day|night|morning|evening|afternoon|week)|day\s+(?:before|after))\b",
+    r"(?:day|night|morning|evening|afternoon|weekend|week)|(?:day|weekend|week)\s+"
+    r"(?:before|after))\b",
     re.IGNORECASE,
 )
 # a joining word, then at most a few filler words, right before a relative day: "or the
 # following day", "and again the day after", "as well as on the next day"
 _JOINED_BEFORE_RE = re.compile(
     r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
-    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even))*,?\s+$",
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even|the))*,?\s+$",
     re.IGNORECASE,
 )
 # a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
@@ -2564,7 +2575,8 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
             )
         )
     ]
-    if len(loose) > 1 or (loose and len(months) + len(bare_months)):
+    # beside a full date too: "on March 7, 2026, and again on the 14th" (Claude review on #287)
+    if len(loose) > 1 or (loose and len(dates) + len(months) + len(bare_months) + nums):
         return False
     # a relative day joined on as another day ("or the following day", "and the day after"; "on
     # March 12, 2026, two days after the seizure" names the same day), a weekday that does not name
@@ -2962,8 +2974,7 @@ def _on_a_subject(words: str) -> bool:
 
 # A call one side placed: "two outgoing calls", "made four calls", "called X" (Codex on #169).
 _ONE_WAY_CALL_RE = re.compile(
-    r"\b(?:placed|placing|made|making|dialed|dialled|dialing|dialling|answered|missed|"
-    r"returned|called|calling|rang)\b",
+    r"\b(?:" + _ONE_SIDE_CALL_VERBS + r"|dialed|dialled|dialing|dialling|called|calling|rang)\b",
     re.IGNORECASE,
 )
 # "sent and received 13 messages": both directions together, as the check counts (Codex on #160).

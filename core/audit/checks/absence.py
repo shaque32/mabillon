@@ -46,8 +46,14 @@ class AbsenceCheck(TemplateCheck):
         a, b = parties(data, p)
         a_ids, b_ids = data.account_ids(a.keys), data.account_ids(b.keys)
         on = ", ".join(p.channels) if p.channels else "every channel, calls included"
+        # a call-only absence reads calls alone, on every app (Claude review on #287)
+        kinds = (
+            "Calls on every app"
+            if tuple(p.channels) == ("call",)
+            else f"Messages and calls on {on}"
+        )
         searched = (
-            f"Messages and calls on {on} between {a.describe()} and {b.describe()} in "
+            f"{kinds} between {a.describe()} and {b.describe()} in "
             f"{', '.join(sources) or 'no sources'}; window {window_str(p.window)}."
         )
         notes = a.notes + b.notes + zone_notes(data, p.window, sources)

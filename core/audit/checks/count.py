@@ -606,13 +606,22 @@ def _same_number_elsewhere(
     any form). Only other people's accounts are matched, not the phone's own (`device_id`),
     every call of which has the phone's number on it. Matching on ten digits may take two
     numbers as one, which only holds a count open."""
+    # the phone's own number as another phone records it (no device_id there) is not another
+    # person's: drop every number this source holds as its own (Claude review on #287)
+    own = {
+        d[-10:]
+        for a in data.accounts.values()
+        if a.source_id == source_id
+        and a.device_id is not None
+        and len(d := digits(a.identifier)) >= 10
+    }
     keys = {
         d[-10:]
         for x in account_ids
         if (acc := data.accounts.get(x)) is not None
         and acc.device_id is None
         and len(d := digits(acc.identifier)) >= 10
-    }
+    } - own
     if not keys or p.window is None:
         return []
     twins = {

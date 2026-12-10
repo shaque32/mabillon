@@ -19,7 +19,13 @@ from pathlib import Path
 import pytest
 
 from core.audit._llm_json import prompt_body
-from core.audit.assumption_filler import LocalAssumptionFiller, calls_alone, one_absence_period
+from core.audit.assumption_filler import (
+    LocalAssumptionFiller,
+    Reject,
+    calls_alone,
+    count_op,
+    one_absence_period,
+)
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import CHECKS
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType
@@ -437,7 +443,7 @@ def test_a_call_only_absence_reads_calls_and_never_the_texts(conn):
     full_extraction(conn)
     r = run(conn, a)
     assert r.outcome is CheckOutcome.PASS, text(r)
-    assert r.searched.startswith("Messages and calls on call between")
+    assert r.searched.startswith("Calls on every app between")
 
 
 def test_a_call_only_absence_fails_on_the_call(conn):
@@ -598,6 +604,11 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026, then the following day.",
         "PETROV had no contact with REYES on March 7, 2026 or the day after.",
         "PETROV had no contact with REYES on March 7, 2026, and again on Friday.",
+        # a lone day beside a full date, or a relative weekend (Claude review on #287)
+        "PETROV had no contact with REYES on March 7, 2026, and again on the 14th.",
+        "PETROV had no contact with REYES on March 7, 2026, and also the 14th.",
+        "PETROV had no contact with REYES on March 7, 2026 or the following weekend.",
+        "PETROV had no contact with REYES on March 7, 2026 and the weekend after.",
         "PETROV had no contact with REYES on March 7, 2026 or 2027.",
         "PETROV had no contact with REYES in 2026 or 2027.",
         "PETROV had no contact with REYES on March 7, 2026, then, the following day.",
@@ -852,3 +863,23 @@ def test_a_date_range_after_extra_spaces_stays_call_only():
         "  March 14, 2026."
     )
     assert not calls_alone("There were no calls from  (212) 555-0144 on March 14, 2026.")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "On March 12, 2026, the TARGET PHONE initiated two calls with (212) 555-0199.",
+        "On March 12, 2026, the TARGET PHONE originated two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV took two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV picked up two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV accepted two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV ignored two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV attempted two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV had two connected calls with (212) 555-0199.",
+    ],
+)
+def test_a_verb_for_one_side_of_a_call_is_not_call_only(claim):
+    # what one side did with a call is not every call both ways (Claude review on #287)
+    assert not calls_alone(claim)
+    with pytest.raises(Reject):
+        count_op(claim, 2)
