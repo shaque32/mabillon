@@ -2466,11 +2466,26 @@ _JOINED_BEFORE_RE = re.compile(
 # full ("(212) 555-2026", "212 555 2026", "+1 212-555-2026") are not a year (CodeRabbit on #287)
 _STRAY_YEAR_RE = re.compile(r"(?<!\d)\b(?:19|20)\d\d\b(?!\d)")
 _PHONE_DIGITS_RE = re.compile(
-    r"(?<![\w+])(?:\+?\d{1,3}[\s.\-]*)?(?:\(\d{3}\)|\d{3})[\s.\-]*\d{3}[\s.\-]+\d{4}\b"
+    r"(?<![\w+])(?:\+\d(?:[\s().\-]*\d){7,14}|"  # "+44 20 7946 2026": "+", 8 to 15 digits
+    r"(?:\+?\d{1,3}[\s.\-]*)?(?:\(\d{3}\)|\d{3})[\s.\-]*\d{3}[\s.\-]+\d{4})\b"
 )
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 # right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
 _DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
+# a day number written alone: "the 7th", "the 14", "the fourteenth" (a bare number or an
+# ordinal word only when no noun follows it, so "the first call" and "the 2 calls" are not days)
+_LOOSE_DAY_RE = re.compile(
+    r"\bthe\s+(?:\d{1,2}(?:st|nd|rd|th)\b|(?:\d{1,2}|"
+    + _ORDINAL_DAY_WORD
+    + r")\b(?=\s*(?:[,;!?)]|\.(?!\d)|$|of\b|or\b|and\b|&|nor\b|through\b|to\b|until\b)))",
+    re.IGNORECASE,
+)
+# one range of two day numbers before its month, "between the seventh and fourteenth of
+# March 2026": one period, not a list of days
+_DAY_RANGE_OF_MONTH_RE = re.compile(
+    rf"\bbetween\s+{_DAY_NUM}\s+and\s+{_DAY_NUM}\s+(?:of\s+)?(?:{_MONTH_RE})\b",
+    re.IGNORECASE,
+)
 # a weekday written as a party's alias is that party only right after "with" or at the start
 # of a sentence ("no contact with FRIDAY", "FRIDAY had no contact"); anywhere else ("and on
 # FRIDAY", "or around FRIDAY", "between PETROV and FRIDAY") it may be the day, so it counts as
@@ -2519,6 +2534,23 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
     nums = _numeric_periods(bare)
     if len(dates) + len(months) + len(bare_months) + nums > 1:
+        return False
+    # a day number outside every date ("in March 2026 on the 7th or the 14th", "in March 2026
+    # on the 7th") names days inside a month the one window may read whole, and two of them
+    # are a list of days (CodeRabbit on #287)
+    loose = [
+        d
+        for d in _LOOSE_DAY_RE.finditer(bare)
+        if not any(
+            a <= d.start() < b
+            for a, b in (
+                *taken,
+                *(m.span() for m in _NUM_PERIOD_RE.finditer(bare)),
+                *(m.span() for m in _DAY_RANGE_OF_MONTH_RE.finditer(bare)),
+            )
+        )
+    ]
+    if len(loose) > 1 or (loose and len(months) + len(bare_months)):
         return False
     # a relative day joined on as another day ("or the following day", "and the day after"; "on
     # March 12, 2026, two days after the seizure" names the same day), a weekday that does not name
