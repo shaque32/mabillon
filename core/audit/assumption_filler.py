@@ -2364,15 +2364,24 @@ _MONTH_LEAD_RE = re.compile(
 )
 
 
+# what follows the verbs "may" and "march": a word ("this may show", "or may call"), not "of"
+_VERB_MONTH_NEXT_RE = re.compile(r"\s+(?!of\b)[^\W\d_]", re.IGNORECASE)
+
+
 def _bare_months(bare: str) -> list[re.Match[str]]:
-    """Month names in a claim's words, without the verbs "may" and "march" in lowercase."""
+    """Month names in a claim's words, without the verbs "may" and "march" in lowercase. After
+    "this", "to", "and" or "or" a lowercase "may" is a verb only when a word follows it, so
+    "on March 7, 2026 or may" still names May (CodeRabbit on #287)."""
     return [
         m
         for m in _BARE_MONTH_RE.finditer(bare)
         if m.group(0) not in _VERB_MONTHS
         or (
             _MONTH_LEAD_RE.search(bare[: m.start()])
-            and not _NOT_VERB_MONTH_LEAD_RE.search(bare[: m.start()])
+            and (
+                not _NOT_VERB_MONTH_LEAD_RE.search(bare[: m.start()])
+                or not _VERB_MONTH_NEXT_RE.match(bare, m.end())
+            )
         )
     ]
 
