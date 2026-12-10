@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     involves_all,
     may_be_between,
     messages_for_accounts,
+    owners_calls,
     parties,
     sentences,
     window_str,
@@ -23,6 +24,7 @@ from core.audit.checks._common import (
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
+from core.enrich.text import digits
 
 _OPS = {"eq": "exactly", "ge": "at least", "le": "at most"}
 
@@ -197,7 +199,9 @@ class CountCheck(TemplateCheck):
     # 1.3.1: both guards together (#264 and #265 merged), and look-alikes read over both
     # sides before a side is chosen and beside timed rows just outside the window, which are
     # never counted (CodeRabbit on #265).
-    version = "1.3.1"
+    # 1.4.0: a call on the phone that names only the other side is counted as a call with the
+    # phone's owner (`owners_calls`), not left unplaced.
+    version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -504,13 +508,18 @@ class CountCheck(TemplateCheck):
             for r in calls_for_accounts(data, a_ids | b_ids)
             if r.source_id == source_id and (not apps or r.app.strip().lower() in apps)
         ]
-        rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+        # A call on the phone that names only the other side is a call with the phone's owner
+        # when the phone's one confirmed device_owner stipulation makes one party its owner
+        # (`owners_calls`, as the time and absence checks read it).
+        owner_rows = owners_calls(data, p, pool, [a_ids, b_ids])
+        rows = [r for r in pool if involves_all(r, [a_ids, b_ids]) or r.id in owner_rows]
         # A call with a party on it that names no other side (LEAPP names the other side of a
         # phone's call but not the phone's own line) may be a call between them.
         unplaced = [
             r
             for r in pool
-            if incomplete(r)
+            if r.id not in owner_rows
+            and incomplete(r)
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
@@ -550,7 +559,16 @@ class CountCheck(TemplateCheck):
         unread = apps_not_read(data, source_id, apps)
         if unread and op != "ge":
             lines.append(unread)
-        if twins or no_time or unconnected or ((unplaced or unread) and op != "ge"):
+        # "exactly" or "at most" N calls on some apps: another app's call with the same number
+        # may be one the claim counts, which those apps' rows do not hold (Claude review on
+        # #287). "at least" N stays a floor whatever else the phone holds.
+        elsewhere = _same_number_elsewhere(data, source_id, apps, a_ids | b_ids, p) if apps else []
+        if elsewhere and op != "ge":
+            lines.append(
+                f"{len(elsewhere)} calls on other apps are with an account of the same number, "
+                f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
+            )
+        if twins or no_time or unconnected or ((unplaced or unread or elsewhere) and op != "ge"):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
             outcome = CheckOutcome.PASS if n == want else CheckOutcome.INCONCLUSIVE
@@ -563,8 +581,10 @@ class CountCheck(TemplateCheck):
                 "A call count never fails: the log keeps calls that did not connect, and one call"
                 " can be stored twice"
             )
-        held_open = outcome is CheckOutcome.INCONCLUSIVE and unplaced and op != "ge"
-        ids = [r.id for r in counted + no_time + (unplaced if held_open else [])]
+        held_open = outcome is CheckOutcome.INCONCLUSIVE and op != "ge"
+        # The rows that hold an "exactly" or "at most" count open are records it rests on
+        # (CodeRabbit on #287).
+        ids = [r.id for r in counted + no_time + ((unplaced + elsewhere) if held_open else [])]
         return self.done(
             assumption_id,
             outcome,
@@ -576,6 +596,57 @@ class CountCheck(TemplateCheck):
 
 
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart
+
+
+def _whole(d: str) -> str:
+    """A number's digits, with the "1" of an 11-digit North American number dropped, so
+    "+1 555 000 0001" and "5550000001" are one number and "+44 555 000 0001" is not."""
+    return d[1:] if len(d) == 11 and d.startswith("1") else d
+
+
+def _same_number_elsewhere(
+    data: CaseData, source_id: str, apps: set[str], account_ids: set[str], p: AssumptionParams
+) -> list[Row]:
+    """The calls in the window on the source, on an app outside `apps`, with an account whose
+    identifier has the same last ten digits as a party's account (a phone number, written in
+    any form). Only other people's accounts are matched, not the phone's own (`device_id`),
+    every call of which has the phone's number on it. Matching on ten digits may take two
+    numbers as one, which only holds a count open."""
+    # the phone's own number as another phone records it (no device_id there) is not another
+    # person's: drop a number this source holds as its own, compared whole (a leading "1" of
+    # an 11-digit number aside), never by its last ten digits, which another country's number
+    # may share (Claude review and CodeRabbit on #287)
+    own = {
+        _whole(digits(a.identifier))
+        for a in data.accounts.values()
+        if a.source_id == source_id and a.device_id is not None
+    }
+    keys = {
+        d[-10:]
+        for x in account_ids
+        if (acc := data.accounts.get(x)) is not None
+        and acc.device_id is None
+        and len(d := digits(acc.identifier)) >= 10
+        and _whole(d) not in own
+    }
+    if not keys or p.window is None:
+        return []
+    twins = {
+        a.id
+        for a in data.accounts.values()
+        if a.source_id == source_id
+        and a.app.strip().lower() not in apps
+        and a.device_id is None
+        and len(d := digits(a.identifier)) >= 10
+        and d[-10:] in keys
+    }
+    return [
+        r
+        for r in calls_for_accounts(data, twins)
+        if r.source_id == source_id
+        and r.app.strip().lower() not in apps
+        and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+    ]
 
 
 def _sending_side(p: AssumptionParams, a: Party, b: Party) -> Party | None:

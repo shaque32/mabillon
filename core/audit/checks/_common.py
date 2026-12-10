@@ -661,6 +661,31 @@ def call_devices(data: CaseData, call_ids: list[str]) -> dict[str, str | None]:
     )
 
 
+def owners_calls(
+    data: CaseData, p: AssumptionParams, rows: list[Row], party_ids: list[set[str]]
+) -> set[str]:
+    """Calls between two parties, one of them the phone's owner, on rows that leave the
+    phone's own side blank: the row is on a phone whose one confirmed device_owner stipulation
+    makes one party its owner, and its one named side is an account of the other party only."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2 or not all(party_ids):
+        # a side with no accounts in the data is never given a row, as in the caller check
+        # (Claude review on #273)
+        return set()
+    blank = [r for r in rows if r.kind == "call" and (r.sender is None) != (not r.recipients)]
+    devices = call_devices(data, [r.id for r in blank])
+    out: set[str] = set()
+    for r in blank:
+        owner_at = phone_side(data, devices.get(r.id), pids)
+        if owner_at is None:
+            continue
+        named = r.accounts
+        other = party_ids[1 - owner_at]
+        if len(named) == 1 and named <= other and not named & party_ids[owner_at]:
+            out.add(r.id)
+    return out
+
+
 def involves_all(row: Row, party_accounts: list[set[str]]) -> bool:
     """True if every party has an account on the row. Two parties must be on opposite sides
     (one sends, the other receives), so a group message between two others does not count."""

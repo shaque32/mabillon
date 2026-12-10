@@ -10,6 +10,7 @@ Everything else is refused. Every value here is invented by the synthetic genera
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import UTC, datetime
@@ -18,7 +19,13 @@ from pathlib import Path
 import pytest
 
 from core.audit._llm_json import prompt_body
-from core.audit.assumption_filler import LocalAssumptionFiller
+from core.audit.assumption_filler import (
+    LocalAssumptionFiller,
+    Reject,
+    calls_alone,
+    count_op,
+    one_absence_period,
+)
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import CHECKS
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType
@@ -410,3 +417,484 @@ def test_a_party_with_no_account_on_the_named_app_is_never_a_pass(conn):
     r = check(conn, "no_contact", person_ids=[PETROV, SMITH], device_ids=["dev:item1"],
               window=w)  # fmt: skip
     assert "has no" not in r.detail
+
+
+# ---------------------------------------------------------------- calls alone (calls_alone)
+
+MARCH_7 = W("on March 7, 2026", "2026-03-07T00:00", "2026-03-08T00:00")
+MARCH_14 = W("on March 14, 2026", "2026-03-14T00:00", "2026-03-15T00:00")
+
+
+def test_a_call_only_absence_reads_calls_and_never_the_texts(conn):
+    # On March 7, 2026 the TARGET PHONE holds texts with (212) 555-0144 and no call. A claim
+    # about calls alone is filled on the call channel alone: the texts neither fail it nor
+    # keep it open (the adversary: a call-only claim read on every kind of contact).
+    claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    p = a.params
+    assert p.channels == ("call",), filler.drops
+    assert p.person_ids == (PETROV,) and set(JAKE) <= set(p.account_ids)
+    # A curated report cannot show an absence.
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "Found none" in r.detail and "curated report" in r.detail
+    full_extraction(conn)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    assert r.searched.startswith("Calls on every app between")
+
+
+def test_a_call_only_absence_fails_on_the_call(conn):
+    # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
+    claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_14)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == ("call",), filler.drops
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.FAIL, text(r)
+    assert "Found 1 inside the window" in r.detail and "(call on Phone)" in r.detail
+    assert "SMS" not in r.detail  # the day's texts are not contact the claim names
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        # one side of a call: the absence check reads calls both ways
+        "The TARGET PHONE never called (212) 555-0144 on March 14, 2026.",
+        "There were no calls from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE placed no calls to (212) 555-0144 on March 14, 2026.",
+        "The TARGET PHONE received no calls from (212) 555-0144 on March 14, 2026.",
+        # a direction word away from "calls" (Claude review on #287)
+        "There is no call record from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE has no call history to (212) 555-0144 on March 14, 2026.",
+        "There were no calls recorded from (212) 555-0144 on March 14, 2026.",
+        "There were no outgoing calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # one kind of call: the call log keeps no kind
+        "There were no missed calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no video calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no FaceTime calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # quoted, the kind or side still narrows the claim (CodeRabbit on #287)
+        'There were no "missed" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        'There were no "outgoing" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        # calls and another kind of contact, or "by phone", which may be a text
+        "There were no calls or texts between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There was no contact by phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # calls and contact of any kind (CodeRabbit on #287)
+        "There were no calls or communications between the TARGET PHONE and (212) 555-0144"
+        " on March 14, 2026.",
+        "There were no calls or other contact between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        'There were no calls or "communications" between the TARGET PHONE and (212) 555-0144'
+        " on March 14, 2026.",
+        # a quoted app is masked where the claim's apps are read (CodeRabbit on #287)
+        'There were no "Telegram" calls between the TARGET PHONE and (212) 555-0144 on'
+        " March 14, 2026.",
+        # a text message app, or the phone's own call app, beside calls (Claude review on #287)
+        "There were no calls or SMS between the TARGET PHONE and (212) 555-0144 on March 14, 2026.",
+        "There were no calls or iMessages between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no calls in the Phone app between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no telephone calls between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        "There were no calls on Phone between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+        # "call" as a verb: one side of the call (Claude review on #287)
+        "(212) 555-0144 did not call the TARGET PHONE on March 14, 2026.",
+        "The TARGET PHONE did not call (212) 555-0144 on March 14, 2026.",
+        "The TARGET PHONE never calls (212) 555-0144 on March 14, 2026.",
+        # words between the helper and the verb: only a determiner or a number before a call
+        # word reads as the noun (CodeRabbit on #287)
+        "The TARGET PHONE did not at all call (212) 555-0144 on March 14, 2026.",
+        "The TARGET PHONE did not even once call (212) 555-0144 on March 14, 2026.",
+        # a first word "Call" may be an imperative verb: never read as the noun (CodeRabbit
+        # on #287)
+        "Call (212) 555-0144 from the TARGET PHONE on March 14, 2026: there were none.",
+        # two months: the one window may not cover both
+        "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026.",
+        # a day and a month: the one window may not cover both
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 14, 2026 or"
+        " in April 2026.",
+        # a word beyond a call log's plain wording
+        "There were no calls about the car between the TARGET PHONE and (212) 555-0144 on"
+        " March 14, 2026.",
+    ],
+)
+def test_a_call_absence_with_a_side_a_kind_or_more_words_is_refused(conn, claim):
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_14)  # fmt: skip
+    made, filler = build(conn, claim, prop)
+    assert not any(a.params.channels == ("call",) for a in made), [a.text for a in made]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026,"
+        " March 14, 2026, or March 21, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026,"
+        " March 14, 2026, or March 21, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026 or"
+        " March 14, 2026.",
+        # two whole ranges: the window reads one (CodeRabbit on #287)
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from March 7, 2026 to"
+        " March 14, 2026 and March 21, 2026 to March 28, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7, 2026 to"
+        " March 14, 2026 and March 21, 2026 to March 28, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 from March 7 to 14,"
+        " 2026 and March 21 to 28, 2026.",
+        # two days joined by "and", which `_DATE_RE` reads as one range (CodeRabbit on #287)
+        "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7 and"
+        " March 14, 2026.",
+        "There was no contact between the TARGET PHONE and (212) 555-0144 on March 7, 2026 and"
+        " March 14, 2026.",
+    ],
+)
+def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
+    # One window cannot cover a list of days: with the dates taken out as plain words, the
+    # model's one day survived and a call on another listed day went unread (CodeRabbit on
+    # #287). Only one date, or the two ends of one range, are a window's own words.
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_7)  # fmt: skip
+    made, filler = build(conn, claim, prop)
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "PETROV had no contact with REYES on March 7, 2026 or March 14, 2026.",
+        "PETROV had no contact with REYES on March 7 and March 14, 2026.",
+        # a month beside the day (CodeRabbit on #287)
+        "PETROV had no contact with REYES on March 7, 2026 or in April 2026.",
+        "PETROV had no contact with REYES in March 2026 and in April 2026.",
+        # a month without its year is a period too (CodeRabbit on #287)
+        "PETROV had no contact with REYES in March 2026 and in April.",
+        "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
+        "PETROV had no contact with REYES on March 7, 2026 or in Apr.",
+        "PETROV had no contact with REYES on March 7, 2026 or in april.",
+        "PETROV had no contact with REYES on March 7, 2026 or in may.",
+        "PETROV had no contact with REYES on March 7, 2026 or during march.",
+        "PETROV had no contact with REYES on March 7, 2026 or may",
+        "PETROV had no contact with REYES on March 7, 2026 or may.",
+        "PETROV had no contact with REYES on March 7, 2026 or may this year.",
+        "PETROV had no contact with REYES on March 7, 2026 or may in 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or may in spring 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the 3rd.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the third.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on Monday.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the twenty-first.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the eleventh.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the last day.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the next day.",
+        "PETROV had no contact with REYES on March 7, 2026 or the fourteenth.",
+        "PETROV had no contact with REYES on March 7 or on the twenty-first, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or the last day.",
+        # a relative day, a loose weekday or a stray year (Claude review on #287)
+        "PETROV had no contact with REYES on March 7, 2026 or the following day.",
+        "PETROV had no contact with REYES on March 7, 2026, then the following day.",
+        "PETROV had no contact with REYES on March 7, 2026 or the day after.",
+        "PETROV had no contact with REYES on March 7, 2026, and again on Friday.",
+        # a lone day beside a full date, or a relative weekend (Claude review on #287)
+        "PETROV had no contact with REYES on March 7, 2026, and again on the 14th.",
+        "PETROV had no contact with REYES on March 7, 2026, and also the 14th.",
+        "PETROV had no contact with REYES on March 7, 2026 or the following weekend.",
+        "PETROV had no contact with REYES on March 7, 2026 and the weekend after.",
+        "PETROV had no contact with REYES on March 7, 2026 or 2027.",
+        "PETROV had no contact with REYES in 2026 or 2027.",
+        "PETROV had no contact with REYES on March 7, 2026, then, the following day.",
+        "PETROV had no contact with REYES on March 7, 2026, or, again, the following day.",
+        "PETROV had no contact with REYES on March 7, 2026 or in 2027-2028.",
+        "PETROV had no contact with REYES on March 7, 2026 or in 2027 - 2028.",
+        "PETROV had no contact with REYES in March 2026 on the 7th or the 14th.",
+        "PETROV had no contact with REYES in March 2026 on the 7th.",
+        "PETROV had no contact with REYES in March 2026, on the seventh or the fourteenth.",
+        "PETROV had no contact with REYES in March 2026 on 7 or 14.",
+        "PETROV had no contact with REYES in March 2026 on the seventh at noon.",
+        "PETROV had no contact with REYES in March 2026 on the 7th only.",
+        "PETROV had no contact with REYES in March 2026 on the 7th plus 14th.",
+        "PETROV had no contact with REYES on March 7 or the 14th, 2026.",
+        "PETROV had no contact with REYES on March 7 or on the 14th, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or march next year.",
+        # day numbers listed before a month (CodeRabbit on #287)
+        "PETROV had no contact with REYES on 7 and 14 March 2026.",
+        "PETROV had no contact with REYES on the 7th, 14th or 21st of March 2026.",
+        "PETROV had no contact with REYES on 7 or 14 March.",
+        "PETROV had no contact with REYES on the seventh or fourteenth of March 2026.",
+        "PETROV had no contact with REYES on the seventh as well as the fourteenth of March.",
+        "PETROV had no contact with REYES on 7 as well as on 14 March 2026.",
+        "PETROV had no contact with REYES on 7 plus 14 March 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 as well as the fourteenth.",
+        "PETROV had no contact with REYES on March 7 along with the 14th, 2026.",
+        "PETROV had no contact with REYES on the seventh, 14th and twenty-first of March.",
+        "PETROV had no contact with REYES on March 7, 2026 and may of 2026.",
+        # numeric dates are periods too (CodeRabbit on #287)
+        "PETROV had no contact with REYES on 3/7/2026 as well as on 3/14/2026.",
+        "PETROV had no contact with REYES on 2026-03-07 or 2026-03-14.",
+        "PETROV had no contact with REYES on March 7, 2026 or 3/14/2026.",
+        # a day number after a date (CodeRabbit on #287)
+        "PETROV had no contact with REYES on March 7 or 14, 2026.",
+        "PETROV had no contact with REYES on March 7, 14 and 21, 2026.",
+    ],
+)
+def test_a_list_of_days_is_refused_when_the_model_names_both_sides(conn, claim):
+    # Two parties the model gave skip `_absence_leftover`; the list of days is still refused,
+    # never read on the one day the model picked (CodeRabbit on #287).
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+    assert any("lists days" in d.reason for d in filler.drops), filler.drops
+
+
+def test_a_party_named_like_a_month_is_not_a_second_period(conn):
+    # REYES's alias APRIL is a name, not a month (CodeRabbit on #287); a month written beside
+    # the day is still a second period.
+    conn.execute(
+        "INSERT INTO person_aliases (person_id, alias, created_by, created_at_utc)"
+        " VALUES (?, 'APRIL', 'expert:test', '2026-10-30T00:00:00Z')",
+        (REYES,),
+    )
+    try:
+        prop = P(people=["PETROV", "APRIL"], window=MARCH_7)
+        (a,), filler = build(conn, "PETROV had no contact with APRIL on March 7, 2026.", prop)
+        assert a.params.person_ids == (PETROV, REYES), filler.drops
+        for wording in (
+            "PETROV had no contact with APRIL on March 7, 2026 or in May.",
+            # the alias written as the month (CodeRabbit on #287)
+            "PETROV had no contact with REYES on March 7, 2026 or in APRIL.",
+            "PETROV had no contact with REYES on March 7, 2026 or around APRIL.",
+            "PETROV had no contact with REYES on March 7, 2026 or about APRIL.",
+        ):
+            made, filler = build(conn, wording, P(people=["PETROV", "REYES"], window=MARCH_7))
+            assert not made, [a.text for a in made]
+    finally:
+        conn.execute("DELETE FROM person_aliases WHERE alias = 'APRIL'")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "PETROV had no contact with REYES in March 2026.",
+        "PETROV had no contact with REYES in April and May 2023.",
+        "PETROV had no contact with REYES from March 7 to April 2, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026, and REYES may say otherwise.",
+        "PETROV had no contact with REYES during the march on March 7, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026; REYES and PETROV may march later.",
+        "PETROV had no contact with REYES in april and may 2023.",
+        "PETROV had no contact with REYES between March 7 and 14, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 at 14:00.",
+        "PETROV had no contact with REYES on March 7, 2026, and this may show they were apart.",
+        "PETROV had no contact with REYES on March 7, 2026, or may have called once.",
+        "PETROV had no contact with REYES on 7 March 2026.",
+        "PETROV had no contact with REYES on Saturday, March 7, 2026.",
+        "There were no calls between the TARGET PHONE and (212) 555-2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and 212 555 2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and 212-555-2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and (212) 555  2026 on March 7, 2026.",
+        "There were no calls between the TARGET PHONE and +44 20 7946 2026 on March 7, 2026.",
+        "PETROV had no contact with REYES in March 2026 before the first call.",
+        "PETROV had no contact with REYES in March 2026, as the 1st report confirms.",
+        "PETROV had no contact with REYES in March 2026 on the 1st report.",
+        "PETROV had no contact with REYES on the 7th of March 2026.",
+        "PETROV had no contact with REYES between the 7th and the 14th of March 2026.",
+        "There were no calls between the TARGET PHONE and +1 212.555.2026 on March 7, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026, two days after the seizure.",
+        "PETROV had no contact with REYES in 2026.",
+        "PETROV had no contact with REYES from March 7, 2025 to March 14, 2026.",
+        "PETROV had no contact with REYES on March 7, 2026, and the last call was later.",
+        "PETROV had no contact with REYES on March 7, 2026, and this may in fact show it.",
+        "PETROV had no contact with REYES on March 7, 2026, and this may actually show it.",
+        "PETROV had no contact with REYES on March 7, 2026, and was told to march to the station.",
+        "PETROV had no contact with REYES on March 7, 2026, then was told to march on with them.",
+        "PETROV had no contact with REYES on March 7, 2026, then was told to march on past it.",
+        "PETROV had no contact with REYES between 7 and 14 March 2026.",
+        "PETROV had no contact with REYES between the seventh and fourteenth of March 2026.",
+        "PETROV had no contact with REYES on 3/7/2026.",
+        "PETROV had no contact with REYES from 3/7/2026 to 3/14/2026.",
+        "PETROV had no contact with REYES between 3/7/2026 and 3/14/2026.",
+        "PETROV had no contact with 212-555-0144 on March 7, 2026.",
+        # an hour range is one period (CodeRabbit on #287)
+        "PETROV had no contact with REYES between 2 and 3 p.m. on March 7, 2026.",
+        "PETROV had no contact with REYES from 9 to 11 am on March 7, 2026.",
+    ],
+)
+def test_one_period_stays_one_period(claim):
+    # One month with its year, one run of months with one year, one range across months, and
+    # the verbs "may" and "march" are one period (`one_absence_period`).
+    assert one_absence_period(claim)
+
+
+@pytest.mark.parametrize(
+    "span",
+    [
+        "from March 7, 2026 to March 14, 2026",
+        "between March 7, 2026 and March 14, 2026",
+        "between March 7 and March 14, 2026",
+    ],
+)
+def test_an_absence_over_a_two_date_range_reads_the_whole_range(conn, span):
+    claim = f"There was no contact between the TARGET PHONE and (212) 555-0144 {span}."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.window.raw == span, filler.drops
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        'There were no "calls" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+        'There were no "texts" between the TARGET PHONE and (212) 555-0144 on March 7, 2026.',
+    ],
+)
+def test_a_quoted_kind_of_contact_never_makes_an_absence_of_every_kind(conn, claim):
+    # With no parties or channels from the model, `_absence_parties` reads the claim; with
+    # the quoted noun blanked it read as contact of every kind, so a text that day would fail
+    # a claim about calls (CodeRabbit on #287).
+    made, filler = build(conn, claim, P(phones=["TARGET PHONE"], window=MARCH_7))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
+@pytest.mark.parametrize("kind", ["calls", "texts"])
+def test_a_quoted_kind_between_two_named_parties_is_refused(conn, kind):
+    # The model names both sides and no channel, so `_absence_parties` never runs: the kind
+    # guard on every absence row must still read the quoted word (CodeRabbit on #287).
+    claim = f'PETROV had no "{kind}" with REYES on March 14, 2026.'
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_14))
+    assert not any(a.template_id == "no_contact" for a in made), [a.text for a in made]
+
+
+def test_a_call_log_month_is_plain_only_when_it_is_the_claims_one_period(conn):
+    # One month is the window `_window` reads; two, or a month beside a day, may be two
+    # ranges one window does not cover, so their words stay and the claim says more than plain
+    # contact (CodeRabbit on #287).
+    _, filler = build(conn, "x", P())
+    one = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026."
+    two = "The TARGET PHONE has no call history with (212) 555-0144 in March 2026 or April 2026."
+    party = [(m.start(), m.end()) for m in re.finditer(r"\(212\) 555-0144", one)]
+    assert not filler._absence_leftover(one, "dev:item1", party, calls=True)
+    assert filler._absence_leftover(two, "dev:item1", party, calls=True)
+    day = "There were no calls with (212) 555-0144 on March 14, 2026 or in April 2026."
+    party = [(m.start(), m.end()) for m in re.finditer(r"\(212\) 555-0144", day)]
+    assert filler._absence_leftover(day, "dev:item1", party, calls=True)
+
+
+@pytest.mark.parametrize(
+    ("claim", "people", "accounts"),
+    [
+        # a topic: `_absence_parties` would refuse its words (CodeRabbit on #287)
+        ("PETROV had no calls about the car with REYES on March 14, 2026.",
+         ["PETROV", "REYES"], []),
+        # a number the model put on one app: another app's calls with it unread
+        ("PETROV had no calls with (212) 555-0144 on March 14, 2026.",
+         ["PETROV"], [acc("(212) 555-0144", "Phone")]),
+    ],
+)  # fmt: skip
+def test_a_call_only_absence_on_two_sides_the_model_gave_is_refused(conn, claim, people, accounts):
+    # Both sides from the model skip `_absence_parties`, which reads the claim's words and a
+    # number on every app's calls, so no call-only absence is filled on them.
+    prop = P(people=people, accounts=accounts, channels=["call"], window=MARCH_14)
+    made, filler = build(conn, claim, prop)
+    assert not made, [a.text for a in made]
+    assert any("only on the two sides the claim writes" in d.reason for d in filler.drops), [
+        d.reason for d in filler.drops
+    ]
+
+
+def test_a_count_of_calls_from_one_side_is_not_call_only():
+    # "all from X" names one side; a call-only count reads calls both ways (Claude review
+    # on #287)
+    assert not calls_alone(
+        "The TARGET PHONE logged four calls, all from (212) 555-0144, on March 14, 2026."
+    )
+    assert calls_alone(
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from March 7 to"
+        " March 14, 2026."
+    )
+
+
+def test_a_weekday_alias_is_a_name_not_a_day():
+    # REYES's alias FRIDAY is a party name, not a second day (CodeRabbit on #287)
+    claim = "PETROV had no contact with FRIDAY on March 7, 2026."
+    start = claim.index("FRIDAY")
+    assert one_absence_period(claim, [(start, start + len("FRIDAY"))])
+    assert not one_absence_period(
+        "PETROV had no contact with REYES on March 7, 2026, and on Friday."
+    )
+    # the alias written again after a dating word may be the day (CodeRabbit on #287)
+    claim = "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY."
+    spans = [(i, i + len("FRIDAY")) for i in (claim.index("FRIDAY"), claim.rindex("FRIDAY"))]
+    assert not one_absence_period(claim, spans)
+
+
+def test_a_weekday_alias_after_a_dating_word_is_refused_with_model_parties(conn):
+    # FRIDAY is REYES's alias; with both parties given by the model, `_absence_leftover` is
+    # skipped and the second FRIDAY may still name a day (CodeRabbit on #287).
+    conn.execute(
+        "INSERT INTO person_aliases (person_id, alias, created_by, created_at_utc)"
+        " VALUES (?, 'FRIDAY', 'expert:test', '2026-10-30T00:00:00Z')",
+        (REYES,),
+    )
+    try:
+        prop = P(people=["PETROV", "FRIDAY"], window=MARCH_7)
+        (a,), filler = build(conn, "PETROV had no contact with FRIDAY on March 7, 2026.", prop)
+        assert a.params.person_ids == (PETROV, REYES), filler.drops
+        for wording in (
+            "PETROV had no contact with FRIDAY on March 7, 2026, and on FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026 or FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026, or around FRIDAY.",
+            "PETROV had no contact with FRIDAY on March 7, 2026, or about FRIDAY.",
+        ):
+            made, filler = build(conn, wording, P(people=["PETROV", "FRIDAY"], window=MARCH_7))
+            assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]
+    finally:
+        conn.execute("DELETE FROM person_aliases WHERE alias = 'FRIDAY'")
+
+
+def test_a_date_range_after_extra_spaces_stays_call_only():
+    # extra spaces never turn "from March 7" into a side (CodeRabbit on #287)
+    assert calls_alone(
+        "There were no calls between the TARGET PHONE and (212) 555-0144 from  March 7 to"
+        "  March 14, 2026."
+    )
+    assert not calls_alone("There were no calls from  (212) 555-0144 on March 14, 2026.")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "On March 12, 2026, the TARGET PHONE initiated two calls with (212) 555-0199.",
+        "On March 12, 2026, the TARGET PHONE originated two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV took two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV picked up two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV accepted two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV ignored two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV attempted two calls with (212) 555-0199.",
+        "On March 12, 2026, PETROV had two connected calls with (212) 555-0199.",
+    ],
+)
+def test_a_verb_for_one_side_of_a_call_is_not_call_only(claim):
+    # what one side did with a call is not every call both ways (Claude review on #287)
+    assert not calls_alone(claim)
+    with pytest.raises(Reject):
+        count_op(claim, 2)
+
+
+def test_an_hour_range_on_one_day_fills_with_model_parties_and_a_second_day_does_not(conn):
+    # "between 2 and 3 p.m." is one clock range, not a day "3"; "and again on the 14th" is
+    # still a second day (CodeRabbit on #287)
+    hour = W("between 2 and 3 p.m. on March 7, 2026", "2026-03-07T14:00", "2026-03-07T15:00")
+    claim = "PETROV had no contact with REYES between 2 and 3 p.m. on March 7, 2026."
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=hour))
+    assert any(m.template_id == "no_contact" for m in made), [d.reason for d in filler.drops]
+    claim = "PETROV had no contact with REYES on March 7, 2026, and again on the 14th."
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
+    assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]

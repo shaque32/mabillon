@@ -317,7 +317,7 @@ def test_checks_never_write_to_the_database() -> None:
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.0.2"
+    assert r.id == f"chk:{a.id}|absence@1.1.0"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -521,8 +521,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
               device_ids=["dev:p2"])  # fmt: skip
     assert r.id.endswith("|sender@1.2.0")
     assert CHECKS["same_account"].version == "1.0.1"
-    # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264)
-    assert CHECKS["absence"].version == "1.0.2"
+    # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
+    # 1.1.0: a call naming only the other side is read through the phone's owner
+    assert CHECKS["absence"].version == "1.1.0"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
@@ -532,8 +533,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     assert CHECKS["sender"].version == "1.2.0"
     assert CHECKS["time"].version == "1.2.0"  # and a call is on the app named beside "call"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
-    # name no side (1.2.1), and never passes or fails on look-alike rows (1.3.0, 1.3.1)
-    assert CHECKS["count"].version == "1.3.1"
+    # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
+    # a call naming only the other side through the phone's owner (1.4.0)
+    assert CHECKS["count"].version == "1.4.0"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
@@ -612,6 +614,82 @@ def test_a_count_of_calls_counts_calls_and_never_fails() -> None:
     r = check(conn, "message_count", expected_count=2, count_op="eq",
               **{**common, "channels": ["call", "Signal"]})  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "Counted 0 calls" in r.detail
+
+
+def test_an_exact_call_count_on_one_app_is_held_open_by_another_apps_call_with_the_number():
+    # Two calls with Bee on the phone's SMS app, and one WhatsApp call with an account of
+    # Bee's number: "exactly" or "at most" two on SMS may miss it; "at least" two still holds
+    # (Claude review on #287).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wb', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000002@s.whatsapp.net', NULL)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wb', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "1 calls on other apps are with an account of the same number" in r.detail
+        assert "call:p1:w" in r.detail and "call:p1:w" in r.record_ids
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "call:p1:w" not in r.record_ids
+    # With no app named the count reads every app, so nothing is elsewhere.
+    r = check(conn, "message_count", expected_count=3, count_op="ge",
+              **{**common, "channels": ["call"]})  # fmt: skip
+    assert "other apps" not in r.detail
+
+
+def test_the_phones_own_number_on_another_app_is_not_another_persons_call():
+    # Ay's number as the other phone records it (a:p2:a, no device_id) is this phone's own
+    # (a:p1:own): a WhatsApp account of that number on this phone is the owner, so its calls
+    # do not hold an SMS call count open (Claude review on #287).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', 'a:p1:wa', 'a:p1:c', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
+        assert "other apps" not in r.detail
+
+
+def test_another_countrys_number_sharing_the_owners_last_ten_digits_still_holds_a_count_open():
+    # Bee's +44 555 000 0001 ends in the owner's ten digits (+1 555 000 0001) but is another
+    # number: Bee's WhatsApp call still holds an "exactly"/"at most" SMS count open
+    # (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+44 555 000 0001' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+445550000001' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '445550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wa', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "call:p1:w" in r.record_ids
 
 
 def test_a_call_with_no_length_may_not_have_connected() -> None:
@@ -940,10 +1018,32 @@ def test_a_call_count_over_calls_that_name_no_other_side_never_passes() -> None:
         " 'SMS', 'a:p1:b', NULL, 'incoming', '2026-03-12T15:00:00Z', 60)"
     )
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])
+    # The row is on Ay's phone (dev:p1) and names only Bee: by the phone's one confirmed
+    # device_owner stipulation it is a call between them, so it is counted (count 1.4.0), and a
+    # call count still never fails.
     r = check(conn, "message_count", expected_count=1, count_op="le", **common)
-    assert r.outcome is CheckOutcome.INCONCLUSIVE and "call:p1:x" in r.detail
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "call:p1:x" in r.record_ids, r.detail
+    assert "Counted 2 calls" in r.detail
     r = check(conn, "message_count", expected_count=1, count_op="ge", **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_absence_reads_a_call_naming_only_the_other_side_through_the_phones_owner() -> None:
+    # absence 1.1.0: a call on Ay's phone (dev:p1) that names only Bee is a call between them
+    # by the phone's one confirmed device_owner stipulation, as the time check reads it: found.
+    conn = _with_calls(without_undated_row(build()), ["2026-03-10T15:00:00Z"])
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:x', 'p1', 'x', 'dev:p1',"
+        " 'SMS', 'a:p1:b', NULL, 'incoming', '2026-03-12T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.FAIL and "call:p1:x" in r.record_ids, r.detail
+    # Without the owner stipulation nothing makes Ay the phone's side: the row is unplaced.
+    conn.execute("DELETE FROM stipulations WHERE subject_id = 'dev:p1'")
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is not CheckOutcome.FAIL or "call:p1:x" not in r.record_ids, r.detail
 
 
 def test_absence_reads_the_phones_own_message_in_a_chat_with_a_party() -> None:

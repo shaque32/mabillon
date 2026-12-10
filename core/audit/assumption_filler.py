@@ -222,7 +222,14 @@ MAX_PROPOSALS = 8
 #      X's question "..."') does not get the answer's clock time, and "answered" is another
 #      act on a quoted message, as "replied" is (v5 fidelity audit, V150 and V068,
 #      2026-12-05).
-FILLER_VERSION = "16"
+#  17: (PR #285) no range for the act after "after which"; more second-act wordings.
+#  18: a count or an absence whose one kind of contact is calls, written as the noun ("no
+#      call history with X", "four calls with X"), reads a number the model put on the call
+#      channel as the call log's; an absence of that kind is filled on the call channel
+#      alone, so it reads every app's calls with the number and no message. A verb, a side
+#      or a kind of call ("never called", "calls from", "missed calls") is still refused
+#      (v5 accuracy diagnosis, 2026-12-08).
+FILLER_VERSION = "18"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1975,6 +1982,11 @@ _PLAIN_CONTACT_WORDS = frozenset(
     "a an on by via over using through telephone phone number before after since until prior "
     "to or of from app".split()
 )
+# The words of a call log in a call-only absence ("has no call history with", "logged no
+# calls with", "shows no calls with"): plain only when the claim's one kind is calls.
+_CALL_LOG_WORDS = frozenset(
+    "call calls history log logged logs record records recorded shows in during".split()
+)
 # One way only: "never sent anything to REYES", "never received anything from" (Codex on #169).
 _ONE_DIRECTION_RE = re.compile(
     r"\b(?:sent|sends|sending|send|received|receives|receiving|receive|got|gets|heard|"
@@ -2266,6 +2278,389 @@ _MESSAGE_WORD_RE = re.compile(
     r"spoke|speak|speaks|speaking|spoken|talked|talks?|talking)\b",
     re.IGNORECASE,
 )
+# A call-only absence or count names calls only as a noun ("no call history with X", "four
+# calls with X"). A verb or a word for one side or one kind of call ("never called X", "calls
+# from X", "missed calls", "a voicemail") is a scope the absence check cannot keep: it reads
+# calls both ways and of every kind.
+_CALL_NOUN_RE = re.compile(r"\bcalls?\b", re.IGNORECASE)
+# Verbs for what one side did with a call, or how a call ended ("initiated two calls", "took
+# the call", "picked up", "accepted"): a count or absence of them reads one side or one kind,
+# not every call both ways (Claude review on #287). Shared with `_ONE_WAY_CALL_RE`.
+_ONE_SIDE_CALL_VERBS = (
+    r"placed|placing|made|making|returned|returning|missed|missing|answer\w*|unanswered|"
+    r"declin\w*|reject\w*|initiat\w*|originat\w*|took|take|takes|taken|taking|"
+    r"pick(?:ed|s|ing)?\s+up|accept\w*|ignor\w*|drop(?:s|ped|ping)?|screen(?:s|ed|ing)|"
+    r"attempt\w*|connect(?:s|ed|ing)?|complet\w*|fail(?:s|ed|ing)?|block\w*|"
+    r"hung\s+up|hang(?:s|ing)?\s+up|redirect\w*|divert\w*|transferr?\w*"
+)
+_CALL_ONE_SIDE_RE = re.compile(
+    r"\b(?:calls?\s+(?:from|to|by|made|placed|received)|"
+    + _ONE_SIDE_CALL_VERBS
+    + r"|dialed|dialled|video|audio|facetime|voice)\b",
+    re.IGNORECASE,
+)
+# "no calls or communications with X": calls and contact of any kind, a scope wider than the
+# call log (CodeRabbit on #287).
+_CONTACT_WORD_RE = re.compile(
+    r"\b(?:contact\w*|communicat\w*|correspond\w*|interact\w*|exchang\w*)\b", re.IGNORECASE
+)
+
+
+# A text message app or kind ("calls or SMS", "iMessages"), or words for the phone's own
+# call app ("telephone calls", "calls in the Phone app"), which a call-only absence reading
+# every app's calls does not keep (Claude review on #287).
+_CALL_SCOPE_WORD_RE = re.compile(
+    r"\b(?:sms|mms|rcs|i-?messages?|text[\s-]?messages?|tele\s?phones?|cellular|landline|"
+    r"dialer|apps?)\b"
+    # "no calls on Phone": the phone's own call app, which `_named_apps` does not read as an app
+    # (CodeRabbit on #289)
+    r"|\b(?:on|in|via|over|through|using|from)\s+(?:the\s+|its\s+|his\s+|her\s+|their\s+)?"
+    r"phone\b",
+    re.IGNORECASE,
+)
+
+
+# A call-only absence or count names calls as a noun only: every call word comes right after a
+# determiner or a number ("no calls", "no call history", "any calls", "four calls", "13 calls").
+# Any other word before it may make "call" a verb with a side ("did not call X", "never calls
+# X", "did not at all call X"), which a call-only absence or count reading both directions does
+# not keep (Claude review and CodeRabbit on #287).
+# (`_CALL_NOUN_BEFORE_RE` is defined after `_NUMBER_WORDS`, below.)
+
+
+_AND_JOIN_RE = re.compile(r"\band\b|&", re.IGNORECASE)
+# A month name as a word: a full name in any case ("April", "april", "APRIL"), or a short form
+# with its period ("Apr."). "may" and "march" are verbs too, so in lowercase they count only
+# after a word that dates them ("in may", "during march", "since may"; `_bare_months`).
+_FULL_MONTHS = [m for m in _MONTHS if len(m) > 4 or m in ("may", "june", "july")]
+_SHORT_MONTHS = [m for m in _MONTHS if m not in _FULL_MONTHS]
+_BARE_MONTH_RE = re.compile(
+    r"\b(?:"
+    + "|".join(_FULL_MONTHS)
+    + "|"
+    + "|".join(re.escape(m + ".") for m in _SHORT_MONTHS)
+    + r")(?!\w)",
+    re.IGNORECASE,
+)
+_VERB_MONTHS = ("may", "march")
+# before lowercase "may" or "march" these words do not date them: "this may show", "near
+# march's end" stays a verb or a noun (CodeRabbit on #287)
+_NOT_VERB_MONTH_LEAD_RE = re.compile(r"\b(?:this|near|within|to|and|or)\s+$", re.IGNORECASE)
+# a numeric date ("3/7/2026", "3/7", "2026-03-07", "3-7-2026"), counted as a period
+_NUM_PERIOD_RE = re.compile(
+    r"\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{2,4})\b"
+)
+_NUM_RANGE_GAP_RE = re.compile(r"\s*(?:to|through|thru|until|till|-|–)\s*", re.IGNORECASE)
+_FROM_BEFORE_RE = re.compile(r"\bfrom\s+$", re.IGNORECASE)
+
+
+def _numeric_periods(bare: str) -> int:
+    """How many periods a claim writes as numeric dates: each date is one, and "from 3/7/2026
+    to 3/14/2026" or "between 3/7/2026 and 3/14/2026" is one range (CodeRabbit on #287)."""
+    nums = list(_NUM_PERIOD_RE.finditer(bare))
+    if len(nums) == 2:
+        gap, before = bare[nums[0].end() : nums[1].start()], bare[: nums[0].start()]
+        if (_NUM_RANGE_GAP_RE.fullmatch(gap) and _FROM_BEFORE_RE.search(before)) or (
+            re.fullmatch(r"\s*and\s*", gap, re.IGNORECASE) and _BETWEEN_BEFORE_RE.search(before)
+        ):
+            return 1
+    return len(nums)
+
+
+_MONTH_LEAD_RE = re.compile(
+    r"\b(?:in|of|by|to|or|and|since|until|till|through|thru|after|before|during|throughout|"
+    r"early|late|mid|about|around|approximately|circa|near|within|last|next|this)[\s-]+$",
+    re.IGNORECASE,
+)
+
+
+# after "this", "to", "and" or "or", lowercase "may" and "march" are verbs only before a word
+# from these short lists ("this may show", "or may in fact", "and march to the station"); any
+# other word ("or may this year", "or may in spring 2026", "or march next year") may date
+# the month, so the claim counts it (CodeRabbit on #287)
+_MODAL_MAY_NEXT_RE = re.compile(
+    r"\s+(?:[^\W\d_]+ly\s+)?(?:be|have|not|also|still|well|never|only|even|just|indeed|in\s+fact|show|suggest|"
+    r"indicate|explain|mean|reflect|call|text|contact|say|claim|argue|dispute|testify|appear|"
+    r"seem|help|prove|support|establish|need|want|know|recall|remember|deny|admit|contend|"
+    r"assert|account|confirm|tell|affect)\b",
+    re.IGNORECASE,
+)
+# day ordinals written as words ("the third", "the twenty-first"), so "march on the third"
+# and "march on the last day" date the month while "march on with the group" stays a verb
+# (CodeRabbit on #287)
+_ORDINAL_UNIT = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)"
+_ORDINAL_DAY_WORD = (
+    r"(?:(?:twenty|thirty)[-\s]?" + _ORDINAL_UNIT + r"|tenth|eleventh|twelfth|thirteenth|"
+    r"fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|"
+    + _ORDINAL_UNIT
+    + r")"
+)
+_VERB_MARCH_NEXT_RE = re.compile(
+    r"\s+(?:to|into|through|down|up|along|toward|towards|across|past|off|away|with|together|"
+    r"out|back|forward|on(?!\s+(?:the\s+)?(?:\d|"
+    + _ORDINAL_DAY_WORD
+    + r"\b|(?:last|next|final|following|previous|prior|same|end|middle)\b|(?:"
+    + _WD_RE
+    + r")\b)))\b",
+    re.IGNORECASE,
+)
+
+
+def _bare_months(bare: str) -> list[re.Match[str]]:
+    """Month names in a claim's words, without the verbs "may" and "march" in lowercase. After
+    "this", "to", "and" or "or" a lowercase "may" or "march" is a verb only before a word from
+    a short list, so "on March 7, 2026 or may" and "or may in spring 2026" still name May
+    (CodeRabbit on #287)."""
+    return [
+        m
+        for m in _BARE_MONTH_RE.finditer(bare)
+        if m.group(0) not in _VERB_MONTHS
+        or (
+            _MONTH_LEAD_RE.search(bare[: m.start()])
+            and (
+                not _NOT_VERB_MONTH_LEAD_RE.search(bare[: m.start()])
+                or not (_MODAL_MAY_NEXT_RE if m.group(0) == "may" else _VERB_MARCH_NEXT_RE).match(
+                    bare, m.end()
+                )
+            )
+        )
+    ]
+
+
+_BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+# a list of day numbers before a month: "on 7 and 14 March 2026", "the 7th, 14th or 21st of
+# March" (CodeRabbit on #287); "between 7 and 14 March" passes as one range (the filler does
+# not read day-first dates, so without model-given parties the claim is still refused)
+# a day number in figures or words ("7", "7th", "the seventh"; CodeRabbit on #287)
+_DAY_NUM = r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?|" + _ORDINAL_DAY_WORD + r"\b)"
+# read only in the text just before each month name, so a long claim costs linear time
+# words that join one day to the next in a list ("7 and 14", "the seventh as well as the
+# fourteenth"; CodeRabbit on #287)
+_DAY_JOIN = (
+    r"(?:,|&|/|\bor\b|\band\b|\bas\s+well\s+as\b|\bplus\b|\balong\s+with\b|"
+    r"\btogether\s+with\b)"
+)
+_DAY_LIST_BEFORE_RE = re.compile(
+    rf"\b{_DAY_NUM}((?:\s*(?:,\s*)?{_DAY_JOIN}\s*(?:on\s+)?{_DAY_NUM})+)\s+(?:of\s+)?$",
+    re.IGNORECASE,
+)
+_MONTH_WORD_RE = re.compile(rf"\b(?:{_MONTH_RE})\b", re.IGNORECASE)
+_DAY_LIST_REACH = 200
+_ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
+# another day number right after a date: "March 7 or 14, 2026", "March 7, 14 and 21", "March
+# 7 or on the 14th", and in words "March 7 or the fourteenth", "or the last day" (CodeRabbit
+# on #287)
+_MORE_DAYS_RE = re.compile(
+    r"\s*,?\s*"
+    + _DAY_JOIN
+    + r"\s*(?:on\s+)?(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)|"
+    + _ORDINAL_DAY_WORD
+    + r"\b|last\s+day\b)",
+    re.IGNORECASE,
+)
+
+
+_MORE_RELATIVE_DAY_RE = re.compile(
+    r"\b(?:today|yesterday|tonight|tomorrow|weekends?|(?:next|following|previous|prior|same)\s+"
+    r"(?:day|night|morning|evening|afternoon|weekend|week)|(?:day|weekend|week)\s+"
+    r"(?:before|after))\b",
+    re.IGNORECASE,
+)
+# a joining word, then at most a few filler words, right before a relative day: "or the
+# following day", "and again the day after", "as well as on the next day"
+_JOINED_BEFORE_RE = re.compile(
+    r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even|the))*,?\s+$",
+    re.IGNORECASE,
+)
+# a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
+# full ("(212) 555-2026", "212 555 2026", "+1 212-555-2026") are not a year (CodeRabbit on #287)
+_STRAY_YEAR_RE = re.compile(r"(?<!\d)\b(?:19|20)\d\d\b(?!\d)")
+_PHONE_DIGITS_RE = re.compile(
+    r"(?<![\w+])(?:\+\d(?:[\s().\-]*\d){7,14}|"  # "+44 20 7946 2026": "+", 8 to 15 digits
+    r"(?:\+?\d{1,3}[\s.\-]*)?(?:\(\d{3}\)|\d{3})[\s.\-]*\d{3}[\s.\-]+\d{4})\b"
+)
+_WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
+# right after a weekday, the date it names: "Saturday, March 7", "Saturday the 7th", "Sat 3/7"
+_DATE_AHEAD_RE = re.compile(rf",?\s*(?:the\s+)?(?:(?:{_MONTH_RE})\b|\d)", re.IGNORECASE)
+# a day number written alone after a word that dates it: "the 7th", "on 7 or 14", "the
+# fourteenth", "on the seventh at noon", "on the 7th only". Only a known noun right after the
+# number makes it something else ("the first call", "the 1st report", "on 2 calls"): any other
+# word leaves it a day, on the safe side. A day-first date ("on the 7th of March", "on 7 March"),
+# a time ("7:30") and part of a numeric date are not loose days either
+_NOT_A_DAY_NOUNS = (
+    r"calls?|messages?|texts?|times?|reports?|contacts?|attempts?|meetings?|ones?|persons?|"
+    r"people|phones?|numbers?|hours?|minutes?|seconds?|weeks?|months?|years?|sessions?|chats?|"
+    r"e-?mails?|voicemails?|witness(?:es)?|interviews?|officers?|searche?s?|warrants?|pages?|"
+    r"exhibits?|items?|records?|entr(?:y|ies)|rows?|lines?|steps?|things?|places?|accounts?|"
+    r"devices?|apps?|groups?|threads?|photos?|pictures?|images?|videos?|files?"
+)
+_LOOSE_DAY_RE = re.compile(
+    r"(?:\b(?:the|on|or|and|nor|through|thru|to|until|till)\s+|[,&]\s*)(?:the\s+)?"
+    r"(?P<day>\d{1,2}(?:st|nd|rd|th)?|"
+    + _ORDINAL_DAY_WORD
+    + r")\b(?![:./\-\u2013]\d)"
+    + rf"(?!\s+(?:of\s+)?(?:{_MONTH_RE})\b)"
+    + rf"(?!\s+(?:{_NOT_A_DAY_NOUNS})\b)"
+    # an hour of a clock range, "between 2 and 3 p.m.", "from 9 to 11 am" (CodeRabbit on #287)
+    + r"(?!\s*(?:[ap]\.?\s?m\b|o['\u2019]?clock\b|noon\b|midnight\b))",
+    re.IGNORECASE,
+)
+# one range of two day numbers before its month, "between the seventh and fourteenth of
+# March 2026": one period, not a list of days
+_DAY_RANGE_OF_MONTH_RE = re.compile(
+    rf"\bbetween\s+{_DAY_NUM}\s+and\s+{_DAY_NUM}\s+(?:of\s+)?(?:{_MONTH_RE})\b",
+    re.IGNORECASE,
+)
+# a weekday written as a party's alias is that party only right after "with" or at the start
+# of a sentence ("no contact with FRIDAY", "FRIDAY had no contact"); anywhere else ("and on
+# FRIDAY", "or around FRIDAY", "between PETROV and FRIDAY") it may be the day, so it counts as
+# one, on the safe side (CodeRabbit on #287)
+_WEEKDAY_NAME_LEAD_RE = re.compile(r"(?:^\s*|[.;:!?]\s+|\bwith\s+)$", re.IGNORECASE)
+
+
+def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool:
+    """True when a no-contact claim writes at most one period, a date match or a month, and
+    a date match is one day or one range: "from March 7 to March 14, 2026", "between March 7
+    and March 14, 2026".
+    Two or more matches ("on March 7, 2026 or March 14, 2026", two ranges), two days joined
+    by "and" without "between" ("on March 7 and March 14, 2026", which `_DATE_RE` reads as one
+    range), a day number after a date ("on March 7 or 14, 2026") or a list of day numbers
+    before a month ("on 7 and 14 March 2026") are days or ranges the one
+    window may not cover (CodeRabbit on #287). `names` are the spans of the parties' names, so
+    a person called April is not read as a month, unless a dating word comes right before it."""
+    dates = list(_DATE_RE.finditer(bare))
+    if any(_MORE_DAYS_RE.match(bare, d.end()) for d in dates):
+        return False
+    squeezed = " ".join(bare.split())  # no long space run hides a list from the reach
+    for month in _MONTH_WORD_RE.finditer(squeezed):
+        lead = max(0, month.start() - _DAY_LIST_REACH)
+        days = _DAY_LIST_BEFORE_RE.search(squeezed, lead, month.start())
+        if days and not (
+            _BETWEEN_BEFORE_RE.search(squeezed[: days.start()])
+            and _ONE_AND_DAY_RE.fullmatch(days.group(1))
+        ):
+            return False
+    # a month beside a day or another month ("on March 7, 2026 or in April 2026", "in January
+    # 2024 and February 2024", "from January 2024 to March 2024") is a second period too
+    months = [
+        m
+        for m in _MONTH_YEAR_RE.finditer(bare)
+        if not any(d.start() <= m.start() < d.end() for d in dates)
+    ]
+    # a month name without a year ("in March 2026 and in April") is a period too, unless it
+    # sits in a date match, a month with its year or one run of months with one year ("In
+    # April and May 2023")
+    # a party's name is not a month ("no contact with APRIL"), unless a word that dates it
+    # comes right before ("or in APRIL", "and APRIL"): that may be the month, so it counts
+    names = list(names)
+    name_spans = names  # every party name, for the weekday and year scans below
+    names = [(a, b) for a, b in names if not _MONTH_LEAD_RE.search(bare[:a])]
+    taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
+    bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
+    nums = _numeric_periods(bare)
+    if len(dates) + len(months) + len(bare_months) + nums > 1:
+        return False
+    # a day number outside every date ("in March 2026 on the 7th or the 14th", "in March 2026
+    # on the 7th") names days inside a month the one window may read whole, and two of them
+    # are a list of days (CodeRabbit on #287)
+    loose = [
+        d
+        for d in _LOOSE_DAY_RE.finditer(bare)
+        if not any(
+            a <= d.start("day") < b
+            for a, b in (
+                *taken,
+                *(m.span() for m in _NUM_PERIOD_RE.finditer(bare)),
+                *(m.span() for m in _DAY_RANGE_OF_MONTH_RE.finditer(bare)),
+                *(m.span() for m in _PHONE_DIGITS_RE.finditer(bare)),
+            )
+        )
+    ]
+    # beside a full date too: "on March 7, 2026, and again on the 14th" (Claude review on #287)
+    if len(loose) > 1 or (loose and len(dates) + len(months) + len(bare_months) + nums):
+        return False
+    # a relative day joined on as another day ("or the following day", "and the day after"; "on
+    # March 12, 2026, two days after the seizure" names the same day), a weekday that does not name
+    # the date right after it ("and again on Friday"; "Saturday, March 7" stays one day) or a
+    # year outside every date ("on March 7, 2026 or 2027") is another period the one window may
+    # not cover (Claude review on #287)
+    if any(
+        _JOINED_BEFORE_RE.search(bare[: r.start()])
+        for r in (*_RELATIVE_DAY_RE.finditer(bare), *_MORE_RELATIVE_DAY_RE.finditer(bare))
+    ):
+        return False
+    if any(
+        not _DATE_AHEAD_RE.match(bare, w.end())
+        and not (  # an alias FRIDAY is a name only after "with" or at a sentence start
+            any(a <= w.start() < b for a, b in name_spans)
+            and _WEEKDAY_NAME_LEAD_RE.search(bare[: w.start()])
+        )
+        for w in _WEEKDAY_WORD_RE.finditer(bare)
+    ):
+        return False
+    spans = [*taken, *(m.span() for m in _NUM_PERIOD_RE.finditer(bare))]
+    spans += name_spans
+    spans += [m.span() for m in _PHONE_DIGITS_RE.finditer(bare)]
+    years = [
+        y for y in _STRAY_YEAR_RE.finditer(bare) if not any(a <= y.start() < b for a, b in spans)
+    ]
+    if len(years) > 1 or (years and len(dates) + len(months) + len(bare_months) + nums):
+        return False
+    if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
+        return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))
+    return True
+
+
+def _absence_range_dates(bare: str, names: Iterable[tuple[int, int]] = ()) -> list[tuple[int, int]]:
+    """The span of the one date a no-contact claim's one window reads (`one_absence_period`):
+    a day, or a whole range `_DATE_RE` reads as one match. Any other dates are left in the
+    words, so the claim says more than plain contact (CodeRabbit on #287)."""
+    dates = list(_DATE_RE.finditer(bare))
+    return [dates[0].span()] if len(dates) == 1 and one_absence_period(bare, names) else []
+
+
+# "from", "to" or "by" before anything but a date ("no call record from X to the TARGET PHONE",
+# "four calls, all from X") names one side of the calls, which a call-only absence or count
+# reading both directions does not keep; "from March 7 to March 14", "by 3/14/2026" are dates
+# (Claude review on #287)
+_CALL_DIRECTION_RE = re.compile(
+    r"\b(?:from|to|by)\s+(?!\s)(?!(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?![-\d)])|(?:19|20)\d\d\b|"
+    rf"(?:{_MONTH_RE})\b|(?:{_WD_RE})\b|{_ORDINAL_DAY_WORD}\b|"
+    r"(?:early|mid|late|end|beginning|start)\b))",
+    re.IGNORECASE,
+)
+
+
+def calls_alone(claim_text: str) -> bool:
+    """True when the claim's only kind of contact is calls, written as the noun "call" or
+    "calls" right after a determiner or a number, never as the first word ("no call history
+    with X", "thirteen calls with X"; `_CALL_NOUN_BEFORE_RE`), with no word for messages, for
+    one side of a call or for one kind of call, no word for contact of any kind ("calls or
+    communications"), no text message app or app word ("calls or SMS", "the Phone app",
+    "telephone calls"), no quoted words, and no "by phone" (which may be a text)."""
+    # Read with any quoted words too: a quoted word still narrows or widens the scope
+    # ('no "missed" calls', 'no calls or "communications"'; CodeRabbit on #287).
+    whole = _nfc(claim_text)
+    found = list(_CALL_WORD_RE.finditer(whole))
+    words = [m.group(0) for m in found]
+    return (
+        bool(words)
+        and all(_CALL_NOUN_BEFORE_RE.search(whole[: m.start()]) for m in found)
+        # any quoted words: a quoted app ('no "Telegram" calls') is masked where the claim's
+        # apps are read, so a call-only scope is never taken beside a quote (CodeRabbit on #287)
+        and _unquoted(whole) == whole
+        and all(_CALL_NOUN_RE.fullmatch(w) for w in words)
+        and not _MESSAGE_WORD_RE.search(whole)
+        and not _CONTACT_WORD_RE.search(whole)
+        and not _CALL_SCOPE_WORD_RE.search(whole)
+        and not _BY_PHONE_RE.search(whole)
+        and not _CALL_ONE_SIDE_RE.search(whole)
+        and not _ONE_DIRECTION_RE.search(whole)
+        and not _CALL_DIRECTION_RE.search(whole)
+    )
+
+
 # A person written right before a number as theirs: "SUBJECT-2's number, (919) 888-7386",
 # "SUBJECT-2's cell phone number (919) 888-7386", "SUBJECT-2 at (919) 888-7386".
 _PERSON_S_NUMBER_RE = re.compile(
@@ -2581,8 +2976,7 @@ def _on_a_subject(words: str) -> bool:
 
 # A call one side placed: "two outgoing calls", "made four calls", "called X" (Codex on #169).
 _ONE_WAY_CALL_RE = re.compile(
-    r"\b(?:placed|placing|made|making|dialed|dialled|dialing|dialling|answered|missed|"
-    r"returned|called|calling|rang)\b",
+    r"\b(?:" + _ONE_SIDE_CALL_VERBS + r"|dialed|dialled|dialing|dialling|called|calling|rang)\b",
     re.IGNORECASE,
 )
 # "sent and received 13 messages": both directions together, as the check counts (Codex on #160).
@@ -2866,6 +3260,14 @@ _NUM = r"\d+|an?|[a-z]+(?:[-\s][a-z]+)?"
 # minute" of "more than a minute and a half", "30 seconds" of "two minutes and 30 seconds".
 # Read alone, the part would be another length (Codex on #153).
 _NUMBER_WORD = "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
+# The word right before a call word that reads it as the noun (`calls_alone`): a determiner or
+# a number in figures or in any word a count reads ("thirteen calls"). Never the claim's start:
+# a first word "Call" may be an imperative verb (CodeRabbit on #287).
+_CALL_NOUN_BEFORE_RE = re.compile(
+    r"\b(?:no|any|a|an|the|of|several|many|few|fewer|more|than|single|those|these|its|his|"
+    rf"her|their|\d+|{_NUMBER_WORD})\s+$",
+    re.IGNORECASE,
+)
 _LENGTH_GOES_ON_RE = re.compile(
     rf"^\s*,?\s*(?:and\s+)?(?:a\s+half\b|(?:\d+|(?:{_NUMBER_WORD})(?:[-\s](?:{_NUMBER_WORD}))?)"
     rf"\s+{_UNIT}(?!\w))",
@@ -5155,6 +5557,22 @@ class LocalAssumptionFiller:
             # one other party; the phone is the other side, as its own accounts.
             device_ids = self._phone_as_party(claim, params, device_ids, para)
             code_made = True
+        elif tpl.id == "no_contact" and calls_alone(claim.text):
+            # A call-only absence is read only on the two sides `_absence_parties` takes from
+            # the claim's own words, which also checks them for any word beyond a call log and
+            # reads a number on every app's calls. Two sides the model gave skip both, so a
+            # topic ("no calls about the car") or another app's calls with the number would go
+            # unread (CodeRabbit on #287).
+            raise Reject(
+                "no contact by call: code reads a call-only absence only on the two sides the"
+                " claim writes"
+            )
+        if tpl.id == "no_contact" and not one_absence_period(
+            bare_claim := _unquoted(_nfc(claim.text)), self._party_name_spans(bare_claim)
+        ):
+            # "no contact with REYES on March 7, 2026 or March 14, 2026": whoever names the
+            # parties, one window may not cover every listed day (CodeRabbit on #287).
+            raise Reject("no contact: the claim lists days or ranges one window may not cover")
         open_range = tpl.id == "no_contact" and _open_range_wording(_unquoted(_nfc(claim.text)))
         if open_range and not device_ids:
             # "On dev:item1, there was no contact between PETROV and REYES before ...": the
@@ -6200,9 +6618,12 @@ class LocalAssumptionFiller:
         # words after, so a phone named "Messages Phone" is no kind of contact (CodeRabbit on
         # #265)
         with_names = _ADDRESS_RE.sub(" ", _unquoted(_nfc(claim.text)))
+        # A kind written only inside quotes ('no "calls" with REYES') is still the claim's one
+        # kind (CodeRabbit on #287); handles and addresses are no kind words.
+        quoted_too = _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", text))
         one_kind = bool(
-            _MESSAGE_WORD_RE.search(bare)
-            or _CALL_WORD_RE.search(bare)
+            _MESSAGE_WORD_RE.search(quoted_too)
+            or _CALL_WORD_RE.search(quoted_too)
             or _BY_PHONE_RE.search(with_names)
         )
         # Guards on every count and absence row, whether code or the model chose its apps
@@ -6211,7 +6632,12 @@ class LocalAssumptionFiller:
             p = out[i]
             if p.template_id not in WHOLE_APP_TEMPLATES:
                 continue
-            if p.template_id == "no_contact" and one_kind:
+            calls_only = [c.casefold() for c in p.params.get("channels") or ()] == [CALL_CHANNEL]
+            if (
+                p.template_id == "no_contact"
+                and one_kind
+                and not (calls_only and calls_alone(claim.text))
+            ):
                 # "SUBJECT-1 did not message SUBJECT-2", "never messaged on Telegram", "no
                 # contact by telephone": one kind of contact, and the absence check reads
                 # messages and calls alike on every app it searches
@@ -6896,6 +7322,14 @@ class LocalAssumptionFiller:
             return False
         return not (":" in tail and "," in between[:last_end])
 
+    def _party_name_spans(self, text: str) -> list[tuple[int, int]]:
+        """Where the text names any person the expert created (`_person_spans`), or none when
+        an alias is written in another case: a month name there still counts as a period."""
+        try:
+            return [sp for spans in self._person_spans(text).values() for sp in spans]
+        except Reject:
+            return []
+
     def _person_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         """Person id -> where the text names that person the expert created: their name
         (whole, or the last name, _name_spans) or an alias the expert gave them, whole only,
@@ -7131,14 +7565,17 @@ class LocalAssumptionFiller:
         """A number the model wrote on the call channel ("call") as if it were an app is a
         number in the phone's call log, on the terms ruling R1 reads a call there: the claim
         is about a call and names no app, the case has a call log, and the words are a phone
-        number. Never for a count or an absence, which read every record on the app they
-        search: "no contact with (212) 555-0199" read on the call log alone would miss texts
-        with the number (Greptile on #253). Otherwise the account is left as written, and an
-        app no account is on still matches nothing."""
+        number. A count or an absence reads every record on the app it searches, so only when
+        the claim's one kind of contact is calls (`calls_alone`: "no call history with
+        (212) 555-0199"); "no contact with (212) 555-0199" read on the call log alone would
+        miss texts with the number (Greptile on #253). A count of calls reads the call log
+        (`_count_calls`), and an absence reads every app's calls with the number
+        (`_absence_parties`). Otherwise the account is left as written, and an app no account
+        is on still matches nothing."""
         app = acc.app.strip().casefold()
         if (
             app in _CALL_CHANNEL_WORDS
-            and template_id not in WHOLE_APP_TEMPLATES
+            and (template_id not in WHOLE_APP_TEMPLATES or calls_alone(claim_text))
             and _CALL_WORD_RE.search(_unquoted(_nfc(claim_text)))
             and not any(a.app.casefold() == app for a in self.data.accounts.values())
             and NATIVE_CALL_APP in self.channels()
@@ -7972,11 +8409,19 @@ class LocalAssumptionFiller:
             raise Reject("no contact: the model's party is not the one party the claim writes")
         # "never called X" says nothing of messages, whatever channels the model gave: the
         # absence check would search both, so a call-only claim is not filled (Codex on #169).
-        if _CALL_WORD_RE.search(bare):
-            raise Reject("no contact by call: code reads no call-only scope")
-        if _MESSAGE_WORD_RE.search(bare):
+        # "No call history with X" is filled on the call channel alone, which the absence check
+        # reads as every app's calls and no message (`calls_alone`); a verb or a side ("never
+        # called X", "calls from X") is a direction the check does not read.
+        call_scope = calls_alone(claim.text)
+        # Read on the claim's whole text, quotes and all: 'no "calls" between X and Y' still
+        # scopes calls, and with the quote blanked it would be read as contact of every kind
+        # (CodeRabbit on #287).
+        whole = _nfc(claim.text)
+        if _CALL_WORD_RE.search(whole) and not call_scope:
+            raise Reject("no contact by call: code reads no one-side or one-kind call scope")
+        if _MESSAGE_WORD_RE.search(whole):
             raise Reject("no contact by message or by voice: code reads no one-kind scope")
-        if _ONE_DIRECTION_RE.search(bare):
+        if _ONE_DIRECTION_RE.search(whole):
             # "never sent anything to REYES": the absence check reads both ways (Codex on #169)
             raise Reject("no contact one way: code reads no one-direction scope")
         # The phone's own name is no word for a channel: "the TARGET PHONE" says nothing of
@@ -8002,7 +8447,10 @@ class LocalAssumptionFiller:
             # "never communicated by Signal" on a case with no Signal: the scope cannot be
             # kept, so code does not widen it to every app (Codex on #169).
             raise Reject("no contact: the claim names an app the case does not hold")
-        if self._absence_leftover(bare, phones[0], [*spans, *part_day]):
+        if call_scope:
+            # the call channel alone: every app's calls with the party, and no message
+            params["channels"] = [CALL_CHANNEL]
+        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope):
             # "never communicated with REYES about narcotics": a topic, or any word beyond
             # plain contact, is a scope the absence check cannot keep (Codex on #169).
             raise Reject("no contact: the claim says more than plain contact code can check")
@@ -8126,10 +8574,20 @@ class LocalAssumptionFiller:
             for start, end in spans
         )
 
-    def _absence_leftover(self, bare: str, phone: str, spans: list[tuple[int, int]]) -> bool:
+    def _absence_leftover(
+        self, bare: str, phone: str, spans: list[tuple[int, int]], calls: bool = False
+    ) -> bool:
         """True when the claim writes any word beyond plain no-contact wording, once the
-        phone's name, the party, the range's date and the case's app names are taken out."""
-        cut = [*spans, *(m.span() for m in _DATE_RE.finditer(bare))]
+        phone's name, the party, the range's date and the case's app names are taken out.
+        With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
+        too ("no call history with", "logged no calls with")."""
+        cut = [*spans, *_absence_range_dates(bare, spans)]
+        months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
+        if calls and len(months) == 1 and not _DATE_RE.search(bare):
+            # "in January 2024": the window's one month, which `_window` reads and checks. Two
+            # months, or a month beside a day ("on March 7, 2026 or in April 2026"), may be two
+            # ranges the one window does not cover (CodeRabbit on #287).
+            cut += months
         named = logged_names(self.conn)
         for did, sid, label in self.conn.execute(
             "SELECT id, source_id, label FROM devices WHERE id = ?", (phone,)
@@ -8143,7 +8601,8 @@ class LocalAssumptionFiller:
             kept[start:end] = " " * (end - start)
         apps = {w for app in self.channels() for w in re.findall(r"[a-z0-9]+", app.casefold())}
         words = re.findall(r"[^\W_]+", "".join(kept).casefold())
-        return any(w not in _PLAIN_CONTACT_WORDS and w not in apps for w in words)
+        plain = _PLAIN_CONTACT_WORDS | (_CALL_LOG_WORDS if calls else frozenset())
+        return any(w not in plain and w not in apps for w in words)
 
     @staticmethod
     def _absence_joiner(bare: str) -> str | None:
