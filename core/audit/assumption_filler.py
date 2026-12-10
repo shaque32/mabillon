@@ -2364,20 +2364,29 @@ _MONTH_LEAD_RE = re.compile(
 )
 
 
-# what follows the verbs "may" and "march": a word ("this may show", "or may call"), not a
-# word that dates the month ("or may this year", "and may of 2026", "or march next year", "or
-# may in 2026"); "may in fact show" stays a verb
-_VERB_MONTH_NEXT_RE = re.compile(
-    r"\s+(?!(?:of|this|next|last|that|the|following|on|each|every|early|late|mid|year)\b"
-    r"|in\s+(?:\d|(?:this|that|the|next|last)\b))[^\W\d_]",
+# after "this", "to", "and" or "or", lowercase "may" and "march" are verbs only before a word
+# from these short lists ("this may show", "or may in fact", "and march to the station"); any
+# other word ("or may this year", "or may in spring 2026", "or march next year") may date
+# the month, so the claim counts it (CodeRabbit on #287)
+_MODAL_MAY_NEXT_RE = re.compile(
+    r"\s+(?:be|have|not|also|still|well|never|only|even|just|indeed|in\s+fact|show|suggest|"
+    r"indicate|explain|mean|reflect|call|text|contact|say|claim|argue|dispute|testify|appear|"
+    r"seem|help|prove|support|establish|need|want|know|recall|remember|deny|admit|contend|"
+    r"assert|account|confirm|tell|affect)\b",
+    re.IGNORECASE,
+)
+_VERB_MARCH_NEXT_RE = re.compile(
+    r"\s+(?:to|into|through|down|up|along|toward|towards|across|past|off|away|with|together|"
+    r"out|back|forward|on(?!\s+(?:the\s+)?\d))\b",
     re.IGNORECASE,
 )
 
 
 def _bare_months(bare: str) -> list[re.Match[str]]:
     """Month names in a claim's words, without the verbs "may" and "march" in lowercase. After
-    "this", "to", "and" or "or" a lowercase "may" is a verb only when a word follows it, so
-    "on March 7, 2026 or may" still names May (CodeRabbit on #287)."""
+    "this", "to", "and" or "or" a lowercase "may" or "march" is a verb only before a word from
+    a short list, so "on March 7, 2026 or may" and "or may in spring 2026" still name May
+    (CodeRabbit on #287)."""
     return [
         m
         for m in _BARE_MONTH_RE.finditer(bare)
@@ -2386,7 +2395,9 @@ def _bare_months(bare: str) -> list[re.Match[str]]:
             _MONTH_LEAD_RE.search(bare[: m.start()])
             and (
                 not _NOT_VERB_MONTH_LEAD_RE.search(bare[: m.start()])
-                or not _VERB_MONTH_NEXT_RE.match(bare, m.end())
+                or not (_MODAL_MAY_NEXT_RE if m.group(0) == "may" else _VERB_MARCH_NEXT_RE).match(
+                    bare, m.end()
+                )
             )
         )
     ]

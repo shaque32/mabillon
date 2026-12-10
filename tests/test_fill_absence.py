@@ -578,6 +578,8 @@ def test_an_absence_on_a_list_of_days_is_refused(conn, claim):
         "PETROV had no contact with REYES on March 7, 2026 or may.",
         "PETROV had no contact with REYES on March 7, 2026 or may this year.",
         "PETROV had no contact with REYES on March 7, 2026 or may in 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or may in spring 2026.",
+        "PETROV had no contact with REYES on March 7, 2026 or march on the 3rd.",
         "PETROV had no contact with REYES on March 7, 2026 or march next year.",
         # day numbers listed before a month (CodeRabbit on #287)
         "PETROV had no contact with REYES on 7 and 14 March 2026.",
@@ -642,6 +644,7 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "PETROV had no contact with REYES on March 7, 2026, or may have called once.",
         "PETROV had no contact with REYES on 7 March 2026.",
         "PETROV had no contact with REYES on March 7, 2026, and this may in fact show it.",
+        "PETROV had no contact with REYES on March 7, 2026, and was told to march to the station.",
         "PETROV had no contact with REYES between 7 and 14 March 2026.",
         "PETROV had no contact with REYES on 3/7/2026.",
         "PETROV had no contact with REYES from 3/7/2026 to 3/14/2026.",
