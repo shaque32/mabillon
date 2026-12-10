@@ -669,6 +669,29 @@ def test_the_phones_own_number_on_another_app_is_not_another_persons_call():
         assert "other apps" not in r.detail
 
 
+def test_another_countrys_number_sharing_the_owners_last_ten_digits_still_holds_a_count_open():
+    # Bee's +44 555 000 0001 ends in the owner's ten digits (+1 555 000 0001) but is another
+    # number: Bee's WhatsApp call still holds an "exactly"/"at most" SMS count open
+    # (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+44 555 000 0001' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+445550000001' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '445550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wa', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "call:p1:w" in r.record_ids
+
+
 def test_a_call_with_no_length_may_not_have_connected() -> None:
     # A zero or missing length leaves the count open: "spoke twice" needs two connected calls.
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])

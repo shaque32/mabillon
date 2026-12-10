@@ -2501,7 +2501,9 @@ _LOOSE_DAY_RE = re.compile(
     + _ORDINAL_DAY_WORD
     + r")\b(?![:./\-\u2013]\d)"
     + rf"(?!\s+(?:of\s+)?(?:{_MONTH_RE})\b)"
-    + rf"(?!\s+(?:{_NOT_A_DAY_NOUNS})\b)",
+    + rf"(?!\s+(?:{_NOT_A_DAY_NOUNS})\b)"
+    # an hour of a clock range, "between 2 and 3 p.m.", "from 9 to 11 am" (CodeRabbit on #287)
+    + r"(?!\s*(?:[ap]\.?\s?m\b|o['\u2019]?clock\b|noon\b|midnight\b))",
     re.IGNORECASE,
 )
 # one range of two day numbers before its month, "between the seventh and fourteenth of

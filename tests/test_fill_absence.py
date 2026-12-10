@@ -721,6 +721,9 @@ def test_a_party_named_like_a_month_is_not_a_second_period(conn):
         "PETROV had no contact with REYES from 3/7/2026 to 3/14/2026.",
         "PETROV had no contact with REYES between 3/7/2026 and 3/14/2026.",
         "PETROV had no contact with 212-555-0144 on March 7, 2026.",
+        # an hour range is one period (CodeRabbit on #287)
+        "PETROV had no contact with REYES between 2 and 3 p.m. on March 7, 2026.",
+        "PETROV had no contact with REYES from 9 to 11 am on March 7, 2026.",
     ],
 )
 def test_one_period_stays_one_period(claim):
@@ -883,3 +886,15 @@ def test_a_verb_for_one_side_of_a_call_is_not_call_only(claim):
     assert not calls_alone(claim)
     with pytest.raises(Reject):
         count_op(claim, 2)
+
+
+def test_an_hour_range_on_one_day_fills_with_model_parties_and_a_second_day_does_not(conn):
+    # "between 2 and 3 p.m." is one clock range, not a day "3"; "and again on the 14th" is
+    # still a second day (CodeRabbit on #287)
+    hour = W("between 2 and 3 p.m. on March 7, 2026", "2026-03-07T14:00", "2026-03-07T15:00")
+    claim = "PETROV had no contact with REYES between 2 and 3 p.m. on March 7, 2026."
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=hour))
+    assert any(m.template_id == "no_contact" for m in made), [d.reason for d in filler.drops]
+    claim = "PETROV had no contact with REYES on March 7, 2026, and again on the 14th."
+    made, filler = build(conn, claim, P(people=["PETROV", "REYES"], window=MARCH_7))
+    assert not any(m.template_id == "no_contact" for m in made), [m.text for m in made]
