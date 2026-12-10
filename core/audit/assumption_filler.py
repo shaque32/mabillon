@@ -2333,6 +2333,30 @@ _BARE_MONTH_RE = re.compile(
     re.IGNORECASE,
 )
 _VERB_MONTHS = ("may", "march")
+# before lowercase "may" or "march" these words do not date them: "this may show", "near
+# march's end" stays a verb or a noun (CodeRabbit on #287)
+_NOT_VERB_MONTH_LEAD_RE = re.compile(r"\b(?:this|near|within|to|and|or)\s+$", re.IGNORECASE)
+# a numeric date ("3/7/2026", "3/7", "2026-03-07", "3-7-2026"), counted as a period
+_NUM_PERIOD_RE = re.compile(
+    r"\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{2,4})\b"
+)
+_NUM_RANGE_GAP_RE = re.compile(r"\s*(?:to|through|thru|until|till|-|–)\s*", re.IGNORECASE)
+_FROM_BEFORE_RE = re.compile(r"\bfrom\s+$", re.IGNORECASE)
+
+
+def _numeric_periods(bare: str) -> int:
+    """How many periods a claim writes as numeric dates: each date is one, and "from 3/7/2026
+    to 3/14/2026" or "between 3/7/2026 and 3/14/2026" is one range (CodeRabbit on #287)."""
+    nums = list(_NUM_PERIOD_RE.finditer(bare))
+    if len(nums) == 2:
+        gap, before = bare[nums[0].end() : nums[1].start()], bare[: nums[0].start()]
+        if (_NUM_RANGE_GAP_RE.fullmatch(gap) and _FROM_BEFORE_RE.search(before)) or (
+            re.fullmatch(r"\s*and\s*", gap, re.IGNORECASE) and _BETWEEN_BEFORE_RE.search(before)
+        ):
+            return 1
+    return len(nums)
+
+
 _MONTH_LEAD_RE = re.compile(
     r"\b(?:in|of|by|to|or|and|since|until|till|through|thru|after|before|during|throughout|"
     r"early|late|mid|about|around|approximately|circa|near|within|last|next|this)[\s-]+$",
@@ -2345,7 +2369,11 @@ def _bare_months(bare: str) -> list[re.Match[str]]:
     return [
         m
         for m in _BARE_MONTH_RE.finditer(bare)
-        if m.group(0) not in _VERB_MONTHS or _MONTH_LEAD_RE.search(bare[: m.start()])
+        if m.group(0) not in _VERB_MONTHS
+        or (
+            _MONTH_LEAD_RE.search(bare[: m.start()])
+            and not _NOT_VERB_MONTH_LEAD_RE.search(bare[: m.start()])
+        )
     ]
 
 
@@ -2383,7 +2411,7 @@ def one_absence_period(bare: str, names: Iterable[tuple[int, int]] = ()) -> bool
     names = [(a, b) for a, b in names if not _MONTH_LEAD_RE.search(bare[:a])]
     taken = [*names, *(m.span() for m in (*dates, *months, *_MONTH_RUN_RE.finditer(bare)))]
     bare_months = [m for m in _bare_months(bare) if not any(a <= m.start() < b for a, b in taken)]
-    if len(dates) + len(months) + len(bare_months) > 1:
+    if len(dates) + len(months) + len(bare_months) + _numeric_periods(bare) > 1:
         return False
     if dates and dates[0].group(5) and _AND_JOIN_RE.search(dates[0].group(0)):
         return bool(_BETWEEN_BEFORE_RE.search(bare[: dates[0].start()]))
