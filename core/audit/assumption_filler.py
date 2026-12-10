@@ -2424,8 +2424,14 @@ _BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
 # a day number in figures or words ("7", "7th", "the seventh"; CodeRabbit on #287)
 _DAY_NUM = r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?|" + _ORDINAL_DAY_WORD + r"\b)"
 # read only in the text just before each month name, so a long claim costs linear time
+# words that join one day to the next in a list ("7 and 14", "the seventh as well as the
+# fourteenth"; CodeRabbit on #287)
+_DAY_JOIN = (
+    r"(?:,|&|/|\bor\b|\band\b|\bas\s+well\s+as\b|\bplus\b|\balong\s+with\b|"
+    r"\btogether\s+with\b)"
+)
 _DAY_LIST_BEFORE_RE = re.compile(
-    rf"\b{_DAY_NUM}((?:\s*(?:,\s*)?(?:,|&|/|\bor\b|\band\b)\s*{_DAY_NUM})+)\s+(?:of\s+)?$",
+    rf"\b{_DAY_NUM}((?:\s*(?:,\s*)?{_DAY_JOIN}\s*(?:on\s+)?{_DAY_NUM})+)\s+(?:of\s+)?$",
     re.IGNORECASE,
 )
 _MONTH_WORD_RE = re.compile(rf"\b(?:{_MONTH_RE})\b", re.IGNORECASE)
@@ -2435,7 +2441,9 @@ _ONE_AND_DAY_RE = re.compile(rf"\s*and\s*{_DAY_NUM}", re.IGNORECASE)
 # 7 or on the 14th", and in words "March 7 or the fourteenth", "or the last day" (CodeRabbit
 # on #287)
 _MORE_DAYS_RE = re.compile(
-    r"\s*,?\s*(?:or|and|&|,|/)\s*(?:on\s+)?(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)|"
+    r"\s*,?\s*"
+    + _DAY_JOIN
+    + r"\s*(?:on\s+)?(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b(?!\s*:)|"
     + _ORDINAL_DAY_WORD
     + r"\b|last\s+day\b)",
     re.IGNORECASE,
