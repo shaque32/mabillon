@@ -1,0 +1,39 @@
+## 2026-12-11: Screen: 36 small ease-of-use fixes, one clear next step a page (#293)
+- Changed: Arsh asked that the demo text trim (#292) also cover ease of use, not only words.
+  Screen only: no file under `core/` changes, so the saved report, the audit log and
+  `verify-bundle` are untouched and REPORT_VERSION stays 0.41.0. One fix per commit.
+  - One clear next step: Case, Cases and a finished Run each have one solid button (Start
+    reviewing, Open, Review the claims; Re-run verdicts while verdicts are out of date). Set
+    up's To do lines and the step still to do are links. Propose claims names the case's model
+    and, before a choice of where the AI runs, is disabled with a link to that step (the app
+    already refused the click).
+  - Coming back to where you were: saving your name keeps the page; a refused Add a claim
+    returns to the refilled form; Selection cards end with Back to the list, and a message's
+    conversation page leads back to the card it was opened from (the `from` value is matched
+    against the cards that pick the message and is never used as a link).
+  - Less to scan: page-top notices share one hairline; Add a claim picks no paragraph for the
+    expert, and claim id and type share a row; Selection opens with an On this page list and a
+    key to the bubbles; the Audit log shows its entries before the Flags tool; Help opens with
+    links to its four parts and its glossary uses the screen's own labels (it now defines
+    Contradiction found and Not current); Exhibits shows Status only when an exhibit needs
+    searching again; Request letter sits beside Report in the menu; a government document's
+    file row drops "not applicable".
+  - Phone width: the Run table, the exhibit match and conversation rows and the Activity trail
+    stack instead of widening the page.
+  - Report on screen: Back to the case and Save sit at both ends and neither prints; when some
+    verdicts are not current, a line beside Save points to the case page. The saved file is
+    the same bytes as before.
+  - Dropped in the manager's review: an exhibit "left out" line (a new derived statement with
+    no tier) and phone-width CSS inside the report.
+- Where: PR #293
+- Verified: `tests/test_ease_*.py` (new) with the nearest screen tests, 459 passed and 2 skipped
+  in the cloud container (encryption tests need sqlcipher3 and run in CI). Checked by eye at
+  1440 px on the scripted demo; the phone-width changes are held by tests and not checked by eye
+  (unverified by eye). No audit code is touched; eval numbers from GitHub's `make check` go in
+  the PR description.
+- Open: bigger ease-of-use ideas are not built and wait for Arsh (a Next card on Set up with
+  done steps collapsed, a phone-width menu, listing a claim once on Claims, Encryption and
+  Backup under one Case settings fold). The scripted demo still shows step 4 as To do.
+- Affects: none (layout, links and wording of the review screen; no capability, privacy,
+  performance or claim changes).
+- Status doc: no change
