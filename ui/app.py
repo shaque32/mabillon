@@ -700,18 +700,9 @@ class App:
                     "<p class='screen-only screen-back'><a href='/'>Back to the "
                     "case</a> · <a href='/report?download=1'>Save this report (HTML)</a></p>"
                 )
-                # a verdict a later change left behind reads "Not current" in the report; the
-                # way to fix it sits beside Save, before the report is saved that way
-                stale = any(st.decision is not None and st.stale for st in claim_states_now(conn))
-                redo = (
-                    "<p class='screen-said'>Some verdicts in this report are not current. "
-                    "<a href='/'>Go to the case page</a> to re-run them before you save.</p>"
-                    if stale
-                    else ""
-                )
                 body = body.replace(
                     "<h1>Mabillon claims report</h1>",
-                    f"{links}{redo}{report_said(page.flash)}<h1>Mabillon claims report</h1>",
+                    f"{links}{report_said(page.flash)}<h1>Mabillon claims report</h1>",
                     1,
                 )
                 head, end, tail = body.rpartition("</body>")
