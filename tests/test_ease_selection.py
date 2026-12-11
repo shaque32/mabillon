@@ -255,6 +255,10 @@ def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, 
     new = identity_pages.L.UnplacedName("JONES", ("C01",), 0)
     monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared, new])
     line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
+    # beside the shared name, the line says which names can be added, in the list's own words
+    assert "add the names marked no person yet below as people" in line
+    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [new])
+    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
     assert "add the names the claims use as people below" in line
 
 

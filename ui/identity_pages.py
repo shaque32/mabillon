@@ -363,9 +363,15 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         # offers no Add button for it and the form refuses it), so it does not ask for adding
         if any(u.matches == 0 for u in loose) or not case.persons:
             yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
+            # beside a name two people share, say which names can be added (the list's words)
+            which = (
+                "add the names marked no person yet below as people"
+                if any(u.matches > 1 for u in loose)
+                else "add the names the claims use as people below"
+            )
             out.append(
                 "<p class='idnext'>Code proposes a link only where a record puts a person's name "
-                "on an account: add the names the claims use as people below, then confirm or "
+                f"on an account: {which}, then confirm or "
                 f"reject what it proposes{yourself if can_link else ''}.</p>"
             )
         else:  # every name that could be added is a person already: adding again is refused
