@@ -45,6 +45,52 @@ def test_a_one_line_key_says_what_each_kind_of_message_bubble_means(app):  # noq
         page.count("<p class='sel-legend'>") == 1
     )  # once, above the first card, not on every card
     assert "sent from this phone" in visible(key)
+    # the key holds for all three kinds of card: a tagged message is highlighted too
+    assert "quoted by the paragraph, in the exhibit or tagged" in visible(key)
+
+
+def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
+    from types import SimpleNamespace
+
+    from core.selection.audit import Unit
+    from ui import selection_pages
+
+    placed = Unit("document", "para:x:1:6", "¶6", passages=(object(),))  # type: ignore[arg-type]
+    unplaced = Unit("document", "para:x:1:7", "¶7", lookups=(object(),))  # type: ignore[arg-type]
+    looked_up = Unit("exhibit", "ex:1", "Exhibit 4", lookups=(object(),))  # type: ignore[arg-type]
+    tags = Unit("tags", "tags", "Examiner tags")
+    assert [selection_pages.has_card(u) for u in (placed, unplaced, looked_up, tags)] == [
+        True,
+        False,
+        True,
+        False,
+    ]
+    # a message only a card-less unit picks goes back to the page, not to a missing anchor
+    assert selection_pages._back([unplaced, tags], "") == (
+        "<a href='/selection'>Back to the selection audit</a>"
+    )
+    assert "#" + selection_pages.anchor(placed.id) in selection_pages._back([unplaced, placed], "")
+    # the list names a claim as its card does, and keeps the page's order
+    audit = SimpleNamespace(
+        units=[placed, unplaced, looked_up],
+        of=lambda kind: [u for u in (placed, unplaced, looked_up) if u.kind == kind],
+        same=None,
+    )
+    states = [
+        SimpleNamespace(
+            claim=SimpleNamespace(paragraph_id="para:x:1:6", id="claim:para:x:1:6:2"), name="¶6.2"
+        )
+    ]
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(selection_pages, "totals", lambda units, same: SimpleNamespace(left_out=0))
+    try:
+        jump = selection_pages._jump(audit, states, True, False)  # type: ignore[arg-type]
+    finally:
+        mp.undo()
+    assert "¶6.2" in jump and "claim:para" not in jump
+    assert jump.index("¶6") < jump.index("#sel-unplaced") < jump.index("Exhibit 4")
 
 
 def test_a_quoted_paragraph_wraps_as_one_paragraph_not_at_the_pdf_line_ends(app):  # noqa: F811
@@ -134,3 +180,40 @@ def test_the_also_called_field_does_not_look_already_filled_in(app):  # noqa: F8
     # an empty field whose grey sample read like names already saved for this person
     assert "placeholder='SUBJECT-1, HAL'" not in page
     assert "placeholder='For example SUBJECT-1, HAL'" in page
+
+
+def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, monkeypatch):  # noqa: F811
+    """With every claim name already a person, the line does not ask for names to be added
+    (adding one again is refused)."""
+    from ui import identity_pages
+
+    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [])
+    page = get(app, "/identities")
+    line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
+    assert "it proposed none for the people below" in line
+    assert "add the names" not in line
+
+
+def test_a_selection_of_only_examiner_tags_still_gets_the_list_and_the_key():
+    from ui import selection_pages
+
+    card = (
+        f"{selection_pages.CARD_OPEN}sel-tags'><h3>Examiner tags</h3>"
+        "<p><a href='/selection/context?id=r1'>Open in the conversation</a></p></section>"
+    )
+    out = selection_pages._arranged("<p>intro</p>" + card, "<nav>JUMP</nav>")
+    assert out.index("<nav>JUMP</nav>") < out.index("sel-legend") < out.index("id='sel-tags'")
+    assert "&amp;from=sel-tags'>Open in the conversation</a>" in out
+    assert "Back to the list</a>" in out
+
+
+def test_long_lists_of_claims_and_long_claim_ids_wrap_at_phone_width():
+    from ui.css import selection as selection_css
+    from ui.css import setup as setup_css
+
+    jump = selection_css.CSS.split(".pg-selection nav.sel-jump li > .muted {", 1)[1].split("}")[0]
+    assert "nowrap" not in jump and "overflow-wrap: anywhere" in jump
+    assert (
+        "table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }"
+        in setup_css.CSS
+    )

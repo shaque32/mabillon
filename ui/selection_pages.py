@@ -144,21 +144,35 @@ def _jump_row(unit: Unit, audit: SelectionAudit, claims: list[str]) -> str:
     )
 
 
+def has_card(u: Unit) -> bool:
+    """Whether the Selection page draws a card for this unit, by the report's own rule
+    (core/report/selection.py selection_html): one with a placed passage, and an exhibit also
+    when its quotes were only looked up."""
+    return bool(u.passages) or (u.kind == "exhibit" and bool(u.lookups))
+
+
 def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paired: bool) -> str:
     """The list at the top of a long page: every paragraph, exhibit and tag set shown below,
     each one click away. Only links: the cards themselves say everything."""
     by_para: dict[str, list[str]] = {}
-    for st in states:
-        by_para.setdefault(st.claim.paragraph_id, []).append(st.claim.id)
-    rows = [
-        _jump_row(u, audit, [c for pid in (u.ids or (u.id,)) for c in by_para.get(pid, [])])
-        for u in audit.units
-        if u.passages
-    ]
-    if not rows:
-        return ""
+    for st in states:  # the claim's name as the cards say it ("¶6.2"), never its raw id
+        by_para.setdefault(st.claim.paragraph_id, []).append(st.name)
+
+    def rows_of(kind: str) -> list[str]:
+        return [
+            _jump_row(u, audit, [c for pid in (u.ids or (u.id,)) for c in by_para.get(pid, [])])
+            for u in audit.of(kind)
+            if has_card(u)
+        ]
+
+    # in the page's own order: paragraphs, the table of paragraphs with no quote placed,
+    # exhibits, examiner tags (core/report/selection.py selection_html)
+    rows = rows_of("document")
     if unplaced:
         rows.append("<li><a href='#sel-unplaced'>Paragraphs with no quote placed</a></li>")
+    rows += rows_of("exhibit") + rows_of("tags")
+    if not rows:
+        return ""
     if paired:
         rows.append("<li><a href='#paired-audit'>Curated report against a larger source</a></li>")
     return (
@@ -169,11 +183,13 @@ def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paire
 
 # What the message bubbles mean, in one line above the first card, drawn with the bubbles' own
 # classes so the key looks exactly like what it explains. Each state also says its own words
-# on the message itself ("Quoted in ¶6", "Not quoted"), so the key only saves reading them.
+# on the message itself ("Quoted in ¶6", "In this exhibit", "Tagged"; "Not quoted", "Not
+# tagged"), so the key names all three kinds of card and only saves reading them.
 LEGEND = (
     "<p class='sel-legend'><span class='muted'>Key:</span>"
-    "<span><span class='bub pick'>Quoted</span> by the paragraph or exhibit</span>"
-    "<span><span class='bub left'>Not quoted</span> same exchange, left out</span>"
+    "<span><span class='bub pick'>Picked</span> quoted by the paragraph, in the exhibit or "
+    "tagged</span>"
+    "<span><span class='bub left'>Not picked</span> same exchange, left out</span>"
     "<span><span class='bub dim'><span class='body'>Grey text</span></span> outside the "
     "exchange</span>"
     "<span><span class='bub out'>On the right</span> sent from this phone</span></p>"
@@ -192,7 +208,11 @@ def _arranged(html: str, jump: str) -> str:
     quote placed given an anchor."""
     html = html.replace(UNPLACED_HEAD, UNPLACED_HEAD.replace("<h4>", "<h4 id='sel-unplaced'>"), 1)
     head, sep, rest = html.partition("<h3 class='eyebrow'>")
-    if not sep or not jump:
+    if not sep:
+        # only examiner tags: their card has a plain heading, so the first card is the place
+        head, first, rest = html.partition(CARD_OPEN)
+        rest = first + rest
+    if not rest or not jump:
         return html
     cards = rest.split(CARD_OPEN)
     for i in range(1, len(cards)):
@@ -236,6 +256,7 @@ def _back(units: list[Unit], came_from: str) -> str:
     """The way back from a message's conversation: to the card the examiner opened it from
     (came_from, that card's anchor, when it is one of the cards that pick this message), else
     to the first card that picks it, else to the top of the selection audit."""
+    units = [u for u in units if has_card(u)]  # a unit with no card has no anchor to go to
     unit = next((u for u in units if anchor(u.id) == came_from), None)
     unit = unit or next((u for u in units if u.kind == "document"), None)
     unit = unit or next(iter(units), None)

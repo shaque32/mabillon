@@ -355,18 +355,24 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         )
         + "</div>",
     ]
+    loose = L.unplaced_names(conn, case.persons)
     if not any(counts.values()):
         # with no link at all, the one line that says what to do next
-        yourself = (
-            ", or <a href='#link-yourself'>link an account yourself</a>"
-            if case.persons and case.groups
-            else ""
-        )
-        out.append(
-            "<p class='idnext'>Code proposes a link only where a record puts a person's name on "
-            "an account: add the names the claims use as people below, then confirm or reject "
-            f"what it proposes{yourself}.</p>"
-        )
+        can_link = bool(case.persons and case.groups)
+        if loose or not case.persons:
+            yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
+            out.append(
+                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
+                "on an account: add the names the claims use as people below, then confirm or "
+                f"reject what it proposes{yourself if can_link else ''}.</p>"
+            )
+        else:  # every name the claims use is a person already: adding one again is refused
+            yourself = " You can <a href='#link-yourself'>link an account yourself</a>."
+            out.append(
+                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
+                "on an account, and it proposed none for the people below."
+                f"{yourself if can_link else ''}</p>"
+            )
     changed = _changed_since_audit(conn)
     if changed:
         out.append(
@@ -377,7 +383,7 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
             )
         )
     out.append("<h2>Names the claims use with no person yet</h2>")
-    out.append(_unplaced(page, L.unplaced_names(conn, case.persons), case.persons))
+    out.append(_unplaced(page, loose, case.persons))
     out.append(
         page.form(
             "/person/add",

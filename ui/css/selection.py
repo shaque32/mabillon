@@ -31,7 +31,7 @@ CSS = """
 .pg-selection nav.sel-jump li > a .w { color: var(--muted); }
 .pg-selection nav.sel-jump li > a:hover strong { text-decoration: underline; }
 .pg-selection nav.sel-jump li > .muted { font-size: var(--t1); line-height: var(--l1);
-  white-space: nowrap; }
+  min-width: 0; overflow-wrap: anywhere; }
 
 /* the key to the messages: one wrapping line, each state drawn as a small bubble */
 .pg-selection p.sel-legend { display: flex; flex-wrap: wrap; align-items: baseline;

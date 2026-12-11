@@ -291,13 +291,15 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
             what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
         if agent:
             what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
+        primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
             f"{' and '.join(what)} after the last verdict run. Re-run the verdicts to apply them. "
             "This runs the verdict rules only; no model is called."
             + page.form(
                 "/redecide",
-                "<button type='submit' class='primary'>Re-run verdicts</button>",
+                # without a name the re-run is refused, so the name form's button leads
+                f"<button type='submit'{primary}>Re-run verdicts</button>",
                 "",
                 back,
                 "verdict" if back.startswith("/claim?") else "audit" if back == "/" else "",
@@ -2647,7 +2649,8 @@ def new_claim_page(
         + f">{e(t.value.replace('_', ' '))}: {e(CLAIM_TYPE_HINT[t])}</option>"
         for t in ClaimType
     )
-    body = "<h1>Add a claim</h1>"
+    # an add without a name is refused, so the name is asked for here, before the typing
+    body = "<h1>Add a claim</h1>" + name_form(page, "/claim/new")
     if not paras:
         body += "<p>Import the government document first.</p>"
     else:
@@ -3488,8 +3491,11 @@ def setup_page(
             out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
         else:
             # A case on Fast does not use the local model: its check folds away under one line.
+            shown = " open" if model_lines or job_kind == "model_check" else ""
             out.append(
-                "<details class='fold' id='local-model'><summary>The local model: not used "
+                # open while a check runs or has a result to read: the page reloads itself
+                # during a check, and a reload would close a fold the expert opened
+                f"<details class='fold' id='local-model'{shown}><summary>The local model: not used "
                 "while this case runs on Fast</summary>"
             )
     if model_lines:
@@ -4101,8 +4107,9 @@ def run_page(
             "<p>This audit did not finish. Finished claims are kept. "
             "<a href='/setup'>Resume it</a></p>"
         )
-    elif not running:
+    elif not running and not check_failed:
         # A finished audit's next step is the review: one way forward, above the long table.
+        # Not under "The audit did not start": there the next step is the model, not the claims.
         out.append(
             "<div class='inline-actions'><a class='button primary' href='/claims'>Review the claims"
             "</a></div>"

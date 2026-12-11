@@ -12,6 +12,7 @@ from core.casework import cases
 from core.llm import cloud
 from eval import demo
 from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
+from ui import pages
 from ui.app import App, Request
 
 KEY = "sk-ant-test-0123456789abcdef"
@@ -106,7 +107,7 @@ def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
     )
 
 
-def test_the_local_model_folds_while_the_case_runs_on_fast(own: App):
+def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch):
     post(own, "/expert", name="Dana Reyes")
     page = get(own, "/setup")
     assert "<h3>The local model</h3>" in page  # no choice yet: it may be needed
@@ -118,6 +119,13 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App):
     fold = page.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
     assert "The local model: not used while this case runs on Fast" in fold
     assert "Check the model now" in fold and "Check the model now" not in visible(page)
+    # while a check runs the page reloads itself, so the fold is drawn open to be read
+    real = pages.setup_page
+    monkeypatch.setattr(
+        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"})
+    )
+    assert "<details class='fold' id='local-model' open>" in get(own, "/setup")
+    monkeypatch.undo()
     post(own, "/cloud/case", mode="local")
     assert "<h3>The local model</h3>" in get(own, "/setup")
 
@@ -147,11 +155,27 @@ def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
     assert page.index(button) < page.index("<table class='runlist'>")  # above the long table
 
 
+def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app: App, monkeypatch):  # noqa: F811
+    """An earlier audit finished, a new one did not start: the next step is the model, so the
+    solid Review the claims button is not drawn under "The audit did not start"."""
+    from types import SimpleNamespace
+
+    failed = SimpleNamespace(
+        running=False,
+        state="failed",
+        check=SimpleNamespace(ok=False, lines=[("fail", "The model file is missing.")]),
+    )
+    real = pages.run_page
+    monkeypatch.setattr(pages, "run_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job": failed}))
+    page = get(app, "/run")
+    assert "The audit did not start: the model failed its check." in page
+    assert "Review the claims" not in page
+
+
 # ---------------------------------------------------------------- cases
 
 
 def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_path):  # noqa: F811
-    from ui import pages
 
     page = pages.Page("t", "Dana Reyes")
     one = pages.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)

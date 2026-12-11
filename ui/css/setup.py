@@ -127,6 +127,8 @@ details.options > summary { color: var(--muted); }
   table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }
   table.runlist tbody td:nth-child(2), table.runlist tbody td:nth-child(6) {
     font-size: var(--t2); line-height: var(--l2); color: var(--ink); }
+  /* a long claim id wraps instead of pushing the finding past the edge */
+  table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
   table.runlist tbody td[data-label]::before { content: attr(data-label) " "; }
 }
 """

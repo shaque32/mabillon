@@ -73,11 +73,37 @@ def test_a_refused_add_comes_back_to_the_refilled_form_not_the_case_page(app):  
         fields = {"token": app.token, "next": "/claim/new", "id": "C05", "paragraph": para}
         fields |= {"type": "event", "text": "A claim with a used id."}
         r = app.handle(Request("POST", "/claim/add", {}, dict(HOST), fields))
+        assert r.status == 303 and r.header("location") == "/claim/new"
+        again = get(app, "/claim/new")
+        assert "A claim with a used id.</textarea>" in again and "C05" in again
+        assert "A claim with a used id." not in get(app, "/claim/new")  # refilled once
     finally:
         app.expert = before
-    assert r.status == 303 and r.header("location") == "/claim/new"
-    again = get(app, "/claim/new")
-    assert "A claim with a used id.</textarea>" in again and "C05" in again
+
+
+def test_an_add_refused_for_want_of_a_name_keeps_the_typed_claim(app):  # noqa: F811
+    """Without a name an add is refused. The form asks for the name itself, and what was typed
+    is still there after the name is saved (saving it reloads the page)."""
+    from tests.test_read_more import HOST
+    from ui.app import Request
+
+    before, app.expert = app.expert, None
+    try:
+        form = get(app, "/claim/new")
+        name = form.split('action="/expert"', 1)[1].split("</form>", 1)[0]
+        assert '<input type="hidden" name="next" value="/claim/new">' in name
+        para = re.search(r"name='paragraph' value='([^']+)'", form)[1]  # type: ignore[index]
+        fields = {"token": app.token, "next": "/claim/new", "id": "C77", "paragraph": para}
+        fields |= {"type": "event", "text": "Typed before the name."}
+        r = app.handle(Request("POST", "/claim/add", {}, dict(HOST), fields))
+        assert r.status == 303 and r.header("location") == "/claim/new"
+        assert "Typed before the name.</textarea>" in get(app, "/claim/new")
+        app.expert = "Test Examiner"  # the name form on the page was used
+        kept = get(app, "/claim/new")
+        assert "Typed before the name.</textarea>" in kept and 'action="/expert"' not in kept
+        assert "Typed before the name." not in get(app, "/claim/new")
+    finally:
+        app.expert, app._claim_draft = before, None
 
 
 def test_add_a_claim_picks_no_paragraph_for_the_expert(app):  # noqa: F811
@@ -138,3 +164,25 @@ def test_while_verdicts_are_out_of_date_re_run_is_the_one_solid_button(app, monk
     monkeypatch.setattr(pages, "run_banner", lambda conn, page, back: stale)
     monkeypatch.setattr(app, "expert", "Test Examiner")
     assert _solid(get(app, "/")) == ["Re-run verdicts"]
+
+
+def test_without_a_name_re_run_verdicts_is_not_a_second_solid_button(app, monkeypatch):  # noqa: F811
+    """Without a name the re-run is refused, so the name form's button is the one solid one."""
+    from core.db import connect
+    from ui import pages
+
+    real = pages.pipeline.view_run
+    # as if every expert decision in the demo came after the last verdict run
+    monkeypatch.setattr(
+        pages.pipeline,
+        "view_run",
+        lambda conn: {**real(conn), "started_at_utc": "2000-01-01T00:00:00Z"},
+    )
+    conn = connect(app.case.db)
+    try:
+        named = pages.run_banner(conn, pages.Page("t", "Dana Reyes"), "/")
+        bare = pages.run_banner(conn, pages.Page("t", None), "/")
+    finally:
+        conn.close()
+    assert "<button type='submit' class='primary'>Re-run verdicts</button>" in named
+    assert "<button type='submit'>Re-run verdicts</button>" in bare

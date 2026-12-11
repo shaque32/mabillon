@@ -618,7 +618,11 @@ class App:
             body = pages.claim_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
-            draft, self._claim_draft = self._claim_draft, None
+            # a refused add refills the form once; with no name yet it is kept, since saving
+            # the name reloads this page and the typed claim must still be there
+            draft = self._claim_draft
+            if self.expert:
+                self._claim_draft = None
             return self._html(pages.new_claim_page(conn, page, draft))
         if p == "/evidence":
             body = pages.evidence_page(conn, page, req.query.get("id", ""))
