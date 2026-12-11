@@ -359,14 +359,16 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
     if not any(counts.values()):
         # with no link at all, the one line that says what to do next
         can_link = bool(case.persons and case.groups)
-        if loose or not case.persons:
+        # a name that matches no person can be added; one that matches two cannot (the list
+        # offers no Add button for it and the form refuses it), so it does not ask for adding
+        if any(u.matches == 0 for u in loose) or not case.persons:
             yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
             out.append(
                 "<p class='idnext'>Code proposes a link only where a record puts a person's name "
                 "on an account: add the names the claims use as people below, then confirm or "
                 f"reject what it proposes{yourself if can_link else ''}.</p>"
             )
-        else:  # every name the claims use is a person already: adding one again is refused
+        else:  # every name that could be added is a person already: adding again is refused
             # "none is proposed", not "it found none": code looks only when a person is added,
             # a phone's user is set or the button is pressed, not when a file is imported
             yourself = " You can also <a href='#link-yourself'>link an account yourself</a>."

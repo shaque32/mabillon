@@ -246,6 +246,16 @@ def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, 
     assert "No link is proposed for the people below." in line and "proposed none" not in line
     assert "Look for links again checks the records as they are now." in line
     assert "add the names" not in line
+    # a name two people share cannot be added either (no Add button, the form refuses it)
+    shared = identity_pages.L.UnplacedName("SMITH", ("C01",), 2)
+    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared])
+    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
+    assert "No link is proposed for the people below." in line and "add the names" not in line
+    # one name with no person at all brings the add guidance back
+    new = identity_pages.L.UnplacedName("JONES", ("C01",), 0)
+    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared, new])
+    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
+    assert "add the names the claims use as people below" in line
 
 
 def test_a_selection_of_only_examiner_tags_still_gets_the_list_and_the_key():
