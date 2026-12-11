@@ -52,8 +52,11 @@ def test_a_one_line_key_says_what_each_kind_of_message_bubble_means(app):  # noq
 def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
     from types import SimpleNamespace
 
-    from core.selection.audit import Unit
+    from core.selection.audit import Mark, Unit
     from ui import selection_pages
+
+    def marks(*units: Unit, placed: bool = True) -> list[Mark]:
+        return [Mark(u, None, placed) for u in units]
 
     placed = Unit("document", "para:x:1:6", "¶6", passages=(object(),))  # type: ignore[arg-type]
     unplaced = Unit("document", "para:x:1:7", "¶7", lookups=(object(),))  # type: ignore[arg-type]
@@ -66,10 +69,21 @@ def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
         False,
     ]
     # a message only a card-less unit picks goes back to the page, not to a missing anchor
-    assert selection_pages._back([unplaced, tags], "") == (
+    assert selection_pages._back(marks(unplaced, tags), "") == (
         "<a href='/selection'>Back to the selection audit</a>"
     )
-    assert "#" + selection_pages.anchor(placed.id) in selection_pages._back([unplaced, placed], "")
+    back = selection_pages._back(marks(unplaced, placed), "")
+    assert "#" + selection_pages.anchor(placed.id) in back
+    # the card that placed its quote on the message comes before a paragraph that only may
+    # quote it (its words are in the message, the quote was not placed there)
+    exhibit = Unit("exhibit", "ex:2", "Exhibit 9", passages=(object(),))  # type: ignore[arg-type]
+    mixed = marks(placed, placed=False) + marks(exhibit)
+    assert "#" + selection_pages.anchor(exhibit.id) in selection_pages._back(mixed, "")
+    # the card it was opened from still wins, and a may-quote card is better than none
+    opened = selection_pages._back(mixed, selection_pages.anchor(placed.id))
+    assert "#" + selection_pages.anchor(placed.id) in opened
+    only_maybe = selection_pages._back(marks(placed, placed=False), "")
+    assert "#" + selection_pages.anchor(placed.id) in only_maybe
     # the list names a claim as its card does, and keeps the page's order
     audit = SimpleNamespace(
         units=[placed, unplaced, looked_up],
@@ -84,13 +98,51 @@ def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
     import pytest
 
     mp = pytest.MonkeyPatch()
-    mp.setattr(selection_pages, "totals", lambda units, same: SimpleNamespace(left_out=0))
+    mp.setattr(
+        selection_pages,
+        "totals",
+        # the paragraph's exchange was compared; the looked-up exhibit has none to compare
+        lambda units, same: SimpleNamespace(left_out=0, exchanges=len(units[0].passages)),
+    )
     try:
         jump = selection_pages._jump(audit, states, True, False)  # type: ignore[arg-type]
     finally:
         mp.undo()
     assert "¶6.2" in jump and "claim:para" not in jump
     assert jump.index("¶6") < jump.index("#sel-unplaced") < jump.index("Exhibit 4")
+    # a count only where an exchange was compared, as on the card's own heading: "0 not in
+    # the exhibit" beside an exhibit whose quotes were not found would read as nothing left out
+    rows = jump.split("<li>")
+    assert "0 not quoted" in next(r for r in rows if "¶6" in r)
+    looked = next(r for r in rows if "Exhibit 4" in r)
+    assert "not in the exhibit" not in looked and "class='muted'" not in looked
+
+
+def test_the_list_names_a_paragraph_with_its_document_when_the_case_has_two():
+    from types import SimpleNamespace
+
+    from core.selection.audit import Unit
+    from ui import selection_pages
+
+    one = Unit("document", "para:a:1:6", "¶6", title="Affidavit <A>", passages=())
+    row = selection_pages._jump_row(one, SimpleNamespace(same=None), [])  # type: ignore[arg-type]
+    assert "<strong>¶6 of " in row and "Affidavit &lt;A&gt;" in row
+
+
+def test_the_card_a_conversation_was_opened_from_is_not_put_in_the_audit_log(app, monkeypatch):  # noqa: F811
+    """The way back's `from` is the screen's own; the view entry neither stores it nor counts
+    it as a field the page does not read (query_left_out), so the log reads as before."""
+    from core.review import activity
+
+    seen: list[dict] = []
+    monkeypatch.setattr(activity, "record_view", lambda *a, **kw: seen.append(dict(kw["query"])))
+    links = _card_links(get(app, "/selection"))
+    path, _, query = links[next(iter(links))].partition("?")
+    params = {k: unquote(v) for k, v in (p.split("=", 1) for p in query.split("&"))}
+    assert "from" in params
+    app._last_view = None
+    get(app, path, **params)
+    assert seen[-1] == {"id": params["id"]}
 
 
 def test_a_quoted_paragraph_wraps_as_one_paragraph_not_at_the_pdf_line_ends(app):  # noqa: F811
@@ -190,7 +242,9 @@ def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, 
     monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [])
     page = get(app, "/identities")
     line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "it proposed none for the people below" in line
+    # "none is proposed", not "code found none": it has not looked since the last import
+    assert "No link is proposed for the people below." in line and "proposed none" not in line
+    assert "Look for links again checks the records as they are now." in line
     assert "add the names" not in line
 
 

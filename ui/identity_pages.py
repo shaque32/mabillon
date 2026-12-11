@@ -367,11 +367,13 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
                 f"reject what it proposes{yourself if can_link else ''}.</p>"
             )
         else:  # every name the claims use is a person already: adding one again is refused
-            yourself = " You can <a href='#link-yourself'>link an account yourself</a>."
+            # "none is proposed", not "it found none": code looks only when a person is added,
+            # a phone's user is set or the button is pressed, not when a file is imported
+            yourself = " You can also <a href='#link-yourself'>link an account yourself</a>."
             out.append(
                 "<p class='idnext'>Code proposes a link only where a record puts a person's name "
-                "on an account, and it proposed none for the people below."
-                f"{yourself if can_link else ''}</p>"
+                "on an account. No link is proposed for the people below. Look for links again "
+                f"checks the records as they are now.{yourself if can_link else ''}</p>"
             )
     changed = _changed_since_audit(conn)
     if changed:

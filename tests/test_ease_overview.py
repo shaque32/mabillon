@@ -106,6 +106,36 @@ def test_an_add_refused_for_want_of_a_name_keeps_the_typed_claim(app):  # noqa: 
         app.expert, app._claim_draft = before, None
 
 
+def test_a_typed_claim_is_kept_through_a_running_job_and_never_shown_in_another_case(app):  # noqa: F811
+    """A job that is running refuses the add before the claim is read; the typed claim is in
+    the form all the same. It belongs to its case: another case's form never shows it."""
+    from types import SimpleNamespace
+
+    from tests.test_read_more import HOST
+    from ui.app import NEEDS_NO_JOB, Request
+
+    form = get(app, "/claim/new")
+    para = re.search(r"name='paragraph' value='([^']+)'", form)[1]  # type: ignore[index]
+    fields = {"token": app.token, "next": "/claim/new", "id": "C78", "paragraph": para}
+    fields |= {"type": "event", "text": "Typed while a job ran."}
+    kind = next(iter(NEEDS_NO_JOB["/claim/add"]))
+    before, app.expert = app.expert, "Test Examiner"
+    job, app.jobs.current = app.jobs.current, SimpleNamespace(running=True, kind=kind, db=None)
+    try:
+        r = app.handle(Request("POST", "/claim/add", {}, dict(HOST), fields))
+        assert r.status == 303 and r.header("location") == "/claim/new"
+        app.jobs.current = job
+        assert "Typed while a job ran.</textarea>" in get(app, "/claim/new")
+        # typed in one case, then another case is open: the form there starts empty
+        r = app.handle(Request("POST", "/claim/add", {}, dict(HOST), fields | {"id": "C05"}))
+        assert app._claim_draft is not None
+        app._claim_draft["case"] = "another case"
+        assert "Typed while a job ran." not in get(app, "/claim/new")
+        assert app._claim_draft is None
+    finally:
+        app.expert, app.jobs.current, app._claim_draft = before, job, None
+
+
 def test_add_a_claim_picks_no_paragraph_for_the_expert(app):  # noqa: F811
     """Before, the first entry was picked, which in the demo is the document's title line; a claim
     added without a look cited it. Now nothing is picked and the browser asks for one."""

@@ -3490,13 +3490,14 @@ def setup_page(
             out.append("<h3>The local model</h3>")
             out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
         else:
-            # A case on Fast does not use the local model: its check folds away under one line.
+            # With Fast chosen the local model is not used: its check folds away under one
+            # line. The line says chosen, not runs: Fast may be chosen and unable to run (no key).
             shown = " open" if model_lines or job_kind == "model_check" else ""
             out.append(
                 # open while a check runs or has a result to read: the page reloads itself
                 # during a check, and a reload would close a fold the expert opened
                 f"<details class='fold' id='local-model'{shown}><summary>The local model: not used "
-                "while this case runs on Fast</summary>"
+                "while Fast is chosen for this case</summary>"
             )
     if model_lines:
         out.append(
@@ -4107,9 +4108,11 @@ def run_page(
             "<p>This audit did not finish. Finished claims are kept. "
             "<a href='/setup'>Resume it</a></p>"
         )
-    elif not running and not check_failed:
+    elif not running and (job is None or getattr(job, "state", "") == "done"):
         # A finished audit's next step is the review: one way forward, above the long table.
-        # Not under "The audit did not start": there the next step is the model, not the claims.
+        # Not under a job that failed or was stopped before it wrote a run (the model check,
+        # missing parts, the model's settings): the run shown is then an earlier audit, and
+        # the next step is what the message above says, not the claims.
         out.append(
             "<div class='inline-actions'><a class='button primary' href='/claims'>Review the claims"
             "</a></div>"

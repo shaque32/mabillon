@@ -31,7 +31,7 @@ from core.report.selection import (
 )
 from core.restore.view import context_view
 from core.review.status import ClaimState, claim_states
-from core.selection.audit import SelectionAudit, Unit, selection_audit
+from core.selection.audit import Mark, SelectionAudit, Unit, selection_audit
 from core.selection.paired import paired_check
 from core.timeline.settings import Settings
 from ui.pages import Page, _folded, e, link, q, read_more
@@ -125,9 +125,11 @@ _LEFT_WORD = {"document": "not quoted", "exhibit": "not in the exhibit", "tags":
 
 def _jump_row(unit: Unit, audit: SelectionAudit, claims: list[str]) -> str:
     """One line of the list at the top: the paragraph or exhibit, the words it quotes (cited),
-    its claims, and how many messages of its exchanges it left out, linking to its card."""
+    its claims, and how many messages of its exchanges it left out (not said for an exhibit
+    whose quotes were only looked up: nothing was compared), linking to its card."""
     if unit.kind == "document":
-        name = f"<strong>{e(unit.label)}</strong>"
+        # with its document's title when the case has more than one, as the cards say it
+        name = f"<strong>{paragraph_name(unit)}</strong>"
         words = ", ".join(f'"{q(lk.text)}"' for lk in unit.lookups if lk.places)
         if words:
             name += f" <span class='w'>{words}</span>"
@@ -135,13 +137,12 @@ def _jump_row(unit: Unit, audit: SelectionAudit, claims: list[str]) -> str:
         name = f"<strong>{q(unit.label)}</strong>"
     else:
         name = "<strong>Examiner tags</strong>"
-    left = totals([unit], audit.same).left_out
+    t = totals([unit], audit.same)
     meta = [", ".join(e(c) for c in claims)] if claims else []
-    meta.append(f"{left:,} {_LEFT_WORD[unit.kind]}")
-    return (
-        f"<li><a href='#{e(anchor(unit.id))}'>{name}</a>"
-        f"<span class='muted'>{' · '.join(meta)}</span></li>"
-    )
+    if t.exchanges:  # as the card's own count: none where no exchange was compared
+        meta.append(f"{t.left_out:,} {_LEFT_WORD[unit.kind]}")
+    tail = f"<span class='muted'>{' · '.join(meta)}</span>" if meta else ""
+    return f"<li><a href='#{e(anchor(unit.id))}'>{name}</a>{tail}</li>"
 
 
 def has_card(u: Unit) -> bool:
@@ -252,12 +253,17 @@ def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> 
     return page.wrap("Selection audit", body)
 
 
-def _back(units: list[Unit], came_from: str) -> str:
+def _back(marks: list[Mark], came_from: str) -> str:
     """The way back from a message's conversation: to the card the examiner opened it from
-    (came_from, that card's anchor, when it is one of the cards that pick this message), else
-    to the first card that picks it, else to the top of the selection audit."""
-    units = [u for u in units if has_card(u)]  # a unit with no card has no anchor to go to
+    (came_from, that card's anchor, when it is one of the cards that mark this message), else
+    to the first card that placed a quote on it (a paragraph's before an exhibit's or the
+    tags'), else to a card that only may quote it, else to the top of the selection audit."""
+    marks = [m for m in marks if has_card(m.unit)]  # a unit with no card has no anchor
+    units = [m.unit for m in marks]
+    placed = [m.unit for m in marks if m.placed]
     unit = next((u for u in units if anchor(u.id) == came_from), None)
+    unit = unit or next((u for u in placed if u.kind == "document"), None)
+    unit = unit or next(iter(placed), None)
     unit = unit or next((u for u in units if u.kind == "document"), None)
     unit = unit or next(iter(units), None)
     if unit is None:
@@ -280,7 +286,7 @@ def context_page(
     except LookupError:
         return None
     marks = selection_audit(conn).marks().get(record_id, [])
-    back = _back([m.unit for m in marks], came_from)
+    back = _back(marks, came_from)
     picked = (
         "<p class='picked'>This message: " + " ".join(mark_html(m) for m in marks) + "</p>"
         if marks

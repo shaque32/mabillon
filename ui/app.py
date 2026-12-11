@@ -507,7 +507,14 @@ class App:
             return
         if self.case is None:
             return
-        key = (str(self.case.db), self.expert, req.path, tuple(sorted(req.query.items())))
+        # the card a conversation was opened from is the screen's way back, not part of the
+        # view: it is neither stored nor counted as a field the page does not read
+        query = {
+            k: v
+            for k, v in req.query.items()
+            if not (req.path == "/selection/context" and k == "from")
+        }
+        key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()
         if self._last_view is not None and self._last_view[0] == key:
             if now - self._last_view[1] <= activity.REFRESH:
@@ -523,7 +530,7 @@ class App:
                 f"expert:{self.expert}" if self.expert else None,
                 req.path,
                 session=self.session,
-                query=req.query,
+                query=query,
                 listed=listed,
             )
         except db.Error as err:  # busy past the timeout, or a full disk: say so, never hide it
@@ -621,6 +628,8 @@ class App:
             # a refused add refills the form once; with no name yet it is kept, since saving
             # the name reloads this page and the typed claim must still be there
             draft = self._claim_draft
+            if draft is not None and draft.get("case") != str(self.case.db):
+                draft = self._claim_draft = None  # typed in another case: never shown here
             if self.expert:
                 self._claim_draft = None
             return self._html(pages.new_claim_page(conn, page, draft))
@@ -779,6 +788,11 @@ class App:
         if handler is None:
             return self._not_found(self._page(), "no such action")
         try:
+            if req.path == "/claim/add" and self.case is not None:
+                # What the expert typed is kept for the form if anything refuses it, a
+                # running job included. It belongs to this case and is shown in no other.
+                self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
+                self._claim_draft["case"] = str(self.case.db)
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
@@ -1026,8 +1040,6 @@ class App:
         )
 
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        # What the expert typed is kept for the form if anything below refuses it.
-        self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
         cid = f.get("id", "").strip()
         text = f.get("text", "").strip()
         if not cid or not text:

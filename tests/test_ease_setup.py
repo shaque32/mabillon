@@ -117,7 +117,8 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch
     page = get(own, "/setup")
     assert "<h3>The local model</h3>" not in page
     fold = page.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
-    assert "The local model: not used while this case runs on Fast" in fold
+    # "chosen", not "runs on": Fast can be chosen and unable to run (its key removed)
+    assert "The local model: not used while Fast is chosen for this case" in fold
     assert "Check the model now" in fold and "Check the model now" not in visible(page)
     # while a check runs the page reloads itself, so the fold is drawn open to be read
     real = pages.setup_page
@@ -146,6 +147,8 @@ def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F81
     assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
     desktop = setup_css.CSS.split("@media")[0]
     assert "attr(data-label)" in phone and "attr(data-label)" not in desktop
+    # a claim not labeled yet has an empty cell: no "Labeled" with nothing after it
+    assert "td[data-label]:not(:empty)::before" in phone
 
 
 def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
@@ -170,6 +173,13 @@ def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app:
     page = get(app, "/run")
     assert "The audit did not start: the model failed its check." in page
     assert "Review the claims" not in page
+    # nor under a start that failed for another reason before it wrote a run (missing parts,
+    # the model's settings): the run on the page is the earlier audit, the message is new
+    failed.check, failed.message = None, "The audit did not start: no API key is set."
+    page = get(app, "/run")
+    assert "no API key is set" in page and "Review the claims" not in page
+    failed.state = "done"
+    assert "Review the claims" in get(app, "/run")
 
 
 # ---------------------------------------------------------------- cases

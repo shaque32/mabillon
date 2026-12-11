@@ -129,6 +129,7 @@ details.options > summary { color: var(--muted); }
     font-size: var(--t2); line-height: var(--l2); color: var(--ink); }
   /* a long claim id wraps instead of pushing the finding past the edge */
   table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-  table.runlist tbody td[data-label]::before { content: attr(data-label) " "; }
+  /* an empty cell (a claim not labeled yet) shows no label with nothing after it */
+  table.runlist tbody td[data-label]:not(:empty)::before { content: attr(data-label) " "; }
 }
 """
