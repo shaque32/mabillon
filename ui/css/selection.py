@@ -18,6 +18,28 @@ CSS = """
 .pg-selection > ul > li { margin: 0; max-width: none; padding: var(--s2) 0;
   border-bottom: 1px solid var(--line); }
 
+/* the list at the top: each paragraph, exhibit and tag set, one line each, a link to its card */
+.pg-selection nav.sel-jump { margin: var(--s6) 0 0; max-width: 860px; }
+.pg-selection nav.sel-jump > h3 { font: 600 var(--t3)/var(--l3) var(--sans);
+  margin: 0 0 var(--s2); }
+.pg-selection nav.sel-jump ul { list-style: none; padding: 0; margin: 0;
+  border-top: 1px solid var(--line); }
+.pg-selection nav.sel-jump li { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 0 var(--s4); margin: 0; max-width: none;
+  padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.pg-selection nav.sel-jump li > a { text-decoration: none; color: var(--accent); }
+.pg-selection nav.sel-jump li > a .w { color: var(--muted); }
+.pg-selection nav.sel-jump li > a:hover strong { text-decoration: underline; }
+.pg-selection nav.sel-jump li > .muted { font-size: var(--t1); line-height: var(--l1);
+  min-width: 0; overflow-wrap: anywhere; }
+
+/* the key to the messages: one wrapping line, each state drawn as a small bubble */
+.pg-selection p.sel-legend { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: var(--s2) var(--s4); max-width: none; margin: var(--s5) 0 0; font-size: var(--t1);
+  line-height: var(--l1); }
+.pg-selection p.sel-legend .bub { display: inline-block; max-width: none;
+  padding: 0 var(--s2); margin-right: var(--s1); }
+
 /* section headings read as headings, not small labels */
 .pg-selection > h3.eyebrow, .pg-selection > h3#paired-audit {
   font: 600 var(--t3)/var(--l3) var(--sans); margin: var(--s8) 0 var(--s2); }
@@ -30,6 +52,9 @@ CSS = """
   padding-top: var(--s4); border-top: 1px solid var(--ink); }
 .sel-unit > h3 .muted { font: 400 var(--t1)/var(--l1) var(--sans); }
 .sel-unit > blockquote { margin: var(--s2) 0 var(--s3); }
+/* the paragraph as printed reads as one paragraph: the PDF's line ends are where the page ran
+   out, not breaks the author wrote, so they wrap like spaces (the words are unchanged) */
+.sel-unit > blockquote .q { white-space: normal; }
 ul.sel-quotes { list-style: none; padding: 0; margin: var(--s2) 0 var(--s3); }
 ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .sel-claims { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s4);
@@ -42,6 +67,9 @@ ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .sel-passage ul.sum { margin: var(--s1) 0 0; }
 .sel-passage ul.sum li { margin: 0; }
 .sel-passage > .foot > p { margin: var(--s2) 0 0; }
+.sel-passage > .foot > p.sel-go { display: flex; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--s1) var(--s4); max-width: none; }
+.sel-passage > .foot a.sel-up { color: var(--muted); }
 .sel-passage .sel-passage { margin: var(--s4) 0 0; padding-top: var(--s3);
   border-top: 1px solid var(--line); }
 .sel-convo { display: flex; flex-direction: column; gap: var(--s1); margin: var(--s3) 0;

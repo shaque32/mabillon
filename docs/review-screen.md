@@ -36,7 +36,8 @@ except `core/llm/cloud.py` (tests enforce it).
    hashes must match or nothing is stored. The expert's original is never touched. The table
    shows each source's SHA-256, its coverage (curated report or full extraction) and its record
    count. The same file twice is refused, and a file that fails to import leaves nothing behind.
-2. **Claims.** "Propose claims with the local model" runs `claims propose` in the background, one
+2. **Claims.** "Propose claims" (the button names the case's model, and waits for the choice
+   of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
    up or down: the audit runs them in that order. The audit cannot start while a proposal is

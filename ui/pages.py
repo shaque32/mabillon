@@ -221,16 +221,21 @@ class Page:
         )
 
 
-# the top tabs in three groups: the review itself, tools to look closer, and the case's set-up
+# the top tabs in three groups: the review itself and what it hands over (the report, the
+# request letter), tools to look closer, and the case's set-up
 TAB_GROUPS = [
-    [("/", "Case"), ("/claims", "Claims"), ("/report", "Report")],
+    [
+        ("/", "Case"),
+        ("/claims", "Claims"),
+        ("/report", "Report"),
+        ("/request-letter", "Request letter"),
+    ],
     [
         ("/identities", "Identities"),
         ("/exhibits", "Exhibits"),
         ("/selection", "Selection"),
         ("/timeline", "Timeline"),
         ("/gaps", "Gaps"),
-        ("/request-letter", "Request letter"),
     ],
     [
         ("/setup", "Set up and run"),
@@ -286,13 +291,15 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
             what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
         if agent:
             what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
+        primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
             f"{' and '.join(what)} after the last verdict run. Re-run the verdicts to apply them. "
             "This runs the verdict rules only; no model is called."
             + page.form(
                 "/redecide",
-                "<button type='submit' class='primary'>Re-run verdicts</button>",
+                # without a name the re-run is refused, so the name form's button leads
+                f"<button type='submit'{primary}>Re-run verdicts</button>",
                 "",
                 back,
                 "verdict" if back.startswith("/claim?") else "audit" if back == "/" else "",
@@ -386,6 +393,7 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     the record of runs, versions and the audit log, kept quiet."""
     run = pipeline.view_run(conn)
     summary = audit_log_summary(conn)
+    banners = run_banner(conn, page, "/")
     # the case name is the expert's own text, so it is cited, not Mabillon's words
     out = [f"<h1>{q(page.case_name) if page.case_name else 'Case overview'}</h1>"]
     if not summary["chain_ok"]:
@@ -397,7 +405,8 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         out.append(
             page.form(
                 "/expert",
-                "<p><strong>Your name</strong></p><div class='row'><input type='text' name='name' "
+                "<p><strong>Your name</strong> <span class='muted'>goes with every decision you "
+                "make</span></p><div class='row'><input type='text' name='name' "
                 "required maxlength='60' placeholder='Your name' aria-label='Your name'> "
                 "<button type='submit' class='primary'>Start reviewing</button></div>",
                 "box nameform",
@@ -409,22 +418,30 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         states: list[ClaimState] = []
     else:
         states = claim_states(conn, run=run)
-        out.append(_case_status(states))
+        # the page's one solid button is its next step: the name form's without a name, Re-run
+        # verdicts while they are out of date, else the claims waiting on the expert
+        out.append(_case_status(states, primary=bool(page.expert) and "/redecide" not in banners))
         out.append(_withheld_overview(states))
     out.append("</section>")
     out.append(_case_setup(conn))
     out.append(_record(conn, page, run, summary))
     # the notices sit together above the title, as the other pages show their banners, in one
-    # quiet panel (ui/css/overview.py) rather than a box each
-    notices = run_banner(conn, page, "/") + _format_notices(conn)
+    # quiet panel (ui/css/overview.py) rather than a box each; the demo's banner joins them, so
+    # the two first lines read as one stack under one hairline (ui/theme.py). The folded lines
+    # come first and together; a banner with something to do (re-run the verdicts) comes last,
+    # next to the page it acts on
+    notices = page.stand_in + _format_notices(conn) + banners
+    page.stand_in = ""
     if notices:
         notices = f"<div class='ov-notices'>{notices}</div>"
     return page.wrap("Case", f"<div class='pg-overview'>{''.join(out)}</div>", notices)
 
 
-def _case_status(states: list[ClaimState]) -> str:
+def _case_status(states: list[ClaimState], primary: bool = True) -> str:
     """One action (the claims waiting on the expert), then the counts grouped as the Claims
-    screen groups them, each linking to its section there."""
+    screen groups them, each linking to its section there. primary=False (no reviewer's name
+    yet, or verdicts to re-run first) draws the action as a plain button, so the page's next
+    step keeps the one solid one."""
     by = Counter(_verdict_group(st) for st in states)
     waiting = sum(1 for st in states if needs_you(st))
     action = (
@@ -442,7 +459,7 @@ def _case_status(states: list[ClaimState]) -> str:
     # (_support_mark; the rules that read the class are in ui/css/overview.py)
     return (
         "<div class='casestatus'>"
-        f"<a class='button primary' href='/claims'>{e(action)}</a>"
+        f"<a class='button{' primary' if primary else ''}' href='/claims'>{e(action)}</a>"
         f"<ul class='findings{_support_mark(states)}'>{counts}</ul></div>"
     )
 
@@ -2609,7 +2626,9 @@ def new_claim_page(
     n = 1
     while f"C{n:02d}" in ids:
         n += 1
-    chosen = draft.get("paragraph") or (paras[0][0] if paras else "")
+    # nothing is picked until the expert picks: the first entry is often the document's title,
+    # and a claim filed under it would cite the wrong text (a refused add keeps its pick)
+    chosen = draft.get("paragraph", "")
     groups: dict[str, list[str]] = {}
     for pid, pg, no, label, text, title in paras:
         groups.setdefault(title or "", []).append(
@@ -2630,7 +2649,8 @@ def new_claim_page(
         + f">{e(t.value.replace('_', ' '))}: {e(CLAIM_TYPE_HINT[t])}</option>"
         for t in ClaimType
     )
-    body = "<h1>Add a claim</h1>"
+    # an add without a name is refused, so the name is asked for here, before the typing
+    body = "<h1>Add a claim</h1>" + name_form(page, "/claim/new")
     if not paras:
         body += "<p>Import the government document first.</p>"
     else:
@@ -2645,6 +2665,8 @@ def new_claim_page(
             f" <label>Type <select name='type'>{types}</select></label></p>"
             "<p class='act'><button type='submit' class='primary'>Add claim</button>"
             "<span class='muted'>Set up lists it as added by the expert, not the model.</span></p>",
+            # a refused add comes back here, to the refilled form; an added one opens its claim
+            back="/claim/new",
         )
     return page.wrap("Add a claim", f"<div class='pg-newclaim'>{body}</div>")
 
@@ -2678,6 +2700,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         " WHERE ? OR action != ? ORDER BY seq DESC LIMIT ?",
         (show_views, VIEW, -1 if show_all else 200),
     )
+    n_flags = len(F.active_flags(conn))
     status = (
         "<p class='chain ok'>Hash chain verified</p>"
         if summary["chain_ok"]
@@ -2701,15 +2724,19 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
 
     views_p = {"views": "1"} if show_views else {}
     all_p = {"all": "1"} if show_all else {}
-    controls = [
-        seg(
-            "Show",
-            [
-                ("Newest 200", link("/log", **views_p), not show_all),
-                ("All", link("/log", all="1", **views_p), show_all),
-            ],
+    # Newest 200 or All only when there are more than 200 to choose from: else both are the same
+    listed = summary["entries"] - (0 if show_views else views)
+    controls = []
+    if listed > 200:
+        controls.append(
+            seg(
+                "Show",
+                [
+                    ("Newest 200", link("/log", **views_p), not show_all),
+                    (f"All {listed}", link("/log", all="1", **views_p), show_all),
+                ],
+            )
         )
-    ]
     if views or show_views:
         controls.append(
             seg(
@@ -2725,9 +2752,10 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         "<h1>Audit log</h1>",
         read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>", "about the audit log"),
         status,
-        f"<p class='chainmeta'>{summary['entries']} entries · last hash <span class='mono'>"
+        # the flags tool waits under the entries; its count here links down to it
+        f"<p class='chainmeta'>{summary['entries']} entries · <a href='#flags'>{n_flags} flag"
+        f"{'' if n_flags == 1 else 's'}</a> · last hash <span class='mono'>"
         f"{e(summary['last_hash'])}</span></p>",
-        flags_overview(conn),
         "<h2>Entries</h2>",
         f"<div class='logbar'>{''.join(controls)}</div>",
         "<table class='logtable'><thead><tr><th>#</th><th>When (UTC)</th><th>Actor</th>"
@@ -2748,7 +2776,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
             )
             + "</td></tr>"
         )
-    out.append("</table></div>")
+    out.append("</table>" + flags_overview(conn) + "</div>")
     return page.wrap("Audit log", "".join(out))
 
 
@@ -2984,8 +3012,10 @@ def cases_page(
     which has no cases folder; single_locked when that database is encrypted and locked;
     single_blocked: why that database cannot be opened for review (a broken audit log).
 
-    The first screen after install: the case list, then one card to make a case, whose
-    "Make the case" is the page's only primary button. The cases folder is one muted line."""
+    The first screen after install: the case list, then one card to make a case. One button is
+    primary, the likely next click: "Make the case" while there are no cases, a lone case's
+    Open when it opens without a passphrase, and none among several. The cases folder is one
+    muted line."""
     out = ["<div class='pg-cases'><h1>Cases</h1>"]
     if single is not None:
         out.append(
@@ -2994,7 +3024,7 @@ def cases_page(
             "<span class='mono'>--db</span> to make and open cases in a cases folder.</p>"
         )
         if single_locked:
-            out.append(name_form(page))
+            out.append(name_form(page, "/cases"))
             out.append(
                 "<p>This case is encrypted and locked.</p>"
                 + page.form("/case/open", _unlock_fields(""))
@@ -3005,7 +3035,9 @@ def cases_page(
             )
         out.append("</div>")
         return page.wrap("Cases", "".join(out))
-    out.append(name_form(page))
+    out.append(name_form(page, "/cases"))
+    lone = len(rows) == 1  # one case: opening it is the next step, as in the demo
+    solid = " class='primary'"
     if rows:
         out.append(
             "<table class='caselist'><thead><tr><th>Case</th><th>State</th><th>Encryption</th>"
@@ -3016,7 +3048,7 @@ def cases_page(
                 _unlock_fields(slug)
                 if lock in ("locked", "partial-locked")
                 else f"<input type='hidden' name='case' value='{e(slug)}'>"
-                "<button type='submit'>Open</button>"
+                f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
                 f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
@@ -3042,14 +3074,16 @@ def cases_page(
             "<input type='password' name='passphrase2' autocomplete='new-password' "
             "placeholder='The passphrase again' aria-label='The passphrase again'></div>"
             f"<p class='muted'>{e(PASSPHRASE_HINT)} The case name is not encrypted.</p></div>"
-            "<button type='submit' class='primary'>Make the case</button>",
+            f"<button type='submit'{'' if rows else solid}>Make the case</button>",
         )
         + "</section></div>"
     )
     return page.wrap("Cases", "".join(out))
 
 
-def name_form(page: Page) -> str:
+def name_form(page: Page, back: str = "") -> str:
+    """The enter-your-name form; `back` is the page it sits on, so saving the name leaves the
+    expert where they were instead of on the case page."""
     if page.expert:
         return ""
     return page.form(
@@ -3058,6 +3092,7 @@ def name_form(page: Page) -> str:
         "maxlength='60' placeholder='Your name' aria-label='Your name'> "
         "<button type='submit'>Continue</button></div>",
         "box nameform",
+        back,
     )
 
 
@@ -3196,7 +3231,7 @@ def setup_page(
     out = [
         "<h1>Set up and run</h1>",
         recovery_box(page, recovery_key, recovery_unconfirmed),
-        name_form(page),
+        name_form(page, "/setup"),
     ]
     local = not (cloud_case or {}).get("allowed")
     out.append(_step_strip(ready, audit_busy, model_ok, local))
@@ -3333,15 +3368,34 @@ def setup_page(
     if not has_paras:
         out.append("<p class='muted'>Import the government document first.</p>")
     else:
+        # Claims are proposed on the case's model, so the button names it, and waits (with a
+        # link to step 4) until where the AI runs is chosen and can run: the app refuses then.
+        where = [r for r in ready if getattr(r, "step", "") == "model"]
+        unready = [r for r in where if not r.ok]
+        saved = cloud_case or {}
+        on = (
+            ""
+            if unready or saved.get("chosen") is not True
+            else " with Opus"
+            if saved.get("allowed") is True
+            else " with the local model"
+        )
+        if not where:  # no choice to make on this screen: the local model, as before
+            on = " with the local model"
+        wait = (
+            f"<p class='muted'>First, step 4: <a href='#model'>{e(unready[0].text)}</a></p>"
+            if unready
+            else ""
+        )
         out.append(
             page.form(
                 "/claims/propose",
                 "<div class='inline-actions'><button type='submit'"
-                + (" disabled" if busy else "")
-                + ">"
-                "Propose claims with the local model</button>"
+                + (" disabled" if busy or unready else "")
+                + f">Propose claims{on}</button>"
                 "<a class='button' href='/claim/new'>Add a claim yourself</a></div>"
-                "<p class='muted'>Nothing is audited until you accept it.</p>",
+                + wait
+                + "<p class='muted'>Nothing is audited until you accept it.</p>",
                 "plain",
                 back="/setup",
                 anchor="claims",
@@ -3432,8 +3486,19 @@ def setup_page(
                 encrypted=protection != "plain",
             )
         )
-        out.append("<h3>The local model</h3>")
-        out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
+        if local:
+            out.append("<h3>The local model</h3>")
+            out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
+        else:
+            # With Fast chosen the local model is not used: its check folds away under one
+            # line. The line says chosen, not runs: Fast may be chosen and unable to run (no key).
+            shown = " open" if model_lines or job_kind == "model_check" else ""
+            out.append(
+                # open while a check runs or has a result to read: the page reloads itself
+                # during a check, and a reload would close a fold the expert opened
+                f"<details class='fold' id='local-model'{shown}><summary>The local model: not used "
+                "while Fast is chosen for this case</summary>"
+            )
     if model_lines:
         out.append(
             "<ul>"
@@ -3460,14 +3525,25 @@ def setup_page(
             anchor="model",
         )
     )
+    if cloud is not None and not local:
+        out.append("</details>")
 
     out.append("<h2 id='run'>Run the audit</h2>")
     blocking = [r for r in ready if not r.ok and r.blocks and r.acknowledge is None]
+    # A line still to do links to its step above, so the list is also the way there.
+    steps = {"files": "files", "claims": "claims", "owners": "owners", "model": "model"}
+
+    def todo(text: str, step: str) -> str:
+        anchor = steps.get(step)
+        return f"<a href='#{anchor}'>{text}</a>" if anchor else text
+
     out.append(
         "<ul class='ready'>"
         + "".join(
-            f"<li class='{'ok' if r.ok else 'todo'}'>"
-            f"{'Done' if r.ok else '<strong>To do</strong>'}: {e(r.text)}</li>"
+            f"<li class='ok'>Done: {e(r.text)}</li>"
+            if r.ok
+            else "<li class='todo'><strong>To do</strong>: "
+            f"{todo(e(r.text), getattr(r, 'step', ''))}</li>"
             for r in ready
         )
         + (
@@ -3476,7 +3552,7 @@ def setup_page(
             else "<li class='ok'>Done: the model passed its check.</li>"
             if model_ok
             else "<li class='todo'><strong>To do</strong>: the model failed its check. "
-            "See step 4.</li>"
+            "<a href='#model'>See step 4.</a></li>"
         )
         + "</ul>"
     )
@@ -3578,7 +3654,10 @@ def cloud_section(
     allowed = saved.get("allowed") is True
     csam = saved.get("csam") is True
     if not chosen:
-        now = "Not chosen yet. Choose where this case's AI runs before proposing claims."
+        now = (
+            "Not chosen yet. Choose where this case's AI runs before proposing claims or "
+            "running the audit."
+        )
     elif use:
         now = f"{FAST}. {why}"
     elif allowed:
@@ -4029,6 +4108,15 @@ def run_page(
             "<p>This audit did not finish. Finished claims are kept. "
             "<a href='/setup'>Resume it</a></p>"
         )
+    elif not running and (job is None or getattr(job, "state", "") == "done"):
+        # A finished audit's next step is the review: one way forward, above the long table.
+        # Not under a job that failed or was stopped before it wrote a run (the model check,
+        # missing parts, the model's settings): the run shown is then an earlier audit, and
+        # the next step is what the message above says, not the claims.
+        out.append(
+            "<div class='inline-actions'><a class='button primary' href='/claims'>Review the claims"
+            "</a></div>"
+        )
     view = pipeline.view_run(conn)
     labels = {}
     # the verdicts on screen come from this audit, or from a verdict re-run on its labels
@@ -4044,9 +4132,11 @@ def run_page(
             "<p class='muted'>Findings show here and on Claims once this run is the one on "
             "screen.</p>"
         )
+    # On a phone each row stacks (ui/css/setup.py): the claim and its finding on one line, the
+    # counts under it, each named by its data-label since the header row is hidden there.
     out.append(
-        "<table><thead><tr><th>#</th><th>Claim</th><th>State</th><th>Candidates labeled</th>"
-        "<th>New model calls</th><th>Finding</th></tr></thead>"
+        "<table class='runlist'><thead><tr><th>#</th><th>Claim</th><th>State</th>"
+        "<th>Candidates labeled</th><th>New model calls</th><th>Finding</th></tr></thead>"
     )
     paragraphs = dict(conn.execute("SELECT id, paragraph_id FROM claims"))
     for pos, cid, state, total, labeled, calls in rows:
@@ -4061,7 +4151,8 @@ def run_page(
         out.append(
             f"<tr><td>{pos}</td><td><a href='{e(link('/claim', id=cid))}'>"
             f"{e(claim_name(conn, cid, paragraphs.get(cid, '')))}</a></td>"
-            f"<td>{e(STATE_TEXT.get(state, state))}</td><td>{cands}</td><td>{calls}</td>"
+            f"<td>{e(STATE_TEXT.get(state, state))}</td>"
+            f"<td data-label='Labeled'>{cands}</td><td data-label='New model calls'>{calls}</td>"
             f"<td>{finding}</td></tr>"
         )
     out.append("</table>")
