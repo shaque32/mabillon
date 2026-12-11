@@ -329,7 +329,7 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
     out = [
         "<h1>Identities</h1>",
         "<details class='more'><summary>How links work</summary>"
-        "<p>Nothing is merged: a link counts in the audit's checks only after you confirm it. "
+        "<p>Nothing is merged: a link counts in the audit's checks only after you confirm it.</p>"
         "<p>Code proposes a link only where the extraction itself puts a form of the person's "
         "name on the account; no model is involved. Every report lists each confirmed link as "
         "a limitation. Proposed, unresolved and rejected links stay unknown. A proposed or "

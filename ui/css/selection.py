@@ -9,8 +9,8 @@ CSS = """
 .pg-context p.picked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .pg-context > p:not([class]) { color: var(--muted); }
 
-/* the opening: one paragraph, the definitions and the coverage notice folded, then what was
-   found as ruled rows */
+/* the opening: two sentences of the first paragraph (all of it under Read more), the
+   definitions and the coverage notice folded, then what was found as ruled rows */
 .pg-selection details.terms { margin: 0 0 var(--s4); }
 .pg-selection details.terms > p { color: var(--muted); }
 .pg-selection > ul { list-style: none; padding: 0; margin: var(--s1) 0 var(--s2);

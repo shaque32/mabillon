@@ -323,6 +323,37 @@ def _folded(banner: str) -> str:
     )
 
 
+def read_more(short: str, full: str, about: str = "", label: str = "Read more") -> str:
+    """One short line on the page, and the full wording in a native fold under it (the screen
+    runs no scripts). `short` is the HTML of the line, "" when a line already on the page says
+    it; `full` is whole elements (<p>, <ul>), already escaped. `about` names what the fold
+    holds, in the tool's own words, for a screen reader, so the page's folds do not all read
+    "Read more". A trim that uses this cuts nothing: every word the page showed before stays in
+    the fold, on the same page."""
+    line = f"<p class='short'>{short}</p>" if short else ""
+    what = f"<span class='vh'>: {e(about)}</span>" if about else ""
+    return f"{line}<details class='readmore'><summary>{e(label)}{what}</summary>{full}</details>"
+
+
+_FOLD = re.compile(
+    r"(?:<p class='short'>(?P<short>(?:(?!</p>).)*)</p>)?<details class='readmore'>", re.S
+)
+
+
+def _drawn_open(m: re.Match[str]) -> str:
+    """A Read more fold drawn open, for a page that reloads itself (the reload would snap an
+    opened fold shut). The short line above it is left out when the open text says the same
+    words, so the page does not say a sentence twice; a short line that adds something stays."""
+    short = m["short"]
+    if short is None:
+        return "<details class='readmore' open>"
+    end = m.string.find("</details>", m.end())
+    full = m.string[m.end() : end if end >= 0 else None]
+    said = [part.rstrip(".") for part in re.split(r"(?<=\.)\s+", short) if part]
+    line = "" if all(part in full for part in said) else f"<p class='short'>{short}</p>"
+    return f"{line}<details class='readmore' open>"
+
+
 def partial_banner(conn: sqlite3.Connection, run: dict) -> str:
     """Says plainly that the run shown has not finished, and which run each claim comes from."""
     order = run.get("claim_order") or ()
@@ -1279,7 +1310,8 @@ def decided_row(
 
 def _records_note(conn: sqlite3.Connection, source_id: str, records: int) -> str:
     """Why Records differs from the rows the coverage line says were imported: rows kept as
-    accounts are not records, and one row can hold several records (a contact's two numbers)."""
+    accounts are not records, and one row can hold several records (a contact's two numbers).
+    Escaped text, "" when they match; Set up shows it in the file row's Read more."""
     row = conn.execute(
         "SELECT payload_json FROM source_coverage WHERE source_id = ?", (source_id,)
     ).fetchone()
@@ -1299,7 +1331,7 @@ def _records_note(conn: sqlite3.Connection, source_id: str, records: int) -> str
         parts.append(f"{extra} more from rows that hold two or more records (a contact's numbers)")
     elif extra < 0:
         parts.append(f"{-extra} row{'s' if extra != -1 else ''} not stored as records")
-    return f"<span class='muted rec-note'>{e('; '.join(parts))}</span>" if parts else ""
+    return e("; ".join(parts))
 
 
 _EXCEL_ROW = re.compile(r"^(?P<sheet>.+)!(?P<row>\d+)$")
@@ -1584,10 +1616,8 @@ def flags_overview(conn: sqlite3.Connection) -> str:
     return (
         "<section class='logflags'>"
         "<h2 id='flags'>Flags</h2>"
-        "<p class='muted'>A flag is your note that a label or verdict looks wrong. Flags never "
-        "change a verdict. The summary below is a download of counts only, for you to share "
-        "with the Mabillon team if you choose.</p>"
-        f"<p><strong>{n} flag{'' if n == 1 else 's'}</strong>{': ' + e(counts) if counts else ''}"
+        + read_more(e(FLAGS_SHORT), f"<p>{e(FLAGS_EXPLAINED)}</p>", "about flags")
+        + f"<p><strong>{n} flag{'' if n == 1 else 's'}</strong>{': ' + e(counts) if counts else ''}"
         "</p>"
         "<form method='get' action='/flags/summary.json' class='flagform'>"
         "<input type='text' name='pilot' maxlength='60' "
@@ -2622,6 +2652,22 @@ def new_claim_page(
 # ---------------------------------------------------------------- audit log
 
 
+# The log's and the flags' explanations: their first sentences show, the whole text folds
+# under them (the demo text trim, 2026-12-09). Nothing is cut.
+LOG_SHORT = "Every step taken in this case, by Mabillon and by you, in order."
+LOG_EXPLAINED = (
+    f"{LOG_SHORT} Each entry is chained to the one before, so a changed or missing entry shows. "
+    "Page views are entries too, so the count grows as you look around."
+)
+FLAGS_SHORT = (
+    "A flag is your note that a label or verdict looks wrong. Flags never change a verdict."
+)
+FLAGS_EXPLAINED = (
+    f"{FLAGS_SHORT} The summary below is a download of counts only, for you to share with the "
+    "Mabillon team if you choose."
+)
+
+
 def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: bool = False) -> str:
     """The audit log, newest first. Page views (action `view`) are left out unless asked for;
     the Activity page shows them with the expert's actions."""
@@ -2677,9 +2723,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     out = [
         "<div class='pg-log'>",
         "<h1>Audit log</h1>",
-        "<p class='lede'>Every step taken in this case, by Mabillon and by you, in order. Each "
-        "entry is chained to the one before, so a changed or missing entry shows. Page views "
-        "are entries too, so the count grows as you look around.</p>",
+        read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>", "about the audit log"),
         status,
         f"<p class='chainmeta'>{summary['entries']} entries · last hash <span class='mono'>"
         f"{e(summary['last_hash'])}</span></p>",
@@ -2711,6 +2755,10 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
 # ---------------------------------------------------------------- activity
 
 ACTIVITY_NEWEST = 500
+# The intro is one line. What it used to add (the trail stays out of the report unless included,
+# and once included anyone who reads the report sees it) is said beside the report switch, where
+# the choice is made.
+ACTIVITY_LEDE = "Which claims and evidence you opened, and for how long."
 
 
 def _step_item(s: activity.Step) -> str:
@@ -2744,10 +2792,12 @@ def _step_item(s: activity.Step) -> str:
 def _report_switch(conn: sqlite3.Connection, page: Page) -> str:
     """The per-case switch for the report's Examiner activity table (off by default)."""
     on = activity.in_report(conn)
+    # the warning sits where the choice is made
     state = (
-        "<strong>In the report: included.</strong>"
+        "<strong>In the report: included.</strong> Anyone who reads the report sees it."
         if on
-        else "<strong>In the report: left out.</strong>"
+        else "<strong>In the report: left out.</strong> Once included, anyone who reads the "
+        "report sees it."
     )
     return page.form(
         "/activity/report",
@@ -2783,9 +2833,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     out = [
         "<div class='pg-activity'>",
         "<h1>Activity</h1>",
-        "<p class='lede'>Which claims and evidence you opened, and for how long. It stays out "
-        "of the report unless you include it below; once included, anyone who reads the report "
-        "sees it.</p>",
+        f"<p class='lede'>{e(ACTIVITY_LEDE)}</p>",
         "<details class='howcounted'><summary>How time on page is counted</summary>"
         "<p class='muted'>Time on page runs from opening a page to the next page opened. "
         "The screen runs no scripts, so Mabillon cannot tell what was on screen or read; a "
@@ -3016,17 +3064,40 @@ def name_form(page: Page) -> str:
 # ---------------------------------------------------------------- set up and run
 
 
-def _import_coverage(conn: sqlite3.Connection, source_id: str) -> str:
+def _import_coverage(conn: sqlite3.Connection, source_id: str) -> tuple[str, str]:
     """What the import read and what it did not (core/ingest/coverage.py): the headline, then
-    the items to review. Text from the report goes through q()."""
+    the items to review. Text from the report goes through q(). Returns (shown, folded): a clean
+    import's headline ("Imported all ... Nothing needs review.") waits in the row's Read more;
+    a headline that says the format is unverified, that rows or parts were not imported or that
+    items wait for review stays in view, with its items."""
     s = import_coverage.summary(conn, source_id)
     if s is None:
-        return ""
+        return "", ""
+    clean = (
+        not s.attention
+        and not s.format_unverified
+        and s.headline.startswith("Imported all ")
+        and not s.headline.startswith("Imported all 0 ")  # nothing read is worth saying
+        and "not imported" not in s.headline
+    )
+    if clean:
+        return "", f"<p>{e(s.headline)}</p>"
     out = f"<br>{e(s.headline)}"
     if s.attention:
         lis = "".join(f"<li>{import_coverage.render(i, q, e)}</li>" for i in s.attention)
         out += f"<ul>{lis}</ul>"
-    return out
+    return out, ""
+
+
+# The short form of an untested format notice that stays in view on a file's row: the
+# notice's own opening words and its check step (core/ingest/tested.py), so it cannot drift
+# from them. The whole notice, with the stated version and the file name, is in the row's fold.
+UNTESTED_SHORT = (
+    tested.NOT_TESTED.split(":", 1)[0] + ". " + tested.CHECK_STEP.strip()
+)  # "Untested export format. Check results against the source tool."
+# The model note's first sentence, which stays in view when the model has not been checked
+# (ui/app.py writes the note); the rest of the note folds under it.
+NOT_CHECKED = "Not checked yet."
 
 
 def _date_order_choice(off: str) -> str:
@@ -3140,7 +3211,9 @@ def setup_page(
             "<table class='tidy files'><thead><tr><th>File</th><th>What it is</th>"
             "<th>Records</th><th>Imported (UTC)</th></tr></thead>"
         )
-        for sid, kind, fidelity, extraction, fname, sha, tool, tver, at in srcs:
+        for nth, (sid, kind, fidelity, extraction, fname, sha, tool, tver, at) in enumerate(
+            srcs, 1
+        ):
             if sid in govdocs:
                 what = f"government document: {q(govdocs[sid][1])} ({e(govdocs[sid][2])})"
                 cov = "not applicable"
@@ -3159,10 +3232,31 @@ def setup_page(
                     f"<div class='coverage made-by' title='{e(kind)}, {e(extraction)}'>Made by "
                     f"{e(tool)} {e(tver or '')}</div>"
                 )
+                # One short line per limit stays in view (an untested format, a report that
+                # cannot show absence, an import with something to review); the full notice,
+                # a clean import's headline and the records note wait in the row's Read more.
+                folded = []
                 fc = tested.for_source(conn, sid)
-                what += format_notice(fc) if fc is not None else ""
-                cov = e(COVERAGE.get(fidelity, fidelity)) + _import_coverage(conn, sid)
-                recs = str(counts.get(sid, 0)) + _records_note(conn, sid, counts.get(sid, 0))
+                if fc is not None and not fc.tested:
+                    what += f"<p class='format-short'><strong>{e(UNTESTED_SHORT)}</strong></p>"
+                    folded.append(format_notice(fc))
+                elif fc is not None:
+                    what += format_notice(fc)
+                shown, quiet = _import_coverage(conn, sid)
+                cov = e(COVERAGE.get(fidelity, fidelity)) + shown
+                folded.append(quiet)
+                recs = str(counts.get(sid, 0))
+                note = _records_note(conn, sid, counts.get(sid, 0))
+                if note and ("not stored as records" in note or shown):
+                    # rows the import dropped stay in view beside the count they explain, and
+                    # so does any note whose import headline is in view (it explains why the
+                    # count differs from that headline's)
+                    recs += f"<span class='muted rec-note'>{note}</span>"
+                else:  # a clean import: rows kept as accounts, or a row holding two records
+                    folded.append(f"<p>{note}.</p>" if note else "")
+                if any(folded):
+                    # numbered, so no two folds on the page read the same to a screen reader
+                    cov += read_more("", "".join(folded), f"about file {nth}")
             out.append(
                 f"<tr><td>{q(fname)}<br><span class='mono'>{e(sid)}</span></td>"
                 f"<td>{what}<div class='coverage'>{cov}</div></td>"
@@ -3350,7 +3444,11 @@ def setup_page(
             )
             + "</ul>"
         )
-    out.append(f"<p class='muted'>{e(model_note)}</p>")
+    if model_note.startswith(NOT_CHECKED + " "):
+        # "Not checked yet." shows; how the check runs and how long the first one takes fold.
+        out.append(read_more(e(NOT_CHECKED), f"<p>{e(model_note)}</p>", "about the model check"))
+    else:
+        out.append(f"<p class='muted'>{e(model_note)}</p>")
     out.append(
         page.form(
             "/model/check",
@@ -3384,7 +3482,19 @@ def setup_page(
     )
     if resumable:
         out.append(f"<p><strong>{e(resumable)}</strong></p>")
-    out.append(f"<p>{e(estimate)}</p>")
+    # "Rough estimate for 23 claims: about 6 h 52 min." shows; how it was worked out (calls per
+    # claim, seconds per call, the computer it was measured on) folds. A case audited before
+    # has a second note to fold, and the two share one Read more (below), not one each.
+    head, how = estimate.partition(" (")[::2]
+    # a time measured on another computer says so in view, not only in the fold
+    head += ", not measured on this computer." if "not this computer" in how else "."
+    again_too = bool(audited) and not resumable and not audit_busy
+    if how and again_too:
+        out.append(f"<p class='short'>{e(head)}</p>")
+    elif how:
+        out.append(read_more(e(head), f"<p>{e(estimate)}</p>", "about the estimate"))
+    else:
+        out.append(f"<p>{e(estimate)}</p>")
     acks = "".join(
         f"<p><label><input type='checkbox' name='{e(r.acknowledge)}' value='1'> Run without it: "
         "I accept that checks on who sent a message may come back inconclusive.</label></p>"
@@ -3398,25 +3508,28 @@ def setup_page(
         again = ""
         if audited and not resumable:
             start = "Run the full audit again"
-            again = (
-                f"<p class='muted'>This case was audited on {e(audited)}. Running it again "
+            again = read_more(
+                f"This case was audited on {e(audited)}. To apply decisions you made since, use "
+                "Re-run verdicts instead.",
+                (f"<p>{e(estimate)}</p>" if how else "")
+                + f"<p>This case was audited on {e(audited)}. Running it again "
                 "sends every claim through the model again, for hours; your evidence decisions "
                 "are kept. To apply decisions you made since, use Re-run verdicts in the "
-                "Verdicts are out of date banner instead (rules only, no model).</p>"
+                "Verdicts are out of date banner instead (rules only, no model).</p>",
+                "about running the audit again",
             )
         off = " disabled" if (busy or blocking) else ""
         out.append(
             page.form(
                 "/audit/start",
-                acks + "<details class='options'><summary>More options</summary>"
+                acks + again + "<details class='options'><summary>More options</summary>"
                 "<div class='checks'><label><input type='checkbox' name='ai_review' value='1'> "
                 "Also run the AI reviewer. It sorts evidence and decides nothing.</label>"
                 "<label><input type='checkbox' name='label_all' value='1'> Also label claims a "
                 "failed check already decides. Their verdict cannot change.</label><label><input "
                 "type='checkbox' name='no_challenge' value='1'> Skip the challenge step, code's "
                 "search for what undercuts a claim close to supported.</label></div></details>"
-                + again
-                + "<div class='inline-actions'>"
+                "<div class='inline-actions'>"
                 f"<button type='submit' class='primary'{off}>{start}</button>"
                 "</div>",
                 back="/run",
@@ -3427,7 +3540,21 @@ def setup_page(
         out.append(backup_section(page, busy, backup_root, protection))
     # No refresh while the recovery key is on screen: it must not vanish mid-copy.
     refresh = 10 if busy and recovery_key is None else None
-    return page.wrap("Set up and run", "".join(out), refresh=refresh)
+    body = "".join(out)
+    if refresh:
+        # A page that reloads itself every few seconds would snap an opened fold shut each
+        # time, so while a job runs the folds are drawn open: the long text shows, as before.
+        body = _FOLD.sub(_drawn_open, body)
+    return page.wrap("Set up and run", body, refresh=refresh)
+
+
+# What shows of the Fast explanation before "Read more": its first sentence, word for word from
+# core.casework.cloud.FAST_EXPLAINED (a test holds it to that), so the short line cannot drift
+# from the signed text. Only the sentence that says something is sent: "never leave this
+# computer" without the list of what is sent beside it would read as if nothing from the phones
+# goes out, so that sentence stays with the list, in the fold. The consent box under it, always
+# in view, says that excerpts of the evidence are sent.
+FAST_SHORT = ("With Fast, Mabillon sends one question at a time to Anthropic.",)
 
 
 def cloud_section(
@@ -3463,7 +3590,13 @@ def cloud_section(
     out = [
         "<div id='cloud'><h3>Where this case's AI runs</h3>",
         f"<p><strong>{e(now)}</strong></p>",
-        f"<p class='muted'>{e(FAST_EXPLAINED)}</p>",
+        # The whole signed explanation stays on the page, in the fold. The line above it is
+        # its own first sentence, word for word, so nothing new is said about privacy.
+        read_more(
+            e(" ".join(FAST_SHORT)),
+            f"<p>{e(FAST_EXPLAINED)}</p>",
+            "what Fast sends and what is kept",
+        ),
         page.form(
             "/cloud/case",
             "<fieldset class='checks'><legend>Choose one</legend>"
@@ -3571,17 +3704,29 @@ def backup_section(page: Page, busy: bool, root: str, protection: str) -> str:
     """Back up this case (core/casework/backup.py): a verified copy of the whole folder."""
     off = " disabled" if busy else ""
     wait = "<p class='muted'>Wait until the background work finishes.</p>" if busy else ""
-    kept = (
-        "The backup stays encrypted and opens with the same passphrase or recovery key."
-        if protection != "plain"
-        else "This case is not encrypted, so neither is its backup."
+    kept = {
+        "plain": "This case is not encrypted, so neither is its backup.",
+        # a key file exists but the database or a copied input is still plain (protect.state)
+        "partial": "Encryption of this case did not finish, so part of its backup is not "
+        "encrypted either.",
+    }.get(
+        protection, "The backup stays encrypted and opens with the same passphrase or recovery key."
+    )
+    # The short line keeps the warning that a backup is not (or not all) encrypted in view;
+    # what is copied, where to keep it and how to restore fold.
+    short = "Makes a new folder with a verified copy of this case." + (
+        f" {kept}" if protection in ("plain", "partial") else ""
     )
     return (
         "<h2 id='backup'>Backup</h2>"
-        "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
-        f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
-        "computer. To restore, copy the backup folder whole into the cases folder; it opens as a "
-        "case.</p>"
+        + read_more(
+            e(short),
+            "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
+            f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
+            "computer. To restore, copy the backup folder whole into the cases folder; it opens "
+            "as a case.</p>",
+            "about the backup",
+        )
         + wait
         + page.form(
             "/case/backup",

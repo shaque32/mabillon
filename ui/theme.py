@@ -365,6 +365,13 @@ details > summary::before { content: ""; display: inline-block; width: 6px; heig
 details[open] > summary::before { transform: rotate(45deg); vertical-align: 0.25em; }
 details > summary:hover::before { border-color: var(--ink); }
 details[open] > summary { margin-bottom: var(--s2); }
+/* read more: one short line shows; the full wording opens under it, on the same page */
+p.short { margin: 0 0 var(--s1); color: var(--muted); }
+details.readmore { margin: 0 0 var(--s3); }
+details.readmore > summary { font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
+details.readmore > summary:hover, details.readmore[open] > summary { color: var(--ink); }
+details.readmore > p, details.readmore li { color: var(--muted); }
+details.readmore > :last-child { margin-bottom: 0; }
 
 /* ---- status words. A verdict is its signed words behind a mark. The color says which way:
    support green for the claim, signal against it, accent for support that waits on the
