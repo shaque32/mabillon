@@ -1,14 +1,23 @@
-"""The one cloud model in core/: Claude as the stance labeler, on the expert's own key.
+"""The one cloud model in core/: Claude, on the expert's own key.
 
-This is the only file in core/ that makes a network call, and it is used only by the stance
-labeler (core/audit/stance.py), only for a case the expert attested may use cloud AI
-(core/casework/cloud.py). Everything else in core/ stays offline: the AI reviewer, claim
-proposal and assumption filling run on the local model.
+This is the only file in core/ that makes a network call, and only for a case the expert
+attested may use cloud AI (core/casework/cloud.py). Such a case runs every model job on it: the
+stance labeler, claim proposal, assumption filling, the AI reviewer and the testability step
+(core/audit/_local_model.py, open_cloud_run). Every other case sends nothing.
 
-What goes out: the filled-in stance prompt for one (assumption, record) pair, which holds the
-assumption, the record, its nearby messages and the claim. Never an input file or the case
+What goes out: one filled-in prompt per request, the text its signed prompt names (for stance:
+the assumption, one record, its nearby messages and the claim). Never an input file or the case
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
+
+The connection trusts only the computer's own certificate store, never SSL_CERT_FILE or
+SSL_CERT_DIR (a certificate named there would let a proxy read the requests); a proxy set in
+HTTPS_PROXY is still used, and its tunnel carries the TLS connection to the API unread.
+
+The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
+ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
+to its error stream in a plain Mabillon.log outside the case. So before a client is built their
+loggers are held at WARNING whatever the environment says (quiet_sdk_logs).
 
 The key is the expert's own Anthropic key (bring your own key; Mabillon runs no server). It is read
 from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case, from the key saved in that case,
@@ -29,6 +38,7 @@ the expert chooses to retry the cloud model or run the whole case locally.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass, replace
@@ -114,6 +124,19 @@ class CloudError(RuntimeError):
 
 
 RETRY_STATUS = frozenset({408, 409, 429})
+# The loggers that can carry a request's or an answer's body: the SDK's own, and its HTTP
+# client's under either name (httpx, or httpx2 in newer SDKs) with the transport below it.
+SDK_LOGGERS = ("anthropic", "httpx", "httpx2", "httpcore", "httpcore2")
+
+
+def quiet_sdk_logs() -> None:
+    """Hold the SDK's and its HTTP client's loggers at WARNING, so no request or answer body
+    (case excerpts) is ever written to the error stream, which the apps keep in Mabillon.log.
+    ANTHROPIC_LOG=debug or info lowers them when the SDK is imported; this undoes that."""
+    for name in SDK_LOGGERS:
+        logger = logging.getLogger(name)
+        if logger.level < logging.WARNING:  # NOTSET (0) too: never inherit a lower root level
+            logger.setLevel(logging.WARNING)
 
 
 def is_retryable(e: BaseException) -> bool:
@@ -324,12 +347,18 @@ class ClaudeModel:
                 raise CloudError(
                     'the Anthropic client is not installed (pip install ".[cloud]")', sticky=True
                 ) from e
+            quiet_sdk_logs()  # after the import, which reads ANTHROPIC_LOG
             try:
                 self._client = anthropic.Anthropic(
                     api_key=self.cfg.api_key,
                     base_url=self.cfg.base_url,
                     timeout=REQUEST_TIMEOUT_SECONDS,
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
+                    # trust_env=False: certificates come from the computer's own trust store,
+                    # never from SSL_CERT_FILE or SSL_CERT_DIR, which any program this account
+                    # runs can set to let a proxy read the requests. The SDK's client still
+                    # takes HTTPS_PROXY, whose tunnel carries the encrypted request unread.
+                    http_client=anthropic.DefaultHttpxClient(trust_env=False),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(
@@ -357,6 +386,7 @@ class ClaudeModel:
 
     def generate_json(self, prompt: str, schema: dict[str, Any], params: Any = None) -> ModelOutput:
         client = self._get_client()
+        quiet_sdk_logs()  # every send: a level lowered since the client was built is raised again
         start = time.perf_counter()
         try:
             resp = client.messages.create(**self.request(prompt, schema))

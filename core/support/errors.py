@@ -1,9 +1,11 @@
 """Recent unexpected errors in this Mabillon session, kept in memory for the bug report.
 
-Mabillon writes no log file. When the review screen or a background job hits an unexpected error,
-this keeps what a developer needs and nothing from the case: the time, where it happened (a
-fixed label), the exception's type names, and the file and line of each frame in Mabillon's own
-code. The error message is never kept, because it can quote a file name, a path or case text.
+Mabillon keeps no error log of its own. (The Mac app and the Windows shortcuts send what it
+prints to a Mabillon.log: request paths and error types, never case text; see
+tests/test_privacy_leaks.py.) When the review screen or a background job hits an unexpected
+error, this keeps what a developer needs and nothing from the case: the time, where it happened
+(a fixed label), the exception's type names, and the file and line of each frame in Mabillon's
+own code. The error message is never kept, because it can quote a file name, a path or case text.
 Frames outside Mabillon (the standard library, installed packages) collapse to one marker, since
 their paths name the user's folders.
 """
