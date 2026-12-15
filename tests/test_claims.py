@@ -103,3 +103,65 @@ def test_span_across_a_pdf_line_break_is_kept():
     assert not span_in("The package is in the message", para)  # words still exact
     assert not span_in("the package in the message", para)  # case still exact
     assert not span_in("   ", para)
+
+
+def test_claim_quoting_words_the_paragraph_did_not_write_is_dropped():
+    """Claude review on #305: v1.1 keeps a message's quoted words in its claim, so the quote is
+    checked like the span: a tidied quote is dropped, never stored."""
+    para = GovDocParagraph(
+        id="para:gd1:6",
+        govdoc_id="gd1",
+        page=1,
+        para_no=6,
+        label="6",
+        char_start=0,
+        char_end=80,
+        text='6. On March 5, 2026, PETROV wrote to REYES: "u got the\nstuff?" REYES didn’t answer.',
+    )
+    span = "PETROV wrote to REYES"
+    reply = {
+        "claims": [
+            {
+                "text": 'On March 5, 2026, PETROV wrote to REYES "u got the stuff?".',
+                "claim_type": "communication",
+                "span": span,
+            },
+            {
+                "text": 'On March 5, 2026, PETROV wrote to REYES "you got the stuff?".',
+                "claim_type": "communication",
+                "span": span,
+            },
+            {"text": "REYES didn't answer PETROV.", "claim_type": "absence", "span": "REYES"},
+        ]
+    }
+    ex, _ = extractor(reply)
+    kept = [c.text for c in ex.extract([para])]
+    assert kept == [
+        'On March 5, 2026, PETROV wrote to REYES "u got the stuff?".',
+        "REYES didn't answer PETROV.",
+    ]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+
+
+def test_a_claim_with_a_long_quote_is_kept():
+    words = "word " * 150  # about 750 characters, over v1.0's 600 limit
+    text = f'6. PETROV wrote to REYES: "{words.strip()}".'
+    para = GovDocParagraph(
+        id="para:gd1:7",
+        govdoc_id="gd1",
+        page=1,
+        para_no=7,
+        label="6",
+        char_start=0,
+        char_end=len(text),
+        text=text,
+    )
+    claim = f'PETROV wrote to REYES "{words.strip()}".'
+    ex, _ = extractor(
+        {
+            "claims": [
+                {"text": claim, "claim_type": "communication", "span": "PETROV wrote to REYES"}
+            ]
+        }
+    )
+    assert [c.text for c in ex.extract([para])] == [claim]

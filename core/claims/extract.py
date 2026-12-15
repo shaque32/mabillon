@@ -3,8 +3,9 @@
 Not on the alpha's critical path: the eval scores gold claims, and the expert can enter or
 edit claims by hand. `mabillon claims propose` (core/claims/propose.py) runs it so the expert
 starts from a proposed list. Fails closed per claim: a proposed claim is dropped unless it quotes a
-span of the paragraph verbatim (line breaks aside, see span_in) and every number in its text
-appears in the paragraph as written. A paragraph whose whole output is unusable yields no
+span of the paragraph verbatim (line breaks aside, see span_in), every double-quoted span in its
+text is in the paragraph as written (quotes_in), and every number in its text appears in the
+paragraph as written. A paragraph whose whole output is unusable yields no
 claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
 """
 
@@ -37,9 +38,25 @@ from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, Model
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
 MAX_CLAIMS_PER_PARAGRAPH = 20
-MAX_CLAIM_CHARS = 600
+MAX_CLAIM_CHARS = 1500  # v1.1 keeps a message's quote with its parties, app and time
 
 _TYPES = [t.value for t in ClaimType]
+
+
+_CLAIM_QUOTE = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'"})
+
+
+def _plain(s: str) -> str:
+    return " ".join(s.translate(_APOSTROPHES).split())
+
+
+def quotes_in(text: str, paragraph: str) -> bool:
+    """True if every double-quoted span in the claim appears in the paragraph character for
+    character (line breaks, spacing and apostrophe style aside): a claim never quotes words
+    the document did not write."""
+    para = _plain(paragraph)
+    return all(_plain(m.group(1)) in para for m in _CLAIM_QUOTE.finditer(text))
 
 
 def span_in(span: str, paragraph: str) -> bool:
@@ -181,6 +198,11 @@ class LocalClaimExtractor:
             if not span_in(c.span, paragraph.text):
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "span not verbatim in paragraph", call.id)
+                )
+                continue
+            if not quotes_in(text, paragraph.text):
+                self.drops.append(
+                    ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
                 )
                 continue
             invented = digit_runs(text) - digit_runs(paragraph.text)

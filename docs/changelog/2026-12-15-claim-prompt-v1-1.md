@@ -1,4 +1,4 @@
-## 2026-12-15: Claim proposal prompt v1.1 (signed by Arsh)
+## 2026-12-15: Claim proposal prompt v1.1, signed by Arsh (#305)
 - Changed: `core/audit/prompts/claims.md` v1.0 to v1.1, Arsh's exact wording ("approved"
   2026-12-15 07:10Z in the claim extraction validation thread). The claim extraction check
   (PR #298, case01/03-06, two Opus 5.5 passes) found that v1.0's "split sentences that join
@@ -8,17 +8,32 @@
   the records show (B4). v1.1 keeps one record's details in one claim, never allows a claim that
   names its record only as "the message", "the call" or "that text", keeps qualifiers, scope and
   negations, and types a claim by its strongest part. Only the prompt text changes; the
-  placeholder (`{paragraph}`), the output schema and the code are unchanged. The recorded
-  prompt version (content hash) changes for every new claim proposal.
+  placeholder (`{paragraph}`) and output schema are unchanged. The recorded prompt version
+  (content hash) changes for every new claim proposal. Two code checks in
+  `core/claims/extract.py` follow (Claude review): a proposed claim whose double-quoted words are
+  not in its paragraph as written (spacing, line breaks and apostrophe style aside) is dropped
+  ("quote not verbatim in paragraph"), since v1.1 puts a message's quote in most communication
+  claims and a tidied quote would be tested in place of the document's words; and the claim
+  length limit rises from 600 to 1,500 characters, so a claim that keeps a long quote with its
+  parties and time is not dropped as "wrong shape".
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 77 passed.
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 79 passed,
+  including a tidied quote dropped and a 750-character quote kept (both fail before); tests
+  matching claim, demo, extract, propose or changelog: 531 passed.
   `make eval` identical to main apart from the build's dirty flag (claim proposal is not on
   the eval's scored path). No model call, $0. Cloud container, Linux x86_64, 2026-12-15.
 - Open: unmeasured. v1.1 has not been run on any document; whether it meets bars B1-B6 is
   measured once, on the sealed re-measure set, after the reader fix (#300) and the Accept all
   guard (#301) merge, with Arsh's separate spend OK. case03-06 are spent for B3-B6. The guard
-  (#301) stays the code-side protection whatever the prompt does.
+  (#301) stays the code-side protection whatever the prompt does. Wording caveats from the
+  Claude review, left as signed (Arsh's exact wording is final): "every claim must say which
+  record it is about on its own" sits beside "do not add facts", so with only one paragraph in
+  view the model may name a sender or app the paragraph does not (code checks quotes, numbers
+  and the span, not names); "type by the strongest thing it says" sets no order between
+  identity, role, event and content_meaning; "one checkable fact" now sits beside "keep one
+  record's details together"; "I believe" kept verbatim gives first-person claims. The
+  re-measure on the sealed set will show which of these matter.
 - Affects: capabilities (the claims proposed from a document); no privacy, network or
   performance change; no customer-facing claim.
 - Status doc: pending: section 1 "Signed prompts on main": "claims v1.0" -> "claims v1.1 (signed
