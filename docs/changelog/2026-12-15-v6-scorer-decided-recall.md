@@ -22,12 +22,13 @@
   wrong, all were left unproven). The filler still reads only the row a claim names, so for
   those claims it now reads the opening part; the build logs them by id. Eval tooling and docs only: no file under `core/`.
 - Where: PR #294
-- Verified: tests/test_validation_card.py, tests/test_validation_score.py and
-  tests/test_score_leapp.py pass locally (156 tests); new tests cover decided recall, the
+- Verified: tests/test_validation_card.py, tests/test_validation_score.py,
+  tests/test_validation_run.py and tests/test_score_leapp.py pass locally (274 tests); new tests cover decided recall, the
   baseline, bar 4's wording under v5 and v6, pass 2's errors in bars 1 and 3, bar 10 at its edge
   (17 of 100 passes; 16 of 100, whose bound rounds to 10.1% but is under 10 of 99, fails; v5's
-  own 10 of 99 fails; a key short of 30 Supported fails) and an unknown plan refused before
-  anything is written. Not run on any v6 data (none exists yet).
+  own 10 of 99 fails; a key short of 30 Supported fails) an unknown plan refused before
+  anything is written, a pass 2 from another case refused, a partial pass 2 failing bars 1 and
+  3, and a split paragraph mapped to its opening part. Not run on any v6 data (none exists yet).
 - Open: the filler reads one stored row per claim, so a paragraph stored in parts is still
   read in part (now its opening part, before its tail); reading the whole paragraph is a filler
   change owed by the accuracy work, and v6's go/no-go needs 0 such claims. The v6
