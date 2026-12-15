@@ -9,6 +9,10 @@ false supported out of 12 reads as "up to 24%", not as "0%".
 
 - False supported: predicted SUPPORTED where gold is not SUPPORTED.
 - False contradicted: predicted CONTRADICTED where gold is not CONTRADICTED.
+- Decided recall: of the claims gold calls SUPPORTED or CONTRADICTED (the ones the records
+  settle), the share predicted the same way. Accuracy over all claims counts every gold UNPROVEN
+  claim a run leaves unproven as correct, so it is shown beside the always-Unproven baseline,
+  the accuracy a run that decides nothing would get (validation v6, Arsh's card 2026-12-15).
 - With --db, each false contradicted is attributed to what decided it (a failed check, by check
   name, or expert-accepted evidence), and each check type gets an outcome table. Gold is signed
   per claim, not per assumption, so the check table is a claim-level attribution: "failed on a
@@ -164,6 +168,7 @@ def build_card(
 
     correct = not_supported = fs = not_contradicted = fc = 0
     gold_contra = missed_contra = gold_supported = missed_supported = 0
+    decided_hits = gold_unproven = 0
     fs_basis: Counter[str] = Counter()
     fc_basis: Counter[str] = Counter()
     per_type: dict[str, Counter[str]] = {}
@@ -175,6 +180,13 @@ def build_card(
         if got == g.gold_verdict:
             correct += 1
             t["correct"] += 1
+        if g.gold_verdict == Verdict.UNPROVEN:
+            gold_unproven += 1
+        else:
+            t["decided"] += 1
+            if got == g.gold_verdict:
+                decided_hits += 1
+                t["decided_hits"] += 1
         if g.gold_verdict != Verdict.SUPPORTED:
             not_supported += 1
             t["not_supported"] += 1
@@ -217,6 +229,8 @@ def build_card(
         "predicted": sum(1 for g in gold if g.claim_id in by_id),
         "not_predicted": [g.claim_id for g in gold if g.claim_id not in by_id],
         "accuracy": rate(correct, len(gold)),
+        "unproven_baseline": rate(gold_unproven, len(gold)),
+        "decided_recall": rate(decided_hits, gold_supported + gold_contra),
         "false_supported": rate(fs, not_supported) | {"by_basis": dict(fs_basis)},
         "false_contradicted": rate(fc, not_contradicted) | {"by_basis": dict(fc_basis)},
         "missed_contradicted": rate(missed_contra, gold_contra),
@@ -225,6 +239,7 @@ def build_card(
             name: {
                 "n": c["n"],
                 "accuracy": rate(c["correct"], c["n"]),
+                "decided_recall": rate(c["decided_hits"], c["decided"]),
                 "false_supported": rate(c["false_supported"], c["not_supported"]),
                 "false_contradicted": rate(c["false_contradicted"], c["not_contradicted"]),
             }
@@ -271,6 +286,10 @@ def render_markdown(card: dict[str, Any]) -> str:
         "|---|---|",
         f"| Claims predicted | predicted {card['predicted']} of {card['claims']} |",
         f"| Verdict accuracy | {_fmt(card['accuracy'])} |",
+        "| Always-Unproven baseline (the accuracy of a run that decides nothing) |"
+        f" {_fmt(card['unproven_baseline'])} |",
+        "| Decided recall (gold supported or contradicted, predicted the same) |"
+        f" {_fmt(card['decided_recall'])} |",
         f"| False supported (gold not supported) | {_fmt(card['false_supported'])} |",
         f"| False contradicted (gold not contradicted) | {_fmt(card['false_contradicted'])} |",
         f"| Missed contradiction (gold contradicted) | {_fmt(card['missed_contradicted'])} |",
@@ -298,12 +317,12 @@ def render_markdown(card: dict[str, Any]) -> str:
         "",
         "## By claim type",
         "",
-        "| Claim type | n | Accuracy | False supported | False contradicted |",
-        "|---|---|---|---|---|",
+        "| Claim type | n | Accuracy | Decided recall | False supported | False contradicted |",
+        "|---|---|---|---|---|---|",
     ]
     for name, row in card["by_claim_type"].items():
         lines.append(
-            f"| {name} | {row['n']} | {_fmt(row['accuracy'])} | "
+            f"| {name} | {row['n']} | {_fmt(row['accuracy'])} | {_fmt(row['decided_recall'])} | "
             f"{_fmt(row['false_supported'])} | {_fmt(row['false_contradicted'])} |"
         )
     if card["checks"] is not None:

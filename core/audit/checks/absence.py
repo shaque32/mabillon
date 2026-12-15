@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_for_accounts,
+    owners_calls,
     parties,
     sentences,
     window_str,
@@ -33,7 +34,10 @@ from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 
 class AbsenceCheck(TemplateCheck):
     name = "absence"
-    version = "1.0.2"
+    # 1.1.0: a call on the phone that names only the other side is a call with the phone's
+    # owner when the phone's one confirmed device_owner stipulation makes one party its owner,
+    # as the time and caller checks read it (`owners_calls`): found, not left unplaced.
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -42,8 +46,11 @@ class AbsenceCheck(TemplateCheck):
         a, b = parties(data, p)
         a_ids, b_ids = data.account_ids(a.keys), data.account_ids(b.keys)
         on = ", ".join(p.channels) if p.channels else "every channel, calls included"
+        # a call-only absence reads calls alone, on every app (Claude review on #287)
+        calls_only = [c.strip().lower() for c in p.channels] == [CALL_CHANNEL]
+        kinds = "Calls on every app" if calls_only else f"Messages and calls on {on}"
         searched = (
-            f"Messages and calls on {on} between {a.describe()} and {b.describe()} in "
+            f"{kinds} between {a.describe()} and {b.describe()} in "
             f"{', '.join(sources) or 'no sources'}; window {window_str(p.window)}."
         )
         notes = a.notes + b.notes + zone_notes(data, p.window, sources)
@@ -62,20 +69,33 @@ class AbsenceCheck(TemplateCheck):
             )
 
         everyone = a_ids | b_ids
-        rows: list[Row] = messages_for_accounts(data, everyone) + calls_for_accounts(data, everyone)
+        # a call-only absence reads call rows alone: a message whose app is named "Call" (a
+        # UFDR source label) is no call (CodeRabbit on #287)
+        rows: list[Row] = calls_for_accounts(data, everyone)
+        if not calls_only:
+            rows = messages_for_accounts(data, everyone) + rows
         rows = [r for r in rows if r.source_id in sources and channel_ok(r, p.channels)]
         found: list[Row] = []
         unplaced: list[Row] = []
+        owner_rows = owners_calls(data, p, rows, [a_ids, b_ids])
         # A message in a chat with a party that names neither side, such as the phone's own
         # message in a LEAPP chat (Greptile on #264): it may be contact too.
         seen = {r.id for r in rows}
         rows += [
             r
             for r in incomplete_beside(data, everyone)
-            if r.id not in seen and r.source_id in sources and channel_ok(r, p.channels)
+            if r.id not in seen
+            and r.source_id in sources
+            and channel_ok(r, p.channels)
+            and (not calls_only or r.kind == "call")
         ]
         for r in rows:
-            if incomplete(r):
+            if r.id in owner_rows:
+                if r.ts_utc is None:
+                    unplaced.append(r)
+                elif in_window(r.ts_utc, p.window):
+                    found.append(r)
+            elif incomplete(r):
                 # A row with a party on it but no sender, or no recorded receiver (an import
                 # that names the other side of a phone's own message or call but not the
                 # phone's line): it may be contact, it may not. One a third party sent is not

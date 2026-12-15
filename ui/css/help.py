@@ -2,15 +2,19 @@
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py).
 
-Three sections divided by a hairline, prose kept under ~70 characters a line. The bug report's
-full text is folded under "Exactly what the file holds": every byte stays on the page.
+A row of links to the sections, then the sections divided by a hairline, prose kept under ~70
+characters a line. The bug report's full text is folded under "Exactly what the file holds":
+every byte stays on the page.
 """
 
 CSS = """
 /* Help: four ruled sections at a reading width. */
 .pg-help { max-width: 760px; }
 .pg-help section.hs { padding: var(--s5) 0 var(--s1); border-top: 1px solid var(--line); }
-.pg-help h1 + section.hs { border-top: 0; padding-top: 0; }
+.pg-help h1 + section.hs, .pg-help nav.onpage + section.hs { border-top: 0; padding-top: 0; }
+/* the row of links to the four sections, under the title */
+.pg-help nav.onpage { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4);
+  margin: 0 0 var(--s5); }
 .pg-help section.hs h2 { margin: 0 0 var(--s2); }
 .pg-help section.hs li::marker { color: var(--muted); }
 .pg-help section.words dl { display: grid; gap: var(--s1) var(--s5); margin: 0 0 var(--s3);

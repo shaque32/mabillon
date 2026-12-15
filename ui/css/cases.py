@@ -5,7 +5,8 @@ tokens in ui/theme.py.
 
 The cases page is the first screen after install: a ruled list of cases (still a <table>, which
 packaging/smoke_ui.py selects on), the cases folder as one muted line, then the form to make a
-case, whose "Make the case" is the page's one solid button. The two passphrase fields recede
+case. One button at most is solid (ui/pages.py cases_page): "Make the case" while there are no
+cases, or a lone case's Open. The two passphrase fields recede
 when "Encrypt this case" is unchecked (CSS :has(), no script; the server still checks them).
 """
 

@@ -438,7 +438,11 @@ class _Writer:
                     )
                 need = _NEEDS.get(a.kind, "It needs a passing check or an expert's acceptance.")
                 return None, f"Not established: {self.said(a)}. {e(need)}"
-            cov = _COVERED_AT.search(reason)
+            # the tier right after this assumption's own quoted text: the text can quote
+            # anything, "covered at tier derived by" included
+            head = f"'{a.text}' "
+            at = reason.find(head)
+            cov = _COVERED_AT.match(reason, at + len(head)) if at >= 0 else None
             if cov:
                 by = _TIERS.get(cov[1], cov[1].replace("_", " "))
                 return None, f"Shown by {e(by)}: {self.said(a)}."

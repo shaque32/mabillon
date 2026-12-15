@@ -55,6 +55,7 @@ from core.audit.invariants import InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.claims import guard as claim_guard
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -103,6 +104,7 @@ REPORT_SAID_CSS = (
     ".screen-said,.screen-back{margin:0 0 12px}.screen-said{font-size:.9em}"
     ".screen-said.err{color:#b3261e}"
     "@media print{.screen-said{display:none}}"
+    "@media print{.screen-back{display:none}}"  # the screen's links never print
 )
 
 
@@ -506,7 +508,14 @@ class App:
             return
         if self.case is None:
             return
-        key = (str(self.case.db), self.expert, req.path, tuple(sorted(req.query.items())))
+        # the card a conversation was opened from is the screen's way back, not part of the
+        # view: it is neither stored nor counted as a field the page does not read
+        query = {
+            k: v
+            for k, v in req.query.items()
+            if not (req.path == "/selection/context" and k == "from")
+        }
+        key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()
         if self._last_view is not None and self._last_view[0] == key:
             if now - self._last_view[1] <= activity.REFRESH:
@@ -522,7 +531,7 @@ class App:
                 f"expert:{self.expert}" if self.expert else None,
                 req.path,
                 session=self.session,
-                query=req.query,
+                query=query,
                 listed=listed,
             )
         except db.Error as err:  # busy past the timeout, or a full disk: say so, never hide it
@@ -617,7 +626,13 @@ class App:
             body = pages.claim_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
-            draft, self._claim_draft = self._claim_draft, None
+            # a refused add refills the form once; with no name yet it is kept, since saving
+            # the name reloads this page and the typed claim must still be there
+            draft = self._claim_draft
+            if draft is not None and draft.get("case") != str(self.case.db):
+                draft = self._claim_draft = None  # typed in another case: never shown here
+            if self.expert:
+                self._claim_draft = None
             return self._html(pages.new_claim_page(conn, page, draft))
         if p == "/evidence":
             body = pages.evidence_page(conn, page, req.query.get("id", ""))
@@ -635,7 +650,9 @@ class App:
         if p == "/selection":
             return self._html(selection_pages.selection_page(conn, page, self._timeline()))
         if p == "/selection/context":
-            body = selection_pages.context_page(conn, page, req.query.get("id", ""))
+            body = selection_pages.context_page(
+                conn, page, req.query.get("id", ""), req.query.get("from", "")
+            )
             return self._html(body) if body else self._not_found(page, "no such message")
         if p == "/request-letter":
             return self._html(restore_pages.letter_page(conn, page))
@@ -691,14 +708,19 @@ class App:
             download = req.query.get("download") == "1" or p == "/report.html"
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
-                # On screen only: a way back into the app and a way to save it.
-                body = body.replace(
-                    "<h1>Mabillon claims report</h1>",
+                # On screen only: a way back into the app and a way to save it, at the top and
+                # again at the end, so a reader at the foot of a long report need not scroll up.
+                links = (
                     "<p class='screen-only screen-back'><a href='/'>Back to the "
                     "case</a> · <a href='/report?download=1'>Save this report (HTML)</a></p>"
-                    f"{report_said(page.flash)}<h1>Mabillon claims report</h1>",
+                )
+                body = body.replace(
+                    "<h1>Mabillon claims report</h1>",
+                    f"{links}{report_said(page.flash)}<h1>Mabillon claims report</h1>",
                     1,
                 )
+                head, end, tail = body.rpartition("</body>")
+                body = f"{head}{links}{end}{tail}" if end else body
             resp = self._html(body)
             if download:
                 name = _report_file_name(case.name, made)
@@ -767,6 +789,11 @@ class App:
         if handler is None:
             return self._not_found(self._page(), "no such action")
         try:
+            if req.path == "/claim/add" and self.case is not None:
+                # What the expert typed is kept for the form if anything refuses it, a
+                # running job included. It belongs to this case and is shown in no other.
+                self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
+                self._claim_draft["case"] = str(self.case.db)
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
@@ -994,8 +1021,10 @@ class App:
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits)."""
-        shown = [c for c in f.get("claims", "").split(",") if c]
+        proposed after the page was drawn was not read, so it waits), except a communication
+        or timing claim that names no record of its own (core/claims/guard.py), which waits to
+        be decided one by one."""
+        shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
             for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")
@@ -1003,19 +1032,32 @@ class App:
         }
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
+        held: list[str] = []  # name no record of their own (core/claims/guard.py): one by one
         for cid in shown:
-            if cid in still:
-                actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+            if cid not in still:
+                continue
+            text, kind = conn.execute(
+                "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
+            ).fetchone()
+            if claim_guard.names_no_record(text, kind):
+                held.append(cid)
+                continue
+            actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+        done = len(still) - len(held)
         left = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-        return f"Accepted {len(still)} claim{'s' if len(still) != 1 else ''} as written." + (
-            f" {left} more proposed since that page was drawn; decide on them below."
-            if left
-            else ""
-        )
+        out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
+        if held:
+            out += (
+                f" {len(held)} left for you to decide one by one:"
+                f" {', '.join(_named(conn, c) for c in held)}. Each has no quote, clock time,"
+                " telephone number, account or file name of its own to say which record it"
+                " means. Accept it as written, edit it, or remove it."
+            )
+        if (newer := left - len(held)) > 0:
+            out += f" {newer} more proposed since that page was drawn; decide on them below."
+        return out
 
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        # What the expert typed is kept for the form if anything below refuses it.
-        self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
         cid = f.get("id", "").strip()
         text = f.get("text", "").strip()
         if not cid or not text:
