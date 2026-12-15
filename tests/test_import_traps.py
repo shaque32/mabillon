@@ -457,3 +457,45 @@ def test_a_copy_across_a_two_second_slot_is_still_found(tmp_path):
         ),
     )
     assert len(_bodies(conn)) == 1 and len(p["ufdr"]["held_twice"]) == 1
+
+
+# ---------------------------------------------------------------- 3. call length: absent is NULL
+
+# P1 (PR D, signed 12-09) fails an "answered" claim when every call between the two sides has a
+# recorded length under 1 s, so a length the source does not state must be stored NULL, never 0.
+# Measured 12-15: Android 12/13 Reader 7.48 write no Duration field on Missed and Rejected rows
+# (stored NULL); iOS 15 writes '00:00:00' on Missed and NotEstablished rows (stored 0).
+
+
+def _ufdr_call(duration: str | None) -> str:
+    return model(
+        "Call",
+        field("Direction", "Incoming"),
+        field("Status", "Missed"),
+        ts_field("TimeStamp", T),
+        field("Duration", duration, "TimeSpan") if duration is not None else "",
+        many("Parties", [party(*SAM, role="From"), party(*OWNER, role="To")]),
+    )
+
+
+def test_a_ufdr_call_with_no_length_stores_null_and_a_stated_zero_stores_zero(tmp_path):
+    xml = report_xml({"Call": [_ufdr_call(None), _ufdr_call(""), _ufdr_call("00:00:00")]})
+    path = write_package(tmp_path / "len.ufdr", xml)
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    got = dict(conn.execute("SELECT locator, duration_s FROM calls"))
+    assert got == {"Call[1]": None, "Call[2]": None, "Call[3]": 0}
+
+
+@pytest.mark.parametrize(("cell", "want"), [(None, None), ("", None), ("  ", None), ("0", 0),
+                                            ("00:00:00", 0), (0, 0), ("00:01:04", 64)])  # fmt: skip
+def test_every_importer_reads_an_absent_length_as_unknown(cell, want):
+    """Cellebrite Excel and PDF (shared parse_duration), AXIOM and LEAPP: blank is None."""
+    from core.ingest import axiom, leapp
+    from core.ingest.cellebrite_common import parse_duration
+
+    assert parse_duration(cell) == want
+    assert axiom._duration(cell) == want
+    assert leapp._seconds(cell) == want
+    if cell is None or (isinstance(cell, str) and (cell == "" or cell.isdecimal())):
+        assert leapp._whole_seconds(cell) == want  # seconds-only columns

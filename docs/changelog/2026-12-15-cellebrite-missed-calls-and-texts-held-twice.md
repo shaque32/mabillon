@@ -28,7 +28,9 @@
   runs on records patched to the new import: verdicts unchanged, 0 false Supported, 0 false
   Contradicted; 9 claims cite fewer copy rows, same outcomes. `make eval` unchanged (case01
   model-free 1.00, unreviewed 0.70, hostile pass, case02 aggregate 0.90, 0 false supported).
-  tests/test_import_traps.py (29 tests; the trap tests fail on main), ingest suites pass.
+  tests/test_import_traps.py (37 tests; the trap tests fail on main), ingest suites pass.
+  Call length: an absent length is stored NULL, never 0, in every importer (tests); Android
+  12/13 Reader writes no Duration on Missed and Rejected rows (NULL), iOS 15 writes 00:00:00 (0).
 - Open: Not compared with Cellebrite Reader's own counts (gate 5a still waived). Google
   Messages' conversation-start rows (an empty text, no sender, direction unknown; Android 13:
   65) still import as messages. Voicemail still imports with direction unknown and iMessage vs
