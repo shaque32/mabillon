@@ -91,10 +91,17 @@ class Walk:
     """The browser page, with the counts a step reports."""
 
     def __init__(
-        self, page: Page, base: str, inputs: Path, shots: Path | None, expect_pause: bool
+        self,
+        page: Page,
+        base: str,
+        inputs: Path,
+        shots: Path | None,
+        expect_pause: bool,
+        claims: int | None = None,
     ) -> None:
         self.page, self.base, self.inputs, self.shots = page, base, inputs, shots
         self.expect_pause = expect_pause  # the stand-in pauses the first audit once
+        self.claims = claims  # how many claims the case's AI must propose, when known
         self.recovery_key = ""  # as shown once when the case was made
         self.review_url = ""  # the claim the review step confirmed
         self.problems: list[str] = []
@@ -269,6 +276,8 @@ def step_claims(w: Walk) -> None:
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
     m = re.search(r"Accept all (\d+) proposed claims?", w.text())
     need(m, "the Accept all button does not say how many claims it accepts")
+    if w.claims is not None:
+        need(int(m.group(1)) == w.claims, f"{m.group(1)} claims proposed, wanted {w.claims}")
     w.submit(proposed)
     # Accept all leaves a communication or timing claim that names no record of its own (no
     # quote, clock time, number, account or file name) for the examiner, with a plain note.
@@ -457,6 +466,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the server pauses the first audit (stand-in --cloud-pause-after): resume it",
     )
+    p.add_argument(
+        "--claims",
+        type=int,
+        help="how many claims must be proposed (the stand-in proposes case01's 20 signed ones)",
+    )
     p.add_argument("--chrome", action="store_true", help="use this machine's Google Chrome")
     p.add_argument("--executable", help="a Chromium binary to use instead of Playwright's own")
     a = p.parse_args(argv)
@@ -471,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.set_default_timeout(30_000)
         page.goto(launch)
-        w = Walk(page, a.base, a.inputs, a.out, a.expect_pause)
+        w = Walk(page, a.base, a.inputs, a.out, a.expect_pause, a.claims)
         try:
             for name in STEPS[: STEPS.index(a.until) + 1]:
                 w.run(name, STEPS_BODY[name])

@@ -47,7 +47,7 @@ matters).
 | 2 | Start a new case for this matter, protected with a passphrase. | Case made; recovery key written down somewhere away from the screen |
 | 3 | Add the government's affidavit and the two phone reports from the zip. | Three files listed with their hashes |
 | 4 | Set the case to use cloud AI, as the protective order allows it, and add the key you were given. | Fast chosen, attestation ticked, key saved |
-| 5 | Get the claims out of the affidavit. Keep the ones that are real claims. | Claims accepted (any number) |
+| 5 | Get the claims out of the affidavit. Keep the ones that are real claims. | Claims accepted (any number), including any that Accept all left to decide one by one (it says how many and why) |
 | 6 | Item 1 (the iPhone) was used by Daniel Petrov and Item 2 (the Samsung) by Marcus Reyes. Record that. | Both users stipulated |
 | 7 | Run the audit. | Audit finished (the wait is not hands-on time) |
 | 8 | Pick a claim marked "Support found: do you agree?". Decide on its evidence and finalize its verdict. | Evidence accepted or dismissed with a reason; verdicts re-run; verdict confirmed or overridden |
