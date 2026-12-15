@@ -483,6 +483,7 @@ def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps
     assert result["pass"] and result["verdict"] == "pass" and result["seed"] == 7
     assert result["fields"]["message"] == list(import_check.FIELDS["message"])
     assert result["common_mode_limit"] and result["plain_python"]
+    assert result["plain_report_member"].endswith("report.xml")
     with pytest.raises(SystemExit):
         import_check.main(["ufdr", str(traps), "cli", "--seed", "7"])
 

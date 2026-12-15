@@ -956,7 +956,8 @@ def check_ufdr(
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
-            "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
+            "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,
+            "plain_report_member": rows["_member"][0]["name"]}  # fmt: skip
 
 
 # ---------------------------------------------------------------- LEAPP
