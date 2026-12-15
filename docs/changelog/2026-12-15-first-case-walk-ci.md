@@ -16,15 +16,18 @@
   passphrase refused, and the case opened with the passphrase and again with the recovery key,
   with the confirmed verdict still there. Any page error, console error, failed request or HTTP
   error fails it. Each step's time, clicks and page loads go to the run's summary, with a
-  screenshot per step and the saved report as an artifact. No product code changes.
+  screenshot per step and the saved report as an artifact. The same walk also runs on the
+  installed copy, served by the installed app's own Python, packages and files: in the Windows
+  installer's fresh-runner smoke test (`windows-installer.yml`) and in the Mac clean install
+  (`clean-install.yml`). No product code changes.
 - Where: PR #295
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New
   `tests/test_first_case_standin.py` (3 tests) keeps the stand-in's scripted claims, assumptions
-  and labels matched to the signed key. Windows CI result: see the PR's checks.
-- Open: the stand-in makes this a test of the examiner's path, not of accuracy. It runs from a
-  source checkout, not an installed copy (planned next: the same walk in the Windows and Mac
-  clean-install jobs). Chromium only: not the Windows app window (WebView2) or Safari. A key with
+  and labels matched to the signed key. Windows, Mac and installed-copy results: see the PR's
+  checks.
+- Open: the stand-in makes this a test of the examiner's path, not of accuracy. Chromium only:
+  not the Windows app window (WebView2) or Safari. A key with
   no credit, a full disk and stop-then-resume by the Stop button are not walked here (the last is
   covered by `tests/test_start_case.py`). Click counts are a baseline for the human first-case
   test, not a usability measure.
@@ -32,4 +35,5 @@
 - Status doc: pending: section 10, after the CI paragraph's first sentence, add "A first-case
   workflow (`first-case`, Ubuntu and Windows) walks an examiner's first case in headless
   Chromium against the real screen with scripted model answers, from a new encrypted case to the
-  saved report and unlocking with the recovery key (#295)."
+  saved report and unlocking with the recovery key, from a source checkout and from the installed
+  copy on Windows and Mac (#295)."
