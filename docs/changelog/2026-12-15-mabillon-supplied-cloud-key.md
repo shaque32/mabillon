@@ -8,22 +8,32 @@
     case, encrypted with the case's key" (sealed as before). Before, a key pasted in an encrypted
     case was always sealed in that case only, so with encryption on by default an examiner
     pasted it again for every case. Saving for every case drops a key sealed in that case, which
-    would otherwise win over the new one. `save_key(..., every_case=True)` in `core/llm/cloud.py`.
+    would otherwise win over the new one. A case that already holds a sealed key pre-selects
+    "Only this case", and a form sent without a choice keeps sealing there, so a replaced key
+    never moves out of the case's encryption unnoticed. cloud.json is written through a unique
+    owner-only temporary file, so two saves at once never share one and a stale one is never
+    reused. `save_key(..., every_case=True)` in `core/llm/cloud.py`.
   - The form's text says "The key Mabillon gave you, or your firm's own key if its Anthropic
     account has zero data retention in writing" (was "Your own key, from your firm's Anthropic
     account"). The signed attestation text is unchanged.
   - With no key saved, the message is "no cloud key is saved yet: paste it in Set up" (was a line
     naming `MABILLON_ANTHROPIC_API_KEY` and the config file path, shown on Set up, in the run's
-    config and in the report).
+    config and in the report). The command line (`mabillon audit`, `claims propose`,
+    `hickman_run --cloud`) adds a line naming the variable.
   - A cloud call that fails now pauses with one plain sentence: key not accepted (401), refused
     for the model (403), spending limit reached, rate limited (429), Anthropic busy or down (5xx),
-    no connection. The error type and HTTP status follow in brackets; the API's error body no
-    longer reaches the screen (`plain_failure`). The audit log is unchanged.
+    no connection; a key from the environment is to be changed there. The error type, HTTP
+    status and Anthropic's request id follow in brackets. A known failure no longer shows the
+    API's error body; a failure of no known kind still shows its first 200 characters, any key
+    in it blanked (`plain_failure`). The audit log is unchanged, and as before it does not hold
+    the error of a call that got no answer.
   - Bug reports are withheld if they contain an `sk-ant-` key (second line of defense; the
     report never included the key).
   - Privacy text names the supplied key, in Arsh's approved wording (2026-12-15 07:08Z):
     `docs/SECURITY_PRIVACY.md` cloud key bullet, the opening of `docs/install.md` and of
-    `docs/PILOT_ONBOARDING.md`; the `core/llm/cloud.py` module docstring says the same.
+    `docs/PILOT_ONBOARDING.md`. The same sentence goes in `docs/install-mac.md`, and
+    `docs/ARCHITECTURE.md` and the `core/llm/cloud.py` and `core/casework/cloud.py` docstrings
+    no longer say the key is the expert's own.
 - Where: PR #302
 - Verified: new `tests/test_key_sweep.py` plants one key and searches every output for it: a full
   cloud run of synthetic case01 through `eval/validation/hickman_run.py` that finishes (case

@@ -3653,9 +3653,11 @@ def cloud_section(
             "/cloud/key",
             (
                 "<fieldset class='checks'><legend>Use it for</legend>"
-                "<label><input type='radio' name='scope' value='computer' checked> Every case "
-                "on this computer</label><label><input type='radio' name='scope' value='case'> "
-                "Only this case, encrypted with the case's key</label></fieldset>"
+                "<label><input type='radio' name='scope' value='computer'"
+                f"{'' if key_from == 'case' else ' checked'}> Every case on this computer</label>"
+                "<label><input type='radio' name='scope' value='case'"
+                f"{' checked' if key_from == 'case' else ''}> Only this case, encrypted with the "
+                "case's key</label></fieldset>"
                 if encrypted
                 else ""
             )

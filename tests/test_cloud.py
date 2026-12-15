@@ -1203,13 +1203,14 @@ def _named(name: str, msg: str, status: int | None = None) -> Exception:
         (_named("InternalServerError", "overloaded", 529), "busy or down"),
         (_named("APIConnectionError", "Connection error."), "could not reach Anthropic"),
         (_named("APITimeoutError", "Request timed out."), "could not reach Anthropic"),
-        (_named("BadRequestError", "something else", 400), "the cloud call failed"),
     ],
 )
-def test_a_failed_call_reads_in_plain_words_without_the_api_body(err, words):
+def test_a_failed_call_reads_in_plain_words_without_the_api_body(err, words, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
     plain = cloud.plain_failure(err)
     assert words in plain
-    assert str(err) not in plain  # the API's body never reaches the screen
+    assert str(err) not in plain  # a known failure's body never reaches the screen
     assert plain.endswith(
         f"({type(err).__name__}"
         + (f", HTTP {err.status_code})" if err.status_code is not None else ")")
@@ -1261,3 +1262,41 @@ def test_a_stale_temporary_file_never_lends_the_key_its_mode(tmp_path, monkeypat
     assert cloud.load_config(path).api_key == KEY
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_an_unknown_failure_keeps_the_apis_message_with_any_key_blanked(monkeypatch):
+    err = _named("NotFoundError", "model: claude-old not found for sk-ant-api03-SECRET_x", 404)
+    err.request_id = "req_011abc"  # type: ignore[attr-defined]
+    plain = cloud.plain_failure(err)
+    assert "the cloud call failed: model: claude-old not found" in plain
+    assert "SECRET" not in plain and "sk-ant-..." in plain
+    assert plain.endswith("(NotFoundError, HTTP 404, request req_011abc)")
+    long = _named("BadRequestError", "x" * 500, 400)
+    assert len(cloud.plain_failure(long)) < 300
+
+
+def test_a_rejected_key_from_the_environment_says_where_to_change_it(monkeypatch):
+    monkeypatch.setenv(cloud.KEY_ENV, "sk-ant-env-0123456789abcdef")
+    plain = cloud.plain_failure(_named("AuthenticationError", "bad", 401))
+    assert f"change the key in {cloud.KEY_ENV}" in plain and "Set up" not in plain
+    monkeypatch.delenv(cloud.KEY_ENV)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    assert "save a new key in Set up" in cloud.plain_failure(
+        _named("AuthenticationError", "b", 401)
+    )
+
+
+def test_saves_never_share_a_temporary_file(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+    a, b = cloud._new_owner_only(path), cloud._new_owner_only(path)
+    try:
+        assert a[1] != b[1] and a[1].parent == b[1].parent == tmp_path
+        if os.name != "nt":
+            assert stat.S_IMODE(a[1].stat().st_mode) == 0o600
+    finally:
+        for fd, name in (a, b):
+            os.close(fd)
+            name.unlink()
+    cloud.save_key(KEY, path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cloud.json"]  # no temporary file left

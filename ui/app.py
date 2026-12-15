@@ -1566,8 +1566,11 @@ class App:
             raise ReviewError("that key is too short or has a space in it: paste the whole key")
         case_db = self.case.db if self.case is not None else None
         # An encrypted case asks where the key goes; every case on this computer is the default,
-        # so a pilot examiner pastes the key Mabillon gave them once, not once per case.
-        every_case = f.get("scope", "computer") != "case"
+        # so a pilot examiner pastes the key Mabillon gave them once, not once per case. A case
+        # that already holds a sealed key keeps sealing unless "every case" is chosen, so a key
+        # replaced without a choice never moves out of the case's encryption.
+        sealed_now = self._cloud_key_source() == "case"
+        every_case = f.get("scope", "case" if sealed_now else "computer") == "computer"
         try:
             where = cloud_llm.save_key(
                 key, self.cloud_config, case_db=case_db, every_case=every_case

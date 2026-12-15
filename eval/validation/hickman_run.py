@@ -1681,7 +1681,10 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     if a.cloud and not a.fake:
         from core.llm import cloud
 
-        cfg = cloud.load_config()
+        try:
+            cfg = cloud.load_config()
+        except cloud.CloudConfigError as e:
+            raise SystemExit(f"--cloud: {e}. {cloud.NO_KEY_CLI}") from None
         cfg = cloud.CloudConfig(
             api_key=cfg.api_key, model=a.cloud, effort=a.effort or cloud.DEFAULT_EFFORT
         )

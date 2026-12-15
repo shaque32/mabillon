@@ -1,4 +1,4 @@
-"""The one cloud model in core/: Claude as the stance labeler, on the expert's own key.
+"""The one cloud model in core/: Claude, on the key the expert saved (Mabillon's or the firm's).
 
 This is the only file in core/ that makes a network call, and it is used only by the stance
 labeler (core/audit/stance.py), only for a case the expert attested may use cloud AI
@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -98,8 +100,10 @@ class CloudConfigError(RuntimeError):
 
 
 # The start of the message when no key is saved anywhere. It reaches the examiner's screen (Set
-# up), the run's config and the report, so it names no variable or file; docs/install.md has those.
+# up), the run's config and the report, so it names no variable or file; the command line adds
+# NO_KEY_CLI, and docs/SECURITY_PRIVACY.md names both.
 NO_KEY = "no cloud key is saved yet"
+NO_KEY_CLI = f"From the command line, set {KEY_ENV} or save a key in Set up."
 
 
 class CloudError(RuntimeError):
@@ -134,15 +138,25 @@ RETRY_STATUS = frozenset({408, 409, 429})
 ASK_KEY_GIVER = "ask whoever gave you the key (Mabillon, for a pilot key)"
 
 
+_KEY_TEXT = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+
+
 def plain_failure(e: BaseException) -> str:
     """One plain sentence for a failed API call: what happened and what the examiner can do,
-    then the error's type and HTTP status in brackets for support. Never the error's body."""
+    then, in brackets for support, the error's type, HTTP status and Anthropic's request id. Only
+    a failure of no known kind adds the API's own message (its first 200 characters, any key in
+    it blanked), since there is nothing else to go on."""
     status = getattr(e, "status_code", None)
     name = type(e).__name__
     text = str(e).lower()
     if status == 401 or name == "AuthenticationError":
+        fix = (
+            f"change the key in {key_env_in_use()}"
+            if key_from_environment()
+            else "save a new key in Set up"
+        )
         say = (f"Anthropic did not accept the cloud key; it may be mistyped, turned off or "
-               f"expired. Save a new key in Set up, or {ASK_KEY_GIVER}")  # fmt: skip
+               f"expired. To fix it, {fix}, or {ASK_KEY_GIVER}")  # fmt: skip
     elif status == 403 or name == "PermissionDeniedError":
         say = f"Anthropic refused this key for this model; {ASK_KEY_GIVER}"
     elif status == 402 or any(w in text for w in ("credit balance", "usage limit", "spend limit")):
@@ -155,9 +169,12 @@ def plain_failure(e: BaseException) -> str:
     elif "Connection" in name or "Timeout" in name:
         say = "Mabillon could not reach Anthropic; check the internet connection, then resume"
     else:
-        say = "the cloud call failed"
+        detail = _KEY_TEXT.sub("sk-ant-...", " ".join(str(e).split()))[:200]
+        say = f"the cloud call failed: {detail}" if detail else "the cloud call failed"
     code = f", HTTP {status}" if isinstance(status, int) else ""
-    return f"{say} ({name}{code})"
+    rid = getattr(e, "request_id", None)
+    req = f", request {rid}" if isinstance(rid, str) and rid else ""
+    return f"{say} ({name}{code}{req})"
 
 
 def is_retryable(e: BaseException) -> bool:
@@ -260,8 +277,7 @@ def remove_key(path: Path | None = None, case_db: Path | None = None) -> str | N
         path = path or config_path()
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("api_key", None)
-        tmp = path.with_name(f".{path.name}.tmp")
-        fd = _new_owner_only(tmp)
+        fd, tmp = _new_owner_only(path)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
@@ -269,12 +285,13 @@ def remove_key(path: Path | None = None, case_db: Path | None = None) -> str | N
     return None
 
 
-def _new_owner_only(tmp: Path) -> int:
-    """A fresh file readable by this user only (0600 on a Mac or Linux; on Windows the mode is
-    ignored and the folder's permissions apply). A stale temporary file from a crash is removed
-    first, since opening it again would keep whatever mode it had."""
-    tmp.unlink(missing_ok=True)
-    return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def _new_owner_only(path: Path) -> tuple[int, Path]:
+    """A new temporary file beside path, readable by this user only (0600 on a Mac or Linux; on
+    Windows the mode is ignored and the folder's permissions apply). Its name is unique, so two
+    saves at once never write the same file, and a stale one from a crash is never reused with
+    whatever mode it had."""
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    return fd, Path(name)
 
 
 def key_from_environment() -> bool:
@@ -325,8 +342,7 @@ def save_key(
             data = {}
     data["api_key"] = key
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = _new_owner_only(tmp)
+    fd, tmp = _new_owner_only(path)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, path)

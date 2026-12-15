@@ -4,7 +4,7 @@ Mabillon runs on your own Mac. Your files and the case database stay on it, and 
 telemetry. For each case you choose at setup where the AI runs: on this computer, or with cloud AI
 (Claude Opus 5.5, through Anthropic), recommended for an ordinary case when its protective order
 allows it (see "Cloud AI for this case" on the setup screen). With cloud AI, text goes to Anthropic
-one question at a time under your own key, for example a paragraph of the government's document, or
+one question at a time under the key Mabillon gives you (or your firm's own), for example a paragraph of the government's document, or
 the claim, the assumption, the record and up to 20 messages either side, with their senders'
 handles, numbers and saved names. A file or the case database is never sent. Its open limits
 (retention at Anthropic unverified by Mabillon, a key that is sealed only when saved into an
