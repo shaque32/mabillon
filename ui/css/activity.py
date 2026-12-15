@@ -53,7 +53,8 @@ CSS = """
   .pg-activity .trail td:nth-child(6) { grid-area: 1 / 3; text-align: right; }
   .pg-activity .trail td:nth-child(4) { grid-area: 2 / 1 / 3 / 4; white-space: normal; }
   .pg-activity .trail td:nth-child(3) { grid-area: 3 / 1 / 4 / 4; color: var(--muted); }
-  .pg-activity .trail td:nth-child(5) { grid-area: 4 / 1 / 5 / 4; }
+  .pg-activity .trail td:nth-child(5) { grid-area: 4 / 1 / 5 / 4; min-width: 0;
+    overflow-wrap: anywhere; }  /* a long evidence id wraps instead of widening the page */
   .pg-activity .trail td:nth-child(5):empty { display: none; }
 }
 """
