@@ -846,9 +846,9 @@ class Tracer:
                         f"{d} on {body[:40]!r} at {lt.group(1)}",
                         "no cell of the original row states a direction",
                     )
-                elif d in ("incoming", "outgoing") and not any(
-                    _direction(row) in (None, d) for row in rows
-                ):
+                # a copy of the message that states no direction (a UFDR text held twice)
+                # neither agrees nor disagrees: only the stated ones are compared
+                elif d in ("incoming", "outgoing") and d not in {_direction(r) for r in rows}:
                     rep.add(
                         WRONG_VALUE,
                         page,
