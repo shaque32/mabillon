@@ -16,7 +16,12 @@
   an Android voicemail row imports, with a length of 2 to 76 s on the public phones that may be
   the recording's) never passes a stated length or "answered": a fitting row of that kind
   holds the check open and is cited (`_not_connected`; overseer, 2026-12-15, until call kinds
-  mark voicemail). On main such a row could pass a stated length (v5 V164 did).
+  mark voicemail). On main such a row could pass a stated length (v5 V164 did). Such a row
+  (missed, direction unknown or no direction) that may be the claim's call (between the two
+  sides with no usable time, naming one side only, or naming no side) also keeps a length fail
+  from standing whatever its length, since its length may be a voicemail's; a row logged as
+  incoming or outgoing of another length still does not. Decided: a sideless direction-unknown
+  row of 0 s holds "answered" open too (Grok round 1 on #304).
   Assumption filler 18 to 19 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,

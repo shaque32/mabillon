@@ -292,7 +292,18 @@ class TimeCheck(TemplateCheck):
         # hold the claim's call (Claude review 2 on #304).
         if not apps and any(apps_not_read(data, sid, {_NATIVE_CALL_LOG}) for sid in sources):
             return None
-        if any(r.ts_utc is None and may_fit(r) for r in between):
+
+        # A missed or direction-unknown row that may be the claim's call holds it open whatever
+        # its length, which may be a voicemail's (Grok round 1 on #304); a connected row of
+        # another length does not.
+        def may_be_it(r: Row) -> bool:
+            return may_fit(r) or r.id in odd
+
+        candidates = [
+            r for r in [*between, *pool, *calls_with_no_side(data, sources)] if r.kind == "call"
+        ]
+        odd = _not_connected(data, candidates)
+        if any(r.ts_utc is None and may_be_it(r) for r in between):
             return None
         # With one party every row naming it is already between the two sides.
         a_ids, b_ids = party_ids if len(party_ids) == 2 else (set(), set())
@@ -304,14 +315,15 @@ class TimeCheck(TemplateCheck):
             and incomplete(r)
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, window))
-            and may_fit(r)
+            and may_be_it(r)
         ]
         # With one party and the phone, a call on the phone's log with one side blank (a
         # withheld number) may be that party's call (Claude review on #304).
         one_side = [] if len(party_ids) == 2 else _calls_with_one_side(data, sources)
         if any(
-            (ts is None or in_window(ts, window)) and (dur is None or lo <= dur <= hi)
-            for ts, dur in one_side
+            (ts is None or in_window(ts, window))
+            and (dur is None or lo <= dur <= hi or direction not in _CONNECTED)
+            for ts, dur, direction in one_side
         ):
             return None
         # A call another app placed through the phone's call service imports with app
@@ -321,7 +333,7 @@ class TimeCheck(TemplateCheck):
             for r in calls_with_no_side(data, sources)
             if (not apps or r.app.strip().lower() in apps | {"unknown"})
             and (r.ts_utc is None or in_window(r.ts_utc, window))
-            and may_fit(r)
+            and may_be_it(r)
         ]
         if unplaced or sideless:
             return None
@@ -342,13 +354,13 @@ class TimeCheck(TemplateCheck):
 
 def _calls_with_one_side(
     data: CaseData, sources: list[str]
-) -> list[tuple[datetime | None, int | None]]:
-    """(time, length) of every call on the sources whose only side set is one of the phone's
-    own accounts: the other side (a withheld number) may be anyone."""
+) -> list[tuple[datetime | None, int | None, str | None]]:
+    """(time, length, direction) of every call on the sources whose only side set is one of the
+    phone's own accounts: the other side (a withheld number) may be anyone."""
     return [
-        (_ts(ts), dur)
-        for ts, dur in data.conn.execute(
-            "SELECT c.ts_utc, c.duration_s FROM calls c JOIN accounts a"
+        (_ts(ts), dur, direction)
+        for ts, dur, direction in data.conn.execute(
+            "SELECT c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
             " ON a.id = COALESCE(c.from_account_id, c.to_account_id)"
             " WHERE (c.from_account_id IS NULL) != (c.to_account_id IS NULL)"
             " AND a.device_id IS NOT NULL"
@@ -363,6 +375,10 @@ def _calls_with_one_side(
 _NATIVE_CALL_LOG = "unknown"
 
 
+# the directions of a call the phone logged as connected one way or the other
+_CONNECTED = frozenset({"incoming", "outgoing"})
+
+
 def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
     """The ids of call rows the phone logged as neither incoming nor outgoing."""
     ids = [r.id for r in rows if r.kind == "call"]
@@ -370,7 +386,7 @@ def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
         return set()
     found = data.conn.execute(
         "SELECT id FROM calls WHERE id IN (SELECT value FROM json_each(?))"
-        " AND direction NOT IN ('incoming', 'outgoing')",
+        " AND (direction IS NULL OR direction NOT IN ('incoming', 'outgoing'))",
         (json.dumps(ids),),
     )
     return {cid for (cid,) in found}

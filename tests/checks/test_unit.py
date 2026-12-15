@@ -1295,6 +1295,9 @@ def test_a_call_that_may_be_the_claims_and_may_fit_keeps_a_length_open(frm, to, 
 def test_a_call_whose_length_is_known_not_to_fit_never_keeps_it_open(frm, to, ts, dur) -> None:
     conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
     _side_call(conn, "call:p1:m", frm, to, ts, dur)
+    # logged as connected, so its length is the call's (a row logged as neither way holds it
+    # open whatever its length; Grok round 1 on #304)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:m'")
     r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
               device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
@@ -1415,3 +1418,44 @@ def test_the_phone_s_own_owner_with_that_phone_is_one_side_not_two() -> None:
     r = check(conn, "record_time", person_ids=[B], device_ids=["dev:p1"], channels=["call"],
               **_P1)  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# Grok round 1 on #304: a missed or direction-unknown row that may be the claim's call holds
+# a length open whatever its length (it may be a voicemail's); a connected one of another
+# length does not.
+_P1_20_40 = dict(duration_s=(20, 40), window=_P1_WINDOW, channels=["call"])
+
+
+@pytest.mark.parametrize(
+    ("people", "frm", "to", "odd"),
+    [
+        ([A, B], None, None, "unknown"),  # no side at all
+        ([B], None, "a:p1:own", "unknown"),  # one party; the phone's line, other side withheld
+        ([A, B], "a:p1:b", None, "missed"),  # Bee's call that names no receiver
+    ],
+)
+def test_a_row_logged_as_neither_way_holds_a_length_open_whatever_its_length(
+    people, frm, to, odd
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _side_call(conn, "call:p1:v", frm, to, "2026-03-10T15:04:00Z", 66)
+    conn.execute("UPDATE calls SET direction = ? WHERE id = 'call:p1:v'", (odd,))
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # the same row logged as connected has a length that is the call's: 66 s is not 20-40 s
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_sideless_unknown_row_of_0_s_holds_answered_open() -> None:
+    # decided: a voicemail-style row's 0 s may be the recording's, not the call's, so it may
+    # still be the answered call (changelog, Grok round 1 on #304)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _side_call(conn, "call:p1:v", None, None, "2026-03-10T15:04:00Z", 0)
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
