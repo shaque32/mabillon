@@ -27,14 +27,19 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
 # 0.3.1: devices.timezone holds only the summary's Device time zone, never the report's display
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
-# (core/ingest/tested.py).
-IMPORTER_VERSION = "0.3.2"
+# (core/ingest/tested.py). 0.4.0: an incoming call whose type or status says missed, declined
+# or never connected imports as missed, not incoming, and one whose other columns say anything
+# not read as connected has no direction (stated_call_direction, `_CONNECTED`). 0.4.1: logs
+# import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2: a call kind
+# in Type (Voice, Video) is skipped, and direction columns that disagree (Outgoing with
+# Incoming, Missed with Established) leave the call with no direction.
+IMPORTER_VERSION = "0.4.2"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -579,17 +584,126 @@ def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | N
     return None, unmapped
 
 
+# A call's status or type saying it came in but was never answered: missed, declined on the
+# phone, or never connected. Cellebrite writes these beside Direction 'Incoming' (UFDR 7.48:
+# Status 'Missed', 'Rejected', 'NotEstablishedUnknownReason'), so the direction alone reads
+# them as answered incoming calls. Compared on the value with spaces, dashes and underscores
+# removed, so 'Not Established' and 'NotEstablishedUnknownReason' both match by prefix.
+_NOT_ANSWERED = (
+    "missed",
+    "rejected",
+    "declined",
+    "notestablished",
+    "unanswered",
+    "notanswered",
+    "noanswer",
+)
+
+
+# An incoming call the phone never put through to its owner: blocked, sent to voicemail or
+# answered on another device. LEAPP imports these with direction unknown (core/ingest/leapp.py),
+# and so does this mapper: the value is listed as unmapped.
+_NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+
+
+# What an Incoming call's other columns may say for it to stay an answered incoming call: the
+# same direction again, or a status that it connected (UFDR 7.48 writes 'Established'). Any
+# other value (Cancelled, Busy, Failed, Unknown, Hung up, an Outgoing type...) leaves the call's
+# direction UNKNOWN and listed as unread: an allow-list, so a status Mabillon does not know never
+# reads as a connected call (Grok review on #297). Compared with spaces, dashes and underscores
+# removed.
+_CONNECTED = frozenset({"incoming", "received", "established", "answered", "connected", "accepted"})
+# A status saying the call connected, matched by prefix ('Established (Wi-Fi)', 'Answered on
+# this device'), never one in _NOT_PUT_THROUGH ('Answered elsewhere'): beside a Missed column it
+# means the columns disagree (Claude review on #318).
+_CONNECTED_STATUS = ("established", "answered", "connected", "accepted")
+
+
+def _says_connected(value: str) -> bool:
+    v = _squeezed(value)
+    return v.startswith(_CONNECTED_STATUS) and not v.startswith(_NOT_PUT_THROUGH)
+
+
+# A call's kind, not its direction, as some exports write it in the Type column ('Voice',
+# 'Video', 'FaceTime Audio'): skipped when the direction is read, so it neither states nor
+# contradicts one (overseer on #297: clearing the direction for it would leave most calls of
+# such an export with none). Compared whole, with spaces, dashes and underscores removed, so
+# 'Wi-Fi Call Missed' is not a kind. Not yet stored: call kinds wait for contracts/schema
+# 0.10.0 (#289).
+_CALL_KINDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
+def _squeezed(value: str) -> str:
+    return re.sub(r"[\s_\-]+", "", value.lower())
+
+
+def _not_answered(value: str) -> bool:
+    return _squeezed(value).startswith(_NOT_ANSWERED)
+
+
+def not_put_through(row: Row) -> bool:
+    """An Incoming call whose other columns say blocked, voicemail or answered elsewhere."""
+    values = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    return any(_CALL_DIR.get(_first_word(v)) is CallDirection.INCOMING for v in values) and any(
+        _squeezed(v).startswith(_NOT_PUT_THROUGH) for v in values
+    )
+
+
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
-    unmapped = None
-    for f in ("direction", "type", "status"):
-        v = row.text(f)
-        if v is None:
-            continue
-        d = _CALL_DIR.get(_first_word(v))
-        if d is not None:
-            return d, None
-        unmapped = unmapped or v
-    return None, unmapped
+    """A call's direction from its Direction, Type and Status columns, read together so the
+    result never depends on which column holds which value. A call kind such as Voice or Video
+    (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction.
+    - Columns saying both Outgoing and Incoming (or Received) disagree: UNKNOWN.
+    - Outgoing: OUTGOING whatever its status (the phone placed it; 'Missed' then means the other
+      side did not answer).
+    - A Missed column, or an Incoming call whose other columns say missed, declined or never
+      connected, is MISSED, unless a column says it connected (`_says_connected`): then the
+      columns disagree, UNKNOWN. LEAPP reads Android's types 3 and 5 the same way.
+    - Incoming: blocked, sent to voicemail or answered elsewhere is UNKNOWN, as in LEAPP (counted
+      apart by `not_put_through`, never as an unread value); any other column not in
+      `_CONNECTED` leaves it UNKNOWN with that value returned as unread (an allow-list); else
+      INCOMING.
+    - Nothing stating a direction: None, the first value returned as unread (a kind included,
+      so the coverage page still names it). 'Rejected' or 'Declined' alone stays unread: an
+      export could use it for an outgoing call the other side declined.
+    Returns (direction, an unread or disagreeing raw value)."""
+    every = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    values = [v for v in every if _squeezed(v) not in _CALL_KINDS]
+    stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
+    ins = [v for v in values if stated[v] is CallDirection.INCOMING]
+    outs = [v for v in values if stated[v] is CallDirection.OUTGOING]
+    if outs and ins:
+        # name the value that disagrees with the first column stating a direction
+        first = next(v for v in values if stated[v] is not None)
+        return CallDirection.UNKNOWN, ins[0] if first in outs else outs[0]
+    if outs:
+        return CallDirection.OUTGOING, None
+    missed = [v for v in values if stated[v] is CallDirection.MISSED or (ins and _not_answered(v))]
+    if missed:
+        connected = [v for v in values if _says_connected(v)]
+        return (CallDirection.UNKNOWN, connected[0]) if connected else (CallDirection.MISSED, None)
+    if ins:
+        others = [v for v in values if stated[v] is not CallDirection.INCOMING]
+        if any(_squeezed(o).startswith(_NOT_PUT_THROUGH) for o in others):
+            return CallDirection.UNKNOWN, None  # read, and left unknown on purpose
+        unread = [o for o in others if _squeezed(o) not in _CONNECTED]
+        if unread:
+            # a status this mapper does not know
+            return CallDirection.UNKNOWN, unread[0]
+        return CallDirection.INCOMING, None
+    return None, (values or every or [None])[0]
+
+
+def direction_columns_disagree(value: str) -> bool:
+    """Whether a value `stated_call_direction` returned with UNKNOWN is one it reads (a
+    direction, or a status saying the call connected) that another column of the call
+    contradicts, rather than one it does not read."""
+    return _CALL_DIR.get(_first_word(value)) is not None or _says_connected(value)
 
 
 def parse_duration(cell: Cell) -> int | None:
@@ -1176,9 +1290,14 @@ class _Writer:
             )
         if party.name and party.name not in self.account_names[aid]:
             self.account_names[aid].append(party.name)
+            self.name_added(aid, party.name)
         if party.owner or (slug, party.identifier) in self.owner_idents:
             self.mark_owner(aid)
         return aid
+
+    def name_added(self, aid: str, name: str) -> None:
+        """Called when a display name is first seen for an account (UFDR undoes it for a
+        message dropped as held twice)."""
 
     def mark_owner(self, aid: str) -> None:
         loc, app, ident, _dev, name = self.accounts[aid]
@@ -1513,6 +1632,15 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         direction, unmapped = stated_call_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
+        if direction is CallDirection.UNKNOWN and not_put_through(r):
+            cov.counters["incoming_calls_blocked_or_sent_elsewhere"] += 1
+        elif direction is CallDirection.UNKNOWN and unmapped:
+            if direction_columns_disagree(unmapped):
+                # e.g. Direction Outgoing with Type Incoming, or Missed with Status Established
+                cov.counters["calls_direction_columns_disagree"] += 1
+            else:
+                # stated Incoming, with a status or type not read as connected
+                cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
         frm = r.parties("from")
         to = r.parties("to")
@@ -1526,6 +1654,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             elif p.role == "to":
                 to.append(p)
         unroled = [p for p in parties if p.role is None]
+        unattributed = False
         if unroled and not frm and not to:
             if direction in (CallDirection.INCOMING, CallDirection.MISSED):
                 frm = unroled
@@ -1535,8 +1664,13 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 for p in unroled:
                     w.account(app, p, r.locator, scope)
                 cov.counters["calls_party_unattributed"] += 1
+                unattributed = True
         from_id = w.account(app, frm[0], r.locator, scope) if frm else None
         to_id = w.account(app, to[0], r.locator, scope) if to else None
+        if from_id is None and to_id is None and not unattributed:
+            # No caller or callee at all (an iOS Teams call with no Party element): kept, but no
+            # check can tie it to anyone, so the expert is told (overseer 12-15).
+            cov.counters["calls_with_no_party"] += 1
         if len(frm) > 1 or len(to) > 1:
             cov.counters["calls_with_extra_parties_dropped"] += 1
         ts = _row_time(r, tctx, cov)
@@ -1898,6 +2032,7 @@ def write_report(
         )
         audit_log.append(conn, imported_at, "system", "import", payload)
         audit_log.append(conn, imported_at, "system", tested.ACTION, check.payload())
+        rows_digest.log(conn, imported_at, source.id)  # after the last write
     return source
 
 

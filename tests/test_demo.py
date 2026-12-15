@@ -220,7 +220,7 @@ def test_the_presenter_accepts_d03s_proposal_on_its_card_and_the_next_audit_test
     pipeline.run_audit(conn, demo._components(conn, demo.load_gold()))
     st = claim_state(conn, "D03")
     # the accepted rows, and the event code adds because no caller row reads "placed a call
-    # to" (filler 19, X6 R009)
+    # to" (filler 20, X6 R009)
     ids = [a.id for a in st.assumptions]
     assert not st.untested and set(x.assumption_ids) <= set(ids), (ids, x.assumption_ids)
     assert all(i in x.assumption_ids or i.startswith("asm:D03:event:") for i in ids), ids
@@ -872,7 +872,11 @@ def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conv
     truths = c06.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
     assert "What has to be true" in truths and "<li class='no'>" in truths
     assert "Meaning of words" in truths and "Not established" in truths
-    assert c06.index("<section class='truths'>") < c06.index("<h2 id='evidence'>")
+    # each line carries its own evidence, so C06 has no Evidence heading; D01 keeps one for
+    # what sits under no line, and it comes after the lines
+    assert "<h2 id='evidence'>" not in c06
+    d01 = app.handle(Request("GET", "/claim", {"id": "D01"}, dict(HOST))).body.decode()
+    assert d01.index("<section class='truths'>") < d01.index("<h2 id='evidence'>")
     working = c06.split("<details class='working'>", 1)[1].split("</details>", 1)[0]
     assert "Covered (computed by the rules)" in working and "What was searched" in working
     c05 = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
@@ -936,7 +940,7 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
             assert f"{link}<b>{groups[g]}</b>" in status, g
 
 
-def test_the_why_fold_leads_with_plain_lines_and_keeps_the_rules_text(root):
+def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):
     """Each verdict reason gets a plain first line (core/report/why.py): names for ids, records as
     links, times in the claim's zone. The rules' text stays whole under Technical details with the
     rule version and run, and the report keeps printing it. Display only: no verdict changes."""
@@ -954,7 +958,8 @@ def test_the_why_fold_leads_with_plain_lines_and_keeps_the_rules_text(root):
                 (claim_id, run),
             ).fetchone()[0]
         )
-        fold = page.split("<details class='why'>", 1)[1]
+        # the plain lines show under the verdict; a line that only says a part is backed folds
+        fold = page.split("<div class='why'>", 1)[1]
         plain = fold.split("<details class='why-tech'>", 1)[0]
         tech = fold.split("<details class='why-tech'>", 1)[1].split("</details>", 1)[0]
         # every reason, exactly as the rules stored it; words quoted from the claim are marked

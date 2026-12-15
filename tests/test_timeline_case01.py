@@ -382,3 +382,29 @@ def test_the_phone_zone_follows_daylight_saving():
 def test_quiet_stretches_need_records_on_both_sides():
     conn = _tiny("UTC", "2026-03-05T02:31:00Z", 0, "x", "No dates here.")
     assert find_gaps(CaseRecords(conn), [], Settings(gap_hours=1)) == []
+
+
+def test_a_number_in_brackets_is_cited_with_its_opening_bracket():
+    # "(919) 928-2177" showed as "919) 928-2177" (fidelity validation 2026-12-15)
+    from core.timeline.check import _NUMBER
+
+    text = "a call to (919) 928-2177 and one to +1 919-477-3625, then x(555) 123-4567"
+    assert [m.group(0) for m in _NUMBER.finditer(text)] == [
+        "(919) 928-2177",
+        "+1 919-477-3625",
+        "(555) 123-4567",
+    ]
+    # a bracket that does not close round an area code is never taken in (review of #299)
+    for text, want in (
+        ("he called (919-477-3625) twice", ["919-477-3625"]),
+        ("(9194773625).", ["9194773625"]),
+        ("(+1 919-477-3625)", ["+1 919-477-3625"]),
+        ("+1 (919) 928-2177", ["+1 (919) 928-2177"]),
+        # every number main found is still found (review of #299, round 2)
+        ("called (919)-928-2177 at 9", ["(919)-928-2177"]),
+        ("(919)  928-2177", ["(919)  928-2177"]),
+        ("(919).928.2177", ["(919).928.2177"]),
+        ("tel(919) 928-2177", ["(919) 928-2177"]),
+        ("919) 928-2177", ["919) 928-2177"]),
+    ):
+        assert [m.group(0) for m in _NUMBER.finditer(text)] == want, text

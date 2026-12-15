@@ -1,5 +1,5 @@
 ## 2026-12-15: Words that say which way a call went need a row that reads the direction (#312)
-- Changed: assumption filler 18 to 19 (`core/audit/assumption_filler.py`). The claim extraction
+- Changed: assumption filler 19 to 20 (`core/audit/assumption_filler.py`). The claim extraction
   validation (X6, 2026-12-15) found a wrong code-SUPPORTED on main: case03 R009, "The call from
   Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026.", typed timing. The model gave
   one time row for a call with DIAZ and no direction row. The time check passed on DIAZ's
@@ -122,7 +122,7 @@
   them.
 - Affects: capabilities (fewer code-checked call claims, no wrong ones from this path);
   customer-facing claims unchanged; no privacy or performance change.
-- Status doc: pending: in the assumption filler section, change "filler 18" to "filler 19" and
+- Status doc: pending: in the assumption filler section, change "filler 19" to "filler 20" and
   add "beside a call row with no caller row, words that say which way the call went keep a
   core event (an expert carries the direction); beside such a row only a closed list of
   direction-free words may stand (`_CALL_FREE_WORDS`)". In "Merge gate (model-free, `make eval`)",

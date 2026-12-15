@@ -238,13 +238,17 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-#  19: beside a row that tests a call and no row that reads its direction (`caller`), the
+#  19: the paragraph a claim is read with is the whole paragraph across a page break, not the
+#      stored row it names (its first page part): one part alone could hold another date's
+#      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
+#      claim's "May 7" was read in 2025 (Grok round 1 on #300).
+#  20: beside a row that tests a call and no row that reads its direction (`caller`), the
 #      words that say which way the call went ("to", "from", "placed", "made", "called",
 #      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
 #      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
 #      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
-FILLER_VERSION = "19"
+FILLER_VERSION = "20"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4942,10 +4946,12 @@ class LocalAssumptionFiller:
         return sorted(apps | {"call"}, key=str.lower)
 
     def paragraph_text(self, claim: Claim) -> str:
-        row = self.conn.execute(
-            "SELECT text FROM govdoc_paragraphs WHERE id = ?", (claim.paragraph_id,)
-        ).fetchone()
-        return row[0] if row else ""
+        """The claim's whole paragraph, every page part of it (core/ingest/govdoc.whole_text):
+        a claim from a paragraph across a page break is stored on its first part, and reading
+        that part alone could find another date's year (filler 19)."""
+        from core.ingest.govdoc import whole_text
+
+        return whole_text(self.conn, claim.paragraph_id) or ""
 
     # -- Filler
 
