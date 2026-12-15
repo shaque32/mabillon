@@ -7,8 +7,8 @@ cases only, unless the Mabillon team has told you in writing that your pilot has
 
 Your files and the case database stay on your computer. For each case you choose at setup where the
 AI runs. Cloud AI is recommended for an ordinary case (the setup page calls it "Fast: Opus through
-Anthropic"): Claude Opus 5.5 runs that case's AI steps through Anthropic under your own Anthropic
-key, after you attest that the case's protective order (or the court's or the government's written
+Anthropic"): Claude Opus 5.5 runs that case's AI steps through Anthropic under the Anthropic
+key Mabillon gives you for the pilot (or your firm's own), after you attest that the case's protective order (or the court's or the government's written
 consent) allows it, that your client has given informed consent, and that the key belongs to an
 organization with zero data retention in writing. A case you mark as concerning sexual material or
 conduct involving a minor, or someone presented as one, runs its AI on your computer, as does any

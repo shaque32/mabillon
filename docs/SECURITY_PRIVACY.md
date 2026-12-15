@@ -106,11 +106,13 @@ Full design: `docs/encryption.md`.
 - **Passphrase entry.** The command line asks for it in the terminal. It is never read from an
   option or an environment variable, so it stays out of shell history.
 - **Lost both passphrase and recovery key.** Nobody can open the case, Mabillon included.
-- **Cloud API key (Fast case).** The expert's own Anthropic key; Mabillon runs no server and holds no key of
-  its own. It is read from `$MABILLON_ANTHROPIC_API_KEY`; or, in an encrypted case, from the key saved
-  in that case, sealed with AES-256-GCM under the case key, so it is unreadable while the case is
+- **Cloud API key (Fast case).** The Anthropic key the expert saves: one Mabillon supplies from its own
+  Anthropic organization, which has zero data retention in writing, or the firm's own key if its
+  organization has the same. Mabillon runs no server and never sees the requests: they go from this
+  computer straight to Anthropic. It is read from `$MABILLON_ANTHROPIC_API_KEY`; or, in an encrypted
+  case where the expert chose Only this case, from the key saved in that case, sealed with AES-256-GCM under the case key, so it is unreadable while the case is
   locked; or from `~/.mabillon/cloud.json` (`~/.baker/cloud.json` on a computer set up before the
-  rename), an owner-only (0600) plain file. The key travels in a
+  rename), an owner-only (0600) plain file, where a key saved for every case goes. The key travels in a
   request header and is never written to the audit log.
 
 ## 4. Retention and deletion
