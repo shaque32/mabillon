@@ -75,7 +75,8 @@ CALLS = [
     (("Outgoing", "Missed", None), "outgoing"),  # the phone placed it
     (("Outgoing", "Established", None), "outgoing"),
     (("Unknown", "Voicemail", None), "unknown"),
-    (("Unknown", "Rejected", None), "missed"),
+    # no Incoming direction: it could be an outgoing call the other side declined
+    (("Unknown", "Rejected", None), "unknown"),
 ]
 
 
@@ -111,7 +112,7 @@ def test_ufdr_check_reads_the_status_on_its_own_and_agrees(calls_package):
         ({"direction": "Incoming", "status": "not_answered"}, CallDirection.MISSED),
         ({"direction": "Incoming", "status": "Declined"}, CallDirection.MISSED),
         ({"direction": "Incoming", "status": "Connected"}, CallDirection.INCOMING),
-        ({"type": "Rejected"}, CallDirection.MISSED),
+        ({"type": "Rejected"}, None),  # no Incoming direction: not guessed
         ({"type": "Incoming", "status": "Missed"}, CallDirection.MISSED),
         ({"direction": "Dialed", "status": "Missed"}, CallDirection.OUTGOING),
         ({"status": "Established"}, None),
@@ -315,3 +316,144 @@ def test_ufdr_check_catches_a_copy_the_import_lists_wrongly(tmp_path, monkeypatc
     d = ufdr_check.run(path).shareable
     (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
     assert held["differ"] == 1 and d["differences"] >= 1
+
+
+# ---------------------------------------------------------------- 2b. review fixes (#297)
+
+
+def _table(p: dict, name: str) -> dict:
+    (t,) = [t for t in p["tables"] if t["name"] == name]
+    return t
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        {"deleted_state": "Deleted"},  # the only copy that says it was deleted
+        {"deleted_state": "Unknown"},  # an unknown state matches only an unknown one
+        {"decoding_confidence": "Low"},
+        {"carved": "True"},
+    ],
+)
+def test_a_copy_whose_record_state_differs_is_kept_and_flagged(tmp_path, marks):
+    """The record state and recovery marks are evidence: the kept row would not show them."""
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("How are you?", T1),
+            _text("How are you?", T1B, "content://sms/48", **marks),
+        ),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert _table(p, "Chat")["flagged_locators"]["may_be_held_twice"] == ["Chat[1]/Messages[2]"]
+    assert len(p["numbered_copy_records"]) == 2
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_dropped_copy_leaves_no_count_or_flag_behind(tmp_path):
+    """Counters and flag lists describe the messages imported: a dropped copy is taken out."""
+    empty = "2022-11-08T19:13:50.316+00:00"
+    _conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("", empty),
+            _text("", empty, "content://sms/7"),
+            _text("hi", T1),
+            _text("hi", T1B, "content://sms/8"),
+        ),
+    )
+    assert len(p["ufdr"]["held_twice"]) == 2
+    c = p["counts"]
+    assert c["messages_without_body_or_attachment"] == 1
+    assert (
+        c.get("direction_stated", 0)
+        + c.get("direction_derived_from_owner", 0)
+        + c.get("direction_unknown", 0)
+        == 2
+    )
+    assert c.get("deleted_flag_stated", 0) + c.get("deleted_flag_not_stated", 0) == 2
+    assert p["ufdr"]["deleted_state_values"] == {"Intact": 2}
+    flagged = _table(p, "Chat")["flagged_locators"]
+    assert flagged.get("no_body_or_attachment") == ["Chat[1]/Messages[1]"]
+
+
+def test_a_chat_holding_only_copies_is_flagged(tmp_path):
+    """iOS 15 shape: the second chat's only message is a copy, so that chat is left empty."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000002"
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("+15550100002", _text("iMessages!", T1, guid, "IMessage", folder="")),
+        _native_chat("x", _text("iMessages!", T1B, guid, "IMessage")),
+    )
+    assert len(_bodies(conn)) == 1
+    assert p["counts"]["threads_holding_only_messages_held_twice"] == 1
+    flagged = _table(p, "Chat")["flagged_locators"]
+    assert flagged["thread_holds_only_messages_held_twice"] == ["Chat[2]/Messages[1]"]
+
+
+def test_a_chat_keeping_a_message_is_not_flagged(tmp_path):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000003"
+    _conn, _path, p = _import(
+        tmp_path,
+        _native_chat("+15550100002", _text("iMessages!", T1, guid, "IMessage", folder="")),
+        _native_chat("x", _text("iMessages!", T1B, guid, "IMessage"), _text("more", T1)),
+    )
+    assert "threads_holding_only_messages_held_twice" not in p["counts"]
+
+
+def _store(type_: str, body: str, ts: str, ident: str | None = None) -> str:
+    """A standalone SMS or MMS model, as Android's message store is written outside chats."""
+    return model(
+        type_,
+        field("Source", "Native Messages"),
+        one("From", party(*JO)),
+        many("To", [party(*OWNER)]),
+        field("Body", body),
+        field("Identifier", ident),
+        ts_field("TimeStamp", ts),
+        field("Folder", "Inbox"),
+        id=f"s{next(_ids)}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_", "store_ident", "mirror"),
+    [
+        ("MMS", "53", "content://mms/53"),  # an MMS model with no Type field
+        ("SMS", "48", "content://sms/48"),  # an SMS store row that writes its row number
+    ],
+)
+def test_a_standalone_store_row_pairs_with_its_google_messages_copy(
+    tmp_path, type_, store_ident, mirror
+):
+    xml = report_xml(
+        {
+            type_: [
+                _store(type_, "See you", T1, store_ident),
+                _store(type_, "See you", T1B, mirror),
+            ]
+        }
+    )
+    path = write_package(tmp_path / "s.ufdr", xml)
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 1
+    assert p["ufdr"]["held_twice"] == {f"{type_}[2]": f"{type_}[1]"}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_copy_across_a_two_second_slot_is_still_found(tmp_path):
+    """Copies are indexed by 2-second slot: one 1.5 s later, in the next slot, still matches."""
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("ok", "2022-11-08T19:13:49.900+00:00"),
+            _text("ok", "2022-11-08T19:13:51.400+00:00", "content://sms/3"),
+        ),
+    )
+    assert len(_bodies(conn)) == 1 and len(p["ufdr"]["held_twice"]) == 1

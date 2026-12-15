@@ -55,8 +55,8 @@ _SKIP_REASON_WORDS = {
     ),
     "held_twice": (
         "repeated a message already imported: the same message id, or Google Messages' copy of "
-        "a row in the phone's message store, with the same sender, direction, text, recipients "
-        "and number of attachments within two seconds. The first one was imported"
+        "a row in the phone's message store, with the same sender, direction, text, recipients, "
+        "number of attachments and record state within two seconds. The first one was imported"
     ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
@@ -301,6 +301,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "row in the phone's message store, but say{s0} something else (text, time, sender, "
         "recipients, attachments or record state). Both were imported, so a count over {them} "
         "stays open; compare each with the other in {tool} before counting.",
+    ),
+    "thread_holds_only_messages_held_twice": (
+        "attention",
+        "{n} {be} the first message of a chat whose every message repeats one imported from "
+        "another chat, so that chat shows no messages in Mabillon. Each is listed as held twice "
+        "with the message imported in its place; open the chat in {tool} to see it there.",
     ),
     "carved": (
         "attention",

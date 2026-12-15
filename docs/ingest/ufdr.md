@@ -87,18 +87,27 @@ GUID or content:// id; the same app message id in the same thread; Google Messag
 store row it names; or, for an SMS store row with no id, Google Messages' SMS copy in the same
 thread) and says the same: sender and recipients (a phone number by its last ten digits, since
 the two stores write `+19195550100` and `9195550100`), direction, text, number of attachments,
-time within two seconds, no Forwarded mark, and no conflicting deleted state. It is counted
+time within two seconds, and the same deleted state as written (an unknown state matches only an
+unknown one); neither may be forwarded, carry an embedded message, be carved or be decoded with
+less than high confidence, since the kept row would not show it. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
-uncapped, with the locator of the message kept (`ufdr.held_twice`). A store row and its Google
+uncapped, with the locator of the message kept (`ufdr.held_twice`). What reading it added to
+the counters (direction, deleted state, no text) and the flag lists is taken back out, so they
+describe the messages imported. A chat whose every message is such a copy stays, empty, and is
+flagged (`thread_holds_only_messages_held_twice`, attention, listing its first copy). A store row and its Google
 Messages copy pair once each, so a text really sent twice stays two messages. Only SMS, MMS and
 messages with a GUID or content:// id are compared; apps number messages per chat, so an app's
 message number never matches across threads. One that has the same id or names the same store
 row but says something else (the store's MMS text with its emoji written `????`, an
-attachment only one of them lists) is imported, flagged (`may_be_held_twice`, attention) and
+attachment only one of them lists), or says the same in another record state, is imported, flagged (`may_be_held_twice`, attention) and
 listed with the message it may repeat in `numbered_copy_records`, so a count over either never
 passes. Measured 2026-12-15 on the public packages: Android 13, 159 imported once and 36
-flagged; iOS 15.3.1, 30 and 8; Android 12, 6 and 3. `mabillon ufdr-check` checks each one on
-its own (docs/ingest/ufdr_check.md).
+flagged; iOS 15.3.1, 0 and 38 (its 30 two-chat copies differ in deleted state: `Unknown` in one
+chat, `Intact` in the other); Android 12, 6 and 3. `mabillon ufdr-check` checks each one on its
+own (docs/ingest/ufdr_check.md). Memory: the match keeps one small entry (about 300 bytes,
+unmeasured) per SMS, MMS or GUID/content:// message for the whole import, so a phone with a
+million such messages needs a few hundred MB more; an SMS is looked up by its words in its own
+two-second slot and the two beside it, so repeated short texts are not compared one by one.
 
 **RelatedModels.** Public Cellebrite Reader 7.48 packages end many models (chats, messages,
 calls, contacts, accounts, locations, cookies) with a `RelatedModels` element holding other

@@ -29,15 +29,18 @@ records of each kind go in the private sample (default 20). Nothing is added to 
      time, worked out separately from the importer for every ISO 8601 time with an offset;
      sender; recipients; direction (when the package states it, or the owner sent or received
      it); deleted state; number of attachments and attachment files hashed; call caller,
-     callee, direction (an Incoming call whose Type or Status is Missed, Rejected, Declined or
-     NotEstablished... is expected as missed, read apart from the importer) and duration; contact entries and name; the identifier of each of the
+     callee, direction (an Incoming call whose Type or Status is Missed, Rejected, Declined,
+     NotEstablished..., Unanswered, Not answered or No answer is expected as missed, read apart
+     from the importer; Rejected or Declined with no Incoming direction states none) and
+     duration; contact entries and name; the identifier of each of the
      phone's own accounts.
    A check that cannot be made for a record (no stated sender, a time without an offset) is
    counted as "not checked", never as a match.
    A message the import lists as held twice (`ufdr.held_twice`, docs/ingest/ufdr.md) must say
    what the message it kept says, read here on its own: text, sender (a phone number by its last
-   ten digits), time within two seconds, number of attachments, and direction when both state
-   one (check "held_twice"). Each that does counts as imported once; one that does not is a
+   ten digits), time within two seconds, number of attachments, deleted state as written, no
+   carving or less-than-high decoding confidence, no Forwarded mark or embedded message, and
+   direction when both state one (check "held_twice"). Each that does counts as imported once; one that does not is a
    difference and counts as missing.
    Models under a `RelatedModels` element (copies of other records, as Reader 7.48 writes them)
    are never counted as the holder's messages, attachments or parties. Each copied message must

@@ -801,12 +801,10 @@ _UNANSWERED_STATUS = (
 
 def call_direction(x: CallRec) -> str | None:
     """The direction a call's own fields state: Direction (else Type) Incoming, Outgoing or
-    Missed; Rejected or Declined there is missed; an Incoming call whose Status says it was
-    missed, declined or never connected (in its Type or Status) is missed. None when nothing
-    states one."""
+    Missed; an Incoming call whose Type or Status says it was missed, declined or never
+    connected is missed. Rejected or Declined alone states none. None when nothing states
+    one."""
     stated = (x.direction or "").lower().split(" ")[0]
-    if stated in ("rejected", "declined"):
-        return "missed"
     if stated not in ("incoming", "outgoing", "missed"):
         return None
     if stated == "incoming":
@@ -984,6 +982,10 @@ def _number(ident: str | None) -> str | None:
     return ident.strip().lower()
 
 
+def _norm_state(state: str | None) -> str | None:
+    return state.strip().lower() if state is not None else None
+
+
 def _same_message(x: MessageRec, k: MessageRec) -> bool:
     """Whether two messages in report.xml say the same, as a copy must (see compare)."""
     tx, tk = iso_utc(x.ts_raw), iso_utc(k.ts_raw)
@@ -992,7 +994,12 @@ def _same_message(x: MessageRec, k: MessageRec) -> bool:
     gap = abs((datetime.fromisoformat(tx[:-1]) - datetime.fromisoformat(tk[:-1])).total_seconds())
     dx, dk = message_direction(x), message_direction(k)
     return (
-        x.body == k.body
+        # the record state and recovery marks are evidence: a copy that differs in them, or
+        # was recovered by carving or decoded with less than high confidence, is kept
+        _norm_state(x.state) == _norm_state(k.state)
+        and x.recovery == k.recovery == (False, False)
+        and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
+        and x.body == k.body
         and _number(x.sender) == _number(k.sender)
         and x.attachments == k.attachments
         and gap <= 2
@@ -1190,8 +1197,9 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     c_dir = check(
         "calls",
         "direction",
-        "stated Direction or Type: Incoming, Outgoing, Missed; an Incoming call whose Status is"
-        " or Type is Missed, Rejected or NotEstablished... is missed",
+        "stated Direction or Type: Incoming, Outgoing, Missed; an Incoming call whose Type or"
+        " Status is Missed, Rejected, Declined, NotEstablished..., Unanswered, Not answered or"
+        " No answer is missed",
     )
     c_from = check("calls", "caller", "stated caller's identifier (else name)")
     c_to = check("calls", "callee", "stated callee's identifier (else name)")

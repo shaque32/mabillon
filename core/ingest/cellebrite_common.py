@@ -554,9 +554,6 @@ _CALL_DIR = {
     "dialed": CallDirection.OUTGOING,
     "dialled": CallDirection.OUTGOING,
     "missed": CallDirection.MISSED,
-    # declined on the phone, so the other side placed it (as LEAPP reads Android's type 5)
-    "rejected": CallDirection.MISSED,
-    "declined": CallDirection.MISSED,
 }
 
 
@@ -609,6 +606,8 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
     whose Type or Status says it was missed, declined or never connected is a missed call, as
     LEAPP reads Android's types 3 and 5 and iOS's unanswered incoming calls (core/ingest/
     leapp.py). An outgoing call stays outgoing whatever its status: the phone placed it.
+    'Rejected' or 'Declined' with no Incoming direction stays unmapped: an export could use it
+    for an outgoing call the other side declined.
     Returns (direction, unmapped raw value)."""
     unmapped = None
     found: CallDirection | None = None
