@@ -59,7 +59,8 @@
   the filler (`paragraph_text`, also used by testability and verify-bundle replay) reads only
   that part: it fails safe (a value or year written only after the break is not found, so the
   assumption is refused and the claim goes untested), and the fix (read `whole_text`) is owed by
-  the accuracy thread, which owns assumption_filler.py until the v6 tag. Expect a
+  the accuracy thread, which owns assumption_filler.py until the v6 tag. This reader fix alone
+  does not close it; the v6 go/no-go needs 0 such claims. Expect a
   small conflict with PR #299 in core/timeline/stated.py.
 - Affects: customer-facing wording of the scan refusal; claim proposal input and two screens (claim page, Timeline) on affidavits with page
   breaks, footnotes or pleading line numbers; no verdict rule, model job, privacy or network change.
