@@ -6,7 +6,9 @@ record id, a caveat on every card). The screen says the same rows shorter and ke
 one fold away, on the same row. Nothing here changes what is compared, stored or reported: each
 row is built from the same TimelineRow and Gap the report prints, and every sentence that
 states a finding (a status, how far a record is from the stated time, what was searched) is the
-report's own, from the helpers that module shares.
+report's own, from the helpers that module shares. One line is the screen's own short form: the
+Searched line a Gaps card keeps in view (searched()), with the report's full line in the card's
+Read more.
 
 Tiers: said once above the rows, as the page's note. What the document states and a record's
 stored time are observed; a comparison, a local time and a quiet stretch are derived.
@@ -22,6 +24,7 @@ from core.enrich.local_time import format_local
 from core.ingest import forwarded
 from core.report.fmt import e, q
 from core.report.timeline import (
+    FIDELITY,
     Views,
     compared_how,
     gap_facts,
@@ -45,7 +48,7 @@ from core.timeline.gaps import Gap
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.stated import StatedTime
 from ui import records as screen_records
-from ui.pages import link
+from ui.pages import link, read_more
 
 # a call as the timeline holds it: "outgoing call from A to B, 123 s"
 _CALL = re.compile(r"^(?P<lead>[a-z]+ call from .+), (?P<s>\d+) s$", re.S)
@@ -249,10 +252,13 @@ def stored(r: Record) -> str:
     return f"stored as {r.ts_utc.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
 
 
-def exported(records: Iterable[Record], data: CaseRecords, lead: str = "") -> str:
+def exported(
+    records: Iterable[Record], data: CaseRecords, lead: str = "", folded: bool = True
+) -> str:
     """The values the short lines leave out, folded: each record's time as the report prints
     it (the phone's local time), the UTC value Mabillon stores, the time as the source printed
-    it, its file and locator, and its record id."""
+    it, its file and locator, and its record id. folded=False gives the same values under a
+    plain heading, for a Read more (a Read more never holds a fold of its own)."""
     recs = list({r.id: r for r in records}.values())
     if not recs:
         return ""
@@ -266,6 +272,10 @@ def exported(records: Iterable[Record], data: CaseRecords, lead: str = "") -> st
     )
     n = len(recs)
     of = "this record" if n == 1 else f"these {n} records"
+    if not folded:
+        return (
+            f"<p class='meta'>Exported values for {of}</p>{lead}<ul class='exported'>{items}</ul>"
+        )
     return (
         f"<details class='exported'><summary>Exported values for {of}</summary>{lead}"
         f"<ul>{items}</ul></details>"
@@ -319,7 +329,9 @@ def timeline_rows(
     rows: list[TimelineRow], data: CaseRecords, sources: screen_records.Sources
 ) -> str:
     """The stated times as the screen's ledger: the document's words, the phone records in
-    reading words and one status. The column names are said once, above the rows."""
+    reading words and one status. The column names are said once, above the rows. A row is
+    already short, so nothing in it folds under a Read more: a fold there would hide why the
+    row has its status and save no room."""
     out = [
         "<div class='tl-head'><span>The document states</span><span>Phone records</span>"
         "<span>Result</span></div><ol class='tl'>"
@@ -373,24 +385,76 @@ def shown_records(rows: Iterable[TimelineRow]) -> list[Record]:
 # ---------------------------------------------------------------- quiet stretches
 
 
-def gap_card(g: Gap, data: CaseRecords, sources: screen_records.Sources) -> str:
+# The coverage a card shows in view, in short form; the full wording (FIDELITY) is in the
+# card's Read more, in the report's own Searched line. A source not listed here shows FIDELITY.
+SHORT_FIDELITY = {
+    "curated_report": (
+        "an examiner-curated report: a quiet stretch may only reflect the examiner's choice"
+    ),
+}
+
+
+def searched(g: Gap, data: CaseRecords) -> str:
+    """What was searched and the source's coverage, in one short line, as HTML."""
+    phone = data.phone(g.series.source_id)
+    cover = SHORT_FIDELITY.get(phone.fidelity) or FIDELITY.get(phone.fidelity, phone.fidelity)
+    return f"{gap_what(g)} in {q(phone.file_name)}, {e(cover)}."
+
+
+def untimed(g: Gap) -> str:
+    """The report's row for a series' records with no usable time (core/report/timeline.py
+    gap_facts), word for word; "" when the series has none. They could fall in the stretch, so
+    a card keeps this row in view."""
+    n = g.series.untimed
+    if not n:
+        return ""
+    return (
+        f"<dt>No usable time</dt><dd>{n} record{'s' if n != 1 else ''} "
+        "in this series have no usable time and could fall in this stretch.</dd>"
+    )
+
+
+def gap_card(
+    g: Gap, data: CaseRecords, sources: screen_records.Sources, folded: bool = True
+) -> str:
     """One quiet stretch: what the file holds none of and for how long, then from when to
-    when. What was searched and the source's coverage stay on every card, in the report's own
-    words. The phone is the heading above the cards; the pace caveat and the tier are said
-    once per phone; the times as the report prints them, the stored UTC times and the record ids
-    of the records on either side are in the card's fold."""
+    when, then the limits, in view on every card: what was searched with the source's coverage,
+    and the series' records with no usable time. The rest (the pace, the records on either side
+    with their stored UTC times, the report's own Searched line, the other phones, the
+    document's times in the stretch, and the exported values) is in the card's Read more.
+    folded=False: no Read more. A card already inside the threads fold is drawn as it was
+    before the trim, every row in view once that fold is open, with the exported values in
+    their own fold."""
     either = (
         f"<p>Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
         f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>.</p>"
     )
-    return (
+    head = (
         f"<div class='gap'><div class='stmt'>No {gap_what(g)} for {e(fmt_delta(g.seconds))}"
-        f"</div><div class='span'>{clock(g.before)} to {clock(g.after)}</div><dl>"
+        f"</div><div class='span'>{clock(g.before)} to {clock(g.after)}</div>"
+    )
+    rows = (
         f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
         "stretch at that pace.</dd>"
         f"<dt>Either side</dt><dd>Last record before: {place(g.before, sources)}. First after: "
         f"{place(g.after, sources)}.</dd>"
-        f"{gap_facts(g, data)}</dl>{exported((g.before, g.after), data, either)}</div>"
+    )
+    facts = gap_facts(g, data)
+    if not folded:  # as before the trim: the rows, and the exported values in their own fold
+        return f"{head}<dl>{rows}{facts}</dl>{exported((g.before, g.after), data, either)}</div>"
+    limit = untimed(g)  # in view; said once, so it leaves the fold's rows
+    # a Read more never holds a fold: the exported values go in it under a plain heading
+    values = exported((g.before, g.after), data, either, folded=False)
+    rest = f"<dl>{rows}{facts.replace(limit, '', 1) if limit else facts}</dl>{values}"
+    # the fold's name says which card it is: the series, the phone as its heading names it
+    # (two phones' files can share a file name) and the card's first time
+    phone = q(data.phone(g.series.source_id).name)
+    start = re.sub(r"<[^>]+>", "", clock(g.before))  # the time's words, without its hover title
+    name = f" {gap_what(g)} on {phone} from {start}"
+    return (
+        f"{head}<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd>{limit}</dl>"
+        + read_more("", rest, "about the quiet stretch with no", cited=name)
+        + "</div>"
     )
 
 
@@ -417,6 +481,7 @@ def gap_lists(views: Views, sources: screen_records.Sources) -> str:
         if threads:
             out.append(
                 f"<details><summary>Quiet stretches inside single threads ({len(threads)})"
-                f"</summary>{''.join(gap_card(g, data, sources) for g in threads)}</details>"
+                f"</summary>"
+                f"{''.join(gap_card(g, data, sources, folded=False) for g in threads)}</details>"
             )
     return "".join(out)

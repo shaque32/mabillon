@@ -17,6 +17,7 @@ CSS = """
 .pg-gaps > .caveat { margin: 0 0 var(--s1); font-weight: 600; }
 .pg-timeline > .tl-summary { margin: 0 0 var(--s1); color: var(--muted); }
 .pg-timeline > .cited-note, .pg-gaps > .cited-note { max-width: 96ch; }
+.pg-timeline > details.readmore { margin: 0 0 var(--s1); }
 .tl-folds { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5);
   margin: var(--s2) 0 0; }
 .tl-folds > details, .tl-folds > details.case-settings { margin: 0; }
@@ -91,6 +92,13 @@ CSS = """
 .pg-gaps .gap details.exported { margin: var(--s2) 0 0; }
 .pg-gaps .gap details.exported ul { list-style: none; margin: 0; padding: 0;
   font-size: var(--t1); line-height: var(--l1); }
+/* a card's Read more: the rest of the card, and the exported values under a plain head, in
+   the small type they have in their own fold on a card in the threads fold */
+.pg-gaps .gap details.readmore { margin: var(--s2) 0 0; }
+.pg-gaps .gap details.readmore > dl { margin: 0 0 var(--s2); }
+.pg-gaps .gap details.readmore > p { font-size: var(--t1); line-height: var(--l1); }
+.pg-gaps .gap ul.exported { list-style: none; margin: 0; padding: 0; font-size: var(--t1);
+  line-height: var(--l1); overflow-wrap: anywhere; }
 .pg-gaps .gap dl { display: grid; grid-template-columns: 104px minmax(0, 1fr);
   gap: var(--s1) var(--s5); margin: 0; }
 .pg-gaps .gap dt { color: var(--muted); }
