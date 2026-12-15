@@ -29,7 +29,10 @@
   through an account (a confirmed identity link or a phone-owner stipulation), with no core
   identity assumption, would pass 3d'' with that person's account doubt unread; not seen on the
   three replay phones (every timing or count claim there that names a person carries the
-  person in `person_ids`), and closing it needs Arsh's call (Claude review on #288). A 3d'' pass
+  person in `person_ids`), and closing it needs Arsh's call (Claude review on #288). The same
+  holds for a party given only as a handle or display name (`params.handles`): 3d'' does not
+  read handles, so such a claim also passes as naming no person (Claude review on #289). The
+  follow-up Arsh asked for ("fix gap later") covers both. A 3d'' pass
   shows the same "Rule 3d':" reason line as a 3d' pass. v5 is development data now (its key shaped this change), so the +1 overstates a fresh
   set; v6 measures it. A person named only on a non-core assumption does not keep the guard
   (rule 3d'' reads core assumptions, as 3d' does). Synthetic and public data, not real-case
