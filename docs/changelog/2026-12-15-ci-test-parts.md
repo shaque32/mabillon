@@ -23,8 +23,10 @@
   same split; the same files ran 863 s in one run and 556 s in the next, so runner speed varies
   a lot); Linux parts 6 to 8 min; the whole workflow 15.8, then 11.1 min (was 29 to 42 min for
   the Windows job alone). The first table came from a local Linux run; it is now the Windows
-  table from cd2052e (2,032 s of tests, about 508 s a part). Times after that change:
-  unverified until this branch's next run.
+  table from cd2052e (2,032 s of tests, about 508 s a part). With it, on bdc4601: Windows
+  parts 8.0, 12.7, 7.5 and 10.6 min (399, 710, 402 and 591 s of tests), Linux 5.5 and 7.0 min,
+  the whole workflow 13.0 min, again every test once. Three runs, so the spread is a sample, not
+  a bound: a slow runner can still push one part past 12 minutes.
 - Open: the time table goes stale as tests are added; that can only unbalance the parts. The
   last job prints a fresh Windows table in its log (and uploads it as `test-shard-weights`)
   to copy in when it does. Each part pays its own setup (about 1 minute on Windows) and collection (about 15 s).
