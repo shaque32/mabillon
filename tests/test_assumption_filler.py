@@ -3313,6 +3313,32 @@ def test_an_owner_confirmed_on_another_copy_of_the_account_binds_the_writer(conn
     assert "Daniel Petrov" in (filler.unbound_person(c, [other]) or "")
 
 
+def test_a_person_bound_only_through_an_account_needs_an_identity_assumption(conn):
+    # Claude review on #288: rule 3d'' (rules 0.7.0) reads person_ids alone. A timing claim
+    # whose named person only an owner binds (no core identity assumption) would count as
+    # naming no person, so an open "complicates" on its time would not block. It stays
+    # unproven; with the person in person_ids, or with a core identity row, it goes on.
+    text = "PETROV posted from the Instagram account dp_garage at 9:05 p.m. on March 12, 2026."
+    c = Claim(
+        id="X1",
+        paragraph_id=claim("C05").paragraph_id,
+        text=text,
+        claim_type=ClaimType.TIMING,
+        status=ClaimStatus.ACCEPTED,
+    )
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    account = {"account_ids": ["acct:item2:Instagram:dp_garage"]}
+    gap = filler.unbound_person(c, [Proposal("record_time", account)])
+    assert gap is not None and "Daniel Petrov" in gap and "only through an account" in gap
+    named = Proposal("record_time", {**account, "person_ids": [PETROV]})
+    assert filler.unbound_person(c, [named]) is None
+    sender = Proposal("sender", {"quoted_text": QUOTE16, **account})
+    assert filler.unbound_person(c, [sender, Proposal("record_time", account)]) is None
+    # a core row no check reads already keeps the claim from a checked SUPPORTED
+    event = Proposal("event", {"text": "posted", **account})
+    assert filler.unbound_person(c, [Proposal("record_time", account), event]) is None
+
+
 @pytest.mark.parametrize(
     "lead",
     [

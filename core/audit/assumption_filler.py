@@ -143,7 +143,7 @@ from core.audit.checks._common import (
     namespace,
     person_party,
 )
-from core.contracts import Claim, ClaimType, ModelRun, TimeWindow
+from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
     either_lowered,
@@ -238,7 +238,11 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-FILLER_VERSION = "18"
+#  19: a checked claim that names a person bound to its records only through an account (a
+#      confirmed identity link or owner), with no core identity assumption, stays unproven:
+#      rule 3d'' (rules 0.7.0) reads person_ids alone and would take it as naming no person
+#      (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
+FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4920,11 +4924,18 @@ class LocalAssumptionFiller:
             if acc.device_id is not None and acc.device_id in owners:
                 by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
         bound: set[str] = set()
+        by_name: set[str] = set()  # people a core proposal names in person_ids
+        identity = False  # some core proposal is an identity assumption
+        checked = True  # every core proposal has checks, so checks alone could support it
         for p in proposals:
             if not p.is_core:
                 continue
             params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
             bound |= set(params.get("person_ids") or [])
+            by_name |= set(params.get("person_ids") or [])
+            tpl = TEMPLATES.get(p.template_id)
+            identity |= tpl is not None and tpl.kind is AssumptionKind.IDENTITY
+            checked &= tpl is not None and bool(tpl.checks)
             handles = {_nfc(h).strip().casefold() for h in params.get("handles") or []}
             for acc in data.accounts.values():
                 names = (acc.identifier, acc.display_name)
@@ -4936,6 +4947,21 @@ class LocalAssumptionFiller:
             names = person_names(self.conn)
             who = ", ".join(names[pid][0] if pid in names else pid for pid in loose)
             return f"the claim names {who} but no assumption ties them to the records it tests"
+        # Bound only through an account (a confirmed link or owner), with no core identity
+        # assumption, on a claim whose checks alone could support it: rule 3d'' (rules 0.7.0)
+        # reads person_ids alone, so such a claim would count as naming no person and an open
+        # "complicates" on its checked time would not block. Nothing then tests that this
+        # person used the account at that moment, so the claim stays unproven (Arsh,
+        # 2026-12-09: "Merge as signed, fix gap later"). A core row no check reads (an event)
+        # already keeps the claim from a checked SUPPORTED, so it goes on to the expert.
+        through = sorted((named & bound) - by_name) if checked and not identity else []
+        if through:
+            names = person_names(self.conn)
+            who = ", ".join(names[pid][0] if pid in names else pid for pid in through)
+            return (
+                f"the claim names {who}, tied to the records only through an account, and no"
+                " identity assumption tests that they used it"
+            )
         # Whom the message went to, written as a number or a handle ("PETROV wrote to
         # @northstar"): a sender row tests the writer only, so some core time or count row must
         # hold both sides (its check asks every record to involve each side, involves_all).
