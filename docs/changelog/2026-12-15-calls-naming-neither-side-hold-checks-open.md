@@ -12,7 +12,12 @@
   - Count: a fitting row holds an "exactly" or "at most" count of calls open and is cited.
     "At least" is unchanged.
   - Caller: a fitting row holds both a pass and a fail open, since it may be the claimed call or
-    one placed the other way.
+    one placed the other way. A row fits when all of these hold: it is on a source the check
+    searched; its app is one of the claim's apps, or the claim names none; its length is unknown
+    or inside the claim's length range, or the claim gives none; it is dated inside the claim's
+    window or has no usable time; and it is on the claim's phone, or the claim names none. A
+    pass needs holding because the check reads only rows that name a side, so "every call
+    between them was placed by X" could stand beside a row that is the same call placed by Y.
 
   Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
   read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a
@@ -35,7 +40,12 @@
 
   Free replay of stored filler answers (no model call, cloud container, 2026-12-15) on v5 and the
   Android 13 and iOS 15 development runs: no check outcome, tier or verdict changes, and 0 false
-  supported or contradicted. `make eval` is identical to main.
+  supported or contradicted. `make eval` is identical to main. No caller result changes on v5:
+  the Android 14 phone has 2,161 such rows (2,155 call log, 6 in apps), all dated, and none
+  inside the two caller claims' windows, which span minutes around 3:32 and 3:36 p.m. on
+  July 7, 2024; the nearest is a 2-second call-log row at 4:23 p.m. Both claims were already
+  open on #287's head (V037, V038), so no caller pass exists there to hold. The iOS 17 phone
+  has no such rows, so its caller results (V030 fail, V032 pass, V033 open) are unchanged.
 - Open: the sweep of other readers that select rows by account.
   - The time check fails a call only on its length, and PR D's policy P1 reads these rows for
     that.
