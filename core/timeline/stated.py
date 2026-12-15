@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
@@ -572,14 +572,14 @@ def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
     """Every stated date and time in every imported government document, in document order.
     OCR paragraphs are read too; their text is not verbatim, and the screen says so."""
     # a paragraph across a page break is read whole, so no sentence is cut at the break
-    rows = [
-        (w.first.id, w.first.govdoc_id, w.first.page, w.first.para_no, w.first.label, w.text)
-        for w in whole_paragraphs(conn)
-    ]
+    wholes = whole_paragraphs(conn)
     years_by_doc: dict[str, set[int]] = {}
-    for _, doc, _, _, _, text in rows:
-        years_by_doc.setdefault(doc, set()).update(_years(text))
+    for w in wholes:
+        years_by_doc.setdefault(w.first.govdoc_id, set()).update(_years(w.text))
     out: list[StatedTime] = []
-    for pid, doc, page, para_no, label, text in rows:
-        out += read_paragraph(pid, page, para_no, label, text, years_by_doc[doc])
+    for w in wholes:
+        f = w.first
+        found = read_paragraph(f.id, f.page, f.para_no, f.label, w.text, years_by_doc[f.govdoc_id])
+        # each time on the page it is printed on, not the page its paragraph starts on
+        out += [replace(st, page=w.page_at(st.start_i)) for st in found]
     return out

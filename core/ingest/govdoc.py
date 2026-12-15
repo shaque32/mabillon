@@ -69,6 +69,7 @@ REPEAT_FRAC = 0.6  # a margin line on at least this share of pages is furniture
 PARA_GAP_RATIO = 1.35  # line pitch above this multiple of the page's usual pitch
 INDENT_PT = 12.0  # a first-line indent at least this deep starts a paragraph
 MARK_RAISE = 0.2  # a footnote mark's foot sits at least this share of the line's height higher
+MARK_RAISE_UNSIZED = 0.4  # the same when font sizes are unknown: clear of the descenders
 NOTE_SIZE_RATIO = 0.88  # footnote text is set in a smaller font than the body above it
 LINE_NUMBER_RUN = 10  # pleading paper: a left-edge column numbered 1, 2, 3 ... at least this far
 
@@ -119,6 +120,7 @@ class PageText:
     height: float
     ocr: bool
     marks: tuple[str, ...] = ()  # footnote marks left out of the body text, in reading order
+    width: float = 0.0  # page width in points; 0 when not known
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,9 @@ def read_input(path: Path) -> tuple[bytes, str]:
     return data, hashlib.sha256(data).hexdigest()
 
 
-def _font_size(tp: pdfium.PdfTextPage, left: float, bottom: float, right: float, top: float):
+def _font_size(
+    tp: pdfium.PdfTextPage, left: float, bottom: float, right: float, top: float
+) -> float | None:
     """The font size of a text segment, from a character inside it; None if none is found."""
     mid = (bottom + top) / 2
     for x in (left + 0.5, (left + right) / 2, right - 0.5):
@@ -179,13 +183,21 @@ def _same_baseline(a: list, b: list) -> bool:
 
 
 def _raised_mark(prev: list, r: list) -> bool:
-    """A footnote mark printed raised, right after the text it marks ('p.m.,²')."""
+    """A footnote mark printed raised, right after the text it marks ('p.m.,²'). When both font
+    sizes are known the mark must be set smaller than the text before it; when they are not,
+    it must sit well clear of that text's descenders ('see page' + '4' on the baseline is no
+    mark: the box of 'page' reaches below the baseline)."""
     if not _MARK.match(r[4]):
         return False
     height = prev[3] - prev[1]
     right_after = prev[2] - 1 <= r[0] <= prev[2] + 8
-    raised = prev[1] < r[3] < prev[3] - MARK_RAISE * height
-    return right_after and raised
+    if not right_after:
+        return False
+    if prev[5] and r[5]:
+        if r[5] >= NOTE_SIZE_RATIO * prev[5]:
+            return False
+        return prev[1] < r[3] < prev[3] - MARK_RAISE * height
+    return prev[1] < r[3] < prev[3] - MARK_RAISE_UNSIZED * height
 
 
 def _merge_baselines(raw: list[list]) -> tuple[list[list], list[str]]:
@@ -210,7 +222,9 @@ def _merge_baselines(raw: list[list]) -> tuple[list[list], list[str]]:
     return merged, marks
 
 
-def _build_page(number: int, height: float, raw: list[list], ocr: bool) -> PageText:
+def _build_page(
+    number: int, height: float, raw: list[list], ocr: bool, width: float = 0.0
+) -> PageText:
     lines: list[Line] = []
     parts: list[str] = []
     pos = 0
@@ -222,7 +236,7 @@ def _build_page(number: int, height: float, raw: list[list], ocr: bool) -> PageT
         lines.append(Line(text, x0, y0, x1, y1, pos, pos + len(text), size))
         parts.append(text)
         pos += len(text)
-    return PageText(number, "\n".join(parts), tuple(lines), height, ocr, tuple(marks))
+    return PageText(number, "\n".join(parts), tuple(lines), height, ocr, tuple(marks), width)
 
 
 def _needs_ocr(page: pdfium.PdfPage, raw: list[list]) -> bool:
@@ -314,7 +328,7 @@ def extract_pages(pdf: pdfium.PdfDocument, ocr: Tesseract) -> tuple[PageText, ..
                         "document, or install Tesseract with its English language data and import "
                         f"it again. (Detail: {e}.)"
                     ) from e
-            pages.append(_build_page(i + 1, page.get_height(), raw, scanned))
+            pages.append(_build_page(i + 1, page.get_height(), raw, scanned, page.get_width()))
         finally:
             page.close()
     return tuple(pages)
@@ -400,6 +414,26 @@ class _Para:
     continues_previous: bool = False
 
 
+def _right_edge(page: PageText, body: list[Line]) -> float:
+    """Where the page's text lines end: the furthest line end, or the left margin mirrored on
+    the page's width when that is further (a page whose lines are all short)."""
+    if not body:
+        return 0.0
+    furthest = max(ln.x1 for ln in body)
+    mirrored = page.width - min(ln.x0 for ln in body) if page.width else 0.0
+    return max(furthest, mirrored)
+
+
+def _room_left(prev: Line, line: Line, right: float) -> bool:
+    """The line before stopped short: the next line's first word would have fitted after it,
+    so the break was the writer's, not a wrap."""
+    words = line.text.split()
+    if not words or not prev.text:
+        return False
+    char = (prev.x1 - prev.x0) / max(len(prev.text), 1)
+    return right - prev.x1 > char * (len(words[0]) + 1)
+
+
 def _usual_pitch(lines: list[Line]) -> float:
     """The page's plain line pitch: the lower quartile of the steps down from line to line."""
     pitches = sorted(b.y0 - a.y0 for a, b in zip(lines, lines[1:], strict=False) if b.y0 > a.y0)
@@ -414,6 +448,7 @@ def _split_page(
     pleading page's numbered lines, which a single-spaced caption must not shrink."""
     paras: list[_Para] = []
     usual = grid if grid else _usual_pitch(body)
+    right = _right_edge(page, body)
     for line in body:
         cur = paras[-1] if paras else None
         new = cur is None
@@ -427,11 +462,16 @@ def _split_page(
             elif (
                 m
                 and int(m.group(1)) == expected
-                and (_terminal(prev.text) or last_marker is not None)
+                and (
+                    _terminal(prev.text)
+                    or (last_marker is not None and _room_left(prev, line, right))
+                )
             ):
-                # the next printed paragraph number: after a finished sentence, or always once
-                # numbering has started (never join across a numbered paragraph; a paragraph
-                # cut short shows as possibly incomplete instead, page_break_note)
+                # the next printed paragraph number: after a finished sentence, or, once
+                # numbering has started, after a line that stopped short of the margin with
+                # room for the number (a paragraph cut short there shows as possibly
+                # incomplete, page_break_note). A full line before "5. They ..." is a wrapped
+                # sentence ("... met on January / 5. They ..."), not a new paragraph.
                 new = True
             elif (
                 len(cur.lines) >= 2
@@ -493,6 +533,19 @@ def _footnotes(body: list[Line]) -> tuple[list[Line], list[list[Line]]]:
                 notes[-1].append(ln)
         return above, notes
     return body, []
+
+
+_ITEM = re.compile(r"^\s*[a-z]{1,4}[.)]\s")  # a lettered or roman sub-item: "a. ", "ii) "
+_CLOSERS = "\"'”’)]"
+
+
+def _quote_ran_on(prev: str, first: str) -> bool:
+    """A closing quote or bracket only seemed to end the sentence: the next page opens in lower
+    case ('asked "This Is DFIR," / and then ...'). Not after a full stop or a colon, and not
+    when the page opens with a lettered item ('a. On March 3 ...')."""
+    return (
+        prev.rstrip()[-1:] in _CLOSERS and first.lstrip()[:1].islower() and not _ITEM.match(first)
+    )
 
 
 @dataclass(frozen=True)
@@ -558,7 +611,7 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
                 and prev_text is not None
                 # a sentence left open, or one a closing quote only seemed to end: a paragraph
                 # never opens in lower case ('the user "DFIR Two"' / 'asked "This Is DFIR," ...')
-                and (not _terminal(prev_text) or first.lstrip()[:1].islower())
+                and (not _terminal(prev_text) or _quote_ran_on(prev_text, first))
                 and not _is_heading(prev_text)
                 and (not _is_heading(first) or _caps_run_on(prev_text, first))
                 and not starts_numbered
@@ -802,6 +855,16 @@ class WholeParagraph:
     first: GovDocParagraph  # the part on the page where it starts; its id names the paragraph
     text: str  # every part's text, in page order, joined by a line break
     part_ids: tuple[str, ...]
+    part_pages: tuple[int, ...] = ()  # each part's page, in the same order
+    part_starts: tuple[int, ...] = ()  # where each part's text starts in `text`
+
+    def page_at(self, i: int) -> int:
+        """The printed page that holds character i of the whole text."""
+        page = self.first.page
+        for start, p in zip(self.part_starts, self.part_pages, strict=False):
+            if start <= i:
+                page = p
+        return page
 
 
 def whole_paragraphs(conn: sqlite3.Connection) -> list[WholeParagraph]:
@@ -826,7 +889,19 @@ def whole_paragraphs(conn: sqlite3.Connection) -> list[WholeParagraph]:
             ocr=any(bool(p[8]) for p in parts),
         )
         text = "\n".join(p[7] for p in parts)
-        out.append(WholeParagraph(first, text, tuple(p[0] for p in parts)))
+        starts, at = [], 0
+        for p in parts:
+            starts.append(at)
+            at += len(p[7]) + 1
+        out.append(
+            WholeParagraph(
+                first,
+                text,
+                tuple(p[0] for p in parts),
+                tuple(p[2] for p in parts),
+                tuple(starts),
+            )
+        )
     return out
 
 
@@ -845,6 +920,29 @@ def _joined_for_sure(before: str, after: str) -> bool:
     """A page-break join that needs no layout guess: the first part stops mid-sentence and the
     next opens in lower case."""
     return not _terminal(before) and after.lstrip()[:1].islower()
+
+
+def _footnotes_from(conn: sqlite3.Connection, govdoc_id: str) -> int:
+    """The first para_no of the document's footnotes (segment numbers them after the body: the
+    trailing run of unnumbered paragraphs that open with a note mark), or one past the last
+    paragraph when there are none."""
+    rows = conn.execute(
+        "SELECT para_no, label, text FROM govdoc_paragraphs WHERE govdoc_id = ?"
+        " ORDER BY para_no DESC, page, char_start, id",
+        (govdoc_id,),
+    ).fetchall()
+    if not rows:
+        return 1
+    start = rows[0][0] + 1
+    seen: set[int] = set()
+    for para_no, label, text in rows:
+        if para_no in seen:
+            continue  # a later part of a paragraph already judged
+        seen.add(para_no)
+        if label is not None or not _NOTE_START.match(text):
+            break
+        start = para_no
+    return start
 
 
 def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
@@ -869,10 +967,9 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
                 " that it does"
             )
     text = parts[-1][1].rstrip()
-    later = conn.execute(
-        "SELECT 1 FROM govdoc_paragraphs WHERE govdoc_id = ? AND para_no > ? LIMIT 1", row
-    ).fetchone()
-    if later is not None and not _terminal(text) and not _is_heading(text):
+    notes_from = _footnotes_from(conn, row[0])
+    later = row[1] < notes_from - 1  # more of the body follows (footnotes do not count)
+    if row[1] < notes_from and later and not _terminal(text) and not _is_heading(text):
         notes.append(
             f"ends mid-sentence on page {parts[-1][0]} and may be incomplete;"
             " check the printed page"

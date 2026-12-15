@@ -54,7 +54,7 @@ def load_paragraphs(
     return [p for p in paras if p.id in wanted]
 
 
-def _has_claims(conn: sqlite3.Connection, paragraph_id: str) -> bool:
+def has_claims(conn: sqlite3.Connection, paragraph_id: str) -> bool:
     """Claims on any part of the paragraph (a case from before paragraphs were read whole may
     hold claims on a part after a page break)."""
     row = conn.execute(
@@ -82,7 +82,7 @@ def propose_claims(
     result = ProposeResult(model_run_id=runs[0].id if runs else None)
     todo: list[GovDocParagraph] = []
     for p in paragraphs:
-        if _has_claims(conn, p.id):
+        if has_claims(conn, p.id):
             result.skipped.append(p.id)
         else:
             todo.append(p)

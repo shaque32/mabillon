@@ -4,6 +4,7 @@ that a paragraph runs past, and pleading paper's line-number column. Every docum
 drawn in the test; none comes from a real case."""
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,8 +14,9 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from core.claims.propose import load_paragraphs
+from core.contracts import GovDocParagraph
 from core.db import apply_schema
-from core.ingest.govdoc import PdfGovDocIngester
+from core.ingest.govdoc import GovDocIngestResult, PdfGovDocIngester
 from eval.synthetic import govdocs as syn
 
 FIXED = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
@@ -52,7 +54,7 @@ def body(lines: list[str], *, top: float = 90.0, pitch: float = 18.0, x: float =
     return [T(x, top + i * pitch, s) for i, s in enumerate(lines)]
 
 
-def parse(path: Path):
+def parse(path: Path) -> GovDocIngestResult:
     return PdfGovDocIngester(clock=lambda: FIXED).parse(path)
 
 
@@ -60,7 +62,7 @@ def flat(s: str) -> str:
     return " ".join(s.split())
 
 
-def whole(paragraphs) -> dict[int, str]:
+def whole(paragraphs: Iterable[GovDocParagraph]) -> dict[int, str]:
     out: dict[int, list[str]] = {}
     for p in paragraphs:
         out.setdefault(p.para_no, []).append(p.text)
@@ -367,3 +369,84 @@ def test_a_sentence_running_on_in_lower_case_is_joined_without_a_flag(tmp_path, 
     PdfGovDocIngester(clock=lambda: FIXED).ingest_full(broken(tmp_path), conn)
     pid = conn.execute("SELECT id FROM govdoc_paragraphs WHERE page = 1 AND para_no = 2").fetchone()
     assert _where(conn, pid[0])[0] == "page 1, paragraph 2"
+
+
+# ---------------------------------------------------------------- Claude review on #300
+
+
+def _full_line(words: str, end: str) -> str:
+    """A line set to the right margin (as a wrapped line is), ending with `end`."""
+    text = end
+    filler = words.split()
+    k = 0
+    while stringWidth(f"{filler[k % len(filler)]} {text}", "Times-Roman", 11) < W - 144 - 4:
+        text = f"{filler[k % len(filler)]} {text}"
+        k += 1
+    return text
+
+
+def test_next_number_after_a_full_wrapped_line_is_not_a_new_paragraph(tmp_path):
+    """'... they met on January' runs to the margin and the next line opens '2. They': the
+    sentence wrapped there; the writer did not start paragraph 2."""
+    full = _full_line("the two of them were seen together and", "they met on January")
+    runs = body(["1. The first paragraph.", f"2. {full}", "3. They then exchanged messages."])
+    r = parse(write(tmp_path / "wrap.pdf", [runs]))
+    assert [p.label for p in r.paragraphs] == ["1", "2"]
+    assert flat(r.paragraphs[1].text).endswith(
+        "they met on January 3. They then exchanged messages."
+    )
+
+
+def test_a_number_on_the_baseline_after_text_is_kept(tmp_path):
+    """'see page' + '4' set as its own text object at the same size, on the baseline: not a
+    footnote mark, so it stays in the text claims and quotes are read from."""
+    first = "1. The call log is listed in the report, see page"
+    after = 72 + stringWidth(first, "Times-Roman", 11)
+    runs = [T(72, 90, first), T(after + 2.5, 90, "4"), T(after + 9, 90, "of the report.")]
+    r = parse(write(tmp_path / "page4.pdf", [runs]))
+    assert flat(r.paragraphs[0].text) == (
+        "1. The call log is listed in the report, see page 4 of the report."
+    )
+
+
+def test_a_lettered_item_after_a_colon_on_the_next_page_is_not_joined(tmp_path, conn):
+    p1 = body(["1. The first paragraph.", "2. The phone holds the following:"])
+    p2 = body(["a. On March 3, 2026, a call to SUBJECT-1.", "3. The last paragraph."])
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "items.pdf", [p1, p2]), conn
+    )
+    texts = [flat(p.text) for p in load_paragraphs(conn)]
+    assert "2. The phone holds the following:" in texts
+    assert "a. On March 3, 2026, a call to SUBJECT-1." in texts
+
+
+def test_last_body_paragraph_is_not_flagged_because_footnotes_follow(tmp_path, conn):
+    from core.ingest.govdoc import page_break_note
+
+    runs = [
+        *body(["1. The first paragraph ends here.", "2. The second paragraph ends here."]),
+        T(72, 150, "Special Agent, FBI"),
+        T(72, 650, "1", size=6, rise=3.5),
+        T(78, 650, "Times are as displayed in the extraction reports, unless", size=9),
+        T(72, 661, "noted otherwise", size=9),
+    ]
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "signed.pdf", [runs]), conn)
+    rows = conn.execute("SELECT id, text FROM govdoc_paragraphs ORDER BY para_no").fetchall()
+    sig = [pid for pid, t in rows if t.startswith("Special Agent")]
+    note = [pid for pid, t in rows if "extraction reports" in t]
+    assert sig and note
+    assert page_break_note(conn, sig[0]) is None
+    assert page_break_note(conn, note[0]) is None
+
+
+def test_a_time_printed_after_the_page_break_names_its_own_page(tmp_path, conn):
+    from core.timeline.stated import read_document
+
+    p1 = body(["1. The first paragraph.", "2. On April 28, 2023, SUBJECT-1 wrote to the user and,"])
+    p2 = body(["on April 29, 2023, at 9:15 p.m., the user replied.", "3. The last paragraph."])
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "pages.pdf", [p1, p2]), conn
+    )
+    st = read_document(conn)
+    assert {s.page for s in st if "April 28" in s.raw} == {1}
+    assert {s.page for s in st if "April 29" in s.raw or "9:15" in s.raw} == {2}
