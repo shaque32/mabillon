@@ -167,7 +167,11 @@ def test_a_record_with_a_bad_far_date_sets_no_zone_and_never_fails_the_import(
     )  # fmt: skip
     conn = _db()
     LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
-    assert conn.execute("SELECT timezone FROM devices").fetchall() == [(None,)]
+    (far,) = conn.execute("SELECT ts_utc FROM messages WHERE body = 'far'").fetchone()
+    # Windows cannot read an epoch that far out (fromtimestamp raises OSError), so there the
+    # record has no time, stays out of the span, and the two names set the zone as usual.
+    want = None if far is not None else "Asia/Calcutta"
+    assert conn.execute("SELECT timezone FROM devices").fetchall() == [(want,)]
 
 
 def test_a_name_seen_only_undated_is_never_passed_over_as_not_the_last() -> None:
