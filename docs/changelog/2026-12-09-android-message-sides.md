@@ -11,18 +11,25 @@
   another importer's blank receiver is left as it is. A row of unknown direction is never read
   so. A row read as the owner's is judged by its own time and no longer also holds the check
   open as unplaced; any other row with no sender or receiver still holds it open, one-party
-  claims included. LEAPP importer 0.3.0 to 0.4.0 (`core/ingest/leapp.py`): a sent MMS's From is
+  claims included. LEAPP importer 0.3.0 to 0.4.1 (`core/ingest/leapp.py`): a sent MMS's From is
   marked as one of the phone's own accounts, as iLEAPP's Destination Caller ID already is for
-  iOS, unless the same number is also a receiver on that row or sent the phone an MMS (flagged
-  `sent_mms_from_is_also_a_correspondent`, left unmarked). No verdict rule, prompt, contract or
-  schema changed.
+  iOS, only when it is a number, no SMS or MMS on the phone names that number as a party (each
+  SMS's Address in either direction, a received MMS's From, any MMS's To, Cc and Bcc, compared
+  on the last ten digits, `_native_correspondents`), and the phone's sent MMS give at most two
+  such numbers (a dual-SIM phone). Otherwise it is flagged (`sent_mms_from_not_a_number`,
+  `sent_mms_from_is_also_a_correspondent`, `sent_mms_from_more_than_two_numbers`) and left
+  unmarked. Each From marked is counted as `sent_mms_from_read_as_own`, so the coverage shows the
+  owner account was inferred (Claude review and Grok review on fcdd721). No verdict rule,
+  prompt, contract or schema changed.
 - Where: PR #307 (branch claude/project-thread-6j97yb)
 - Verified: new tests in tests/checks/test_unit.py (a received LEAPP phone message with no
   receiver fails the time check on its time, and the same row on another importer's source stays
   open; another sender's row stays out; a row of unknown direction stays open; one party's row
   with no receiver still holds it open) and tests/test_leapp.py (a sent MMS's From has the
   phone's device id, a received one's does not, and a From that is also a receiver or sent the
-  phone an MMS is flagged and unmarked). Free replay of stored filler answers (no model call),
+  phone an MMS is flagged and unmarked; Grok review on fcdd721: a display-name From, the same
+  number written two ways, a From that sent the phone an SMS, a group member's number, and
+  three different Froms are each left unmarked and flagged, each failing on fcdd721). Free replay of stored filler answers (no model call),
   recount tool, cloud container, 2026-12-15, against main 87153df: Android 13 and iOS 15
   development phones unchanged; v5 (now development data): no verdict change from the time
   check (V019 moves from check unsettled to code checked, still unproven); on a copy of the
@@ -34,15 +41,22 @@
   showed it could also fail a claim that the party received words they had sent, so that part
   was taken out and V020 and V022 are unproven again. The sent MMS guard changes nothing on v5:
   none of its 9 sent MMS has a From that is a receiver on the row or sent the phone an MMS.
+  Re-import of v5's Android 14 package with importer 0.4.1 (cloud container, 2026-12-15): no
+  Native Messages account is marked as the phone's own, because the phone's own line is listed
+  among the receivers of its received MMS, which now counts as a party. So the simulated V160,
+  V161 and V015 gains above do not happen with this importer; the time check part stands.
   `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70, hostile PASS, case02
   aggregate 0.90).
 - Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them. A
   received MMS's To list still stores no receiver (the phone's own line is known only from sent
-  MMS), so a group MMS is read as to the owner and never as to the other members. A case made
-  under importer 0.3.0 keeps the old accounts until it is re-imported.
+  MMS), so a group MMS is read as to the owner and never as to the other members. A phone whose
+  own line appears in any MMS's receiver list (most phones that received an MMS) gets no owner
+  account from its sent MMS: the safe side, since a group member's number sits in the same
+  columns; telling the two apart is open. A case made under importer 0.3.0 keeps the old
+  accounts until it is re-imported.
 - Affects: capabilities (more Android message claims tested); no privacy, performance or
   customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.3.0 and the LEAPP
-  importer to 0.4.0; in the checks row (section 6), add "the time check reads a received
+  importer to 0.4.1; in the checks row (section 6), add "the time check reads a received
   Android message (LEAPP) with no stored receiver as to the phone's owner by the device_owner
   stipulation".

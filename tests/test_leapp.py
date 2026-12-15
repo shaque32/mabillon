@@ -609,7 +609,8 @@ def test_an_mms_keeps_every_receiver_it_names(tmp_path: Path) -> None:
 
 def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
     # importer 0.4.0: Android writes the phone's own line as a sent MMS's From, so that account
-    # is one of the phone's own (device_id set), as a received MMS's From never is.
+    # (since 0.4.1, a number no other message names as a party) is one of the phone's own
+    # (device_id set), as a received MMS's From never is.
     lv = _android()
     for msg_id, direction, frm in (
         ("78", "Sent", "+15550000009"),
@@ -631,6 +632,79 @@ def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
     )
     dev = conn.execute("SELECT id FROM devices").fetchone()[0]
     assert got == {"outgoing": dev, "incoming": None}
+    # the owner account is inferred from the From, and the coverage says so (Grok on #307)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_read_as_own" in cov
+
+
+def _mms(msg_id: str, direction: str, frm: str, to: str, **more: str) -> dict[str, str]:
+    return {"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+            "Direction": direction, "From Address": frm, "To Address": to, "Body": "pic",
+            **more}  # fmt: skip
+
+
+# Grok review on fcdd721 (#307): each of these leaves the sent MMS's From unmarked, flagged.
+_NOT_OWN = {
+    # a display name is no number
+    "display name": ([_mms("78", "Sent", "Mom", "+15550000003")], [], "not_a_number"),
+    # the same number written two ways: a receiver of another sent MMS
+    "two formats": (
+        [_mms("78", "Sent", "+15550000003", "+15550000004"),
+         _mms("80", "Sent", "insert-address-token", "5550000003")],
+        [], "is_also_a_correspondent",
+    ),
+    # the From sent the phone a plain SMS
+    "sent an sms": (
+        [_mms("78", "Sent", "+15550000009", "+15550000003")],
+        [{"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
+          "MSG ID": "905", "Thread ID": "9", "Body": "hi"}],
+        "is_also_a_correspondent",
+    ),
+    # a group MMS: the From is another member, listed as a receiver of a received group MMS
+    "group mms": (
+        [_mms("79", "Received", "+15550000006", "+15550000001,+15550000007"),
+         _mms("78", "Sent", "+15550000007", "+15550000006,+15550000001")],
+        [], "is_also_a_correspondent",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(_NOT_OWN))
+def test_a_sent_mmss_from_that_may_not_be_the_phones_line_is_left_unmarked(
+    tmp_path: Path, case: str
+) -> None:
+    mms, sms, flag = _NOT_OWN[case]
+    lv = _android()
+    for row in mms:
+        lv.add("get_sms_mms_mms", **row)
+    for row in sms:
+        lv.add("get_sms_mms", **row)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert f"sent_mms_from_{flag}" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+def test_sent_mms_that_give_more_than_two_froms_mark_none(tmp_path: Path) -> None:
+    # Grok review on fcdd721 (#307): a dual-SIM phone has two lines; three or more Froms say
+    # the column holds something else, so none is read as the phone's own.
+    lv = _android()
+    for i, frm in enumerate(("+15550000011", "+15550000012", "+15550000013")):
+        lv.add("get_sms_mms_mms", **_mms(f"7{i}", "Sent", frm, "+15550000003"))
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    assert conn.execute(
+        "SELECT count(*) FROM accounts"
+        " WHERE identifier LIKE '%555000001_' AND device_id IS NOT NULL"
+    ).fetchone() == (0,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_more_than_two_numbers" in cov
 
 
 @pytest.mark.parametrize(

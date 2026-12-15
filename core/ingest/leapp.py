@@ -112,7 +112,9 @@ from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.4.0"  # 0.4.0: a sent MMS's From is the phone's own account
+# 0.4.0: a sent MMS's From is the phone's own account; 0.4.1: only a number no SMS or MMS on
+# the phone names as a party, and at most two of them
+IMPORTER_VERSION = "0.4.1"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -902,15 +904,20 @@ def _android_mms(c: _Ctx) -> None:
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         groups[_text(r.get("MSG ID")) or f"rowid:{rowid}"].append((rowid, r))
-    # Numbers that sent the phone an MMS: a sent MMS whose From is one of them is not read as
-    # the phone's own line (Claude review on #307).
-    received_from = {
-        k
+    # Every party the phone's SMS and MMS name as the other side: a sent MMS whose From is one
+    # of them is not read as the phone's own line (Claude review and Grok review on #307).
+    others = _native_correspondents(c)
+    # The numbers sent MMS give as their From: two at most (a dual-SIM phone) are read as the
+    # phone's own lines; more say the column holds something else, and none is (Grok review
+    # on fcdd721, #307).
+    sent_from = {
+        _same_number_key(k)
         for rows in groups.values()
         if _android_direction(c, rows[0][1].get("Direction"), "", count=False)
-        is MessageDirection.INCOMING
+        is MessageDirection.OUTGOING
         and (k := _party_key(rows[0][1].get("From Address")))
     }
+    too_many = len(sent_from - others) > 2
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
@@ -926,16 +933,24 @@ def _android_mms(c: _Ctx) -> None:
             to = []
         # A sent MMS's From is the phone's own line (Android writes it there, or the token
         # below), so its account is one of the phone's own, as iLEAPP's Destination Caller ID is
-        # for a sent iMessage; the device_owner stipulation then reads it as the owner's. Not
-        # when the same number is also a receiver on the row or sent the phone an MMS: that
-        # From may be a correspondent's, so it is flagged and left unmarked (Claude review on
-        # #307).
-        own = direction is MessageDirection.OUTGOING
-        if own and frm:
+        # for a sent iMessage; the device_owner stipulation then reads it as the owner's. Only
+        # a number (a display name such as "Mom" never is), never one the phone's SMS or MMS
+        # name as the other side anywhere (`_native_correspondents`, the same number however it
+        # is written), and only while sent MMS give at most two such numbers. Otherwise the From
+        # is flagged and left unmarked (Claude review and Grok review on #307). Each From read
+        # as the phone's own is counted (`sent_mms_from_read_as_own`).
+        own = False
+        if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
             key = _party_key(frm)
-            if key is not None and (key in {_party_key(x) for x in named} or key in received_from):
-                own = False
+            if key is None or "@" in key:
+                c.flag("sent_mms_from_not_a_number", loc)
+            elif _same_number_key(key) in others:
                 c.flag("sent_mms_from_is_also_a_correspondent", loc)
+            elif too_many:
+                c.flag("sent_mms_from_more_than_two_numbers", loc)
+            else:
+                own = True
+                c.flag("sent_mms_from_read_as_own", loc)
         sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
@@ -946,6 +961,45 @@ def _android_mms(c: _Ctx) -> None:
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
+
+
+def _same_number_key(key: str) -> str:
+    """A party key as compared for one phone line: a number's last ten digits ("+15550000003"
+    and "5550000003" are one line), an email or a short code as it is."""
+    if "@" in key:
+        return key
+    digits = key.lstrip("+")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def _native_correspondents(c: _Ctx) -> set[str]:
+    """`_same_number_key` of every party the phone's SMS and MMS name, but a sent MMS's From:
+    each SMS's Address in either direction, a received MMS's From, To, Cc and Bcc, and a sent
+    MMS's To, Cc and Bcc (Grok review on fcdd721, #307). A received MMS that lists the phone's
+    own line among its receivers leaves that line unmarked: the safe side, since a group
+    member's number sits in the same columns."""
+    out: set[str] = set()
+    probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
+
+    def add(into: set[str], values: list[str]) -> None:
+        for v in values:
+            if v.lower() != "insert-address-token" and (k := _party_key(v)):
+                into.add(_same_number_key(k))
+
+    for art in c.lava.artifacts:
+        if not c.lava.has_table(art) or id(art) in c.lava.refused:
+            continue
+        if art.key == "get_sms_mms" and "Address" in c.lava.headers(art):
+            for _, r in c.lava.rows(art):
+                add(out, _split(r.get("Address")))
+        elif art.key == "get_sms_mms_mms":
+            for _, r in c.lava.rows(art):
+                d = _android_direction(probe, r.get("Direction"), "", count=False)
+                named = [p for k in ("To Address", "Cc", "Bcc") for p in _split(r.get(k))]
+                add(out, named)
+                if d is not MessageDirection.OUTGOING:
+                    add(out, _split(r.get("From Address")))
+    return out
 
 
 def _mms_parts(c: _Ctx, rows: list[tuple[int, dict[str, Any]]], loc: str) -> tuple[str, list[str]]:
