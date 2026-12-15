@@ -4749,6 +4749,39 @@ _DIRECTION_FREE_CALL_RE = re.compile(
 )
 
 
+# "by" a side or a pronoun, "call(s) of" a side, or an arrow between two sides: who placed the
+# call, said anywhere in the claim (Grok review on 3f4f197, #312). Each is read against where
+# the claim writes a side, so "by phone", "by WhatsApp" and "a call of two minutes" stay plain.
+_BY_PRONOUN_RE = re.compile(r"\bby\s+(?:him|her|them|me|us|you|it|whom|himself|herself)\b", re.I)
+_BY_RE_BEFORE = re.compile(r"\bby\s+(?:the\s+)?$", re.IGNORECASE)
+_CALL_OF_BEFORE = re.compile(r"\bcalls?\s+of\s+(?:the\s+)?$", re.IGNORECASE)
+_ARROW_RE = re.compile(r"\s*(?:->|=>|-->|<-|<=|<--|[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf<>])\s*")
+
+
+def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
+    """The words of a call claim that say who placed the call beside a side the claim names:
+    "by" right before a side ("had been by ORLOV", "was one by Item 1") or a pronoun ("by
+    him"), "call(s) of" right before a side ("the call of ORLOV with DIAZ"), and an arrow or
+    "<"/">" between two sides ("ORLOV -> DIAZ", "ORLOV\u2192DIAZ"). Casefolded, once each."""
+    out: list[str] = []
+    starts = sorted({st for st, _ in sides})
+    ends = {en for _, en in sides}
+    for st in starts:
+        before = bare[max(0, st - 40) : st]
+        for rx, word in ((_BY_RE_BEFORE, "by"), (_CALL_OF_BEFORE, "call of")):
+            if rx.search(before) and word not in out:
+                out.append(word)
+    if _BY_PRONOUN_RE.search(bare) and "by" not in out:
+        out.append("by")
+    for en in sorted(ends):
+        m = _ARROW_RE.match(bare, en)
+        if m and m.group(0).strip() and any(st == m.end() for st in starts):
+            w = m.group(0).strip()
+            if w not in out:
+                out.append(w)
+    return out
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -5263,7 +5296,9 @@ class LocalAssumptionFiller:
             pass  # a name in lower case: its words stay, and read as words no check reads
         cut += [sp for sp in parties if " ".join(bare[slice(*sp)].casefold().split()) not in plural]
         parties += [m.span() for m in _HANDLE_RE.finditer(bare)]
+        phones: list[tuple[int, int]] = []
         for did, st, en in self._phone_spans(bare):
+            phones.append((st, en))
             if devices is None or did in devices:
                 cut.append((st, en))
             elif "a phone no row searches" not in extra:
@@ -5285,6 +5320,13 @@ class LocalAssumptionFiller:
         parties += [
             (a, a + len(bare[a:b].rstrip(" .,-"))) for a, b in named_numbers + phone_numbers
         ]
+        if "call" in tests and "direction" not in tests:
+            # "had been by ORLOV", "the call of ORLOV with DIAZ", "ORLOV -> DIAZ": who placed
+            # the call, said away from the call word, which no row beside a time row reads
+            # (Grok review on 3f4f197, #312)
+            for w in _call_placed_by(bare, parties + phones):
+                if w not in extra:
+                    extra.append(w)
         for m in _TIME_RE.finditer(bare):
             # "between 10 and 11 a.m.": the bare first hour is a time code reads
             if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None:

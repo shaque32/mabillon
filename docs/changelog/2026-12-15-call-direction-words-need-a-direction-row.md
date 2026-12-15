@@ -15,7 +15,12 @@
   "REYES' call", "his/her/its/my/your/our call", "the call was REYES's"; not "their call",
   "there's a call" or the phone's "call log/history/records"); "a call ... by X" (not "by
   phone"); a call verb after a helper ("did call", "would phone") or right after a side
-  ("PETROV phones REYES"). "prior to", "up to" and "made/placed between" stay plain. No rules,
+  ("PETROV phones REYES"); "by" right before a side the claim names or a pronoun anywhere in
+  the claim ("had been by ORLOV", "was one by Item 1", "by him"), "call(s) of" right before a
+  side ("the call of ORLOV with DIAZ"), and an arrow or "<"/">" between two sides ("ORLOV ->
+  DIAZ", "ORLOV→DIAZ") (`_call_placed_by`, Grok review on 3f4f197). "by phone", "by
+  WhatsApp" and "a call of two minutes" stay plain. "prior to", "up to" and "made/placed
+  between" stay plain. No rules,
   contracts, schema or check changed.
   Also: `make eval` now runs `make eval-signed-cases`, case03 to case06 on their signed
   assumption sheets, model-free with no expert, scored report only against their signed gold
@@ -52,6 +57,11 @@
     row's "direction" or direction-free words (five), or leave the new event aside where they
     test something else (tests/test_call_parties.py; the demo's D03, a communication claim
     already unproven by rule 3e, now carries the event beside the accepted agent row).
+  - Grok review on 3f4f197: nine more case03 wordings end to end, each failing first ("had been
+    by ORLOV", "was one by ORLOV", "was one by Item 1", "the call of ORLOV with DIAZ", and
+    →, ->, =>, >, < between the sides), all held; control "The call between ORLOV and DIAZ
+    was at about 11:40 p.m." still code-SUPPORTED. Free replay (three phones, X6 stored answers)
+    and `make eval`, including the signed sheets, identical before and after this fix.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only

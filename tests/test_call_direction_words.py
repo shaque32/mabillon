@@ -43,6 +43,22 @@ BOTH = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], channel
              window=WINDOW)]  # fmt: skip
 
 
+# Grok review on 3f4f197 (#312, round 1): wordings that name who placed the call far from
+# "call", as "call(s) of" a side, or with an arrow between the sides.
+_AT = "at about 11:40 p.m. on March 9, 2026"
+GROK_1 = {
+    "BY_FAR": f"The call between ORLOV and DIAZ {_AT} had been by ORLOV.",
+    "ONE_BY": f"The call between ORLOV and DIAZ {_AT} was one by ORLOV.",
+    "ONE_BY_PHONE": f"The call between ORLOV and DIAZ {_AT} was one by Item 1.",
+    "CALL_OF": f"The call of ORLOV with DIAZ was {_AT}.",
+    "ARROW": f"The ORLOV\u2192DIAZ call was {_AT}.",
+    "ASCII_ARROW": f"The ORLOV -> DIAZ call was {_AT}.",
+    "FAT_ARROW": f"The ORLOV => DIAZ call was {_AT}.",
+    "GT": f"The ORLOV > DIAZ call was {_AT}.",
+    "LT": f"The DIAZ < ORLOV call was {_AT}.",
+}
+
+
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
     """case03 built as the eval builds it, with R009 (and a direction-free control) as the
@@ -57,6 +73,8 @@ def case03(tmp_path_factory):
         "R009": R009,
         "SPOKE": "ORLOV and DIAZ spoke by phone at about 11:40 p.m. on March 9, 2026.",
         "HIS": "DIAZ's call with ORLOV was at about 11:40 p.m. on March 9, 2026.",
+        "BETWEEN": "The call between ORLOV and DIAZ was at about 11:40 p.m. on March 9, 2026.",
+        **GROK_1,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -114,3 +132,18 @@ def test_a_side_s_own_call_says_who_placed_it(case03):
     made, _, decision = _audit(case03, "HIS", BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core]
     assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(GROK_1))
+def test_who_placed_the_call_said_anywhere_in_the_claim_holds_it(case03, claim_id):
+    # Grok review on 3f4f197: each of these names who placed the call; the time row passes on
+    # DIAZ's incoming call, so the claim must keep its event and stay unproven
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_a_call_between_both_sides_still_passes_on_its_time_row(case03):
+    made, _, decision = _audit(case03, "BETWEEN", BOTH)
+    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
+    assert decision.verdict is Verdict.SUPPORTED
