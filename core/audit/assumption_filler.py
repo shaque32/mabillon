@@ -4752,10 +4752,20 @@ _DIRECTION_FREE_CALL_RE = re.compile(
 # "by" a side or a pronoun, "call(s) of" a side, or an arrow between two sides: who placed the
 # call, said anywhere in the claim (Grok review on 3f4f197, #312). Each is read against where
 # the claim writes a side, so "by phone", "by WhatsApp" and "a call of two minutes" stay plain.
-_BY_PRONOUN_RE = re.compile(r"\bby\s+(?:him|her|them|me|us|you|it|whom|himself|herself)\b", re.I)
-_BY_RE_BEFORE = re.compile(r"\bby\s+(?:the\s+)?$", re.IGNORECASE)
-_CALL_OF_BEFORE = re.compile(r"\bcalls?\s+of\s+(?:the\s+)?$", re.IGNORECASE)
-_ARROW_RE = re.compile(r"\s*(?:->|=>|-->|<-|<=|<--|[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf<>])\s*")
+_BY_PRONOUN_RE = re.compile(
+    r"\bby\s+(?:him|his|her|them|me|us|you|it|whom|himself|herself)\b", re.IGNORECASE
+)
+# "by the phone number of ORLOV", "the call of the cell phone of ORLOV": a side's line stands
+# for the side (Grok review on 3c3794a, #312)
+_SIDE_LINE_OF = (
+    r"(?:(?:the\s+)?(?:phone\s+number|cell\s*phone|mobile\s+phone|telephone|phone|mobile|"
+    r"handset|device|line|number)\s+of\s+)?(?:the\s+)?"
+)
+_BY_RE_BEFORE = re.compile(rf"\bby\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_CALL_OF_BEFORE = re.compile(rf"\bcalls?\s+of\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_ARROW_RE = re.compile(
+    r"\s*(?:->|=>|-->|<-|<=|<--|[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf<>])\s*\(?"
+)
 
 
 def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
@@ -4764,8 +4774,14 @@ def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
     him"), "call(s) of" right before a side ("the call of ORLOV with DIAZ"), and an arrow or
     "<"/">" between two sides ("ORLOV -> DIAZ", "ORLOV\u2192DIAZ"). Casefolded, once each."""
     out: list[str] = []
-    starts = sorted({st for st, _ in sides})
-    ends = {en for _, en in sides}
+    # a side's span may hold the space or "(" before it (" (718) 555-0111") or the space after
+    # it: read where its own characters start and end (Grok review on 3c3794a, #312)
+    trimmed = [
+        (st + len(bare[st:en]) - len(bare[st:en].lstrip(" \t(")), st + len(bare[st:en].rstrip()))
+        for st, en in sides
+    ]
+    starts = sorted({st for st, en in trimmed if st < en})
+    ends = {en for st, en in trimmed if st < en}
     for st in starts:
         before = bare[max(0, st - 40) : st]
         for rx, word in ((_BY_RE_BEFORE, "by"), (_CALL_OF_BEFORE, "call of")):
@@ -4775,8 +4791,8 @@ def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
         out.append("by")
     for en in sorted(ends):
         m = _ARROW_RE.match(bare, en)
-        if m and m.group(0).strip() and any(st == m.end() for st in starts):
-            w = m.group(0).strip()
+        if m and m.group(0).strip(" \t(") and any(st == m.end() for st in starts):
+            w = m.group(0).strip(" \t(")
             if w not in out:
                 out.append(w)
     return out

@@ -46,6 +46,7 @@ BOTH = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], channel
 # Grok review on 3f4f197 (#312, round 1): wordings that name who placed the call far from
 # "call", as "call(s) of" a side, or with an arrow between the sides.
 _AT = "at about 11:40 p.m. on March 9, 2026"
+_BY = f"The call between ORLOV and DIAZ {_AT} had been by"
 GROK_1 = {
     "BY_FAR": f"The call between ORLOV and DIAZ {_AT} had been by ORLOV.",
     "ONE_BY": f"The call between ORLOV and DIAZ {_AT} was one by ORLOV.",
@@ -56,6 +57,20 @@ GROK_1 = {
     "FAT_ARROW": f"The ORLOV => DIAZ call was {_AT}.",
     "GT": f"The ORLOV > DIAZ call was {_AT}.",
     "LT": f"The DIAZ < ORLOV call was {_AT}.",
+    # Grok review on 3c3794a: a side written as a number, or as a side's line
+    "BY_PAREN_NUMBER": f"The call between ORLOV and DIAZ {_AT} had been by (718) 555-0111.",
+    "BY_DASH_NUMBER": f"The call between ORLOV and DIAZ {_AT} had been by 718-555-0111.",
+    "BY_DOT_NUMBER": f"The call between ORLOV and DIAZ {_AT} had been by 718.555.0111.",
+    "CALL_OF_PAREN_NUMBER": f"The call of (718) 555-0111 with DIAZ was {_AT}.",
+    "CALL_OF_DASH_NUMBER": f"The call of 718-555-0111 with DIAZ was {_AT}.",
+    "BY_PHONE_NUMBER_OF": f"{_BY} the phone number of ORLOV.",
+    "BY_NUMBER_OF": f"{_BY} the number of ORLOV.",
+    "BY_CELL_PHONE_OF": f"{_BY} the cell phone of ORLOV.",
+    "BY_LINE_OF": f"{_BY} the line of ORLOV.",
+    "BY_MOBILE_OF": f"{_BY} the mobile of ORLOV.",
+    "BY_TELEPHONE_OF": f"{_BY} the telephone of ORLOV.",
+    "CALL_OF_PHONE_OF": f"The call of the phone of ORLOV with DIAZ was {_AT}.",
+    "ARROW_TO_NUMBER": f"The ORLOV -> (718) 555-0111 call was {_AT}.",
 }
 
 
