@@ -1024,7 +1024,7 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
                         add(out, [convo])
                     if (_text(r.get("Direction")) or "").lower() != "outgoing":
                         add(out, [s] if (s := _ident(r.get("Message Sender"))) else [])
-    except (ValueError, sqlite3.Error):
+    except (ValueError, *db_errors.Error):
         return None
     return out
 
