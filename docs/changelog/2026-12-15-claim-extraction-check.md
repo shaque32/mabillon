@@ -36,6 +36,10 @@
   written for it and the claim type added to each grade from its grading sheet) gives identical
   bar results. The new contamination check fails x4a and x4b on main (as the read check already
   did) and passes both with the reader fix (#300).
+  Scorer 1.0.4 after Grok round 2: a case with any model call stored as an error (an empty
+  answer included, which 1.0.3 still scored as "nothing proposed") is cut off, matched on the
+  stored outcome rather than the wording, and never recorded in run.json; `--cases` takes only
+  the eval's cases; a fresh PDF is hashed once and those same bytes are ingested.
 - Open: bars B1 and B3-B6 fail; fixes not started (signed prompt v1.1 needs Arsh's approval; code
   guard; ingest fixes; scan wording or bundled OCR). Graders are Claude sessions; a 20-row human
   spot-check is pending. Synthetic documents only; real affidavits are messier. One code-matcher

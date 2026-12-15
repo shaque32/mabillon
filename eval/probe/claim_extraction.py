@@ -50,7 +50,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.3"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.0.4"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
@@ -58,6 +58,9 @@ VERSION = "1.0.3"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # case with any failed model call is set aside; a bar with a missing case fails every bar
 # (B1-B6); score reads only the databases run.json lists, by sha256; grades match by claim type
 # too; a fresh document's PDF must be on the FRESH_DOCS allowlist before any model is built.
+# 1.0.4 (Grok round 2): a case with any model call stored as an error (an empty answer
+# included) is cut off, matched on the outcome, not the wording; --cases takes only the eval's
+# cases; a fresh PDF is hashed once and the same bytes are ingested.
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -549,14 +552,34 @@ class CaseCutOff(RuntimeError):
 FAILED_CALL = "model call failed:"
 
 
+def errored_calls(db: Path) -> list[str]:
+    """Reasons of the case's model calls stored with outcome 'error': every BadModelOutput of
+    kind "error" (a raised model error, an empty answer), whatever its wording. A database that
+    cannot be read counts as one failure, so the check fails closed."""
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT COALESCE(error, '') FROM model_calls WHERE outcome = 'error' ORDER BY seq"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return [f"database not readable: {e}"]
+    return [r for (r,) in rows]
+
+
 def _stop_on_failed_calls(db: Path, reasons: list[str]) -> None:
     """A failed call is stored as a drop, which would read as 'the model proposed nothing for
-    that paragraph'. Any such drop sets the case aside and stops the run."""
+    that paragraph'. Any call stored with outcome 'error' (matched on the error kind, not its
+    wording), or any drop reading "model call failed:", sets the case aside and stops the run,
+    so it is never recorded in run.json or scored."""
     # a bare reason (propose_pdf) or "<paragraph id>: <reason>" (claim_recall.recall_for)
-    failed = [r for r in reasons if r.startswith(FAILED_CALL) or f": {FAILED_CALL}" in r]
+    failed = errored_calls(db)
+    failed += [r for r in reasons if r.startswith(FAILED_CALL) or f": {FAILED_CALL}" in r]
     if failed:
         _set_aside(db)
-        raise CaseCutOff(f"{db.stem}: {len(failed)} model call(s) failed, e.g. {failed[0]}")
+        raise CaseCutOff(f"{db.stem}: {len(failed)} failed model call(s), e.g. {failed[0]}")
 
 
 def sha256_of(path: Path) -> str:
@@ -603,24 +626,28 @@ def run(
     return res
 
 
-def check_fresh_doc(name: str, pdf: Path) -> Path:
+def check_fresh_doc(name: str, pdf: Path) -> bytes:
     """A fresh document's PDF may reach the cloud model only when its sha256 is pinned under
-    the same name in FRESH_DOCS. Checked for every --doc before any model is built."""
+    the same name in FRESH_DOCS. Checked for every --doc before any model is built. Returns the
+    bytes it hashed: those bytes, not the path, are what propose_pdf ingests, so the file can
+    not be swapped between the check and the read."""
     if name in CASES or name.startswith("case02"):
         raise SystemExit(f"--doc {name}: an eval case's name; give the PDF its own")
     if not pdf.is_file():
         raise SystemExit(f"--doc {name}: no file at {pdf}")
     pinned = FRESH_DOCS.get(name)
-    if pinned is None or sha256_of(pdf) != pinned:
+    data = pdf.read_bytes()
+    if pinned is None or hashlib.sha256(data).hexdigest() != pinned:
         raise SystemExit(
             f"--doc {name}: not an allowed fresh document; only PDFs pinned by sha256 in "
             "eval/probe/claim_extraction.py FRESH_DOCS may go to a cloud model"
         )
-    return pdf
+    return data
 
 
-def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
-    """Claim proposal on a fresh document's PDF, ingested as the product ingests one."""
+def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]:
+    """Claim proposal on a fresh document's PDF (the bytes check_fresh_doc hashed, written to
+    the run folder as <name>.pdf), ingested as the product ingests one."""
     from core.claims import extract
     from core.claims.propose import load_paragraphs, propose_claims
     from core.contracts import DocKind
@@ -628,6 +655,8 @@ def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
     from core.ingest.govdoc import PdfGovDocIngester
     from eval import run_pipeline as rp
 
+    pdf = out / f"{name}.pdf"
+    pdf.write_bytes(data)
     db = out / f"{name}.db"
     db.unlink(missing_ok=True)
     conn = connect(db)
@@ -704,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         from core.llm import cloud
         from eval.bench.cloud_steps import Metered
 
-        docs_in: list[tuple[str, Path]] = []
+        docs_in: list[tuple[str, bytes]] = []
         for spec in args.doc:  # before any model is built, so a refused PDF costs nothing
             if "=" not in spec:
                 raise SystemExit(f"--doc {spec}: give NAME=PDF")
@@ -713,6 +742,9 @@ def main(argv: list[str] | None = None) -> int:
         cases = [c for c in args.cases.split(",") if c]
         if any(c.startswith("case02") for c in cases):
             raise SystemExit("case02 is the hidden held-out case")
+        unknown = [c for c in cases if c not in CASES]
+        if unknown:
+            raise SystemExit(f"--cases {','.join(unknown)}: only {', '.join(CASES)}")
         if (args.out / "run.json").exists():
             raise SystemExit(f"{args.out}: already holds a run; give an empty --out")
         cfg = cloud.load_config()
@@ -724,8 +756,8 @@ def main(argv: list[str] | None = None) -> int:
                   "max_usd": args.max_usd}  # fmt: skip
         try:
             run(cases, model, args.out, header)
-            for name, pdf in docs_in:
-                entry = propose_pdf(model, name, pdf, args.out)
+            for name, data in docs_in:
+                entry = propose_pdf(model, name, data, args.out)
                 record(args.out, header, name, {**entry, "pdf_sha256": FRESH_DOCS[name]})
         finally:
             usage = model.usage()

@@ -231,18 +231,54 @@ def test_the_spend_cap_stops_a_case_through_the_real_extractor(tmp_path: Path) -
     assert not (tmp_path / "run.json").exists()  # nothing finished, nothing listed
 
 
-def test_a_case_with_a_failed_model_call_is_set_aside(tmp_path: Path, monkeypatch) -> None:
-    import eval.probe.claim_recall as cr
+class _Answers(_MeteredFake):
+    """A priced fake whose answers come from `answer` (raise to fail the call)."""
 
-    def one_failed(model, case, out):  # noqa: ANN001, ANN202
-        (out / f"{case}.db").write_text("a case", encoding="utf-8")
-        return {"recall": 0.5, "proposed": 3, "dropped": 1,
-                "drop_reasons": ["para:7: model call failed: CloudError: overloaded"]}  # fmt: skip
+    def __init__(self, answer) -> None:  # noqa: ANN001
+        super().__init__()
+        self.answer = answer
 
-    monkeypatch.setattr(cr, "recall_for", one_failed)
-    with pytest.raises(ce.CaseCutOff, match="1 model call"):
-        ce.run(["case03"], _MeteredFake(), tmp_path, {"model": "m"})
+    def generate_json(self, prompt, schema, params=None):  # noqa: ANN001, ANN201
+        from core.llm.runtime import ModelOutput
+
+        self.calls += 1
+        raw = self.answer()
+        return ModelOutput(raw_text=raw, parsed=None, error=None)
+
+
+def _raises() -> str:
+    raise ConnectionError("overloaded")
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"), [(lambda: "", "model returned nothing"), (_raises, "model call failed")]
+)
+def test_a_case_with_a_failed_model_call_is_cut_off_not_scored(tmp_path: Path, answer, why) -> None:
+    """1.0.3 matched only the words "model call failed:", so an empty answer (BadModelOutput
+    "model returned nothing", also kind "error") was scored as 'proposed nothing'."""
+    model = ce.Capped(_Answers(answer), max_usd=100.0)
+    with pytest.raises(ce.CaseCutOff, match=why):
+        ce.run(["case03"], model, tmp_path, {"model": "claude-opus-5-5"})
     assert (tmp_path / "case03.db.aborted").exists() and not (tmp_path / "case03.db").exists()
+    assert not (tmp_path / "run.json").exists()
+    with pytest.raises(SystemExit, match="no run.json"):
+        ce.listed_dbs(tmp_path)
+
+
+def test_an_unreadable_database_counts_as_a_failed_case(tmp_path: Path) -> None:
+    db = tmp_path / "case03.db"
+    db.write_text("not a database", encoding="utf-8")
+    with pytest.raises(ce.CaseCutOff, match="not readable"):
+        ce._stop_on_failed_calls(db, [])
+    assert (tmp_path / "case03.db.aborted").exists()
+
+
+def test_cases_outside_the_eval_set_are_refused(tmp_path: Path, monkeypatch) -> None:
+    import core.llm.cloud as cloud
+
+    monkeypatch.setattr(cloud, "load_config", lambda: (_ for _ in ()).throw(AssertionError))
+    with pytest.raises(SystemExit, match="only case01"):
+        ce.main(["run", "--out", str(tmp_path / "o"), "--cases", "case99", "--max-usd", "1"])
 
 
 def test_every_bar_fails_when_a_bar_case_is_missing(tmp_path: Path) -> None:
