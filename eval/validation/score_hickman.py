@@ -77,7 +77,7 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # 1.6.0: the LEAPP path (validation v5, eval/validation/score_leapp.py): keys by LAVA row, and
 # bar 8 table by table against dump_lava with each skipped Google Messages pair confirmed; the
 # UFDR path and every measure are unchanged.
-# 1.7.0: validation v6 (draft PREREGISTERED_v6): the card adds decided recall and the
+# 1.7.0: validation v6 (PREREGISTERED_v6, signed 2026-12-15): the card adds decided recall and the
 # always-Unproven baseline; --plan v5 or v6 prints that plan's bars, so bar 4 reads in decision
 # A's wording (v5's score printed v4's), and v6 adds bar 10, decided recall (Arsh's card,
 # 2026-12-15). With --plan v4, the default, the bar decisions
@@ -97,16 +97,16 @@ V4_SUPPORT_ONLY_MAX = 0.05
 V4_REPEAT_MIN = 0.95
 # Validation v6's bar 10 (Arsh's card, 2026-12-15): R1 decided recall's Wilson 95% lower bound,
 # unrounded, above v5 pass 1's decided recall (10 of 99, 10.1%), over a key with at least this
-# many Supported and this many Contradicted claims (the v6 draft plan, section 4).
+# many Supported and this many Contradicted claims (the v6 plan, section 4).
 V5_DECIDED_RECALL = (10, 99)
 V6_DECIDED_RECALL_ABOVE = V5_DECIDED_RECALL[0] / V5_DECIDED_RECALL[1]
 V6_MIN_DECIDED_EACH = 30
-# The pre-registration each plan's bars come from. v6's is a draft until Arsh signs it; its
-# signed copy will be eval/validation/PREREGISTERED_v6.md.
+# The pre-registration each plan's bars come from. Arsh signed v6's on 2026-12-15 (project files,
+# baker/validation/v6/SIGNED.md); its repo copy will be eval/validation/PREREGISTERED_v6.md.
 PLANS = {
     "v4": "eval/validation/PREREGISTERED_v4.md",
     "v5": "eval/validation/PREREGISTERED_v5.md",
-    "v6": "v6 draft pre-registration, not yet signed; bar 10 from Arsh's card, 2026-12-15",
+    "v6": "v6 pre-registration, signed 2026-12-15, repo copy pending; bar 10 from Arsh's card",
 }
 
 # What the assumption filler refused, by kind, read from each untested claim's "Not tested"
@@ -828,11 +828,20 @@ def _same_case(
     first: tuple[dict[str, Any], list[str]],
     second: tuple[dict[str, Any], list[str]],
 ) -> None:
-    """Refuse another pass that did not audit pass 1's case: other phones, definitions or
-    claim ids."""
+    """Refuse another pass that did not audit pass 1's case: other phones, definitions, claims
+    file or claim ids, or a run record that names no phones."""
     (r1, m1), (r2, m2) = first, second
+    if not r1.get("phones") or not r2.get("phones"):
+        raise SystemExit(
+            f"--repeat {results}: a run record names no phones; not shown to be the same case"
+        )
     for what, a, b in (
         ("phones", _phones_of(r1), _phones_of(r2)),
+        (
+            "claims file",
+            (r1.get("claims") or {}).get("sha256"),
+            (r2.get("claims") or {}).get("sha256"),
+        ),
         ("definitions", r1.get("definitions"), r2.get("definitions")),
         ("claim ids", sorted(m1), sorted(m2)),
     ):
@@ -962,7 +971,17 @@ def plan_bars(result: dict[str, Any], plan: str) -> dict[str, Any]:
     if plan == "v4":
         return bars
     second = result.get("pass_2_r1")
-    if second is not None:
+    if second is None:
+        # v5 and v6 hold bars 1 and 3 to both passes, so a score with no pass 2 has not met them
+        # (Grok review on #294)
+        no_pass_2 = " (fails: no pass 2 given; run with --repeat)"
+        for bar in ("1", "3"):
+            bars[bar] |= {
+                "pass_2_given": False,
+                "pass": False,
+                "line": bars[bar]["line"] + no_pass_2,
+            }
+    else:
         fs2, fc2 = second["false_supported"], second["false_contradicted"]
         missing = second.get("no_verdict", [])
         whole = (
@@ -1358,6 +1377,13 @@ def render(s: dict[str, Any]) -> str:
         ]
     if s.get("repeat_driver_checked") is False:
         lines += [UNCHECKED_REPEAT, ""]
+    split = (s.get("run_record") or {}).get("split_paragraphs")
+    if split:
+        lines += [
+            f"{len(split)} claim(s) printed across stored paragraph parts; the filler read their"
+            f" opening part only: {', '.join(split)}. v6's go/no-go needs none.",
+            "",
+        ]
     if "bars" in s or "v4_bars" in s:
         lines += _v4_lines(s)
     if "coverage" in s:

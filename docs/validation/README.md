@@ -50,10 +50,10 @@ rules, not a model. The Opus row re-scores the stored database and predictions o
 `python -m eval.validation.score_hickman ... --plan v4|v5|v6` prints the bars of the
 pre-registration a run was registered under (default v4: its bar decisions are unchanged, and reports gain the new measures). v5 and
 v6 read bar 4 as decision A (no core assumption left open); v5 and v6 also hold bars 1 and 3 to pass 2's
-verdicts before review when `--repeat` gives it. v6 adds bar 10: decided recall whose Wilson 95%
+verdicts before review, so both bars fail unless `--repeat` gives pass 2. v6 adds bar 10: decided recall whose Wilson 95%
 lower bound, unrounded, is above v5 pass 1's 10 of 99 (10.1%), over a key with at least 30
-Supported and 30 Contradicted claims (Arsh's card, 2026-12-15; the v6 plan is a draft until
-signed). Scorer 1.7.0.
+Supported and 30 Contradicted claims (Arsh's card, 2026-12-15; Arsh signed the v6 plan on
+2026-12-15). Scorer 1.7.0.
 
 ## Pilot closed cases
 

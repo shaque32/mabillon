@@ -110,8 +110,11 @@ RESULT_FILES = ("case.db", "run.json", "report.html", "progress.log")
 # same packages (other claims, ids, types or zones) could not be told apart (setup 5 does, by a
 # build id in both built.ok and the case's audit log; CodeRabbit on #269). Setup 5, on #269's
 # branch only, could leave the id out of both; setup 6 always writes it, and a resume refuses a
-# built.ok that records none.
-SETUP = 6
+# built.ok that records none. Setup 7 maps each claim to its paragraph's opening part and stops
+# on a paragraph whose stored parts do not read as the claim (paragraph_mismatch); setup 6 mapped
+# it to the last numbered row, so a setup 6 case is not resumed (Grok review on #294). It also
+# records the claims printed across stored parts (split_paragraphs).
+SETUP = 7
 BUILD_ACTION = "validation.build"
 
 
@@ -528,7 +531,7 @@ def build(  # noqa: ANN001
         + f"; other people: {', '.join(others) or 'none'}"
         + "".join(f"; {n} linked to {len(ids)} accounts by number" for n, ids in linked.items())
     )
-    return imported, build_id
+    return imported, build_id, split
 
 
 def paragraph_parts(paragraphs: list[Any]) -> dict[str, list[Any]]:
@@ -1707,7 +1710,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             report_sha = report_xml_sha256(a.ufdr)
             if a.report_sha256 and report_sha != a.report_sha256:
                 raise SystemExit(f"report.xml SHA-256 {report_sha}, expected {a.report_sha256}")
-        imported, build_id = build(phones, claims, a.out, log, defined)
+        imported, build_id, split = build(phones, claims, a.out, log, defined)
         inputs = {
             "claims_sha256": claims_sha,
             "report_xml_sha256": report_sha,
@@ -1715,6 +1718,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             **setup,
             "imported": imported,
             "build_id": build_id,
+            "split_paragraphs": split,
         }
         _write_json(built, inputs, indent=None)
         was = inputs  # the record the audit checks the case.db against
@@ -1723,6 +1727,9 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     run["phones"] = imported
     # the build whose case.db the zip holds, so the scorer can tie the two (CodeRabbit on #269)
     run["build_id"] = was["build_id"]
+    # claims whose paragraph is stored in parts: the filler reads their opening part only, and
+    # v6's go/no-go needs none (Grok review on #294)
+    run["split_paragraphs"] = was.get("split_paragraphs", [])
     run["phone_zone_given"] = phones[0].zone if len(phones) == 1 else None
     run["source_id"] = setup["source_id"]
     run["definitions"] = defs

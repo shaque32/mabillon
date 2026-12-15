@@ -93,8 +93,10 @@ def test_the_run_builds_the_case_audits_it_and_zips_the_results(ufdr, tmp_path):
     (out / "run.json").unlink()
     assert hickman_run.main(args) == 0
     again = json.loads((out / "run.json").read_text(encoding="utf-8"))
-    for key in ("phones", "phone_zone_given", "source_id", "definitions", "report_xml_sha256"):
+    for key in ("phones", "phone_zone_given", "source_id", "definitions", "report_xml_sha256",
+                "split_paragraphs"):  # fmt: skip
         assert again[key] == run[key], key
+    assert run["split_paragraphs"] == []  # recorded from built.ok on a resume too (Grok on #294)
 
 
 def test_a_claims_file_with_answers_is_refused(ufdr, tmp_path):
@@ -152,8 +154,16 @@ def test_a_resume_with_other_inputs_is_refused(ufdr, tmp_path):
     assert (out / "run.json").read_text(
         encoding="utf-8"
     ) == run  # the record still names the case's inputs
-    # A case run 1's setup built (no phone name, no SUBJECT-2) is never resumed.
+    # A case setup 6 built (claims mapped to the paragraph's last numbered row) is never resumed
+    # (Grok review on #294)
     built = json.loads((out / "built.ok").read_text(encoding="utf-8"))
+    assert built["setup"] == hickman_run.SETUP == 7
+    (out / "built.ok").write_text(json.dumps({**built, "setup": 6}), encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 7\)"):
+        hickman_run.main(
+            ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(out), "--fake"]
+        )
+    # A case run 1's setup built (no phone name, no SUBJECT-2) is never resumed.
     del built["setup"]
     (out / "built.ok").write_text(json.dumps(built), encoding="utf-8")
     with pytest.raises(SystemExit, match="earlier version of this run"):

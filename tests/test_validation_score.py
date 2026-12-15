@@ -1052,7 +1052,7 @@ def test_the_v6_plan_is_printed_and_an_unknown_plan_is_refused(scored, tmp_path)
     assert s["bars"]["10"]["pass"] is False  # a three-claim key cannot pass bar 10
     assert "v4_bars" not in s  # one bar 4 only, in the plan's wording
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
-    assert "## Validation v6 bars (v6 draft pre-registration, not yet signed;" in md
+    assert "## Validation v6 bars (v6 pre-registration, signed 2026-12-15, repo copy pending;" in md
     assert "Validation v4 bars" not in md
     assert "| 10 |" in md and "Decided recall" in md
     with pytest.raises(SystemExit, match="unknown plan"):
@@ -1106,6 +1106,18 @@ def test_a_partial_pass_2_fails_bars_1_and_3():
     assert "no verdict for 1 claims" in bars["1"]["line"]
 
 
+@pytest.mark.parametrize("plan", ["v5", "v6"])
+def test_no_pass_2_fails_bars_1_and_3_under_v5_and_v6(plan):
+    # Grok review on #294: "in both passes" is not met when no pass 2 was given
+    bars = score_hickman.plan_bars(_bars_input((20, 99), 40, 60), plan)
+    for bar in ("1", "3"):
+        assert bars[bar]["pass"] is False and bars[bar]["pass_2_given"] is False
+        assert "no pass 2 given; run with --repeat" in bars[bar]["line"]
+    assert bars["2"]["pass"] is True  # the other bars are unchanged
+    v4 = score_hickman.plan_bars(_bars_input((20, 99), 40, 60), "v4")
+    assert v4["1"]["pass"] is True and v4["3"]["pass"] is True  # v4 never read pass 2
+
+
 def test_pass_2_from_another_case_is_refused(tmp_path):
     # Claude review on #294: bars 1 and 3 read pass 2, so it must be pass 1's case
     rec = {"phones": [{"source_id": "a", "sha256": "1"}], "definitions": {"SUBJECT-2": "1"}}
@@ -1113,7 +1125,12 @@ def test_pass_2_from_another_case_is_refused(tmp_path):
     for other in (
         ({**rec, "phones": [{"source_id": "a", "sha256": "2"}]}, ["V1", "V2"]),
         ({**rec, "definitions": {}}, ["V1", "V2"]),
+        ({**rec, "claims": {"sha256": "edited"}}, ["V1", "V2"]),  # Grok review on #294
         (rec, ["V1", "V3"]),
     ):
         with pytest.raises(SystemExit, match="not the same case"):
             score_hickman._same_case(tmp_path, (rec, ["V1", "V2"]), other)
+    # two records that both name no phones are not shown to be one case (Grok review on #294)
+    bare = {"definitions": {}}
+    with pytest.raises(SystemExit, match="names no phones"):
+        score_hickman._same_case(tmp_path, (bare, ["V1"]), (dict(bare), ["V1"]))
