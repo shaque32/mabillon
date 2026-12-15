@@ -105,6 +105,8 @@ _TIME = re.compile(
 # 'between 8 and 9 p.m.': the first time takes the second's a.m. or p.m.
 _BARE_HOUR = re.compile(r"\b(?P<h>\d{1,2})(?::(?P<m>[0-5]\d))?\s+(?:and|to|-|–)\s+$")
 _QUOTE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
+_QUOTE_OPENS = frozenset(" \t\n([")
+_QUOTE_CLOSES = frozenset(" \t\n.,;:!?)]")
 _SENTENCE_END = re.compile(r"(?<=[.!?])[\"”]?\s+(?=[\"“(]?[A-Z0-9])")
 
 _RANGE_JOIN = re.compile(r"^\s*(?:-|–|—|to|through|thru|until|till)\s*$", re.IGNORECASE)
@@ -210,10 +212,24 @@ _NO_END = re.compile(
 
 def sentences(text: str) -> list[tuple[int, int]]:
     """Sentence spans. A full stop after 'a.m.', a title or an initial ("R. Calder") does not
-    end a sentence; a stray split only narrows what a quote is tied to."""
+    end a sentence, and neither does one inside a quoted message ('"It depends. Lol.", SMITH
+    meant ...'): the screen cites the sentence, so a split there would cite part of the
+    document's sentence as if it were all of it. A stray split only narrows what a quote is
+    tied to."""
+    # Only a quote that opens after a space or bracket (or at the start) and closes before a
+    # space, punctuation or the end counts: an inch mark ('55" wide') or a quote never closed
+    # would otherwise pair with the next mark and hold sentences together (review of #299).
+    inside = [
+        (qt.start, qt.end)
+        for qt in quotes(text)
+        if (qt.start < 2 or text[qt.start - 2] in _QUOTE_OPENS)
+        and (qt.end + 1 >= len(text) or text[qt.end + 1] in _QUOTE_CLOSES)
+    ]
     spans, start = [], 0
     for m in _SENTENCE_END.finditer(text):
         if _NO_END.search(text[max(start, m.start() - 8) : m.start() + 1]):
+            continue
+        if any(a <= m.start() < b for a, b in inside):
             continue
         spans.append((start, m.start() + len(m.group(0).rstrip())))
         start = m.end()

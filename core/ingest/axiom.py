@@ -46,7 +46,7 @@ from openpyxl import load_workbook
 
 from core.contracts import Fidelity, Source, SourceKind
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     HEADER_SCAN_ROWS,
     Cell,
@@ -75,8 +75,10 @@ from core.review import audit_log
 
 IMPORTER_NAME = "axiom"
 # 0.2.0: forwarded and quoted messages marked, copies imported. 0.2.1: records the format
-# check (core/ingest/tested.py).
-IMPORTER_VERSION = "0.3.0"  # 0.3.0: missed and declined incoming calls (stated_call_direction)
+# check (core/ingest/tested.py). 0.3.0: missed and declined incoming calls
+# (stated_call_direction). 0.3.1: logs import.rows, a digest of the rows it wrote
+# (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.3.1"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -1212,6 +1214,7 @@ class AxiomImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if rep.fmt == "xml" and sha256_file(path) != sha:
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "

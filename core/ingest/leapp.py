@@ -92,7 +92,7 @@ from core.contracts import (
     Timestamp,
 )
 from core.encryption import open_input
-from core.ingest import tested
+from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     Coverage,
@@ -111,7 +111,8 @@ from core.review import audit_log
 from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.3.1"
+# 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.3.2"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -2423,6 +2424,7 @@ class LeappImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_input(path) != sha:
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "

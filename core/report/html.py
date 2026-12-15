@@ -245,7 +245,12 @@ from core.zones import given_zones
 #   tied message words or call party, and the raw time a note says the report printed.
 # 0.42.0: a "Why" line names the tier that follows the assumption's own quoted text, so an
 #   assumption whose words quote "covered at tier derived by" no longer names the wrong backing.
-REPORT_VERSION = "0.42.0"
+# 0.43.0: cited text stays whole (fidelity validation 2026-12-15): a Timeline sentence no
+#   longer ends at a full stop inside the message it quotes, a number keeps its "(" area code
+#   bracket, an account's name no longer takes in the colon after its id, the handle written
+#   after it ("acct:x/This Is DFIR Two"), or stops at a space inside its id; an evidence item
+#   counsel reviewed shows as counsel's, not as an error.
+REPORT_VERSION = "0.43.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -487,6 +492,18 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if kind == "expert":
         what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
         return f"{what} by {e(who)}: {said(reason)}"
+    if kind == "counsel":
+        # a lawyer's review is work product: it never reads as an expert's (the report raised
+        # KeyError on it; fidelity validation 2026-12-15). `who` is "counsel:<name>", as an
+        # expert's is "expert:<name>".
+        # the lawyer's reason quoted as theirs, as the screen's review_words does, so it never
+        # runs into Mabillon's words (Grok on #299)
+        words = f": \u201c{said(reason)}\u201d" if reason and str(reason).strip() else ""
+        if status == "counsel_accepted":
+            return (
+                f"Accepted by {e(who)} (counsel's work product, not confirmed by an expert){words}"
+            )
+        return f"Reopened by {e(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {e(reason)}{tail}"
@@ -515,6 +532,10 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             "open": "Expert reopened",
         }[status]
         return f"{what}: {e(who)}{later}"
+    if kind == "counsel":  # a lawyer's work product, never an expert's or the AI's decision
+        if status == "counsel_accepted":
+            return f"Counsel accepted: {e(who)}; not confirmed by an expert{later}"
+        return f"Counsel reopened: {e(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
         return f"Local AI reviewer accepted; not confirmed by an expert{later}"
     return f"Local AI reviewer dismissed; no expert has decided it{later}"
