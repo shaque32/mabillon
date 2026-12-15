@@ -39,9 +39,11 @@
   and the installed copy on a fresh macos-15 runner (clean-install). Each took 14 to 24 s of
   walking with the stand-in; these times are not an examiner's. `make check` passed on Ubuntu
   and Windows: case01 model-free 1.00, 0 false supported; unreviewed 0.70; hostile PASS; case02
-  0.90, 0 false supported (same as main). The `reinstall` job is unverified until its first CI
-  run (added at the head after `8aa9bec`); it skips with a warning when no main installer from
-  the last 30 days is left.
+  0.90, 0 false supported (same as main). The `reinstall` job passed at PR head `c553dc0`, over
+  main `5d9e6bf`'s installer: 11 examiner files unchanged, the old case read by the new copy with
+  the same counts (23 claims, 46 verdicts, 158 audit log rows) and an intact audit log, and the
+  case kept after uninstall. It skips with a warning when no main installer from the last 30
+  days is left.
 - Open: the stand-in makes this a test of the examiner's path, not of accuracy. Chromium only:
   not the Windows app window (WebView2) or Safari. A key with
   no credit, a full disk and stop-then-resume by the Stop button are not walked here (the last is
