@@ -1,4 +1,4 @@
-## 2026-12-15: CI walks a first-time examiner's first case in a browser (#PR)
+## 2026-12-15: CI walks a first-time examiner's first case in a browser (#295)
 - Changed: Pre-pilot validation (install and examiner use). A new workflow,
   `.github/workflows/first-case.yml`, runs on every pull request, every push to main and weekly,
   on Ubuntu and Windows. It starts the product's own screen on an empty cases folder through
@@ -17,7 +17,7 @@
   with the confirmed verdict still there. Any page error, console error, failed request or HTTP
   error fails it. Each step's time, clicks and page loads go to the run's summary, with a
   screenshot per step and the saved report as an artifact. No product code changes.
-- Where: branch claude/project-thread-1ymzra
+- Where: PR #295
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New
   `tests/test_first_case_standin.py` (3 tests) keeps the stand-in's scripted claims, assumptions
@@ -32,4 +32,4 @@
 - Status doc: pending: section 10, after the CI paragraph's first sentence, add "A first-case
   workflow (`first-case`, Ubuntu and Windows) walks an examiner's first case in headless
   Chromium against the real screen with scripted model answers, from a new encrypted case to the
-  saved report and unlocking with the recovery key (#PR)."
+  saved report and unlocking with the recovery key (#295)."
