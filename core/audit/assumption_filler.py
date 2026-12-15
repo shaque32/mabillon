@@ -242,7 +242,8 @@ MAX_PROPOSALS = 8
 #      words that say which way the call went ("to", "from", "placed", "made", "called",
 #      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
-#      passed a timing claim's time row).
+#      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
+#      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
 FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -4798,6 +4799,37 @@ def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
     return out
 
 
+# The closed list of words that may stand in a call claim beside a call row with no caller row
+# (validation overseer, 2026-12-15, after three Grok rounds on #312 each found new wordings that
+# name a side): words that say when, how long, how many, which record or app, never who. Any
+# other word ("by", "of", "his", "caller"), and any arrow, is a part no check reads, so the
+# claim keeps an event an expert carries. "by phone" and "on/over the
+# phone" are read as one form first. A word added to `_PLAIN_WORDS` later does not join this
+# list on its own.
+_CALL_FREE_WORDS = frozenset(
+    "a a.m about account accounts after afternoon almost also am an and app application approx "
+    "approximately apr april are around as at aug august be been before being between cdt cell "
+    "cellular central chat circa communication communications contact contain contained "
+    "contains cst ct date dates day daylight days dec december did dm do does during each early "
+    "eastern edt either entries entry est et evening feb february for friday gmt had half "
+    "handle has have held hold holds hour hours hr hrs id identifier in into is it it's its jan "
+    "january jul july jun june late line local log logged logs mar march may mdt message "
+    "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
+    "mountain mst mt name named names nearly night noon nov november number numbers oct october "
+    "on one onto or over p.m pacific pdt phone phones platform pm prior pst pt quarter record "
+    "recorded records roughly s saturday sec second seconds secs send sending sends sent sep "
+    "sept september service since standard sunday telephone text texted texting that the their "
+    "them then these they this those thread through thursday till time tuesday under until user "
+    "username users utc was wednesday were which who whom whose with write writes writing "
+    "written wrote zone".split()
+)
+_DIRECTION_FREE_FORM_RE = re.compile(
+    r"\bby\s+(?:tele)?phone\b|\b(?:on|over)\s+the\s+(?:tele)?phone\b", re.IGNORECASE
+)
+# a symbol that points from one side to the other: an arrow, "<", ">", a guillemet
+_SIDE_SYMBOL_RE = re.compile(r"[<>\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf\u00ab\u00bb]")
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -4807,7 +4839,24 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     tests = frozenset(tests)
     plain = _PLAIN_WORDS.union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
     if "call" in tests and "direction" not in tests:
-        plain = plain - _CALL_DIRECTION_WORDS
+        gated = set().union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+        plain = (plain & (_CALL_FREE_WORDS | gated)) - _CALL_DIRECTION_WORDS
+        # only the closed list of direction-free forms may stand beside a call row with no
+        # caller row: "by phone" and "on/over the phone" are blanked as such; any other "by",
+        # "of", pronoun, party noun or symbol is read as possibly naming a side (overseer)
+        src = phrases if phrases is not None and len(phrases) == len(words) else words
+        spans = [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(src)]
+        words = _blank(words, spans)
+        if phrases is not None:
+            phrases = _blank(
+                phrases,
+                spans
+                if src is phrases
+                else [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(phrases)],
+            )
+        sym = [
+            m.group(0) for m in _SIDE_SYMBOL_RE.finditer(phrases if phrases is not None else words)
+        ]
     out: list[str] = []
     never = [_EACH_OTHER_RE, _UNPLAIN_PHRASES_RE, _OWNED_RE, _PASSIVE_TO_RE]
     if "both_ways" in tests:
@@ -4839,6 +4888,10 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
         gate = "length" if _UNIT_AFTER_RE.match(rest, m.end()) else "count"
         if gate not in tests and m.group(0) not in out:
             out.append(m.group(0))
+    if "call" in tests and "direction" not in tests:
+        for w in sym:
+            if w not in out:
+                out.append(w)
     for m in _WORD_RE.finditer(rest):
         w = m.group(0).casefold().replace("’", "'")
         w = re.sub(r"'s$", "", w).rstrip(".")

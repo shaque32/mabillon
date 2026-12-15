@@ -3409,7 +3409,9 @@ def test_a_spoken_length_is_plain_only_beside_a_row_that_tests_it(conn):
     assert filler.unread_words(text, (), {"call", "direction"}) == ["two"]
     assert "call" in filler.unread_words(text, (), ())
     # with no row that reads the call's direction, the words that state it are unread (X6 R009)
-    assert filler.unread_words(text, (), {"call", "length"}) == ["placed", "to"]
+    # with no caller row, "of" is not on the closed direction-free list either ("the call of
+    # ORLOV"), even before a length (the safe side)
+    assert filler.unread_words(text, (), {"call", "length"}) == ["placed", "of", "to"]
     both = (
         "At 2:08 p.m. on December 2, 2022, PETROV called REYES, and the two spoke for two minutes."
     )

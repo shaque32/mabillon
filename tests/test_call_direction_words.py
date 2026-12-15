@@ -71,6 +71,31 @@ GROK_1 = {
     "BY_TELEPHONE_OF": f"{_BY} the telephone of ORLOV.",
     "CALL_OF_PHONE_OF": f"The call of the phone of ORLOV with DIAZ was {_AT}.",
     "ARROW_TO_NUMBER": f"The ORLOV -> (718) 555-0111 call was {_AT}.",
+    # Grok review on 0c6cfa4 (round 3): two-word line nouns, a pronoun after "of", a side in
+    # brackets or quotes
+    "BY_MOBILE_NUMBER_OF": f"{_BY} the mobile number of ORLOV.",
+    "BY_CELL_NUMBER_OF": f"{_BY} the cell number of ORLOV.",
+    "BY_TELEPHONE_NUMBER_OF": f"{_BY} the telephone number of ORLOV.",
+    "BY_PHONE_LINE_OF": f"{_BY} the phone line of ORLOV.",
+    "BY_CONTACT_NUMBER_OF": f"{_BY} the contact number of ORLOV.",
+    "BY_CELL_OF": f"{_BY} the cell of ORLOV.",
+    "BY_LINE_OF_HIS": f"{_BY} the line of his.",
+    "BY_PHONE_OF_HERS": f"{_BY} the phone of hers.",
+    "BY_NUMBER_OF_HIM": f"{_BY} the number of him.",
+    "BY_BRACKETS": f"{_BY} [ORLOV].",
+    "BY_CURLY_QUOTES": f"{_BY} \u201cORLOV\u201d.",
+    "CALL_OF_BRACKETS": f"The call of [ORLOV] with DIAZ was {_AT}.",
+    "ARROW_TO_BRACKETS": f"The ORLOV -> [DIAZ] call was {_AT}.",
+    # the closed list (overseer, after Grok's third round): wordings no list above names
+    "CALLER_NOUN": f"The call between ORLOV (the caller) and DIAZ was {_AT}.",
+    "INITIATED": f"The call ORLOV initiated with DIAZ was {_AT}.",
+    "GUILLEMET": f"The ORLOV \u00bb DIAZ call was {_AT}.",
+    "ON_BEHALF": f"The call between ORLOV and DIAZ {_AT} was on behalf of ORLOV.",
+}
+# direction-free forms that still stand beside the time row
+FREE = {
+    "ON_THE_PHONE": f"ORLOV and DIAZ spoke on the phone {_AT}.",
+    "THEY_SPOKE": f"ORLOV and DIAZ had a call {_AT} (EDT); they spoke by telephone.",
 }
 
 
@@ -90,6 +115,7 @@ def case03(tmp_path_factory):
         "HIS": "DIAZ's call with ORLOV was at about 11:40 p.m. on March 9, 2026.",
         "BETWEEN": "The call between ORLOV and DIAZ was at about 11:40 p.m. on March 9, 2026.",
         **GROK_1,
+        **FREE,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -162,3 +188,17 @@ def test_a_call_between_both_sides_still_passes_on_its_time_row(case03):
     made, _, decision = _audit(case03, "BETWEEN", BOTH)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
     assert decision.verdict is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("claim_id", sorted(FREE))
+def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
+    assert decision.verdict is Verdict.SUPPORTED
+
+
+def test_the_direction_free_list_is_closed():
+    from core.audit import assumption_filler as f
+
+    assert not f._CALL_FREE_WORDS & f._CALL_DIRECTION_WORDS
+    assert not f._CALL_FREE_WORDS & {"by", "of", "his", "her", "him", "he", "she", "own", "caller"}

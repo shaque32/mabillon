@@ -25,12 +25,20 @@
   WhatsApp" and "a call of two minutes" stay plain. "prior to", "up to" and "made/placed
   between" stay plain. No rules,
   contracts, schema or check changed.
+  Then, after Grok's third round (verdict "Needs Shayan"; Arsh, 2026-12-15: Grok's fix prompt is
+  for Claude Code to apply), the gate is inverted: beside a call row with no caller row, a word
+  may stand only if it is on `_CALL_FREE_WORDS`, a closed list of words that say when, how long,
+  how many, or which record or app, never who (209 words: the plain words less the direction
+  words above and "by", "of", he, she, him, her, hers, his, own, other, another, party, via,
+  using, and the say/tell/ask verbs). "by phone/telephone" and "on/over the phone" are read as
+  one form first. Any arrow, "<", ">" or guillemet is unread too (`_SIDE_SYMBOL_RE`). A word
+  added to `_PLAIN_WORDS` later does not join the list on its own.
   Also: `make eval` now runs `make eval-signed-cases`, case03 to case06 on their signed
   assumption sheets, model-free with no expert, scored report only against their signed gold
   (not gated, about 15 s). Before, `make eval` ran case01 and case02 only, so three wrong
   checked Supported on case03 showed nowhere (validation overseer, 2026-12-15).
 - Audit of the closed list for a call row with no direction row (validation overseer,
-  2026-12-15). Kept plain, because none says who placed a call or how it ended:
+  2026-12-15; `_CALL_FREE_WORDS` above now also drops "by" and "of"). Kept plain, because none says who placed a call or how it ended:
   - Call words: call, calls, spoke, speak, speaks, spoken, talk, talks, talked; "exchanged",
     "conversation", "chatted" only beside a count of both sides; "between", "with", "their".
   - Length words, only beside a tested length: lasted, lasting, lasts, length, duration, long,
@@ -70,6 +78,16 @@
     ORLOV", an arrow before a number), each failing on 3c3794a, all held; the BETWEEN control
     still SUPPORTED. Replay and `make eval` identical again. Left plain, as Grok suggested: a
     dash between sides ("ORLOV—DIAZ", also a range) and "It was ORLOV." (no call word).
+  - Grok review on 0c6cfa4 (closed list): every Grok wording from the three rounds (39 claims
+    on case03) held, including two-word line nouns ("by the cell number of ORLOV"), a pronoun
+    after a line noun ("by the line of his") and bracketed or quoted sides ("by [ORLOV]"), plus
+    four no list named ("ORLOV (the caller)", "the call ORLOV initiated", a guillemet, "on
+    behalf of ORLOV"); "call between", "spoke by phone", "spoke on the phone" and "had a call
+    ... (EDT); they spoke by telephone" still code-SUPPORTED; the list holds no direction word,
+    "by", "of" or a pronoun of one person. Free replay (663 claims: v5, Android 13, iOS 15 and
+    X6) and `make eval`: no verdict and no assumption change against 0c6cfa4, alone and on top
+    of rules 0.8.0 rev 2 (draft, not signed). One older unit test now also lists "of" among the
+    unread words of "PETROV placed a call of about two minutes to REYES".
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only
@@ -87,7 +105,11 @@
   - `make eval-signed-cases` on this branch: case03 accuracy 0.71, false supported 3 (C03, C04,
     C17, gold unproven, the same as main); case04 0.69, case05 0.67, case06 0.62, 0 false
     supported each.
-- Open: claims about a call that state its direction now need a caller row to be code-checked;
+- Open: "of" before a length ("a call of two minutes") is now unread beside a call row with no
+  caller row (safe side; no replayed claim used it). Under rules 0.8.0 rev 2 (unsigned) every
+  call claim naming a stipulated owner already needs an expert's acceptance; the closed list is
+  what holds claims that name only phones, numbers or people with no device_owner stipulation.
+  Claims about a call that state its direction now need a caller row to be code-checked;
   the caller forms code reads ("X placed a call to Y", "X called Y") make one, but "the call from
   A to B" and "A's call to B" are not caller forms yet (a separate PR with its own replay will
   add them; that only adds a row that reads direction). A timing claim about a call with only
@@ -102,7 +124,8 @@
   customer-facing claims unchanged; no privacy or performance change.
 - Status doc: pending: in the assumption filler section, change "filler 18" to "filler 19" and
   add "beside a call row with no caller row, words that say which way the call went keep a
-  core event (an expert carries the direction)". In "Merge gate (model-free, `make eval`)",
+  core event (an expert carries the direction); beside such a row only a closed list of
+  direction-free words may stand (`_CALL_FREE_WORDS`)". In "Merge gate (model-free, `make eval`)",
   after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
   with no expert, report only (not gated); case03 reports 3 false supported (C03, C04, C17),
   case04 to case06 0."
