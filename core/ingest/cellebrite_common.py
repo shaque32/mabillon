@@ -1230,9 +1230,14 @@ class _Writer:
             )
         if party.name and party.name not in self.account_names[aid]:
             self.account_names[aid].append(party.name)
+            self.name_added(aid, party.name)
         if party.owner or (slug, party.identifier) in self.owner_idents:
             self.mark_owner(aid)
         return aid
+
+    def name_added(self, aid: str, name: str) -> None:
+        """Called when a display name is first seen for an account (UFDR undoes it for a
+        message dropped as held twice)."""
 
     def mark_owner(self, aid: str) -> None:
         loc, app, ident, _dev, name = self.accounts[aid]

@@ -726,6 +726,12 @@ class _StreamWriter(_Writer):
         self.new_threads: list[str] = []
         self.att_meta: dict[str, tuple[str | None, str | None]] = {}  # att id -> (mime, sha)
         self.totals: Counter[str] = Counter()
+        # display names first seen while mapping one message that may be dropped as a copy
+        self.names_journal: list[tuple[str, str]] | None = None
+
+    def name_added(self, aid: str, name: str) -> None:
+        if self.names_journal is not None:
+            self.names_journal.append((aid, name))
 
     def account(self, app: str, party: Party, locator: str, scope: str) -> str:
         known = len(self.accounts)
@@ -1231,6 +1237,7 @@ class _Added:
     flags: list[tuple[str, str, str]]  # (record type, flag reason, locator), listed if kept
     accounts: list[str]  # accounts first made for it
     owners: list[str]  # accounts it first marked as the phone owner's
+    names: list[tuple[str, str]]  # (account, display name) it first gave an account
 
 
 @dataclass(slots=True)
@@ -1311,10 +1318,11 @@ _PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "mess
 
 def _party_key_for_copy(ident: str | None, app: str | None = None) -> str | None:
     """An account's identifier as the copy match compares it. On the phone's own messaging
-    (_PHONE_TEXT_APPS): a phone number by its digits, with a leading country code 1 dropped
-    from an 11-digit number ('+19195550100' and '9195550100' are one number; the two stores of
-    one Android phone write them both ways), an e-mail address in lower case. Anything else,
-    and any other app's identifier, exactly as written."""
+    (_PHONE_TEXT_APPS): a phone number by its digits, with the country code dropped from a
+    number written +1 and ten digits ('+19195550100' and '9195550100' are one number; the two
+    stores of one Android phone write them both ways), an e-mail address in lower case.
+    Anything else, and any other app's identifier, exactly as written. Only records are
+    matched this way: the two accounts stay apart, and no identity link is made."""
     if ident is None:
         return None
     if (app or "").strip().lower() not in _PHONE_TEXT_APPS:
@@ -1323,9 +1331,11 @@ def _party_key_for_copy(ident: str | None, app: str | None = None) -> str | None
         return ident.strip().lower()
     if _PHONE_RE.fullmatch(ident.strip()):
         digits = re.sub(r"\D", "", ident)
-        # only a North American number with and without its country code 1 is one number;
-        # two numbers that merely end alike never are
-        return digits[1:] if len(digits) == 11 and digits[0] == "1" else digits
+        # only a North American number written with its country code (+1) and without it is
+        # one number; an 11-digit number written with no + (a Chinese mobile number, say) keeps
+        # every digit, and two numbers that merely end alike never match (Claude review on #297)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
     return ident
 
 
@@ -1713,7 +1723,9 @@ class _RecordMapper:
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
             owners0 = set(w.owner_accounts)
+            w.names_journal = []
             _messages(w, kind, [r], self.tctx[table], None)
+            names, w.names_journal = w.names_journal, None
             read, flags = self.row_added.pop(r.locator, (Counter(), []))
             added = _Added(
                 (cov.counters - c0) + read,
@@ -1721,6 +1733,7 @@ class _RecordMapper:
                 flags,
                 w.new_accounts[n_accounts:],
                 sorted(w.owner_accounts - owners0),
+                names,
             )
             self._held_twice(*starts, {r.locator: added})
         map_plain()
@@ -1801,10 +1814,19 @@ class _RecordMapper:
         # an account a dropped copy alone marked as the phone owner's is not the owner's
         for aid in {a for x in dropped for a in x.owners}:
             w.owner_accounts.discard(aid)
+            # not owner before this row, so the row alone made it dirty: the next batch must
+            # not write the mark (Claude review on #297)
+            w.dirty_accounts.discard(aid)
             if aid in w.accounts:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)
             self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+        # a display name only a dropped copy gave an account that stays is taken back, so it
+        # never makes an account look as if it had several names (Claude review on #297)
+        for aid, name in (n for x in dropped for n in x.names):
+            names_ = w.account_names.get(aid)
+            if names_ and name in names_:
+                names_.remove(name)
         made = {a for x in dropped for a in x.accounts}
         if made:
             used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
@@ -2045,7 +2067,9 @@ class _RecordMapper:
             if not name:
                 self.cov.counters["attachments_without_name_or_file"] += 1
                 self._flag(table, "attachment_without_name", locator)
-                self.att_unrepresented.add(locator)
+                meta = self.msg_ident.get(locator)
+                if meta is not None and _indexed(meta.ident, meta.kind):
+                    self.att_unrepresented.add(locator)
                 continue
             name = " ".join(name.splitlines()).strip()
             sha = None

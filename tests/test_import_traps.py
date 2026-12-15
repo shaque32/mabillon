@@ -913,3 +913,100 @@ def test_ufdr_check_counts_a_listed_copy_that_was_imported_as_a_difference(tmp_p
     d = ufdr_check.run(path).shareable
     (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
     assert held["differ"] == 1
+
+
+# ---------------------------------------------------------------- 2f. Claude review on 41d8370
+
+
+def _owner_case(tmp_path, kept_frm, copy_frm, name="o"):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000031"
+    path = write_package(
+        tmp_path / f"{name}.ufdr",
+        report_xml(
+            {
+                "Chat": [
+                    _native_chat("a", _guid_att_msg(guid, T1, frm=kept_frm, direction="Incoming")),
+                    _native_chat("b", _guid_att_msg(guid, T1B, frm=copy_frm, direction="Incoming")),
+                ]
+            }
+        ),
+    )
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    return conn, json.loads(payload)
+
+
+def _device_of(conn, ident):
+    return conn.execute(
+        "SELECT device_id FROM accounts WHERE identifier = ? AND app = 'Native Messages'",
+        (ident,),
+    ).fetchall()
+
+
+def test_an_owner_mark_a_dropped_copy_alone_gave_is_never_written(tmp_path, monkeypatch):
+    """The kept message's batch is written first (so the account is in the database), then
+    the copy marks it as the owner's and is dropped: the mark must not reach the database."""
+    from core.ingest import ufdr
+
+    monkeypatch.setattr(ufdr, "BATCH", 1)
+    conn, p = _owner_case(tmp_path, JO, (JO[0], JO[1], True))
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert _device_of(conn, JO[0]) == [(None,)]
+    assert p["counts"]["owner_marks_only_on_messages_held_twice"] == 1
+
+
+def test_an_account_only_a_dropped_copy_names_as_the_owner_is_not_stored(tmp_path):
+    """The copy alone names the sender as +1 555 010 0002 written another way and marks it the
+    owner's: that account is not stored at all."""
+    conn, p = _owner_case(tmp_path, JO, ("5550100002", "Jo", True))
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert _device_of(conn, "5550100002") == []
+    assert p["counts"]["accounts_only_on_messages_held_twice"] == 1
+
+
+def test_an_owner_mark_a_kept_message_also_gives_survives(tmp_path):
+    jo_owner = (JO[0], JO[1], True)
+    conn, p = _owner_case(tmp_path, jo_owner, jo_owner)
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert _device_of(conn, JO[0]) != [(None,)]
+    assert "owner_marks_only_on_messages_held_twice" not in p["counts"]
+
+
+def test_a_display_name_only_a_dropped_copy_gave_is_taken_back(tmp_path):
+    conn, p = _owner_case(tmp_path, JO, (JO[0], "Joseph", False), name="n")
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert "accounts_with_multiple_display_names" not in p["counts"]
+
+
+def _encrypt_member(path: Path, member: str) -> None:
+    """Set the 'encrypted' bit on one zip member, as an encrypted UFDR entry carries it."""
+    data = bytearray(path.read_bytes())
+    name = member.encode()
+    # (header signature, offset of its flag bits, of its name length, of its name)
+    for sig, flags, size, start in ((b"PK\x03\x04", 6, 26, 30), (b"PK\x01\x02", 8, 28, 46)):
+        i = data.find(sig)
+        while i != -1:
+            n = int.from_bytes(data[i + size : i + size + 2], "little")
+            if bytes(data[i + start : i + start + n]) == name:
+                data[i + flags] |= 0x1
+            i = data.find(sig, i + 4)
+    path.write_bytes(bytes(data))
+
+
+def test_ufdr_check_leaves_an_encrypted_attachment_unhashed(tmp_path):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000032"
+    att = _att("a.jpg", "files/a.jpg")
+    xml = report_xml(
+        {
+            "Chat": [
+                _native_chat("a", _guid_att_msg(guid, T1, att)),
+                _native_chat("b", _guid_att_msg(guid, T1B, att)),
+            ]
+        }
+    )
+    path = write_package(tmp_path / "e.ufdr", xml, {"files/a.jpg": b"x"})
+    _encrypt_member(path, "files/a.jpg")
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["compared"] == 1 and held["differ"] == 0

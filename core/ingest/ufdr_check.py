@@ -1006,13 +1006,14 @@ def _held_twice(conn: sqlite3.Connection, src: str) -> dict[str, str]:
 
 
 def _number(ident: str | None) -> str | None:
-    """An identifier compared as one number when it is a phone number: its digits, an 11-digit
-    number without its leading country code 1."""
+    """An identifier compared as one number when it is a phone number: its digits, a number
+    written +1 and ten digits without its country code 1."""
     if ident is None:
         return None
     if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
         digits = re.sub(r"\D", "", ident)
-        return digits[1:] if len(digits) == 11 and digits[0] == "1" else digits
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
     return ident.strip().lower()
 
 
@@ -1462,6 +1463,8 @@ def _hash_held_files(package: Path, t: Tally, held: dict[str, str]) -> None:
         return
     with open_input(package) as raw, zipfile.ZipFile(raw) as z:
         for info in z.infolist():
+            if info.flag_bits & 0x1:
+                continue  # encrypted: left unhashed, as the importer leaves it
             if not info.is_dir() and (m := _member(info.filename)) in want:
                 h = hashlib.sha256()
                 with z.open(info) as f:

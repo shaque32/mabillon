@@ -86,7 +86,7 @@ A later message is not imported when it is the same message as one already impor
 GUID or content:// id; the same app message id in the same thread; Google Messages' copy and the
 store row it names; or, for an SMS store row with no id, Google Messages' SMS copy in the same
 thread) and says the same: sender and recipients (on the phone's own messaging, a phone number
-by all its digits, a leading country code 1 dropped from an 11-digit number, since the two
+by all its digits, the country code dropped from a number written `+1` and ten digits, since the two
 stores write `+19195550100` and `9195550100`; `09195550100` and `9195550100` stay two numbers;
 an e-mail address in any case; any other app's user id exactly as written), direction, text,
 attachments (each by name, MIME type and the SHA-256 of its file; a message with an attachment

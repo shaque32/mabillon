@@ -19,8 +19,8 @@
   with only copies is flagged. One that may be the same message but says something else, or the same in another
   record state, is imported, flagged `may_be_held_twice` and listed in `numbered_copy_records`, so a count
   over it never passes; so is one with an attachment that names no file and no name. On the
-  phone's own messaging a phone number matches by all its digits (a leading 1 dropped from an
-  11-digit number); another app's user id matches only exactly. `mabillon ufdr-check` reads
+  phone's own messaging a phone number matches by all its digits (the 1 dropped only from a number
+  written +1 and ten digits); another app's user id matches only exactly. `mabillon ufdr-check` reads
   call Type and Status on its own and checks each listed copy against the message kept (app
   with the chat's Source, id within its conversation unless a GUID or content:// row, attachment names
   as the importer resolves them, MIME types and file bytes hashed from the package); a listed
@@ -41,7 +41,7 @@
   runs on records patched to the new import: verdicts unchanged, 0 false Supported, 0 false
   Contradicted; 9 claims cite fewer copy rows, same outcomes. `make eval` unchanged (case01
   model-free 1.00, unreviewed 0.70, hostile pass, case02 aggregate 0.90, 0 false supported).
-  tests/test_import_traps.py (60 tests; the trap tests fail on main), ingest suites pass.
+  tests/test_import_traps.py (65 tests; the trap tests fail on main), ingest suites pass.
   Call length: an absent length is stored NULL, never 0, in every importer (tests); Android
   12/13 Reader writes no Duration on Missed and Rejected rows (NULL), iOS 15 writes 00:00:00 (0).
 - Open: Not compared with Cellebrite Reader's own counts (gate 5a still waived). Google

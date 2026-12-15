@@ -134,11 +134,19 @@ _ATTENTION_COUNTERS = {
     "attachments_without_file_reference": (
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
+    "owner_marks_only_on_messages_held_twice": (
+        "Accounts the package marks as the phone owner's only on a message held twice and not "
+        "imported, so they are stored as not the owner's (the message kept does not say so)"
+    ),
 }
 _INFO_COUNTERS = {
     "incoming_calls_blocked_or_sent_elsewhere": (
         "Incoming calls the export marks blocked, sent to voicemail or answered on another "
         "device, imported with no direction (as LEAPP does), so no check reads who placed them"
+    ),
+    "accounts_only_on_messages_held_twice": (
+        "Accounts named only by messages held twice and not imported, so not stored (each "
+        "such message is listed as held twice, with the message kept)"
     ),
     "messages_held_twice_kept_in_another_chat": (
         "Messages held twice in two chats and imported once, in the chat that held them first; "

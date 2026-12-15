@@ -39,7 +39,7 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    A message the import lists as held twice (`ufdr.held_twice`, docs/ingest/ufdr.md) must say
    what the message it kept says, read here on its own: the app (its Source, else its chat's),
    the id (an app's own message number only within one conversation: one chat, or chats with
-   the same Id), text, sender and recipients (a phone number by all its digits, a leading 1 dropped from an 11-digit number:
+   the same Id), text, sender and recipients (a phone number by all its digits, the 1 dropped only from a number written `+1` and ten digits:
    `+442079460958` and `2079460958` stay two numbers), time within two seconds, each attachment's
    name as the importer reads it (its Filename, else its file's name), MIME type and the SHA-256
    of its file read from the package, deleted state as written, no carving or less-than-high
