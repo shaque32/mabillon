@@ -182,10 +182,10 @@ def _files(folder: Path, skip: Path | None = None) -> list[Path]:
 
 
 def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_nothing(
+    capfd,  # first: pytest keeps what it captures in a temporary file, made before the sandbox
     sandbox,
     no_network,
     inputs,  # noqa: F811 - the module fixture
-    capfd,
     monkeypatch,
 ):
     home, tmp = sandbox["home"], sandbox["tmp"]
