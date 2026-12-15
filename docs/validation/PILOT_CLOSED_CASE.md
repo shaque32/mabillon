@@ -6,9 +6,11 @@ Before a pilot examiner uses Mabillon on a live case, they run it on closed case
 worked, and we compare its verdicts with the answers they reached. This is how Mabillon's
 verdicts meet real phone data for the first time. Everything below happens on the examiner's
 computer, and the Mabillon team receives counts and kinds of problems, never case content.
-With cloud AI on, the files still stay on the computer, but the filled-in prompts (a claim, the
-records it is checked against and nearby messages) go to the cloud AI provider under the
-examiner's opt-in at case setup, which attests that the order allows it. "On this computer"
+With cloud AI on, the files still stay on the computer, but each model job's filled-in prompt
+goes to the cloud AI provider under the examiner's opt-in at case setup, which attests that the
+order allows it: for stance labels the assumption, the record, nearby messages, the claim and a
+group chat's member list; for the other jobs (such as assumption filling, which sends the
+affidavit paragraph) the text their signed prompts name (CLAUDE.md, Data safety). "On this computer"
 sends nothing out.
 
 **What it is not.** The examiner's answers are expert opinion, not ground truth, and the cases
@@ -21,7 +23,8 @@ outside the pilot without Arsh's written OK.
   affidavit, complaint or report), and their own finished work on it.
 - The examiner confirms that the protective order or engagement terms let them process the
   material with a tool on their own computer. Cloud AI only where the order allows it and the
-  case is not marked as concerning a minor (CLAUDE.md, Data safety); otherwise "On this computer".
+  case does not concern sexual material or conduct involving a minor or someone presented as
+  one, CSAM included (CLAUDE.md, Data safety); otherwise "On this computer".
 - Proposed: at least 3 cases and at least 60 claims in all, at least one from a UFDR.
 
 ## 2. Steps (examiner)
@@ -47,10 +50,11 @@ outside the pilot without Arsh's written OK.
 5. **Run the audit** with its defaults. Make `comparison.csv`: a copy of the active sheet's rows
    with `comparison-template.csv`'s four extra columns, and work only there. Before reviewing anything,
    write Mabillon's verdict for each claim in `mabillon_unreviewed` (from the Claims page or the
-   report). Record only Supported, Contradicted or Unproven: "Support found: do you agree?",
-   "Contradiction found, confirm to finalize" and "Unproven (rules not written yet)" are
-   Unproven until you act on them, and a claim with no verdict ("Not audited", "Labeling
-   incomplete", or a run that stopped) is recorded as `no verdict` and counted as Unproven.
+   report). Record Supported, Contradicted, Unproven or `no verdict`: "Support found: do you
+   agree?", "Contradiction found, confirm to finalize" and "Unproven (rules not written yet)"
+   are recorded as Unproven until you act on them, and a claim with no verdict ("Not audited",
+   "Labeling incomplete", or a run that stopped) is recorded as `no verdict`, which every
+   measure counts as Unproven.
    Then review as you normally would, and write the verdicts after your review in
    `mabillon_after_review`, by the same mapping. Note your review time.
 6. **Check the seal.** Hash the active sheet (and any earlier sealed sheet) again and report
@@ -91,8 +95,9 @@ gate, not an error rate.
 
 ## 4. What the team receives (and never receives)
 Receives: each sealed hash, its date, which one was active, and whether each still matched
-after the run; per case, the 3 by 3 tables (examiner answer by Mabillon
-verdict), unreviewed and after review; the not-examined count; disagreements by category and
+after the run; per case, the 4 by 4 tables (examiner answer: Supported, Contradicted,
+Unproven, Not examined; by Mabillon verdict: Supported, Contradicted, Unproven, no verdict),
+unreviewed and after review; the not-examined count; disagreements by category and
 kind; review time; Mabillon version, rule version and model mode; the feedback form.
 Never: claim text, records, names, numbers, quotes, screenshots, the answer sheet, the case
 database or the report. A screen share showing evidence is not part of this protocol.
@@ -102,4 +107,5 @@ database or the report. A screen share showing evidence is not part of this prot
   confidence, examiner_records`. Answers use the words Supported, Contradicted, Unproven, Not
   examined; confidence is certain or judgment call.
 - `comparison-template.csv` (filled after the run, in a copy): the same five columns, then
-  `mabillon_unreviewed, mabillon_after_review, disagreement_category, problem_kind`.
+  `mabillon_unreviewed, mabillon_after_review, disagreement_category, problem_kind`. Mabillon
+  verdicts use Supported, Contradicted, Unproven or no verdict (step 5).

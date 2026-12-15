@@ -791,10 +791,16 @@ def r1_card(
     }
 
 
-def last_verdicts(results: Path) -> tuple[dict[str, str], bool]:
+def last_verdicts(
+    results: Path, same_as: tuple[dict[str, Any], list[str]] | None = None
+) -> tuple[dict[str, str], bool]:
     """Each claim's verdict in the last completed run of another pass's results, read from a
     private temporary copy, so a refused zip leaves nothing in the score directory, and whether
-    the driver checked that zip before publishing it (it has a build id; CodeRabbit on #269)."""
+    the driver checked that zip before publishing it (it has a build id; CodeRabbit on #269).
+
+    same_as, pass 1's run.json and audit manifest: the other pass is refused unless it audited
+    the same phones (source ids and hashes), definitions and claim ids, since plans v5 and v6
+    score bars 1 and 3 on it as well as bar 6 (Claude review on #294)."""
     from core import pipeline
     from core.db import connect
 
@@ -803,12 +809,37 @@ def last_verdicts(results: Path) -> tuple[dict[str, str], bool]:
         record = _copy_db(results, db)
         with closing(connect(db)) as conn:
             run = _published_run(conn, results, record)
+            if same_as is not None:
+                _same_case(results, same_as, (record, list(run["manifest"])))
             out = {}
             for claim_id in run["manifest"]:
                 v = pipeline.load_verdict(conn, claim_id, run["run_id"])
                 if v is not None:
                     out[claim_id] = v.verdict.value
     return out, record.get("build_id") is not None
+
+
+def _phones_of(record: dict[str, Any]) -> list[tuple[Any, Any]]:
+    return sorted((p.get("source_id"), p.get("sha256")) for p in record.get("phones") or [])
+
+
+def _same_case(
+    results: Path,
+    first: tuple[dict[str, Any], list[str]],
+    second: tuple[dict[str, Any], list[str]],
+) -> None:
+    """Refuse another pass that did not audit pass 1's case: other phones, definitions or
+    claim ids."""
+    (r1, m1), (r2, m2) = first, second
+    for what, a, b in (
+        ("phones", _phones_of(r1), _phones_of(r2)),
+        ("definitions", r1.get("definitions"), r2.get("definitions")),
+        ("claim ids", sorted(m1), sorted(m2)),
+    ):
+        if a != b:
+            raise SystemExit(
+                f"--repeat {results}: its {what} differ from pass 1's; not the same case"
+            )
 
 
 def repeat(first: dict[str, dict[str, Any]], second: dict[str, str]) -> dict[str, Any]:
@@ -906,7 +937,9 @@ def _pass_2_errors(gold: list[GoldClaim], second: dict[str, str]) -> dict[str, A
     """Pass 2's false Supported and false Contradicted before any review (R1), over the same
     bases as pass 1's card: plans v5 and v6 set bars 1 and 3 in both passes. A claim pass 2
     holds no verdict for is never counted as either. R2 for pass 2 needs pass 2 scored on its
-    own (the simulated expert runs on one case at a time)."""
+    own (the simulated expert runs on one case at a time). Claims pass 2 holds no verdict for
+    are listed under no_verdict, and plan_bars fails bars 1 and 3 when any are (a partial pass
+    2 is not "0 in both passes"; Claude review on #294)."""
     s, c = Verdict.SUPPORTED, Verdict.CONTRADICTED
     not_s = [g for g in gold if g.gold_verdict is not s]
     not_c = [g for g in gold if g.gold_verdict is not c]
@@ -915,6 +948,7 @@ def _pass_2_errors(gold: list[GoldClaim], second: dict[str, str]) -> dict[str, A
     return {
         "false_supported": rate(len(fs), len(not_s)) | {"claims": fs},
         "false_contradicted": rate(len(fc), len(not_c)) | {"claims": fc},
+        "no_verdict": sorted(g.claim_id for g in gold if g.claim_id not in second),
     }
 
 
@@ -930,15 +964,21 @@ def plan_bars(result: dict[str, Any], plan: str) -> dict[str, Any]:
     second = result.get("pass_2_r1")
     if second is not None:
         fs2, fc2 = second["false_supported"], second["false_contradicted"]
+        missing = second.get("no_verdict", [])
+        whole = (
+            "" if not missing else f" (fails: pass 2 holds no verdict for {len(missing)} claims)"
+        )
         bars["1"] |= {
             "pass_2_false_supported": fs2,
-            "pass": bars["1"]["pass"] and fs2["k"] == 0,
-            "line": bars["1"]["line"] + ", in both passes",
+            "pass_2_no_verdict": missing,
+            "pass": bars["1"]["pass"] and fs2["k"] == 0 and not missing,
+            "line": bars["1"]["line"] + ", in both passes" + whole,
         }
         bars["3"] |= {
             "pass_2_r1_false_contradicted": fc2,
-            "pass": bars["3"]["pass"] and fc2["k"] == 0,
-            "line": bars["3"]["line"] + "; 0 in pass 2's R1",
+            "pass_2_no_verdict": missing,
+            "pass": bars["3"]["pass"] and fc2["k"] == 0 and not missing,
+            "line": bars["3"]["line"] + "; 0 in pass 2's R1" + whole,
         }
     settled = result["r1"]["false_claim_shown_only_as_support_settled"]
     bars["4"] = {
@@ -1120,7 +1160,7 @@ def _score(
         "r2": r2(db, run, mapped, covered["tested_claims"]),
     }
     if repeat_of is not None:
-        second, second_checked = last_verdicts(repeat_of)
+        second, second_checked = last_verdicts(repeat_of, (run_record, list(run["manifest"])))
         result["repeat"] = repeat(r1["per_claim"], second)
         result["repeat_results_sha256"] = _sha256(repeat_of)
         result["repeat_driver_checked"] = second_checked  # driver_checked stays pass 1's

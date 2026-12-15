@@ -1092,3 +1092,28 @@ def test_pass_2_errors_count_against_gold_and_skip_missing_verdicts():
     assert e["false_supported"]["claims"] == ["C"]
     assert (e["false_contradicted"]["k"], e["false_contradicted"]["n"]) == (1, 2)
     assert e["false_contradicted"]["claims"] == ["S"]
+    assert e["no_verdict"] == ["U"]
+
+
+def test_a_partial_pass_2_fails_bars_1_and_3():
+    # Claude review on #294: claims pass 2 never decided are not "0 in both passes"
+    result = _bars_input((20, 99), 37, 62)
+    clean = {"k": 0, "n": 113, "rate": 0.0, "ci95": [0.0, 0.03], "claims": []}
+    result["pass_2_r1"] = {"false_supported": clean, "false_contradicted": clean,
+                           "no_verdict": ["V001"]}  # fmt: skip
+    bars = score_hickman.plan_bars(result, "v6")
+    assert bars["1"]["pass"] is False and bars["3"]["pass"] is False
+    assert "no verdict for 1 claims" in bars["1"]["line"]
+
+
+def test_pass_2_from_another_case_is_refused(tmp_path):
+    # Claude review on #294: bars 1 and 3 read pass 2, so it must be pass 1's case
+    rec = {"phones": [{"source_id": "a", "sha256": "1"}], "definitions": {"SUBJECT-2": "1"}}
+    score_hickman._same_case(tmp_path, (rec, ["V1", "V2"]), (dict(rec), ["V2", "V1"]))
+    for other in (
+        ({**rec, "phones": [{"source_id": "a", "sha256": "2"}]}, ["V1", "V2"]),
+        ({**rec, "definitions": {}}, ["V1", "V2"]),
+        (rec, ["V1", "V3"]),
+    ):
+        with pytest.raises(SystemExit, match="not the same case"):
+            score_hickman._same_case(tmp_path, (rec, ["V1", "V2"]), other)

@@ -492,6 +492,7 @@ def build(  # noqa: ANN001
             render_affidavit(claims, out / "affidavit.pdf"), conn
         )
         by_label = paragraph_parts(paragraphs)
+        split = []
         for c in claims:
             parts = by_label.get(str(c["para_no"]))
             if not parts:
@@ -500,6 +501,8 @@ def build(  # noqa: ANN001
             if stop:
                 raise SystemExit(stop)
             para = parts[0]  # the part that opens the paragraph, where its number is printed
+            if len(parts) > 1:
+                split.append(c["claim_id"])
             kind = ClaimType(c["claim_type"])
             actions.add_claim(conn, c["claim_id"], para.id, c["text"], kind, ACTOR)
         owners = {ph.owner for ph in phones}
@@ -510,6 +513,13 @@ def build(  # noqa: ANN001
             if name in defined:
                 linked[name] = link_defined_number(conn, pid, defined[name])
         build_id = stamp_build(conn)
+        if split:
+            # the filler reads only the stored row a claim names, so for these it reads the
+            # paragraph's opening part until it reads the whole paragraph (Claude review on #294)
+            log(
+                f"{len(split)} claim(s) printed across stored parts; the filler reads their"
+                f" opening part only: {', '.join(split)}"
+            )
     finally:
         conn.close()
     log(
@@ -547,8 +557,10 @@ def _bare(text: str) -> str:
 def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
     """Why the stored paragraph does not read as the claim, or None. The affidavit prints claim n
     as paragraph n word for word, so its parts joined, without the printed number, must equal
-    the claim's text (spacing aside). Otherwise the run stops before any model call: the filler
-    would read text other than the claim's."""
+    the claim's text (spacing aside). Otherwise the run stops before any model call: the reader
+    stored text other than the claim's. A paragraph stored in several parts passes, but the
+    claim names its opening part and the filler reads only that row, so the build logs those
+    claims; reading the whole paragraph is the filler's change (Claude review on #294)."""
     label = parts[0].label
     joined = " ".join(p.text for p in parts)
     joined = re.sub(rf"^\s*{re.escape(label)}\.\s*", "", joined) if label else joined
