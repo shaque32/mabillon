@@ -3417,10 +3417,11 @@ def setup_page(
     if order or removed:
         waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
         # After an audit with nothing left to decide, the table is reference: it folds. The
-        # screen runs no scripts and the server never sees a fragment, so a form inside the
-        # fold comes back with ?claims=1 and the table is drawn open again.
+        # screen runs no scripts and the server never sees a fragment, so a form in the table
+        # comes back with ?claims=1 and the table is drawn open again. That holds while a claim
+        # still waits too: deciding the last one folds the table, and the row must stay in view.
         folded = audited is not None and not waiting and not audit_busy
-        back = "/setup?claims=1" if folded else "/setup"
+        back = "/setup?claims=1" if audited is not None and not audit_busy else "/setup"
         if folded:
             n_c, n_r = len(order), len(removed)
             said = f"{n_c} claim{'' if n_c == 1 else 's'}" + (f" and {n_r} removed" if n_r else "")

@@ -14,7 +14,7 @@ CSS = """
 .pg-activity .actbar { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s2) var(--s5); margin: 0 0 var(--s3); }
 .pg-activity .actbar p { margin: 0; }
-.pg-activity .actbar .t { white-space: nowrap; font-variant-numeric: tabular-nums;
+.pg-activity .actbar .lt { white-space: nowrap; font-variant-numeric: tabular-nums;
   color: var(--muted); }
 .pg-activity form.reportswitch { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s2) var(--s5); margin: 0; padding: var(--s3) 0;

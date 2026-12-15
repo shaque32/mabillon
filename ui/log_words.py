@@ -7,8 +7,9 @@ Nothing here is stored, hashed or exported.
 
 A sentence uses only fields the code that writes the entry is known to set, and reads every one
 with a fallback, so an older or odd entry still gets a row. An action with no sentence here
-shows its action id, as the page did before. Text a person or a source wrote (a name, a label,
-a reason, a file name) is cited with q(); the rest is the tool's own words.
+shows its action id, as the page did before. Text a source or the case holds (a name, a label,
+a file name) is cited with q(), a reason or note an expert typed is marked with said() as the
+rest of the screen marks it, and the rest is the tool's own words.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from core.report.fmt import q
+from core.report.fmt import q, said
+from ui import records
 
 DECIDED = {
     "accepted": "Accepted",
@@ -25,6 +27,12 @@ DECIDED = {
     "open": "Reopened",
 }
 COUNTED = (("messages", "message"), ("calls", "call"), ("contacts", "contact"))
+# a flag's kind (core/review/flags.py KINDS), as the object of "Flagged ..."
+FLAGGED = {
+    "wrong_label": "a label as wrong",
+    "missed_record": "a record as missed",
+    "verdict": "disagreement with the verdict",
+}
 
 
 def _s(p: dict, key: str) -> str:
@@ -68,8 +76,9 @@ def _for(p: dict) -> str:
 
 
 def _reason(p: dict, key: str = "reason") -> str:
+    """The reason or note the person typed, as their own words (said(), not cited evidence)."""
     text = _s(p, key).strip()
-    return f": {q(text)}" if text else "."
+    return f": {said(text)}" if text else "."
 
 
 def _plural(n: int, word: str) -> str:
@@ -91,14 +100,22 @@ def _import(p: dict) -> str:
 
 def _import_format(p: dict) -> str:
     fmt = " ".join(x for x in (_s(p, "format"), _s(p, "stated_version")) if x)
-    tested = "tested with Mabillon" if p.get("tested") is True else "not tested with Mabillon"
-    return f"Checked the export format of {q(_s(p, 'source_id'))}: {q(fmt)}, {tested}."
+    # only what the entry says: an entry with no `tested` field says neither
+    tested = {True: ", tested with Mabillon", False: ", not tested with Mabillon"}.get(
+        p.get("tested") if isinstance(p.get("tested"), bool) else None, ""
+    )
+    return f"Checked the export format of {q(_s(p, 'source_id'))}: {q(fmt)}{tested}."
 
 
 def _pipeline_run(p: dict) -> str:
     if _s(p, "mode") == "rules_only":
         return "Re-ran the verdict rules on the stored evidence. No model ran."
-    return "Finished an audit run."
+    # the entry is written when the run ends but carries the run's start as its time
+    # (core/pipeline.py), so the sentence says which time is which
+    done = _s(p, "finished_at_utc")
+    if not done:
+        return "Ran an audit. This entry's time is when it started."
+    return f"Ran an audit: started at this entry's time, finished {records.stamp(done)}."
 
 
 def _pipeline_claim(p: dict) -> str:
@@ -155,9 +172,16 @@ def _verdict_override(p: dict) -> str:
     to = f" to {q(now)}" if now else ""
     return (
         f"Overrode the verdict{_on(p)}{to}"
-        + (f" (the rules gave {q(was)})" if was and was != now else "")
+        # `was` is the verdict stored at that moment: the rules' own on a first override, an
+        # earlier override after that
+        + (f" (it was {q(was)})" if was and was != now else "")
         + _reason(p, "note")
     )
+
+
+def _flag_add(p: dict) -> str:
+    what = FLAGGED.get(_s(p, "kind"), "a label or verdict")
+    return f"Flagged {what}{_on(p)}."
 
 
 def _view(p: dict) -> str:
@@ -191,7 +215,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "identity.decide": _identity_decide,
     "person.add": lambda p: f"Added the person {q(_s(p, 'name'))}.",
     "person.remove": lambda p: f"Removed the person {q(_s(p, 'name'))}.",
-    "flag.add": lambda p: f"Flagged a label or verdict{_on(p)}.",
+    "flag.add": _flag_add,
     "flag.withdraw": lambda p: "Withdrew a flag.",
     "view": _view,
 }

@@ -1,10 +1,10 @@
-## 2026-12-15: Review screen: Case record line, Audit log and Activity in sentences, claims table folded on Set up (PR number pending)
+## 2026-12-15: Review screen: Case record line, Audit log and Activity in sentences, claims table folded on Set up (#310)
 - Changed: last of the four screen PRs from the noise audit (plan: `baker/plans/app-noise.md`
   in the project files). Screen only: nothing under `core/` changes, nothing is stored, hashed
   or exported differently, and the report is the same (REPORT_VERSION stays 0.41.0).
   - Case page: the Record block was a five-row table (run id, stored start time, versions,
     audit log, flags). It is now one line
-    ("Audit run Nov 25, 2026, 9:29:01 AM UTC (how it ran) · rule version 0.6.0 · audit log
+    ("Audit run Nov 25, 2026, 9:29:01 AM UTC (how it ran) · rule version 0.7.0 · audit log
     verified, 159 entries · 0 flags") with the same table one fold away ("Record details (run,
     versions)"). The chain of custody table words a file's kind, coverage and extraction as the
     report words them.
@@ -14,7 +14,12 @@
     evidence. No model ran."), with its time to the second in reading words. The stored entry,
     which the hash chain covers, is in the row's "Full entry" fold: the action id, the time in
     full and the whole payload. An action with no sentence shows its action id, as before. Text
-    a person or a source wrote (a name, a label, a reason, a file name) is shown as cited text.
+    a source or the case holds (a name, a label, a file name) is shown as cited text, and a
+    reason or note an expert typed as their own words, as the rest of the screen marks it. A
+    sentence says only what the entry holds: an override says what the verdict was (the stored
+    one, which after an earlier override is not the rules' own); the audit run's entry, which
+    carries the run's start as its time, says so and gives the finish time; a flag is worded by
+    its kind.
   - Activity: an expert's action reads as the same sentence without the reason the person gave
     (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
     item id takes the room of the time-on-page cell, which only a page view fills.
@@ -27,16 +32,18 @@
     one line ("23 claims: reword, reorder or remove one"). The screen runs no scripts, so a
     form inside the fold returns to `/setup?claims=1`, which draws the table open at the row.
     A proposed claim, or a running audit, keeps the table in view as before.
-- Where: branch `claude/project-thread-4qhfdg` (PR number pending; built on main 87153df,
+- Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df,
   after the Timeline and Gaps change #291 and the ease-of-use change #293).
-- Verified: `tests/test_screen_log_words.py` (29 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_log_words.py` (36 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
   evidence id and a verdict id; counsel's acceptance worded as counsel's; a
-  banned word in a name or a reason appears only as cited text; an unknown action, a payload
+  banned word in a name appears only as cited text and one in a typed reason only as the
+  expert's own words; an unknown action, a payload
   that is not an object and unreadable JSON fall back to the action id; every row of the demo
   log carries its stored action id, full time and payload in its fold; every action the demo
   writes has a sentence; the Record fold keeps the run and version rows; the claims table
-  folds after the audit, opens with `?claims=1`, and stays in view while a claim is proposed;
+  folds after the audit, opens with `?claims=1`, and stays in view while a claim is proposed (its row's forms come
+  back with `?claims=1`, so deciding the last one leaves the table open at the row);
   Activity says a step without its reason and the Audit log says it with the reason.
   Measured on the scripted demo case in headless Chromium (cloud container, 2026-12-15, main
   87153df against this change, 1440 px wide, then 390 px): Audit log 14,072 to 9,976 px tall

@@ -13,8 +13,10 @@ import re
 
 import pytest
 
+from core.audit.invariants import check_report_text
 from core.casework import cases
 from core.db import connect
+from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
 from ui import log_words, records
@@ -103,7 +105,40 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             {"mode": "rules_only"},
             "Re-ran the verdict rules on the stored evidence. No model ran.",
         ),
-        ("pipeline.run", {}, "Finished an audit run."),
+        ("pipeline.run", {}, "Ran an audit. This entry's time is when it started."),
+        (
+            "pipeline.run",
+            {"finished_at_utc": "2026-11-25T09:31:07.5Z"},
+            "Ran an audit: started at this entry's time, finished Nov 25, 2026, 9:31:07 AM UTC.",
+        ),
+        (
+            "import.format",
+            {"source_id": "item1", "format": "Cellebrite Excel export", "tested": False},
+            "Checked the export format of item1: Cellebrite Excel export, not tested with "
+            "Mabillon.",
+        ),
+        # an entry that does not say whether the format was tested says neither
+        (
+            "import.format",
+            {"source_id": "item1", "format": "Cellebrite Excel export"},
+            "Checked the export format of item1: Cellebrite Excel export.",
+        ),
+        (
+            "flag.add",
+            {"kind": "wrong_label", "claim_id": "C01"},
+            "Flagged a label as wrong on claim C01.",
+        ),
+        (
+            "flag.add",
+            {"kind": "missed_record", "claim_id": "C01"},
+            "Flagged a record as missed on claim C01.",
+        ),
+        (
+            "flag.add",
+            {"kind": "verdict", "claim_id": "C01"},
+            "Flagged disagreement with the verdict on claim C01.",
+        ),
+        ("flag.add", {"claim_id": "C01"}, "Flagged a label or verdict on claim C01."),
         (
             "challenge.query",
             {"claim_id": "C03", "kind": "window", "total": 1},
@@ -141,7 +176,7 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
                 "was": "supported",
                 "note": "Why.",
             },
-            "Overrode the verdict on claim C07 to unproven (the rules gave supported): Why.",
+            "Overrode the verdict on claim C07 to unproven (it was supported): Why.",
         ),
         (
             "exhibit_match",
@@ -203,9 +238,9 @@ def test_counsels_acceptance_never_reads_as_an_experts() -> None:
     assert f"Set to {q('ai_accepted')}" in odd
 
 
-def test_text_a_person_or_a_source_wrote_is_cited() -> None:
-    """The tool's own words never carry a banned word; a name or a reason that does is shown
-    as cited text."""
+def test_text_a_person_or_a_source_wrote_is_marked_as_theirs() -> None:
+    """The tool's own words never carry a banned word; a name that does is shown as cited
+    text, and a reason an expert typed as their own words, which the page check leaves out."""
     name = "deleted <leader>"
     for action, key in (
         ("case.create", "name"),
@@ -217,8 +252,10 @@ def test_text_a_person_or_a_source_wrote_is_cited() -> None:
         said = log_words.sentence(action, {key: name})
         assert q(name) in said
         assert "deleted" not in re.sub(r'<span class="q">.*?</span>', "", said)
-    reason = log_words.sentence("evidence.decide", {"status": "dismissed", "reason": name})
-    assert reason.endswith(f": {q(name)}")
+    for action, key in (("evidence.decide", "reason"), ("verdict.override", "note")):
+        typed = log_words.sentence(action, {"status": "dismissed", key: name})
+        assert typed.endswith(f": {fmt.said(name)}")
+        check_report_text(typed)
 
 
 def test_an_entry_this_screen_has_no_sentence_for_is_left_to_its_action_id() -> None:
@@ -325,8 +362,11 @@ def test_a_claim_waiting_for_a_decision_keeps_the_table_in_view(app) -> None:
         section = _claims_section(_get(app, "/setup"))
         assert "id='claims-table'" not in section
         assert f"<tr id='claim-{e(cid)}'>" in section
-        assert 'name="next" value="/setup?claims=1' not in section
         assert "Accept all 1 proposed claim as written" in section
+        # deciding the last waiting claim folds the table, so its row's forms already come
+        # back to the table drawn open
+        row = section.split(f"<tr id='claim-{e(cid)}'>", 1)[1].split("</tr>", 1)[0]
+        assert f'name="next" value="/setup?claims=1#claim-{e(cid)}"' in row
     finally:
         c.execute("UPDATE claims SET status = 'accepted' WHERE id = ?", (cid,))
         c.commit()
