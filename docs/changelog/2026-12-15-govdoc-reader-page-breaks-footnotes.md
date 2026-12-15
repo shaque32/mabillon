@@ -1,4 +1,4 @@
-## 2026-12-15: Affidavit reader keeps paragraphs whole across page breaks, footnotes and pleading paper
+## 2026-12-15: Affidavit reader keeps paragraphs whole across page breaks, footnotes and pleading paper (#300)
 - Changed: the affidavit reader (`core/ingest/govdoc.py`, parser govdoc-pdf/4) no longer cuts
   paragraphs in four layouts found by the claim extraction and fidelity checks: a short all-capitals
   last line that ends the sentence ('... the name "ThisIs' / 'DFIR."') stays in its paragraph
@@ -23,7 +23,7 @@
   page 4; check on the printed pages that it does" for any page-break join other than a sentence
   running on in lower case, and "ends mid-sentence on page N and may be incomplete" for a
   paragraph that stops mid-sentence with more document after it.
-- Where: branch local/reader-fix (PR to follow, after #298)
+- Where: PR #300
 - Verified: new tests/test_govdoc_layouts.py (17 tests, including a planted false join across a
   numbered paragraph and a join by layout guess that must be flagged; drawn PDFs: each failed before the fix,
   except the two guard tests); tests/test_govdoc.py and related suites pass. Dev affidavits,
