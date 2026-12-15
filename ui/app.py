@@ -55,6 +55,7 @@ from core.audit.invariants import InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.claims import guard as claim_guard
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -1003,15 +1004,30 @@ class App:
         }
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
+        held: list[str] = []  # name no record of their own (core/claims/guard.py): one by one
         for cid in shown:
-            if cid in still:
-                actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+            if cid not in still:
+                continue
+            text, kind = conn.execute(
+                "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
+            ).fetchone()
+            if claim_guard.names_no_record(text, kind):
+                held.append(cid)
+                continue
+            actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+        done = len(still) - len(held)
         left = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-        return f"Accepted {len(still)} claim{'s' if len(still) != 1 else ''} as written." + (
-            f" {left} more proposed since that page was drawn; decide on them below."
-            if left
-            else ""
-        )
+        out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
+        if held:
+            out += (
+                f" {len(held)} left for you to decide one by one:"
+                f" {', '.join(_named(conn, c) for c in held)}. Each has no quote, clock time,"
+                " telephone number, account or file name of its own to say which record it"
+                " means. Accept it as written, edit it, or remove it."
+            )
+        if newer := left - len(held):
+            out += f" {newer} more proposed since that page was drawn; decide on them below."
+        return out
 
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         # What the expert typed is kept for the form if anything below refuses it.

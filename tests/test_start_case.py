@@ -692,6 +692,36 @@ def test_before_the_audit_each_page_names_the_next_step(app, inputs):
     assert "Not audited. Next: 1 proposed claim(s) still need your decision" in cases_page
 
 
+def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inputs):
+    """core/claims/guard.py: a proposed communication or timing claim with no quote, clock time,
+    number, account or file name of its own is left out of Accept all; accepted one by one, it
+    is stored exactly as proposed."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    pid, run = conn.execute(
+        "SELECT paragraph_id, model_run_id FROM claims WHERE status = 'proposed' LIMIT 1"
+    ).fetchone()
+    vague = "PETROV's text to REYES was sent on March 7, 2026."
+    with conn:
+        conn.execute(
+            "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
+            " VALUES ('claim:held', ?, ?, 'timing', 'proposed', ?)",
+            (pid, vague, run),
+        )
+    proposed = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    post(app, "/claims/accept_all", claims=",".join(proposed), next="/setup")
+    note = flash(app)
+    assert "1 left for you to decide one by one: claim:held" in note
+    assert "no quote, clock time, telephone number, account or file name" in note
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:held"]
+    post(app, "/claim/edit", claim="claim:held", status="accepted", next="/setup")
+    row = conn.execute("SELECT status, text, claim_type FROM claims WHERE id = 'claim:held'")
+    assert row.fetchone() == ("accepted", vague, "timing")
+
+
 def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, inputs):
     case = _make_case(app, inputs)
     conn = connect(case.db)
