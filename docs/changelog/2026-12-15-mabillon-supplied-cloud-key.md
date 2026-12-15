@@ -1,4 +1,4 @@
-## 2026-12-15: Cloud key: paste once for every case, plain failure messages (#PR)
+## 2026-12-15: Cloud key: paste once for every case, plain failure messages (#302)
 - Changed: Arsh chose (2026-12-15) that pilot examiners use a key Mabillon supplies from its own
   Anthropic organization, one capped key per examiner, rather than finding their own. This PR
   makes the app fit that; it adds no network call and no server, and the base URL stays pinned to
@@ -21,7 +21,7 @@
     longer reaches the screen (`plain_failure`). The audit log is unchanged.
   - Bug reports are withheld if they contain an `sk-ant-` key (second line of defense; the
     report never included the key).
-- Where: PR #PR
+- Where: PR #302
 - Verified: new and updated tests in `tests/test_cloud.py`, `tests/test_recovery_key.py` and
   `tests/test_bug_report.py` pass locally (Python 3.12, Linux, 2026-12-15); full `make check` and
   the eval run in GitHub CI (numbers in the PR description). The spending-limit wording matches
@@ -40,5 +40,5 @@
   "using the expert's own key from" with "using the key the expert saved (one Mabillon supplies,
   or the firm's own with zero data retention), from", and after "`~/.mabillon/cloud.json`
   (owner-only file)" add "; a key pasted in an encrypted case goes in that file for every case
-  unless the expert picks this case only (#PR)". Models table, Claude Opus 5.5 row: "expert's own
+  unless the expert picks this case only (#302)". Models table, Claude Opus 5.5 row: "expert's own
   key" becomes "key the expert saves (Mabillon-supplied or the firm's own)".
