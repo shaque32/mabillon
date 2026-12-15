@@ -11,7 +11,8 @@
     `SSL_CERT_FILE` or `SSL_CERT_DIR`, which any program on the account can set to let a proxy
     read the requests. The client now gets its certificates from `tls_context()` in
     `cloud.py`: the operating system's verifier (truststore) on a Mac or Windows PC, OpenSSL's
-    compiled-in locations on Linux, and `trust_env=False` keeps the HTTP library from reading
+    compiled-in locations on Linux (the distribution bundle when those are missing or
+    empty), and `trust_env=False` keeps the HTTP library from reading
     the variables. Left to the library this varied by version (httpx2 before 2.3 used a bundled
     certifi file; on Linux, truststore reads both variables at each handshake), so the choice
     is made in Mabillon's code; the `cloud` extra names `truststore` and `httpx2>=2.3`. That moves the choice of an inspecting proxy from the user account
