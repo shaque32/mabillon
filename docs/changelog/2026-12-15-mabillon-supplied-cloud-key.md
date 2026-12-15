@@ -21,17 +21,25 @@
     longer reaches the screen (`plain_failure`). The audit log is unchanged.
   - Bug reports are withheld if they contain an `sk-ant-` key (second line of defense; the
     report never included the key).
+  - Privacy text names the supplied key, in Arsh's approved wording (2026-12-15 07:08Z):
+    `docs/SECURITY_PRIVACY.md` cloud key bullet, the opening of `docs/install.md` and of
+    `docs/PILOT_ONBOARDING.md`; the `core/llm/cloud.py` module docstring says the same.
 - Where: PR #302
-- Verified: new and updated tests in `tests/test_cloud.py`, `tests/test_recovery_key.py` and
-  `tests/test_bug_report.py` pass locally (Python 3.12, Linux, 2026-12-15); full `make check` and
+- Verified: new `tests/test_key_sweep.py` plants one key and searches every output for it: a full
+  cloud run of synthetic case01 through `eval/validation/hickman_run.py` that finishes (case
+  database, audit log, report, results zip, run.json, progress log) and one that pauses on an
+  error repeating the key, the output and error streams the apps keep in Mabillon.log, every Set
+  up and Help page, the bug report, and the pause message; the key is only in the file it was
+  saved to (sealed in the case, it never appears as text). New and updated tests in
+  `tests/test_cloud.py`, `tests/test_recovery_key.py` and `tests/test_bug_report.py` pass
+  locally (Python 3.12, Linux, 2026-12-15); full `make check` and
   the eval run in GitHub CI (numbers in the PR description). The spending-limit wording matches
   Anthropic's error text by words ("usage limit", "credit balance"); the exact text Anthropic
   sends when a workspace cap is hit is unverified.
 - Open: no key ships inside the installer (on purpose). Keys still sit unencrypted in
-  `cloud.json` when saved for every case (Windows DPAPI storage not done). Customer-facing
-  privacy text that says the examiner uses their own key (`docs/SECURITY_PRIVACY.md` cloud key
-  line, `docs/install.md` opening, `docs/PILOT_ONBOARDING.md` opening) awaits Arsh's approved
-  wording. Real use needs Mabillon's company, Anthropic organization and written zero data
+  `cloud.json` when saved for every case; on Windows the 0600 mode does nothing and the file
+  takes the user folder's permissions (DPAPI storage not done). The sweep does not cover a
+  case bundle export. Real use needs Mabillon's company, Anthropic organization and written zero data
   retention first.
 - Affects: privacy (a key pasted in an encrypted case is now stored on the computer, not sealed in
   the case, unless the examiner picks "Only this case"); customer-facing claims (who supplies the
