@@ -483,7 +483,7 @@ def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # Mabillon's own window has no Back button: the report on screen links back to the case.
     app = App(db, expert="Test Expert", port=PORT)
     on_screen = get(app, "/report").body.decode()
-    assert on_screen.count("Back to the case</a>") == 1
+    assert on_screen.count("Back to the case</a>") == 2  # at the top and again at the end
     assert "@media print{.screen-said{display:none}}" in on_screen
     saved = get(app, "/report", download="1").body.decode()
     assert "Back to the case" not in saved and "screen-said" not in saved
