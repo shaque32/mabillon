@@ -41,7 +41,9 @@ class WeekdayCheck(TemplateCheck):
     # message that may be on the service named (`channel_maybe`: no stored service, or one an
     # iOS "SMS" gave) is read too, so one pointing to another day holds the check open, and a
     # service channel is matched as `channel_ok` reads it from contracts 0.10.0 (Grok on #289).
-    version = "1.1.0"
+    # 1.1.1: a pass needs a message certain to be on the channel; one that only may be never
+    # makes it pass alone (Grok round 2 on #289).
+    version = "1.1.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -125,6 +127,15 @@ class WeekdayCheck(TemplateCheck):
                 f"{r.id} sent {local_str(data, r)}, a {sent:%A}: '{weekday}' is {day:%A %Y-%m-%d}"
             )
         ids = [r.id for r in rows]
+        if resolved == {first} and not any(channel_ok(r, p.channels) for r in rows):
+            lines.append(
+                f"That is the claimed day, but none of these is certain to be on "
+                f"{', '.join(p.channels)}: the source does not say they went by it"
+            )
+            return self.done(
+                assumption_id, CheckOutcome.INCONCLUSIVE, searched, sentences(lines, notes), ids,
+                sources,
+            )  # fmt: skip
         if resolved == {first}:
             lines.append(f"That is the claimed day, {first:%A %Y-%m-%d}")
             return self.done(

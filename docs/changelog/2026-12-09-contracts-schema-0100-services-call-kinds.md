@@ -53,7 +53,9 @@
     message with no stored service holds a service count or absence open when its app reads
     like a phone's own messages ("Messages", "Text Messages", "unknown", "...MobileSMS"), or
     is any app but a known third-party one on a source that stores no services. Weekday
-    1.1.0 reads such a message too. same_account 1.0.2 records the service channel reading
+    1.1.0 reads such a message too, so one pointing to another day holds it open; 1.1.1 never
+    passes on such messages alone (Grok round 2). Report 0.43.0 prints the stored service or
+    kind. same_account 1.0.2 records the service channel reading
     ("Native Messages" accounts found under 'imessage'), and holds open, never fails, when the
     handles resolve on two apps that may hold the service (one line can sit on both).
     Service channels are matched as written: lower-case 'sms' is the service, "SMS" the app
@@ -84,7 +86,7 @@
   source kind #264, 0.10.0 message services, call sides and kinds #289"). "Importers
   (main)" line: add "iLEAPP and ALEAPP `leapp` 0.4.0 (`core/ingest/leapp.py`; message
   services and call kinds since 0.4.0)". "Other versions (main)" line: count 1.5.0, absence
-  1.2.0, sender 1.3.0, time 1.3.0, weekday 1.1.0, same_account 1.0.2, assumption filler 19, retriever 0.3.0, alternatives
+  1.2.0, sender 1.3.0, time 1.3.0, weekday 1.1.1, same_account 1.0.2, report 0.43.0, assumption filler 19, retriever 0.3.0, alternatives
   (`core/hypotheses/explain.py`) 1.1.0. Pipeline table row 5: add "A claim
   writing only "iMessage" or only "SMS" reads that stored service on an app holding both
   (filler 19, schema 0.10.0)." These versions supersede the count 1.4.0, absence 1.1.0 and

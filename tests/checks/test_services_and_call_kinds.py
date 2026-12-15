@@ -257,6 +257,27 @@ def test_the_weekday_check_holds_open_beside_a_message_that_may_be_on_the_servic
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:d2" in r.record_ids, text(r)
 
 
+@pytest.mark.parametrize(
+    ("stored", "channel"),
+    [(("sms", "SMS"), "sms"), (None, "imessage")],  # an iOS "SMS"; no stored service
+)
+def test_the_weekday_check_never_passes_on_messages_only_maybe_on_the_channel(
+    stored: tuple[str, str] | None, channel: str
+) -> None:
+    # Grok round 2 on #289: the only copy points to the claimed day, but the source does not
+    # say it went by the channel, so the day is right and the channel open
+    conn = build()
+    _on_app(conn, NM, "msg:p1:d3", "2026-03-06T15:00:00Z", "see you tuesday")
+    if stored:
+        conn.execute("INSERT INTO message_services VALUES ('msg:p1:d3', ?, ?)", stored)
+    q = msgs(quoted_text="see you tuesday", channels=[channel], device_ids=["dev:p1"])
+    r = check(conn, "weekday_date", window=day(10), **q)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "certain" in text(r), text(r)
+    # named as the app, the same message passes
+    q = msgs(quoted_text="see you tuesday", channels=[NM], device_ids=["dev:p1"])
+    assert check(conn, "weekday_date", window=day(10), **q).outcome is CheckOutcome.PASS
+
+
 def test_same_account_on_a_service_finds_the_account_on_native_messages() -> None:
     # same_account 1.0.2 (Grok on #289): 'imessage' finds a handle's account on "Native
     # Messages", where the phone keeps its iMessages

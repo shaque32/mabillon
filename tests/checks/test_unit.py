@@ -540,8 +540,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
-    # weekday 1.1.0: a message that may be on the service named holds it open (#289).
-    assert CHECKS["weekday"].version == "1.1.0"
+    # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
+    # passes on such messages alone (#289).
+    assert CHECKS["weekday"].version == "1.1.1"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
