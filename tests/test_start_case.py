@@ -711,9 +711,15 @@ def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inpu
             (pid, vague, run),
         )
     proposed = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
-    post(app, "/claims/accept_all", claims=",".join(proposed), next="/setup")
+    setup = html.unescape(get(app, "/setup").text)
+    n = len(proposed) - 1
+    assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
+    assert "1 names no record of its own and waits for you one by one" in setup
+    # a claim listed twice (a resent form) is still one claim
+    post(app, "/claims/accept_all", claims=",".join([*proposed, "claim:held"]), next="/setup")
     note = flash(app)
     assert "1 left for you to decide one by one: claim:held" in note
+    assert f"Accepted {n} claim" in note and "more proposed" not in note
     assert "no quote, clock time, telephone number, account or file name" in note
     left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
     assert left == ["claim:held"]

@@ -995,8 +995,10 @@ class App:
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits)."""
-        shown = [c for c in f.get("claims", "").split(",") if c]
+        proposed after the page was drawn was not read, so it waits), except a communication
+        or timing claim that names no record of its own (core/claims/guard.py), which waits to
+        be decided one by one."""
+        shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
             for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")
@@ -1025,7 +1027,7 @@ class App:
                 " telephone number, account or file name of its own to say which record it"
                 " means. Accept it as written, edit it, or remove it."
             )
-        if newer := left - len(held):
+        if (newer := left - len(held)) > 0:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
         return out
 

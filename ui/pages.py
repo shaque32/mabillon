@@ -3373,15 +3373,33 @@ def setup_page(
         out.append("</table>")
         waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
         if waiting and not audit_busy:
-            n_w = len(waiting)
+            n_held = sum(
+                claim_guard.names_no_record(claims[cid].text, claims[cid].claim_type)
+                for cid in waiting
+            )
+            n_w = len(waiting) - n_held
+            one = n_held == 1
+            held_note = (
+                f" {n_held} name{'s' if one else ''} no record of {'its' if one else 'their'} own"
+                f" and wait{'s' if one else ''} for you one by one, with"
+                f" {'its' if one else 'their'} paragraph open."
+                if n_held
+                else ""
+            )
             out.append(
                 page.form(
                     "/claims/accept_all",
                     f"<input type='hidden' name='claims' value='{e(','.join(waiting))}'>"
-                    "<div class='inline-actions'><button type='submit'>Accept all "
-                    f"{n_w} proposed claim{'s' if n_w != 1 else ''} as written</button>"
-                    "<span class='muted'>Read them first. Each acceptance is logged under your "
-                    "name.</span></div>",
+                    "<div class='inline-actions'>"
+                    + (
+                        "<button type='submit'>Accept all "
+                        f"{n_w} proposed claim{'s' if n_w != 1 else ''} as written</button>"
+                        if n_w
+                        else ""
+                    )
+                    + "<span class='muted'>"
+                    + ("Read them first. Each acceptance is logged under your name." if n_w else "")
+                    + f"{held_note if n_w else held_note.lstrip()}</span></div>",
                     "plain",
                     back="/setup",
                     anchor="claims",
