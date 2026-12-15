@@ -15,6 +15,7 @@ count, its denominator and its Wilson 95% interval. It never gates; the merge ga
 | Measure | Counted over | Why it matters |
 |---|---|---|
 | False supported | claims gold does not call supported | The error that hurts a defendant most |
+| Decided recall | claims gold calls supported or contradicted | What the run settles with no examiner; accuracy over all claims also counts every gold-unproven claim left unproven, so the card prints the always-Unproven baseline beside it |
 | False contradicted | claims gold does not call contradicted | A failed deterministic check contradicts without an expert (rules 0.3.0) |
 | Missed contradiction, missed support | gold contradicted, gold supported | What the expert still has to find alone |
 | By claim type | each claim type | Where errors cluster |
@@ -43,6 +44,19 @@ one synthetic case is a regression guard, not an error rate.
 The model-free rows use a stand-in labeler that follows gold, so they test retrieval, checks and
 rules, not a model. The Opus row re-scores the stored database and predictions of the run in
 `docs/PRODUCT_STATUS.md` section 7; no model was called.
+
+## Scorer plans
+
+`python -m eval.validation.score_hickman ... --plan v4|v5|v6` prints the bars of the
+pre-registration a run was registered under (default v4, every earlier output unchanged). v5 and
+v6 read bar 4 as decision A (no core assumption left open); v6 adds bar 10, decided recall with a
+Wilson 95% lower bound above 10% (v5 pass 1: 10 of 99) over a key with at least 30 Supported and
+30 Contradicted claims (Arsh's card, 2026-12-15). Scorer 1.7.0.
+
+## Pilot closed cases
+
+`PILOT_CLOSED_CASE.md`: how a pilot examiner compares Mabillon with closed cases they already
+worked, with answers sealed by hash before the run and only tallies leaving their computer.
 
 ## Protocol for a validation release (planned)
 

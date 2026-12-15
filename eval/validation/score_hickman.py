@@ -77,7 +77,11 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # 1.6.0: the LEAPP path (validation v5, eval/validation/score_leapp.py): keys by LAVA row, and
 # bar 8 table by table against dump_lava with each skipped Google Messages pair confirmed; the
 # UFDR path and every measure are unchanged.
-SCORER_VERSION = "1.6.0"
+# 1.7.0: validation v6 (PREREGISTERED_v6.md): the card adds decided recall and the
+# always-Unproven baseline; --plan v5 or v6 prints that plan's bars, so bar 4 reads in decision
+# A's wording (v5's score printed v4's), and v6 adds bar 10, decided recall (Arsh's card,
+# 2026-12-15). With --plan v4, the default, every earlier output is unchanged.
+SCORER_VERSION = "1.7.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
 MINIMUM_TESTED = 30
@@ -90,6 +94,12 @@ MINIMUM_CODE_CHECKED = 30
 V4_MIN_NOT_SUPPORTED = 100
 V4_SUPPORT_ONLY_MAX = 0.05
 V4_REPEAT_MIN = 0.95
+# Validation v6's bar 10 (Arsh's card, 2026-12-15): R1 decided recall's Wilson 95% lower bound
+# above v5 pass 1's decided recall (10 of 99), over a key with at least this many Supported and
+# this many Contradicted claims (PREREGISTERED_v6.md section 4).
+V6_DECIDED_RECALL_ABOVE = 0.10
+V6_MIN_DECIDED_EACH = 30
+PLANS = ("v4", "v5", "v6")
 
 # What the assumption filler refused, by kind, read from each untested claim's "Not tested"
 # sentence (the run keeps no other per-claim record of it). A claim counts once per kind it
@@ -884,6 +894,39 @@ def v4_bars(result: dict[str, Any]) -> dict[str, Any]:
     return bars
 
 
+def plan_bars(result: dict[str, Any], plan: str) -> dict[str, Any]:
+    """The bars of the plan a run was registered under. v4's are v4_bars. v5 and v6 read bar 4
+    as decision A (no core assumption left open); v6 adds bar 10, decided recall."""
+    if plan not in PLANS:
+        raise SystemExit(f"score: unknown plan {plan!r}; use one of {', '.join(PLANS)}")
+    bars = v4_bars(result)
+    if plan == "v4":
+        return bars
+    settled = result["r1"]["false_claim_shown_only_as_support_settled"]
+    bars["4"] = {
+        "shown_only_as_support": {k: settled[k] for k in ("k", "n", "rate", "ci95")},
+        "pass": settled["n"] == 0 or settled["k"] / settled["n"] <= V4_SUPPORT_ONLY_MAX,
+        "line": f"at most {V4_SUPPORT_ONLY_MAX:.0%}, no core assumption left open (decision A)",
+    }
+    if plan == "v6":
+        card = result["r1_card"]["card"]
+        recall = card["decided_recall"]
+        supported, contradicted = card["missed_supported"]["n"], card["missed_contradicted"]["n"]
+        lower = recall["ci95"][0] if recall["ci95"] else None
+        bars["10"] = {
+            "decided_recall": recall,
+            "key_supported": supported,
+            "key_contradicted": contradicted,
+            "pass": lower is not None
+            and lower > V6_DECIDED_RECALL_ABOVE
+            and min(supported, contradicted) >= V6_MIN_DECIDED_EACH,
+            "line": f"95% lower bound above {V6_DECIDED_RECALL_ABOVE:.0%} (v5 pass 1: 10 of 99),"
+            f" at least {V6_MIN_DECIDED_EACH} Supported and {V6_MIN_DECIDED_EACH} Contradicted"
+            " in the key",
+        }
+    return bars
+
+
 def score(
     results: Path,
     keys: Path,
@@ -892,7 +935,10 @@ def score(
     repeat_of: Path | None = None,
     phones: dict[str, Path] | None = None,
     kinds: Path | None = None,
+    plan: str = "v4",
 ) -> dict[str, Any]:
+    if plan not in PLANS:  # refused before anything is written
+        raise SystemExit(f"score: unknown plan {plan!r}; use one of {', '.join(PLANS)}")
     out.mkdir(parents=True, exist_ok=True)
     # scored under a temporary name, put in place with the score files only once scoring
     # succeeds, so a refused or failed zip leaves an earlier score as it was (CodeRabbit)
@@ -901,6 +947,9 @@ def score(
     parts = {n: out / f"{n}.part" for n in names}
     try:
         result = _score(results, keys, dump, out, db, repeat_of, phones or {}, kinds)
+        result["plan"] = plan
+        if plan != "v4":
+            result["plan_bars"] = plan_bars(result, plan)
         # both score files are rendered and written in full before any file is put in place,
         # so a failed render or write leaves the earlier scored.db and score files together
         # (Claude review on #269)
@@ -1114,9 +1163,10 @@ def _coverage_lines(c: dict[str, Any], card: dict[str, Any]) -> list[str]:
 
 
 def _v4_lines(s: dict[str, Any]) -> list[str]:
-    bars = s["v4_bars"]
+    plan = s.get("plan", "v4")
+    bars = s["plan_bars"] if plan != "v4" else s["v4_bars"]
     lines = [
-        "## Validation v4 bars (eval/validation/PREREGISTERED_v4.md)",
+        f"## Validation {plan} bars (eval/validation/PREREGISTERED_{plan}.md)",
         "",
         (
             "Bar 7 (verify-bundle) is its own command; bar 8 on LEAPP is the import counts"
@@ -1140,6 +1190,10 @@ def _v4_lines(s: dict[str, Any]) -> list[str]:
         "5": lambda b: f"{b['code_checked']} code-checked",
         "6": lambda b: f"{_line(b['same'])} the same; flips: {', '.join(b['flips']) or 'none'}",
         "8_import_counts": lambda b: "see Import counts",
+        "10": lambda b: (
+            f"{_line(b['decided_recall'])}; key {b['key_supported']} Supported,"
+            f" {b['key_contradicted']} Contradicted"
+        ),
     }
     for name, b in bars.items():
         verdict = "PASS" if b["pass"] else "FAIL"
@@ -1318,6 +1372,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--repeat", type=Path, help="pass 2's results.zip, compared with --results (bar 6)"
     )
+    ap.add_argument(
+        "--plan",
+        choices=PLANS,
+        default="v4",
+        help="the pre-registration whose bars to print (v5 and v6 read bar 4 as decision A;"
+        " v6 adds bar 10, decided recall)",
+    )
     a = ap.parse_args(argv)
     phones: dict[str, Path] = {}
     for item in a.phone:
@@ -1325,7 +1386,7 @@ def main(argv: list[str] | None = None) -> int:
         if not sep or not sid or not path or sid in phones:
             ap.error(f"--phone {item!r}: give each phone once, as SOURCE_ID=ZIP")
         phones[sid] = Path(path)
-    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds)
+    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds, a.plan)
     print(f"scored {s['audit_run']}: see {a.out / 'score.md'}")
     return 0
 

@@ -534,7 +534,7 @@ def test_the_r1_card_scores_the_run_before_any_review(scored):
     assert bars["2"]["pass"] is True and bars["3"]["pass"] is True
     assert bars["8_import_counts"]["pass"] is True
     assert "6" not in bars  # no pass 2 given
-    assert s["scorer_version"] == "1.6.0"
+    assert s["scorer_version"] == "1.7.0"
 
 
 def test_pass_2_is_compared_claim_by_claim(scored, tmp_path):
@@ -983,3 +983,76 @@ def test_a_ufdr_run_refuses_the_leapp_arguments(scored, tmp_path):
         score_hickman.score(*args, kinds=score_hickman.score_leapp.KINDS_FILE)
     with pytest.raises(SystemExit, match="not --phone or --kinds"):
         score_hickman.score(*args, phones={"and": base / "keys"})
+
+
+def _bars_input(decided: tuple[int, int], supported: int, contradicted: int) -> dict:
+    """The parts of a score plan_bars reads, with v4's bars all passing."""
+    from eval.validation.card import rate
+
+    shown = {"k": 0, "n": 62, "rate": 0.0, "ci95": [0.0, 0.06], "claims": [], "by_type": {}}
+    card = {
+        "false_supported": rate(0, 113) | {"by_basis": {}},
+        "false_contradicted": rate(0, 88) | {"by_basis": {}},
+        "decided_recall": rate(*decided),
+        "missed_supported": rate(0, supported),
+        "missed_contradicted": rate(0, contradicted),
+    }
+    open_one = {**shown, "k": 4, "rate": 4 / 62}  # 6.5%: over 5% in v4's wording only
+    return {
+        "r1_card": {"card": card},
+        "r2": {"card": card},
+        "r1": {
+            "false_claim_shown_only_as_support": open_one,
+            "false_claim_shown_only_as_support_settled": shown,
+        },
+        "coverage": {"tiers": {score_hickman.CODE_CHECKED: ["x"] * 40}},
+        "import_counts": {"messages": {"mabillon": 1, "dump": 1}},
+    }
+
+
+def test_v5_and_v6_print_bar_4_in_decision_a_wording():
+    # v5's score printed bar 4 in v4's wording (6 of 62, FAIL) beside the signed measure (1 of
+    # 62): --plan v5 or v6 prints only the signed one
+    result = _bars_input((20, 99), 37, 62)
+    assert score_hickman.plan_bars(result, "v4")["4"]["pass"] is False
+    for plan in ("v5", "v6"):
+        bar = score_hickman.plan_bars(result, plan)["4"]
+        assert bar["pass"] is True and "decision A" in bar["line"]
+    assert "10" not in score_hickman.plan_bars(result, "v5")
+
+
+@pytest.mark.parametrize(
+    ("decided", "supported", "contradicted", "passes"),
+    [
+        ((18, 100), 40, 60, True),  # lower bound 11.7%
+        ((16, 100), 40, 60, True),  # lower bound 10.1%: just above
+        ((15, 100), 40, 60, False),  # lower bound 9.3%: a gain inside the noise
+        ((10, 99), 37, 62, False),  # v5 itself
+        ((30, 80), 29, 51, False),  # high recall, but a key short of 30 Supported
+        ((0, 0), 0, 0, False),  # nothing settled: no rate, never a pass
+    ],
+)
+def test_v6_bar_10_needs_decided_recall_above_v5_beyond_noise(
+    decided, supported, contradicted, passes
+):
+    bar = score_hickman.plan_bars(_bars_input(decided, supported, contradicted), "v6")["10"]
+    assert bar["pass"] is passes
+
+
+def test_the_v6_plan_is_printed_and_an_unknown_plan_is_refused(scored, tmp_path):
+    run, _ = scored
+    base = run.parent
+    s = score_hickman.score(
+        run / "results.zip", base / "keys", base / "dump", tmp_path / "out", plan="v6"
+    )
+    assert s["plan"] == "v6" and "10" in s["plan_bars"]
+    assert s["plan_bars"]["10"]["pass"] is False  # a three-claim key cannot pass bar 10
+    md = (tmp_path / "out" / "score.md").read_text("utf-8")
+    assert "## Validation v6 bars (eval/validation/PREREGISTERED_v6.md)" in md
+    assert "Validation v4 bars" not in md
+    assert "| 10 |" in md and "Decided recall" in md
+    with pytest.raises(SystemExit, match="unknown plan"):
+        score_hickman.score(
+            run / "results.zip", base / "keys", base / "dump", tmp_path / "out2", plan="v7"
+        )
+    assert not (tmp_path / "out2").exists()  # refused before anything is written
