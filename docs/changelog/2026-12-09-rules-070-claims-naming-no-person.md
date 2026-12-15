@@ -9,9 +9,9 @@
   may belong to a person the claim names (see Open). A claim that names a person in
   `person_ids` on any core assumption keeps the 0.6.0 guard. A label any
   reviewer accepted still blocks, accepted expert or counsel support still takes its own basis,
-  and the label stays listed for the expert ("Rule 3d': ..."). Communication claims always
-  carry a core identity assumption (rule 3e), so in practice this reaches timing and count
-  claims. Why: v5 V063 ("The SECOND PHONE's call log records its outgoing call to ... at 5:40
+  and the label stays listed for the expert ("Rule 3d': ..."). A supported communication claim
+  requires a core identity assumption (rule 3e blocks one without it, for example when the
+  filler dropped the sender row), so in practice this reaches timing and count claims. Why: v5 V063 ("The SECOND PHONE's call log records its outgoing call to ... at 5:40
   p.m.") stayed UNPROVEN on a model flag about a time the check had computed.
   `core/audit/invariants.py` accepts the same case (Claude review on #288: without it every 3d''
   SUPPORTED failed the invariant check, which rolls the claim back and stops the run), and
