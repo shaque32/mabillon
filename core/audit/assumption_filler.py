@@ -238,7 +238,12 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-FILLER_VERSION = "18"
+#  19: beside a row that tests a call and no row that reads its direction (`caller`), the
+#      words that say which way the call went ("to", "from", "placed", "made", "called",
+#      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
+#      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
+#      passed a timing claim's time row).
+FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4705,6 +4710,28 @@ def connected_with_object(bare: str) -> bool:
     )
 
 
+# Words that say which way a call went: "the call from Item 1 to DIAZ was placed", "PETROV
+# called REYES", "an outgoing call". A time or length row on a call finds a call between the two
+# parties whichever side placed it, so beside a call row with no row that reads the direction
+# (`caller`) these words are a part no check reads, and the claim keeps the event an expert
+# carries (claim extraction X6, case03 R009: a call placed the other way passed). The call
+# words left plain then are the direction-free ones: "call", "spoke", "talked", "between",
+# "with" (validation overseer, 2026-12-15: a closed list of what may stand, not of what may not).
+_CALL_DIRECTION_WORDS = frozenset(
+    "to from placed place places placing made make makes making outgoing incoming called "
+    "calling phoned phoning dialed dialled rang contacted contacting answered".split()
+)
+# A side's own call ("ORLOV's call", "his call at 9:10 p.m.") or a call "by" a side says who
+# placed it as well; "their call" (both sides') and the phone's call log do not.
+_CALL_DIRECTION_PHRASE_RE = re.compile(
+    r"(?:['\u2019]s|\b(?:his|her|its|my|your|our))\s+(?:[\w-]+\s+){0,3}?calls?\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    r"\bcalls?\s+(?:[\w-]+\s+){0,3}?by\b"
+    r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)",
+    re.IGNORECASE,
+)
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -4713,12 +4740,16 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     when given."""
     tests = frozenset(tests)
     plain = _PLAIN_WORDS.union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+    if "call" in tests and "direction" not in tests:
+        plain = plain - _CALL_DIRECTION_WORDS
     out: list[str] = []
     never = [_EACH_OTHER_RE, _UNPLAIN_PHRASES_RE, _OWNED_RE, _PASSIVE_TO_RE]
     if "both_ways" in tests:
         never.remove(_EACH_OTHER_RE)
     if "direction" in tests:
         never.remove(_PASSIVE_TO_RE)
+    elif "call" in tests:
+        never.append(_CALL_DIRECTION_PHRASE_RE)
     rest = words
     # `phrases` blanks at its own offsets only when it is `words` before blanking (same
     # length); otherwise its phrases are still reported, and only `words`' own are blanked

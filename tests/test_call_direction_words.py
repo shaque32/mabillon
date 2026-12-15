@@ -1,0 +1,116 @@
+"""A call claim's words that say which way the call went are read only by a row that reads the
+call's direction (filler 19). Claim extraction X6, case03 R009 (2026-12-15): "The call from
+Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026." was code-SUPPORTED on a time
+row alone, which passed on DIAZ's incoming call; the outgoing call was at 7:40 p.m. local.
+Synthetic data only (case03 and case01 generators)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from core.audit._llm_json import prompt_body
+from core.audit.assumption_filler import LocalAssumptionFiller
+from core.audit.assumptions import TemplateAssumptionBuilder
+from core.audit.checks import run_checks
+from core.audit.rules import decide_verdict
+from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType, Verdict
+from eval import run_pipeline as rp
+from tests.fake_model import FakeModel
+
+ROOT = Path(__file__).resolve().parents[1]
+DRAFT = prompt_body((ROOT / "docs/prompts/assumptions.md").read_text("utf-8"))
+R009 = "The call from Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026."
+WINDOW = {
+    "as_written": "at about 11:40 p.m. on March 9, 2026",
+    "start": "2026-03-09T23:32",
+    "end": "2026-03-09T23:47",
+    "zone": "phone",
+}
+
+
+def _row(template_id: str, **kw) -> dict:
+    base = dict(people=[], accounts=[], handles=[], phones=[], channels=[], quoted_text="",
+                count=None, duration=None, window=None)  # fmt: skip
+    return {"template_id": template_id, **base, **kw}
+
+
+# The X6 model's whole answer for R009: one time row for a call with DIAZ on Item 1.
+R009_ANSWER = [_row("record_time", people=["DIAZ"], phones=["Item 1"], channels=["call"],
+                    window=WINDOW)]  # fmt: skip
+# The same row with both sides named, as a claim that names both gets it.
+BOTH = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], channels=["call"],
+             window=WINDOW)]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def case03(tmp_path_factory):
+    """case03 built as the eval builds it, with R009 (and a direction-free control) as the
+    case's claims, in the paragraph of signed gold C04."""
+    out = tmp_path_factory.mktemp("case03")
+    c04 = next(
+        json.loads(line)
+        for line in (ROOT / "eval/gold/case03/gold.jsonl").read_text("utf-8").splitlines()
+        if '"C04"' in line
+    )
+    claims = {
+        "R009": R009,
+        "SPOKE": "ORLOV and DIAZ spoke by phone at about 11:40 p.m. on March 9, 2026.",
+        "HIS": "DIAZ's call with ORLOV was at about 11:40 p.m. on March 9, 2026.",
+    }
+    gold = out / "gold.jsonl"
+    gold.write_text(
+        "".join(json.dumps({**c04, "claim_id": k, "text": v}) + "\n" for k, v in claims.items()),
+        "utf-8",
+    )
+    saved = rp.gold_path
+    rp.gold_path = lambda case: gold
+    try:
+        conn = rp.build_case("case03", out / "case03.db")
+    finally:
+        rp.gold_path = saved
+    yield conn
+    conn.close()
+
+
+def _audit(conn, claim_id: str, answer: list[dict]):
+    pid, text, kind = conn.execute(
+        "SELECT paragraph_id, text, claim_type FROM claims WHERE id = ?", (claim_id,)
+    ).fetchone()
+    filler = LocalAssumptionFiller(FakeModel(json.dumps({"assumptions": answer})), conn,
+                                   template=DRAFT)  # fmt: skip
+    claim = Claim(id=claim_id, paragraph_id=pid, text=text, claim_type=ClaimType(kind),
+                  status=ClaimStatus.ACCEPTED)  # fmt: skip
+    made = TemplateAssumptionBuilder(filler).build(claim)
+    checks = [r for a in made for r in run_checks(a, conn)]
+    return made, checks, decide_verdict(claim, made, [], checks, [], "run:test")
+
+
+def test_r009_a_call_placed_the_other_way_never_makes_the_claim_supported(case03):
+    made, checks, decision = _audit(case03, "R009", R009_ANSWER)
+    (time,) = [r for r in checks if r.check_name == "time"]
+    # the time check still passes, on DIAZ's incoming call at 23:39 EDT ...
+    assert time.outcome is CheckOutcome.PASS
+    assert time.record_ids == ("call:item1:Call Log!10",)
+    direction = case03.execute(
+        "SELECT direction FROM calls WHERE id = 'call:item1:Call Log!10'"
+    ).fetchone()[0]
+    assert direction == "incoming"
+    # ... but "from Item 1 to DIAZ was placed" says which way, and no row reads that
+    events = [a for a in made if a.template_id == "event" and a.is_core]
+    assert events, [a.template_id for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_a_direction_free_call_claim_still_passes_on_its_time_row(case03):
+    # the control: "spoke by phone" says nothing of who called, so the time row reads it all
+    made, _, decision = _audit(case03, "SPOKE", BOTH)
+    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
+    assert decision.verdict is Verdict.SUPPORTED
+
+
+def test_a_side_s_own_call_says_who_placed_it(case03):
+    # "DIAZ's call": DIAZ placed it, which a time row does not read
+    made, _, decision = _audit(case03, "HIS", BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core]
+    assert decision.verdict is Verdict.UNPROVEN
