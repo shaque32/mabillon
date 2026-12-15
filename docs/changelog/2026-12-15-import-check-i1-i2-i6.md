@@ -1,4 +1,4 @@
-## 2026-12-15: Import check for bars I1, I2 and I6 (eval only)
+## 2026-12-15: Import check for bars I1, I2 and I6 (eval only, #319)
 - Changed: New `eval/validation/import_check.py` (1.0.0) checks, on one public package, whether
   the importer stored what the package holds (baker/plans/validation-master.md, part 1). I1:
   per record type, the plain reader's count equals the records the importer read, every one read
@@ -18,7 +18,7 @@
   I6; the LEAPP field sample is a later PR. `dump_ufdr.py` rows gain `locator`, `order`, `fields`
   and `models` (additive; existing keys unchanged). Service and call kind join FIELDS after
   contracts 0.10.0 (#289) lands; the result names importer and checker versions.
-- Where: branch claude/project-thread-jc9qvd (PR number to follow)
+- Where: PR #319
 - Verified: tests/test_import_check.py on synthetic packages only (case01, Reader 7.48-shaped
   related copies, and a trap package: held twice, repeated ids, chat-only Source, recipients
   from participants, owner-flag direction, SMS and MMS counterparts, a time without offset, no
