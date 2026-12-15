@@ -270,8 +270,8 @@ class CountCheck(TemplateCheck):
         # Messages that may be on the service the channels name but are not stored as it (no
         # stored service on a phone's own messages app, or an SMS for an MMS): never counted,
         # and they hold "exactly" and "at most" open like rows that name no side.
-        other_service = [
-            r
+        maybe_service = {
+            r.id: r
             for r in messages_for_accounts(data, a_ids | b_ids)
             + incomplete_beside(data, a_ids | b_ids)
             if r.source_id == source_id
@@ -280,9 +280,10 @@ class CountCheck(TemplateCheck):
                 involves_all(r, [a_ids, b_ids])
                 or (incomplete(r) and may_be_between(r, a_ids, b_ids))
             )
-            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        }.values()
+        other_service = [
+            r for r in maybe_service if r.ts_utc is None or in_window(r.ts_utc, p.window)
         ]
-        other_service = list({r.id: r for r in other_service}.values())
         # Look-alikes are read over both sides, before a side is chosen, and beside the timed
         # rows that name no sender or no receiver: a row of the side counted may be a copy of
         # one of those, and one may join two counted rows into one message, "ok" at 0, 2 and 4
@@ -302,6 +303,17 @@ class CountCheck(TemplateCheck):
             }.values()
             if r.ts_utc is not None and r.id not in placed and not in_window(r.ts_utc, p.window)
         ]
+        # Timed rows that may be on the service named are read for look-alikes too, never
+        # counted: "ok" stored as iMessage at 0 and 3 seconds with an "ok" of no stored service
+        # at 1 second may be one message (CodeRabbit on #289). Outside the window they are
+        # `beyond`, as above.
+        taken = placed | {r.id for r in outside}
+        maybe_timed = [r for r in maybe_service if r.ts_utc is not None and r.id not in taken]
+        inside = {
+            r.id for r in maybe_timed if r.ts_utc is not None and in_window(r.ts_utc, p.window)
+        }
+        outside += [r for r in maybe_timed if r.id not in inside]
+        timed_unplaced = timed_unplaced + [r for r in maybe_timed if r.id in inside]
         beyond = {r.id for r in outside}
         between = counted + timed_unplaced + outside
         groups = look_alike_groups(between)

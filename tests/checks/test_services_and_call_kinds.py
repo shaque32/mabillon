@@ -122,6 +122,52 @@ def test_a_message_with_no_stored_service_holds_an_exact_count_open_but_not_a_fl
     )
 
 
+def test_a_copy_that_may_be_on_the_service_joins_counted_rows_into_one_message() -> None:
+    # "ok" stored as iMessage at 0 and 3 seconds, and an "ok" of no stored service at 1
+    # second between them: the three may be one message, so "exactly one" is held open, not
+    # failed (CodeRabbit on #289)
+    conn = build()
+    for i, sec in enumerate((0, 1, 3)):
+        mid = f"msg:p1:ok{i}"
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+            " direction, ts_utc, body) VALUES (?, 'p1', 'x', 't1', 'a:own', 'unknown', ?, 'ok')",
+            (mid, f"2026-03-20T15:00:0{sec}Z"),
+        )
+        conn.execute(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES (?, 'a:x')", (mid,)
+        )
+        if sec != 1:
+            conn.execute("INSERT INTO message_services VALUES (?, 'imessage', 'raw')", (mid,))
+    r = count(conn, 1, window=day(20), **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+
+
+def test_an_app_named_for_a_service_is_that_service_only_when_named_as_the_app() -> None:
+    # an AXIOM "SMS" app holds MMS too: under the service 'sms' its rows with no stored
+    # service are only possible, never counted; named as the app "SMS" they are the app's
+    conn = build()
+    conn.execute("INSERT INTO accounts VALUES ('s:x', 'p1', 'x', NULL, 'SMS', '+15550000009',"
+                 " NULL)")  # fmt: skip
+    conn.execute("INSERT INTO accounts VALUES ('s:own', 'p1', 'x', 'dev:p1', 'SMS',"
+                 " '+15550000001', NULL)")  # fmt: skip
+    conn.execute("INSERT INTO threads VALUES ('t2', 'p1', 'x', NULL, 'SMS', NULL)")
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:s1', 'p1', 'x', 't2', 's:own', 'unknown',"
+        " '2026-03-21T15:00:00Z', 'picture')"
+    )
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('msg:p1:s1', 's:x')"
+    )
+    params = {"person_ids": [A], "account_ids": ["a:x", "s:x"]}
+    r = count(conn, 1, window=day(21), **params, channels=["sms"])
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "msg:p1:s1" in r.record_ids
+    r = count(conn, 1, window=day(21), **params, channels=["SMS"])
+    assert r.outcome is CheckOutcome.PASS, text(r)
+
+
 def test_an_absence_on_a_service_passes_over_another_service_and_fails_on_its_own() -> None:
     r = check(build(), "no_contact", window=day(11), **msgs(channels=["imessage"]))
     assert r.outcome is CheckOutcome.PASS, text(r)

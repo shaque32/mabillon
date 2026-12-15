@@ -30,9 +30,15 @@
     handle on a service channel resolves on the app holding it ("Native Messages"), and a
     one-party time check keeps an incomplete copy of unknown service from anyone as possible.
     An absence whose claim quotes words ('no "urgent" iMessages') is refused, for any
-    absence, since the quoted words were read as blank (CodeRabbit).
+    absence code reads the sides of and for any absence on a service, since the quoted words
+    were read as blank (CodeRabbit). An app named for a service ("SMS", "iMessage"; an AXIOM
+    "SMS" app holds MMS too) is read as that service only for a message stored as it, and as
+    the app only when a channel names it as the app. A count reads a copy that may be on the
+    service beside the rows it counts, so one message stored three times holds "exactly" open.
+    "Three iMessages" is a count; "as well as throughout the following month" is a second
+    period (CodeRabbit round 2).
   - Case removal and the reproducibility bundle carry the side rows.
-- Where: PR #289 (branch `claude/project-thread-p2sp0n`), which also holds #285, #287 and
+- Where: PR #289 (branch `claude/project-thread-p2sp0n`), which also holds #287 and
   #288 until they merge.
 - Verified: free replay of stored v5 filler answers and labels (no model call, $0, cloud
   container Linux x86_64, 2026-12-09) on a v5 case db with side rows filled from the public
@@ -57,4 +63,6 @@
   1.2.0, sender 1.3.0, time 1.3.0, assumption filler 19, retriever 0.3.0, alternatives
   (`core/hypotheses/explain.py`) 1.1.0. Pipeline table row 5: add "A claim
   writing only "iMessage" or only "SMS" reads that stored service on an app holding both
-  (filler 19, schema 0.10.0)."
+  (filler 19, schema 0.10.0)." These versions supersede the count 1.4.0, absence 1.1.0 and
+  filler 18 that the call-only entry (2026-12-09-call-only-absences-and-counts.md, #287)
+  pends: when both are applied, apply that entry first and this one last.

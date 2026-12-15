@@ -764,15 +764,22 @@ def involves_all(row: Row, party_accounts: list[set[str]]) -> bool:
 def channel_ok(row: Row, channels: Iterable[str]) -> bool:
     """Empty channels means every channel. 'call' admits every call; an app name admits that
     app's messages and calls; a phone message service ('imessage', 'sms', SERVICE_CHANNELS)
-    admits a message whose stored service is that one, never one whose service is unknown."""
-    wanted = {c.strip().lower() for c in channels}
+    admits a message whose stored service is that one, never one whose service is unknown.
+    An app named for a service ("SMS", "iMessage": an AXIOM "SMS" app holds MMS too) admits
+    its messages only when a channel names it as an app, as written, not as the service's own
+    lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289)."""
+    given = [c.strip() for c in channels]
+    wanted = {c.lower() for c in given}
     if not wanted:
         return True
     if row.kind == "call" and CALL_CHANNEL in wanted:
         return True
     if row.kind == "message" and row.service is not None and row.service in wanted:
         return True
-    return row.app.strip().lower() in wanted
+    app = row.app.strip().lower()
+    if row.kind == "message" and app in SERVICE_CHANNELS:
+        return any(c.lower() == app and c not in SERVICE_CHANNELS for c in given)
+    return app in wanted
 
 
 def phone_message_app(app: str) -> bool:

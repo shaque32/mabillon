@@ -432,6 +432,38 @@ def test_quoted_words_in_an_absence_are_refused(conn, claim, app):
     assert any("quotes words" in r for r in reasons), reasons
 
 
+def test_quoted_words_in_a_service_absence_are_refused_with_both_sides_given(conn):
+    # The model gives both sides, so code reads none, but the quoted word still narrows the
+    # iMessages the check would read in full (CodeRabbit on #289); without it, it is filled.
+    _native_with_services(conn)
+    window = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-03-11T00:00")
+    prop = P(people=["REYES"], accounts=[acc("(212) 555-0144", "Native Messages")],
+             phones=["TARGET PHONE"], window=window)  # fmt: skip
+    plain = (
+        "On the TARGET PHONE, REYES did not exchange any iMessages with (212) 555-0144 between"
+        " March 1 and March 10, 2026."
+    )
+    (a,), filler = build(conn, plain, prop)
+    assert a.params.channels == ("imessage",), filler.drops
+    quoted = plain.replace("any iMessages", 'any "urgent" iMessages')
+    reasons = _refused(conn, quoted, prop)
+    assert any("quotes words" in r for r in reasons), reasons
+
+
+def test_a_second_period_after_throughout_is_refused(conn):
+    # "as well as throughout the following month" is a second range the one window misses
+    # (CodeRabbit on #289)
+    _native_with_services(conn)
+    prop = P(people=["REYES"], accounts=[acc("(212) 555-0144", "Native Messages")],
+             phones=["TARGET PHONE"],
+             window=W("on March 7, 2026", "2026-03-07T00:00", "2026-03-08T00:00"))  # fmt: skip
+    claim = (
+        "On the TARGET PHONE, REYES did not exchange any iMessages with (212) 555-0144 on"
+        " March 7, 2026, as well as throughout the following month."
+    )
+    assert _refused(conn, claim, prop)
+
+
 def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
     # A message with the party whose service the source did not give may be an iMessage:
     # never taken as absent.

@@ -136,6 +136,7 @@ from core.audit.assumptions import (
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SERVICE_CHANNELS,
     Account,
     CaseData,
     Key,
@@ -2686,9 +2687,11 @@ _MORE_RELATIVE_DAY_RE = re.compile(
 )
 # a joining word, then at most a few filler words, right before a relative day: "or the
 # following day", "and again the day after", "as well as on the next day"
+# ("as well as throughout the following month": CodeRabbit on #289)
 _JOINED_BEFORE_RE = re.compile(
     r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
-    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even|the))*,?\s+$",
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|throughout|over|across|within|for|"
+    r"all|to|from|or|even|the))*,?\s+$",
     re.IGNORECASE,
 )
 # a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
@@ -3147,7 +3150,7 @@ _EXCEPT_RE = re.compile(
 )
 
 
-_COUNT_NOUNS = r"(?:messages?|texts?|calls?|times|emails?|chats?)"
+_COUNT_NOUNS = r"(?:messages?|imessages?|texts?|calls?|times|emails?|chats?)"  # iMessages: #289
 _APPROX = ("about", "approximately", "around", "roughly", "nearly", "almost", "some", "over",
            "more than", "fewer than", "less than", "under")  # fmt: skip
 
@@ -5785,6 +5788,15 @@ class LocalAssumptionFiller:
                 raise Reject("the duration's words are not written in the claim")
             params["duration_s"] = duration_range(p.duration.as_written, claim.text)
 
+        if (
+            tpl.id == "no_contact"
+            and set(params.get("channels") or ()) & SERVICE_CHANNELS
+            and _unquoted(_nfc(claim.text)) != _nfc(claim.text)
+        ):
+            # 'no "urgent" iMessages with X', both sides given: the quoted words narrow the
+            # service's messages, which the absence check reads every one of (CodeRabbit on
+            # #289; `_absence_parties` refuses it when code reads the sides)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         if tpl.id == "no_contact" and not (params.get("person_ids") or account_ids or handles):
             # "The TARGET PHONE never communicated with (919) 555-0142": the model named the
             # phone but no party; code reads both from the claim (validation ruling R5).
