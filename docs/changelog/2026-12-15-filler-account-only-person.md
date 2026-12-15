@@ -6,7 +6,8 @@
   a time row; every core row has checks; and the claim names a person (outside quoted words, as
   `unbound_person` reads names) whom no core row names in `person_ids` and no core identity row
   ties, but whom a core row ties through an account it names by id or handle, by an expert's
-  confirmed identity link or device_owner stipulation. Why: rule 3d'' (rules 0.7.0, #288) reads
+  confirmed identity link or device_owner stipulation. Nothing is added when any core row names
+  someone in `person_ids`, since 3d'' cannot apply then. Why: rule 3d'' (rules 0.7.0, #288) reads
   `person_ids` only, so such a claim counted as naming no person and an open model
   "complicates" on its checked time did not block a code-checked SUPPORTED, with the person's
   use of the account untested (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix
@@ -30,7 +31,13 @@
   (SUPPORTED counts unchanged on each).
 - Open: the row is added whether or not a label is open, so such a claim no longer gets a
   code-checked SUPPORTED on the expert-confirmed link alone, as it did under 0.6.0 and 0.7.0
-  (none on the sets above). Assumptions an expert types skip the filler, so rule 3d'' still
+  (none on the sets above). The row is retrieved and labeled like any row, and it is covered
+  only when the expert (or counsel) accepts a record supporting it; dismissing the open label
+  alone no longer clears the claim, as it did under the 0.6.0 guard (Claude review round 2 on
+  #311). If that proves too heavy, the alternative is a rules change Arsh signs that reads such
+  a person in 3d'' itself. Rule 3d' (0.6.0) still lets a label through beside any core identity
+  row, including contact_entry and same_account rows whose checks do not test who acted;
+  unchanged here (signed scope). Assumptions an expert types skip the filler, so rule 3d'' still
   reads them by `person_ids` alone; closing that needs a rules change Arsh signs. Synthetic and
   public data, not real-case validation.
 - Affects: capabilities (fewer code-checked SUPPORTED claims in this one shape)

@@ -5000,7 +5000,8 @@ class LocalAssumptionFiller:
         later"). Rule 3d'' (rules 0.7.0) lets an open "complicates" on a checked core time
         through when no core assumption names a person in person_ids. A person the claim
         names whom only an account ties to its rows has no person_ids there, so such a claim
-        read as naming no person. For a communication, timing or count claim with a core time
+        read as naming no person. When a core row names anyone in person_ids, 3d'' cannot
+        apply and nothing is added. For a communication, timing or count claim with a core time
         row and checks on every core row, each such person, unless a core identity row binds
         them, gets a core person_identity row ("the account belongs to PETROV") that no check
         reads: the claim keeps its checks, so a failed one still contradicts, but a SUPPORTED
@@ -5029,8 +5030,10 @@ class LocalAssumptionFiller:
                 acc_ids, handles = ties.setdefault(pid, (set(), set()))
                 acc_ids |= ids
                 handles |= hs
+        if by_name:
+            return out  # a core row names a person in person_ids: rule 3d'' cannot apply
         added = list(out)
-        for pid in sorted(named - by_name - by_identity):
+        for pid in sorted(named - by_identity):
             if pid not in ties:
                 continue  # not bound at all: unbound_person reports it
             acc_ids, handles = ties[pid]

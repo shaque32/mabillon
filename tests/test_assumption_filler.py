@@ -3374,13 +3374,16 @@ def test_a_person_tied_only_through_an_account_gets_a_core_identity_row(conn):
         Proposal("sender", {"quoted_text": QUOTE16, "account_ids": [DP_GARAGE_ID]}),
         # a core row no check reads: no checked SUPPORTED to guard
         Proposal("event", {"account_ids": [DP_GARAGE_ID]}),
+        # another person in a core row's person_ids: rule 3d'' cannot apply (Claude review
+        # round 2 on #311)
+        Proposal("record_time", {"person_ids": [REYES], "window": AT_905, "quoted_text": "x"}),
     ],
 )
 def test_no_identity_row_is_added_when_the_claim_is_already_guarded(conn, extra):
     c = _owner_bound_claim()
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     timed = Proposal("record_time", {"account_ids": [DP_GARAGE_ID], "window": AT_905})
-    rows = [extra] if "person_ids" in extra.params else [timed, extra]
+    rows = [extra] if PETROV in extra.params.get("person_ids", []) else [timed, extra]
     out = filler._tie_account_people(c, rows)
     assert not any(p.template_id == "person_identity" for p in out)
 
