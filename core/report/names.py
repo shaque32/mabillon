@@ -25,6 +25,8 @@ from core.report.fmt import e, q
 # (stip:device_owner:dev:item1 stays whole). A sentence's closing period, colon or semicolon
 # is not part of it ("placed by acct:x:unknown:9193035700: every call ..." showed the colon
 # inside the cited name; fidelity validation 2026-12-15).
+# What may follow an account id in text: its end, a space, or punctuation that ends it.
+_ID_ENDS = re.compile(r"$|[\s.,;:)'\"]")
 _CASE_ID = re.compile(
     r"(?<![\w:])(?:acct:[^\s'\"(),]+|person:[\w.:-]+|dev:[\w.-]+)(?<![.:;])", re.IGNORECASE
 )
@@ -134,7 +136,11 @@ class Names:
             (token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
         ).fetchall()
         here = text[start:].lower()
-        held = [r[0] for r in rows if here.startswith(r[0].lower())]
+        # a held id counts only where the written id ends with it: a longer id written here
+        # must not show under a shorter account's name (review of #299)
+        held = [
+            r[0] for r in rows if here.startswith(r[0].lower()) and _ID_ENDS.match(here, len(r[0]))
+        ]
         if not held:
             return token
         whole = max(held, key=len)

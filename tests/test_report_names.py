@@ -204,3 +204,6 @@ def test_an_account_id_with_a_space_is_named_whole(conn):
     assert "<span title='acct:item1:Native Messages:+15551234567'>" in out
     # an id the case does not hold still stops at the space
     assert Names(conn).html("by acct:item1:Signal Two:5") == "by acct:item1:Signal Two:5"
+    # a longer id written here never shows under a shorter held id's name (review of #299)
+    out = Names(conn).html("by acct:item1:Native Messages:+155512345678 then")
+    assert "acct:item1:Native Messages:+15551234567'" not in out

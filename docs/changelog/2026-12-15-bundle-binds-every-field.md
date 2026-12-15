@@ -7,7 +7,9 @@
   case01 bundle so did the phone's uncited records and any character put between a stored date
   and time. Now: each importer and the government document reader log `import.rows` after
   their last write (core/ingest/rows_digest.py: per table, its columns, row count and one
-  SHA-256 over per-row hashes) and verify-bundle recomputes it; each claim's audit-log entry
+  SHA-256 over per-row hashes) and verify-bundle recomputes it, in a scoped bundle from the
+  rows it holds and the row hashes withheld.jsonl now lists for the rest (so a scope claim in
+  bundle.json cannot turn an edit into a note); each claim's audit-log entry
   binds its run_claims row (`progress_sha256`); verify also checks that every stored UTC time is
   written exactly as Mabillon writes one, that verdict JSON is stored exactly as written, that a
   person was added by the expert its logged action names, that a withheld item's reason names a
@@ -24,9 +26,9 @@
   (no model calls, $0, cloud container, 2026-12-15): same verdicts as before (2 supported, 93
   unproven, 11 contradicted); its scoped bundle verifies; 190 of 190 field edits fail (was 173
   of 190) and 218 of 220 random edits (the 2 left are a left-out log entry's time, now listed). make eval: unverified until CI runs it.
-- Open: a scoped bundle that leaves out the phone's other records cannot recompute those
-  tables' digests; verify notes it and they stay bound only where a verdict or check cites them.
-  Imported rows are bound to their import's digest, not re-parsed from the original files.
+- Open: a scoped bundle grows by the left-out rows' hashes (iOS 15 default scope: 1.13 MB to
+  1.83 MB, 18,875 row hashes). A scoped bundle without the phone's other messages cannot
+  re-derive exhibit matches; verify notes it. Imported rows are bound to their import's digest, not re-parsed from the original files.
   Cases imported before this release carry no import digest: verify notes each such source.
 - Affects: customer-facing claims (what a bundle lets someone re-check now covers every field;
   docs/bundle.md "What no check binds" lists the rest); capabilities (verify-bundle); privacy:

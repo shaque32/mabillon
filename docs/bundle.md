@@ -82,7 +82,7 @@ does not verify is refused, as for a report.
 | `METHOD.md` | Plain-English method note: what Mabillon did, who labelled the evidence, how to check the bundle, its limits |
 | `report.html` | The claims report, rendered from exactly the rows in `tables/` |
 | `tables/<table>.jsonl` | Every table `core/schema.sql` defines, one JSON object per row the scope holds, in the database's own order |
-| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, log entries by time, actor, action and hashes (empty in a full bundle) |
+| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out rows by their row hashes per source and table, log entries by time, actor, action and hashes (empty in a full bundle) |
 
 Model identity, per model run (`bundle.json` `models`, and `tables/model_runs.jsonl`):
 - Local model: the model file's SHA-256, the seed, the generation settings and the prompt's
@@ -142,8 +142,8 @@ something could not be checked, and 1 when anything failed:
    record stored for that source, and every logged import's source is there. Each source's
    rows (its own row, phones, accounts, threads, messages and recipients, attachments, calls,
    contacts, locations, the government document and its paragraphs) are the ones its import
-   logged a digest of (`import.rows`, from this release on); a table a scoped bundle left rows
-   out of is noted, not passed. Every stored time is written exactly as Mabillon writes one. With
+   logged a digest of (`import.rows`, from this release on), recomputed from the rows the
+   bundle holds and, for rows a scope left out, the hashes `withheld.jsonl` lists. Every stored time is written exactly as Mabillon writes one. With
    `--inputs`, the files there are hashed: a file of the same name with another hash fails, and
    a folder that does not exist fails.
 7. **Run and rows.** The audit run's row (start time, versions, configuration with build,
@@ -225,6 +225,8 @@ bundle left out.
   re-parsed from the original files; `--inputs` checks the files' hashes. A case imported
   before import row digests (bundle 1.2.0 and earlier) binds only the rows a verdict or check
   cites; verify says so.
+- Producing a bundle is no claim that Mabillon's results are correct or court-ready; it lets them
+  be checked.
 
 ## What no check binds
 
@@ -246,5 +248,3 @@ locator, the document's paragraphs, a claim's progress row, who added a person, 
 bundle's withheld reasons, and accepted any character between a stored date and time. This
 version names the commit to verify such a bundle with (its `METHOD.md` wording differs), and
 that commit's check has those gaps.
-- Producing a bundle is no claim that Mabillon's results are correct or court-ready; it lets them
-  be checked.

@@ -153,3 +153,13 @@ def test_a_full_stop_inside_a_quoted_message_does_not_end_the_sentence():
         'At 3:10 p.m. SUBJECT-2 replied "It depends. Lol.", meaning yes.',
         "Then he left.",
     ]
+
+
+def test_an_inch_mark_does_not_hold_sentences_together():
+    # a straight quote that does not open a message paired with the next one and kept every
+    # sentence between them as one (review of #299)
+    from core.timeline.stated import sentences
+
+    text = 'The TV was 55" wide. Then SMITH left. He wrote "go." Then he left.'
+    spans = [text[a:b].strip() for a, b in sentences(text)]
+    assert spans == ['The TV was 55" wide.', "Then SMITH left.", 'He wrote "go."', "Then he left."]

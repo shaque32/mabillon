@@ -173,3 +173,22 @@ def test_what_is_not_bound_is_documented():
     doc = (Path(__file__).resolve().parents[1] / "docs" / "bundle.md").read_text("utf-8")
     for key in NOT_BOUND:
         assert f"`{key}`" in doc, f"docs/bundle.md does not list {key} as not bound"
+
+
+def test_a_scope_claim_cannot_turn_an_edited_row_into_a_note(everything):
+    """A tamperer edits a message and has bundle.json claim the scope left messages out: the
+    import digest is recomputed from the rows held and the hashes withheld.jsonl lists, so the
+    edit still fails (review of #299)."""
+    files = _files(everything)
+    name = f"{export.TABLES}messages.jsonl"
+    lines = files[name].decode("utf-8").splitlines()
+    row = json.loads(lines[-1])
+    row["body"] = f"{row['body']} x"
+    lines[-1] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+    files[name] = ("\n".join(lines) + "\n").encode("utf-8")
+    manifest = json.loads(files[export.MANIFEST])
+    manifest["scope"] = {"included": list(export.PARTS), "left_out": {"messages": 1}}
+    files[export.MANIFEST] = json.dumps(manifest).encode()
+    edited = _rebuilt(files, name, files[name])
+    fails = {f.check for f in verify_data(edited) if f.level == FAIL}
+    assert "import rows" in fails, fails

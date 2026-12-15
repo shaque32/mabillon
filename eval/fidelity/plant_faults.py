@@ -103,7 +103,7 @@ def raw_digit(text: str, rng: random.Random) -> tuple[str, str] | None:
     for p in tc._MENTIONS:
         for m in p.finditer(text):
             for g in ("raw", "rawb"):
-                if g in p.groupindex and m.group(g) and re.search(r"\d", m.group(g)):
+                if g in p.groupindex and m.group(g) and re.search(r"\d", m.group(g).split(" (")[0]):
                     found.append((m, g))
     if not found:
         return None

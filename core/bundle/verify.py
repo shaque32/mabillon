@@ -251,9 +251,9 @@ def _checks(
     known = export.withheld_known(withheld)
     _manifest(conn, zf, manifest, run, out, withheld)
     _inputs(conn, out, inputs_dir)
-    _import_rows(conn, manifest, out)
+    _import_rows(conn, out, withheld)
     _times(conn, out)
-    _progress(conn, manifest, out)
+    _progress(conn, manifest, run, out)
     _rows(conn, run, out, known)
     _labels(conn, run, out, known)
     _ai_reviews(conn, out)
@@ -268,7 +268,7 @@ def _checks(
     _testability(conn, run, manifest, out)
     _verdicts(conn, run, out)
     _verdict_json(conn, out)
-    _exhibits(conn, manifest, out)
+    _exhibits(conn, manifest, out, withheld)
     _report(conn, zf, manifest, out, withheld)
 
 
@@ -440,6 +440,15 @@ def _withheld_line(w: Any) -> bool:
         return False
     if w.get("kind") in ("evidence", "model_call"):
         return isinstance(w.get("id"), str) and _hash(w.get("sha256"))
+    if w.get("kind") == "rows":  # an import's rows left out, by hash (import.rows)
+        hashes = w.get("sha256")
+        return (
+            isinstance(w.get("source_id"), str)
+            and w.get("table") in rows_digest.TABLES
+            and isinstance(hashes, list)
+            and bool(hashes)
+            and all(_hash(h) for h in hashes)
+        )
     if w.get("kind") == "audit_log":
         return (
             isinstance(w.get("seq"), int)
@@ -484,7 +493,9 @@ def _withheld(
     ):
         out.add(FAIL, "scope", "bundle.json's scope is neither full nor a scope Mabillon writes")
         return None
-    keys = [(w["kind"], w.get("id", w.get("seq"))) for w in lines]
+    keys = [
+        (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table")) for w in lines
+    ]
     if len(keys) != len(set(keys)):
         out.add(FAIL, "scope", f"{export.WITHHELD} lists the same item twice")
         return None
@@ -737,53 +748,58 @@ def _inputs(conn: sqlite3.Connection, out: _Out, inputs_dir: Path | None) -> Non
         )
 
 
-def _import_rows(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) -> None:
+def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, Any]]) -> None:
     """Each source's rows (its own row, devices, accounts, threads, messages and recipients,
     attachments, calls, contacts, locations, the document and its paragraphs) are the ones its
-    import logged a digest of (import.rows, core/ingest/rows_digest.py). A table the scope left
-    rows out of cannot be recomputed and is noted; so is a source imported before the digest."""
-    logged: dict[str, dict[str, Any]] = {}
-    for _s, _a, _c, act, p in _log(conn):
-        sid = p.get("source_id")
-        if act == rows_digest.ACTION and isinstance(sid, str):
-            logged[sid] = p
-        elif act == "case.remove_file" and isinstance(sid, str):
-            logged.pop(sid, None)
-    scope = manifest.get("scope")
-    partial = set(scope.get("left_out") or {}) if isinstance(scope, dict) else set()
+    import logged a digest of (import.rows, core/ingest/rows_digest.py), recomputed from the
+    rows the bundle holds and the hashes withheld.jsonl lists for those a scope left out. A
+    source imported before the digest is noted, and so is a table or column added since."""
+    logged = rows_digest.logged([(act, p) for _s, _a, _c, act, p in _log(conn)])
+    left: dict[tuple[str, str], list[str]] = {
+        (w["source_id"], w["table"]): w["sha256"] for w in withheld if w["kind"] == "rows"
+    }
     stored = [sid for (sid,) in conn.execute("SELECT id FROM sources ORDER BY rowid")]
     bad = checked = 0
-    skipped: set[str] = set()
     unlisted: set[str] = set()
     for sid in stored:
         tables = (logged.get(sid) or {}).get("tables")
         if not isinstance(tables, dict):
             continue
         for table in rows_digest.TABLES:
-            want = tables.get(table)
-            if table in partial:
-                skipped.add(table)
-                continue
             have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            want = tables.get(table)
+            if want is None:  # a table added to the digest after this import
+                unlisted.add(table)
+                continue
             cols = want.get("columns") if isinstance(want, dict) else None
             if not isinstance(cols, list) or not set(cols) <= have:
                 out.add(FAIL, "import rows", f"source {sid}: its {table} digest is malformed")
                 bad += 1
                 continue
             unlisted |= {f"{table}.{c}" for c in have - set(cols)}
-            rows, sha = rows_digest.table_digest(conn, table, sid, cols)
-            if rows != want.get("rows") or sha != want.get("sha256"):
+            hashes = [
+                *rows_digest.row_hashes(conn, table, sid, cols).values(),
+                *left.get((sid, table), []),
+            ]
+            if len(hashes) != want.get("rows") or rows_digest.combine(hashes) != want.get("sha256"):
                 out.add(
                     FAIL,
                     "import rows",
                     f"source {sid}: its {table} rows are not the ones its import logged "
-                    f"({rows} rows held, {want.get('rows')} logged)",
+                    f"({len(hashes)} rows held or listed, {want.get('rows')} logged)",
                 )
                 bad += 1
             else:
                 checked += 1
     for sid in sorted(set(logged) - set(stored)):
         out.add(FAIL, "import rows", f"source {sid}: its rows are logged, but it is missing")
+        bad += 1
+    for sid, table in sorted(set(left) - {(s, t) for s in logged for t in rows_digest.TABLES}):
+        out.add(
+            FAIL,
+            "import rows",
+            f"{export.WITHHELD} lists {table} rows of source {sid}, which no import digest names",
+        )
         bad += 1
     unbound = [sid for sid in stored if sid not in logged]
     if unbound:
@@ -796,19 +812,12 @@ def _import_rows(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) 
             + "), so their devices, records and paragraphs are bound only where a verdict "
             "cites them",
         )
-    if skipped:
-        out.add(
-            NOTE,
-            "import rows",
-            "the scope left rows of "
-            + ", ".join(sorted(skipped))
-            + " out, so those tables are bound only where a verdict cites them",
-        )
     if unlisted:
         out.add(
             NOTE,
             "import rows",
-            "columns added after the import are not bound: " + ", ".join(sorted(unlisted)),
+            "tables or columns added after the import are not bound: "
+            + ", ".join(sorted(unlisted)),
         )
     if not bad and checked:
         out.add(PASS, "import rows", f"{checked} source tables are the rows their import logged")
@@ -844,7 +853,9 @@ def _times(conn: sqlite3.Connection, out: _Out) -> None:
         out.add(PASS, "times", "every stored time is written as Mabillon writes it")
 
 
-def _progress(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) -> None:
+def _progress(
+    conn: sqlite3.Connection, manifest: dict[str, Any], run: dict[str, Any], out: _Out
+) -> None:
     """Each claim's run_claims row (state, counts, new model calls, start and finish) is the one
     its pipeline.claim entry recorded (progress_sha256)."""
     want = {
@@ -868,9 +879,12 @@ def _progress(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) -> 
                 "entry recorded",
             )
             bad += 1
+    # A bundle without `history` leaves earlier audits' progress rows out; the exported
+    # audit's (and the one a verdict re-run took its evidence from) must all be there.
     scope = manifest.get("scope")
-    partial = isinstance(scope, dict) and "run_claims" in (scope.get("left_out") or {})
-    missing = set() if partial else set(want) - {tuple(r) for r in rows}
+    history = not isinstance(scope, dict) or "history" in (scope.get("included") or [])
+    runs = {run["run_id"], run.get("evidence_from_run", run["run_id"])}
+    missing = {k for k in set(want) - {tuple(r) for r in rows} if history or k[0] in runs}
     for run_id, claim_id in sorted(missing):
         out.add(
             FAIL, "progress", f"{claim_id} in {run_id}: logged, but its progress row is missing"
@@ -2203,7 +2217,9 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
         out.add(PASS, "verdicts", f"the rules give all {n} verdicts exactly{extra}")
 
 
-def _exhibits(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) -> None:
+def _exhibits(
+    conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out, withheld: list[dict[str, Any]]
+) -> None:
     """Each pasted exhibit's excerpts and matches are what matching it gives again on the
     bundle's messages (core/restore/store.py derived_rows), searched over the sources and with
     the matcher version its latest exhibit_match entry logged. An exhibit matched before a
@@ -2214,12 +2230,19 @@ def _exhibits(conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out) -> 
     exhibits = store.load_exhibits(conn)
     if not exhibits:
         return
+    # Matching reads every message, so a bundle that left messages out (withheld.jsonl lists
+    # them by hash; a source imported before import digests lists none) cannot re-derive them.
     scope = manifest.get("scope")
-    if isinstance(scope, dict) and "messages" in (scope.get("left_out") or {}):
+    undigested = set(r[0] for r in conn.execute("SELECT id FROM sources")) - set(
+        rows_digest.logged([(act, p) for _s, _a, _c, act, p in _log(conn)])
+    )
+    if any(w["kind"] == "rows" and w["table"] == "messages" for w in withheld) or (
+        undigested and isinstance(scope, dict) and "records" not in (scope.get("included") or [])
+    ):
         out.add(
             NOTE,
             "exhibits",
-            f"{len(exhibits)} exhibits' matches are not re-derived: the scope left messages out",
+            f"{len(exhibits)} exhibits' matches are not re-derived: the bundle left messages out",
         )
         return
     logged: dict[str, dict[str, Any]] = {}

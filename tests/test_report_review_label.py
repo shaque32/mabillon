@@ -41,10 +41,9 @@ def test_a_counsel_review_reads_as_counsels_never_as_an_experts(conn):
     _review(conn, 1, "counsel", "counsel:Ann Lee", "counsel_accepted")
     line = re.sub(r"<[^>]+>", "", review_label(conn, _item()))
     assert line == (
-        "Accepted by counsel counsel:Ann Lee: seen it Counsel's work product, not confirmed by "
-        "an expert."
+        "Accepted by counsel:Ann Lee: seen it Counsel's work product, not confirmed by an expert."
     )
     _review(conn, 2, "counsel", "counsel:Ann Lee", "open")
     assert re.sub(r"<[^>]+>", "", review_label(conn, _item())) == (
-        "Reopened by counsel counsel:Ann Lee: seen it"
+        "Reopened by counsel:Ann Lee: seen it"
     )

@@ -11,8 +11,9 @@ nothing until the examiner confirms counsel reviewed it. The bundle holds the ca
     tables/<t>.jsonl   every table core/schema.sql defines, one JSON object per row, in the
                        database's own order
     withheld.jsonl     what the scope left out that a digest in the audit log names: each
-                       evidence item and model call by its hash, each audit-log entry by its
-                       time, actor, action and hashes (empty in a full bundle)
+                       evidence item and model call by its hash, an import's left-out rows by
+                       their row hashes (per source and table: import.rows), each audit-log
+                       entry by its time, actor, action and hashes (empty in a full bundle)
 
 Scope. By default a bundle holds only what the verdicts rest on: the latest audit's
 assumptions, check results and evidence items, the records they cite (with the thread and
@@ -70,6 +71,7 @@ from core.bundle import sealed
 from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_json
 from core.db import apply_schema
 from core.enrich.records import kind_of
+from core.ingest import rows_digest
 from core.llm import cloud
 from core.report import html as report_html
 from core.review import activity, audit_log, withheld
@@ -404,6 +406,18 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             for cid in sorted(digested)
             if cid in calls and calls[cid] not in kept_calls
         ]
+    # The rows an import's digest (import.rows) names and the bundle leaves out, by hash, so
+    # verify recomputes each digest from the rows held and these.
+    digests = rows_digest.logged([(act, p) for _s, _a, _c, act, p in log])
+    for sid, entry in sorted(digests.items()):
+        for table, want in sorted((entry.get("tables") or {}).items()):
+            kept_rows = keep.get(table)
+            if kept_rows is None or table not in rows_digest.TABLES:
+                continue
+            hashes = rows_digest.row_hashes(conn, table, sid, list(want.get("columns") or []))
+            gone = sorted(h for rowid, h in hashes.items() if rowid not in kept_rows)
+            if gone:
+                lines.append({"kind": "rows", "source_id": sid, "table": table, "sha256": gone})
     lines += [
         {"kind": "audit_log", "seq": seq, **stub} for seq, stub in sorted(withheld_log.items())
     ]

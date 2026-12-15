@@ -5,7 +5,8 @@ same transaction: for every table it fills, the columns, the row count and one S
 per-row hashes of that source's rows. Nothing changes these rows after an import (a removed
 file takes all of them, logged as case.remove_file), so verify-bundle recomputes each digest
 from the bundle's tables and an edited, added or dropped row fails. A table a scoped bundle
-left rows out of cannot be recomputed; verify says so instead of passing it.
+left rows out of is recomputed from the rows it holds and the hashes withheld.jsonl lists for
+the rest (core/bundle/export.py), so an edited row fails in a scoped bundle too.
 
 The entry names its columns, so a column a later schema adds is reported as not bound rather
 than failing every older case.
@@ -45,15 +46,15 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
 
 
-def table_digest(
+def row_hashes(
     conn: sqlite3.Connection, table: str, source_id: str, columns: list[str]
-) -> tuple[int, str]:
-    """(row count, SHA-256 over the sorted per-row hashes) of the source's rows in `table`,
-    reading only `columns`. Each row hashes as canonical JSON of {column: value}."""
+) -> dict[int, str]:
+    """rowid -> SHA-256 of each of the source's rows in `table`, reading only `columns`: the
+    canonical JSON of {column: value}."""
     cols = ", ".join(f'"{c}"' for c in columns)
-    sql = f"SELECT {cols} FROM {table} WHERE {_ROWS[table]}"  # noqa: S608 - fixed names
-    hashes = sorted(
-        hashlib.sha256(
+    sql = f"SELECT rowid, {cols} FROM {table} WHERE {_ROWS[table]}"  # noqa: S608 - fixed names
+    return {
+        rowid: hashlib.sha256(
             json.dumps(
                 dict(zip(columns, row, strict=True)),
                 ensure_ascii=False,
@@ -61,9 +62,34 @@ def table_digest(
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
-        for row in conn.execute(sql, (source_id,))
-    )
-    return len(hashes), hashlib.sha256("\n".join(hashes).encode("ascii")).hexdigest()
+        for rowid, *row in conn.execute(sql, (source_id,))
+    }
+
+
+def combine(hashes: list[str]) -> str:
+    """One SHA-256 over per-row hashes, in sorted order (so row order does not matter)."""
+    return hashlib.sha256("\n".join(sorted(hashes)).encode("ascii")).hexdigest()
+
+
+def table_digest(
+    conn: sqlite3.Connection, table: str, source_id: str, columns: list[str]
+) -> tuple[int, str]:
+    """(row count, SHA-256 over the sorted per-row hashes) of the source's rows in `table`."""
+    hashes = list(row_hashes(conn, table, source_id, columns).values())
+    return len(hashes), combine(hashes)
+
+
+def logged(entries: list[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """source id -> its import.rows payload, from (action, payload) pairs in log order; a
+    removed file's (case.remove_file) is dropped."""
+    out: dict[str, dict[str, Any]] = {}
+    for action, p in entries:
+        sid = p.get("source_id")
+        if action == ACTION and isinstance(sid, str):
+            out[sid] = p
+        elif action == "case.remove_file" and isinstance(sid, str):
+            out.pop(sid, None)
+    return out
 
 
 def digest(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:

@@ -492,13 +492,14 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"{what} by {e(who)}: {said(reason)}"
     if kind == "counsel":
         # a lawyer's review is work product: it never reads as an expert's (the report raised
-        # KeyError on it; fidelity validation 2026-12-15)
+        # KeyError on it; fidelity validation 2026-12-15). `who` is "counsel:<name>", as an
+        # expert's is "expert:<name>".
         if status == "counsel_accepted":
             return (
-                f"Accepted by counsel {e(who)}: {said(reason)} Counsel's work product, not "
+                f"Accepted by {e(who)}: {said(reason)} Counsel's work product, not "
                 "confirmed by an expert."
             )
-        return f"Reopened by counsel {e(who)}: {said(reason)}"
+        return f"Reopened by {e(who)}: {said(reason)}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {e(reason)}{tail}"
