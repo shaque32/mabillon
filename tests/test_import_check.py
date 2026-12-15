@@ -629,3 +629,130 @@ def test_a_mark_on_a_dropped_copy_never_makes_unknown_wrong(tmp_path):
         _chat("x", "Native Messages", [JO], _msg("later", T2, frm=unflagged, to=(JO,))),
     )  # fmt: skip
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+
+
+# ---------------------------------------------------------------- review round 5
+
+
+def _embedded_package(path: Path) -> Path:
+    """A forward carrying three originals in two fields: one whose id an earlier message has
+    (not imported again), one whose id only a later chat's message has (imported here, and the
+    later message still is), and one with no id."""
+
+    def orig(body: str, mid: str | None) -> str:
+        attrs = {"id": mid} if mid else {}
+        return model("InstantMessage", one("From", party(*SAM)), field("Body", body), **attrs)
+
+    holder = model(
+        "InstantMessage", one("From", party(*JO_TG)), field("Body", "fwd"),
+        ts_field("TimeStamp", T2),
+        one("EmbeddedInstantMessage", orig("seen before", "early"), "InstantMessage"),
+        many("embeddedInstantMessage", [orig("seen later", "late"), orig("no id", None)],
+             "InstantMessage"),
+        id="h1",
+    )  # fmt: skip
+    chats = [
+        _chat("a", "Telegram", [JO_TG], _msg("early one", T2, frm=JO_TG, to=None, mid="early")),
+        _chat("b", "Telegram", [JO_TG], holder),
+        _chat("c", "Telegram", [JO_TG], _msg("late one", T2, frm=JO_TG, to=None, mid="late")),
+    ]  # fmt: skip
+    return write_package(path, report_xml({"Chat": chats}))
+
+
+def test_embedded_rows_are_checked_by_locator(tmp_path):
+    package = _embedded_package(tmp_path / "e.ufdr")
+    r = _run(tmp_path, package)
+    emb = r["i1"]["embedded_messages"]
+    assert emb == {"expected": 2, "stored": 2, "not_stored": [], "stored_not_expected": [],
+                   "pass": True}, emb  # fmt: skip
+    assert r["i1"]["pass"], r["i1"]
+    # the importer drops one it should keep, or keeps one it should not
+    for sql, key in (
+        ("DELETE FROM messages WHERE locator = 'Chat[2]/Messages[1]/Embedded[3]'", "not_stored"),
+        ("UPDATE messages SET locator = 'Chat[2]/Messages[1]/Embedded[1]' "
+         "WHERE locator = 'Chat[2]/Messages[1]/Embedded[2]'", "stored_not_expected"),
+    ):  # fmt: skip
+        bad = _run(tmp_path / key, package, lambda db, _s, q=sql: _sql(db, (q, ())))
+        assert bad["i1"]["embedded_messages"][key], bad["i1"]["embedded_messages"]
+        assert not bad["i1"]["pass"]
+
+
+def test_the_phones_own_accounts_are_counted(tmp_path, traps):
+    ok = _run(tmp_path, traps)
+    assert ok["i1"]["accounts"]["plain"] == 1 and ok["i1"]["accounts"]["pass"]
+
+    def misfile(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            for t in p["tables"]:
+                if t["name"] == "UserAccount":
+                    t["rows_imported"] -= 1
+                    t["rows_skipped"] = {"account_without_identifier": 1}
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(p),))
+            conn.commit()
+
+    bad = _run(tmp_path / "bad", traps, misfile)
+    assert not bad["i1"]["accounts"]["pass"] and not bad["i1"]["pass"]
+    # an account with no identifier is skipped, and the check agrees
+    xml = report_xml(
+        {
+            "UserAccount": [model("UserAccount", field("Source", "Signal"), id="u0")],
+            "Call": [_call(field("Direction", "Incoming"), _roled(SAM, OWNER))],
+        }
+    )
+    r = _run(tmp_path / "none", write_package(tmp_path / "none.ufdr", xml))
+    acc = r["i1"]["accounts"]
+    assert acc["skipped"] == {"account_without_identifier": 1} and acc["pass"], acc
+
+
+def test_a_malformed_stored_value_is_wrong_and_never_stops_the_run(tmp_path, traps):
+    r = _run(tmp_path, traps, lambda db, _s: _sql(
+        db, ("UPDATE messages SET ts_utc = 'garbage' WHERE locator = ?", (OTHER,)),
+        ("UPDATE contacts SET id = 'contact:checked:Contact[1]#x' WHERE id LIKE ?",
+         ("contact:%:Contact[1]#2",))))  # fmt: skip
+    assert "time.ts_utc" in _wrong(r, OTHER)
+    assert "source_ref" in _wrong(r, "Contact[1]")
+    json.dumps(r)
+
+
+def test_the_report_is_picked_as_the_importer_picks_it(tmp_path):
+    import zipfile
+
+    def pick(*names: str) -> str:
+        p = tmp_path / f"z{next(_ids)}.zip"
+        with zipfile.ZipFile(p, "w") as z:
+            for n in names:
+                z.writestr(n, "" if n.endswith("/") else "<x/>")
+        with zipfile.ZipFile(p) as z:
+            return import_check._report_member(z).filename
+
+    assert pick("Report\\report.xml", "a/b/report.xml") == "Report\\report.xml"
+    assert pick("/report.xml", "x/report.xml") == "/report.xml"
+    assert pick("report.xml/", "a/REPORT.XML") == "a/REPORT.XML"
+    with pytest.raises(import_check.PlainReaderFailed):
+        pick("a/report.xml", "./b/report.xml")
+
+
+def test_a_missing_plain_interpreter_keeps_the_timing(tmp_path, traps):
+    out = tmp_path / "out"
+    argv = ["ufdr", str(traps), str(out), "--seed", "1", "--plain-python", "/no/such/python"]
+    assert import_check.main(argv) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["verdict"].startswith("I6 only") and r["i6"]["import_seconds"] >= 0
+    assert r["plain_python"] is None
+
+
+def test_a_leapp_plain_failure_keeps_the_timing(tmp_path, monkeypatch):
+    from eval.validation import score_leapp
+
+    def broken(_zip: Path, _folder: Path) -> None:
+        raise SystemExit("score: no manifest")
+
+    monkeypatch.setattr(score_leapp, "_extract", broken)
+    zipped = _android().write_zip(tmp_path / "and.zip")
+    out = tmp_path / "out"
+    assert import_check.main(["leapp", str(zipped), str(out)]) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["verdict"].startswith("I6 only") and "no manifest" in r["verdict"]
+    assert r["i6"]["import_seconds"] >= 0 and r["pass"] is None

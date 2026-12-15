@@ -6,9 +6,14 @@ one public package: does Mabillon's importer store what the package holds?
   this check can explain: a record repeating an earlier record's model id (found here from the
   plain rows), or a message held twice (each listed copy must say what the message kept says:
   text byte for byte, app, sender, recipients, direction, attachment names and record state,
-  times within two seconds; the copy not stored, the message kept stored). The stored rows also
-  equal the counts the import logged in its row digest (`import.rows`,
-  core/ingest/rows_digest.py), and every table the digest logged still hashes as logged.
+  times within two seconds; the copy not stored, the message kept stored). It also checks
+  which records, by locator, and the messages embedded in a kept message that the importer
+  stores as rows of their own (`/Embedded[n]`), worked out from the plain rows. The phone's own
+  UserAccount records are counted the same way (read, imported, skipped only for having no
+  identifier); a Chat record is not counted, since it becomes a thread whose app is checked on
+  every sampled message in it. The stored rows also equal the counts the import logged in its
+  row digest (`import.rows`, core/ingest/rows_digest.py), and every table the digest logged
+  still hashes as logged.
 - I2, fields: each kind's records (messages, calls, contacts) in a seeded order drawn from the
   plain reader's rows and written to sample.json before any stored row is read; the check walks
   that order until N_PER_KIND records of the kind are compared field by field (all when fewer),
@@ -99,6 +104,7 @@ DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
 UFDR_TYPES = ("Chat", "InstantMessage", "SMS", "MMS", "Call", "Contact")
 EMBEDDED = "/Embedded["
+LEAPP_I2 = {"pass": None, "note": "UFDR only: the LEAPP field sample is not built yet"}
 
 
 # ---------------------------------------------------------------- shared
@@ -270,15 +276,25 @@ def logged_rows(conn: sqlite3.Connection) -> dict[str, Any]:
 # ---------------------------------------------------------------- UFDR plain side
 
 
+def _member_name(name: str) -> str:
+    """A zip member's name with backslashes as slashes and no leading ./ or /."""
+    return re.sub(r"^(?:\./|/)+", "", name.replace("\\", "/"))
+
+
 def _report_member(z: zipfile.ZipFile) -> zipfile.ZipInfo:
-    """The package's report.xml: the one member so named (any case) nearest the top."""
-    found = [i for i in z.infolist() if PurePosixPath(i.filename).name.lower() == "report.xml"]
+    """The package's report.xml, chosen as docs/ingest/ufdr.md says: the one file so named (any
+    case) nearest the top, names read with / for \\ and no leading ./ or /."""
+    found = [
+        i
+        for i in z.infolist()
+        if not i.is_dir() and PurePosixPath(_member_name(i.filename)).name.lower() == "report.xml"
+    ]
     if not found:
-        raise SystemExit("import_check: the package holds no report.xml")
-    depth = min(len(PurePosixPath(i.filename).parts) for i in found)
-    top = [i for i in found if len(PurePosixPath(i.filename).parts) == depth]
+        raise PlainReaderFailed("the package holds no report.xml")
+    depth = min(_member_name(i.filename).count("/") for i in found)
+    top = [i for i in found if _member_name(i.filename).count("/") == depth]
     if len(top) > 1:
-        raise SystemExit("import_check: the package holds two report.xml at one level")
+        raise PlainReaderFailed("the package holds two report.xml at one level")
     return top[0]
 
 
@@ -286,34 +302,44 @@ class PlainReaderFailed(Exception):
     """The plain reader could not read the package's report.xml."""
 
 
-def plain_python(python: str) -> str:
+def plain_python(python: str) -> str | None:
     """The version of the interpreter the plain reader runs on (recorded: Python 3.12's expat
-    refused the 1.96 GB iOS 15 report.xml in the fidelity trace)."""
-    done = subprocess.run(  # noqa: S603 - an interpreter the person running the check named
-        [python, "-I", "-c", "import platform; print(platform.python_version())"],
-        capture_output=True, text=True, check=True,
-    )  # fmt: skip
+    refused the 1.96 GB iOS 15 report.xml in the fidelity trace); None if it does not run."""
+    try:
+        done = subprocess.run(  # noqa: S603 - an interpreter the person running the check named
+            [python, "-I", "-c", "import platform; print(platform.python_version())"],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+    except (OSError, subprocess.CalledProcessError):
+        return None
     return done.stdout.strip()
 
 
 def plain_dump(
     package: Path, out: Path, python: str = sys.executable
 ) -> dict[str, list[dict[str, Any]]]:
-    """report.xml out of the zip, read by dump_ufdr.py in an isolated process."""
-    out.mkdir(parents=True)
-    xml = out / "report.xml"
-    with zipfile.ZipFile(package) as z, z.open(_report_member(z)) as src, xml.open("wb") as dst:
-        shutil.copyfileobj(src, dst, 1 << 20)
-    done = subprocess.run(  # noqa: S603 - this interpreter, the reader by path, isolated
-        [python, "-I", str(DUMP), str(xml), str(out)],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    if done.returncode != 0:
-        raise PlainReaderFailed(done.stderr[-4000:])
-    rows: dict[str, list[dict[str, Any]]] = {}
-    for name in ("messages", "calls", "contacts", "chats", "accounts"):
-        with (out / f"{name}.jsonl").open(encoding="utf-8") as f:
-            rows[name] = [json.loads(line) for line in f]
+    """report.xml out of the zip, read by dump_ufdr.py in an isolated process. Any failure on
+    the way is PlainReaderFailed, so the run still writes its result (I6, and I1 and I2 not
+    run)."""
+    try:
+        out.mkdir(parents=True)
+        xml = out / "report.xml"
+        with zipfile.ZipFile(package) as z:
+            member = _report_member(z)
+            with z.open(member) as src, xml.open("wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+        done = subprocess.run(  # noqa: S603 - this interpreter, the reader by path, isolated
+            [python, "-I", str(DUMP), str(xml), str(out)],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        if done.returncode != 0:
+            raise PlainReaderFailed(done.stderr[-4000:])
+        rows: dict[str, list[dict[str, Any]]] = {"_member": [{"name": member.filename}]}
+        for name in ("messages", "calls", "contacts", "chats", "accounts"):
+            with (out / f"{name}.jsonl").open(encoding="utf-8") as f:
+                rows[name] = [json.loads(line) for line in f]
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as e:
+        raise PlainReaderFailed(f"{type(e).__name__}: {e}") from e
     return rows
 
 
@@ -473,6 +499,67 @@ def held_twice_problems(
     return out
 
 
+def expected_embedded(rows: dict[str, list[dict[str, Any]]], kept: set[str]) -> set[str]:
+    """The `/Embedded[n]` rows the importer should store: for each chat message or standalone
+    instant message it keeps, each message embedded in it (one level), numbered across all its
+    embedded fields, except one whose model id a message or call read by then already had (a
+    chat's messages are all read when the chat closes, so up to its own place in the file)."""
+    firsts: list[tuple[int, str]] = []
+    for r in rows["messages"] + rows["calls"]:
+        if r.get("order") and r.get("id"):
+            firsts.append((r["order"][0], r["id"]))
+    firsts.sort()
+    out: set[str] = set()
+    holders = [
+        r for r in rows["messages"]
+        if r["locator"] in kept and _type_of(r["locator"]) in ("Chat", "InstantMessage")
+        and r.get("embedded")
+    ]  # fmt: skip
+    for r in holders:
+        top = r["order"][0]
+        seen = {mid for n, mid in firsts if n <= top}
+        for n, e in enumerate(r["embedded"], 1):
+            if e.get("id") and e["id"] in seen:
+                continue
+            out.add(f"{r['locator']}{EMBEDDED}{n}]")
+    return out
+
+
+def _stored_embedded(conn: sqlite3.Connection) -> set[str]:
+    return {
+        loc for (loc,) in conn.execute(
+            "SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,))
+        if EMBEDDED in loc
+    }  # fmt: skip
+
+
+def account_counts(rows: dict[str, list[dict[str, Any]]], tables: dict[str, Any]) -> dict[str, Any]:
+    """The phone's own UserAccount records: read, imported, and skipped only when they carry
+    no identifier, as the plain rows say. (Chat records are not counted here: each becomes a
+    thread, and a thread's app is checked on every sampled message in it.)"""
+    tc = tables.get("UserAccount", {})
+    accounts = rows.get("accounts", [])
+    no_ident = sorted(a["locator"] for a in accounts if rules.account_ident(a) is None)
+    skipped = dict(tc.get("rows_skipped") or {})
+    listed = sorted((tc.get("skipped_locators") or {}).get("account_without_identifier", []))
+    row = {
+        "plain": len(accounts),
+        "read": tc.get("rows_read", 0),
+        "imported": tc.get("rows_imported", 0),
+        "without_identifier_here": len(no_ident),
+        "skipped": skipped,
+    }
+    row["pass"] = (
+        row["plain"] == row["read"]
+        and row["read"] == row["imported"] + sum(skipped.values())
+        and skipped.get("account_without_identifier", 0) == len(no_ident)
+        and set(skipped) <= {"account_without_identifier"}
+        # the importer lists a capped number of locators: each it lists has no identifier here
+        and set(listed) <= set(no_ident)
+    )
+    return row
+
+
 def ufdr_counts(
     conn: sqlite3.Connection,
     rows: dict[str, list[dict[str, Any]]],
@@ -536,24 +623,41 @@ def ufdr_counts(
     }  # fmt: skip
     chats = {r["locator"]: r for r in rows["chats"]}
     problems = held_twice_problems(held, by_loc, chats, own, stored_locs)
+    want_emb, got_emb = expected_embedded(rows, want_locs), _stored_embedded(conn)
+    emb = {
+        "expected": len(want_emb),
+        "stored": len(got_emb),
+        "not_stored": sorted(want_emb - got_emb)[:LISTED],
+        "stored_not_expected": sorted(got_emb - want_emb)[:LISTED],
+        "pass": want_emb == got_emb,
+    }
+    acc = account_counts(rows, tables)
     digest = logged_rows(conn)
     return {
         "types": per_type,
+        "embedded_messages": emb,
+        "accounts": acc,
         "types_read_here_not_imported": extra,
         "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
         "records_stored_not_expected": {"count": len(extra_locs), "first": extra_locs[:LISTED]},
         "repeats_listed_not_found_here": sorted(listed_repeats - rep)[:LISTED],
         "held_twice_problems": problems,
         "row_digest": digest,
-        "pass": every and not problems and digest["pass"],
+        "pass": every and not problems and emb["pass"] and acc["pass"] and digest["pass"],
     }
 
 
 # ---------------------------------------------------------------- UFDR I2
 
 
-def _instant(v: str | None) -> datetime | None:
-    return None if v is None else datetime.fromisoformat(v.replace("Z", "+00:00"))
+def _instant(v: str | None) -> datetime | str | None:
+    """A stored UTC time as an instant; a value that is none is kept as text (always wrong)."""
+    if v is None:
+        return None
+    try:
+        return datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return f"not a time: {v!r}"
 
 
 def _ident(conn: sqlite3.Connection, aid: str | None) -> str | None:
@@ -694,7 +798,12 @@ def check_contact(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> 
         (SOURCE_ID, loc),
     ).fetchall()
     want = rules.contact(row)
-    ids = sorted(got, key=lambda r: int(r[0].rsplit("#", 1)[1]) if "#" in r[0] else -1)
+
+    def entry(r: tuple) -> tuple[int, str]:
+        n = r[0].rsplit("#", 1)[1] if "#" in r[0] else ""
+        return (int(n), "") if n.isdigit() else (-1, r[0])
+
+    ids = sorted(got, key=entry)
     _compare(
         "source_ref",
         ([f"contact:{SOURCE_ID}:{loc}#{n}" for n in range(1, len(want["identifiers"]) + 1)],
@@ -864,14 +973,20 @@ def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
     db = out / "case.db"
     i6 = run_import("leapp", package, db)  # first, as for a UFDR
     folder = out / "lava"
-    folder.mkdir()
-    score_leapp._extract(package, folder)
-    kinds, kinds_sha = score_leapp.load_kinds(kinds_path)
-    reader = dump_lava.read(folder, kinds)
-    phone = score_leapp.LavaPhone(
-        SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
-        kinds_sha,
-    )  # fmt: skip
+    try:
+        # the plain side: any failure keeps the timing and says I1 was not run (as for a UFDR)
+        folder.mkdir()
+        score_leapp._extract(package, folder)
+        kinds, kinds_sha = score_leapp.load_kinds(kinds_path)
+        reader = dump_lava.read(folder, kinds)
+        phone = score_leapp.LavaPhone(
+            SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
+            kinds_sha,
+        )  # fmt: skip
+    except (SystemExit, OSError, ValueError, KeyError, sqlite3.Error, zipfile.BadZipFile) as e:
+        why = f"the plain reader failed: {type(e).__name__}: {e}"
+        return {"format": "leapp", "package_sha256": sha, "i6": i6,
+                "i1": {"pass": None, "not_run": why}, "i2": LEAPP_I2}  # fmt: skip
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
         skipped = {SOURCE_ID: score_leapp.confirm_skipped(conn, phone)}
         bar8 = score_leapp.import_counts(conn, {SOURCE_ID: phone}, skipped)
@@ -882,8 +997,7 @@ def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
     i1 = {"tables": bar8["phones"][SOURCE_ID], "row_digest": digest,
           "pass": bar8["pass"] and digest["pass"]}  # fmt: skip
     return {"format": "leapp", "package_sha256": sha, "importer_version": version, "i1": i1,
-            "i2": {"pass": None, "note": "UFDR only: the LEAPP field sample is not built yet"},
-            "i6": i6}  # fmt: skip
+            "i2": LEAPP_I2, "i6": i6}  # fmt: skip
 
 
 # ---------------------------------------------------------------- main

@@ -6,7 +6,9 @@
   the plain rows; a message held twice, each listed copy checked against the message kept: text
   byte for byte, app, sender, recipients, direction, attachment names, record state, times
   within 2 s; copy not stored, kept one stored), every plain record but those is stored under its
-  own locator and nothing else is, and the stored rows equal the import's row
+  own locator and nothing else is (messages embedded in a kept message, stored as
+  `/Embedded[n]` rows, included), the phone's UserAccount records are read, imported or skipped
+  only for having no identifier, and the stored rows equal the import's row
   digest (`import.rows`, #299), every logged table hashing as logged. I2: each kind's records in
   a seeded order drawn from the plain rows and written to `sample.json` before any stored row is
   read, walked until `N_PER_KIND = 300` messages, calls and contacts are compared (all when
@@ -35,7 +37,8 @@
   characters past ASCII, call columns together, no Duration against 00:00:00, picture entry and
   repeated number): clean imports pass with nothing left unchecked; 13 values planted in stored
   rows, a thread app, a dropped call, a held-twice copy stored anyway, a copy dropped with another
-  sender, a misstated count and two importer faults its own digest agrees with (a stripped body,
+  sender, a misstated count, an embedded row dropped or misplaced, a misfiled account skip, a
+  malformed stored time or contact id (counted wrong, never a crash) and two importer faults its own digest agrees with (a stripped body,
   a shifted UTC time) are each caught; a time the rules cannot read leaves the field not met. Not
   run on any public, held-out or sealed package: the scored run is a fresh session's, on the
   merged commit.
@@ -44,8 +47,8 @@
   record's sender, recipient, caller or callee); when only a mark elsewhere could name a side
   the owner (later in the file, a name-only party, an embedded original), each direction it
   allows is accepted and counted (`direction_owner_only_named_elsewhere`, weakly checked). A time that
-  is no real date is not checked (the field then not met). If the plain reader fails, the
-  result keeps I6 and says I1 and I2 were not run. The UFDR importer refuses a package with a record
+  is no real date is not checked (the field then not met). If the plain reader fails (any
+  error, a missing interpreter included; LEAPP too), the result keeps I6 and says I1 and I2 were not run. The UFDR importer refuses a package with a record
   model that has no type attribute (its two reads count it differently): safe (nothing
   stored), for a later importer PR. Time forms other than ISO 8601 are not checked
   (the field is then not met). The held-twice check does not re-read forwarded or carved marks.

@@ -22,7 +22,8 @@ Each row also carries, for the import check (eval/validation/import_check.py):
 - "attrs": the model's attributes (id, deleted_state...);
 - "models": every model field, by name as written (Parties, From, To, Entries, Attachments,
   an embedded message...): "many" for a multiModelField, "one" for a modelField, each model
-  with its type, "fields" and its own "models".
+  with its type, "fields" and its own "models";
+- "embedded": the model id of each message embedded in it, in the order written.
 These are read here from the XML alone, never from Mabillon's importer.
 """
 
@@ -104,6 +105,18 @@ def models(m, skip=()):
     return out
 
 
+def embedded(m):
+    """The model id of each message embedded in this one: every model of every field named
+    EmbeddedInstantMessage (any case, either kind of model field), in the order written."""
+    return [
+        {"id": x.get("id")}
+        for c in m
+        if t(c) in ("multiModelField", "modelField")
+        and (c.get("name") or "").lower() == "embeddedinstantmessage"
+        for x in c.findall(NS + "model")
+    ]
+
+
 def plain(m, locator, order, skip=()):
     """The keys every row carries for the import check."""
     return {
@@ -112,6 +125,7 @@ def plain(m, locator, order, skip=()):
         "attrs": dict(m.attrib),
         "fields": fields(m),
         "models": models(m, skip),
+        "embedded": embedded(m),
     }
 
 
