@@ -1,0 +1,333 @@
+"""The Case page's Record line, the Audit log and Activity in reading words, and the Set up
+page's claims table folded after an audit (ui/log_words.py, ui/records.py, ui/pages.py). Each
+says less in view, and everything it said before is still on the same page: the stored log
+entry, action id and time in full, in the row's fold; the run and version rows in the Record
+fold; the claims table in its fold. Nothing here is stored, hashed or exported. Synthetic demo
+case only."""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+
+import pytest
+
+from core.casework import cases
+from core.db import connect
+from core.report.fmt import e, q
+from eval import demo
+from ui import log_words, records
+from ui.app import App, Request
+
+PORT = 8766
+HOST = {"host": f"127.0.0.1:{PORT}"}
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory) -> App:
+    root = tmp_path_factory.mktemp("demo")
+    demo.reset(root)
+    (case,) = cases.list_cases(demo.cases_dir(root))
+    a = App(home=demo.cases_dir(root), port=PORT, model_check=None)
+    a.open_case(case)
+    a.case_db = case.db  # type: ignore[attr-defined]
+    return a
+
+
+@pytest.fixture()
+def conn(app):  # noqa: ANN201
+    c = connect(app.case_db)
+    yield c
+    c.close()
+
+
+def _get(app: App, path: str, **query: str) -> str:
+    return app.handle(Request("GET", path, query, dict(HOST))).body.decode()
+
+
+def _text(markup: str) -> str:
+    """HTML as the reader sees it: tags off, entities read."""
+    return html.unescape(re.sub(r"<[^>]+>", "", markup))
+
+
+# ---------------------------------------------------------------- names and times
+
+
+def test_a_stored_time_reads_to_the_second_and_keeps_the_stored_value() -> None:
+    stored = "2026-11-25T09:29:01.123456Z"
+    said = records.stamp(stored)
+    assert _text(said) == "Nov 25, 2026, 9:29:01 AM UTC"
+    assert f"title='{stored}'" in said
+    assert _text(records.stamp("2026-11-25T21:05:00Z")) == "Nov 25, 2026, 9:05:00 PM UTC"
+    assert _text(records.stamp("2026-11-25T00:00:09Z")) == "Nov 25, 2026, 12:00:09 AM UTC"
+    # not a time: printed as stored, escaped
+    assert records.stamp("soon <b>") == "soon &lt;b&gt;"
+    assert records.stamp(None) == ""
+
+
+def test_only_an_expert_is_named_by_name_alone() -> None:
+    assert records.by("expert:Dana Reyes") == "Dana Reyes"
+    for other in ("counsel:Dana Reyes", "system", "viewer", "ai_reviewer:test"):
+        assert records.by(other) == other  # counsel never reads as an expert
+    assert records.by(None) == ""
+
+
+# ---------------------------------------------------------------- sentences
+
+
+@pytest.mark.parametrize(
+    ("action", "payload", "words"),
+    [
+        ("case.create", {"name": "Case A"}, "Created the case Case A."),
+        ("case.import", {"original_name": "item1.xlsx"}, "Added the file item1.xlsx to the case."),
+        (
+            "import",
+            {"file_name": "item1.xlsx", "counts": {"messages": 1031, "calls": 1, "contacts": 8}},
+            "Read item1.xlsx: 1031 messages, 1 call, 8 contacts.",
+        ),
+        ("import", {"source_id": "item1"}, "Read item1."),
+        ("claim.add", {"claim_id": "C01"}, "Added claim C01."),
+        (
+            "claim.status",
+            {"claim_id": "C02", "was": "proposed", "status": "accepted"},
+            "Changed claim C02 from proposed to accepted.",
+        ),
+        (
+            "pipeline.claim",
+            {"claim_id": "C01", "done": 1, "total": 23},
+            "Audited claim C01 (1 of 23).",
+        ),
+        (
+            "pipeline.run",
+            {"mode": "rules_only"},
+            "Re-ran the verdict rules on the stored evidence. No model ran.",
+        ),
+        ("pipeline.run", {}, "Finished an audit run."),
+        (
+            "challenge.query",
+            {"claim_id": "C03", "kind": "window", "total": 1},
+            "Ran the counter-search for claim C03: 1 record found.",
+        ),
+        (
+            "challenge.query",
+            {"claim_id": "C01", "kind": "none"},
+            "No counter-search applies to claim C01.",
+        ),
+        (
+            "evidence.decide",
+            {"evidence_id": "ev:asm:C05:quote:ab12|msg:item1:Chats!7|ff", "status": "dismissed"},
+            "Dismissed an evidence item on claim C05.",
+        ),
+        (
+            "evidence.decide",
+            {
+                "evidence_id": "ev:asm:C05:quote:ab12|m|f",
+                "status": "accepted",
+                "reason": "Read it.",
+            },
+            "Accepted an evidence item on claim C05: Read it.",
+        ),
+        (
+            "verdict.confirm",
+            {"verdict_id": "vd:C07@run:1", "verdict": "unproven", "note": None},
+            "Confirmed the verdict on claim C07.",
+        ),
+        (
+            "verdict.override",
+            {
+                "verdict_id": "vd:C07@run:1",
+                "verdict": "unproven",
+                "was": "supported",
+                "note": "Why.",
+            },
+            "Overrode the verdict on claim C07 to unproven (the rules gave supported): Why.",
+        ),
+        (
+            "exhibit_match",
+            {"excerpts_found": 2, "excerpts_not_found": 1},
+            "Matched an exhibit against the records: 2 excerpts found, 1 not found.",
+        ),
+        ("view", {"page": "/claims"}, "Opened the page /claims."),
+    ],
+)
+def test_an_entry_reads_as_one_sentence(action, payload, words) -> None:
+    assert _text(log_words.sentence(action, payload)) == words
+    assert _text(log_words.say(action, json.dumps(payload))) == words
+
+
+def test_the_claim_is_read_out_of_an_id_whatever_the_claim_id_holds() -> None:
+    """A claim the model proposed has colons in its id; the id is read as core builds it."""
+    cid = "claim:para:d5661ccd5bf38cb1:1:7:2"
+    ev = {"evidence_id": f"ev:asm:{cid}:quote:ab12cd34|msg:item1:Chats!7|ff00", "status": "open"}
+    assert _text(log_words.sentence("evidence.decide", ev)) == (
+        f"Reopened an evidence item on claim {cid}."
+    )
+    vd = {"verdict_id": f"vd:{cid}@run:20261125T094638Z", "note": ""}
+    assert _text(log_words.sentence("verdict.confirm", vd)) == (
+        f"Confirmed the verdict on claim {cid}."
+    )
+    # an id of another shape names no claim, so the sentence names none
+    for odd in (
+        {"evidence_id": "ev:other"},
+        {"evidence_id": "ev:asm:C01"},
+        {"verdict_id": "vd:C01"},
+    ):
+        assert "claim" not in log_words.sentence("flag.add", odd)
+
+
+def test_a_list_of_steps_says_each_without_its_reason(app) -> None:
+    """Activity lists steps one to a row: the sentence without the reason a person gave, which
+    the Audit log says in full."""
+    ev = {"evidence_id": "ev:asm:C05:quote:ab12cd34|msg:item1:Chats!7|ff00", "status": "accepted"}
+    full = log_words.sentence("evidence.decide", {**ev, "reason": "read the same way"})
+    brief = log_words.sentence("evidence.decide", {**ev, "reason": "read the same way"}, brief=True)
+    assert _text(full) == "Accepted an evidence item on claim C05: read the same way"
+    assert _text(brief) == "Accepted an evidence item on claim C05."
+    noted = {"verdict_id": "vd:C05@run:20261125T094638Z", "note": "agreed"}
+    assert _text(log_words.sentence("verdict.confirm", noted, brief=True)) == (
+        "Confirmed the verdict on claim C05."
+    )
+    # the demo's Activity page says the scripted decisions that way; the Audit log keeps the reason
+    reason = "Scripted demo review"
+    activity = _get(app, "/activity", all="1")
+    assert "Accepted an evidence item on claim " in activity and reason not in _text(activity)
+    assert reason in _text(_get(app, "/log", all="1"))
+
+
+def test_counsels_acceptance_never_reads_as_an_experts() -> None:
+    said = _text(log_words.sentence("evidence.decide", {"status": "counsel_accepted"}))
+    assert said == "Accepted, as counsel, an evidence item."
+    # a status this screen has no word for is shown as stored, cited
+    odd = log_words.sentence("evidence.decide", {"status": "ai_accepted"})
+    assert f"Set to {q('ai_accepted')}" in odd
+
+
+def test_text_a_person_or_a_source_wrote_is_cited() -> None:
+    """The tool's own words never carry a banned word; a name or a reason that does is shown
+    as cited text."""
+    name = "deleted <leader>"
+    for action, key in (
+        ("case.create", "name"),
+        ("person.add", "name"),
+        ("exhibit_add", "label"),
+        ("case.import", "original_name"),
+        ("stipulation.confirm", "statement"),
+    ):
+        said = log_words.sentence(action, {key: name})
+        assert q(name) in said
+        assert "deleted" not in re.sub(r'<span class="q">.*?</span>', "", said)
+    reason = log_words.sentence("evidence.decide", {"status": "dismissed", "reason": name})
+    assert reason.endswith(f": {q(name)}")
+
+
+def test_an_entry_this_screen_has_no_sentence_for_is_left_to_its_action_id() -> None:
+    assert log_words.sentence("some.new_action", {"a": 1}) == ""
+    assert log_words.sentence("claim.add", ["not", "an", "object"]) == ""
+    assert log_words.say("claim.add", "{not json") == ""
+    # an older or odd payload still gets a row
+    assert _text(log_words.sentence("claim.add", {})) == "Added a claim."
+    assert _text(log_words.sentence("exhibit_match", {"excerpts_found": True})) == (
+        "Matched an exhibit against the records."
+    )
+    assert _text(log_words.sentence("pipeline.claim", {"done": "1"})) == "Audited."
+
+
+# ---------------------------------------------------------------- audit log page
+
+
+def test_every_log_row_says_what_happened_and_folds_the_stored_entry(app, conn) -> None:
+    page = _get(app, "/log", all="1", views="1")
+    stored = conn.execute(
+        "SELECT seq, at_utc, action, payload_json FROM audit_log ORDER BY seq"
+    ).fetchall()
+    rows = (
+        page.split("<table class='logtable'>", 1)[1].split("</table>", 1)[0].split("<tr><td>")[1:]
+    )
+    by_seq = {int(r.split("</td>", 1)[0]): r for r in rows}
+    # a page view taken while this page was drawn may be newer than the read above
+    assert set(by_seq) >= {seq for seq, *_ in stored} or len(by_seq) >= len(stored) - 1
+    said = 0
+    for seq, at, action, payload in stored:
+        row = by_seq.get(seq)
+        if row is None:
+            continue
+        view, fold = row.split("<details><summary>Full entry</summary>", 1)
+        # the stored entry, as the hash chain covers it: action id, time in full, payload
+        assert f"<div class='mono'>{e(action)} · {e(at)}</div>" in fold
+        assert f"<div class='mono'>{q(payload)}</div>" in fold
+        sentence = log_words.say(action, payload)
+        if sentence:
+            assert f"<td>{sentence}</td>" in view
+            said += 1
+        else:
+            assert f"<td><span class='mono'>{e(action)}</span></td>" in view
+        assert records.stamp(at) in view
+    assert said >= 20
+    assert "<th>What happened</th><th>Stored entry</th>" in page
+
+
+def test_the_demo_log_reads_in_sentences(app, conn) -> None:
+    """Every kind of entry the demo case writes has a sentence."""
+    actions = {a for (a,) in conn.execute("SELECT DISTINCT action FROM audit_log")}
+    assert actions >= {"case.create", "import", "pipeline.claim", "evidence.decide"}
+    assert actions <= set(log_words.SENTENCES)
+
+
+# ---------------------------------------------------------------- case page
+
+
+def test_the_record_is_one_line_with_its_details_one_fold_away(app) -> None:
+    page = _get(app, "/")
+    record = page.split("<h2 id='record'>Record</h2>", 1)[1].split("</section>", 1)[0]
+    line = record.split("<p class='rec-line'>", 1)[1].split("</p>", 1)[0]
+    assert _text(line).startswith("Audit run ")
+    assert "rule version" in line and "audit log verified, " in _text(line)
+    fold = record.split("<summary>Record details (run, versions)</summary>", 1)[1]
+    for row in ("Latest run", "Versions"):
+        assert f"<dt>{row}</dt>" in fold
+    in_view = re.sub(r"<details.*?</details>", "", record, flags=re.S)
+    assert "<dl class='record'>" not in in_view and "<dl class='record'>" in fold
+
+
+# ---------------------------------------------------------------- set up: claims
+
+
+def _claims_section(page: str) -> str:
+    return page.split("<h2 id='claims'>Claims</h2>", 1)[1].split("<h2 id='owners'>", 1)[0]
+
+
+def test_after_an_audit_the_claims_table_folds_and_a_form_reopens_it(app, conn) -> None:
+    n = conn.execute("SELECT COUNT(*) FROM claims WHERE status != 'removed'").fetchone()[0]
+    section = _claims_section(_get(app, "/setup"))
+    head = f"<details class='fold' id='claims-table'><summary>{n} claims: reword, reorder or"
+    assert head in section
+    table = section.split(head, 1)[1].split("</details><details", 1)[0]
+    assert table.count("<tr id='claim-") == n  # every claim is still on the page
+    # a form inside the fold comes back with the table open, at its row
+    assert table.count('name="next" value="/setup?claims=1#claim-') >= 2 * n
+    assert 'name="next" value="/setup#claim-' not in table
+    # the buttons outside the fold are as they were
+    outside = section.split(head, 1)[0]
+    assert "Add a claim yourself" in outside and 'value="/setup#claims"' in outside
+
+    opened = _claims_section(_get(app, "/setup", claims="1"))
+    assert "<details class='fold' id='claims-table' open>" in opened
+    assert opened.count("<tr id='claim-") == n
+
+
+def test_a_claim_waiting_for_a_decision_keeps_the_table_in_view(app) -> None:
+    c = connect(app.case_db)
+    cid = c.execute("SELECT id FROM claims WHERE status = 'accepted' ORDER BY id").fetchone()[0]
+    try:
+        c.execute("UPDATE claims SET status = 'proposed' WHERE id = ?", (cid,))
+        c.commit()
+        section = _claims_section(_get(app, "/setup"))
+        assert "id='claims-table'" not in section
+        assert f"<tr id='claim-{e(cid)}'>" in section
+        assert 'name="next" value="/setup?claims=1' not in section
+        assert "Accept all 1 proposed claim as written" in section
+    finally:
+        c.execute("UPDATE claims SET status = 'accepted' WHERE id = ?", (cid,))
+        c.commit()
+        c.close()

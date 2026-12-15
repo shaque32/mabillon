@@ -1,0 +1,51 @@
+## 2026-12-15: Review screen: Case record line, Audit log and Activity in sentences, claims table folded on Set up (PR number pending)
+- Changed: last of the four screen PRs from the noise audit (plan: `baker/plans/app-noise.md`
+  in the project files). Screen only: nothing under `core/` changes, nothing is stored, hashed
+  or exported differently, and the report is the same (REPORT_VERSION stays 0.41.0).
+  - Case page: the Record block was a five-row table (run id, stored start time, versions,
+    audit log, flags). It is now one line
+    ("Audit run Nov 25, 2026, 9:29:01 AM UTC (how it ran) · rule version 0.6.0 · audit log
+    verified, 159 entries · 0 flags") with the same table one fold away ("Record details (run,
+    versions)"). The chain of custody table words a file's kind, coverage and extraction as the
+    report words them.
+  - Audit log: each entry showed its action id and the start of its JSON payload. It now reads
+    as one sentence (`ui/log_words.py`: "Accepted an evidence item on claim C05: ...", "Read
+    item1.xlsx: 1031 messages, 18 calls, 8 contacts.", "Re-ran the verdict rules on the stored
+    evidence. No model ran."), with its time to the second in reading words. The stored entry,
+    which the hash chain covers, is in the row's "Full entry" fold: the action id, the time in
+    full and the whole payload. An action with no sentence shows its action id, as before. Text
+    a person or a source wrote (a name, a label, a reason, a file name) is shown as cited text.
+  - Activity: an expert's action reads as the same sentence without the reason the person gave
+    (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
+    item id takes the room of the time-on-page cell, which only a page view fills.
+  - Names: a flag, an identity decision, a stipulation and an exhibit name an expert by name
+    alone ("Rejected by Dana Reyes") in place of the stored "expert:Dana Reyes". An evidence
+    item's review line is not changed here; the claim page layout change words it. Any other
+    reviewer (counsel, the AI reviewer, the system) keeps its role, so counsel never reads as
+    an expert; the Audit log's Actor column still shows the stored actor.
+  - Set up and run: after a finished audit with no proposed claim, the claims table folds under
+    one line ("23 claims: reword, reorder or remove one"). The screen runs no scripts, so a
+    form inside the fold returns to `/setup?claims=1`, which draws the table open at the row.
+    A proposed claim, or a running audit, keeps the table in view as before.
+- Where: branch `claude/project-thread-4qhfdg` (PR number pending; built on main 87153df,
+  after the Timeline and Gaps change #291 and the ease-of-use change #293).
+- Verified: `tests/test_screen_log_words.py` (29 tests, synthetic demo case, cloud container,
+  2026-12-15): each sentence against its payload; a claim id with colons read out of an
+  evidence id and a verdict id; counsel's acceptance worded as counsel's; a
+  banned word in a name or a reason appears only as cited text; an unknown action, a payload
+  that is not an object and unreadable JSON fall back to the action id; every row of the demo
+  log carries its stored action id, full time and payload in its fold; every action the demo
+  writes has a sentence; the Record fold keeps the run and version rows; the claims table
+  folds after the audit, opens with `?claims=1`, and stays in view while a claim is proposed;
+  Activity says a step without its reason and the Audit log says it with the reason.
+  Measured on the scripted demo case in headless Chromium (cloud container, 2026-12-15, main
+  87153df against this change, 1440 px wide, then 390 px): Audit log 14,072 to 9,976 px tall
+  (26,208 to 19,108); Set up and run 4,350 to 2,890 px (7,688 to 4,137); Case page at 390 px
+  1,382 to 1,151 px; Activity 6,663 to 6,635 px (12,985 to 12,757). No page scrolls sideways.
+  Unverified: no examiner has used the new pages.
+- Open: the Set up page's model step is not folded, because it holds the cloud consent wording.
+  A sentence uses only the payload fields today's code writes; an entry from an older build
+  with other fields reads shorter, with the stored entry in its fold.
+- Affects: the review screen's wording and layout only. No capability, verdict path, model,
+  privacy or network use, benchmark or customer-facing claim changes.
+- Status doc: no change

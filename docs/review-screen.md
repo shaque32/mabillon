@@ -41,7 +41,9 @@ except `core/llm/cloud.py` (tests enforce it).
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
    up or down: the audit runs them in that order. The audit cannot start while a proposal is
-   undecided.
+   undecided. After a finished audit with nothing left to decide, the claims table folds under
+   one line ("23 claims: reword, reorder or remove one"); a change made inside it brings the
+   page back with the table open (`/setup?claims=1`).
 3. **Who used each phone.** Stipulate each device's user before the audit, so the sender checks
    decide instead of coming back inconclusive. The expert may go on without one, after ticking
    that they accept inconclusive sender checks.
@@ -127,7 +129,10 @@ eval or re-decided.
    "Exported values" fold.
    See [timeline.md](timeline.md).
 8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
-   the browser; the print layout is built in. **Audit log** verifies the hash chain.
+   the browser; the print layout is built in. **Audit log** verifies the hash chain. Each
+   entry reads as one sentence ("Accepted an evidence item on claim C05: ..."); the stored
+   entry, which the hash chain covers, is in the row's "Full entry" fold with its action id
+   and its time in full. An action the screen has no sentence for shows its action id.
 9. **Activity.** Every case page you open is written to the audit log as a page view: the time
    (UTC), your name, the page, the claim or evidence item it was opened on, the evidence items
    it listed, and for an evidence item its record and where that record sits in its source

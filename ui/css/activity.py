@@ -31,8 +31,11 @@ CSS = """
 .pg-activity .trail td:first-child, .pg-activity .trail th:first-child { width: 1%;
   text-align: right; white-space: nowrap; color: var(--muted); }
 .pg-activity .trail td.when { width: 1%; }
-.pg-activity .trail td:nth-child(4) { white-space: nowrap; font-weight: 600; }
-.pg-activity .trail td:last-child { width: 18ch; text-align: right; color: var(--muted); }
+/* who acted and what happened have set widths; an action's item id takes the rest of the row
+   (an action has no time on a page) */
+.pg-activity .trail td:nth-child(3) { width: 18%; }
+.pg-activity .trail td:nth-child(4) { width: 26%; }
+.pg-activity .trail td.dur { width: 18ch; text-align: right; color: var(--muted); }
 .pg-activity .trail td .mono { display: inline; }
 .pg-activity .trailbar { display: flex; flex-wrap: wrap; align-items: baseline;
   gap: var(--s1) var(--s4); margin: 0 0 var(--s3); }
@@ -50,7 +53,7 @@ CSS = """
     padding: 0; border: 0; text-align: left; }
   .pg-activity .trail td:nth-child(1) { grid-area: 1 / 1; }
   .pg-activity .trail td.when { grid-area: 1 / 2; }
-  .pg-activity .trail td:nth-child(6) { grid-area: 1 / 3; text-align: right; }
+  .pg-activity .trail td.dur { grid-area: 1 / 3; text-align: right; }
   .pg-activity .trail td:nth-child(4) { grid-area: 2 / 1 / 3 / 4; white-space: normal; }
   .pg-activity .trail td:nth-child(3) { grid-area: 3 / 1 / 4 / 4; color: var(--muted); }
   .pg-activity .trail td:nth-child(5) { grid-area: 4 / 1 / 5 / 4; min-width: 0;
