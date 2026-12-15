@@ -437,16 +437,34 @@ def build(  # noqa: ANN001
                     f"--phone-zone: the extraction records {ph.source_id}'s zone as"
                     f" {recorded!r}, which names no time zone this tool can read"
                 )
+            seen = zones_seen(conn, ph.source_id)
             if recorded and ph.zone:
                 # The source's own zone is kept; the examiner's must say the same, or the claims'
-                # times and the phone's would be read in two zones.
-                if resolve_zone(recorded) != resolve_zone(ph.zone):
+                # times and the phone's would be read in two zones. A phone that recorded several
+                # names the importer found to be one clock over its records (leapp._one_clock)
+                # may be given any of them.
+                same = len(seen) > 1 and ph.zone in seen
+                if resolve_zone(recorded) != resolve_zone(ph.zone) and not same:
                     raise SystemExit(
                         f"--phone-zone: the extraction records {ph.source_id}'s zone ({recorded}),"
                         f" not {ph.zone}"
                     )
-                log(f"{ph.source_id}: the package records the zone given ({recorded})")
-            elif len(seen := zones_seen(conn, ph.source_id)) > 1:
+                if same and ph.zone != recorded:
+                    log(
+                        f"{ph.source_id}: the zone given ({ph.zone}) is one of the names the"
+                        f" phone recorded ({', '.join(seen)}), the same clock over its records;"
+                        f" read as {recorded}"
+                    )
+                else:
+                    log(f"{ph.source_id}: the package records the zone given ({recorded})")
+            elif recorded and len(seen) > 1:
+                # Several names, one clock over the phone's records: the importer set the zone
+                # and the coverage page names every one (leapp._one_clock).
+                log(
+                    f"{ph.source_id}: recorded as {', '.join(seen)}, the same clock over its"
+                    f" records; read as {recorded}"
+                )
+            elif len(seen) > 1:
                 # The package records no zone because the phone kept more than one (LEAPP's
                 # leapp.device.zones_seen): one given zone would misread part of its times, and
                 # with none every stated window on it would be refused, so the run stops here
