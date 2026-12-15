@@ -907,6 +907,8 @@ def _android_mms(c: _Ctx) -> None:
     # Every party the phone's SMS and MMS name as the other side: a sent MMS whose From is one
     # of them is not read as the phone's own line (Claude review and Grok review on #307).
     others = _native_correspondents(c)
+    unread = others is None
+    others = others or set()
     # The numbers sent MMS give as their From: two at most (a dual-SIM phone) are read as the
     # phone's own lines; more say the column holds something else, and none is (Grok review
     # on fcdd721, #307).
@@ -942,9 +944,12 @@ def _android_mms(c: _Ctx) -> None:
         own = False
         if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
             key = _party_key(frm)
-            if key is None or "@" in key:
+            if key is None or "@" in key or len(key.lstrip("+")) < 7:
+                # a display name, an email or a short code (Grok review on 82d1cbb)
                 c.flag("sent_mms_from_not_a_number", loc)
-            elif _same_number_key(key) in others:
+            elif unread:
+                c.flag("sent_mms_from_messages_not_read", loc)
+            elif _is_correspondent(_same_number_key(key), others):
                 c.flag("sent_mms_from_is_also_a_correspondent", loc)
             elif too_many:
                 c.flag("sent_mms_from_more_than_two_numbers", loc)
@@ -972,12 +977,23 @@ def _same_number_key(key: str) -> str:
     return digits[-10:] if len(digits) >= 10 else digits
 
 
-def _native_correspondents(c: _Ctx) -> set[str]:
-    """`_same_number_key` of every party the phone's SMS and MMS name, but a sent MMS's From:
-    each SMS's Address in either direction, a received MMS's From, To, Cc and Bcc, and a sent
-    MMS's To, Cc and Bcc (Grok review on fcdd721, #307). A received MMS that lists the phone's
-    own line among its receivers leaves that line unmarked: the safe side, since a group
-    member's number sits in the same columns."""
+def _is_correspondent(key: str, others: set[str]) -> bool:
+    """True when `key` (a `_same_number_key`) is one of `others`, or ends with one written
+    with 7 to 9 digits (a number stored without its area code; Grok review on 82d1cbb)."""
+    return key in others or any(
+        o.isdigit() and 7 <= len(o) <= 9 and key.endswith(o) for o in others
+    )
+
+
+def _native_correspondents(c: _Ctx) -> set[str] | None:
+    """`_same_number_key` of every party the phone's messages name, but a sent MMS's From:
+    each SMS's Address in either direction, a received MMS's From, To, Cc and Bcc, a sent
+    MMS's To, Cc and Bcc (Grok review on fcdd721, #307), and Google Messages' sender of a
+    received message and its Other Participant/Conversation Name when that is a number or an
+    email (Grok review on 82d1cbb). A received MMS that lists the phone's own line among its
+    receivers leaves that line unmarked: the safe side, since a group member's number sits in
+    the same columns. None when one of these tables could not be read: no From is then read as
+    the phone's own."""
     out: set[str] = set()
     probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
 
@@ -986,19 +1002,30 @@ def _native_correspondents(c: _Ctx) -> set[str]:
             if v.lower() != "insert-address-token" and (k := _party_key(v)):
                 into.add(_same_number_key(k))
 
-    for art in c.lava.artifacts:
-        if not c.lava.has_table(art) or id(art) in c.lava.refused:
-            continue
-        if art.key == "get_sms_mms" and "Address" in c.lava.headers(art):
-            for _, r in c.lava.rows(art):
-                add(out, _split(r.get("Address")))
-        elif art.key == "get_sms_mms_mms":
-            for _, r in c.lava.rows(art):
-                d = _android_direction(probe, r.get("Direction"), "", count=False)
-                named = [p for k in ("To Address", "Cc", "Bcc") for p in _split(r.get(k))]
-                add(out, named)
-                if d is not MessageDirection.OUTGOING:
-                    add(out, _split(r.get("From Address")))
+    gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
+    try:
+        for art in c.lava.artifacts:
+            if not c.lava.has_table(art) or id(art) in c.lava.refused:
+                continue
+            if art.key == "get_sms_mms" and "Address" in c.lava.headers(art):
+                for _, r in c.lava.rows(art):
+                    add(out, _split(r.get("Address")))
+            elif art.key == "get_sms_mms_mms":
+                for _, r in c.lava.rows(art):
+                    d = _android_direction(probe, r.get("Direction"), "", count=False)
+                    named = [p for k in ("To Address", "Cc", "Bcc") for p in _split(r.get(k))]
+                    add(out, named)
+                    if d is not MessageDirection.OUTGOING:
+                        add(out, _split(r.get("From Address")))
+            elif art.key == "get_googleMessages" and set(gm) <= c.lava.headers(art):
+                for _, r in c.lava.rows(art):
+                    convo = _text(r.get("Other Participant/Conversation Name"))
+                    if convo and _IDENT_RE.match(convo):
+                        add(out, [convo])
+                    if (_text(r.get("Direction")) or "").lower() != "outgoing":
+                        add(out, [s] if (s := _ident(r.get("Message Sender"))) else [])
+    except (ValueError, sqlite3.Error):
+        return None
     return out
 
 

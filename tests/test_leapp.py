@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -656,8 +657,38 @@ _NOT_OWN = {
     # the From sent the phone a plain SMS
     "sent an sms": (
         [_mms("78", "Sent", "+15550000009", "+15550000003")],
-        [{"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
-          "MSG ID": "905", "Thread ID": "9", "Body": "hi"}],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
+           "MSG ID": "905", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    # Grok review on 82d1cbb: the From sent the phone a Google Messages (RCS) message ...
+    "sent a google message": (
+        [_mms("78", "Sent", "+15550000021", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15550000021", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"})],
+        "is_also_a_correspondent",
+    ),
+    # ... or the phone sent one to it
+    "got a google message": (
+        [_mms("78", "Sent", "+15550000021", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Outgoing",
+           "Message Sender": "+15550000099",
+           "Other Participant/Conversation Name": "(555) 000-0021",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"})],
+        "is_also_a_correspondent",
+    ),
+    # a short code is no phone line
+    "short code": ([_mms("78", "Sent", "72345", "+15550000003")], [], "not_a_number"),
+    # a correspondent stored without its area code
+    "no area code": (
+        [_mms("78", "Sent", "+15551230031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "123-0031",
+           "MSG ID": "906", "Thread ID": "9", "Body": "hi"})],
         "is_also_a_correspondent",
     ),
     # a group MMS: the From is another member, listed as a receiver of a received group MMS
@@ -673,12 +704,12 @@ _NOT_OWN = {
 def test_a_sent_mmss_from_that_may_not_be_the_phones_line_is_left_unmarked(
     tmp_path: Path, case: str
 ) -> None:
-    mms, sms, flag = _NOT_OWN[case]
+    mms, more, flag = _NOT_OWN[case]
     lv = _android()
     for row in mms:
         lv.add("get_sms_mms_mms", **row)
-    for row in sms:
-        lv.add("get_sms_mms", **row)
+    for table, row in more:
+        lv.add(table, **row)
     conn = _db()
     LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
     owned = conn.execute(
@@ -2614,3 +2645,13 @@ def test_a_temporary_copy_sqlite_cannot_open_is_not_called_a_bad_database(
         leapp.read_lava(f, z.name)
     assert "not a SQLite database" not in str(got.value)
     assert list(temp.iterdir()) == []
+
+
+def test_every_sent_mms_from_flag_has_words_on_the_coverage_page() -> None:
+    # Grok review on 82d1cbb (#307): the reasons were only in the coverage payload
+    from core.ingest.coverage import _FLAG_WORDS
+
+    src = Path(leapp.__file__).read_text("utf-8")
+    flags = set(re.findall(r'"(sent_mms_from_[a-z_]+)"', src))
+    assert len(flags) == 5, flags
+    assert flags <= set(_FLAG_WORDS)
