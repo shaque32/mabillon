@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
+from core.ingest.govdoc import whole_paragraphs
+
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:06 (case01 sheet, C09)
 
 Kind = Literal["moment", "day", "range", "open", "ambiguous", "unread"]
@@ -569,12 +571,11 @@ def _make(
 def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
     """Every stated date and time in every imported government document, in document order.
     OCR paragraphs are read too; their text is not verbatim, and the screen says so."""
-    rows = list(
-        conn.execute(
-            "SELECT p.id, p.govdoc_id, p.page, p.para_no, p.label, p.text FROM govdoc_paragraphs p"
-            " ORDER BY p.govdoc_id, p.para_no"
-        )
-    )
+    # a paragraph across a page break is read whole, so no sentence is cut at the break
+    rows = [
+        (w.first.id, w.first.govdoc_id, w.first.page, w.first.para_no, w.first.label, w.text)
+        for w in whole_paragraphs(conn)
+    ]
     years_by_doc: dict[str, set[int]] = {}
     for _, doc, _, _, _, text in rows:
         years_by_doc.setdefault(doc, set()).update(_years(text))

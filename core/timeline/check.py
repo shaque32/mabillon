@@ -33,6 +33,7 @@ from core.audit.quotes import find_quote
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
+from core.ingest.govdoc import whole_paragraphs
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.settings import Settings
 from core.timeline.stated import StatedTime, quotes
@@ -507,6 +508,7 @@ def label_parts(lk: Link) -> Parts:
 def timeline(data: CaseRecords, stated: list[StatedTime], s: Settings) -> list[TimelineRow]:
     """One row per stated time: compared rows in time order, then the ones not compared."""
     texts = dict(data.conn.execute("SELECT id, text FROM govdoc_paragraphs"))
+    texts.update((w.first.id, w.text) for w in whole_paragraphs(data.conn))  # as stated.py reads
     links = tie_records(data, stated, texts, s.tolerance_min * 60)
     rows = [_row(st, data, links.get(st.id, []), s) for st in stated]
     far = datetime.max.replace(tzinfo=UTC)

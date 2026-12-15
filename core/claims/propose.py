@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 
 from core.claims.extract import ClaimDrop, LocalClaimExtractor
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
+from core.ingest.govdoc import whole_paragraphs
 from core.pipeline import claim_digest
 from core.review import audit_log
 
@@ -38,37 +39,30 @@ class ProposeResult:
 def load_paragraphs(
     conn: sqlite3.Connection, ids: Sequence[str] | None = None
 ) -> list[GovDocParagraph]:
-    """Every government-document paragraph in document order, or just `ids`."""
-    rows = conn.execute(
-        "SELECT id, govdoc_id, page, para_no, label, char_start, char_end, text, ocr"
-        " FROM govdoc_paragraphs ORDER BY govdoc_id, para_no"
-    ).fetchall()
-    paras = [
-        GovDocParagraph(
-            id=r[0],
-            govdoc_id=r[1],
-            page=r[2],
-            para_no=r[3],
-            label=r[4],
-            char_start=r[5],
-            char_end=r[6],
-            text=r[7],
-            ocr=bool(r[8]),
-        )
-        for r in rows
-    ]
+    """Every government-document paragraph in document order, or just `ids`. A paragraph that
+    runs across a page break comes back once, whole: the id, page and span of its first part,
+    the text of all its parts. Any part's id names it."""
+    whole = whole_paragraphs(conn)
+    paras = [w.first.model_copy(update={"text": w.text}) for w in whole]
     if ids is None:
         return paras
-    known = {p.id for p in paras}
-    unknown = [i for i in ids if i not in known]
+    owner = {pid: w.first.id for w in whole for pid in w.part_ids}
+    unknown = [i for i in ids if i not in owner]
     if unknown:
         raise ValueError(f"no such paragraph: {', '.join(unknown)}")
-    wanted = set(ids)
+    wanted = {owner[i] for i in ids}
     return [p for p in paras if p.id in wanted]
 
 
 def _has_claims(conn: sqlite3.Connection, paragraph_id: str) -> bool:
-    row = conn.execute("SELECT 1 FROM claims WHERE paragraph_id = ? LIMIT 1", (paragraph_id,))
+    """Claims on any part of the paragraph (a case from before paragraphs were read whole may
+    hold claims on a part after a page break)."""
+    row = conn.execute(
+        "SELECT 1 FROM claims c JOIN govdoc_paragraphs a ON a.id = c.paragraph_id"
+        " JOIN govdoc_paragraphs b ON b.govdoc_id = a.govdoc_id AND b.para_no = a.para_no"
+        " WHERE b.id = ? LIMIT 1",
+        (paragraph_id,),
+    )
     return row.fetchone() is not None
 
 
