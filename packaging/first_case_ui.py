@@ -371,7 +371,7 @@ def step_report(w: Walk) -> None:
     inputs = w.inputs
     w.click(w.page.get_by_role("link", name="Report", exact=True))
     with w.page.expect_download() as dl:
-        w.page.get_by_role("link", name=re.compile("Save this report")).click()
+        w.page.get_by_role("link", name=re.compile("Save this report")).first.click()
         w.step.clicks += 1
     saved = Path(dl.value.path())
     html = saved.read_text(encoding="utf-8")
@@ -385,7 +385,7 @@ def step_report(w: Walk) -> None:
     w.step.notes.append(f"report saved, {len(html) // 1024} KB")
     if w.shots is not None:
         (w.shots / "report.html").write_text(html, encoding="utf-8")
-    w.click(w.page.get_by_role("link", name="Back to the case"))
+    w.click(w.page.get_by_role("link", name="Back to the case").first)
 
 
 def _unlock(w: Walk, secret: str) -> None:
