@@ -178,7 +178,8 @@ a.pill:hover { color: var(--ink); }
    the claim page's verdict (its plate, ui/css/claim.py). */
 .banner { margin: 0 0 var(--s4); padding: 0 0 var(--s2); border-bottom: 1px solid var(--line);
   font-size: var(--t1); line-height: var(--l1); }
-.banner + .banner { margin-top: calc(-1 * var(--s2)); }
+/* stacked notices read as one block: one hairline under the last, none between them */
+.banner:has(+ .banner) { margin-bottom: var(--s1); padding-bottom: 0; border-bottom: 0; }
 .banner p { margin: var(--s1) 0 0; color: var(--muted); }
 .banner strong { font-weight: 600; }
 .banner details > summary { font-size: var(--t1); line-height: var(--l1); }

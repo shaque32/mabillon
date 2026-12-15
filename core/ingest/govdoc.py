@@ -56,6 +56,7 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
+from core.ingest import rows_digest
 from core.ingest.source_file import require_sha256
 
 PARSER_VERSION = "govdoc-pdf/3"
@@ -614,6 +615,8 @@ class PdfGovDocIngester:
                     for p in result.paragraphs
                 ],
             )
+            # The document's rows, bound to the audit log, so a bundle can check them.
+            rows_digest.log(conn, s.imported_at_utc, s.id)
         return result
 
 

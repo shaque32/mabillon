@@ -93,8 +93,10 @@ def test_the_run_builds_the_case_audits_it_and_zips_the_results(ufdr, tmp_path):
     (out / "run.json").unlink()
     assert hickman_run.main(args) == 0
     again = json.loads((out / "run.json").read_text(encoding="utf-8"))
-    for key in ("phones", "phone_zone_given", "source_id", "definitions", "report_xml_sha256"):
+    for key in ("phones", "phone_zone_given", "source_id", "definitions", "report_xml_sha256",
+                "split_paragraphs"):  # fmt: skip
         assert again[key] == run[key], key
+    assert run["split_paragraphs"] == []  # recorded from built.ok on a resume too (Grok on #294)
 
 
 def test_a_claims_file_with_answers_is_refused(ufdr, tmp_path):
@@ -152,8 +154,16 @@ def test_a_resume_with_other_inputs_is_refused(ufdr, tmp_path):
     assert (out / "run.json").read_text(
         encoding="utf-8"
     ) == run  # the record still names the case's inputs
-    # A case run 1's setup built (no phone name, no SUBJECT-2) is never resumed.
+    # A case setup 6 built (claims mapped to the paragraph's last numbered row) is never resumed
+    # (Grok review on #294)
     built = json.loads((out / "built.ok").read_text(encoding="utf-8"))
+    assert built["setup"] == hickman_run.SETUP == 7
+    (out / "built.ok").write_text(json.dumps({**built, "setup": 6}), encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 7\)"):
+        hickman_run.main(
+            ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(out), "--fake"]
+        )
+    # A case run 1's setup built (no phone name, no SUBJECT-2) is never resumed.
     del built["setup"]
     (out / "built.ok").write_text(json.dumps(built), encoding="utf-8")
     with pytest.raises(SystemExit, match="earlier version of this run"):
@@ -641,6 +651,70 @@ def test_a_leapp_phone_takes_the_given_zone_only_when_it_records_none(tmp_path):
     del defs["phone_time_zone"]
     args[-1] = str(_defs(tmp_path, defs))
     args[args.index("--out") + 1] = str(tmp_path / "out3")
+    with pytest.raises(SystemExit, match="moved recorded 2 zones"):
+        hickman_run.main(args)
+
+
+def test_a_leapp_phone_with_two_names_of_one_clock_runs_in_that_zone(tmp_path):
+    # The overseer's fix under the signed v6 plan (section 6), from a held-out build's error
+    # text only; this test uses another pair of names.
+    from core.zones import device_zones
+    from eval.synthetic.leapp import Lava
+
+    def phone(name: str, zones: tuple[str, ...]) -> Path:
+        lv = Lava(leapp="ALEAPP")
+        lv.add(
+            "get_calllog",
+            **{
+                "Call Date": "2024-03-01T15:00:00Z",
+                "Partner": "+19195550111",
+                "Phone Account Address": "+19195550100",
+                "Raw Call Type (as stored)": "1",
+                "Duration in Secs": "5",
+            },
+        )
+        for i, z in enumerate(zones):
+            lv.add(
+                "get_battery_usage_v4",
+                **{"Timestamp": f"2024-03-0{i + 1}T00:00:00Z", "Timezone": z},
+            )
+        return lv.write_zip(tmp_path / f"{name}.zip")  # fmt: skip
+
+    claims = str(_claims(tmp_path, TWO))
+    kept = phone("kept", ("America/New_York",))
+    named = phone("named", ("Asia/Kolkata", "Asia/Calcutta"))
+    defs = {"phones": {"kept": PHONES["item1"], "named": PHONES["item2"]}}
+    args = ["--phone", f"kept={kept}", "--phone", f"named={named}", "--claims", claims,
+            "--out", str(tmp_path / "out"), "--fake",
+            "--definitions", str(_defs(tmp_path, defs))]  # fmt: skip
+    assert hickman_run.main(args) == 0
+    conn = sqlite3.connect(tmp_path / "out" / "case.db")
+    assert device_zones(conn)["dev:named"] == "Asia/Calcutta"  # the name recorded last
+    conn.close()
+    run = json.loads((tmp_path / "out" / "run.json").read_text(encoding="utf-8"))
+    assert [(p["zone_recorded"], p["zone_set_by_examiner"]) for p in run["phones"]] == [
+        ("America/New_York", False),
+        ("Asia/Calcutta", False),
+    ]
+    # given as either name it runs; given as another clock it stops (the other phone here
+    # records no zone, so the given zone is its own)
+    args[args.index(f"kept={kept}")] = f"kept={phone('plain', ())}"
+    for zone, ok in (("Asia/Kolkata", True), ("Asia/Calcutta", True), ("Asia/Dhaka", False)):
+        defs["phone_time_zone"] = zone
+        args[-1] = str(_defs(tmp_path, defs))
+        args[args.index("--out") + 1] = str(tmp_path / f"out-{zone.replace('/', '-')}")
+        if ok:
+            assert hickman_run.main(args) == 0
+        else:
+            with pytest.raises(SystemExit, match="records named's zone"):
+                hickman_run.main(args)
+    # two clocks still stop the run, as before
+    moved = phone("moved", ("America/New_York", "America/Chicago"))
+    del defs["phone_time_zone"]
+    defs["phones"] = {"kept": PHONES["item1"], "moved": PHONES["item2"]}
+    args = ["--phone", f"kept={kept}", "--phone", f"moved={moved}", "--claims", claims,
+            "--out", str(tmp_path / "out-moved"), "--fake",
+            "--definitions", str(_defs(tmp_path, defs))]  # fmt: skip
     with pytest.raises(SystemExit, match="moved recorded 2 zones"):
         hickman_run.main(args)
 
@@ -2286,3 +2360,25 @@ def test_each_run_records_how_far_the_api_counted_past_the_body():
     assert u["max_tokens_over_body"] == 1_000_000 - body < 0  # within the allowance
     assert u["framing_tokens_allowed"] == hickman_run.FRAMING_TOKENS
     assert hickman_run.Budgeted(_Stub(), max_usd=1.0).usage()["max_tokens_over_body"] is None
+
+
+def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole():
+    # v4 and v5: a paragraph crossing a page came back as two rows with its number, or with its
+    # last line as an unnumbered row, and the claim was mapped to the last numbered row (the
+    # tail); the driver now maps to the opening part and checks the joined parts read as the claim
+    from types import SimpleNamespace as P
+
+    rows = [
+        P(id="t", label=None, text="AFFIDAVIT"),
+        P(id="a", label="1", text="1. SUBJECT-1 sent the first"),
+        P(id="b", label="1", text="half on one page and the rest"),
+        P(id="c", label=None, text="on the next."),
+        P(id="d", label="2", text="2. A second claim."),
+    ]
+    parts = hickman_run.paragraph_parts(rows)
+    assert [p.id for p in parts["1"]] == ["a", "b", "c"] and [p.id for p in parts["2"]] == ["d"]
+    text = "SUBJECT-1 sent the first half on one page and the rest on the next."
+    claim = {"claim_id": "X1", "para_no": 1, "text": text}
+    assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
+    cut = {**claim, "text": claim["text"] + " And more the reader lost."}
+    assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])

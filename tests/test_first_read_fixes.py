@@ -139,9 +139,9 @@ def test_the_gaps_strip_gives_each_app_the_cards_pace(app):
     for phone in body.split("<h2>")[1:]:  # each phone's strip, then its cards
         strip = rf"<div class='strip'><div>{q}</div>.*?([\d.]+) a day</div>"
         paces = dict(re.findall(strip, phone))
-        # each phone-wide app stretch: "No WhatsApp messages on ...", then its card's pace
+        # each phone-wide app stretch: "No WhatsApp messages for ...", then its card's pace
         for app_name, pace in re.findall(
-            rf"No {q} messages on .*?<dt>Pace</dt><dd>([\d.]+)", phone
+            rf"No {q} messages for .*?<dt>Pace</dt><dd>([\d.]+)", phone
         ):
             assert paces[app_name] == pace, app_name
             checked += 1

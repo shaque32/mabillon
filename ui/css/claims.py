@@ -108,10 +108,12 @@ CSS = """
   .pg-claims .ledger .text { margin-top: var(--s1); }
 }
 
-/* add a claim: one form at a readable width */
+/* add a claim: one form at a readable width. The lines of the form take its whole width, so
+   the claim id and its type share one row; the paragraph list scrolls in a box no taller than
+   0.4 of the window, so Add claim stays in view on a laptop screen */
 .pg-newclaim form.box { max-width: 46rem; }
-.pg-newclaim form.box p { margin: 0 0 var(--s4); }
-.pg-newclaim .para-list { max-height: 22rem; overflow-y: auto; margin: 0 0 var(--s4);
+.pg-newclaim form.box p { margin: 0 0 var(--s4); max-width: none; }
+.pg-newclaim .para-list { max-height: min(22rem, 40vh); overflow-y: auto; margin: 0 0 var(--s4);
   border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 .pg-newclaim fieldset.paras { margin: 0; }
 .pg-newclaim fieldset.paras legend { padding: var(--s2) 0; margin: 0;
@@ -122,4 +124,7 @@ CSS = """
 .pg-newclaim p.act { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s4); margin: var(--s1) 0 0; }
 .pg-newclaim p.act .muted { font-size: var(--t1); line-height: var(--l1); }
+@media (max-width: 600px) {
+  .pg-newclaim .para-list { max-height: 15rem; }
+}
 """

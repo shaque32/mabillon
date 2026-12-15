@@ -209,7 +209,8 @@ def _person_card(
             "/person/aliases",
             f"<input type='hidden' name='id' value='{e(person.id)}'>"
             "<label>Also called in the document "
-            "<input type='text' name='aliases' maxlength='600' placeholder='SUBJECT-1, HAL' "
+            "<input type='text' name='aliases' maxlength='600' "
+            "placeholder='For example SUBJECT-1, HAL' "
             f"value='{e(', '.join(_stored_aliases(conn, person.id)))}'></label> "
             "<button type='submit'>Save names</button>",
             "plain aliasf",
@@ -336,10 +337,14 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         "unresolved link only widens what the audit searches for that person. Adding a name "
         "ties it to nothing; Mabillon then proposes links for you to decide.</p></details>",
         "<div class='idbar'><div class='counts'><span class='muted'>Account links</span> "
-        + "".join(
-            f"<span class='stpill st-{s}{' zero' if not n else ''}'>{e(STATUS_LABEL[s])} "
-            f"<b>{n}</b></span>"
-            for s, n in counts.items()
+        + (
+            "".join(
+                f"<span class='stpill st-{s}{' zero' if not n else ''}'>{e(STATUS_LABEL[s])} "
+                f"<b>{n}</b></span>"
+                for s, n in counts.items()
+            )
+            if any(counts.values())
+            else "None yet"  # four pills each saying 0 say less than this
         )
         + "</div>"
         + page.form(
@@ -350,6 +355,34 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         )
         + "</div>",
     ]
+    loose = L.unplaced_names(conn, case.persons)
+    if not any(counts.values()):
+        # with no link at all, the one line that says what to do next
+        can_link = bool(case.persons and case.groups)
+        # a name that matches no person can be added; one that matches two cannot (the list
+        # offers no Add button for it and the form refuses it), so it does not ask for adding
+        if any(u.matches == 0 for u in loose) or not case.persons:
+            yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
+            # beside a name two people share, say which names can be added (the list's words)
+            which = (
+                "add the names marked no person yet below as people"
+                if any(u.matches > 1 for u in loose)
+                else "add the names the claims use as people below"
+            )
+            out.append(
+                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
+                f"on an account: {which}, then confirm or "
+                f"reject what it proposes{yourself if can_link else ''}.</p>"
+            )
+        else:  # every name that could be added is a person already: adding again is refused
+            # "none is proposed", not "it found none": code looks only when a person is added,
+            # a phone's user is set or the button is pressed, not when a file is imported
+            yourself = " You can also <a href='#link-yourself'>link an account yourself</a>."
+            out.append(
+                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
+                "on an account. No link is proposed for the people below. Look for links again "
+                f"checks the records as they are now.{yourself if can_link else ''}</p>"
+            )
     changed = _changed_since_audit(conn)
     if changed:
         out.append(
@@ -360,7 +393,7 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
             )
         )
     out.append("<h2>Names the claims use with no person yet</h2>")
-    out.append(_unplaced(page, L.unplaced_names(conn, case.persons), case.persons))
+    out.append(_unplaced(page, loose, case.persons))
     out.append(
         page.form(
             "/person/add",
