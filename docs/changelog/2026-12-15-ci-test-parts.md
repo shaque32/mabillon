@@ -1,4 +1,4 @@
-## 2026-12-15: CI runs the tests in parts at once: 4 on Windows, 2 on Linux (#PR)
+## 2026-12-15: CI runs the tests in parts at once: 4 on Windows, 2 on Linux (#314)
 - Changed: the Windows `make-check` job ran the whole suite (about 6,100 tests) in one job and
   took 29 to 42 minutes on 2026-12-15, and main must be green before the next merge, so it set
   the pace of every merge. The `checks` workflow now runs the tests in parts at once, split by
@@ -12,7 +12,7 @@
   part passed, all parts collected the same suite, and together they ran every collected test
   exactly once. No test is dropped, skipped or changed; a plain `make test` / `make check`
   runs everything as before. `docs/MERGING.md` says the last job is part of a green `checks`.
-- Where: PR #PR (branch `claude/project-thread-vkvt53`).
+- Where: PR #314 (branch `claude/project-thread-vkvt53`).
 - Verified: `tests/test_pytest_shard.py` (27 tests): every split gives each file exactly one
   part, the same whatever the collection order; a file with no time counts as the median; the
   check catches a missing part, a test run twice or in no part, a kept test that did not run, a
@@ -29,4 +29,4 @@
 - Status doc: pending: in "CI (GitHub Actions `checks`, ...)" (the paragraph after the eval
   table), after "runs the same `make check` on every push" add ", with the tests split by test
   file into parts that run at once (4 on Windows, 2 on Ubuntu) and a last job that checks the
-  parts together ran every collected test exactly once (#PR)".
+  parts together ran every collected test exactly once (#314)".
