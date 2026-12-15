@@ -1,0 +1,269 @@
+"""A call that names neither side (an Android voicemail row, a withheld number with no line of
+the phone's own) may be a call between any two parties, so it holds an absence of contact and an
+"exactly" or "at most" count of calls open, never "at least" (overseer, 2026-12-15). Every value
+is invented."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime as D
+from pathlib import Path
+
+import pytest
+
+from core.audit.assumptions import instantiate
+from core.audit.checks import run_checks
+from core.audit.rules import decide_verdict
+from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType, Verdict
+from core.db import apply_schema
+from core.ingest.leapp import LeappImporter
+from core.ingest.ufdr import UfdrImporter
+from core.pipeline import load_stipulations
+from eval.synthetic.ufdr import field, many, model, party, report_xml, ts_field, write_package
+from tests.checks.helpers import check, stipulate, window
+from tests.checks.test_unit import MARCH, A, B, _with_calls, build, without_undated_row
+
+LATE_MARCH = window(D(2026, 3, 20), D(2026, 4, 1), "from March 20 through March 31")
+_SIDELESS = (
+    "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+    " direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'dev:p1', 'SMS', NULL, NULL, 'unknown',"
+    " ?, 21)"
+)
+
+
+def _sideless(conn: sqlite3.Connection, ts: str | None, cid: str = "call:p1:vm") -> None:
+    conn.execute(_SIDELESS, (cid, ts))
+
+
+# ---------------------------------------------------------------- the checks, by hand
+
+
+def test_an_absence_with_a_call_naming_neither_side_in_the_window_stays_open() -> None:
+    # A and B logged no contact in late March on p1; a voicemail row on p1 names no number.
+    conn = without_undated_row(build())
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=LATE_MARCH, channels=["call"])
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    _with_calls(conn, ["2026-02-02T15:00:00Z", "2026-04-20T15:00:00Z"])  # the log spans March
+    conn.execute("UPDATE calls SET to_account_id = 'a:p1:c'")  # with someone else
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail  # the control: nothing holds it open
+    r = check(conn, "no_contact", **{**common, "channels": []})
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    _sideless(conn, "2026-03-25T15:00:00Z")
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "call:p1:vm" in r.record_ids
+    assert "Found none" not in r.detail
+    assert "1 calls in the searched sources" in r.detail and "name neither side" in r.detail
+    assert "read only in part" in r.detail
+    # Of every kind too, and one with no usable time as well.
+    r = check(conn, "no_contact", **{**common, "channels": []})
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    conn.execute("UPDATE calls SET ts_utc = NULL WHERE id = 'call:p1:vm'")
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_call_naming_neither_side_outside_the_window_or_on_another_app_changes_nothing() -> None:
+    conn = build()
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    _with_calls(conn, ["2026-02-02T15:00:00Z", "2026-04-20T15:00:00Z"])
+    conn.execute("UPDATE calls SET to_account_id = 'a:p1:c'")
+    _sideless(conn, "2026-04-05T15:00:00Z")  # in April
+    r = check(conn, "no_contact", person_ids=[A, B], device_ids=["dev:p1"], window=MARCH,
+              channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    conn.execute("UPDATE calls SET ts_utc = '2026-03-10T15:00:00Z', app = 'Signal' WHERE id = ?",
+                 ("call:p1:vm",))  # fmt: skip
+    r = check(conn, "no_contact", person_ids=[A, B], device_ids=["dev:p1"], window=MARCH,
+              channels=["SMS"])  # fmt: skip
+    assert "call:p1:vm" not in r.record_ids, r.detail
+
+
+@pytest.mark.parametrize(("op", "want"), [("eq", 1), ("le", 1)])
+def test_an_exact_or_at_most_call_count_with_a_call_naming_neither_side_stays_open(op, want):
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    r = check(conn, "message_count", expected_count=want, count_op=op, **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail  # the control
+    _sideless(conn, "2026-03-12T15:00:00Z")
+    r = check(conn, "message_count", expected_count=want, count_op=op, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "call:p1:vm" in r.record_ids
+    assert "1 calls in the window or with no usable time name neither side" in r.detail
+
+
+def test_an_at_least_call_count_is_unchanged_by_a_call_naming_neither_side() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    _sideless(conn, "2026-03-12T15:00:00Z")
+    r = check(conn, "message_count", expected_count=1, count_op="ge", person_ids=[A, B],
+              device_ids=["dev:p1"], window=MARCH, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_a_call_count_on_some_apps_reads_only_their_calls_naming_neither_side() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    _sideless(conn, "2026-03-12T15:00:00Z")
+    conn.execute("UPDATE calls SET app = 'Signal' WHERE id = 'call:p1:vm'")
+    r = check(conn, "message_count", expected_count=1, count_op="eq", person_ids=[A, B],
+              device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])  # fmt: skip
+    assert "call:p1:vm" not in r.record_ids, r.detail
+
+
+# ---------------------------------------------------------------- through each importer
+
+OWNER = ("+15550100001", None, True)
+SAM = ("+15550100003", "Sam", False)
+JO = ("+15550100002", "Jo", False)
+DAY = window(D(2026, 3, 5), D(2026, 3, 6), "on March 5, 2026")
+
+
+def _db() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    apply_schema(conn)
+    return conn
+
+
+def _ufdr(tmp_path: Path, sideless: bool) -> sqlite3.Connection:
+    def call(type_: str, ts: str, *parties: str) -> str:
+        return model(
+            "Call",
+            field("Type", type_),
+            ts_field("TimeStamp", ts),
+            field("Duration", "00:01:00", "TimeSpan"),
+            *([many("Parties", list(parties))] if parties else []),
+        )
+
+    def sms(folder: str, ts: str, who: tuple, role: str) -> str:
+        return model("SMS", field("Folder", folder), field("Body", "hi"), ts_field("TimeStamp", ts),
+                     many("Parties", [party(*who, role=role)]))  # fmt: skip
+
+    calls = [
+        call("Outgoing", "2026-03-05T12:00:00.000-05:00", party(*OWNER, role="From"),
+             party(*SAM, role="To"))
+    ]  # fmt: skip
+    if sideless:
+        calls.append(call("Incoming", "2026-03-05T13:00:00.000-05:00"))
+    xml = report_xml(
+        {
+            "Call": calls,
+            # Jo texts before and after the day, so the records span it
+            "SMS": [
+                sms("Inbox", "2026-03-01T12:00:00.000-05:00", JO, "From"),
+                sms("Inbox", "2026-03-10T12:00:00.000-05:00", JO, "From"),
+            ],
+            "UserAccount": [
+                model("UserAccount", field("Source", "Phone"), field("Username", OWNER[0]))
+            ],  # fmt: skip
+        },
+        [("DeviceInfoSelectedDeviceName", "SyntheticPhone X1")],
+        [{"type": "File System", "deviceName": "SyntheticPhone X1"}],
+    )
+    conn = _db()
+    path = write_package(tmp_path / f"p{int(sideless)}.ufdr", xml, {})
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    return conn
+
+
+def _accounts(conn: sqlite3.Connection, number: str) -> list[str]:
+    digits = number.lstrip("+")
+    return [
+        i
+        for (i,) in conn.execute("SELECT id FROM accounts WHERE identifier LIKE ?", (f"%{digits}",))
+    ]
+
+
+def test_a_ufdr_call_naming_neither_side_holds_an_exact_count_open_and_is_named(tmp_path):
+    # A UFDR imports with fidelity unknown, so an absence and an "at most" count were already
+    # open on it; an "exactly" count passed beside a call naming neither side. Now that call
+    # holds it open, and every finding names it.
+    for sideless in (False, True):
+        conn = _ufdr(tmp_path, sideless)
+        assert conn.execute("SELECT fidelity FROM sources WHERE id = 'u1'").fetchone() == (
+            "unknown",
+        )
+        (dev,) = [d for (d,) in conn.execute("SELECT id FROM devices")]
+        assert conn.execute(
+            "SELECT count(*) FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+        ).fetchone() == (int(sideless),)
+        stipulate(conn, "person:own", "Owner", dev)
+        own = dict(person_ids=["person:own"], device_ids=[dev], window=DAY)
+        named = "call:u1:Call[2]" if sideless else None
+        for channels in (["call"], []):
+            r = check(conn, "no_contact", account_ids=_accounts(conn, JO[0]), channels=channels,
+                      **own)  # fmt: skip
+            assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+            assert (named in r.record_ids) if named else "name neither side" not in r.detail
+        sam = dict(account_ids=_accounts(conn, SAM[0]), channels=["call"], expected_count=1, **own)
+        r = check(conn, "message_count", count_op="eq", **sam)
+        assert r.outcome is (CheckOutcome.INCONCLUSIVE if sideless else CheckOutcome.PASS), r.detail
+        r = check(conn, "message_count", count_op="le", **sam)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+        assert (named in r.record_ids) if named else "name neither side" not in r.detail
+        r = check(conn, "message_count", count_op="ge", **sam)
+        assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_an_exact_count_that_passes_never_makes_a_count_claim_supported_by_code(tmp_path):
+    # Rule 3c' keeps a claim with an "exactly" core count off the code-checked path, so the
+    # pass above never reached a verdict; pinned here beside the check change.
+    conn = _ufdr(tmp_path, sideless=False)
+    (dev,) = [d for (d,) in conn.execute("SELECT id FROM devices")]
+    stipulate(conn, "person:own", "Owner", dev)
+    a = instantiate("X", "message_count", dict(person_ids=["person:own"],
+                    account_ids=_accounts(conn, SAM[0]), device_ids=[dev], window=DAY,
+                    channels=["call"], expected_count=1, count_op="eq"))  # fmt: skip
+    checks = run_checks(a, conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.PASS]
+    claim = Claim(id="X", paragraph_id="p", text="The phone logged exactly one call with Sam.",
+                  claim_type=ClaimType.COUNT, status=ClaimStatus.ACCEPTED)  # fmt: skip
+    v = decide_verdict(claim, [a], [], checks, load_stipulations(conn), "run")
+    assert v.verdict is Verdict.UNPROVEN, v.reasons
+    assert any("an exact count needs an expert" in x for x in v.reasons), v.reasons
+
+
+def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path):
+    # LEAPP already marks the phone's call app as not read in full when it holds a call naming
+    # neither side, which keeps an absence open; the rows themselves are now named and cited.
+    from tests.test_leapp import _android
+
+    lv = _android()
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    (vm, ts) = conn.execute(
+        "SELECT id, ts_utc FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+        " AND ts_utc IS NOT NULL ORDER BY id LIMIT 1"
+    ).fetchone()
+    day = D.fromisoformat(ts.replace("Z", "+00:00")).replace(tzinfo=None)
+    w = window(D(day.year, day.month, day.day), D(day.year, day.month, day.day, 23, 59), "that day",
+               tz="UTC")  # fmt: skip
+    (dev,) = [d for (d,) in conn.execute("SELECT id FROM devices")]
+    other = conn.execute(
+        "SELECT id FROM accounts WHERE device_id IS NULL ORDER BY id LIMIT 1"
+    ).fetchone()[0]
+    stipulate(conn, "person:own", "Owner", dev)
+    r = check(conn, "no_contact", person_ids=["person:own"], account_ids=[other], device_ids=[dev],
+              window=w,
+              channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert vm in r.record_ids and "name neither side" in r.detail
+
+
+def test_a_call_naming_neither_side_holds_the_caller_open() -> None:
+    # A's phone logged an outgoing call to B: A placed it. A voicemail row beside it in the
+    # window may be the claimed call, or one B placed.
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    w = window(D(2026, 3, 10, 10, 45), D(2026, 3, 10, 11, 15), "about 11 a.m. on March 10")
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=w, channels=["call"],
+                  sent_by=[A])  # fmt: skip
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    _sideless(conn, "2026-03-10T15:05:00Z")
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "call:p1:vm" in r.record_ids and "name neither side" in r.detail
+    # and a fail: B placed every visible call, yet the voicemail row may be A's
+    r = check(conn, "caller", **{**common, "sent_by": [B]})
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail

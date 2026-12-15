@@ -1,0 +1,53 @@
+## 2026-12-15: A call that names neither side holds an absence, an exact call count and a caller open
+- Changed: absence check 1.1.0 to 1.1.1, count check 1.4.0 to 1.4.1, caller check 1.0.0 to
+  1.0.1 (`core/audit/checks/`), with a shared reader `calls_with_no_side` in `_common.py`. A call
+  row with neither side set may be a call between the claim's two parties. Examples are an
+  Android voicemail row, where the Android 13 UFDR has 38 with direction Unknown and the v5
+  Android 14 LEAPP has 2,155, or a withheld number with no line of the phone's own. The checks
+  read calls only through the parties' accounts, so they never saw such a row.
+  - Absence: a fitting row now holds the check open, whether it is a call-only absence or an
+    absence of every kind, dated in the window or undated, on a searched source and a matching
+    channel. The finding names the rows (the first ten, then a count) and says the call log was
+    read only in part. It no longer says "Found none" beside rows it could not place.
+  - Count: a fitting row holds an "exactly" or "at most" count of calls open and is cited.
+    "At least" is unchanged.
+  - Caller: a fitting row holds both a pass and a fail open, since it may be the claimed call or
+    one placed the other way.
+
+  Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
+  read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a
+  row. No verdict was wrong. Rule 3c' never lets an "exactly" count make a claim supported by
+  code, and absence and "at most" counts were already open there, because those imports are
+  stored with fidelity unknown or as curated reports. A LEAPP source was already guarded,
+  because its importer leaves the phone's call app off the read-in-full list when it holds such
+  a row, and that guard is kept. This change closes the gap for any source stored as a full
+  extraction, and for the whole-phone counts planned under policy P3.
+- Where: local only (patch for a PR after #287; the branch is held by #287)
+- Verified: tests/checks/test_sideless_calls.py, plus one call-only absence built by the filler
+  in tests/test_fill_absence.py:
+  - Every one fails on #287's head and passes now, except the controls: "at least" unchanged, a
+    row outside the window or on another app changes nothing.
+  - By hand: absence (call-only, every kind, undated), count eq and le, caller pass and fail.
+  - Through the UFDR importer, at the fidelity it gives (unknown): the eq count was a pass and is
+    now open; absence and le stay open and now name the row; ge passes.
+  - A pin that an eq count that passes never makes a count claim supported by code.
+  - Through the LEAPP importer: the voicemail row is named and cited.
+
+  Free replay of stored filler answers (no model call, cloud container, 2026-12-15) on v5 and the
+  Android 13 and iOS 15 development runs: no check outcome, tier or verdict changes, and 0 false
+  supported or contradicted. `make eval` is identical to main.
+- Open: the sweep of other readers that select rows by account.
+  - The time check fails a call only on its length, and PR D's policy P1 reads these rows for
+    that.
+  - The sender, weekday and message count checks read messages, where `incomplete_beside` covers
+    rows that name no side.
+  - The identity check reads contacts and never treats "none found" as a pass.
+  - A call that names one side only was already held open (`incomplete`).
+  - The ingestion thread plans to store the partner number a voicemail row states, which will
+    shrink these rows.
+- Affects: capabilities (more call checks stay open on phones with voicemail rows; no new pass
+  or fail); no privacy or performance change; no customer-facing claim change.
+- Status doc: pending: in "Other versions (main)", set the absence check to 1.1.1, the count
+  check to 1.4.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
+  add "a call row that names neither side holds an absence, an exact or at-most call count and
+  a caller open, and is cited".

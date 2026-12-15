@@ -9,6 +9,7 @@ from core.audit.checks._common import (
     Row,
     apps_not_read,
     calls_for_accounts,
+    calls_with_no_side,
     channel_ok,
     in_window,
     incomplete,
@@ -201,7 +202,8 @@ class CountCheck(TemplateCheck):
     # never counted (CodeRabbit on #265).
     # 1.4.0: a call on the phone that names only the other side is counted as a call with the
     # phone's owner (`owners_calls`), not left unplaced.
-    version = "1.4.0"
+    # 1.4.1: a call that names neither side holds an "exactly" or "at most" count of calls open.
+    version = "1.4.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -523,6 +525,15 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A call that names neither side (an Android voicemail row) may be one of theirs: it
+        # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
+        sideless = [
+            r
+            for r in calls_with_no_side(data, [source_id])
+            if (not apps or r.app.strip().lower() in apps)
+            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        unplaced += sideless
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         no_time = [r for r in rows if r.ts_utc is None]
         n, want, op = len(counted), p.expected_count, p.count_op
@@ -537,10 +548,20 @@ class CountCheck(TemplateCheck):
             )
         if no_time:
             lines.append(f"{len(no_time)} matching calls have no usable time")
-        if unplaced:
+        no_side = {r.id for r in sideless}
+        one_side = [r for r in unplaced if r.id not in no_side]
+        if one_side:
             lines.append(
-                f"{len(unplaced)} calls with a party on them name no other side, so they may "
-                f"be among them: {', '.join(r.id for r in unplaced)}"
+                f"{len(one_side)} calls with a party on them name no other side, so they may "
+                f"be among them: {', '.join(r.id for r in one_side)}"
+            )
+        if sideless:
+            shown = ", ".join(r.id for r in sideless[:10])
+            more = f" and {len(sideless) - 10} more" if len(sideless) > 10 else ""
+            lines.append(
+                f"{len(sideless)} calls in the window or with no usable time name neither side, "
+                f"so the call log was read only in part and they may be among them: "
+                f"{shown}{more}"
             )
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".
