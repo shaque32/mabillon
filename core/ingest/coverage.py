@@ -140,6 +140,11 @@ _ATTENTION_COUNTERS = {
     ),
 }
 _INFO_COUNTERS = {
+    "incoming_calls_status_not_read": (
+        "Incoming calls whose status or type Mabillon does not read as connected (for example "
+        "Unknown, Cancelled or Busy, or a column stating another direction), imported with no "
+        "direction; each value is listed under the direction values not read"
+    ),
     "incoming_calls_blocked_or_sent_elsewhere": (
         "Incoming calls the export marks blocked, sent to voicemail or answered on another "
         "device, imported with no direction (as LEAPP does), so no check reads who placed them"

@@ -6,7 +6,11 @@
   (shared mapper, so Excel and AXIOM imports read it the same way; an outgoing call stays
   outgoing; an incoming call marked Blocked, Voicemail or Answered elsewhere has no direction,
   as in LEAPP; `Rejected` or `Declined` with no Incoming direction stays unmapped, since it
-  could be an outgoing call the other side declined). (2) A phone text held twice in one UFDR
+  could be an outgoing call the other side declined). An incoming call whose other columns say
+  anything not on a short connected list (Incoming, Received, Established, Answered, Connected,
+  Accepted), such as Unknown, Cancelled, Busy or Type Outgoing, has no direction either and is
+  counted (`incoming_calls_status_not_read`, value listed as unread), so an unknown status never
+  reads as a connected call (Grok review on c13f4b8; ufdr-check reads it the same way). (2) A phone text held twice in one UFDR
   (Google Messages' copy of a message-store row; the same message GUID in two iOS chats) imported
   as two messages, and when the two copies' text differed (the store's MMS emoji written `????`)
   the count check did not see them as look-alikes. A copy that says the same (sender and
@@ -35,8 +39,8 @@
   AXIOM importer 0.3.0, ufdr-check 0.4.0. Plan: baker/plans/ingestion-solid.md (project files).
 - Where: PR #297
 - Verified: Public packages, cloud container 2026-12-15: Android 13, 63 of 101 phone calls now
-  missed (33 Missed, 30 Rejected), 159 texts imported once, 36 flagged; Android 12, 14 calls
-  missed, 6 once, 3 flagged; iOS 15.3.1, 10 calls missed, 0 once, 38 flagged (its 30 two-chat
+  missed (33 Missed, 30 Rejected), 4 with Status Unknown now no direction, 159 texts imported once, 36 flagged; Android 12, 14 calls
+  missed, 1 Unknown status now no direction, 6 once, 3 flagged; iOS 15.3.1, 10 calls missed, 0 once, 38 flagged (its 30 two-chat
   copies are `Unknown` in one chat and `Intact` in the other, so both stay and counts over them
   stay open). `ufdr-check` 0.4.0:
   0 differences on all three (every held copy verified, call direction compared with 0

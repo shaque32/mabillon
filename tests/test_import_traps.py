@@ -1092,3 +1092,54 @@ def test_ufdr_check_reads_an_app_sender_exactly_as_written(tmp_path, monkeypatch
     d = ufdr_check.run(path).shareable
     (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
     assert held["differ"] == 1
+
+
+# ------------------------------------------- Grok review on c13f4b8: unknown statuses fail closed
+
+_NOT_READ_AS_CONNECTED = [
+    {"direction": "Incoming", "status": s}
+    for s in ("Cancelled", "Busy", "Failed", "NoReply", "Hung up", "Unknown", "Wi-Fi Call Missed")
+] + [
+    {"direction": "Incoming", "type": "Outgoing"},
+    {"direction": "Incoming", "status": "Dialed"},
+]
+
+
+@pytest.mark.parametrize("values", _NOT_READ_AS_CONNECTED)
+def test_an_incoming_call_with_a_status_not_read_as_connected_has_no_direction(values):
+    direction, unmapped = stated_call_direction(_row("Call[1]", values, {}))
+    assert direction is CallDirection.UNKNOWN
+    assert unmapped == (values.get("type") or values.get("status"))
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"direction": "Incoming", "status": "Established"},
+        {"direction": "Incoming", "type": "Incoming", "status": "Established"},
+        {"direction": "Incoming", "status": "Answered"},
+        {"direction": "Received", "status": "Connected"},
+        {"direction": "Incoming", "status": "Accepted"},
+        {"direction": "Incoming"},
+    ],
+)
+def test_an_incoming_call_stated_connected_stays_incoming(values):
+    assert stated_call_direction(_row("Call[1]", values, {})) == (CallDirection.INCOMING, None)
+
+
+def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_path):
+    calls = [_call("Incoming", s) for s in ("Unknown", "Cancelled", "Busy")]
+    calls += [_call("Incoming", "Established", "Outgoing"), _call("Incoming", "Established")]
+    path = write_package(tmp_path / "u.ufdr", report_xml({"Call": calls}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
+    assert got == ["unknown"] * 4 + ["incoming"]
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert p["counts"]["incoming_calls_status_not_read"] == 4
+    assert set(p["unmapped_direction_values"]) == {"Unknown", "Cancelled", "Busy", "Outgoing"}
+    d = ufdr_check.run(path).shareable
+    assert d["differences"] == 0
+    (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
+    assert check["compared"] == 1 and check["differ"] == 0  # the four state no direction

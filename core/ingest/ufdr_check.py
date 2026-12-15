@@ -836,6 +836,13 @@ _UNANSWERED_STATUS = (
 _NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
 
 
+# What an Incoming call's Type and Status may say for it to stay an answered incoming call,
+# read separately from the importer: an allow-list, so any other value states no direction.
+_CONNECTED_WORDS = frozenset(
+    {"incoming", "received", "established", "answered", "connected", "accepted"}
+)
+
+
 _CALL_WORDS = {
     "incoming": "incoming",
     "received": "incoming",
@@ -850,8 +857,8 @@ def call_direction(x: CallRec) -> str | None:
     """The direction a call's own fields state: Direction (else Type) Incoming or Received,
     Outgoing or Dialed, or Missed; an Incoming call whose Type or Status says it was missed,
     declined or never connected is missed; one they say was blocked, sent to voicemail or
-    answered elsewhere states none. Rejected or Declined alone states none. None when nothing
-    states one."""
+    answered elsewhere, or anything not in `_CONNECTED_WORDS`, states none. Rejected or
+    Declined alone states none. None when nothing states one."""
     first = (x.direction or "").lower().split(" ")[0]
     # the words the importer reads as a direction, Received and Dialed included (Claude review)
     stated = _CALL_WORDS.get(first)
@@ -863,6 +870,9 @@ def call_direction(x: CallRec) -> str | None:
             return "missed"
         if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
             return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
+        written = [v for v, raw in zip(squeezed, x.answered, strict=True) if raw is not None]
+        if any(v not in _CONNECTED_WORDS for v in written):
+            return None  # a status or type not read as connected (Grok review on #297)
     return stated
 
 

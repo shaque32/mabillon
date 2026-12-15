@@ -31,7 +31,9 @@ records of each kind go in the private sample (default 20). Nothing is added to 
      it); deleted state; number of attachments and attachment files hashed; call caller,
      callee, direction (an Incoming call whose Type or Status is Missed, Rejected, Declined,
      NotEstablished..., Unanswered, Not answered or No answer is expected as missed, read apart
-     from the importer; Rejected or Declined with no Incoming direction states none) and
+     from the importer; Rejected or Declined with no Incoming direction states none, and so
+     does an Incoming call whose Type or Status is anything but Incoming, Received,
+     Established, Answered, Connected or Accepted, so it is not compared) and
      duration; contact entries and name; the identifier of each of the
      phone's own accounts.
    A check that cannot be made for a record (no stated sender, a time without an offset) is

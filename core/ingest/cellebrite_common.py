@@ -34,7 +34,8 @@ from core.review import audit_log
 # 0.3.1: devices.timezone holds only the summary's Device time zone, never the report's display
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
 # (core/ingest/tested.py). 0.4.0: an incoming call whose type or status says missed, declined
-# or never connected imports as missed, not incoming (stated_call_direction).
+# or never connected imports as missed, not incoming, and one whose other columns say anything
+# not read as connected has no direction (stated_call_direction, `_CONNECTED`).
 IMPORTER_VERSION = "0.4.0"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
@@ -602,6 +603,15 @@ _NOT_ANSWERED = (
 _NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
 
 
+# What an Incoming call's other columns may say for it to stay an answered incoming call: the
+# same direction again, or a status that it connected (UFDR 7.48 writes 'Established'). Any
+# other value (Cancelled, Busy, Failed, Unknown, Hung up, an Outgoing type...) leaves the call's
+# direction UNKNOWN and listed as unread: an allow-list, so a status Mabillon does not know never
+# reads as a connected call (Grok review on #297). Compared with spaces, dashes and underscores
+# removed.
+_CONNECTED = frozenset({"incoming", "received", "established", "answered", "connected", "accepted"})
+
+
 def _squeezed(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", value.lower())
 
@@ -624,7 +634,9 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
     connected is a missed call, as LEAPP reads Android's types 3 and 5 and iOS's unanswered
     incoming calls (core/ingest/leapp.py); one they say was blocked, sent to voicemail or
     answered elsewhere is UNKNOWN, as in LEAPP (counted apart by `not_put_through`, never as
-    an unread value). An outgoing call stays outgoing whatever
+    an unread value). One whose other columns say anything not in `_CONNECTED` is UNKNOWN too,
+    with that value returned as unread (`incoming_calls_status_not_read`). An outgoing call
+    stays outgoing whatever
     its status: the phone placed it. 'Rejected' or 'Declined' with no Incoming direction stays
     unmapped: an export could use it for an outgoing call the other side declined.
     Returns (direction, unmapped raw value)."""
@@ -642,6 +654,10 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
             return CallDirection.MISSED, None
         if any(_squeezed(o).startswith(_NOT_PUT_THROUGH) for o in others):
             return CallDirection.UNKNOWN, None  # read, and left unknown on purpose
+        unread = [o for o in others if _squeezed(o) not in _CONNECTED]
+        if unread:
+            # a status this mapper does not know, or a column stating another direction
+            return CallDirection.UNKNOWN, unread[0]
         return CallDirection.INCOMING, None
     return None, unmapped
 
@@ -1574,6 +1590,9 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             cov.unmapped_direction_values[unmapped] += 1
         if direction is CallDirection.UNKNOWN and not_put_through(r):
             cov.counters["incoming_calls_blocked_or_sent_elsewhere"] += 1
+        elif direction is CallDirection.UNKNOWN and unmapped:
+            # stated Incoming, with a status or type not read as connected
+            cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
         frm = r.parties("from")
         to = r.parties("to")
