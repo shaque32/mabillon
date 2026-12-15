@@ -12,7 +12,7 @@
   audit started, which loses the cloud model once after 60 labels, says no claim was labeled by
   another model, and is resumed to the end; one claim's evidence accepted, verdicts re-run and
   the verdict confirmed; the report saved and checked for the three files' SHA-256, the case,
-  the examiner, the rule version and the confirmed verdict; then the case locked, a wrong
+  the examiner, a rule version number and the confirmed verdict; then the case locked, a wrong
   passphrase refused, and the case opened with the passphrase and again with the recovery key,
   with the confirmed verdict still there. Any page error, console error, failed request or HTTP
   error fails it. Each step's time, clicks and page loads go to the run's summary, with a
@@ -28,8 +28,9 @@
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New
   `tests/test_first_case_standin.py` (3 tests) keeps the stand-in's scripted claims, assumptions
-  and labels matched to the signed key. Windows, Mac and installed-copy results: see the PR's
-  checks.
+  and labels matched to the signed key. The Windows source-checkout walk passed in CI on
+  2026-12-15 (all 10 steps, 37 clicks). The Ubuntu CI walk and the installed-copy walks on
+  Windows and Mac are unverified until this PR's checks finish.
 - Open: the stand-in makes this a test of the examiner's path, not of accuracy. Chromium only:
   not the Windows app window (WebView2) or Safari. A key with
   no credit, a full disk and stop-then-resume by the Stop button are not walked here (the last is

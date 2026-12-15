@@ -38,14 +38,17 @@ import shutil
 import sqlite3
 import sys
 from datetime import UTC, datetime
+from http.server import HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
 from core import pipeline
 from core.audit._llm_json import CloudPaused
+from core.audit.assumptions import Filler, Proposal, Template
 from core.claims import extract
 from core.claims.propose import load_paragraphs
-from core.contracts import Assumption, EvidenceCandidate, GoldClaim, ModelRun, StanceLabel
+from core.contracts import Assumption, Claim, EvidenceCandidate, GoldClaim, ModelRun, StanceLabel
+from core.llm import cloud as cloud_llm
 from core.llm.runtime import FakeModel
 from eval import run_pipeline
 from eval.demo import ScriptedLabeler
@@ -144,14 +147,14 @@ class _Labeler:
         return out.model_copy(update={"model_run_id": STANDIN_RUN.id, "rationale": why})
 
 
-def filler_for(conn: sqlite3.Connection, ids: dict[str, str]):  # noqa: ANN201
+def filler_for(conn: sqlite3.Connection, ids: dict[str, str]) -> Filler:
     """The signed case01 sheet's assumptions for each case claim that matches a signed claim;
     none for a claim the examiner edited or typed."""
     sheet = run_pipeline.spec_filler(SHEET, conn)
 
-    def filler(claim, allowed):  # noqa: ANN001, ANN202
+    def filler(claim: Claim, allowed: list[Template]) -> list[Proposal]:
         gid = ids.get(claim.id)
-        return sheet(SimpleNamespace(id=gid), allowed) if gid else []
+        return list(sheet(SimpleNamespace(id=gid), allowed)) if gid else []
 
     return filler
 
@@ -169,12 +172,20 @@ def components_for(conn: sqlite3.Connection, ai_review: bool, **_: object) -> pi
     return comps
 
 
-def make_server(home: Path, port: int):  # noqa: ANN201 - http.server.HTTPServer
+def make_server(home: Path, port: int) -> HTTPServer:
+    """The product's screen server on home, with the stand-ins. Its cloud settings are a file
+    beside home, never this machine's ~/.mabillon/cloud.json, so a key saved there is not used."""
     from ui import server as ui_server
     from ui.app import App
 
+    if cloud_llm.key_from_environment():
+        raise SystemExit(
+            f"{cloud_llm.key_env_in_use()} is set; unset it for the walk, which must save its own "
+            "dummy key through the screen"
+        )
     srv = ui_server.make_server(home=home, port=port)
     app: App = srv.app  # type: ignore[attr-defined]
+    app.cloud_config = home.parent / "first-case-cloud.json"
     app.components_for = components_for
     app.extractor_for = extractor_for
     app.model_check = None  # the walk sets the case up for cloud AI, which checks no local model

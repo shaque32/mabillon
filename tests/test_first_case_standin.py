@@ -7,19 +7,22 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core.casework import cases
 from core.claims.propose import load_paragraphs, propose_claims
+from core.contracts import Stance
 from core.db import connect
 from eval import first_case_standin as standin
 
 ACTOR = "expert:Test Expert"
 
 
-def _import(case: cases.Case, conn, path: Path, kind: str) -> None:  # noqa: ANN001
+def _import(case: cases.Case, conn: sqlite3.Connection, path: Path, kind: str) -> None:
     upload = cases.upload_path(case)
     shutil.copyfile(path, upload)
     sha = hashlib.sha256(upload.read_bytes()).hexdigest()
@@ -40,7 +43,7 @@ def test_inputs_are_the_synthetic_case01_files(inputs):
     assert set(owners) == {"item1", "item2"} and all(owners.values())
 
 
-def test_proposes_every_signed_claim_and_fills_and_labels_each(inputs, tmp_path):
+def test_proposes_every_signed_claim_then_fills_and_labels_from_the_key(inputs, tmp_path):
     case = cases.create_case(tmp_path / "cases", "Stand-in check (synthetic)", ACTOR)
     conn = connect(case.db)
     try:
@@ -58,7 +61,17 @@ def test_proposes_every_signed_claim_and_fills_and_labels_each(inputs, tmp_path)
         assert standin.STANDIN_RUN in standin.components_for(conn, False).model_runs
         filler = standin.filler_for(conn, ids)
         for c in result.claims:
-            assert filler(c, None), f"no assumptions for {ids[c.id]}"
+            assert filler(c, []), f"no assumptions for {ids[c.id]}"
+
+        # Labels follow the signed key: C01's key record supports it, under the stand-in's run.
+        c01 = next(cid for cid, gid in ids.items() if gid == "C01")
+        key = next(g for g in gold if g.claim_id == "C01").key_evidence[0]
+        labeler = standin._Labeler(conn, ids)
+        asm = SimpleNamespace(id="asm:test", claim_id=c01, template_id="contact")
+        label = labeler.label(asm, SimpleNamespace(record_id=key))
+        assert label.stance == Stance.SUPPORTS
+        assert label.model_run_id == standin.STANDIN_RUN.id
+        assert label.rationale.startswith("Stand-in label")
     finally:
         conn.close()
 
@@ -74,6 +87,6 @@ def test_a_claim_the_examiner_typed_gets_no_scripted_assumptions(inputs, tmp_pat
             id = "claim:typed"
             text = "A claim nobody signed."
 
-        assert filler(Typed(), None) == []
+        assert filler(Typed(), []) == []
     finally:
         conn.close()

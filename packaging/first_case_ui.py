@@ -22,9 +22,11 @@ the onboarding says it does. Each step's time, clicks and page loads are printed
 usability test (docs/validation/first-case-test.md), not a measure of it.
 
 Run it against `python -m eval.first_case_standin` (the real screen, scripted model answers, so
-no model and no API spend) or, with --until, against an installed copy as far as it goes without
-a model. Synthetic data only: the inputs are case01's. Needs `playwright`, which Mabillon does
-not ship. Like packaging/smoke_ui.py it runs on its own, without Mabillon beside it.
+no model and no API spend), from a source checkout or from an installed copy's own Python.
+Against a real `mabillon serve`, use --until cloud at most: from the claims step on, a real Fast
+case sends the affidavit's paragraphs to Anthropic. Synthetic data only: the inputs are case01's.
+Needs `playwright`, which Mabillon does not ship. Like packaging/smoke_ui.py it runs on its own,
+without Mabillon beside it.
 """
 
 from __future__ import annotations
@@ -47,8 +49,9 @@ from playwright.sync_api import Locator, Page, Request, sync_playwright
 EXPERT = "Pat Examiner (synthetic)"
 CASE = "United States v. Petrov (synthetic)"
 PASSPHRASE = "first case walk, synthetic only"
-# The format check's shape only. No model is called with it: the stand-in replaces the cloud
-# model, and an installed copy's walk stops before the audit.
+# The format check's shape only. No model is called with it, because the stand-in replaces the
+# cloud model (also when the installed copy serves it). Against a real `mabillon serve`, stop
+# with --until cloud: from the claims step on, a real Fast case sends paragraphs to Anthropic.
 DUMMY_KEY = "sk-ant-api03-first-case-walk-dummy-not-a-real-key"
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 STEPS = (
@@ -144,7 +147,7 @@ class Walk:
                 return
             closed = target.locator("xpath=ancestor::details[not(@open)]")
             need(closed.count(), f"{target} is hidden, and not inside a closed fold")
-            closed.last.locator("xpath=./summary").click()
+            closed.first.locator("xpath=./summary").click()  # document order: outermost first
             self.step.clicks += 1
         need(target.is_visible(), f"{target} stays hidden after opening its folds")
 
@@ -283,7 +286,14 @@ def step_audit(w: Walk) -> None:
     w.submit(w.form("/audit/start"))
 
     def ended(b: str) -> bool:
-        return any(x in b for x in ("The audit finished", "did not start", "Paused after"))
+        ends = (
+            "The audit finished",
+            "did not start",
+            "Paused after",
+            "stopped after",
+            "Stopped after",
+        )
+        return any(x in b for x in ends)
 
     body = w.wait_for("/run", ended, 600, "the audit")
     if "Paused after" in body:
@@ -313,12 +323,21 @@ def step_review(w: Walk) -> None:
     w.click(card.get_by_role("link").first)
     w.says("Support found: do you agree?")
     w.review_url = w.page.url
-    decide = w.page.locator("form[action='/evidence/decide']")
-    need(decide.count() >= 1, "no evidence to accept on " + w.page.url)
-    for i in range(decide.count()):
-        f = w.page.locator("form[action='/evidence/decide']").nth(i)
+    accepted = 0
+    for _ in range(20):  # each decision reloads the page; decided items no longer offer Accept
+        open_supports = [
+            item
+            for item in w.page.locator("main div.item").filter(has_text="supports").all()
+            if item.locator("form[action='/evidence/decide'] button[value=accepted]").is_visible()
+        ]
+        if not open_supports:
+            break
+        f = open_supports[0].locator("form[action='/evidence/decide']")
         w.fill(f.locator("input[name=reason]"), "Matches the contacts sheet (synthetic walk).")
         w.click(f.locator("button[value=accepted]"))
+        accepted += 1
+    need(accepted, "no supporting item to accept on " + w.page.url)
+    w.step.notes.append(f"{accepted} supporting item(s) accepted, verdict confirmed")
     w.says("Verdicts are out of date")
     w.submit(w.form("/redecide"))
     w.says("Supported (expert-confirmed)")
@@ -340,8 +359,9 @@ def step_report(w: Walk) -> None:
     for p in [inputs / "affidavit.pdf", *sorted(inputs.glob("*.xlsx"))]:
         sha = hashlib.sha256(p.read_bytes()).hexdigest()
         need(sha in html, f"the saved report does not carry {p.name}'s SHA-256")
-    for words in (CASE, EXPERT, "rules ", "Supported (expert-confirmed)", "stipulat"):
+    for words in (CASE, EXPERT, "Supported (expert-confirmed)", "stipulat"):
         need(words in html, f"the saved report does not say {words!r}")
+    need(re.search(r"rules \d+\.\d+\.\d+", html), "the saved report names no rule version")
     w.step.notes.append(f"report saved, {len(html) // 1024} KB")
     if w.shots is not None:
         (w.shots / "report.html").write_text(html, encoding="utf-8")
