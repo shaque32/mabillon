@@ -1,10 +1,10 @@
-## 2026-12-15: Claim extraction check: Opus finds the claims but splits them unsafely (#PR)
+## 2026-12-15: Claim extraction check: Opus finds the claims but splits them unsafely (#298)
 - Changed: new eval-only check of claim proposal with bars fixed before the run
   (`eval/probe/claim_extraction.py`: split-aware coverage with anchors, grounding, code flags,
   a grading sheet that hides gold) and an affidavit read check
   (`eval/probe/govdoc_read_check.py`: the ingester against the author's text or pdfplumber).
   No product code changes. Part of the pre-pilot validation push.
-- Where: branch claude/project-thread-hpp3hd
+- Where: PR #298
 - Verified: claude-opus-5-5 medium, signed prompt claims.md v1.0, main 5d9e6bf, 2026-12-15,
   cloud container, about $4.00. Five synthetic affidavits (case01, 03-06; bars judged on
   case03-06, 161 gold claims), two passes, plus two fresh affidavits written by a session with no
