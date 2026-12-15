@@ -2126,18 +2126,24 @@ _SECOND_ACT_RE = re.compile(
     r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
     r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?|conversations?|"
-    r"chats?|exchanges?)\b"
-    + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b"
-    # A clause with its own subject and past verb after "after" or "before" is another act:
-    # 'at about 4:00 p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received ...',
-    # '"You there?" at 9:05 a.m., about 17 minutes after SUBJECT-2 left the group' (fidelity
-    # validation, v5 V025 and Android 13 D063). The subject is a pronoun, a name or a "the"
-    # phrase: a pronoun, up to four capitalized words ("SUBJECT-2", "the SECOND PHONE", "Mary
-    # Lee"), or "the" and one word ("the call ended"), so 'after the meeting PETROV wrote'
-    # is one act; the verb any past form ending in -ed or a common irregular one.
-    # "the day after the RAID PETROV sent" dates the act; it names no other one
-    + r"|(?<!\bday\s)(?<!\bnight\s)(?<!\bweek\s)(?<!\bmonth\s)(?<!\byear\s)(?<!\bmorning\s)"
-    r"(?<!\bevening\s)(?<!\bafternoon\s)\b(?:after|before)\s+(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
+    r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    re.IGNORECASE,
+)
+# A clause with its own subject and past verb after "after" or "before" is another act:
+# 'at about 4:00 p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received ...',
+# '"You there?" at 9:05 a.m., about 17 minutes after SUBJECT-2 left the group' (fidelity
+# validation, v5 V025 and Android 13 D063). The subject is a pronoun, a name or a "the"
+# phrase: a pronoun, up to four capitalized words ("SUBJECT-2", "the SECOND PHONE", "Mary
+# Lee"), or "the" and one word ("the call ended"), so 'after the meeting PETROV wrote'
+# is one act; the verb any past form ending in -ed or a common irregular one. "the day after
+# the RAID PETROV sent" dates the act; it names no other one. "Shortly after the RAID PETROV
+# wrote" and "after Mass PETROV wrote" read the main clause's subject and verb as the clause's,
+# so a match is a second act only where `_after_clause_act` finds its clause apart from the
+# main one (Claude review on #303).
+_AFTER_CLAUSE_RE = re.compile(
+    r"(?<!\bday\s)(?<!\bnight\s)(?<!\bweek\s)(?<!\bmonth\s)(?<!\byear\s)(?<!\bmorning\s)"
+    r"(?<!\bevening\s)(?<!\bafternoon\s)\b(?:after|before)\s+"
+    r"(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
     r"(?:\s+(?-i:[A-Z][\w'\u2019-]*)){0,3}|the\s+[\w-]+)"
     r"\s+(?:had\s+)?(?:[a-z]+ed|left|sent|got|made|took|"
     r"came|went|spoke|wrote|told|said|saw|met|ran|rang|gave|found|heard|paid|sold|bought|"
@@ -2145,6 +2151,24 @@ _SECOND_ACT_RE = re.compile(
     r"threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
     re.IGNORECASE,
 )
+
+
+def _after_clause_act(flat_claim: str, bare: str, m: re.Match[str]) -> bool:
+    """Whether an "after/before X verbed" match (`_AFTER_CLAUSE_RE`) is a clause of its own:
+    it trails an act verb the claim already wrote ('wrote "You there?" at 9:05 a.m., about 17
+    minutes after SUBJECT-2 left the group', Android 13 D063), or a comma ends it before any
+    quote or clock time (', after SUBJECT-2 requested a ride, the SECOND PHONE received',
+    v5 V025). Otherwise the matched subject and verb may be the main clause's ('Shortly after
+    the RAID PETROV wrote "ok"'), and the claim has one act (Claude review on #303)."""
+    if _SECOND_ACT_VERB_RE.search(bare, 0, m.start()):
+        return True
+    end = re.compile(r"[^,;:.!?]*,").match(bare, m.end())
+    if end is None:
+        return False
+    tail = slice(m.end(), end.end())
+    return not (_QUOTE_SPAN_RE.search(flat_claim[tail]) or _ANY_TIME_RE.search(bare[tail]))
+
+
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
 # clock time in the claim, times the act it names, unless the words are a bare time ("After 9:10
 # p.m., ..."): 'After a conversation with REYES at about 9:10 p.m., PETROV wrote "..."', 'On
@@ -2375,6 +2399,9 @@ def _second_act_at(flat_claim: str) -> int | None:
         )
     ][:1]
     at += [
+        m.start() for m in _AFTER_CLAUSE_RE.finditer(bare) if _after_clause_act(flat_claim, bare, m)
+    ][:1]
+    at += [
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)
         if (first_time is None or m.start() < first_time.start())
@@ -2416,8 +2443,13 @@ _SAME_TIME_RE = re.compile(
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
 # The colon of "9:05" and the dots of "a.m." and "p.m." end no clause ('wrote "You there?" at
 # 9:05 a.m. on ...'; fidelity validation, Android 13 D063).
+# A sentence's own period after "a.m." or "p.m." still ends it: the space before the next
+# sentence's capital ('wrote "ok" at 9:00 p.m. At 9:10 p.m., REYES called'; Claude review on
+# #303).
 _CLAUSE_END_RE = re.compile(
-    r"[,;]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.|\band\b|\bbut\b", re.IGNORECASE
+    r"[,;]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.|(?<=\b[ap]\.m\.)\s+(?=(?-i:[A-Z]))|"
+    r"\band\b|\bbut\b",
+    re.IGNORECASE,
 )
 
 
@@ -2504,7 +2536,8 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
     clauses = [
         m
         for m in _EMBEDDED_ACT_CLAUSE_RE.finditer(bare)
-        if _SECOND_ACT_RE.match(bare, m.start("w"))
+        if (a := _AFTER_CLAUSE_RE.match(bare, m.start("w"))) is not None
+        and _after_clause_act(flat_claim, bare, a)
     ]
     if len(clauses) != 1:
         return False

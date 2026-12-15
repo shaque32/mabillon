@@ -1563,3 +1563,31 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
 )
 def test_an_after_phrase_without_its_own_verb_stays_one_act(text):
     assert not _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the act before "after which" ends on a verb no act list holds (Claude review on #303)
+        'At 9:10 p.m. the call with REYES ended, after which, PETROV wrote "ok".',
+        'At 9:10 p.m., REYES hung up, after that, PETROV wrote "ok".',
+        # a period after "p.m." still ends the quote's sentence
+        'PETROV wrote "ok" at 9:00 p.m. At 9:10 p.m., REYES called him.',
+    ],
+)
+def test_a_comma_set_joining_word_or_a_new_sentence_is_still_another_act(text):
+    assert _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # "after" leads into the main clause's own subject and verb (Claude review on #303)
+        'Shortly after the RAID PETROV wrote "ok" at 9:10 p.m.',
+        'Two days after the RAID PETROV wrote "ok" at 9:10 p.m.',
+        'At 9:10 p.m. after Christmas PETROV wrote "ok".',
+        'At 9:10 p.m. after Mass PETROV wrote "ok".',
+    ],
+)
+def test_an_after_phrase_before_the_main_clause_s_subject_stays_one_act(text):
+    assert not _clock_time_of_another_act(text, AT_910, "ok")
