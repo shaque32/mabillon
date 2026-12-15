@@ -205,7 +205,7 @@ def test_variants_agree_except_what_baker_does_not_import(variants):
     assert differing == {}, differing
     assert _by(d, "messages", "time_utc")["compared"] >= 15  # ISO with offset, read separately
     assert _by(d, "calls", "duration")["compared"] == 3  # 'about a minute' is not checked
-    assert _by(d, "calls", "direction")["not_checked"] == 1  # 'Rejected'
+    assert _by(d, "calls", "direction")["not_checked"] == 0  # 'Rejected' is missed (0.4.0)
     assert _by(d, "contacts", "entries")["compared"] == 2
     assert _rec(d, "attachments")["in_report_xml"] == _rec(d, "attachments")["imported_by_baker"]
     assert _by(d, "messages", "attachment_files_hashed")["compared"] == 1

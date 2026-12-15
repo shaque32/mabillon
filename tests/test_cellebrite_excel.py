@@ -201,10 +201,11 @@ def test_calls(make_xlsx, case_db):
     )  # fmt: skip
     assert rows["Call Log!3"][0] == "acct:src1:Phone:+15550000004"
     assert rows["Call Log!3"][2:] == ("missed", "2026-03-06T12:00:00Z", 0, 1)
-    assert rows["Call Log!4"][:3] == (None, None, "unknown")  # 'Rejected' is not mapped
+    # 'Rejected': declined on the phone, so the other side placed it (importer 0.4.0)
+    assert rows["Call Log!4"][:3] == ("acct:src1:Phone:+15550000005", None, "missed")
     cov = coverage(case_db)
-    assert cov["unmapped_direction_values"] == {"Rejected": 1}
-    assert cov["counts"]["calls_party_unattributed"] == 1
+    assert cov["unmapped_direction_values"] == {}
+    assert cov["counts"].get("calls_party_unattributed", 0) == 0
 
 
 def test_contacts_one_row_per_identifier(make_xlsx, case_db):

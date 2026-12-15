@@ -47,7 +47,8 @@ from core.encryption import open_input
 from core.ingest import ufdr
 from core.ingest.cellebrite_common import is_forwarded_label
 
-CHECK_VERSION = "0.3.0"
+# 0.4.0: an incoming call whose Type or Status says it was not answered is checked as missed.
+CHECK_VERSION = "0.4.0"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -232,6 +233,8 @@ class CallRec:
     ts_raw: str | None
     duration_raw: str | None
     direction: str | None  # Direction, else Type, as written
+    # Type and Status as written (either can say an incoming call was not answered)
+    answered: tuple[str | None, str | None]
     sender: str | None
     recipient: str | None
     state: str | None
@@ -672,6 +675,7 @@ class Tally:
             ts_raw=_first_raw(f.fields, CALL_TS),
             duration_raw=_text(f.fields.get("duration")),
             direction=_text(f.fields.get("direction")) or _text(f.fields.get("type")),
+            answered=(_text(f.fields.get("type")), _text(f.fields.get("status"))),
             sender=(frm[0][0] or frm[0][1]) if frm else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
@@ -779,6 +783,37 @@ def iso_utc(raw: str | None) -> str | None:
     except ValueError:  # '2026-02-30T...': not a real time; the importer lists it, unread
         return None
     return dt.isoformat().replace("+00:00", "Z")
+
+
+# Call statuses that say an incoming call was never answered, read separately from the
+# importer (core/ingest/cellebrite_common.py, stated_call_direction): the Status as written,
+# lower case with spaces, dashes and underscores removed, must start with one of these.
+_UNANSWERED_STATUS = (
+    "missed",
+    "rejected",
+    "declined",
+    "notestablished",
+    "unanswered",
+    "notanswered",
+    "noanswer",
+)
+
+
+def call_direction(x: CallRec) -> str | None:
+    """The direction a call's own fields state: Direction (else Type) Incoming, Outgoing or
+    Missed; Rejected or Declined there is missed; an Incoming call whose Status says it was
+    missed, declined or never connected (in its Type or Status) is missed. None when nothing
+    states one."""
+    stated = (x.direction or "").lower().split(" ")[0]
+    if stated in ("rejected", "declined"):
+        return "missed"
+    if stated not in ("incoming", "outgoing", "missed"):
+        return None
+    if stated == "incoming":
+        for v in x.answered:
+            if re.sub(r"[\s_\-]+", "", (v or "").lower()).startswith(_UNANSWERED_STATUS):
+                return "missed"
+    return stated
 
 
 # Stated message directions, read separately from the importer: Direction, then Folder, then
@@ -1115,7 +1150,12 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     c_raw = check("calls", "time_as_written", "time value kept exactly as written")
     c_utc = check("calls", "time_utc", "UTC time, for ISO 8601 times with an offset")
     c_dur = check("calls", "duration", "duration in seconds (whole seconds, or [d.]hh:mm:ss)")
-    c_dir = check("calls", "direction", "stated Direction or Type: Incoming, Outgoing, Missed")
+    c_dir = check(
+        "calls",
+        "direction",
+        "stated Direction or Type: Incoming, Outgoing, Missed; an Incoming call whose Status is"
+        " or Type is Missed, Rejected or NotEstablished... is missed",
+    )
     c_from = check("calls", "caller", "stated caller's identifier (else name)")
     c_to = check("calls", "callee", "stated callee's identifier (else name)")
     c_state = check("calls", "record_state", "deleted_state Intact or Deleted/Trash")
@@ -1136,8 +1176,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             c_dur.see(dur == secs, loc)
         else:
             c_dur.not_checked += 1
-        stated = (x.direction or "").lower().split(" ")[0]
-        if stated in ("incoming", "outgoing", "missed"):
+        stated = call_direction(x)
+        if stated is not None:
             c_dir.see(dirn == stated, loc)
         else:
             c_dir.not_checked += 1

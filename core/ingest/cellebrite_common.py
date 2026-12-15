@@ -33,8 +33,9 @@ from core.review import audit_log
 
 # 0.3.1: devices.timezone holds only the summary's Device time zone, never the report's display
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
-# (core/ingest/tested.py).
-IMPORTER_VERSION = "0.3.2"
+# (core/ingest/tested.py). 0.4.0: an incoming call whose type or status says missed, declined
+# or never connected imports as missed, not incoming (stated_call_direction).
+IMPORTER_VERSION = "0.4.0"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -553,6 +554,9 @@ _CALL_DIR = {
     "dialed": CallDirection.OUTGOING,
     "dialled": CallDirection.OUTGOING,
     "missed": CallDirection.MISSED,
+    # declined on the phone, so the other side placed it (as LEAPP reads Android's type 5)
+    "rejected": CallDirection.MISSED,
+    "declined": CallDirection.MISSED,
 }
 
 
@@ -579,16 +583,52 @@ def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | N
     return None, unmapped
 
 
+# A call's status or type saying it came in but was never answered: missed, declined on the
+# phone, or never connected. Cellebrite writes these beside Direction 'Incoming' (UFDR 7.48:
+# Status 'Missed', 'Rejected', 'NotEstablishedUnknownReason'), so the direction alone reads
+# them as answered incoming calls. Compared on the value with spaces, dashes and underscores
+# removed, so 'Not Established' and 'NotEstablishedUnknownReason' both match by prefix.
+_NOT_ANSWERED = (
+    "missed",
+    "rejected",
+    "declined",
+    "notestablished",
+    "unanswered",
+    "notanswered",
+    "noanswer",
+)
+
+
+def _not_answered(value: str) -> bool:
+    squeezed = re.sub(r"[\s_\-]+", "", value.lower())
+    return squeezed.startswith(_NOT_ANSWERED)
+
+
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
+    """Direction from the Direction, Type or Status column, in that order. An incoming call
+    whose Type or Status says it was missed, declined or never connected is a missed call, as
+    LEAPP reads Android's types 3 and 5 and iOS's unanswered incoming calls (core/ingest/
+    leapp.py). An outgoing call stays outgoing whatever its status: the phone placed it.
+    Returns (direction, unmapped raw value)."""
     unmapped = None
+    found: CallDirection | None = None
     for f in ("direction", "type", "status"):
         v = row.text(f)
         if v is None:
             continue
+        if found is CallDirection.INCOMING:
+            if _not_answered(v):
+                return CallDirection.MISSED, None
+            continue
         d = _CALL_DIR.get(_first_word(v))
+        if d is CallDirection.INCOMING:
+            found = d
+            continue
         if d is not None:
             return d, None
         unmapped = unmapped or v
+    if found is not None:
+        return found, None
     return None, unmapped
 
 
