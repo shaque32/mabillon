@@ -243,12 +243,14 @@ from core.zones import given_zones
 #   expert statement
 # 0.41.0: the Timeline cites the source text it repeats: a "Differs" or "Order differs" row's
 #   tied message words or call party, and the raw time a note says the report printed.
-# 0.42.0: cited text stays whole (fidelity validation 2026-12-15): a Timeline sentence no
+# 0.42.0: a "Why" line names the tier that follows the assumption's own quoted text, so an
+#   assumption whose words quote "covered at tier derived by" no longer names the wrong backing.
+# 0.43.0: cited text stays whole (fidelity validation 2026-12-15): a Timeline sentence no
 #   longer ends at a full stop inside the message it quotes, a number keeps its "(" area code
 #   bracket, an account's name no longer takes in the colon after its id, the handle written
 #   after it ("acct:x/This Is DFIR Two"), or stops at a space inside its id; an evidence item
 #   counsel reviewed shows as counsel's, not as an error.
-REPORT_VERSION = "0.42.0"
+REPORT_VERSION = "0.43.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
