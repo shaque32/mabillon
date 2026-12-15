@@ -56,6 +56,9 @@ def test_proposes_every_signed_claim_then_fills_and_labels_from_the_key(inputs, 
         # The product's own span check ran and kept every scripted claim.
         assert not result.drops
         assert sorted(c.text for c in result.claims) == sorted(g.text for g in gold)
+        # The CI walks pass --claims 20 (first-case.yml, clean-install.yml,
+        # windows-installer.yml): change them with the signed key.
+        assert len(gold) == 20
 
         ids = standin._gold_ids(conn)
         assert sorted(ids.values()) == sorted(g.claim_id for g in gold)

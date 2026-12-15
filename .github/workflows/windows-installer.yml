@@ -363,7 +363,7 @@ jobs:
               '--inputs', "$env:RUNNER_TEMP\fc\inputs", '--port', '8770', '--cloud-pause-after', '60' `
             -RedirectStandardOutput "$out\standin.log" -RedirectStandardError "$out\standin.err.log"
           python src/packaging/first_case_ui.py --base http://127.0.0.1:8770 --inputs "$env:RUNNER_TEMP\fc\inputs" `
-            --expect-pause --out $out
+            --expect-pause --claims 20 --out $out
           $failed = $LASTEXITCODE
           if (-not $standin.HasExited) { Stop-Process -Id $standin.Id -Force }
           Get-ChildItem "$out\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
