@@ -1175,3 +1175,77 @@ def test_the_cloud_choice_and_key_cannot_change_while_claims_are_proposed(tmp_pa
     job.end("done", "finished")
     post("/cloud/case", mode="local", csam="1")
     assert _cloud_entry(app)["csam"] is True
+
+
+class _ApiError(Exception):
+    """Stands in for an Anthropic SDK error: a class name and an HTTP status, as the SDK's have."""
+
+    def __init__(self, msg: str, status: int | None = None) -> None:
+        super().__init__(msg)
+        self.status_code = status
+
+
+def _named(name: str, msg: str, status: int | None = None) -> Exception:
+    return type(name, (_ApiError,), {})(msg, status)
+
+
+@pytest.mark.parametrize(
+    ("err", "words"),
+    [
+        (_named("AuthenticationError", "invalid x-api-key", 401), "did not accept the cloud key"),
+        (_named("PermissionDeniedError", "no access", 403), "refused this key"),
+        (
+            _named("BadRequestError", "You have reached your specified API usage limits", 400),
+            "reached its spending limit",
+        ),
+        (_named("BadRequestError", "Your credit balance is too low", 400), "spending limit"),
+        (_named("RateLimitError", "rate_limit_error", 429), "limiting how fast"),
+        (_named("InternalServerError", "overloaded", 529), "busy or down"),
+        (_named("APIConnectionError", "Connection error."), "could not reach Anthropic"),
+        (_named("APITimeoutError", "Request timed out."), "could not reach Anthropic"),
+        (_named("BadRequestError", "something else", 400), "the cloud call failed"),
+    ],
+)
+def test_a_failed_call_reads_in_plain_words_without_the_api_body(err, words):
+    plain = cloud.plain_failure(err)
+    assert words in plain
+    assert str(err) not in plain  # the API's body never reaches the screen
+    assert plain.endswith(
+        f"({type(err).__name__}"
+        + (f", HTTP {err.status_code})" if err.status_code is not None else ")")
+    )
+
+
+def test_a_pause_shows_the_plain_reason(case_db, fake_context):
+    err = cloud.CloudError(
+        "AuthenticationError: Error code: 401 - {'type': 'error'}",
+        sticky=True,
+        plain=cloud.plain_failure(_named("AuthenticationError", "bad key", 401)),
+    )
+    lab = stance_mod.create(case_db, model=FakeLocal([]), cloud_model=FakeCloud([err]))
+    with pytest.raises(CloudPaused) as caught:
+        lab.label(make_assumption("They met at the garage."), _cand())
+    msg = str(caught.value)
+    assert "did not accept the cloud key" in msg and "Error code" not in msg
+
+
+def test_no_key_names_no_variable_or_file(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(cloud.CloudConfigError) as caught:
+        cloud.load_config(tmp_path / "cloud.json")
+    msg = str(caught.value)
+    assert msg.startswith(cloud.NO_KEY)
+    assert cloud.KEY_ENV not in msg and "cloud.json" not in msg and "api_key" not in msg
+
+
+def test_a_key_saved_for_every_case_replaces_the_one_sealed_in_this_case(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    plain = tmp_path / "cloud.json"
+    dbp = _encrypted_case(tmp_path)
+    sealed = cloud.save_key("sk-ant-sealed-0123456789", plain, case_db=dbp)
+    assert sealed.exists()
+    assert cloud.save_key(KEY, plain, case_db=dbp, every_case=True) == plain
+    assert not sealed.exists()
+    assert cloud.load_config(plain, case_db=dbp).api_key == KEY
+    assert cloud.load_config(plain, case_db=_encrypted_case(tmp_path, "b")).api_key == KEY

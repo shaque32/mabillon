@@ -95,6 +95,11 @@ class CloudConfigError(RuntimeError):
     """No usable cloud key or config. The case runs on the local model instead."""
 
 
+# The start of the message when no key is saved anywhere. It reaches the examiner's screen (Set
+# up), the run's config and the report, so it names no variable or file; docs/install.md has those.
+NO_KEY = "no cloud key is saved yet"
+
+
 class CloudError(RuntimeError):
     """A cloud call that produced no answer. `sticky` failures (no network, a rejected key, the
     API down) pause the audit; the others (a refusal, an answer cut off) drop this label only.
@@ -104,16 +109,53 @@ class CloudError(RuntimeError):
     refusal, a cut-off answer), so its ids and raw text are logged like any answer's."""
 
     def __init__(
-        self, reason: str, *, sticky: bool, retryable: bool = False, response: Any = None
+        self,
+        reason: str,
+        *,
+        sticky: bool,
+        retryable: bool = False,
+        response: Any = None,
+        plain: str | None = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.sticky = sticky
         self.retryable = retryable
         self.response = response
+        # what the examiner reads when the audit pauses: what happened and what to do
+        self.plain = plain or reason
 
 
 RETRY_STATUS = frozenset({408, 409, 429})
+
+
+ASK_KEY_GIVER = "ask whoever gave you the key (Mabillon, for a pilot key)"
+
+
+def plain_failure(e: BaseException) -> str:
+    """One plain sentence for a failed API call: what happened and what the examiner can do,
+    then the error's type and HTTP status in brackets for support. Never the error's body."""
+    status = getattr(e, "status_code", None)
+    name = type(e).__name__
+    text = str(e).lower()
+    if status == 401 or name == "AuthenticationError":
+        say = (f"Anthropic did not accept the cloud key; it may be mistyped, turned off or "
+               f"expired. Save a new key in Set up, or {ASK_KEY_GIVER}")  # fmt: skip
+    elif status == 403 or name == "PermissionDeniedError":
+        say = f"Anthropic refused this key for this model; {ASK_KEY_GIVER}"
+    elif status == 402 or any(w in text for w in ("credit balance", "usage limit", "spend limit")):
+        say = (f"the cloud key reached its spending limit; {ASK_KEY_GIVER} to raise it, then "
+               "resume")  # fmt: skip
+    elif status == 429 or name == "RateLimitError":
+        say = "Anthropic is limiting how fast this key can send; wait a few minutes, then resume"
+    elif isinstance(status, int) and status >= 500:
+        say = "Anthropic's service is busy or down; wait a while, then resume"
+    elif "Connection" in name or "Timeout" in name:
+        say = "Mabillon could not reach Anthropic; check the internet connection, then resume"
+    else:
+        say = "the cloud call failed"
+    code = f", HTTP {status}" if isinstance(status, int) else ""
+    return f"{say} ({name}{code})"
 
 
 def is_retryable(e: BaseException) -> bool:
@@ -174,7 +216,7 @@ def load_config(path: Path | None = None, case_db: Path | None = None) -> CloudC
         or str(raw.get("api_key") or "").strip()
     )
     if not key:
-        raise CloudConfigError(f"no Anthropic key: set {KEY_ENV} or put api_key in {path}")
+        raise CloudConfigError(f"{NO_KEY}: paste it in Set up")
     model = str(raw.get("model") or DEFAULT_MODEL).strip()
     effort = str(raw.get("effort") or DEFAULT_EFFORT).strip()
     if effort not in EFFORTS:
@@ -234,11 +276,20 @@ def key_env_in_use() -> str:
     return paths.env_in_use("ANTHROPIC_API_KEY")
 
 
-def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None) -> Path:
+def save_key(
+    api_key: str,
+    path: Path | None = None,
+    case_db: Path | None = None,
+    *,
+    every_case: bool = False,
+) -> Path:
     """Save the key. In an encrypted case it is sealed under the case key, beside the case,
     and the plain config file is not touched; otherwise it goes in the expert's cloud config,
-    readable by this user only. Refused while $MABILLON_ANTHROPIC_API_KEY is set: that key wins,
-    so a saved one would never be used."""
+    readable by this user only. `every_case` puts it in the cloud config even from an encrypted
+    case, so every case on this computer without a key of its own uses it (a pilot key, pasted
+    once), and drops a key sealed in that case, which would otherwise win over the new one.
+    Refused while $MABILLON_ANTHROPIC_API_KEY is set: that key wins, so a saved one would never
+    be used."""
     from core import encryption
 
     if key_from_environment():
@@ -248,7 +299,8 @@ def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None
     key = api_key.strip()
     if not key:
         raise CloudConfigError("empty key")
-    if case_db is not None and encryption.is_encrypted_case(case_db):
+    encrypted = case_db is not None and encryption.is_encrypted_case(case_db)
+    if encrypted and not every_case:
         try:
             return encryption.seal_secret(case_db, CASE_SECRET, key)
         except (encryption.CaseLocked, encryption.EncryptionError) as e:
@@ -268,6 +320,8 @@ def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, path)
+    if encrypted and case_db is not None:  # the new key is for this case too
+        encryption.secret_path(case_db, CASE_SECRET).unlink(missing_ok=True)
     return path
 
 
@@ -362,7 +416,10 @@ class ClaudeModel:
             resp = client.messages.create(**self.request(prompt, schema))
         except Exception as e:  # noqa: BLE001 - network, key, rate limit, server: all sticky
             raise CloudError(
-                f"{type(e).__name__}: {e}", sticky=True, retryable=is_retryable(e)
+                f"{type(e).__name__}: {e}",
+                sticky=True,
+                retryable=is_retryable(e),
+                plain=plain_failure(e),
             ) from e
         elapsed = time.perf_counter() - start
         served = getattr(resp, "model", None)

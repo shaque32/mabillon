@@ -3616,7 +3616,7 @@ def cloud_section(
             anchor="cloud",
         ),
     ]
-    from core.llm.cloud import key_env_in_use, key_from_environment
+    from core.llm.cloud import NO_KEY, key_env_in_use, key_from_environment
 
     if key_problem is None and key_from_environment():
         out.append(
@@ -3635,25 +3635,37 @@ def cloud_section(
         out.append(
             "An Anthropic key is saved on this computer, not encrypted.</summary><p "
             "class='muted'>Every case without a key of its own uses it."
-            + (" Save a key below to seal one in this case instead." if encrypted else "")
+            + (
+                " To seal a key in this case instead, save it below for this case only."
+                if encrypted
+                else ""
+            )
             + "</p>"
         )
-    elif key_problem.startswith("no Anthropic key"):
+    elif key_problem.startswith(NO_KEY):
         out.append(
-            "No cloud key yet</summary><p class='muted'>Paste your firm's Anthropic key below.</p>"
+            "No cloud key yet</summary><p class='muted'>Paste the key Mabillon gave you below.</p>"
         )
     else:
         out.append(f"No usable cloud key</summary><p class='muted'>{e(key_problem)}.</p>")
     out.append(
         page.form(
             "/cloud/key",
-            "<div class='inline-actions'><input type='password' name='api_key' required "
-            "autocomplete='off' placeholder='sk-ant-...' aria-label='Your Anthropic API key'>"
-            f"<button type='submit'{off}>Save the key</button></div><p class='muted'>Your own "
-            "key, from your firm's Anthropic account (ask for zero data retention). In an "
-            "encrypted case it is saved in the case, encrypted with the case's key; otherwise only "
-            "on this "
-            "computer, readable by your user account. It is never shown again.</p>",
+            (
+                "<fieldset class='checks'><legend>Use it for</legend>"
+                "<label><input type='radio' name='scope' value='computer' checked> Every case "
+                "on this computer</label><label><input type='radio' name='scope' value='case'> "
+                "Only this case, encrypted with the case's key</label></fieldset>"
+                if encrypted
+                else ""
+            )
+            + "<div class='inline-actions'><input type='password' name='api_key' required "
+            "autocomplete='off' placeholder='sk-ant-...' aria-label='Cloud key'>"
+            f"<button type='submit'{off}>Save the key</button></div>"
+            "<p class='muted'>The key Mabillon gave you, or your firm's own key if its "
+            "Anthropic account has zero data retention in writing. For every case it is saved "
+            "on this computer, readable by your user account; for one encrypted case, inside "
+            "that case, encrypted. It is never shown again.</p>",
             back="/setup",
             anchor="cloud",
         )
