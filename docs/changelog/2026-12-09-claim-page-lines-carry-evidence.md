@@ -1,4 +1,4 @@
-## 2026-12-09: Claim page: the reason under the verdict, each assumption once with its evidence (#PR)
+## 2026-12-09: Claim page: the reason under the verdict, each assumption once with its evidence (#306)
 - Changed: Arsh, 2026-12-09: the single-claim page "has so much text". Screen only. The
   verdict's plain reasons (core/report/why.py) now show under the verdict instead of in a
   closed "Why" fold; a reason that only says a part is backed by the records or an expert
@@ -15,7 +15,7 @@
   counts the neighbours only, a repeated contact is called a contact (core's KIND_BY_PREFIX),
   and the sentence over a contradicted claim's cited records no longer says "that check" when
   several checks failed.
-- Where: branch claude/project-thread-sqrzcb
+- Where: PR #306
 - Verified: tests/test_screen_records.py (6 new tests), test_demo.py, test_review_screen.py,
   test_first_read_fixes.py, test_flags.py, test_withheld_rationale.py, test_why_lines.py,
   test_design_system.py, test_report_consistency.py pass locally; full `make check` in CI
