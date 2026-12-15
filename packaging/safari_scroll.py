@@ -87,12 +87,32 @@ class Driver:
     def type(self, el: str, text: str) -> None:
         self.s("POST", f"/element/{el}/value", {"text": text})
 
+    def keys(self, text: str) -> str | None:
+        """Type into whatever has focus, key by key (WebDriver actions): unlike typing into an
+        element, the driver does not scroll anything into view first. Returns safaridriver's
+        refusal instead of raising it, as try_click does."""
+        acts = [
+            a
+            for ch in text
+            for a in ({"type": "keyDown", "value": ch}, {"type": "keyUp", "value": ch})
+        ]
+        try:
+            self.s("POST", "/actions", {"actions": [{"type": "key", "id": "kb", "actions": acts}]})
+            self.s("DELETE", "/actions")
+        except urllib.error.HTTPError as err:
+            body = err.read().decode()[:300]
+            print(json.dumps({"keys": text, "error": str(err), "body": body}), flush=True)
+            return body or str(err)
+        return None
+
     def quit(self) -> None:
         try:
             self._call("DELETE", f"/session/{self.sid}")
         except Exception as err:  # noqa: BLE001 - the session may already be gone
             print(json.dumps({"quit": str(err)}), flush=True)
 
+
+TYPED = "Safari check: agreed"  # what step 5 types into each reason box
 
 STATE = """
 const h = decodeURIComponent(location.hash.slice(1));
@@ -213,6 +233,90 @@ def main() -> int:
                     "C09's row shows in the ledger after the form",
                     lambda s: 0 <= s["open_row"] and s["open_row"] + 40 <= s["ledger_h"],
                 )
+
+        # 5. Type a reason on a claim opened from the side ledger (#lg-<id> is the target).
+        #    Arsh, 2026-12-09: the page jumped to the top at the first key typed.
+        for claim, box_css in (
+            ("D03", "#agent input[name=reason]"),
+            ("C16", "form[action='/evidence/decide'] input[name=reason]"),
+        ):
+            d.get(demo + f"/claim?id={claim}#lg-{claim}")
+            sel = json.dumps(box_css)
+            placed = d.js(
+                f"const b = document.querySelector({sel}); if (!b) return null;"
+                " for (let x = b.closest('details'); x; x = x.parentElement.closest('details'))"
+                " x.open = true;"
+                " scrollBy(0, b.getBoundingClientRect().top - innerHeight / 2);"
+                " return Math.round(scrollY)"
+            )
+            box = d.find(box_css) if placed is not None else None
+            if box is None:
+                note(f"{claim} from the ledger: reason box", False, error="no reason box")
+                continue
+            # Focus the box without the driver's click: safaridriver scrolls an element into view
+            # before it clicks, honouring the page's scroll padding, so on the 2026-12-09 run the
+            # click itself moved the window (400 -> 115) before a key was typed. The box is
+            # already in view here, as it is when a person clicks it.
+            focused = d.js(
+                f"const b = document.querySelector({sel}); b.focus({{preventScroll: true}});"
+                " return document.activeElement === b"
+            )
+            before = note(
+                f"{claim} from the ledger: focus the reason box",
+                lambda s, y=placed, f=focused: f is True and y > 0 and abs(s["y"] - y) < 40,
+                placed=placed,
+                focused=focused,
+            )
+            # key by key into the focused box, so only Safari's own keeping of the caret in
+            # view can move the window (typing into an element scrolls it into view first)
+            refused = d.keys(TYPED)
+            time.sleep(0.5)
+            # the window staying still proves nothing unless the keys reached the box
+            value = d.js(f"return document.querySelector({sel}).value")
+            note(
+                f"{claim} from the ledger: typed a reason",
+                lambda s, y=before["y"], v=value, r=refused: (
+                    r is None and v == TYPED and s["y"] > 0 and abs(s["y"] - y) < 40
+                ),
+                value=value,
+                **({"error": refused} if refused else {}),
+            )
+
+        # 6. Accept with the reason box empty, on a claim opened from the ledger: the browser
+        #    shows the required box. Report only: no examiner has seen a jump here yet.
+        #    A fresh load first: step 5 left C16's box filled, and the same URL with only its
+        #    fragment would not reload, so the submit would send a real Accept.
+        d.get("about:blank")
+        d.get(demo + "/claim?id=C16#lg-C16")
+        placed = d.js(
+            "const b = document.querySelector("
+            "\"form[action='/evidence/decide'] input[name=reason]\");"
+            " if (!b) return {error: 'no reason box'};"
+            " for (let x = b.closest('details'); x; x = x.parentElement.closest('details'))"
+            " x.open = true;"
+            " b.value = '';"
+            " scrollBy(0, b.getBoundingClientRect().top - innerHeight / 2);"
+            " const k = b.form.querySelector('button[value=accepted]');"
+            " if (!k) return {error: 'no Accept button'};"
+            " window.__submitError = null;"
+            " setTimeout(() => { try { b.form.requestSubmit(k); }"
+            " catch (err) { window.__submitError = String(err); } }, 0);"
+            " return {placed: Math.round(scrollY)}"
+        )
+        time.sleep(1)
+        st = d.js(STATE)
+        err = d.js("return window.__submitError || null")
+        print(
+            json.dumps(
+                {
+                    "step": "C16 from the ledger: Accept with no reason (report only)",
+                    **(placed or {"error": "no result"}),
+                    **({"submit_error": err} if err else {}),
+                    **st,
+                }
+            ),
+            flush=True,
+        )
     finally:
         d.quit()
     print(json.dumps({"summary": {"steps": len(out), "landed_wrong": bad}}), flush=True)

@@ -22,13 +22,15 @@ one comment on the PR, and go on to the next PR.
 2. **CI green on the latest commit.** Every check run on the PR's current head commit has
    finished and passed. Required: the `checks` workflow (`make check` on Linux and Windows:
    lint, tests and the eval gate, which needs case01 accuracy of at least 0.80 and zero false
-   supported). `clean-install`, `windows-installer` and `dependency-audit` (pip-audit on the
-   installed packages) run only when the PR touches the paths in their workflow files'
-   `paths:` filters; when GitHub scheduled one on the head commit, it
-   must pass, and when it did not, do not wait for it. Pending checks mean wait, not merge. A
-   `make-check` run from the `pull_request` event shows as skipped on purpose (a branch of this
-   repository is checked by its `push` run); it is the `push` run on the same commit that must
-   pass.
+   supported). Its tests run in parts at once (2 on Linux, 4 on Windows); its last job,
+   `make-check (all parts, every test once)`, passes only when every part passed and the parts
+   together ran every collected test exactly once, so a green `checks` needs that job green.
+   `clean-install`, `windows-installer` and `dependency-audit` (pip-audit on the installed
+   packages) run only when the PR touches the paths in their workflow files' `paths:` filters;
+   when GitHub scheduled one on the head commit, it must pass, and when it did not, do not wait
+   for it. Pending checks mean wait, not merge. A `make-check` run (every part and the last job)
+   from the `pull_request` event shows as skipped on purpose (a branch of this repository is
+   checked by its `push` run); it is the `push` run on the same commit that must pass.
 3. **Up to date with main, no conflict.** The PR's head commit contains `main`'s current
    commit (GitHub does not show the branch as behind), and GitHub shows it can merge cleanly.
    CI on a branch tests only the branch, so a PR that is behind `main` was never tested with
