@@ -23,7 +23,10 @@
   written +1 and ten digits); another app's user id matches only exactly. `mabillon ufdr-check` reads
   call Type and Status on its own and checks each listed copy against the message kept (app
   with the chat's Source, id within its conversation unless a GUID or content:// row, attachment names
-  as the importer resolves them, MIME types and file bytes hashed from the package); a listed
+  as the importer resolves them, MIME types and file bytes hashed from the package; sender and
+  every recipient by the import's own rule; an SMS row only with an SMS copy and an MMS row with
+  an MMS one; a match with no id only within one chat; Received and Dialed read as Incoming and
+  Outgoing); a listed
   copy that is not in the package or was imported after all is a difference, so 0 differences
   means every listed entry was checked. A call that names no party at all (iOS 15: one
   Teams call) is now counted on the coverage page (`calls_with_no_party`), next to calls naming
