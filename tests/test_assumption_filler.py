@@ -5383,6 +5383,12 @@ def test_c11_s_call_row_is_refused_too(conn):
         ("At 7:58 p.m. on March 9, 2026, REYES answered PETROV's call.", {"answered", "'s call"}),
         ("At 7:58 p.m. on March 9, 2026, a call by PETROV reached REYES.", {"call by", "reached"}),
         ("At 7:58 p.m. on March 9, 2026, PETROV dialed REYES.", {"dialed"}),
+        # a bare possessive, one that ends the clause, a helper and a verb after a side
+        # (Claude review on #312)
+        ("REYES' call with PETROV was at about 7:58 p.m. on March 9, 2026.", {"' call"}),
+        ("At 7:58 p.m. on March 9, 2026, the call with PETROV was REYES's.", {"was 's"}),
+        ("At 7:58 p.m. on March 9, 2026, PETROV did call REYES.", {"did call"}),
+        ("At 7:58 p.m. on March 9, 2026, PETROV phones REYES.", {"phones"}),
     ],
 )
 def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, text, unread):
@@ -5391,7 +5397,18 @@ def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, tex
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     assert unread <= set(filler.unread_words(text, (), {"call"}))
     # ("answered" stays unread beside no tested length, as before)
-    assert not {"to", "outgoing", "dialed", "'s call", "call by", "its outgoing call"} & set(
+    assert not {
+        "to",
+        "outgoing",
+        "dialed",
+        "'s call",
+        "call by",
+        "its outgoing call",
+        "' call",
+        "was 's",
+        "did call",
+        "phones",
+    } & set(  # fmt: skip
         filler.unread_words(text, (), {"call", "direction"})
     )
 
@@ -5402,6 +5419,7 @@ def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, tex
         "At 7:58 p.m. on March 9, 2026, PETROV and REYES spoke by phone.",
         "At 7:58 p.m. on March 9, 2026, Item 1 logged a call between PETROV and REYES.",
         "At 7:58 p.m. on March 9, 2026, PETROV talked with REYES on their call.",
+        "Prior to 7:58 p.m. on March 9, 2026, PETROV and REYES spoke by phone.",
     ],
 )
 def test_a_direction_free_call_claim_reads_whole_on_a_call_row(conn, text):

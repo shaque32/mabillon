@@ -4723,11 +4723,28 @@ _CALL_DIRECTION_WORDS = frozenset(
 )
 # A side's own call ("ORLOV's call", "his call at 9:10 p.m.") or a call "by" a side says who
 # placed it as well; "their call" (both sides') and the phone's call log do not.
+# A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
+# one that ends its clause ("the call was REYES's"). A call verb after a helper ("PETROV did
+# call REYES") or right after a blanked side ("PETROV phones REYES") says who called too
+# (Claude review on #312).
 _CALL_DIRECTION_PHRASE_RE = re.compile(
-    r"(?:['\u2019]s|\b(?:his|her|its|my|your|our))\s+(?:[\w-]+\s+){0,3}?calls?\b"
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our))\s+(?:[\w-]+\s+){0,3}?calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
     r"\bcalls?\s+(?:[\w-]+\s+){0,3}?by\b"
-    r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)",
+    r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
+    r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"
+    r"(?:n['\u2019]t)?\s+(?:not\s+)?(?:call|phone|ring|dial|contact|reach)\b|"
+    r"(?:^|\s{2,})(?:calls|phones|rings|dials)\b"
+    r"(?!\s+(?:between|with|log|logs|history|records?|list)\b)",
+    re.IGNORECASE,
+)
+# Words with "to", "from" or "made" that say no direction ("prior to 7:58 p.m.", "calls were
+# made between them"): read as plain beside a call row (Claude review on #312).
+_DIRECTION_FREE_CALL_RE = re.compile(
+    r"\b(?:prior|up|next|close|due|according)\s+to\b|"
+    r"\b(?:made|placed|logged|recorded)\b(?=\s+between\b)",
     re.IGNORECASE,
 )
 
@@ -4750,6 +4767,9 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
         never.remove(_PASSIVE_TO_RE)
     elif "call" in tests:
         never.append(_CALL_DIRECTION_PHRASE_RE)
+        words = _blank(words, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(words)])
+        if phrases is not None:
+            phrases = _blank(phrases, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(phrases)])
     rest = words
     # `phrases` blanks at its own offsets only when it is `words` before blanking (same
     # length); otherwise its phrases are still reported, and only `words`' own are blanked

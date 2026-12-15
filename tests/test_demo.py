@@ -219,7 +219,11 @@ def test_the_presenter_accepts_d03s_proposal_on_its_card_and_the_next_audit_test
     assert _verdicts(conn)["D03"] == "unproven"  # nothing changes until the next audit
     pipeline.run_audit(conn, demo._components(conn, demo.load_gold()))
     st = claim_state(conn, "D03")
-    assert not st.untested and [a.id for a in st.assumptions] == x.assumption_ids
+    # the accepted rows, and the event code adds because no caller row reads "placed a call
+    # to" (filler 19, X6 R009)
+    ids = [a.id for a in st.assumptions]
+    assert not st.untested and set(x.assumption_ids) <= set(ids), (ids, x.assumption_ids)
+    assert all(i in x.assumption_ids or i.startswith("asm:D03:event:") for i in ids), ids
     assert "Proposed by agent, accepted by examiner (Test Expert)" in render_report(conn)
 
 

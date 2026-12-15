@@ -12,8 +12,11 @@
   (`_CALL_DIRECTION_WORDS`, `_CALL_DIRECTION_PHRASE_RE`): to, from, placed, place, places,
   placing, made, make, makes, making, outgoing, incoming, called, calling, phoned, phoning,
   dialed, dialled, rang, contacted, contacting, answered; a side's own call ("ORLOV's call",
-  "his/her/its/my/your/our call", not "their call" or the phone's "call log/history/records");
-  and "a call ... by X" (not "by phone"). No rules, contracts, schema or check changed.
+  "REYES' call", "his/her/its/my/your/our call", "the call was REYES's"; not "their call",
+  "there's a call" or the phone's "call log/history/records"); "a call ... by X" (not "by
+  phone"); a call verb after a helper ("did call", "would phone") or right after a side
+  ("PETROV phones REYES"). "prior to", "up to" and "made/placed between" stay plain. No rules,
+  contracts, schema or check changed.
 - Audit of the closed list for a call row with no direction row (validation overseer,
   2026-12-15). Kept plain, because none says who placed a call or how it ended:
   - Call words: call, calls, spoke, speak, speaks, spoken, talk, talks, talked; "exchanged",
@@ -40,8 +43,11 @@
     ("ORLOV and DIAZ spoke by phone at about 11:40 p.m.") still code-SUPPORTED; "DIAZ's call
     with ORLOV" held. R009 and the possessive test fail on main. Unit tests on the word gate,
     including v5 V063's wording shape, "answered PETROV's call", "a call by", "dialed", and
-    three direction-free controls. Five older tests that pinned direction words as plain beside a
-    call row with no caller row now give the caller row's "direction" or direction-free words.
+    three direction-free controls, plus the Claude review's wordings on #312. Older tests that
+    pinned direction words as plain beside a call row with no caller row now give the caller
+    row's "direction" or direction-free words (five), or leave the new event aside where they
+    test something else (tests/test_call_parties.py; the demo's D03, a communication claim
+    already unproven by rule 3e, now carries the event beside the accepted agent row).
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only
