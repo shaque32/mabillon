@@ -416,6 +416,15 @@ def _attachment_names(row: dict[str, Any]) -> list[str | None]:
     )
 
 
+def _copy_sides(want: dict[str, Any]) -> tuple:
+    """A message's sender and recipients as a copy is matched (rules.copy_key)."""
+    party = want["party"]
+    return (
+        rules.copy_key(party["sender"]),
+        sorted({rules.copy_key(r) for r in party["recipients"]}, key=str),
+    )
+
+
 def held_twice_problems(
     held: dict[str, str],
     by_loc: dict[str, dict[str, Any]],
@@ -443,13 +452,16 @@ def held_twice_problems(
             why = "the two apps differ"
         elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
             why = "a sender, recipient or direction cannot be worked out"
-        elif wc["party"] != wk["party"]:
+        elif _copy_sides(wc) != _copy_sides(wk):
             why = "the senders or recipients differ"
-        elif wc["direction"] != wk["direction"]:
+        elif (wc["direction"], sorted(wc.get("alternatives", {}))) != (
+            wk["direction"],
+            sorted(wk.get("alternatives", {})),
+        ):
             why = "the two directions differ"
         elif _attachment_names(c) != _attachment_names(k):
             why = "the attachments differ"
-        elif c.get("deleted_state") != k.get("deleted_state"):
+        elif rules.record_state(c) != rules.record_state(k):
             why = "the record states differ"
         elif (tc := _utc(c)) is None or (tk := _utc(k)) is None:
             why = "a time without an offset cannot be compared"
@@ -626,10 +638,13 @@ def check_message(
         return out
     mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
     want = rules.message(row, chat, own)
-    if "if_unknown" in want and direction == "unknown":
-        # only a record later in the file names the owner: the importer had not met it yet
-        want = want["if_unknown"]
-        out["notes"].append("unknown_before_the_owner_was_named")
+    alts = want.get("alternatives")
+    if alts and direction in alts:
+        # the owner only a mark elsewhere could name: any direction it allows is accepted
+        want = {**want, "direction": direction, "party": alts[direction]}
+        out["notes"].append("direction_owner_only_named_elsewhere")
+    elif alts:
+        want = {**want, "direction": set(alts)}
     _compare("source_ref", (f"msg:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (mid, sid, sha[1]), out)
     recips = sorted(
         {
@@ -816,7 +831,6 @@ def check_ufdr(
             "plain_python": plain_python(python), "i1": why, "i2": dict(why), "i6": i6,
         }  # fmt: skip
     rep = repeats(rows)
-    own = rules.owners(rows)
     order = draw(rows, seed)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
@@ -826,6 +840,9 @@ def check_ufdr(
     if after_import is not None:
         after_import(db, order)
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        held = (_coverage(conn).get("ufdr") or {}).get("held_twice") or {}
+        # marks on repeats and listed copies are never the importer's (it takes them back)
+        own = rules.owners(rows, frozenset(rep) | frozenset(held))
         i1 = ufdr_counts(conn, rows, rep, own)
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
         version = _coverage(conn).get("importer_version")

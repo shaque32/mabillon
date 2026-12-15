@@ -41,13 +41,12 @@ Rules, field by field:
   states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status only
   received, incoming / sent, outgoing). A message's Type is not read for its direction (its
   Type is the kind of message, Sms or Mms). Else outgoing when the sender is the phone's owner,
-  incoming when there is a sender and a recipient is the owner, else unknown. The owner is a
-  party marked IsPhoneOwner, or one whose app and identifier are the phone's own (`owners`):
-  a UserAccount's (its Username, else its first UserID entry, else its first other entry, with
-  the account's Source as app), or those of any party the file marks IsPhoneOwner anywhere.
-  The importer meets a flagged party only as it reads the file, so a message whose owner only
-  a later record names may be stored as unknown: that is accepted (and counted), with the
-  party values worked out for an unknown direction; never a direction the other way. Without
+  incoming when there is a sender and a recipient is the owner, else unknown, with the owner
+  as the importer has met it by this record (Owners): a UserAccount's app and identifier (its
+  Username, else its first UserID entry, else its first other entry), a party this record marks
+  IsPhoneOwner, or one an earlier record marks on a sender, recipient, caller or callee side.
+  When that leaves it unknown but a mark elsewhere in the file could make a side the owner, each
+  direction such a mark allows is accepted, and the record counted as weakly checked. Without
   `owners`, a direction only other records could settle is not checked.
 - direction (call): Direction, Type and Status read together; a call kind (Voice, Video,
   FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states incoming,
@@ -320,64 +319,97 @@ def account_ident(row: dict[str, Any]) -> str | None:
 
 
 class Owners:
-    """The phone's own accounts as (app, identifier), from the plain rows alone: those of its
-    UserAccount records (`accounts`, known before any record is mapped), and those of any party
-    the file marks IsPhoneOwner (`flagged`), with the place in the file (`order`) of the first
-    record the importer makes an account from it in: a message's sender or recipients, a call's
-    caller or callee. A flag on any other party (a chat participant who is no recipient) has no
-    place: the importer may never meet it, so it never makes "unknown" wrong."""
+    """The phone's own accounts, from the plain rows alone.
+
+    - `accounts`: (app, identifier) of its UserAccount records, known before any record is
+      mapped.
+    - `first`: (app, identifier) of each party the file marks IsPhoneOwner on a side the
+      importer makes an account from (a message's sender or recipients, a call's caller or
+      callee), with the place (`order`) of the first record, not a repeat or a listed copy,
+      that does so: from there on the importer knows it.
+    - `anywhere`: every identifier, and name ("name:" + name) of a party with none, the file
+      marks IsPhoneOwner anywhere, copies, embedded messages and chat participants included,
+      in any app: who could be the owner by a mark the importer meets in a way not restated
+      here (a name-only party's account, an embedded original, a copy taken back)."""
 
     def __init__(
-        self, accounts: set[tuple[str, str]], flagged: dict[tuple[str, str], tuple | None]
+        self,
+        accounts: set[tuple[str, str]],
+        first: dict[tuple[str, str], tuple],
+        anywhere: set[str],
     ) -> None:
         self.accounts = accounts
-        self.flagged = flagged
-
-    def __contains__(self, item: object) -> bool:
-        return item in self.accounts or item in self.flagged
+        self.first = first
+        self.anywhere = anywhere
 
     def known_before(self, item: tuple[str, str], order: tuple) -> bool:
         """Whether the importer has met this owner before the record at `order`."""
         if item in self.accounts:
             return True
-        first = self.flagged.get(item)
-        return first is not None and first < order
+        at = self.first.get(item)
+        return at is not None and at < order
+
+    def possible(self, p: dict[str, Any]) -> bool:
+        """Whether some mark in the file could make this party the owner."""
+        if p["owner"]:
+            return True
+        if p["ident"] is not None:
+            return p["ident"] in self.anywhere or any(p["ident"] == i for _a, i in self.accounts)
+        return p["name"] is not None and f"name:{p['name']}" in self.anywhere
 
 
-def owners(rows: dict[str, list[dict[str, Any]]]) -> Owners:
-    """The phone's own accounts, from the plain rows alone."""
+def _all_parties(m: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every party in a model and the models it holds, at any depth."""
+    out: list[dict[str, Any]] = []
+    for slot in (m.get("models") or {}).values():
+        for x in [*(slot.get("many") or []), *([slot["one"]] if slot.get("one") else [])]:
+            if (pt := party(x)) is not None:
+                out.append(pt)
+            out += _all_parties(x)
+    return out
+
+
+def owners(rows: dict[str, list[dict[str, Any]]], skip: frozenset[str] = frozenset()) -> Owners:
+    """The phone's own accounts. `skip`: locators of records the importer does not map as
+    records of their own (repeats, listed copies), whose marks it never keeps."""
     accounts: set[tuple[str, str]] = set()
     for a in rows.get("accounts", []):
         ident = account_ident(a)
         if ident is not None:
             accounts.add((slug(text(a.get("fields") or {}, "source") or "unknown"), ident))
-    flagged: dict[tuple[str, str], tuple | None] = {}
+    first: dict[tuple[str, str], tuple] = {}
+    anywhere: set[str] = set()
 
-    def saw(app: str, ps: list[dict[str, Any]], order: tuple | None) -> None:
+    def saw(app: str, ps: list[dict[str, Any]], order: tuple) -> None:
         for p in ps:
             if p["owner"] and p["ident"] is not None:
                 k = (slug(app), p["ident"])
-                was = flagged.get(k)
-                if k not in flagged or (order is not None and (was is None or order < was)):
-                    flagged[k] = order
+                if k not in first or order < first[k]:
+                    first[k] = order
+
+    def mark(ps: list[dict[str, Any]]) -> None:
+        for p in ps:
+            if p["owner"]:
+                anywhere.add(p["ident"] if p["ident"] is not None else f"name:{p['name']}")
 
     chats = {c["locator"]: c for c in rows.get("chats", [])}
+    for c in chats.values():
+        mark(_all_parties(c))
     for r in rows.get("messages", []):
+        mark(_all_parties(r))
+        if r["locator"] in skip:
+            continue
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
-        app = message_app(r, chat)
-        order = tuple(r.get("order") or ())
         sender, recips, _counterpart = _sides(r, chat)
-        saw(app, ([sender] if sender else []) + recips, order)
-        saw(app, parties(r, "from", "to", "parties", "participants"), None)
-        if chat:
-            saw(app, parties(chat, "participants"), None)
+        saw(message_app(r, chat), ([sender] if sender else []) + recips, tuple(r["order"]))
     for r in rows.get("calls", []):
-        app = text(r.get("fields") or {}, "source") or "unknown"
-        order = tuple(r.get("order") or ())
+        mark(_all_parties(r))
+        if r["locator"] in skip:
+            continue
         caller, callee = _call_sides(r, call_direction(r.get("fields") or {}))
-        saw(app, [p for p in (caller, callee) if p], order)
-        saw(app, parties(r, "from", "to", "parties"), None)
-    return Owners(accounts, flagged)
+        app = text(r.get("fields") or {}, "source") or "unknown"
+        saw(app, [p for p in (caller, callee) if p], tuple(r["order"]))
+    return Owners(accounts, first, anywhere)
 
 
 def _sides(
@@ -414,21 +446,34 @@ def message(
     own: Owners | None = None,
 ) -> dict[str, Any]:
     """Expected values of one message (not an embedded one) from its dump row, for a chat's
-    message its chat's dump row, and the phone's own accounts (`owners`). When only a party
-    flagged elsewhere in the file makes the direction, "if_unknown" holds what the message
-    should say if the importer stored it as unknown (Owners)."""
-    full = _message(row, chat, own, early=False)
-    if own is not None:
-        early = _message(row, chat, own, early=True)
-        if early["direction"] == "unknown" and full["direction"] != "unknown":
-            full["if_unknown"] = early
-    return full
+    message its chat's dump row, and the phone's own accounts (`owners`).
+
+    The direction is the one stated, else the one the owner the importer has met by then makes
+    (UserAccount records, this record's marks, marks on earlier records' sides). When those
+    leave it unknown but a mark elsewhere could make the sender or a recipient the owner,
+    "alternatives" maps each direction the importer may then store (unknown, and outgoing or
+    incoming as such a mark allows) to the parties the message should have with it: the check
+    accepts any of them and counts the record as weakly checked."""
+    m = _message(row, chat, own)
+    if own is None or m["direction"] != "unknown":
+        return m
+    sender, recips, _counterpart = _sides(row, chat)
+    alts = {"unknown": m["party"]}
+    if sender and own.possible(sender):
+        alts["outgoing"] = _message(row, chat, own, force="outgoing")["party"]
+    if sender and any(own.possible(p) for p in recips):
+        alts["incoming"] = _message(row, chat, own, force="incoming")["party"]
+    if len(alts) > 1:
+        m["alternatives"] = alts
+    return m
 
 
 def _message(
-    row: dict[str, Any], chat: dict[str, Any] | None, own: Owners | None, early: bool
+    row: dict[str, Any],
+    chat: dict[str, Any] | None,
+    own: Owners | None,
+    force: str | None = None,
 ) -> dict[str, Any]:
-    """With `early`, the owner is only what the importer had met before this record."""
     f = row.get("fields") or {}
     app = message_app(row, chat)
     order = tuple(row.get("order") or ())
@@ -436,14 +481,11 @@ def _message(
     def is_owner(p: dict[str, Any]) -> bool:
         if p["owner"]:
             return True
-        if own is None:
-            return False
-        k = (slug(app), p["ident"])
-        return own.known_before(k, order) if early else k in own
+        return own is not None and own.known_before((slug(app), p["ident"]), order)
 
     sender, recips, counterpart = _sides(row, chat)
 
-    direction: str = message_direction(f) or ""
+    direction: str = force or message_direction(f) or ""
     if not direction:
         if sender and is_owner(sender):
             direction = "outgoing"
@@ -474,6 +516,33 @@ def _message(
         "party": party_value,
         **time(f, TS),
     }
+
+
+def copy_key(ident: str | None) -> str | None:
+    """An identifier as a held-twice copy is matched (docs/ingest/ufdr_check.md): an e-mail in
+    lower case; a phone number by its digits, the 1 dropped from one written + and 11 digits
+    starting 1; anything else as written. (The importer does this on SMS and native apps only;
+    here on every app, which can only accept more pairs, never fail one it made.)"""
+    if ident is None:
+        return None
+    if "@" in ident:
+        return ident.strip().lower()
+    if re.fullmatch(r"\+?[\d\s().-]+", ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
+    return ident
+
+
+def record_state(row: dict[str, Any]) -> str | None:
+    """The record's state as written (attribute, else field), stripped, lower case."""
+    attrs = row.get("attrs") or {}
+    state = attrs.get("deleted_state")
+    if state is None:
+        state = attrs.get("deleted")
+    if state is None:
+        state = text(row.get("fields") or {}, "deleted_state", "deletedstate", "recordstatus")
+    return None if state is None else state.strip().lower()
 
 
 def _call_sides(

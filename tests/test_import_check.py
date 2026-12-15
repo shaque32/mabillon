@@ -192,7 +192,7 @@ def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
     assert calls["Call[5]"]["party"] == {"caller": None, "callee": None}
     assert calls["Call[4]"]["party"] == {"caller": SAM[0], "callee": None}
     own = import_rules.owners(rows)
-    assert ("Telegram", "tg-owner") in own and ("Native Messages", OWNER[0]) in own
+    assert ("Telegram", "tg-owner") in own.accounts and ("Native Messages", OWNER[0]) in own.first
     tg = import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"], own)
     assert tg["direction"] == "outgoing"  # the owner only by its UserAccount
     assert import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"])["direction"] == (
@@ -514,7 +514,7 @@ def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
     locs = {x["locator"] for x in r["i2"]["records"]}
     assert {"Chat[1]/messages[1]", "Chat[1]/Extra[1]", "Call[2]"} <= locs
     # stored as unknown: the owner was named only after it, which is accepted and counted
-    assert r["i2"]["per_kind"]["message"]["notes"] == {"unknown_before_the_owner_was_named": 1}
+    assert r["i2"]["per_kind"]["message"]["notes"] == {"direction_owner_only_named_elsewhere": 1}
 
 
 def test_a_model_without_a_type_takes_its_model_types(tmp_path):
@@ -573,3 +573,59 @@ def test_a_plain_reader_failure_keeps_the_timing_and_runs_nothing_else(tmp_path,
     r = json.loads((out / "result.json").read_text("utf-8"))
     assert r["pass"] is None and r["verdict"].startswith("I6 only; I1 and I2 not run")
     assert r["i6"]["import_seconds"] >= 0 and r["i1"]["pass"] is None
+
+
+def _owner_case(tmp_path: Path, *chats: str) -> dict:
+    return _run(tmp_path, write_package(tmp_path / "w.ufdr", report_xml({"Chat": list(chats)})))
+
+
+def test_owner_marks_the_importer_meets_another_way_are_accepted(tmp_path):
+    """A name-only party flagged once, and an owner flagged only on an embedded original: the
+    importer may store the later unflagged messages as outgoing; accepted, counted as weak."""
+    me_named, me_plain = (None, "Me", True), (None, "Me", False)
+    embedded = model("InstantMessage", one("From", party("tg-me", None, True)),
+                     field("Body", "original"), id="e1")  # fmt: skip
+    holder = model("InstantMessage", one("From", party(*JO_TG)), field("Body", "fwd"),
+                   ts_field("TimeStamp", T2),
+                   one("EmbeddedInstantMessage", embedded, "InstantMessage"), id="h1")  # fmt: skip
+    r = _owner_case(
+        tmp_path,
+        _chat("n", "Telegram", [JO_TG], _msg("named", T2, frm=me_named, to=(JO_TG,)),
+              _msg("again", T2, frm=me_plain, to=(JO_TG,))),
+        _chat("e", "Telegram", [JO_TG], holder,
+              _msg("from me", T2, frm=("tg-me", None, False), to=(JO_TG,))),
+    )  # fmt: skip
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+
+
+def test_a_copy_written_with_and_without_plus_one_is_one_message(tmp_path):
+    """The Android stores write one number both ways; the importer drops the copy, and the
+    check agrees it says what the message kept says. Record states compare in any case."""
+    jo_plain = ("5550100002", "Jo", False)
+    r = _owner_case(
+        tmp_path,
+        _chat("53", "Native Messages", [OWNER, JO],
+              _msg("same", T1B, Identifier="content://sms/48", Type="Sms", Folder="Inbox")),
+        _chat("53", "Native Messages", [OWNER, jo_plain],
+              model("InstantMessage", one("From", party(*jo_plain)),
+                    many("To", [party(*OWNER)]), field("Body", "same"),
+                    ts_field("TimeStamp", T1B), field("Type", "Sms"), field("Folder", "Inbox"),
+                    id="m-copy", deleted_state="intact ")),
+    )  # fmt: skip
+    assert r["i1"]["types"]["Chat"]["skipped"] == {"held_twice": 1}, r["i1"]["types"]["Chat"]
+    assert r["i1"]["held_twice_problems"] == [] and r["i1"]["pass"]
+
+
+def test_a_mark_on_a_dropped_copy_never_makes_unknown_wrong(tmp_path):
+    flagged = (OWNER[0], None, True)
+    unflagged = (OWNER[0], None, False)
+    r = _owner_case(
+        tmp_path,
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=unflagged, to=(JO,), Identifier="content://sms/9", Type="Sms",
+                   Folder="Sent")),
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=flagged, to=(JO,), Type="Sms", Folder="Sent")),
+        _chat("x", "Native Messages", [JO], _msg("later", T2, frm=unflagged, to=(JO,))),
+    )  # fmt: skip
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]

@@ -39,9 +39,11 @@
   a shifted UTC time) are each caught; a time the rules cannot read leaves the field not met. Not
   run on any public, held-out or sealed package: the scored run is a fresh session's, on the
   merged commit.
-- Open: LEAPP I2 (field sample) not built. A message stored as unknown because only a later
-  record names the owner is accepted and counted (`unknown_before_the_owner_was_named`): the
-  importer reads owner flags in file order; one an earlier record named is wrong. A time that
+- Open: LEAPP I2 (field sample) not built. Message direction is strict when stated, or when the
+  owner is one the importer has met by then (UserAccount, this record's marks, an earlier
+  record's sender, recipient, caller or callee); when only a mark elsewhere could name a side
+  the owner (later in the file, a name-only party, an embedded original), each direction it
+  allows is accepted and counted (`direction_owner_only_named_elsewhere`, weakly checked). A time that
   is no real date is not checked (the field then not met). If the plain reader fails, the
   result keeps I6 and says I1 and I2 were not run. The UFDR importer refuses a package with a record
   model that has no type attribute (its two reads count it differently): safe (nothing

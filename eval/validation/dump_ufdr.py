@@ -19,8 +19,10 @@ Each row also carries, for the import check (eval/validation/import_check.py):
   chat's Messages field (`Chat[3]/Messages[17]`);
 - "fields": every simple field of the model, by name as written, with its first value's text
   exactly as written ("" for an empty value, None for a field with no value);
-- "models": every model field, by name as written (Parties, From, To, Entries, Attachments...):
-  "many" for a multiModelField, "one" for a modelField, each model with its type and "fields".
+- "attrs": the model's attributes (id, deleted_state...);
+- "models": every model field, by name as written (Parties, From, To, Entries, Attachments,
+  an embedded message...): "many" for a multiModelField, "one" for a modelField, each model
+  with its type, "fields" and its own "models".
 These are read here from the XML alone, never from Mabillon's importer.
 """
 
@@ -82,15 +84,18 @@ def fields(m):
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelField (of one written twice, the last), and "one", the first model of its
-    modelField (of one written twice, the last that holds a model); each model with its type
-    and fields."""
+    modelField (of one written twice, the last that holds a model); each model with its type,
+    fields and model fields."""
     out = {}
     for c in m:
         tag = t(c)
         name = c.get("name") or ""
         if tag not in ("multiModelField", "modelField") or name.lower() in skip:
             continue
-        ms = [{"type": x.get("type"), "fields": fields(x)} for x in c.findall(NS + "model")]
+        ms = [
+            {"type": x.get("type"), "fields": fields(x), "models": models(x)}
+            for x in c.findall(NS + "model")
+        ]
         slot = out.setdefault(name, {"many": None, "one": None})
         if tag == "multiModelField":
             slot["many"] = ms
@@ -101,7 +106,13 @@ def models(m, skip=()):
 
 def plain(m, locator, order, skip=()):
     """The keys every row carries for the import check."""
-    return {"locator": locator, "order": order, "fields": fields(m), "models": models(m, skip)}
+    return {
+        "locator": locator,
+        "order": order,
+        "attrs": dict(m.attrib),
+        "fields": fields(m),
+        "models": models(m, skip),
+    }
 
 
 def message(m, chat=None, related=False):
