@@ -69,7 +69,7 @@ def test_whole_output_dropped_is_recorded():
 
 
 def test_duplicates_dropped_and_empty_paragraph_skipped():
-    item = {"text": "Claim.", "claim_type": "event", "span": "None of them"}
+    item = {"text": "None of them mention money.", "claim_type": "event", "span": "None of them"}
     ex, model = extractor({"claims": [item, item]})
     empty = PARA.model_copy(update={"id": "para:gd1:6", "text": "  "})
     assert len(ex.extract([PARA, empty])) == 1
@@ -173,3 +173,69 @@ def test_a_claim_with_a_long_quote_is_kept():
         }
     )
     assert [c.text for c in ex.extract([para])] == [claim]
+
+
+# ---------------------------------------------------------------- Grok review of #305, round 1
+
+NAMED = GovDocParagraph(
+    id="para:gd1:7",
+    govdoc_id="gd1",
+    page=1,
+    para_no=7,
+    label="7",
+    char_start=0,
+    char_end=120,
+    text="7. On March 5, 2026, PETROV sent REYES a message from the Item 1 phone. At 9:05 p.m. "
+    'the subject wrote "ok" to the other phone.',
+)
+
+
+def _claims(*texts: str, span: str = "PETROV sent REYES a message") -> dict:
+    return {"claims": [{"text": t, "claim_type": "communication", "span": span} for t in texts]}
+
+
+def test_a_claim_naming_a_handle_file_or_sender_the_paragraph_never_wrote_is_dropped():
+    """An invented handle, app, file or sender passed extraction and Accept all (Grok round 1
+    on #305); each is dropped as "name not in paragraph". A faithful claim is kept."""
+    faithful = "On March 5, 2026, PETROV sent REYES a message from the Item 1 phone."
+    ex, _ = extractor(
+        _claims(
+            "On March 5, 2026, PETROV sent REYES a message from Item 1 on Signal from"
+            " @northstar_ops.",
+            "On March 5, 2026, PETROV sent REYES a message with the file dropbox_map.jpg.",
+            faithful,
+        )
+    )
+    assert [c.text for c in ex.extract([NAMED])] == [faithful]
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['@northstar_ops', 'Signal']",
+        "name not in paragraph: ['dropbox_map.jpg']",
+    ]
+
+
+def test_an_invented_sender_with_a_real_quote_and_time_is_dropped():
+    """The paragraph says only "the subject": a claim that names a sender is not the
+    affidavit's claim, even with the quote and time it really printed."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:8",
+            "text": '8. At 9:05 p.m. the subject wrote "ok" to the other phone.',
+        }
+    )
+    kept = 'At 9:05 p.m. the subject wrote "ok" to the other phone.'
+    ex, _ = extractor(_claims('REYES sent "ok" at 9:05 p.m.', kept, span="the subject wrote"))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert [d.reason for d in ex.drops] == ["name not in paragraph: ['REYES']"]
+
+
+def test_an_unclosed_or_single_quoted_invented_quote_is_dropped():
+    ex, _ = extractor(
+        _claims(
+            'PETROV sent REYES a message "meet me at the garage',
+            "PETROV sent REYES a message reading 'meet me at the garage'.",
+            "PETROV's message to REYES came from the Item 1 phone.",
+        )
+    )
+    kept = [c.text for c in ex.extract([NAMED])]
+    assert kept == ["PETROV's message to REYES came from the Item 1 phone."]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 2

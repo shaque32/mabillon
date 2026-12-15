@@ -19,6 +19,14 @@
   On the 1,026 development proposals of the 2026-12-15 check (two v1.0 passes on case01, 03-06,
   plus x4a and x4b), (1) drops 0 (396 carry a quote; 4 that capitalize a quote opening the
   claim are kept by the first-letter rule) and (2) alters 0 (no model claim reached 600).
+  After the Grok review (round 1): (3) a claim that names a handle, email address, file name,
+  or capitalized or all-capitals word (a person, account, app, phone or month; a sentence's
+  first word too, unless a common opener such as "On" or "The") that its paragraph does not
+  write is dropped, "name not in paragraph", so a model following v1.1's "name the record"
+  cannot add a sender, app, account or file the document never gave; (4) the quote check also
+  fails an unclosed double quote and checks single-quoted spans of three or more words. On the
+  same 1,026 proposals, (3) drops 4 (all "Items" opening a sentence whose paragraph says it
+  otherwise) and (4) drops 0.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
   `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 79 passed,
@@ -33,8 +41,8 @@
   (#301) stays the code-side protection whatever the prompt does. Wording caveats from the
   Claude review, left as signed (Arsh's exact wording is final): "every claim must say which
   record it is about on its own" sits beside "do not add facts", so with only one paragraph in
-  view the model may name a sender or app the paragraph does not (code checks quotes, numbers
-  and the span, not names); "type by the strongest thing it says" sets no order between
+  view the model may name a sender or app the paragraph does not (now dropped by code, (3)
+  above; a name written elsewhere in the same paragraph still passes); "type by the strongest thing it says" sets no order between
   identity, role, event and content_meaning; "one checkable fact" now sits beside "keep one
   record's details together"; "I believe" kept verbatim gives first-person claims. The
   re-measure on the sealed set will show which of these matter.

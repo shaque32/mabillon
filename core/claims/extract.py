@@ -51,17 +51,76 @@ def _plain(s: str) -> str:
     return " ".join(s.translate(_APOSTROPHES).split())
 
 
+# a single-quoted span of three or more words; an apostrophe inside a word ("REYES's") is
+# not a quote mark, so a mark counts only with no letter or digit on its outer side
+_SINGLE_QUOTE = re.compile(r"(?<![\w])['‘]([^'‘’\n]*?\s[^'‘’\n]*?\s[^'‘’\n]*?)['’](?![\w])")
+_DOUBLE_MARKS = re.compile(r"[\"“”]")
+
+
 def quotes_in(text: str, paragraph: str) -> bool:
-    """True if every double-quoted span in the claim appears in the paragraph character for
-    character (line breaks, spacing and apostrophe style aside, and the case of its first
-    letter, which a claim opening on the quote capitalizes): a claim never quotes words the
-    document did not write."""
+    """True if every quoted span in the claim appears in the paragraph character for character
+    (line breaks, spacing and apostrophe style aside, and the case of its first letter, which a
+    claim opening on the quote capitalizes): a claim never quotes words the document did not
+    write. Double quotes must pair up (an unclosed quote fails), and a single-quoted span of
+    three or more words is checked too."""
     para = _plain(paragraph)
 
     def found(q: str) -> bool:
         return q in para or (q[:1].swapcase() + q[1:]) in para
 
-    return all(found(_plain(m.group(1))) for m in _CLAIM_QUOTE.finditer(text))
+    if len(_DOUBLE_MARKS.findall(text)) % 2:
+        return False
+    spans = [m.group(1) for m in _CLAIM_QUOTE.finditer(text)]
+    spans += [m.group(1) for m in _SINGLE_QUOTE.finditer(_CLAIM_QUOTE.sub(" ", text))]
+    return all(found(_plain(q)) for q in spans)
+
+
+_HANDLE = re.compile(r"@[\w.]*\w|\b[\w.+-]+@[\w-]+(?:\.\w+)+")
+_FILE_NAME = re.compile(
+    r"\b[\w-]+\.(?:jpe?g|png|heic|heif|gif|mp4|mov|webp|pdf|docx?|txt|opus|m4a|mp3|aac|amr|wav|3gp)\b",
+    re.IGNORECASE,
+)
+_NAME = re.compile(r"\b[A-Z][\w-]*(?:[.'’][A-Za-z][\w-]*)*")
+_SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|\(\s*)$")
+# words a claim may open a sentence with in capitals though its paragraph never writes them;
+# any other word opening a sentence is checked like a name ("REYES sent ...")
+_OPENERS = frozenset(
+    "a an the this that these those it its he she they his her their there here on at in from "
+    "to after before during between within over under by with without about approximately "
+    "around nearly almost shortly later earlier each all both no none neither either some "
+    "several one two three four five six seven eight nine ten of for when while once then also "
+    "only every any".split()
+)
+
+
+def names_not_in(text: str, paragraph: str) -> list[str]:
+    """The names a claim writes that its paragraph does not: handles and email addresses, file
+    names, and capitalized or all-capitals words (people, accounts, apps, phones, months), also
+    at the start of a sentence unless the word is a common opener ("On", "The", "After").
+    Compared case-insensitively with spacing folded; quoted words are left to quotes_in. A
+    claim never names a party, account, app or file the document did not write (Grok review
+    of #305: an invented name passed extraction and the Accept all guard)."""
+    para = _plain(paragraph).casefold()
+    rest = _SINGLE_QUOTE.sub(" ", _CLAIM_QUOTE.sub(" ", text))
+
+    def written(word: str) -> bool:
+        w = _plain(word).casefold()
+        return re.search(rf"(?<![\w@]){re.escape(w)}(?![\w])", para) is not None
+
+    out: list[str] = []
+    for m in (*_HANDLE.finditer(rest), *_FILE_NAME.finditer(rest)):
+        if not written(m.group(0)):
+            out.append(m.group(0))
+    rest = _FILE_NAME.sub(" ", _HANDLE.sub(" ", rest))
+    for m in _NAME.finditer(rest):
+        word = re.sub(r"['’]s$", "", m.group(0)).rstrip(".")
+        if len(word) < 2:
+            continue
+        if word.casefold() in _OPENERS and _SENTENCE_START.search(rest[: m.start()]):
+            continue
+        if not written(word):
+            out.append(word)
+    return list(dict.fromkeys(out))
 
 
 def span_in(span: str, paragraph: str) -> bool:
@@ -209,6 +268,11 @@ class LocalClaimExtractor:
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
                 )
+                continue
+            missing = names_not_in(text, paragraph.text)
+            if missing:
+                reason = f"name not in paragraph: {missing[:5]}"
+                self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
             invented = digit_runs(text) - digit_runs(paragraph.text)
             if invented:
