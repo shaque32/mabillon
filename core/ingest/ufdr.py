@@ -73,8 +73,9 @@ IMPORTER_NAME = "ufdr"
 # 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
 # missed (cellebrite 0.4.0); a message held twice (the same message id, or Google Messages' copy
 # of a message-store row) is imported once, and one that may be held twice is flagged (_Copy).
-# 0.4.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
-IMPORTER_VERSION = "0.4.1"
+# 0.4.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2:
+# call kinds skipped and disagreeing direction columns read as no direction (shared mapper).
+IMPORTER_VERSION = "0.4.2"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
