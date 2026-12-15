@@ -17,6 +17,10 @@
   phone"); a call verb after a helper ("did call", "would phone") or right after a side
   ("PETROV phones REYES"). "prior to", "up to" and "made/placed between" stay plain. No rules,
   contracts, schema or check changed.
+  Also: `make eval` now runs `make eval-signed-cases`, case03 to case06 on their signed
+  assumption sheets, model-free with no expert, scored report only against their signed gold
+  (not gated, about 15 s). Before, `make eval` ran case01 and case02 only, so three wrong
+  checked Supported on case03 showed nowhere (validation overseer, 2026-12-15).
 - Audit of the closed list for a call row with no direction row (validation overseer,
   2026-12-15). Kept plain, because none says who placed a call or how it ended:
   - Call words: call, calls, spoke, speak, speaks, spoken, talk, talks, talked; "exchanged",
@@ -62,14 +66,25 @@
     signed case03 C04's sheet holds a time row only, so the model-free run still gives C04
     code-supported against its gold unproven, as on main; that is the sheet, not the filler.
   - `make eval` identical to main. v5 replay results are regression evidence only.
+  - `make eval-signed-cases` on this branch: case03 accuracy 0.71, false supported 3 (C03, C04,
+    C17, gold unproven, the same as main); case04 0.69, case05 0.67, case06 0.62, 0 false
+    supported each.
 - Open: claims about a call that state its direction now need a caller row to be code-checked;
   the caller forms code reads ("X placed a call to Y", "X called Y") make one, but "the call from
   A to B" and "A's call to B" are not caller forms yet (a separate PR with its own replay will
   add them; that only adds a row that reads direction). A timing claim about a call with only
   the phone's side and the other party ("Item 1 ... to DIAZ") gets no caller row while the
   phone's owner is not one of the time row's parties.
+  `make eval-signed-cases` prints case03's 3 false Supported until the signed sheet or the rules
+  change: C04's sheet has a time row and no caller row; C03 and C17 pass their sender rows on
+  the device-owner stipulation while another message says someone else held the phone. A real
+  model run of case03 (2026-12-15, one pass) held all three, C03 by luck. Nothing here changes
+  them.
 - Affects: capabilities (fewer code-checked call claims, no wrong ones from this path);
   customer-facing claims unchanged; no privacy or performance change.
 - Status doc: pending: in the assumption filler section, change "filler 18" to "filler 19" and
   add "beside a call row with no caller row, words that say which way the call went keep a
-  core event (an expert carries the direction)".
+  core event (an expert carries the direction)". In "Merge gate (model-free, `make eval`)",
+  after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
+  with no expert, report only (not gated); case03 reports 3 false supported (C03, C04, C17),
+  case04 to case06 0."

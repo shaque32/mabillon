@@ -1,6 +1,6 @@
 PY ?= python3
 
-.PHONY: install lint fmt test changelog eval eval-model-free eval-case02 eval-fake eval-real eval-hostile validation-card check synth fixtures report stancedata
+.PHONY: install lint fmt test changelog eval eval-model-free eval-case02 eval-signed-cases eval-fake eval-real eval-hostile validation-card check synth fixtures report stancedata
 
 install:
 	$(PY) -m pip install -e ".[dev]"
@@ -31,7 +31,7 @@ ASSUMPTION_SPEC ?= $(if $(wildcard eval/gold/case01/assumptions.jsonl),eval/gold
 # false supported on case01. The unreviewed run (0 supported by design) is reported beside it,
 # then the red-team run, which fails if a structurally blocked claim goes supported, then
 # case02, reported and never gated (it gates paying pilots, not merges).
-eval: eval-model-free eval-hostile eval-case02
+eval: eval-model-free eval-hostile eval-case02 eval-signed-cases
 
 eval-model-free:
 	$(PY) -m eval.run_pipeline --mode model-free --assumption-spec $(ASSUMPTION_SPEC) --repeat
@@ -45,6 +45,18 @@ CASE02_GOLD ?= $(if $(wildcard eval/gold/case02/gold.jsonl),eval/gold/case02/gol
 eval-case02:
 	$(PY) -m eval.run_pipeline --case case02 --mode model-free
 	$(PY) -m eval.run_eval --case eval/gold/case02 --gold $(CASE02_GOLD) --predictions eval/out/case02/model_free/predictions.jsonl --report-only
+
+# case03 to case06 on their signed sheets: model-free, no expert, report only (not gated).
+# The stand-in labeler finds no counter-records, so these show what the checks alone decide.
+SIGNED_CASES ?= case03 case04 case05 case06
+eval-signed-cases:
+	@for c in $(SIGNED_CASES); do \
+		echo "== $$c (signed sheet, model-free, no expert, report only)"; \
+		$(PY) -m eval.run_pipeline --case $$c --mode model-free --expert none \
+			--assumption-spec eval/gold/$$c/assumptions.jsonl --out eval/out/$$c/signed_sheet || exit 1; \
+		$(PY) -m eval.run_eval --case eval/gold/$$c --gold eval/gold/$$c/gold.jsonl \
+			--predictions eval/out/$$c/signed_sheet/predictions.jsonl --report-only || exit 1; \
+	done
 
 # The pipeline on the eval stand-ins from eval/pipeline_fakes.py; not gated.
 eval-fake:
