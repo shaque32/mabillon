@@ -27,7 +27,7 @@
   because its importer leaves the phone's call app off the read-in-full list when it holds such
   a row, and that guard is kept. This change closes the gap for any source stored as a full
   extraction, and for the whole-phone counts planned under policy P3.
-- Where: local only (patch for a PR after #287; the branch is held by #287)
+- Where: PR #308 (branch claude/project-thread-1zc31o)
 - Verified: tests/checks/test_sideless_calls.py, plus one call-only absence built by the filler
   in tests/test_fill_absence.py:
   - Every one fails on #287's head and passes now, except the controls: "at least" unchanged, a
