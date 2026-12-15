@@ -250,7 +250,11 @@ from core.zones import given_zones
 #   bracket, an account's name no longer takes in the colon after its id, the handle written
 #   after it ("acct:x/This Is DFIR Two"), or stops at a space inside its id; an evidence item
 #   counsel reviewed shows as counsel's, not as an error.
-REPORT_VERSION = "0.43.0"
+# 0.44.0 (#300, after 0.43.0 of #299): a claim's paragraph is read whole across a page break.
+#   Its heading names every page it is printed on ("pages 3 to 4") and carries the page-break
+#   note when the join or the end is a layout guess, and a Timeline time names the page it is
+#   printed on.
+REPORT_VERSION = "0.44.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
