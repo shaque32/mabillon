@@ -199,7 +199,10 @@ def _files(folder: Path, skip: Path | None = None) -> list[Path]:
 
 
 def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_nothing(
-    capfd,  # first: pytest keeps what it captures in a temporary file, made before the sandbox
+    # capsys, not capfd: capfd keeps what it captures in a temporary file, which lands in the
+    # sandbox's temp folder and which Windows will not let the scan open. Mabillon writes its
+    # output through sys.stdout and sys.stderr (the Windows Mabillon.log replaces those).
+    capsys,
     sandbox,
     no_network,
     inputs,  # noqa: F811 - the module fixture
@@ -288,7 +291,7 @@ def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_not
     assert attempts == []
     assert built == []
     # 2. The streams the apps keep in Mabillon.log hold no case text.
-    out, err = capfd.readouterr()
+    out, err = capsys.readouterr()
     assert "mabillon serve: GET /claim" in (out + err).splitlines()  # the request log was captured
     streams = (out + err).encode("utf-8")
     assert _found(streams, markers) == []
@@ -565,7 +568,7 @@ def test_a_certificate_named_in_ssl_cert_file_never_lets_a_proxy_read_a_request(
             conn.settimeout(10)
             try:
                 with server_context.wrap_socket(conn, server_side=True) as tls:
-                    read.append(tls.recv(4096))  # only after the client trusted the handshake
+                    read.append(tls.recv(4096))  # a request comes only if the client trusted it
             except OSError:
                 pass  # the client refused the certificate
 
@@ -590,7 +593,9 @@ def test_a_certificate_named_in_ssl_cert_file_never_lets_a_proxy_read_a_request(
     finally:
         thread.join(20)
         listener.close()
-    assert read == []
+    # Windows' verifier (truststore) checks the chain just after the handshake and then closes
+    # the connection, so the stand-in may see a handshake and an empty read; never a request.
+    assert b"".join(read) == b""
 
 
 def test_the_cloud_client_trusts_the_computers_certificate_store():
