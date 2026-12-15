@@ -220,6 +220,9 @@ class MessageRec:
     recipient_idents: list[str] = field(default_factory=list)
     att_written: tuple[tuple[str, str | None], ...] = ()  # sorted (name, MIME), as written
     ident: str | None = None  # the Identifier field (message id, GUID or content:// row)
+    # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
+    # importer's _kind reads it)
+    kind: str = ""
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -652,6 +655,9 @@ class Tally:
             att_written=tuple(sorted(f.att_written, key=repr)),
             att_full=list(f.att_full),
             ident=_text(f.fields.get("identifier")),
+            kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
+            .strip()
+            .lower(),
             body_written=body is not None,
             parties_written=(
                 tuple((p[0], p[1], p[3]) for p in senders),
@@ -830,13 +836,26 @@ _UNANSWERED_STATUS = (
 _NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
 
 
+_CALL_WORDS = {
+    "incoming": "incoming",
+    "received": "incoming",
+    "outgoing": "outgoing",
+    "dialed": "outgoing",
+    "dialled": "outgoing",
+    "missed": "missed",
+}
+
+
 def call_direction(x: CallRec) -> str | None:
-    """The direction a call's own fields state: Direction (else Type) Incoming, Outgoing or
-    Missed; an Incoming call whose Type or Status says it was missed, declined or never
-    connected is missed; one they say was blocked, sent to voicemail or answered elsewhere
-    states none. Rejected or Declined alone states none. None when nothing states one."""
-    stated = (x.direction or "").lower().split(" ")[0]
-    if stated not in ("incoming", "outgoing", "missed"):
+    """The direction a call's own fields state: Direction (else Type) Incoming or Received,
+    Outgoing or Dialed, or Missed; an Incoming call whose Type or Status says it was missed,
+    declined or never connected is missed; one they say was blocked, sent to voicemail or
+    answered elsewhere states none. Rejected or Declined alone states none. None when nothing
+    states one."""
+    first = (x.direction or "").lower().split(" ")[0]
+    # the words the importer reads as a direction, Received and Dialed included (Claude review)
+    stated = _CALL_WORDS.get(first)
+    if stated is None:
         return None
     if stated == "incoming":
         squeezed = [re.sub(r"[\s_\-]+", "", (v or "").lower()) for v in x.answered]
@@ -1005,31 +1024,50 @@ def _held_twice(conn: sqlite3.Connection, src: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in held.items()} if isinstance(held, dict) else {}
 
 
-def _number(ident: str | None) -> str | None:
-    """An identifier compared as one number when it is a phone number: its digits, a number
-    written +1 and ten digits without its country code 1."""
+# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail; any
+# other app's identifiers are compared exactly as written, as the import does.
+_PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
+
+
+def _party(ident: str | None, app: str | None) -> str | None:
+    """An identifier as a copy must repeat it, by the import's rule, read independently: on the
+    phone's own messaging a phone number by its digits (a number written +1 and ten digits
+    without its country code 1) and an e-mail address in lower case; anything else, and any
+    other app's identifier, exactly as written."""
     if ident is None:
         return None
+    if (app or "").strip().lower() not in _PHONE_TEXT_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
     if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
         digits = re.sub(r"\D", "", ident)
         plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
         return digits[1:] if plus_one else digits
-    return ident.strip().lower()
+    return ident
 
 
-_STORE_ROW = re.compile(r"content://(?:sms|mms)/(\d+)")
+_STORE_ROW = re.compile(r"content://(sms|mms)/(\d+)")
 
 
-def _same_id(a: str | None, b: str | None) -> bool:
-    """Whether two Identifiers can name one message: the same id, or Google Messages'
-    content://sms|mms/N and the store's row N, or such a row and a store SMS that writes none.
-    Two messages with no id at all are never a copy (the import never pairs them)."""
+def _same_id(x: MessageRec, k: MessageRec) -> bool:
+    """Whether two messages' Identifiers can name one message, as the import keys them: the
+    same id; Google Messages' content://sms/N or content://mms/N and the store's SMS or MMS row
+    N (sms with SMS, mms with MMS); or content://sms/N and a store SMS that writes no id. Two
+    messages with no id at all are never a copy (the import never pairs them)."""
+    a, b = x.ident, k.ident
     if a is None and b is None:
         return False
     if a is None or b is None:
-        return _STORE_ROW.fullmatch(a or b or "") is not None
-    row_a, row_b = _STORE_ROW.fullmatch(a), _STORE_ROW.fullmatch(b)
-    return a == b or (row_a is not None and row_a[1] == b) or (row_b is not None and row_b[1] == a)
+        row = _STORE_ROW.fullmatch(a or b or "")
+        bare = x if a is None else k
+        return row is not None and row[1] == "sms" and bare.kind == "sms"
+    if a == b:
+        return True
+    return any(
+        r is not None and r[2] == other.ident and other.kind == r[1]
+        for r, other in ((_STORE_ROW.fullmatch(a), k), (_STORE_ROW.fullmatch(b), x))
+    )
 
 
 def _norm_state(state: str | None) -> str | None:
@@ -1077,6 +1115,8 @@ def _att_signature(t: Tally, x: MessageRec) -> tuple[object, ...] | None:
 
 def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
     """Whether two messages in report.xml say the same, as a copy must (see compare)."""
+    # a UTC time on both sides, as the import compares them: the UFDR import reads no report
+    # zone, so a time written without an offset has none and is never matched as a copy
     tx, tk = iso_utc(x.ts_raw), iso_utc(k.ts_raw)
     if tx is None or tk is None:
         return False
@@ -1087,23 +1127,26 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
     ids = (x.ident or "", k.ident or "")
     scoped = not any(_GUID.fullmatch(i) or _STORE_ROW.fullmatch(i) for i in ids)
     sig_x = _att_signature(t, x)
+    app = _app_of(t, x)
     return (
         # the record state and recovery marks are evidence: a copy that differs in them, or
         # was recovered by carving or decoded with less than high confidence, is kept
         _norm_state(x.state) == _norm_state(k.state)
         and x.recovery == k.recovery == (False, False)
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
-        and _app_of(t, x) == _app_of(t, k)  # the same app, a chat's Source included
-        and _same_id(x.ident, k.ident)
-        and (not scoped or x.ident is None or _thread_of(t, x) == _thread_of(t, k))
-        and x.body == k.body
-        and _number(x.sender) == _number(k.sender)
-        # stated recipients, by number; one with none stated is matched by app and id
+        and app == _app_of(t, k)  # the same app, a chat's Source included
+        and _same_id(x, k)
+        # an app's own message number, or a match with no id on one side (by its words, as the
+        # import's text key), holds only within one conversation (Claude review on #297)
         and (
-            not x.recipients
-            or not k.recipients
-            or sorted(map(_number, x.recipients)) == sorted(map(_number, k.recipients))
+            not (scoped or x.ident is None or k.ident is None)
+            or _thread_of(t, x) == _thread_of(t, k)
         )
+        and x.body == k.body
+        and _party(x.sender, app) == _party(k.sender, app)
+        # the stated recipients, all of them, as the import compares them
+        and sorted(_party(r, app) or "" for r in x.recipients)
+        == sorted(_party(r, app) or "" for r in k.recipients)
         # attachments by name as the importer reads it, MIME type and the file's own bytes
         and sig_x is not None
         and sig_x == _att_signature(t, k)

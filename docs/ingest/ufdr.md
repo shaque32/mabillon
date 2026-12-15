@@ -1,6 +1,6 @@
 # Cellebrite UFDR import (unverified)
 
-Importer: `core/ingest/ufdr.py` (`UfdrImporter`, importer `ufdr` 0.3.2). It implements
+Importer: `core/ingest/ufdr.py` (`UfdrImporter`, importer `ufdr` 0.4.0). It implements
 `EvidenceImporter` and writes the same canonical rows as the Excel and PDF importers, through
 the same record mapping in `core/ingest/cellebrite_common.py`, so retrieval, checks, rules, the
 review screen and the report work unchanged.

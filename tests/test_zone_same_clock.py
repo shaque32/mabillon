@@ -6,7 +6,7 @@ only. None of these tests use that phone's zone names: they use other pairs.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -139,3 +139,52 @@ def test_a_record_outside_the_zone_rows_stretches_the_span(tmp_path: Path) -> No
     conn = _db()
     LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
     assert conn.execute("SELECT timezone FROM devices").fetchall() == [(None,)]
+
+
+def test_same_clock_ends_when_a_change_falls_in_a_spans_last_fraction_of_a_second() -> None:
+    # Claude review on #297: the last step ran under a second past a daylight-time change, the
+    # search for the change rounded down to the step's start, and the loop never ended.
+    change = _at(2024, 3, 10, 7)  # US daylight time begins (07:00 UTC)
+    first = change - timedelta(hours=1, microseconds=500_000)
+    last = change + timedelta(microseconds=200_000)
+    assert same_clock(["America/New_York", "America/Toronto"], first, last) is True
+    assert same_clock(["America/New_York", "America/Chicago"], first, last) is False
+
+
+@pytest.mark.parametrize("bad", ["9999-12-31T12:00:00Z", "2400-01-01T00:00:00Z"])
+def test_a_record_with_a_bad_far_date_sets_no_zone_and_never_fails_the_import(
+    tmp_path: Path, bad: str
+) -> None:
+    # Claude review on #297: a 9999 date overflowed the span and failed the import; a date
+    # centuries away made the check walk centuries.
+    lv = _phone(
+        [("2024-03-01T00:00:00Z", "Asia/Kolkata"), ("2024-03-02T00:00:00Z", "Asia/Calcutta")]
+    )
+    lv.add(
+        "get_sms_mms",
+        **{"Date": bad, "Type": "Received", "Address": "+19195550111", "Body": "far",
+           "MSG ID": "98", "Thread ID": "9"},
+    )  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    assert conn.execute("SELECT timezone FROM devices").fetchall() == [(None,)]
+
+
+def test_a_name_seen_only_undated_is_never_passed_over_as_not_the_last() -> None:
+    # Claude review on #297: iOS's Last Bootstrap Timezone has no time, so the name on the latest
+    # dated row is not known to be the name recorded last.
+    from core.ingest.leapp import _one_clock
+
+    conn = _db()
+    device = {
+        "timezone": None,
+        "zones_not_read": {},
+        "zones_seen": [
+            {"zone": "Asia/Kolkata", "rows": 1, "first": None, "last": None, "tables": ["t"]},
+            {"zone": "Asia/Calcutta", "rows": 1, "first": "2024-03-01T00:00:00Z",
+             "last": "2024-03-01T00:00:00Z", "tables": ["p"]},
+        ],
+    }  # fmt: skip
+    assert _one_clock(conn, "none", device) is True
+    assert device["timezone"] == "Asia/Calcutta"  # first by name, not "recorded last"
+    assert device["same_clock"]["chosen_by"] == "first_by_name"

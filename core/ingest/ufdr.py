@@ -1811,8 +1811,12 @@ class _RecordMapper:
         # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
         dropped = [x for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop]
-        # an account a dropped copy alone marked as the phone owner's is not the owner's
-        for aid in {a for x in dropped for a in x.owners}:
+        made = {a for x in dropped for a in x.accounts}
+        used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
+        gone = made - used
+        # an account a dropped copy alone marked as the phone owner's is not the owner's; one
+        # that is not stored at all is counted only as such, below (Claude review on #297)
+        for aid in {a for x in dropped for a in x.owners} - gone:
             w.owner_accounts.discard(aid)
             # not owner before this row, so the row alone made it dirty: the next batch must
             # not write the mark (Claude review on #297)
@@ -1827,10 +1831,7 @@ class _RecordMapper:
             names_ = w.account_names.get(aid)
             if names_ and name in names_:
                 names_.remove(name)
-        made = {a for x in dropped for a in x.accounts}
-        if made:
-            used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
-            gone = made - used
+        if gone:
             for aid in gone:
                 w.accounts.pop(aid, None)
                 w.account_names.pop(aid, None)

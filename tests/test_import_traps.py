@@ -963,6 +963,8 @@ def test_an_account_only_a_dropped_copy_names_as_the_owner_is_not_stored(tmp_pat
     assert len(p["ufdr"]["held_twice"]) == 1
     assert _device_of(conn, "5550100002") == []
     assert p["counts"]["accounts_only_on_messages_held_twice"] == 1
+    # counted once, as not stored, never also as stored without its owner mark (Claude review)
+    assert "owner_marks_only_on_messages_held_twice" not in p["counts"]
 
 
 def test_an_owner_mark_a_kept_message_also_gives_survives(tmp_path):
@@ -1010,3 +1012,83 @@ def test_ufdr_check_leaves_an_encrypted_attachment_unhashed(tmp_path):
     d = ufdr_check.run(path).shareable
     (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
     assert held["compared"] == 1 and held["differ"] == 0
+
+
+# ------------------------------------------- ufdr-check after the Claude review on ca2c2d6
+
+
+def test_ufdr_check_compares_a_received_call_the_status_says_was_missed(tmp_path):
+    path = write_package(
+        tmp_path / "r.ufdr",
+        report_xml({"Call": [_call("Received", "Missed"), _call("Dialed", "Established")]}),
+    )
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
+    assert got == ["missed", "outgoing"]
+    d = ufdr_check.run(path).shareable
+    (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
+    assert check["compared"] == 2 and check["differ"] == 0
+
+
+def test_held_copies_whose_times_have_no_offset_are_both_kept_and_the_check_agrees(tmp_path):
+    """The UFDR import reads no report zone, so a time without an offset has no UTC time and is
+    never matched as a copy: both are imported, and ufdr-check finds no difference."""
+    naive = "2022-11-08 19:13:49.317"
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat("53", _text("How are you?", naive, "content://sms/48")),
+        _native_chat("53", _text("How are you?", naive)),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert p["counts"]["times_without_offset"] == 2
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_never_pairs_an_mms_row_with_an_sms_copy(tmp_path, monkeypatch):
+    """Planted fault: Google Messages' content://sms/5 listed as a copy of the store's MMS row 5."""
+    from core.ingest import ufdr
+
+    def wrong(self, keys, me):
+        others = [c for v in self.copy_index.values() for c in v]
+        return (others[0] if others else None), None
+
+    monkeypatch.setattr(ufdr, "_indexed", lambda ident, kind: True)
+    monkeypatch.setattr(ufdr._RecordMapper, "_find_copy", wrong)
+    path = write_package(
+        tmp_path / "k.ufdr",
+        report_xml(
+            {
+                "Chat": [
+                    _native_chat("53", _text("ok", T1, "5", "Mms")),
+                    _native_chat("53", _text("ok", T1B, "content://sms/5")),
+                ]
+            }
+        ),
+    )
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1
+
+
+def test_ufdr_check_reads_an_app_sender_exactly_as_written(tmp_path, monkeypatch):
+    """Planted fault: a Telegram message from 'jo' listed as a copy of one from 'Jo'. Only the
+    phone's own messaging reads numbers and addresses loosely, as the import does."""
+    from core.ingest import ufdr
+
+    def wrong(self, keys, me):
+        others = [c for v in self.copy_index.values() for c in v]
+        return (others[0] if others else None), None
+
+    monkeypatch.setattr(ufdr, "_indexed", lambda ident, kind: True)
+    monkeypatch.setattr(ufdr._RecordMapper, "_find_copy", wrong)
+    tg = _native_chat(
+        "a",
+        _text("ok", T1, "5", "Text", frm=("Jo", "Jo", False)),
+        _text("ok", T1B, "5", "Text", frm=("jo", "Jo", False)),
+        app="Telegram",
+    )
+    path = write_package(tmp_path / "s.ufdr", report_xml({"Chat": [tg]}))
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1

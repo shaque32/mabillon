@@ -446,7 +446,14 @@ def build(  # noqa: ANN001
                         f"--phone-zone: the extraction records {ph.source_id}'s zone ({recorded}),"
                         f" not {ph.zone}"
                     )
-                log(f"{ph.source_id}: the package records the zone given ({recorded})")
+                if same and ph.zone != recorded:
+                    log(
+                        f"{ph.source_id}: the zone given ({ph.zone}) is one of the names the"
+                        f" phone recorded ({', '.join(seen)}), the same clock over its records;"
+                        f" read as {recorded}"
+                    )
+                else:
+                    log(f"{ph.source_id}: the package records the zone given ({recorded})")
             elif recorded and len(seen) > 1:
                 # Several names, one clock over the phone's records: the importer set the zone
                 # and the coverage page names every one (leapp._one_clock).

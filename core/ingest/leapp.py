@@ -2055,7 +2055,7 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     this reader cannot read, or a phone with no dated record keep the zone unset, as before.
 
     The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
-    no dated zone rows, goes to the name first in alphabetical order). Every name stays in
+    a name with no dated row, sends it to the name first in alphabetical order). Every name stays in
     zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
     True when the zone was set."""
     names = [z["zone"] for z in device["zones_seen"]]
@@ -2071,24 +2071,35 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     times = [t for t in (_parse_utc(w) for w in ends) if t is not None]
     if not times:
         return False
-    first, last = min(times) - _DAY, max(times) + _DAY
-    if not same_clock(names, first, last):
+    try:
+        first, last = min(times) - _DAY, max(times) + _DAY
+    except OverflowError:  # a record dated at the very edge of the calendar (year 1 or 9999)
         return False
-    # max keeps the first of equals, so a tie goes to the name first in alphabetical order
+    # a span over 100 years holds a bad time, not a span to read zones over: the zone stays
+    # unset, as before, and the check never walks centuries (Claude review on #297)
+    if last - first > _LONGEST_SPAN or not same_clock(names, first, last):
+        return False
+    # The name on the latest dated zone row, when every name has a dated row and one is
+    # latest; else the first name in alphabetical order. A name seen only undated (iOS's Last
+    # Bootstrap Timezone) may be the latest, so no name is called the last then (Claude review
+    # on #297).
     by_name = sorted(device["zones_seen"], key=lambda z: z["zone"])
-    chosen = max(by_name, key=lambda z: z["last"] or "")
-    lasts = [z["last"] for z in by_name if z["last"] == chosen["last"]]
-    device["timezone"] = chosen["zone"]
+    latest = max((z["last"] or "" for z in by_name), default="")
+    at_latest = [z for z in by_name if z["last"] == latest]
+    by_time = all(z["last"] for z in by_name) and len(at_latest) == 1
+    device["timezone"] = (at_latest[0] if by_time else by_name[0])["zone"]
     device["same_clock"] = {
         "names": sorted(names),
         "first": _iso(first),
         "last": _iso(last),
-        "chosen_by": "recorded_last" if chosen["last"] and len(lasts) == 1 else "first_by_name",
+        "chosen_by": "recorded_last" if by_time else "first_by_name",
     }
     return True
 
 
 _DAY = timedelta(days=1)
+# The longest span of dated records _one_clock reads zones over (since 1970 is 57 years).
+_LONGEST_SPAN = timedelta(days=100 * 366)
 
 
 def _parse_utc(text: str) -> datetime | None:

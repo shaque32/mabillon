@@ -324,8 +324,10 @@ name as a link to another. So `Asia/Calcutta` and `Asia/Kolkata` are one clock, 
 since 1976), but not over 1974, when the US kept daylight time in winter and Ontario did not.
 `America/New_York` and `America/Chicago` never are. A change that a zone makes and undoes within
 one hour is not looked for; no zone has done that. The zone stored is the name the phone recorded
-last (its latest dated zone row; a tie, or no dated row, goes to the first name in alphabetical
-order), never a name it did not record. `leapp.device.same_clock` keeps the names, the span and
+last (its latest dated zone row; a tie, or a name with only undated rows such as iOS's Last
+Bootstrap Timezone, sends it to the first name in alphabetical order), never a name it did not
+record. A span over 100 years (a record with a bad date) or one at the calendar's edge sets no
+zone. `leapp.device.same_clock` keeps the names, the span and
 how the name was chosen, and the coverage page shows an info item naming every name
 (`leapp_timezone_same_clock`). A zone value this reader cannot read, or a phone with no dated
 record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a

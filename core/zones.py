@@ -17,6 +17,7 @@ reader of a phone's zone goes through device_zones, so a stated zone is read eve
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from datetime import datetime, timedelta
@@ -133,7 +134,8 @@ def _first_change(z: ZoneInfo, lo: datetime, hi: datetime) -> datetime:
     """The first whole second after lo at which zone z's offset differs from its offset at lo
     (one is known to exist by hi)."""
     before = lo.astimezone(z).utcoffset()
-    a, b = 0, int((hi - lo).total_seconds())
+    # rounded up, so a change in the last fraction of a second of the step is still found
+    a, b = 0, math.ceil((hi - lo).total_seconds())
     while b - a > 1:
         mid = (a + b) // 2
         if (lo + timedelta(seconds=mid)).astimezone(z).utcoffset() == before:
@@ -153,6 +155,10 @@ def same_clock(names: list[str], first: datetime, last: datetime) -> bool:
     zones = [z for z in (_zone(n) for n in names) if z is not None]
     if len(zones) != len(names) or len(zones) < 2 or first > last:
         return False
+    # whole seconds, widened outward: offsets change only on whole seconds
+    first = first.replace(microsecond=0)
+    if last.microsecond:
+        last = last.replace(microsecond=0) + timedelta(seconds=1)
     t, prev = first, _offsets(zones, first)
     if len(set(prev)) != 1:
         return False
@@ -166,8 +172,8 @@ def same_clock(names: list[str], first: datetime, last: datetime) -> bool:
             # every change of this zone inside the step, not only the first
             while lo < nxt and lo.astimezone(z).utcoffset() != cur[i]:
                 at = _first_change(z, lo, nxt)
-                if len(set(_offsets(zones, at))) != 1:
-                    return False
+                if at <= lo or len(set(_offsets(zones, at))) != 1:
+                    return False  # (at <= lo cannot happen on whole seconds; never loop)
                 lo = at
             # a change and its undoing inside one step is not looked for (see _STEP)
         t, prev = nxt, cur
