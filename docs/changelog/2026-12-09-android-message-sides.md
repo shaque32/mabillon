@@ -2,7 +2,7 @@
 - Changed: the v5 accuracy diagnosis (2026-12-08) found that every received Android SMS and MMS
   (1,164 on v5's Android 14 phone) stores no receiver, because ALEAPP never names the phone's own
   line, so the time check held any quoted message from the phone's contacts open, and that a sent
-  MMS's From (the phone's own number) was an account tied to no one. Time check 1.2.0 to 1.3.0
+  MMS's From (the phone's own number) was an account tied to no one. Time check 1.2.1 to 1.3.0
   (`core/audit/checks/timing.py`, `owners_messages` in `_common.py`): a message the phone recorded
   as received, with a sender and no stored receiver, is to the phone's owner when the phone's one
   confirmed device_owner stipulation makes one of the claim's two parties its owner and the
