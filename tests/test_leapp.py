@@ -681,6 +681,29 @@ _NOT_OWN = {
            "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"})],
         "is_also_a_correspondent",
     ),
+    # Grok review on 495a8b6: a From without its area code, a correspondent with it
+    "from without area code": (
+        [_mms("78", "Sent", "123-0031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "+15551230031",
+           "MSG ID": "907", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    "eight digit from": (
+        [_mms("78", "Sent", "51230031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "5551230031",
+           "MSG ID": "908", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    "nine digit from, google sender": (
+        [_mms("78", "Sent", "551230031", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15551230031", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "32"})],
+        "is_also_a_correspondent",
+    ),
     # a short code is no phone line
     "short code": ([_mms("78", "Sent", "72345", "+15550000003")], [], "not_a_number"),
     # a correspondent stored without its area code
@@ -2655,3 +2678,39 @@ def test_every_sent_mms_from_flag_has_words_on_the_coverage_page() -> None:
     flags = set(re.findall(r'"(sent_mms_from_[a-z_]+)"', src))
     assert len(flags) == 5, flags
     assert flags <= set(_FLAG_WORDS)
+
+
+def test_a_message_table_that_cannot_be_read_marks_no_sent_mms_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Grok review on 495a8b6 (#307): fail closed when the correspondents cannot be read
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000041", "+15550000003"))
+    rows = leapp.Lava.rows
+
+    def broken(self: leapp.Lava, art: leapp.Artifact):  # type: ignore[no-untyped-def]
+        if art.key == "get_googleMessages" and broken.armed:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        return rows(self, art)
+
+    broken.armed = False  # type: ignore[attr-defined]
+    real = leapp._native_correspondents
+
+    def armed(c):  # type: ignore[no-untyped-def]
+        broken.armed = True  # type: ignore[attr-defined]
+        try:
+            return real(c)
+        finally:
+            broken.armed = False  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(leapp.Lava, "rows", broken)
+    monkeypatch.setattr(leapp, "_native_correspondents", armed)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov

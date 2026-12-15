@@ -978,10 +978,18 @@ def _same_number_key(key: str) -> str:
 
 
 def _is_correspondent(key: str, others: set[str]) -> bool:
-    """True when `key` (a `_same_number_key`) is one of `others`, or ends with one written
-    with 7 to 9 digits (a number stored without its area code; Grok review on 82d1cbb)."""
+    """True when `key` (a `_same_number_key`) is one of `others`, or when one of the two is
+    written with 7 to 9 digits and is the end of the other (a number stored without its area
+    code, on either side; Grok reviews on 82d1cbb and 495a8b6)."""
+
+    def short(x: str) -> bool:
+        return x.isdigit() and 7 <= len(x) <= 9
+
     return key in others or any(
-        o.isdigit() and 7 <= len(o) <= 9 and key.endswith(o) for o in others
+        o.isdigit()
+        and key.isdigit()
+        and ((short(o) and key.endswith(o)) or (short(key) and o.endswith(key)))
+        for o in others
     )
 
 

@@ -17,7 +17,8 @@
   as a party (each SMS's Address in either direction, a received MMS's From, any MMS's To, Cc and
   Bcc, a received Google Messages message's sender and any Google Messages row's Other
   Participant/Conversation Name that is a number or email; compared on the last ten digits, and
-  a 7 to 9 digit party counts as the end of a longer number; `_native_correspondents`), and the
+  a 7 to 9 digit number matches the end of a longer one, both ways (a From or a party stored
+  without its area code); `_native_correspondents`), and the
   phone's sent MMS give at most two such numbers (a dual-SIM phone). If one of those tables
   cannot be read, no From is marked. Otherwise it is flagged (`sent_mms_from_not_a_number`,
   `sent_mms_from_is_also_a_correspondent`, `sent_mms_from_more_than_two_numbers`,
@@ -37,7 +38,9 @@
   three different Froms are each left unmarked and flagged, each failing on fcdd721; Grok
   review on 82d1cbb: a From that sent or got a Google Messages message, a short code, and a
   correspondent stored without its area code, each failing on 82d1cbb; every sent MMS flag has
-  coverage words). Free replay of stored filler answers (no model call),
+  coverage words; Grok review on 495a8b6: a 7 to 9 digit From beside a party stored with its
+  area code (SMS and Google Messages), each failing on 495a8b6, and a message table that cannot
+  be read marks no From). Free replay of stored filler answers (no model call),
   recount tool, cloud container, 2026-12-15, against main 87153df: Android 13 and iOS 15
   development phones unchanged; v5 (now development data): no verdict change from the time
   check (V019 moves from check unsettled to code checked, still unproven); on a copy of the
