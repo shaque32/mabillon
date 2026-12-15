@@ -216,14 +216,18 @@ def load_result_json(
 
 def counts_toward(gold_text: str, proposal_text: str) -> bool:
     pw = words(proposal_text)
-    return has_clause(proposal_text) and bool(pw) and len(pw & words(gold_text)) / len(pw) >= MATCH_AT
+    if not (has_clause(proposal_text) and pw):
+        return False
+    return len(pw & words(gold_text)) / len(pw) >= MATCH_AT
 
 
 def coverage(gold: list[GoldClaim], doc: CaseDoc) -> list[dict[str, Any]]:
     """One row per gold claim: found, what anchors were lost, which proposals cover it."""
     rows = []
     for g in gold:
-        mine = [p for p in doc.proposals if p.para == str(g.para_no) and counts_toward(g.text, p.text)]
+        mine = [
+            p for p in doc.proposals if p.para == str(g.para_no) and counts_toward(g.text, p.text)
+        ]
         ga = anchors(g.text)
         held = {k: set().union(*(anchors(p.text)[k] for p in mine)) if mine else set() for k in ga}
         texts = [norm(p.text) for p in mine]
@@ -313,8 +317,9 @@ def write_sheet(docs: list[CaseDoc], path: Path) -> None:
         for d in docs:
             for p in d.proposals:
                 fl = flags(p, d.paragraphs[p.para], d.text)
+                blank = [""] * (len(GRADE_FIELDS) + 1)
                 w.writerow([d.case, p.para, p.id, p.claim_type, p.text, p.span or "",
-                            "; ".join(fl), d.paragraphs[p.para], *[""] * len(GRADE_FIELDS), ""])  # fmt: skip
+                            "; ".join(fl), d.paragraphs[p.para], *blank])  # fmt: skip
 
 
 # ------------------------------------------------------------------------- summary
@@ -394,7 +399,10 @@ def score(docs: list[CaseDoc], grades: dict[str, dict[str, Any]], gold_dir: Path
 
 def markdown(res: dict[str, Any], title: str) -> str:
     out = [f"# {title}", "", f"Scorer {res['version']}. Bars judged on {', '.join(BAR_CASES)}.", ""]
-    out += ["| case | coverage | found/gold | proposed | dropped | type agrees |", "|---|---|---|---|---|---|"]
+    out += [
+        "| case | coverage | found/gold | proposed | dropped | type agrees |",
+        "|---|---|---|---|---|---|",
+    ]
     for c, v in res["per_case"].items():
         out.append(f"| {c} | {v['coverage']:.0%} | {v['found']}/{v['gold']} | {v['proposed']} "
                    f"| {v['dropped']} | {v['type_agrees']}/{v['found']} |")  # fmt: skip
@@ -504,8 +512,8 @@ def main(argv: list[str] | None = None) -> int:
         docs = [load_db(c, args.out / f"{c}.db") for c in CASES if (args.out / f"{c}.db").exists()]
         title = f"Claim extraction, {args.out.name}"
     else:
-        from eval.probe.claim_recall import build_doc
         from core.claims.propose import load_paragraphs
+        from eval.probe.claim_recall import build_doc
 
         conn = build_doc("case01", args.out / "case01-doc.db")
         try:
