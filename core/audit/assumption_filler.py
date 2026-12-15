@@ -570,6 +570,21 @@ def _words(text: str) -> str:
     return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()) + " "
 
 
+def _as_written(text: str, word: str) -> str:
+    """The text's own spelling of a word or phrase code read in lower case (`_words`,
+    casefold), for a refusal reason that quotes it; the word as given when the text does not
+    write it. A reason never shows the claim's words in a case the claim did not write
+    (fidelity validation, 2026-12-15: "'november'")."""
+    parts = re.findall(r"[^\W_]+", word)
+    if not parts:
+        return word
+    rx = re.compile(
+        r"(?<![^\W_])" + r"\W+".join(map(re.escape, parts)) + r"(?![^\W_])", re.IGNORECASE
+    )
+    m = rx.search(text)
+    return m.group(0) if m else word
+
+
 def _has_word(text: str, phrase: str) -> bool:
     return f" {phrase} " in _words(text)
 
@@ -5716,8 +5731,9 @@ class LocalAssumptionFiller:
             for app in sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower):
                 said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
                 if app.casefold() in WIDER_APPS and said:
+                    shown = _as_written(claim.text, said[0])
                     raise Reject(
-                        f"{app!r} holds more than the claim's {said[0]!r} names, so no count or"
+                        f"{app!r} holds more than the claim's {shown!r} names, so no count or"
                         " absence is read on its accounts"
                     )
 
@@ -5797,7 +5813,8 @@ class LocalAssumptionFiller:
                 # "exchanged Telegram messages in Spanish": the check reads no language,
                 # content or attachment, so it would count every message (Codex on #172)
                 raise Reject(
-                    f"the exchange is limited by words the check does not read ({extra!r})"
+                    "the exchange is limited by words the check does not read"
+                    f" ({_as_written(claim.text, extra)!r})"
                 )
             params["each_way"] = True
             code_made = True
@@ -6012,7 +6029,8 @@ class LocalAssumptionFiller:
             prefix[start:end] = " " * (end - start)
         for w in _words("".join(prefix)).split():
             if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
-                raise Reject(f"the claim limits the messages before the count ({w!r})")
+                shown = _as_written(claim_text, w)
+                raise Reject(f"the claim limits the messages before the count ({shown!r})")
 
     def _phones_kept(self, claim_text: str, params: dict[str, Any]) -> None:
         """Raises Reject when the claim writes a phone the count does not search: "exchanged
@@ -6197,7 +6215,10 @@ class LocalAssumptionFiller:
         if extra:
             # "sent REYES one message about the delivery": the check reads no subject or other
             # limit on the messages, so it would count them all (Codex on #172)
-            raise Reject(f"the count is limited by words the check does not read ({extra[0]!r})")
+            raise Reject(
+                "the count is limited by words the check does not read"
+                f" ({_as_written(rest, extra[0])!r})"
+            )
         (side,) = sender
         return sorted(accounts) if side == "accounts" else [side]
 
@@ -6918,9 +6939,10 @@ class LocalAssumptionFiller:
                 )
             chosen = list(p.params.get("channels") or ()) or apps
             if bad := [a for a in chosen if plain_word(a)]:
+                shown = _as_written(claim.text, bad[0])
                 raise Reject(
-                    f"the claim's {bad[0].casefold()!r} may be a plain word, not the app, so"
-                    " no count or absence is read on it"
+                    f"the claim's {shown!r} may be a plain word, not the app, so no count or"
+                    " absence is read on it"
                 )
             # "exactly 2 messages on Telegram and Viber" is never counted on Telegram alone
             # (CodeRabbit on #265)
@@ -7244,7 +7266,8 @@ class LocalAssumptionFiller:
         if not words:
             return out
         if "event" not in allowed_ids:
-            raise Reject(f"the claim states more than its checks read ({', '.join(words)})")
+            shown = ", ".join(_as_written(claim.text, w) for w in words)
+            raise Reject(f"the claim states more than its checks read ({shown})")
         return [*out, self._unread_event(out)]
 
     @staticmethod
@@ -7811,7 +7834,7 @@ class LocalAssumptionFiller:
         # that holds only Wickr Pro: it means that app, not this one (Codex on #150).
         for k, words in APP_ALIASES.items():
             if k != canon.casefold() and set(words) & set(said) and _has_word(claim_text, k):
-                raise Reject(f"the claim names {k.title()!r}, not {canon!r}")
+                raise Reject(f"the claim names {_as_written(claim_text, k)!r}, not {canon!r}")
         for w in said:
             others = sorted(
                 c
@@ -7824,12 +7847,14 @@ class LocalAssumptionFiller:
                 )
             )
             if others:
+                shown = _as_written(claim_text, w)
                 raise Reject(
-                    f"the claim's {w!r} could be {canon!r} or {', '.join(map(repr, others))}"
+                    f"the claim's {shown!r} could be {canon!r} or {', '.join(map(repr, others))}"
                 )
         if canon.casefold() in WIDER_APPS and template_id in WHOLE_APP_TEMPLATES:
+            shown = _as_written(claim_text, said[0])
             raise Reject(
-                f"{canon!r} holds more than the claim's {said[0]!r} names, so no count or"
+                f"{canon!r} holds more than the claim's {shown!r} names, so no count or"
                 " absence is read on it"
             )
 
@@ -8739,8 +8764,9 @@ class LocalAssumptionFiller:
             # absence there would fail on messages the claim does not name.
             said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
             if app.casefold() in WIDER_APPS and said:
+                shown = _as_written(claim.text, said[0])
                 raise Reject(
-                    f"{app!r} holds more than the claim's {said[0]!r} names, so no absence is"
+                    f"{app!r} holds more than the claim's {shown!r} names, so no absence is"
                     " read on it"
                 )
         mine = person_party(self.data, owner).keys

@@ -11,10 +11,16 @@
   quoted row keeps the time when its quote is in the main clause around one such clause set
   off by commas after every clock time (`_main_clause_quote`). The colon of "9:05" and the dots
   of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
-  keeps its own time.
+  keeps its own time. Also from the fidelity validation: a refusal reason that quotes a word
+  code read in lower case now shows it as the claim writes it (`_as_written`), not re-cased
+  ("'november'" for "November", Android 13 D106). It covers the words before a count's clause,
+  a count's extra word, a limit on "exchanged", the words a claim states beyond its checks, an
+  app alias, a plain-word app and the wider-app and ambiguous-alias refusals. Reasons only; no
+  assumption changes.
 - Where: local only (patch for a PR after #287; the branch is held by #287)
 - Verified: new tests in tests/test_fill_quotes.py (both claims; three more act-clause wordings
-  refused; three one-act wordings kept); targeted filler tests pass. Free replay of stored
+  refused; three one-act wordings kept); re-cased reasons in tests/test_fill_calls.py and
+  tests/test_assumption_filler.py (each fails before the fix); targeted filler tests pass. Free replay of stored
   filler answers (no model call, cloud container, 2026-12-15) against #287's head: only v5 V025
   changes, code_checked to untested. Its event row is now refused (it borrowed the time), so
   SUBJECT-2 is tied to nothing and the claim is dropped. Verdict stays unproven, as gold says.
