@@ -1,4 +1,4 @@
-## 2026-12-15: Scorer 1.7.0 (decided recall, v6 bars) and the pilot closed-case protocol (#294)
+## 2026-12-15: Scorer 1.7.0 (decided recall, v6 bars), driver paragraph mapping, pilot closed-case protocol (#294)
 - Changed: v5's verdict accuracy (61 of 150, 41%, R1, pass 1; scored 2026-12-05 in the cloud
   workspace, `baker/validation/v5/runs/score/pass1/score.md` in the project files) counts 51
   gold-unproven claims that a run deciding nothing also gets right (34%); of the 99 claims the
@@ -12,7 +12,12 @@
   unchanged. Adds `docs/validation/PILOT_CLOSED_CASE.md` (draft for Arsh): examiner answers sealed
   by SHA-256 before the run and re-hashed after it, Mabillon's verdicts kept in a separate copy, every claim in the document scored, unreviewed verdicts compared,
   stop on any confirmed false Supported or Contradicted, only tallies leave the examiner's
-  computer; and its answer-sheet template. Eval tooling and docs only: no file under `core/`.
+  computer; and its answer-sheet template. The run driver (`hickman_run.py`) now maps each
+  claim to the opening part of its printed paragraph, not the last part, and stops before any
+  model call unless the paragraph's stored parts, joined, read as the claim's text: the
+  affidavit reader splits a paragraph that crosses a page, and the filler read only its tail
+  (v4 5 of 150 claims, v5 6 of 150, counted from the stored case databases; none was decided
+  wrong, all were left unproven). Eval tooling and docs only: no file under `core/`.
 - Where: PR #294
 - Verified: tests/test_validation_card.py, tests/test_validation_score.py and
   tests/test_score_leapp.py pass locally (156 tests); new tests cover decided recall, the

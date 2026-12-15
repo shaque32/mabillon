@@ -491,11 +491,15 @@ def build(  # noqa: ANN001
         _, paragraphs = PdfGovDocIngester(DocKind.AFFIDAVIT).ingest(
             render_affidavit(claims, out / "affidavit.pdf"), conn
         )
-        by_label = {p.label: p for p in paragraphs if p.label}
+        by_label = paragraph_parts(paragraphs)
         for c in claims:
-            para = by_label.get(str(c["para_no"]))
-            if para is None:
+            parts = by_label.get(str(c["para_no"]))
+            if not parts:
                 raise SystemExit(f"{c['claim_id']}: the ingester found no paragraph {c['para_no']}")
+            stop = paragraph_mismatch(c, parts)
+            if stop:
+                raise SystemExit(stop)
+            para = parts[0]  # the part that opens the paragraph, where its number is printed
             kind = ClaimType(c["claim_type"])
             actions.add_claim(conn, c["claim_id"], para.id, c["text"], kind, ACTOR)
         owners = {ph.owner for ph in phones}
@@ -515,6 +519,45 @@ def build(  # noqa: ANN001
         + "".join(f"; {n} linked to {len(ids)} accounts by number" for n, ids in linked.items())
     )
     return imported, build_id
+
+
+def paragraph_parts(paragraphs: list[Any]) -> dict[str, list[Any]]:
+    """Each printed paragraph number's stored parts, in reading order.
+
+    The affidavit reader can store one printed paragraph as several rows: a paragraph that
+    crosses a page break gives one row per page (each with the number), and a last line can
+    come back as an unnumbered row of its own. A claim used to be mapped to the last row with
+    its number, so the filler saw only the paragraph's tail (v4: 5 of 150 claims, v5: 6 of 150;
+    none decided wrong). Unnumbered rows belong to the numbered paragraph before them."""
+    parts: dict[str, list[Any]] = {}
+    current: str | None = None
+    for p in paragraphs:
+        if p.label:
+            current = p.label
+            parts.setdefault(current, []).append(p)
+        elif current is not None:
+            parts[current].append(p)
+    return parts
+
+
+def _bare(text: str) -> str:
+    return "".join(text.split())
+
+
+def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
+    """Why the stored paragraph does not read as the claim, or None. The affidavit prints claim n
+    as paragraph n word for word, so its parts joined, without the printed number, must equal
+    the claim's text (spacing aside). Otherwise the run stops before any model call: the filler
+    would read text other than the claim's."""
+    label = parts[0].label
+    joined = " ".join(p.text for p in parts)
+    joined = re.sub(rf"^\s*{re.escape(label)}\.\s*", "", joined) if label else joined
+    if _bare(joined) == _bare(claim["text"]):
+        return None
+    return (
+        f"{claim['claim_id']}: paragraph {claim['para_no']} as stored ({len(parts)} part(s)) does"
+        " not read as the claim's text; the affidavit reader split or cut it"
+    )
 
 
 def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001

@@ -2286,3 +2286,25 @@ def test_each_run_records_how_far_the_api_counted_past_the_body():
     assert u["max_tokens_over_body"] == 1_000_000 - body < 0  # within the allowance
     assert u["framing_tokens_allowed"] == hickman_run.FRAMING_TOKENS
     assert hickman_run.Budgeted(_Stub(), max_usd=1.0).usage()["max_tokens_over_body"] is None
+
+
+def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole():
+    # v4 and v5: a paragraph crossing a page came back as two rows with its number, or with its
+    # last line as an unnumbered row, and the claim was mapped to the last numbered row (the
+    # tail); the driver now maps to the opening part and checks the joined parts read as the claim
+    from types import SimpleNamespace as P
+
+    rows = [
+        P(id="t", label=None, text="AFFIDAVIT"),
+        P(id="a", label="1", text="1. SUBJECT-1 sent the first"),
+        P(id="b", label="1", text="half on one page and the rest"),
+        P(id="c", label=None, text="on the next."),
+        P(id="d", label="2", text="2. A second claim."),
+    ]
+    parts = hickman_run.paragraph_parts(rows)
+    assert [p.id for p in parts["1"]] == ["a", "b", "c"] and [p.id for p in parts["2"]] == ["d"]
+    text = "SUBJECT-1 sent the first half on one page and the rest on the next."
+    claim = {"claim_id": "X1", "para_no": 1, "text": text}
+    assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
+    cut = {**claim, "text": claim["text"] + " And more the reader lost."}
+    assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])
