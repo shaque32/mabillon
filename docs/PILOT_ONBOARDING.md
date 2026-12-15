@@ -24,10 +24,15 @@ case you set up that way. A cloud case needs internet while it runs.
 | Disk | 15 GB for Mabillon and the model (9 GB), plus about twice the size of your case files | Same, SSD |
 | Internet | Once, during install; and while a case you opted in to cloud AI proposes claims or is audited | Once, during install, or none (put the model next to the installer); and while a case you opted in to cloud AI proposes claims or is audited |
 
-How long a case takes is **not yet measured on the current version**. Older measurements on a
-24 GB M4 Mac were 22 to 56 seconds per model call, which put the 20-claim synthetic case at
-several hours. A 4-core Windows PC without an NVIDIA card was far too slow for real cases. Plan to
-run a case overnight. A run can stop and resume; finished claims are kept.
+How long a real case takes is **not yet measured**. On the 20-claim synthetic test case (one run
+each, 2026-12-06 and 2026-12-07), the audit took about 14 minutes with cloud AI and about 3 h 31 min
+on this computer on a 24 GB M4 Mac (two slightly different versions of Mabillon, so not a direct
+cloud-versus-local comparison; "Not covered yet" below has the details). A 4-core Windows
+PC without an NVIDIA card was far too slow for real cases. Plan to run a local case overnight.
+A run can stop and resume. The resumed run reuses the model's work on finished claims and your
+evidence decisions. A verdict you confirmed or overrode before the stop is set again by the
+rules, and the resume clears your confirmation or override. Check each one again. Confirm it
+again if it matches your decision. If it differs, override it again with a note.
 
 Turn on your computer's disk encryption first (FileVault on a Mac, BitLocker on Windows).
 
@@ -188,4 +193,9 @@ sample records and is case content.
 ## Not covered yet
 
 - No one outside the project has completed this kit on a clean Mac without help (pilot gate 11).
-- The runtime on the current version is not measured (pilot gate 9).
+- Runtime is measured only on one synthetic test case (not the demo, which runs no model), one
+  run each (pilot gate 9), timed as two separate steps: claim proposal, then an audit of the case's
+  20 reference claims. With cloud AI they took about 1 and 14 minutes; on this computer, on a
+  MacBook Air M4 with 24 GB, about 9 minutes and 3 h 31 min. The two runs used slightly different
+  versions of Mabillon (the Mac run had newer assumption-filling code), so they are not a direct
+  cloud-versus-local comparison. A real case may take longer; its runtime is not measured yet.

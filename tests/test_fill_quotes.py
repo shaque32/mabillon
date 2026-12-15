@@ -7,13 +7,14 @@ and a meaning assumption stays for the expert to accept, whatever the checks fin
 
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
 from core.audit.assumption_filler import (
     _MESSAGE_CUE_RE,
     LocalAssumptionFiller,
+    _clock_time_of_another_act,
     _without_claims_comma,
 )
 from core.audit.assumptions import TemplateAssumptionBuilder, is_code_made
@@ -573,6 +574,11 @@ def _timed(made):
         # seventh Claude review on #283: a reply named by its noun
         f'a picture reached the TARGET PHONE; PETROV\'s reply was "{MY_WAY}".',
         f'a picture reached the TARGET PHONE; PETROV\'s answer was "{MY_WAY}".',
+        # eighth Claude review on #283: a relative clause on a person, arrival and call verbs
+        f'a picture was sent to PETROV, who wrote "{MY_WAY}".',
+        f'a picture reached the TARGET PHONE. PETROV wrote "{MY_WAY}".',
+        f'REYES phoned PETROV. PETROV wrote "{MY_WAY}".',
+        f'REYES dialed PETROV and PETROV wrote "{MY_WAY}".',
     ],
 )
 def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
@@ -582,28 +588,25 @@ def test_a_reply_after_another_act_does_not_get_that_act_s_time(conn, rest):
 
 
 def test_the_model_s_choice_of_range_words_never_keeps_the_first_act_s_time(conn):
-    # Claude review on #283: range words that hold the joining word give the reply only an
-    # open range from code's reading of the first act's time, never the narrow end the model
-    # wrote beside them, nor a cut at midnight (a reply after midnight is still "after which")
+    # Claude review on #283: range words that hold the joining word never give the reply the
+    # picture's minute, nor an open range: "after which" sets no end, so an end at midnight,
+    # 6 a.m. or the model's choice could each fail a true claim whose reply came later
     text = f'{AT_910} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
     words = f"{AT_910} a picture was sent to the TARGET PHONE, after which"
-    for end in ("2026-03-19T21:17", "2026-03-20T00:00"):
+    for start, end in [("2026-03-19T21:02", "2026-03-19T21:17"),
+                       ("2026-03-19T21:02", "2026-03-20T00:00"),
+                       ("2026-03-19T21:24", "2026-03-20T00:00"),
+                       ("2026-03-19T21:02", "2026-03-19T21:40")]:  # fmt: skip
         _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(W(words,
-                                "2026-03-19T21:02", end)))  # fmt: skip
-        (row,) = _timed(made)
-        assert row[1].start_utc.isoformat().startswith("2026-03-20T01:02"), (end, row)
-        assert row[1].end_utc > datetime(2026, 3, 20, 4, 0, tzinfo=UTC), (end, row)
-        # it ends at 6 a.m. the next day, never at the case's later records
-        assert (
-            datetime(2026, 3, 20, 9, 59, tzinfo=UTC)
-            <= row[1].end_utc
-            <= datetime(2026, 3, 20, 10, 0, tzinfo=UTC)
-        ), (end, row)
-    # an end check_window refuses falls back to code's stated range, which is refused
+                                start, end)))  # fmt: skip
+        assert not _timed(made), (end, _timed(made))
+        assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
+    at = "On March 20, 2026, at approximately 1:30 a.m.,"
+    text = f'{at} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
+    words = f"{at} a picture was sent to the TARGET PHONE, after which"
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(W(words,
-                            "2026-03-19T21:02", "2026-03-19T21:40")))  # fmt: skip
+                            "2026-03-20T01:22", "2026-03-21T00:00")))  # fmt: skip
     assert not _timed(made), _timed(made)
-    assert any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
 
 
 def test_a_window_with_an_offset_is_refused_not_a_crash(conn):
@@ -694,17 +697,6 @@ def test_an_open_range_never_widens_the_first_act_s_own_row(conn):
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
     for _, w in _timed(made):
         assert w.end_utc - w.start_utc <= timedelta(minutes=30), w
-
-
-def test_an_open_range_starts_at_code_s_reading_not_the_model_s(conn):
-    # third Claude review on #283: a model start 14 minutes past "approximately 9:10 p.m." is
-    # replaced by code's start, so the reply at 9:15 p.m. the claim describes stays inside
-    text = f'{AT_910} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
-    words = f"{AT_910} a picture was sent to the TARGET PHONE, after which"
-    late = W(words, "2026-03-19T21:24", "2026-03-20T00:00")
-    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(late))
-    (row,) = _timed(made)
-    assert row[1].start_utc.hour == 1 and row[1].start_utc.minute <= 10, row
 
 
 def test_an_open_range_after_a_time_is_still_read(conn):
@@ -855,30 +847,6 @@ def test_a_call_after_the_first_act_does_not_get_its_time(conn):
     assert not _timed(made), _timed(made)
 
 
-def test_an_open_range_after_midnight_ends_within_twelve_hours(conn):
-    # sixth Claude review on #283: a first act at 1:30 a.m. never runs into the next evening
-    at = "On March 20, 2026, at approximately 1:30 a.m.,"
-    text = f'{at} a picture was sent to the TARGET PHONE, after which PETROV wrote "{MY_WAY}".'
-    words = f"{at} a picture was sent to the TARGET PHONE, after which"
-    w = W(words, "2026-03-20T01:22", "2026-03-21T00:00")
-    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(w))
-    ((_, win),) = _timed(made)
-    assert timedelta(hours=11) < win.end_utc - win.start_utc <= timedelta(hours=12), win
-
-
-@pytest.mark.parametrize(
-    "rest",
-    [
-        f'standing next to REYES, PETROV wrote "{MY_WAY}".',
-        f'PETROV wrote "{MY_WAY}" at once.',
-    ],
-)
-def test_next_to_and_at_once_are_no_second_act(conn, rest):
-    # sixth Claude review on #283
-    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, _reply_props())
-    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
-
-
 def test_a_message_before_the_first_act_gets_no_open_range(conn):
     # seventh Claude review on #283: "before which" points back
     text = f'{AT_910} a picture was sent to the TARGET PHONE, before which PETROV wrote "{MY_WAY}".'
@@ -926,4 +894,620 @@ def test_two_calls_at_the_same_moment_keep_the_time(conn):
     text = f"{AT_910} PETROV called REYES at the same moment REYES placed a call."
     props = [P("record_time", people=["PETROV", "REYES"], channels=["call"], window=W_910)]
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+def test_a_time_after_a_leading_first_act_is_not_the_reply_s(conn):
+    # eighth Claude review on #283: the time in "Following a call at about 9:10 p.m." is the
+    # call's, not the message's; it comes after the second act starts, so code times neither
+    # row (CodeRabbit on #285)
+    text = f'Following a call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".'
+    window = W("at about 9:10 p.m. on March 19, 2026", "2026-03-19T21:02", "2026-03-19T21:17")
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props(window))
+    assert not _timed(made), _timed(made)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'standing next to REYES, PETROV wrote "{MY_WAY}".',
+        f'PETROV wrote "{MY_WAY}" at once.',
+        # ninth Claude review (#285): an event's noun after "after the" is no second act
+        f'the day after the RAID, PETROV wrote "{MY_WAY}".',
+        f'after the meeting, PETROV wrote "{MY_WAY}".',
+        # a "that" clause on a picture or a message is the same act
+        f'PETROV sent a message to REYES that said "{MY_WAY}".',
+        'PETROV wrote "Got it!" then went offline.',
+    ],
+)
+def test_next_to_and_at_once_are_no_second_act(conn, rest):
+    # sixth Claude review on #283
+    quote = "Got it" if "Got it" in rest else MY_WAY
+    props = _reply_props()
+    for p in props:
+        p["quoted_text"] = quote
+    _, made, filler = build(conn, f"{AT_910} {rest}", ClaimType.COMMUNICATION, props)
+    assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'{AT_910} REYES phoned PETROV and PETROV replied "{MY_WAY}".',
+        f'{AT_910} REYES dialed PETROV and PETROV responded "{MY_WAY}".',
+        f'{AT_910} REYES reached PETROV, who replied "{MY_WAY}".',
+    ],
+)
+def test_a_reply_after_a_phoned_act_gets_no_clock_time(conn, text):
+    # ninth Claude review (#285): the call verbs are acts before a reply too
+    assert _clock_time_of_another_act(text, AT_910, MY_WAY)
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
+    assert "record_time" not in [t for t, _ in _timed(made)], _timed(made)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES sent a picture, after which calls were placed and PETROV wrote "{MY_WAY}".',
+        f'REYES sent a picture; after a call PETROV wrote "{MY_WAY}".',
+        # CodeRabbit on #285: "called" after "after that" is the second act, never skipped
+        f'PETROV received a picture and after that called REYES, saying "{MY_WAY}".',
+        f'REYES called PETROV and after that called SMITH, saying "{MY_WAY}".',
+    ],
+)
+def test_a_later_call_does_not_get_the_first_act_s_minute(rest):
+    # ninth Claude review (#285): a call in the joining phrase is a second call when the first
+    # act is no call
+    text = f"{AT_910} {rest}"
+    assert _clock_time_of_another_act(text, AT_910, "")
+
+
+@pytest.mark.parametrize("join", ["after that call", "after the call"])
+def test_after_the_call_may_name_either_call(join):
+    # ninth and thirteenth Claude reviews (#285): "after that call" may name the first call or
+    # a call after it, so a row with no quote is refused either way
+    text = f'{AT_910} REYES called PETROV, and {join} PETROV wrote "{MY_WAY}".'
+    assert _clock_time_of_another_act(text, AT_910, "")
+
+
+A_910 = "At 9:10 p.m. on March 19, 2026,"
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES called PETROV; after a call from SMITH, PETROV wrote "{MY_WAY}".',
+        f'REYES called PETROV; after the second call, PETROV wrote "{MY_WAY}".',
+        f'REYES called PETROV; after his call to SMITH, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_another_call_after_the_first_does_not_get_its_minute(rest):
+    # tenth Claude review (#285): only "after the call" and "after that call" point back
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{A_910} REYES called PETROV on one of his two phones.",
+        f'{A_910} on one of his phones, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_phones_as_a_noun_is_no_second_act(text):
+    # tenth Claude review (#285): "phones" is a plural noun far more often than a verb
+    quote = MY_WAY if MY_WAY in text else ""
+    assert not _clock_time_of_another_act(text, A_910, quote)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'Following REYES\'s call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'After receiving a call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'{A_910} REYES told PETROV that SMITH wrote "{MY_WAY}".',
+        f'{A_910} REYES called PETROV so that SMITH sent "{MY_WAY}".',
+    ],
+)
+def test_a_possessive_participle_or_that_clause_starts_a_second_act(text):
+    # tenth Claude review (#285): the time is the call's or the telling's, not the message's
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES texted PETROV to call him, and after the call PETROV wrote "{MY_WAY}".',
+        f'REYES asked PETROV to call, and after that call PETROV wrote "{MY_WAY}".',
+        f'REYES sent PETROV the call log, and after the call PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_after_the_call_points_back_only_to_a_call_made(rest):
+    # eleventh Claude review (#285): "to call him" and "the call log" are no call made
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'After the 10:05 p.m. call on March 14, 2026, PETROV wrote "{MY_WAY}".',
+        f'After another call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f"Following several messages at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f"After receiving pictures from REYES at about 9:10 p.m. on March 19, 2026, PETROV "
+        f'wrote "{MY_WAY}".',
+        f"After his brief FaceTime call at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f'{A_910} REYES texted PETROV that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES wrote to PETROV that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES told the TARGET PHONE that SMITH sent "{MY_WAY}".',
+        f'{A_910} REYES sent a picture, which PETROV forwarded to SMITH with the words "{MY_WAY}".',
+    ],
+)
+def test_a_leading_act_or_a_clause_with_its_own_subject_is_a_second_act(text):
+    # eleventh Claude review (#285)
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
+def test_a_space_before_the_closing_punctuation_is_not_part_of_the_quote():
+    # eleventh Claude review (#285)
+    text = f'{A_910} PETROV wrote "{MY_WAY} ." and then went offline.'
+    assert not _clock_time_of_another_act(text, A_910, MY_WAY)
+
+
+def test_a_past_perfect_clause_is_an_earlier_act():
+    # twelfth Claude review (#285): "that had been sent" is SMITH's earlier act
+    text = f"{A_910} REYES forwarded a picture that had been sent by SMITH."
+    assert _clock_time_of_another_act(text, A_910, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "After 9:10 p.m. two messages were sent by PETROV on March 19, 2026.",
+        f"{A_910} the TARGET PHONE reached the area near the house and placed a call.",
+    ],
+)
+def test_a_time_after_after_or_a_place_reached_is_no_second_act(text):
+    # twelfth Claude review (#285)
+    assert not _clock_time_of_another_act(text, text.split(" two")[0].split(" the")[0], "")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES received a picture that was later forwarded to PETROV with the caption "{MY_WAY}".',
+        f'REYES reached out to PETROV and PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_later_forward_or_a_reach_out_is_a_second_act(rest):
+    # fourteenth Claude review (#285): "later" moves the act; "reached out to" is an act
+    text = f"{A_910} {rest}"
+    assert _clock_time_of_another_act(text, A_910, MY_WAY)
+
+
+A_1005 = "At 10:05 p.m. on March 14, 2026,"
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f"REYES called PETROV, and after that call PETROV sent a picture with the caption "
+        f'"{MY_WAY}".',
+        f'the user called SMOKE got a picture, and after the call PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_picture_or_call_after_the_second_act_word_keeps_no_quoteless_time(rest):
+    # thirteenth Claude review (#285)
+    assert _clock_time_of_another_act(f"{A_1005} {rest}", A_1005, "")
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "quote"),
+    [
+        (f"{A_1005} the day after the RAID PETROV sent messages to REYES.", A_1005, ""),
+        (f'{A_1005} PETROV sent REYES a text that also said "{MY_WAY}".', A_1005, MY_WAY),
+        (
+            f'{A_1005} REYES sent a picture, and on March 15, 2026 PETROV wrote "{MY_WAY}".',
+            "on March 15, 2026",
+            MY_WAY,
+        ),
+    ],
+)
+def test_one_act_wordings_keep_their_time(text, words, quote):
+    # thirteenth Claude review (#285): an all-caps name is no word before an act's noun, an
+    # adverb may stand in a relative clause, and the second act's own day is its own
+    assert not _clock_time_of_another_act(text, words, quote)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"After the TARGET PHONE's call at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        f'After the REYES call at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'Following a FaceTime at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_a_leading_act_named_in_capitals_or_by_app_is_a_second_act(text):
+    # fifteenth Claude review (#285)
+    assert _clock_time_of_another_act(text, text, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'REYES texted PETROV, after which PETROV reached REYES, saying "{MY_WAY}".',
+        f'REYES called PETROV, after which PETROV sent a message reading "{MY_WAY}".',
+    ],
+)
+def test_a_row_with_no_quote_keeps_no_time_in_a_claim_of_two_acts(rest):
+    # fifteenth Claude review (#285): code cannot tell which act a quoteless row times
+    assert _clock_time_of_another_act(f"{A_910} {rest}", A_910, "")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f'PETROV sent REYES the following message: "{MY_WAY}".',
+        f'upon request, PETROV wrote "{MY_WAY}".',
+        f'REYES reached her house and wrote "{MY_WAY}".',
+    ],
+)
+def test_more_one_act_wordings_keep_their_time(rest):
+    # fifteenth Claude review (#285)
+    assert not _clock_time_of_another_act(f"{A_910} {rest}", A_910, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    ("text", "quote"),
+    [
+        (f"{A_910} REYES received a picture that was also forwarded to SMITH.", ""),
+        (f'{A_910} REYES emailed PETROV and PETROV wrote "{MY_WAY}".', MY_WAY),
+        (f'{A_910} REYES FaceTimed PETROV, and PETROV responded "{MY_WAY}".', MY_WAY),
+        (f'{A_910} REYES reached his phone and PETROV wrote "{MY_WAY}".', MY_WAY),
+        (
+            f"After talking to REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            MY_WAY,
+        ),
+        (
+            f"After a screenshot from REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            MY_WAY,
+        ),
+        (
+            f"After the TARGET PHONE's brief missed FaceTime at about 9:10 p.m. on March 19, "
+            f'2026, PETROV wrote "{MY_WAY}".',
+            MY_WAY,
+        ),
+    ],
+)
+def test_round_16_second_acts(text, quote):
+    # sixteenth Claude review (#285): two words after "that" hide a second verb; contact verbs
+    # and a leading gerund or screenshot are acts
+    words = text if text.startswith("After") else A_910
+    assert _clock_time_of_another_act(text, words, quote)
+
+
+@pytest.mark.parametrize(
+    ("text", "leading"),
+    [
+        (f'{A_1005} Reyes reached out to Petrov, and Petrov replied "{MY_WAY}".', False),
+        (f'{A_1005} Reyes reached Petrov and Petrov wrote "{MY_WAY}".', False),
+        (f'{A_1005} REYES left PETROV a voicemail and PETROV wrote "{MY_WAY}".', False),
+        (f'{A_1005} REYES tried to reach PETROV; PETROV wrote "{MY_WAY}".', False),
+        (
+            f"{A_1005} REYES sent a picture that was forwarded to SMITH with the caption "
+            f'"{MY_WAY}".',
+            False,
+        ),
+        (
+            f"After a conversation with REYES at about 9:10 p.m. on March 19, 2026, PETROV "
+            f'wrote "{MY_WAY}".',
+            True,
+        ),
+        (
+            f"After hearing from REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            True,
+        ),
+        (
+            f"On March 19, 2026, after seeing the picture at about 9:10 p.m., PETROV wrote "
+            f'"{MY_WAY}".',
+            True,
+        ),
+    ],
+)
+def test_round_17_second_acts(text, leading):
+    # seventeenth Claude review (#285): capitalized names, a voicemail left, "tried to reach",
+    # a forward in a "that was" clause, and any claim opening with "After ..." name two acts
+    assert _clock_time_of_another_act(text, text if leading else A_1005, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "quote"),
+    [
+        (f"{A_1005} the day after the RAID PETROV posted messages to REYES.", A_1005, ""),
+        (
+            f'After midnight on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "After midnight on March 19, 2026",
+            MY_WAY,
+        ),
+    ],
+)
+def test_round_17_one_act_wordings_keep_their_time(text, words, quote):
+    # seventeenth Claude review (#285): every act verb guards the leading phrase; a bare time
+    # after "After" is no act
+    assert not _clock_time_of_another_act(text, words, quote)
+
+
+@pytest.mark.parametrize(
+    ("text", "leading"),
+    [
+        (
+            "On Thursday, March 19, 2026, after calling REYES at about 9:10 p.m., PETROV wrote "
+            f'"{MY_WAY}".',
+            True,
+        ),
+        (f'On March 19, 2026, PETROV wrote "{MY_WAY}" after calling REYES at 9:10 p.m.', True),
+        (f'Before the call at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".', True),
+        (f'{A_910} REYES DM\u2019d PETROV and PETROV wrote "{MY_WAY}".', False),
+        (f'{A_910} REYES left voicemails for PETROV and PETROV wrote "{MY_WAY}".', False),
+    ],
+)
+def test_round_18_second_acts(text, leading):
+    # eighteenth Claude review (#285): a leading phrase after any date, "after/before calling",
+    # a curly apostrophe in DM'd, plural voicemails left, "before" as the mirror of "after"
+    assert _clock_time_of_another_act(text, text if leading else A_910, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Following 12 messages from REYES at about 9:10 p.m. on March 19, 2026, PETROV wrote "
+        f'"{MY_WAY}".',
+        "REYES met PETROV on March 19, 2026. After the meeting at about 9:10 p.m. on March 19, "
+        f'2026, PETROV wrote "{MY_WAY}".',
+        f'Upon arrival of a picture at about 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+        f'{A_910} REYES got a picture and PETROV wrote "{MY_WAY}".',
+    ],
+)
+def test_round_19_second_acts(text):
+    # nineteenth Claude review (#285): a count after "Following", a clause after a period,
+    # "arrival of", and "got" as an act verb
+    words = A_910 if text.startswith(A_910) else text
+    assert _clock_time_of_another_act(text, words, MY_WAY)
+
+
+def test_a_punctuation_only_quote_is_not_placed():
+    # nineteenth Claude review (#285)
+    from core.audit.assumption_filler import _quote_span
+
+    assert _quote_span('PETROV wrote "?"', "!") is None
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        (f'{A_910} PETROV got sent a message reading "{MY_WAY}".', A_910),
+        # CodeRabbit review on #289: the passive in any letter case, and a leading act noun
+        # whose clause ends at the comma before the time
+        (f'{A_910} PETROV GOT SENT a message reading "{MY_WAY}".', A_910),
+        (f'After the call, at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'Following a call, at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f'Before long, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting with Mr. REYES, at 9:10 p.m. on March 19, 2026, PETROV wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'{A_910} the message got uploaded with the caption "{MY_WAY}".',
+            A_910,
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. (EDT) on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. (EDT) on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, someone wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, MAY wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the night shift supervisor "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV replied "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, PETROV, using the TARGET "
+            f'PHONE, wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m., PETROV, the defendant, wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV was replying "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m. on March 19, 2026, PETROV replies "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the chief of staff replies "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, PETROV that night wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, PETROV from Chicago wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the chief of staff wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+    ],
+)
+def test_coderabbit_one_act_wordings_keep_their_time(text, words):
+    # CodeRabbit review on #285: "got" as a passive helper, "Before long", a leading clause
+    # that ends before the clock time, and a main clause with a reply verb or one modifier
+    assert not _clock_time_of_another_act(text, words, MY_WAY)
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        (f'After the meeting at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'After the call at 9:10 p.m., PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'Following a call at about 9:10 p.m., PETROV wrote "{MY_WAY}".', "at about 9:10 p.m."),
+        (f'PETROV GOT a call at 9:10 p.m. and REYES wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f'After the call on March 19, 2026, at 9:10 p.m., PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'Before the call at 9:10 p.m. on March 19, 2026, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'On March 19, 2026, after REYES, at 9:10 p.m., hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (f'After the caller, at 9:10 p.m., hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m. our time, hung up, PETROV wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After REYES, at 9:10 p.m. that night, hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (f'AFTER REYES, AT 9:10 P.M. OUR TIME, HUNG UP, PETROV WROTE "{MY_WAY}".', "AT 9:10 P.M."),
+        (f'After REYES, at 9:10 p.m. Our Time, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f'After REYES, at 9:10 p.m. the next day, hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (f'After REYES, at 9:10 p.m. Eastern, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (f'After REYES, at 9:10 p.m. Tuesday, hung up, PETROV wrote "{MY_WAY}".', "at 9:10 p.m."),
+        (
+            f"On March 17, 2026, after REYES, at 9:10 p.m. Tuesday in Chicago, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m. Thursday (March 19), hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After REYES, at 9:10 p.m. that night in Chicago, hung up, PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (f'{A_910} PETROV got encrypted pictures and later wrote "{MY_WAY}".', A_910),
+        (
+            f'After REYES wrote "are you coming", at 9:10 p.m., PETROV replied "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After REYES, at 9:10 p.m., hung up, PETROV, using the TARGET PHONE, wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After REYES, at 9:10 p.m. Tuesday in Chicago, using his phone, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After the call, at 9:10 p.m., REYES, using his phone, hung up and PETROV wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f'After the meeting, at 9:10 p.m., PETROV, sending a picture, wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, REYES, using his phone, hung "
+            f'up before PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, REYES hung up before PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the man who REYES called wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., his replies in hand, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., the answering machine went silent, "
+            f'PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., his new replies in hand, hung up, "
+            f'PETROV wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+        (
+            f"After the meeting, at 9:10 p.m. on March 19, 2026, the man that REYES called wrote "
+            f'"{MY_WAY}".',
+            "at 9:10 p.m. on March 19, 2026",
+        ),
+        (
+            f'On March 19, 2026, AFTER REYES, AT 9:10 P.M., ANSWERED, PETROV WROTE "{MY_WAY}".',
+            "AT 9:10 P.M.",
+        ),
+        (
+            f"On March 19, 2026, after REYES, at 9:10 p.m., his reply in hand, hung up, PETROV "
+            f'wrote "{MY_WAY}".',
+            "at 9:10 p.m.",
+        ),
+    ],
+)
+def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words):
+    # CodeRabbit review on #285: the controls for the clause-end rule
+    assert _clock_time_of_another_act(text, words, MY_WAY)
+
+
+def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
+    # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
+    text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'
+    _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
