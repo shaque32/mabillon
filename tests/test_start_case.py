@@ -722,6 +722,51 @@ def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inpu
     assert row.fetchone() == ("accepted", vague, "timing")
 
 
+def test_claims_table_shows_each_proposed_claims_paragraph_open_when_held(app, inputs):
+    """Claim extraction check X6: a claim right for its own words can be narrower than its
+    paragraph, so the Claims table folds the paragraph as printed under each proposed claim,
+    the same text and place as the claim page; open for a claim Accept all leaves out."""
+    import re
+
+    from core.review.status import _where
+
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    cid, pid, run = conn.execute(
+        "SELECT id, paragraph_id, model_run_id FROM claims WHERE status = 'proposed' LIMIT 1"
+    ).fetchone()
+    with conn:
+        conn.execute(
+            "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
+            " VALUES ('claim:held', ?, ?, 'timing', 'proposed', ?)",
+            (pid, "PETROV's text to REYES was sent on March 7, 2026.", run),
+        )
+    page = get(app, "/setup").text
+    where, text = _where(conn, pid)
+
+    def fold(claim_id: str) -> str:
+        row = re.search(rf"<tr id='claim-{re.escape(claim_id)}'>.*?</tr>", page, re.S)
+        assert row, claim_id
+        m = re.search(r"<details class='claim-para'( open)?>.*?</details>", row.group(0), re.S)
+        assert m, claim_id
+        return m.group(0)
+
+    held, plain = fold("claim:held"), fold(cid)
+    assert held.startswith("<details class='claim-para' open>")
+    assert plain.startswith("<details class='claim-para'>")
+    for f in (held, plain):
+        assert f"Paragraph as printed ({where})" in html.unescape(f)
+        quoted = re.search(r"<blockquote>(.*?)</blockquote>", f, re.S).group(1)
+        assert " ".join(html.unescape(re.sub(r"<[^>]+>", "", quoted)).split()) == " ".join(
+            text.split()
+        )
+    post(app, "/claim/edit", claim=cid, status="accepted", next="/setup")
+    row = re.search(rf"<tr id='claim-{re.escape(cid)}'>.*?</tr>", get(app, "/setup").text, re.S)
+    assert "claim-para" not in row.group(0)  # only proposed claims carry the fold
+
+
 def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, inputs):
     case = _make_case(app, inputs)
     conn = connect(case.db)

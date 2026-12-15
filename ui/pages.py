@@ -23,9 +23,11 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, testability
 from core.audit.context import ContextLine, build_context
+from core.claims import guard as claim_guard
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
+    Claim,
     ClaimType,
     EvidenceItem,
     EvidenceStatus,
@@ -78,6 +80,7 @@ from core.review.status import (
     STALE,
     ClaimState,
     _agent,
+    _where,
     agent_fail_step,
     case_holdings,
     claim_name,
@@ -3363,7 +3366,7 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}</td>"
+                f"<td>{q(c.text)}{_claim_paragraph(conn, c)}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy)}</td></tr>"
             )
@@ -3893,6 +3896,25 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool) -> str:
         )
     )
     return "".join(out) + "</details>"
+
+
+def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
+    """The paragraph a proposed claim was read from, folded under the claim's text, so the
+    examiner can see what the claim left out before accepting it (claim extraction check X6:
+    a claim right for its own words can be narrower than its paragraph). The text and place
+    are the claim page's own (`_where`). Open for a claim Accept all leaves to be decided one
+    by one; closed otherwise."""
+    if c.status.value != "proposed":
+        return ""
+    where, text = _where(conn, c.paragraph_id)
+    if not text:
+        return ""
+    held = claim_guard.names_no_record(c.text, c.claim_type)
+    return (
+        f"<details class='claim-para'{' open' if held else ''}>"
+        f"<summary>Paragraph as printed ({e(where)})</summary>"
+        f"<blockquote>{q(text)}</blockquote></details>"
+    )
 
 
 def _where_short(conn: sqlite3.Connection, paragraph_id: str) -> str:
