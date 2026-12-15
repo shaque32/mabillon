@@ -98,7 +98,9 @@ class TimeCheck(TemplateCheck):
         owner_note = " ".join(
             n
             for n in (
-                f"{', '.join(sorted(owner_calls))} name only the other side; each is read as a "
+                f"{', '.join(sorted(owner_calls))} "
+                f"{'names' if len(owner_calls) == 1 else 'name'} only the other side; each is "
+                "read as a "
                 "call with the phone's owner by the phone's one confirmed device_owner "
                 "stipulation, not by an account on the row."
                 if owner_calls
@@ -115,15 +117,16 @@ class TimeCheck(TemplateCheck):
         rows = [
             r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
         ]
-        placed = {r.id for r in rows}
         # A message with the words that names no sender or no receiver (a LEAPP chat names a
         # sender only) may be the one the claim describes, so it keeps the check from failing.
-        # A row already placed between the parties (1.3.0) is judged by its own time instead.
+        # A row read as the phone owner's (1.3.0) is judged by its own time instead; any other
+        # incomplete row, one-party claims included, still holds it open (Claude review on
+        # #307).
         unplaced = [
             r
             for r in rows_before
             if party_ids
-            and r.id not in placed
+            and r.id not in owner_rows
             and incomplete(r)
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.

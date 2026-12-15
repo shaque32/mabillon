@@ -634,6 +634,39 @@ def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("frm", "to"),
+    [
+        ("+15550000003", "+15550000003"),  # the From is also a receiver on the row
+        ("+15550000006", "+15550000003"),  # the From also sent the phone an MMS
+    ],
+)
+def test_a_sent_mmss_from_that_is_also_a_correspondent_is_not_the_phones_own(
+    tmp_path: Path, frm: str, to: str
+) -> None:
+    # Claude review on #307: such a From may be a correspondent's, so it is flagged, not marked.
+    lv = _android()
+    for msg_id, direction, sender, receiver in (
+        ("78", "Sent", frm, to),
+        ("79", "Received", "+15550000006", "+15550000009"),
+    ):
+        lv.add(
+            "get_sms_mms_mms",
+            **{"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+               "Direction": direction, "From Address": sender, "To Address": receiver,
+               "Body": "pic"},
+        )  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_is_also_a_correspondent" in cov
+
+
+@pytest.mark.parametrize(
     ("values", "zone"), [(["UTC"], "UTC"), (["UTC", "America/New_York"], None)]
 )
 def test_utc_is_a_zone_and_counts_against_another(tmp_path: Path, values, zone) -> None:

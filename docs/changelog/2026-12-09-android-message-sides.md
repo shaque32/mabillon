@@ -1,4 +1,4 @@
-## 2026-12-09: A received Android message is to the phone's owner; a sent MMS's From is the phone's own account
+## 2026-12-09: A received Android message is to the phone's owner; a sent MMS's From is the phone's own account (#307)
 - Changed: the v5 accuracy diagnosis (2026-12-08) found that every received Android SMS and MMS
   (1,164 on v5's Android 14 phone) stores no receiver, because ALEAPP never names the phone's own
   line, so the time check held any quoted message from the phone's contacts open, and that a sent
@@ -7,23 +7,35 @@
   as received, with a sender and no stored receiver, is to the phone's owner when the phone's one
   confirmed device_owner stipulation makes one of the claim's two parties its owner and the
   sender is an account of the other party only, as a call naming only the other side has been
-  read since #273. A row of unknown direction is never read so. A row already placed between the
-  parties is judged by its own time and no longer also holds the check open as unplaced (with
-  one party named, that party's own row with the words decides). LEAPP importer 0.3.0 to 0.4.0
-  (`core/ingest/leapp.py`): a sent MMS's From is marked as one of the phone's own accounts, as
-  iLEAPP's Destination Caller ID already is for iOS. No verdict rule, prompt, contract or schema
-  changed.
+  read since #273. Only LEAPP's phone messages (Native Messages on a LEAPP source) are read so;
+  another importer's blank receiver is left as it is. A row of unknown direction is never read
+  so. A row read as the owner's is judged by its own time and no longer also holds the check
+  open as unplaced; any other row with no sender or receiver still holds it open, one-party
+  claims included. LEAPP importer 0.3.0 to 0.4.0 (`core/ingest/leapp.py`): a sent MMS's From is
+  marked as one of the phone's own accounts, as iLEAPP's Destination Caller ID already is for
+  iOS, unless the same number is also a receiver on that row or sent the phone an MMS (flagged
+  `sent_mms_from_is_also_a_correspondent`, left unmarked). No verdict rule, prompt, contract or
+  schema changed.
 - Where: PR #307 (branch claude/project-thread-6j97yb)
-- Verified: new tests in tests/checks/test_unit.py (a received message with no receiver fails
-  the time check on its time; another sender's row stays out; a row of unknown direction stays
-  open; one party's own row decides) and tests/test_leapp.py (a sent MMS's From has the phone's
-  device id, a received one's does not). Free replay of stored filler answers (no model call),
-  recount tool, on top of #287: v5 held-out phones (now development data) 63 to 68 of 150
-  (V020, V022, V160, V161 now Contradicted and V015 Supported (checked), as gold says; the
-  importer change simulated on a copy of the audited database by setting the sent MMS account's
-  device, since re-import needs the ALEAPP output); Android 13 and iOS 15 development phones
-  unchanged; 0 false Supported and 0 false Contradicted on all three. `make eval` unchanged
-  (case01 model-free 1.00, unreviewed 0.70, hostile PASS, case02 aggregate 0.90).
+- Verified: new tests in tests/checks/test_unit.py (a received LEAPP phone message with no
+  receiver fails the time check on its time, and the same row on another importer's source stays
+  open; another sender's row stays out; a row of unknown direction stays open; one party's row
+  with no receiver still holds it open) and tests/test_leapp.py (a sent MMS's From has the
+  phone's device id, a received one's does not, and a From that is also a receiver or sent the
+  phone an MMS is flagged and unmarked). Free replay of stored filler answers (no model call),
+  recount tool, cloud container, 2026-12-15, against main 87153df: Android 13 and iOS 15
+  development phones unchanged; v5 (now development data): no verdict change from the time
+  check (V019 moves from check unsettled to code checked, still unproven); on a copy of the
+  audited database with the sent MMS account's device set (the importer change, simulated, not
+  re-imported: unverified), V160 and V161 Contradicted and V015 Supported (checked), as gold
+  says, the same as on main with that copy. 0 false Supported and 0 false Contradicted on all
+  three. The first version of this PR also read one party's row with no receiver by its own
+  time, which made v5 V020 and V022 Contradicted (gold Contradicted); the Claude review on #307
+  showed it could also fail a claim that the party received words they had sent, so that part
+  was taken out and V020 and V022 are unproven again. The sent MMS guard changes nothing on v5:
+  none of its 9 sent MMS has a From that is a receiver on the row or sent the phone an MMS.
+  `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70, hostile PASS, case02
+  aggregate 0.90).
 - Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them. A
   received MMS's To list still stores no receiver (the phone's own line is known only from sent
   MMS), so a group MMS is read as to the owner and never as to the other members. A case made
@@ -31,5 +43,6 @@
 - Affects: capabilities (more Android message claims tested); no privacy, performance or
   customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.3.0 and the LEAPP
-  importer to 0.4.0; in the checks row (section 6), add "a received Android message with no
-  stored receiver is read as to the phone's owner by the device_owner stipulation".
+  importer to 0.4.0; in the checks row (section 6), add "the time check reads a received
+  Android message (LEAPP) with no stored receiver as to the phone's owner by the device_owner
+  stipulation".

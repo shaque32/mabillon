@@ -695,14 +695,19 @@ def owners_messages(
     owner is one of its receivers when the phone's one confirmed device_owner stipulation makes
     one party its owner and the row's sender is an account of the other party only (LEAPP never
     names the phone's own line on a received SMS or MMS). A group message still has the owner
-    among its receivers, so it is between the two as `involves_all` reads it."""
+    among its receivers, so it is between the two as `involves_all` reads it. Only LEAPP's
+    phone messages (Native Messages on a LEAPP source), where that holds; another importer's
+    blank receiver is left as it is (Claude review on #307)."""
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     if len(pids) != 2 or not all(party_ids):
         return set()
+    leapp = {sid for (sid,) in data.conn.execute("SELECT id FROM sources WHERE kind = 'leapp'")}
     blank = [
         r
         for r in rows
         if r.kind == "message"
+        and r.source_id in leapp
+        and r.app == "Native Messages"
         and r.direction == "incoming"
         and r.sender is not None
         and not r.recipients

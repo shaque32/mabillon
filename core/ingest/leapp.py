@@ -51,7 +51,9 @@ What the tables say, and how it is read:
   ALEAPP rejected call (type 5, declined on the phone); any other ALEAPP call type (voicemail,
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
-  on sent rows) and from ALEAPP's `Phone Account Address`, and marked as the owner's.
+  on sent rows), from ALEAPP's `Phone Account Address` and from a sent ALEAPP MMS's `From
+  Address` (unless that number is also a receiver on the row or sent the phone an MMS, which is
+  flagged), and marked as the owner's.
 
 A message, call or contact's locator is `<table>/<column>=<value>`: the LAVA table and the
 row id that ties it to the phone's database (iLEAPP's message row id, ALEAPP's message id), or
@@ -900,6 +902,15 @@ def _android_mms(c: _Ctx) -> None:
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         groups[_text(r.get("MSG ID")) or f"rowid:{rowid}"].append((rowid, r))
+    # Numbers that sent the phone an MMS: a sent MMS whose From is one of them is not read as
+    # the phone's own line (Claude review on #307).
+    received_from = {
+        k
+        for rows in groups.values()
+        if _android_direction(c, rows[0][1].get("Direction"), "", count=False)
+        is MessageDirection.INCOMING
+        and (k := _party_key(rows[0][1].get("From Address")))
+    }
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
@@ -915,12 +926,17 @@ def _android_mms(c: _Ctx) -> None:
             to = []
         # A sent MMS's From is the phone's own line (Android writes it there, or the token
         # below), so its account is one of the phone's own, as iLEAPP's Destination Caller ID is
-        # for a sent iMessage; the device_owner stipulation then reads it as the owner's.
-        sender = (
-            _party(frm, owner=direction is MessageDirection.OUTGOING)
-            if frm and frm.lower() != "insert-address-token"
-            else None
-        )
+        # for a sent iMessage; the device_owner stipulation then reads it as the owner's. Not
+        # when the same number is also a receiver on the row or sent the phone an MMS: that
+        # From may be a correspondent's, so it is flagged and left unmarked (Claude review on
+        # #307).
+        own = direction is MessageDirection.OUTGOING
+        if own and frm:
+            key = _party_key(frm)
+            if key is not None and (key in {_party_key(x) for x in named} or key in received_from):
+                own = False
+                c.flag("sent_mms_from_is_also_a_correspondent", loc)
+        sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)

@@ -1140,6 +1140,12 @@ def test_time_reads_a_received_message_with_no_receiver_as_to_the_phones_owner()
         " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
     )
     common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    # Another importer's blank receiver is left as it is (Claude review on #307).
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # LEAPP's phone messages (Native Messages on a LEAPP source) store no receiver when received.
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
     r = check(conn, "record_time", window=w, **common)
     assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:r1",), r.detail
     assert "stores no receiver" in r.detail and "device_owner" in r.detail
@@ -1159,15 +1165,17 @@ def test_time_never_reads_a_message_of_unknown_direction_as_to_the_phones_owner(
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
 
 
-def test_with_one_party_on_the_row_its_own_time_decides() -> None:
-    # time 1.3.0: with only Bee named, Bee's own row with the words is placed by Bee's account
-    # on it, so its time decides; a missing receiver does not hold it open.
+def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:
+    # Claude review on #307: with only Bee named, Bee's row with the words and no receiver may
+    # not be the act the claim times (Bee sending it says nothing of Bee receiving it), so it
+    # keeps the check from failing, as since 1.1.1.
     w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
     conn = without_undated_row(build())
     _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
     r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
               person_ids=[B], device_ids=["dev:p1"])  # fmt: skip
-    assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:c7",), r.detail
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "name no sender or no receiver" in r.detail
 
 
 def test_absence_is_not_held_open_by_a_third_partys_message_in_the_chat() -> None:
