@@ -26,7 +26,8 @@
   cannot add a sender, app, account or file the document never gave; (4) the quote check also
   fails an unclosed double quote and checks single-quoted spans of three or more words. On the
   same 1,026 proposals, (3) drops 4 (all "Items" opening a sentence whose paragraph says it
-  otherwise) and (4) drops 0.
+  otherwise; none counted toward a gold claim, and the check's coverage rescore finds the same
+  gold claims without them, so the B1 cost is 0 on the code matcher) and (4) drops 0.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
   `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 79 passed,
