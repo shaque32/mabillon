@@ -55,6 +55,7 @@ from core.audit.invariants import InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.claims import guard as claim_guard
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -1020,8 +1021,10 @@ class App:
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits)."""
-        shown = [c for c in f.get("claims", "").split(",") if c]
+        proposed after the page was drawn was not read, so it waits), except a communication
+        or timing claim that names no record of its own (core/claims/guard.py), which waits to
+        be decided one by one."""
+        shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
             for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")
@@ -1029,15 +1032,30 @@ class App:
         }
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
+        held: list[str] = []  # name no record of their own (core/claims/guard.py): one by one
         for cid in shown:
-            if cid in still:
-                actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+            if cid not in still:
+                continue
+            text, kind = conn.execute(
+                "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
+            ).fetchone()
+            if claim_guard.names_no_record(text, kind):
+                held.append(cid)
+                continue
+            actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+        done = len(still) - len(held)
         left = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-        return f"Accepted {len(still)} claim{'s' if len(still) != 1 else ''} as written." + (
-            f" {left} more proposed since that page was drawn; decide on them below."
-            if left
-            else ""
-        )
+        out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
+        if held:
+            out += (
+                f" {len(held)} left for you to decide one by one:"
+                f" {', '.join(_named(conn, c) for c in held)}. Each has no quote, clock time,"
+                " telephone number, account or file name of its own to say which record it"
+                " means. Accept it as written, edit it, or remove it."
+            )
+        if (newer := left - len(held)) > 0:
+            out += f" {newer} more proposed since that page was drawn; decide on them below."
+        return out
 
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         cid = f.get("id", "").strip()

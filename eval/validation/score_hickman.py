@@ -59,7 +59,7 @@ from typing import Any
 
 from core.contracts import GoldClaim, Stance, Verdict
 from eval.validation import score_leapp
-from eval.validation.card import build_card, load_checks, rate, render_markdown
+from eval.validation.card import build_card, load_checks, rate, render_markdown, wilson
 from eval.validation.hickman_run import SQLITE_SIDECARS, TYPE_ALIASES, stamped_build
 
 KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
@@ -77,7 +77,12 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # 1.6.0: the LEAPP path (validation v5, eval/validation/score_leapp.py): keys by LAVA row, and
 # bar 8 table by table against dump_lava with each skipped Google Messages pair confirmed; the
 # UFDR path and every measure are unchanged.
-SCORER_VERSION = "1.6.0"
+# 1.7.0: validation v6 (PREREGISTERED_v6, signed 2026-12-15): the card adds decided recall and the
+# always-Unproven baseline; --plan v5 or v6 prints that plan's bars, so bar 4 reads in decision
+# A's wording (v5's score printed v4's), and v6 adds bar 10, decided recall (Arsh's card,
+# 2026-12-15). With --plan v4, the default, the bar decisions
+# are unchanged; reports gain the new measures (JSON plan and bars, card rows and a column).
+SCORER_VERSION = "1.7.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
 MINIMUM_TESTED = 30
@@ -90,6 +95,19 @@ MINIMUM_CODE_CHECKED = 30
 V4_MIN_NOT_SUPPORTED = 100
 V4_SUPPORT_ONLY_MAX = 0.05
 V4_REPEAT_MIN = 0.95
+# Validation v6's bar 10 (Arsh's card, 2026-12-15): R1 decided recall's Wilson 95% lower bound,
+# unrounded, above v5 pass 1's decided recall (10 of 99, 10.1%), over a key with at least this
+# many Supported and this many Contradicted claims (the v6 plan, section 4).
+V5_DECIDED_RECALL = (10, 99)
+V6_DECIDED_RECALL_ABOVE = V5_DECIDED_RECALL[0] / V5_DECIDED_RECALL[1]
+V6_MIN_DECIDED_EACH = 30
+# The pre-registration each plan's bars come from. Arsh signed v6's on 2026-12-15 (project files,
+# baker/validation/v6/SIGNED.md); its repo copy will be eval/validation/PREREGISTERED_v6.md.
+PLANS = {
+    "v4": "eval/validation/PREREGISTERED_v4.md",
+    "v5": "eval/validation/PREREGISTERED_v5.md",
+    "v6": "v6 pre-registration, signed 2026-12-15, repo copy pending; bar 10 from Arsh's card",
+}
 
 # What the assumption filler refused, by kind, read from each untested claim's "Not tested"
 # sentence (the run keeps no other per-claim record of it). A claim counts once per kind it
@@ -773,10 +791,16 @@ def r1_card(
     }
 
 
-def last_verdicts(results: Path) -> tuple[dict[str, str], bool]:
+def last_verdicts(
+    results: Path, same_as: tuple[dict[str, Any], list[str]] | None = None
+) -> tuple[dict[str, str], bool]:
     """Each claim's verdict in the last completed run of another pass's results, read from a
     private temporary copy, so a refused zip leaves nothing in the score directory, and whether
-    the driver checked that zip before publishing it (it has a build id; CodeRabbit on #269)."""
+    the driver checked that zip before publishing it (it has a build id; CodeRabbit on #269).
+
+    same_as, pass 1's run.json and audit manifest: the other pass is refused unless it audited
+    the same phones (source ids and hashes), definitions and claim ids, since plans v5 and v6
+    score bars 1 and 3 on it as well as bar 6 (Claude review on #294)."""
     from core import pipeline
     from core.db import connect
 
@@ -785,12 +809,46 @@ def last_verdicts(results: Path) -> tuple[dict[str, str], bool]:
         record = _copy_db(results, db)
         with closing(connect(db)) as conn:
             run = _published_run(conn, results, record)
+            if same_as is not None:
+                _same_case(results, same_as, (record, list(run["manifest"])))
             out = {}
             for claim_id in run["manifest"]:
                 v = pipeline.load_verdict(conn, claim_id, run["run_id"])
                 if v is not None:
                     out[claim_id] = v.verdict.value
     return out, record.get("build_id") is not None
+
+
+def _phones_of(record: dict[str, Any]) -> list[tuple[Any, Any]]:
+    return sorted((p.get("source_id"), p.get("sha256")) for p in record.get("phones") or [])
+
+
+def _same_case(
+    results: Path,
+    first: tuple[dict[str, Any], list[str]],
+    second: tuple[dict[str, Any], list[str]],
+) -> None:
+    """Refuse another pass that did not audit pass 1's case: other phones, definitions, claims
+    file or claim ids, or a run record that names no phones."""
+    (r1, m1), (r2, m2) = first, second
+    if not r1.get("phones") or not r2.get("phones"):
+        raise SystemExit(
+            f"--repeat {results}: a run record names no phones; not shown to be the same case"
+        )
+    for what, a, b in (
+        ("phones", _phones_of(r1), _phones_of(r2)),
+        (
+            "claims file",
+            (r1.get("claims") or {}).get("sha256"),
+            (r2.get("claims") or {}).get("sha256"),
+        ),
+        ("definitions", r1.get("definitions"), r2.get("definitions")),
+        ("claim ids", sorted(m1), sorted(m2)),
+    ):
+        if a != b:
+            raise SystemExit(
+                f"--repeat {results}: its {what} differ from pass 1's; not the same case"
+            )
 
 
 def repeat(first: dict[str, dict[str, Any]], second: dict[str, str]) -> dict[str, Any]:
@@ -884,6 +942,90 @@ def v4_bars(result: dict[str, Any]) -> dict[str, Any]:
     return bars
 
 
+def _pass_2_errors(gold: list[GoldClaim], second: dict[str, str]) -> dict[str, Any]:
+    """Pass 2's false Supported and false Contradicted before any review (R1), over the same
+    bases as pass 1's card: plans v5 and v6 set bars 1 and 3 in both passes. A claim pass 2
+    holds no verdict for is never counted as either. R2 for pass 2 needs pass 2 scored on its
+    own (the simulated expert runs on one case at a time). Claims pass 2 holds no verdict for
+    are listed under no_verdict, and plan_bars fails bars 1 and 3 when any are (a partial pass
+    2 is not "0 in both passes"; Claude review on #294)."""
+    s, c = Verdict.SUPPORTED, Verdict.CONTRADICTED
+    not_s = [g for g in gold if g.gold_verdict is not s]
+    not_c = [g for g in gold if g.gold_verdict is not c]
+    fs = sorted(g.claim_id for g in not_s if second.get(g.claim_id) == s.value)
+    fc = sorted(g.claim_id for g in not_c if second.get(g.claim_id) == c.value)
+    return {
+        "false_supported": rate(len(fs), len(not_s)) | {"claims": fs},
+        "false_contradicted": rate(len(fc), len(not_c)) | {"claims": fc},
+        "no_verdict": sorted(g.claim_id for g in gold if g.claim_id not in second),
+    }
+
+
+def plan_bars(result: dict[str, Any], plan: str) -> dict[str, Any]:
+    """The bars of the plan a run was registered under. v4's are v4_bars. v5 and v6 read bar 4
+    as decision A (no core assumption left open) and, when pass 2 was given, hold bars 1 and 3
+    to pass 2's R1 as well; v6 adds bar 10, decided recall."""
+    if plan not in PLANS:
+        raise SystemExit(f"score: unknown plan {plan!r}; use one of {', '.join(PLANS)}")
+    bars = v4_bars(result)
+    if plan == "v4":
+        return bars
+    second = result.get("pass_2_r1")
+    if second is None:
+        # v5 and v6 hold bars 1 and 3 to both passes, so a score with no pass 2 has not met them
+        # (Grok review on #294)
+        no_pass_2 = " (fails: no pass 2 given; run with --repeat)"
+        for bar in ("1", "3"):
+            bars[bar] |= {
+                "pass_2_given": False,
+                "pass": False,
+                "line": bars[bar]["line"] + no_pass_2,
+            }
+    else:
+        fs2, fc2 = second["false_supported"], second["false_contradicted"]
+        missing = second.get("no_verdict", [])
+        whole = (
+            "" if not missing else f" (fails: pass 2 holds no verdict for {len(missing)} claims)"
+        )
+        bars["1"] |= {
+            "pass_2_false_supported": fs2,
+            "pass_2_no_verdict": missing,
+            "pass": bars["1"]["pass"] and fs2["k"] == 0 and not missing,
+            "line": bars["1"]["line"] + ", in both passes" + whole,
+        }
+        bars["3"] |= {
+            "pass_2_r1_false_contradicted": fc2,
+            "pass_2_no_verdict": missing,
+            "pass": bars["3"]["pass"] and fc2["k"] == 0 and not missing,
+            "line": bars["3"]["line"] + "; 0 in pass 2's R1" + whole,
+        }
+    settled = result["r1"]["false_claim_shown_only_as_support_settled"]
+    bars["4"] = {
+        "shown_only_as_support": {k: settled[k] for k in ("k", "n", "rate", "ci95")},
+        "pass": settled["n"] == 0 or settled["k"] / settled["n"] <= V4_SUPPORT_ONLY_MAX,
+        "line": f"at most {V4_SUPPORT_ONLY_MAX:.0%}, no core assumption left open (decision A)",
+    }
+    if plan == "v6":
+        card = result["r1_card"]["card"]
+        recall = card["decided_recall"]
+        supported, contradicted = card["missed_supported"]["n"], card["missed_contradicted"]["n"]
+        bound = wilson(recall["k"], recall["n"])  # unrounded: rate() rounds ci95 for display
+        k, n = V5_DECIDED_RECALL
+        bars["10"] = {
+            "decided_recall": recall,
+            "lower_bound": bound[0] if bound else None,
+            "key_supported": supported,
+            "key_contradicted": contradicted,
+            "pass": bound is not None
+            and bound[0] > V6_DECIDED_RECALL_ABOVE
+            and min(supported, contradicted) >= V6_MIN_DECIDED_EACH,
+            "line": f"95% lower bound above v5 pass 1's {k} of {n}"
+            f" ({V6_DECIDED_RECALL_ABOVE:.1%}), at least {V6_MIN_DECIDED_EACH} Supported and"
+            f" {V6_MIN_DECIDED_EACH} Contradicted in the key",
+        }
+    return bars
+
+
 def score(
     results: Path,
     keys: Path,
@@ -892,7 +1034,10 @@ def score(
     repeat_of: Path | None = None,
     phones: dict[str, Path] | None = None,
     kinds: Path | None = None,
+    plan: str = "v4",
 ) -> dict[str, Any]:
+    if plan not in PLANS:  # refused before anything is written
+        raise SystemExit(f"score: unknown plan {plan!r}; use one of {', '.join(PLANS)}")
     out.mkdir(parents=True, exist_ok=True)
     # scored under a temporary name, put in place with the score files only once scoring
     # succeeds, so a refused or failed zip leaves an earlier score as it was (CodeRabbit)
@@ -901,6 +1046,12 @@ def score(
     parts = {n: out / f"{n}.part" for n in names}
     try:
         result = _score(results, keys, dump, out, db, repeat_of, phones or {}, kinds)
+        # the plan's own bars under one key; v4's wording is kept only for a v4 run, so a
+        # v5 or v6 score never carries a second, differently worded bar 4 (Claude review)
+        result["plan"] = plan
+        result["bars"] = plan_bars(result, plan)
+        if plan != "v4":
+            del result["v4_bars"]
         # both score files are rendered and written in full before any file is put in place,
         # so a failed render or write leaves the earlier scored.db and score files together
         # (Claude review on #269)
@@ -1028,10 +1179,11 @@ def _score(
         "r2": r2(db, run, mapped, covered["tested_claims"]),
     }
     if repeat_of is not None:
-        second, second_checked = last_verdicts(repeat_of)
+        second, second_checked = last_verdicts(repeat_of, (run_record, list(run["manifest"])))
         result["repeat"] = repeat(r1["per_claim"], second)
         result["repeat_results_sha256"] = _sha256(repeat_of)
         result["repeat_driver_checked"] = second_checked  # driver_checked stays pass 1's
+        result["pass_2_r1"] = _pass_2_errors(mapped, second)
     result["v4_bars"] = v4_bars(result)
     return result
 
@@ -1114,9 +1266,10 @@ def _coverage_lines(c: dict[str, Any], card: dict[str, Any]) -> list[str]:
 
 
 def _v4_lines(s: dict[str, Any]) -> list[str]:
-    bars = s["v4_bars"]
+    plan = s.get("plan", "v4")
+    bars = s.get("bars") or s["v4_bars"]  # a score from before 1.7.0 has only v4_bars
     lines = [
-        "## Validation v4 bars (eval/validation/PREREGISTERED_v4.md)",
+        f"## Validation {plan} bars ({PLANS[plan]})",
         "",
         (
             "Bar 7 (verify-bundle) is its own command; bar 8 on LEAPP is the import counts"
@@ -1131,15 +1284,31 @@ def _v4_lines(s: dict[str, Any]) -> list[str]:
         "| --- | --- | --- | --- |",
     ]
     shown = {
-        "1": lambda b: _line(b["false_supported"]),
+        "1": lambda b: (
+            _line(b["false_supported"])
+            + (
+                f"; pass 2 {_line(b['pass_2_false_supported'])}"
+                if "pass_2_false_supported" in b
+                else ""
+            )
+        ),
         "2": lambda b: _line(b["false_supported"]),
         "3": lambda b: (
             f"R1 {_line(b['r1_false_contradicted'])}; R2 {_line(b['r2_false_contradicted'])}"
+            + (
+                f"; pass 2 R1 {_line(b['pass_2_r1_false_contradicted'])}"
+                if "pass_2_r1_false_contradicted" in b
+                else ""
+            )
         ),
         "4": lambda b: _line(b["shown_only_as_support"]),
         "5": lambda b: f"{b['code_checked']} code-checked",
         "6": lambda b: f"{_line(b['same'])} the same; flips: {', '.join(b['flips']) or 'none'}",
         "8_import_counts": lambda b: "see Import counts",
+        "10": lambda b: (
+            f"{_line(b['decided_recall'])}; key {b['key_supported']} Supported,"
+            f" {b['key_contradicted']} Contradicted"
+        ),
     }
     for name, b in bars.items():
         verdict = "PASS" if b["pass"] else "FAIL"
@@ -1208,7 +1377,14 @@ def render(s: dict[str, Any]) -> str:
         ]
     if s.get("repeat_driver_checked") is False:
         lines += [UNCHECKED_REPEAT, ""]
-    if "v4_bars" in s:
+    split = (s.get("run_record") or {}).get("split_paragraphs")
+    if split:
+        lines += [
+            f"{len(split)} claim(s) printed across stored paragraph parts; the filler read their"
+            f" opening part only: {', '.join(split)}. v6's go/no-go needs none.",
+            "",
+        ]
+    if "bars" in s or "v4_bars" in s:
         lines += _v4_lines(s)
     if "coverage" in s:
         lines += _coverage_lines(s["coverage"], s["r2"]["card_over_tested"])
@@ -1318,6 +1494,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--repeat", type=Path, help="pass 2's results.zip, compared with --results (bar 6)"
     )
+    ap.add_argument(
+        "--plan",
+        choices=PLANS,
+        default="v4",
+        help="the pre-registration whose bars to print (v5 and v6 read bar 4 as decision A;"
+        " v6 adds bar 10, decided recall)",
+    )
     a = ap.parse_args(argv)
     phones: dict[str, Path] = {}
     for item in a.phone:
@@ -1325,7 +1508,7 @@ def main(argv: list[str] | None = None) -> int:
         if not sep or not sid or not path or sid in phones:
             ap.error(f"--phone {item!r}: give each phone once, as SOURCE_ID=ZIP")
         phones[sid] = Path(path)
-    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds)
+    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds, a.plan)
     print(f"scored {s['audit_run']}: see {a.out / 'score.md'}")
     return 0
 

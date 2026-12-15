@@ -440,11 +440,18 @@ def test_a_cards_fold_keeps_the_stored_times_and_record_ids(app, views) -> None:
             f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>."
         )
         assert either in report.gap_card(g, views.data)  # the report's sentence
-        assert f"<summary>Exported values for these 2 records</summary><p>{either}</p>" in page
+        # under a plain head in the card's Read more; in its own fold on a card in the
+        # threads fold, as before
+        lead = (
+            "<details class='exported'><summary>Exported values for these 2 records</summary>"
+            if g.series.scope == "thread"
+            else "<p class='meta'>Exported values for these 2 records</p>"
+        )
+        assert f"{lead}<p>{either}</p>" in page
         for r in (g.before, g.after):  # and the UTC value Mabillon stores
             assert r.ts_utc is not None
             assert f"{e(r.when())} (stored as {r.ts_utc:%Y-%m-%d %H:%M:%S} UTC)" in page
-    in_view = re.sub(r"<details class='exported'>.*?</details>", "", page, flags=re.S)
+    in_view = re.sub(r"<details class='(?:exported|readmore)'>.*?</details>", "", page, flags=re.S)
     for g in views.gaps:
         assert e(g.before.id) not in in_view
 

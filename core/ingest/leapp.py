@@ -77,7 +77,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -110,6 +110,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
+from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
 # 0.4.0: a sent MMS's From is the phone's own account; 0.4.1: only a number no SMS or MMS on
@@ -730,6 +731,9 @@ def _ident(v: object) -> str | None:
     return _ACCOUNT_PREFIX_RE.sub("", s).strip() or None if s else None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _time(v: object) -> Timestamp:
     """LEAPP's UTC epoch (seconds) as stored; anything else is kept raw with no time."""
     raw = _text(v)
@@ -739,9 +743,13 @@ def _time(v: object) -> Timestamp:
         sec = float(raw)
     except ValueError:
         return Timestamp(utc=None, offset_min=None, raw=raw)
+    # The epoch plus the seconds, not the platform's fromtimestamp: Windows refuses times before
+    # 1970 or after year 3000 that Linux and macOS read, so one file stored different rows on
+    # different systems. One rule everywhere: any time in datetime's range (years 1-9999),
+    # rounded to the microsecond as fromtimestamp rounds it.
     try:
-        utc = datetime.fromtimestamp(sec, tz=UTC)
-    except (OverflowError, OSError, ValueError):
+        utc = _EPOCH + timedelta(seconds=sec)
+    except (OverflowError, ValueError):  # outside years 1-9999, NaN or infinite
         return Timestamp(utc=None, offset_min=None, raw=raw)
     return Timestamp(utc=utc, offset_min=0, raw=f"{raw} (LEAPP UTC epoch)")
 
@@ -2157,6 +2165,75 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     }
 
 
+def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
+    """Set the zone of a phone that recorded several zone names when they are one clock over
+    its records: every name keeps the same UTC offset at every instant from the phone's earliest
+    dated record to its latest (messages, calls, locations and the zone rows themselves, a day
+    wider at each end), checked by core.zones.same_clock on offsets, not on which names this
+    tzdata build lists as links. Names that differ at any instant in that span, a zone value
+    this reader cannot read, or a phone with no dated record keep the zone unset, as before.
+
+    The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
+    a name with no dated row, sends it to the name first in alphabetical order). Every name stays in
+    zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
+    True when the zone was set."""
+    names = [z["zone"] for z in device["zones_seen"]]
+    if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
+        return False
+    ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
+    for table in _DATED_TABLES:
+        lo, hi = conn.execute(
+            f"SELECT MIN(ts_utc), MAX(ts_utc) FROM {table} WHERE source_id = ?",  # noqa: S608  (a fixed table name)
+            (source_id,),
+        ).fetchone()
+        ends += [w for w in (lo, hi) if w]
+    times = [t for t in (_parse_utc(w) for w in ends) if t is not None]
+    if not times:
+        return False
+    try:
+        first, last = min(times) - _DAY, max(times) + _DAY
+    except OverflowError:  # a record dated at the very edge of the calendar (year 1 or 9999)
+        return False
+    # a span over 100 years holds a bad time, not a span to read zones over: the zone stays
+    # unset, as before, and the check never walks centuries (Claude review on #297)
+    if last - first > _LONGEST_SPAN or not same_clock(names, first, last):
+        return False
+    # The name on the latest dated zone row, when every name has a dated row and one is
+    # latest; else the first name in alphabetical order. A name seen only undated (iOS's Last
+    # Bootstrap Timezone) may be the latest, so no name is called the last then (Claude review
+    # on #297).
+    by_name = sorted(device["zones_seen"], key=lambda z: z["zone"])
+    latest = max((z["last"] or "" for z in by_name), default="")
+    at_latest = [z for z in by_name if z["last"] == latest]
+    by_time = all(z["last"] for z in by_name) and len(at_latest) == 1
+    device["timezone"] = (at_latest[0] if by_time else by_name[0])["zone"]
+    device["same_clock"] = {
+        "names": sorted(names),
+        "first": _iso(first),
+        "last": _iso(last),
+        "chosen_by": "recorded_last" if by_time else "first_by_name",
+    }
+    return True
+
+
+_DAY = timedelta(days=1)
+# The longest span of dated records _one_clock reads zones over (since 1970 is 57 years).
+_LONGEST_SPAN = timedelta(days=100 * 366)
+# Every table in core/schema.sql with a record time (ts_utc). A check passes or fails only on a
+# stored record, so every record a check can cite lies inside the span (Grok review on #297);
+# tests/test_zone_same_clock.py fails if a table with ts_utc is added and not listed here.
+_DATED_TABLES = ("messages", "calls", "locations")
+
+
+def _parse_utc(text: str) -> datetime | None:
+    """A stored UTC time ('2024-03-01T15:00:00Z', fractions allowed), else None."""
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t.astimezone(UTC) if t.tzinfo else t.replace(tzinfo=UTC)
+
+
 # ---------------------------------------------------------------- importer
 
 
@@ -2401,6 +2478,10 @@ class LeappImporter:
                             f"{tc.rows_read} rows."
                         )
             w.flush()
+            if _one_clock(conn, src, device):
+                conn.execute(
+                    "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
+                )
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,
