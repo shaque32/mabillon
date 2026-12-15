@@ -120,6 +120,11 @@ NOT_BOUND: dict[str, str] = {
         "which left-out part an evidence item belongs to (dismissed, irrelevant, history) is "
         "checked only to name a part the bundle left out: the item itself is not in the bundle"
     ),
+    "a government document read before documents were logged": (
+        "a source that holds only a document and its paragraphs, with no import in the log, "
+        "comes from a case made before the reader logged its import; its paragraphs are bound "
+        "only where a claim cites them (verify notes the source)"
+    ),
 }
 
 
@@ -758,6 +763,9 @@ def _inputs(conn: sqlite3.Connection, out: _Out, inputs_dir: Path | None) -> Non
         )
 
 
+_DOCUMENT_TABLES = frozenset({"sources", "govdocs", "govdoc_paragraphs"})
+
+
 def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, Any]]) -> None:
     """Each source's rows (its own row, devices, accounts, threads, messages and recipients,
     attachments, calls, contacts, locations, the document and its paragraphs) are the ones its
@@ -817,7 +825,8 @@ def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, A
         bad += 1
     # A source with no digest was imported before this release, so its import is logged
     # ("import", or the screen's "case.import"). One with neither is made up after the fact,
-    # unless it is a government document read before documents were logged (Grok on #299).
+    # unless it is a government document read before documents were logged: a source holding
+    # nothing but its document and paragraphs (Grok on #299, rounds 1 and 2).
     imported: set[str] = set()
     for _s, _a, _c, act, p in _log(conn):
         sid = p.get("source_id")
@@ -828,7 +837,11 @@ def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, A
     documents = {
         sid
         for (sid,) in conn.execute("SELECT DISTINCT source_id FROM govdocs")
-        if not conn.execute("SELECT 1 FROM devices WHERE source_id = ?", (sid,)).fetchone()
+        if not any(
+            rows_digest.has_rows(conn, table, sid)
+            for table in rows_digest.TABLES
+            if table not in _DOCUMENT_TABLES
+        )
     }
     for sid in stored:
         if sid not in logged and sid not in imported and sid not in documents:

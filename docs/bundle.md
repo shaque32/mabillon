@@ -242,6 +242,10 @@ the tests until a check binds it or this list names it (`verify.NOT_BOUND`):
 - `withheld.jsonl why`: which left-out part an evidence item belongs to (dismissed, irrelevant,
   history) is checked only to name a part the bundle left out; the item itself is not in the
   bundle.
+- `a government document read before documents were logged`: a source that holds only a
+  document and its paragraphs, with no import in the log, comes from a case made before the
+  reader logged its import. Its paragraphs are bound only where a claim cites them, and verify
+  notes the source. Any other source with no import in the log fails.
 
 Bundles before 1.3.0 (Mabillon before this release) did not bind a phone's model, OS, zone and
 locator, the document's paragraphs, a claim's progress row, who added a person, or a scoped

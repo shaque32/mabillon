@@ -66,6 +66,12 @@ def row_hashes(
     }
 
 
+def has_rows(conn: sqlite3.Connection, table: str, source_id: str) -> bool:
+    """Whether the source has any row in `table`."""
+    sql = f"SELECT 1 FROM {table} WHERE {_ROWS[table]} LIMIT 1"  # noqa: S608 - fixed names
+    return conn.execute(sql, (source_id,)).fetchone() is not None
+
+
 def combine(hashes: list[str]) -> str:
     """One SHA-256 over per-row hashes, in sorted order (so row order does not matter)."""
     return hashlib.sha256("\n".join(sorted(hashes)).encode("ascii")).hexdigest()

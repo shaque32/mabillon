@@ -21,7 +21,7 @@ from core.bundle.verify import FAIL, NOT_BOUND, verify_data
 from core.contracts import ExcerptSplit
 from core.ingest import rows_digest
 from core.restore.store import add_exhibit
-from core.review import actions
+from core.review import actions, audit_log
 from tests.test_bundle import _export, hosted  # noqa: F401 - hosted is a fixture
 from tests.test_report_consistency import START, _build
 
@@ -227,41 +227,97 @@ def test_a_scope_cannot_leave_out_rows_it_ships_whole(everything, table, include
     assert any(f.check == "scope" and "ships whole" in f.detail for f in found), found
 
 
-def test_a_forged_source_with_no_import_in_the_log_fails(everything):
-    """A tamperer adds a phone, its device, a thread and a message, with nothing in the audit
-    log: that is no legacy source, so verify fails it, not notes it (Grok on #299)."""
-    files = _files(everything)
+def _forge(data: bytes, tables: tuple[str, ...]) -> bytes:
+    """The bundle with a made-up source added (cloned from the first), with a row of its own in
+    each of `tables` cloned from the first source's, and nothing in the audit log."""
+    files = _files(data)
     manifest = json.loads(files[export.MANIFEST])
-    forged: dict[str, dict] = {}
-    for table in ("sources", "devices", "threads", "messages"):
+    was = json.loads(files[f"{export.TABLES}sources.jsonl"].decode().splitlines()[0])["id"]
+    sid, ids = f"{was}-forged", {}
+    for table in ("sources", *tables):
         name = f"{export.TABLES}{table}.jsonl"
         lines = files[name].decode("utf-8").splitlines()
         rows = [json.loads(x) for x in lines]
-        src = (
-            rows[0]
-            if table == "sources"
-            else next(r for r in rows if r.get("source_id") == forged["sources"]["was"])
-        )
-        row = dict(src)
-        row["id"] = f"{src['id']}-forged"
-        if table == "sources":
-            forged["sources"] = {"was": src["id"], "id": row["id"]}
-        else:
-            row["source_id"] = forged["sources"]["id"]
+        mine = [r for r in rows if r.get("source_id") == was]
+        row = dict(rows[0] if table == "sources" or not mine else mine[0])
+        row["id"] = sid if table == "sources" else f"{row['id']}-forged"
+        if table != "sources":
+            row["source_id"] = sid
         if table == "threads":
-            forged["threads"] = {"id": row["id"]}
+            row["device_id"] = None
         if table == "messages":
-            row["thread_id"] = forged["threads"]["id"]
-            row["body"] = "FORGED MESSAGE"
+            row["thread_id"], row["body"] = ids["threads"], "FORGED MESSAGE"
+        ids[table] = row["id"]
         lines.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
         files[name] = ("\n".join(lines) + "\n").encode("utf-8")
         manifest["files"][name]["sha256"] = hashlib.sha256(files[name]).hexdigest()
     files[export.MANIFEST] = json.dumps(manifest).encode()
-    name = f"{export.TABLES}messages.jsonl"
-    found = [f for f in verify_data(_rebuilt(files, name, files[name])) if f.level == FAIL]
+    name = f"{export.TABLES}sources.jsonl"
+    return _rebuilt(files, name, files[name])
+
+
+_NO_IMPORT = "no import of it is in the log"
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        ("devices", "threads", "messages"),
+        # a document row too, and no device: still a forged phone source (Grok on #299, round 2)
+        ("govdocs", "threads", "messages"),
+    ],
+)
+def test_a_forged_source_with_no_import_in_the_log_fails(everything, tables):
+    """A tamperer adds a source with records of its own and nothing in the audit log: that is
+    no legacy source, so verify fails it, not notes it (Grok on #299)."""
+    found = [f for f in verify_data(_forge(everything, tables)) if f.level == FAIL]
+    assert any(f.check == "import rows" and _NO_IMPORT in f.detail for f in found), found
+
+
+def test_a_document_source_with_no_import_in_the_log_is_noted(everything):
+    """A source holding only a government document is what a case made before the reader logged
+    its import holds: noted, not failed (verify.NOT_BOUND)."""
+    findings = verify_data(_forge(everything, ("govdocs",)))
+    assert not [f for f in findings if f.check == "import rows" and f.level == FAIL], findings
     assert any(
-        f.check == "import rows" and "no import of it is in the log" in f.detail for f in found
-    ), found
+        f.check == "import rows" and "before import row digests" in f.detail for f in findings
+    )
+
+
+def test_a_source_imported_before_digests_is_noted(tmp_path):
+    """A source whose import is logged but whose rows have no digest (a case from before this
+    release) is noted, not failed."""
+    conn = _build(tmp_path / "case01.db", START)
+    entries = conn.execute(
+        "SELECT seq, at_utc, actor, action, payload_json FROM audit_log ORDER BY seq"
+    ).fetchall()
+    assert any(a == rows_digest.ACTION for _s, _t, _c, a, _p in entries)
+    # the log as a case from before import digests holds it: the same chain, less those entries
+    trigger = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'audit_log_no_delete'"
+    ).fetchone()[0]
+    conn.execute("DROP TRIGGER audit_log_no_delete")
+    conn.execute("DELETE FROM audit_log")
+    conn.execute(trigger)
+    prev = ""
+    for seq, (_s, at, actor, action, payload) in enumerate(
+        (e for e in entries if e[3] != rows_digest.ACTION), 1
+    ):
+        h = audit_log.entry_hash(prev, at, actor, action, payload)
+        conn.execute(
+            "INSERT INTO audit_log (seq, at_utc, actor, action, payload_json, prev_hash, hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (seq, at, actor, action, payload, prev, h),
+        )
+        prev = h
+    conn.commit()
+    data = _export(conn, tmp_path).read_bytes()
+    conn.close()
+    findings = verify_data(data)
+    assert not [f for f in findings if f.check == "import rows" and f.level == FAIL], findings
+    assert any(
+        f.check == "import rows" and "before import row digests" in f.detail for f in findings
+    )
 
 
 def test_a_line_separator_inside_a_text_exports_and_verifies(tmp_path):
