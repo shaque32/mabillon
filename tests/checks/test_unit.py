@@ -277,6 +277,17 @@ def test_time_reports_each_record_in_its_own_phones_zone() -> None:
     assert "p2's phone is set to America/Chicago" in r.detail
 
 
+def test_the_time_checks_searched_line_holds_the_claims_quote_exactly() -> None:
+    # str.capitalize() lowercased the rest of the line, so a quote and the parties were shown
+    # beside "(verbatim ...)" in words the claim never wrote (fidelity validation on #287).
+    conn = build()
+    conn.execute("UPDATE messages SET body = 'See You At NOON' WHERE id = 'msg:p1:2'")
+    w = window(D(2026, 3, 10, 11), D(2026, 3, 10, 12), "11 a.m. New York time")
+    r = check(conn, "record_time", quoted_text="See You At NOON", person_ids=[A, B], window=w)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert r.searched.startswith("Messages containing 'See You At NOON'"), r.searched
+
+
 def test_time_with_unknown_phone_zone_is_said() -> None:
     w = window(D(2026, 3, 10, 11), D(2026, 3, 10, 12), "11 a.m.")
     r = check(build(tz2=None), "record_time", quoted_text="see you at noon", device_ids=["dev:p2"],
@@ -531,7 +542,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     assert CHECKS["sender"].version == "1.2.0"
-    assert CHECKS["time"].version == "1.2.0"  # and a call is on the app named beside "call"
+    # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
+    # case
+    assert CHECKS["time"].version == "1.2.1"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0)

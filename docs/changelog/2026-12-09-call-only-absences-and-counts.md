@@ -26,7 +26,10 @@
   people's accounts only, never a number the phone holds as its own, compared as the whole number so another country's number with the same last ten digits still counts, and neither a copy of the owner's number; a number of 8 or 9 digits is matched whole or as the end of a longer one, which holds the count open on the safe side, and one under 8 digits is not read), which those apps' rows do not hold, and cites those calls (Claude review and CodeRabbit on
   #287). A
   call count still never fails, a call-only absence says it searched calls on every app (not messages) and reads call rows alone, so a message whose app a UFDR labels "Call" neither fails nor holds it open (CodeRabbit on #287), and an absence still passes only on a full extraction whose
-  records span the window. No verdict rule, prompt, contract or schema changed.
+  records span the window. Time check 1.2.0 to 1.2.1: its searched line raises only the first
+  letter; `str.capitalize()` had lowercased the rest, so the claim's quote and the parties were
+  shown, and cited, in words the claim never wrote (fidelity validation; text only, no outcome
+  changes). No verdict rule, prompt, contract or schema changed.
 - Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
