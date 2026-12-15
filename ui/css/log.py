@@ -20,6 +20,7 @@ CSS = """
 /* The flags tool: count and how to flag, then the download on one line with its note */
 .pg-log .logflags > p { margin: 0 0 var(--s3); color: var(--muted); }
 .pg-log .logflags > p strong { color: var(--ink); }
+.pg-log .logflags > p.short { margin-bottom: var(--s1); }
 .pg-log form.flagform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .pg-log form.flagform input[type=text] { width: 260px; min-width: 0; }
 .pg-log form.flagform p.muted { flex-basis: 100%; margin: 0; font-size: var(--t1);
