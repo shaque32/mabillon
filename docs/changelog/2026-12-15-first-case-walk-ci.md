@@ -28,9 +28,13 @@
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New
   `tests/test_first_case_standin.py` (3 tests) keeps the stand-in's scripted claims, assumptions
-  and labels matched to the signed key. The Windows source-checkout walk passed in CI on
-  2026-12-15 (all 10 steps, 37 clicks). The Ubuntu CI walk and the installed-copy walks on
-  Windows and Mac are unverified until this PR's checks finish.
+  and labels matched to the signed key. GitHub CI on 2026-12-15, PR head `0a700c6`: the walk
+  passed all 10 steps (37 clicks) on all four runs, a source checkout on ubuntu-24.04 and on
+  windows-latest, the installed copy on a fresh Windows runner (windows-installer smoke-test)
+  and the installed copy on a fresh macos-15 runner (clean-install). Each took 14 to 24 s of
+  walking with the stand-in; these times are not an examiner's. `make check` passed on Ubuntu
+  and Windows: case01 model-free 1.00, 0 false supported; unreviewed 0.70; hostile PASS; case02
+  0.90, 0 false supported (same as main).
 - Open: the stand-in makes this a test of the examiner's path, not of accuracy. Chromium only:
   not the Windows app window (WebView2) or Safari. A key with
   no credit, a full disk and stop-then-resume by the Stop button are not walked here (the last is
