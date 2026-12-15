@@ -1,4 +1,4 @@
-## 2026-12-15: Citation tracer, and cited text kept whole on the screens and in the report (#PR)
+## 2026-12-15: Citation tracer, and cited text kept whole on the screens and in the report (#299)
 - Changed: Validation of citations and report fidelity (plan baker/plans/validate-fidelity.md).
   New eval/fidelity/trace_citations.py, an independent tracer that imports nothing from core/
   or ui/: it reads the rendered pages and the original inputs (LEAPP output zips, UFDR
@@ -15,7 +15,7 @@
   its id ("GroupMe name:participants:name:DFIR"), core/report/names.py; and the report no longer
   raises KeyError on an item counsel reviewed (core/report/html.review_label; no screen creates
   counsel reviews yet). Report 0.42.0.
-- Where: branch claude/project-thread-burnig
+- Where: PR #299
 - Verified: tests/test_fidelity_tracer.py, tests/test_report_review_label.py and new cases in
   tests/test_report_names.py, test_timeline_stated.py, test_timeline_case01.py. Free replays on
   main 5d9e6bf plus this branch (no model calls, $0; cloud container, 2026-12-15): v5 two-phone
@@ -24,8 +24,8 @@
   faults on the v5 pages: 175 of 175 caught. Before the display fixes the v5 pages had 336 cut
   spans (90 numbers without "(", 246 sentences cut at a quoted full stop). make eval unchanged
   (unverified until CI runs it).
-- Open: lowercased claim quotes in the time check's "searched" line (68 on v5) are fixed on
-  #287 (time 1.2.1), not here. LEAPP MMS bodies trimmed at their ends (72 shown on v5) belong to
+- Open: lowercased claim quotes in the time check's "searched" line (54 on v5) are fixed on
+  #287 (time 1.2.1), not here. LEAPP MMS bodies trimmed at their ends (73 shown on v5) belong to
   the ingestion validation. The document reader splits a paragraph at a page break and at a
   short last line (A13 paragraph 3, iOS 15 paragraph 59), so "Paragraph as printed" and the
   Timeline's sentence show part of it; the claim-extraction validation fixes the reader.
