@@ -446,6 +446,25 @@ def test_a_call_only_absence_reads_calls_and_never_the_texts(conn):
     assert r.searched.startswith("Calls on every app between")
 
 
+def test_a_call_only_absence_never_reads_a_message_whose_app_is_named_call(conn):
+    # A UFDR import may keep a source label "Call" as a message's app: such a text is still no
+    # call, so it neither fails nor holds open a call-only absence (CodeRabbit on #287).
+    claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    full_extraction(conn)
+    # move one of the day's texts with the number into the window, on a thread labeled "Call"
+    (mid, tid) = conn.execute(
+        "SELECT m.id, m.thread_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE a.identifier LIKE '%2125550144' ORDER BY m.ts_utc LIMIT 1"
+    ).fetchone()
+    conn.execute("UPDATE messages SET ts_utc = '2026-03-07T15:00:00Z' WHERE id = ?", (mid,))
+    conn.execute("UPDATE threads SET app = 'Call' WHERE id = ?", (tid,))
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.PASS, text(r)
+
+
 def test_a_call_only_absence_fails_on_the_call(conn):
     # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
     claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."

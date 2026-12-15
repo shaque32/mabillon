@@ -23,9 +23,9 @@
   owner, as the time check has read it since #273 (`owners_calls`, moved to `_common.py`). A
   call count on some apps ("exactly" or "at most" N) is held open when the phone holds a call
   in the window on another app with an account of the same number (last ten digits; other
-  people's accounts only, never a number the phone holds as its own, compared as the whole number so another country's number with the same last ten digits still counts), which those apps' rows do not hold, and cites those calls (Claude review and CodeRabbit on
+  people's accounts only, never a number the phone holds as its own, compared as the whole number so another country's number with the same last ten digits still counts, and neither a copy of the owner's number; a number of 8 or 9 digits is matched whole or as the end of a longer one, which holds the count open on the safe side, and one under 8 digits is not read), which those apps' rows do not hold, and cites those calls (Claude review and CodeRabbit on
   #287). A
-  call count still never fails, a call-only absence says it searched calls on every app (not messages), and an absence still passes only on a full extraction whose
+  call count still never fails, a call-only absence says it searched calls on every app (not messages) and reads call rows alone, so a message whose app a UFDR labels "Call" neither fails nor holds it open (CodeRabbit on #287), and an absence still passes only on a full extraction whose
   records span the window. No verdict rule, prompt, contract or schema changed.
 - Where: PR #287 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and

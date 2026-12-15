@@ -47,11 +47,8 @@ class AbsenceCheck(TemplateCheck):
         a_ids, b_ids = data.account_ids(a.keys), data.account_ids(b.keys)
         on = ", ".join(p.channels) if p.channels else "every channel, calls included"
         # a call-only absence reads calls alone, on every app (Claude review on #287)
-        kinds = (
-            "Calls on every app"
-            if tuple(p.channels) == ("call",)
-            else f"Messages and calls on {on}"
-        )
+        calls_only = [c.strip().lower() for c in p.channels] == [CALL_CHANNEL]
+        kinds = "Calls on every app" if calls_only else f"Messages and calls on {on}"
         searched = (
             f"{kinds} between {a.describe()} and {b.describe()} in "
             f"{', '.join(sources) or 'no sources'}; window {window_str(p.window)}."
@@ -72,7 +69,11 @@ class AbsenceCheck(TemplateCheck):
             )
 
         everyone = a_ids | b_ids
-        rows: list[Row] = messages_for_accounts(data, everyone) + calls_for_accounts(data, everyone)
+        # a call-only absence reads call rows alone: a message whose app is named "Call" (a
+        # UFDR source label) is no call (CodeRabbit on #287)
+        rows: list[Row] = calls_for_accounts(data, everyone)
+        if not calls_only:
+            rows = messages_for_accounts(data, everyone) + rows
         rows = [r for r in rows if r.source_id in sources and channel_ok(r, p.channels)]
         found: list[Row] = []
         unplaced: list[Row] = []
@@ -83,7 +84,10 @@ class AbsenceCheck(TemplateCheck):
         rows += [
             r
             for r in incomplete_beside(data, everyone)
-            if r.id not in seen and r.source_id in sources and channel_ok(r, p.channels)
+            if r.id not in seen
+            and r.source_id in sources
+            and channel_ok(r, p.channels)
+            and (not calls_only or r.kind == "call")
         ]
         for r in rows:
             if r.id in owner_rows:

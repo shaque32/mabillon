@@ -692,6 +692,52 @@ def test_another_countrys_number_sharing_the_owners_last_ten_digits_still_holds_
         assert "call:p1:w" in r.record_ids
 
 
+def test_a_short_international_number_still_holds_a_count_open():
+    # Bee's 9-digit number (+376 123456) and its WhatsApp twin are matched whole, not dropped
+    # for having fewer than ten digits (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+376 123456' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+376123456' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wb', 'p1', 'x', NULL, 'WhatsApp',"
+        " '376123456@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wb', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "call:p1:w" in r.record_ids
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_a_copy_of_the_owners_number_is_no_twin_of_a_number_sharing_its_last_ten_digits():
+    # Bee (+44 555 000 0001) shares the owner's last ten digits (+1 555 000 0001). The owner's
+    # own WhatsApp account (15550000001@...) is the owner, so its call with Cee holds nothing
+    # open (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+44 555 000 0001' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+445550000001' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', 'a:p1:wa', 'a:p1:c', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
+
+
 def test_a_call_with_no_length_may_not_have_connected() -> None:
     # A zero or missing length leaves the count open: "spoke twice" needs two connected calls.
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])
