@@ -45,6 +45,7 @@ import json
 import logging
 import os
 import platform
+import re
 import ssl
 import time
 from dataclasses import dataclass, replace
@@ -136,12 +137,25 @@ SDK_LOGGERS = ("anthropic", "httpx", "httpx2", "httpcore", "httpcore2")
 
 
 # Where a Linux computer keeps its certificate authorities when OpenSSL's compiled-in paths are
-# missing (some Python builds): the usual distribution bundles.
+# missing or empty (in some Python builds, such as the standalone ones uv installs): truststore's
+# and httpx2's list of distribution bundles, plus the older Fedora/RHEL path.
 LINUX_CA_FILES = (
-    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Alpine
-    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL
+    "/etc/ssl/cert.pem",  # Alpine, Arch
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora, RHEL 7+
+    "/etc/pki/tls/cert.pem",  # Fedora, RHEL
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt",  # older Fedora, RHEL
     "/etc/ssl/ca-bundle.pem",  # openSUSE
 )
+
+
+def _hashed_folder(folder: str) -> bool:
+    """OpenSSL reads a certificate folder only through hash-named links (such as 5ad8a5d6.0);
+    a folder of plain files gives it nothing."""
+    try:
+        return any(re.fullmatch(r"[0-9a-fA-F]{8}\.\d+", name) for name in os.listdir(folder))
+    except OSError:
+        return False
 
 
 def tls_context() -> ssl.SSLContext:
@@ -158,8 +172,8 @@ def tls_context() -> ssl.SSLContext:
     # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*.
     paths = ssl.get_default_verify_paths()
     cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
-    capath = paths.openssl_capath if os.path.isdir(paths.openssl_capath) else None
-    if not cafile and not capath:
+    capath = paths.openssl_capath if _hashed_folder(paths.openssl_capath) else None
+    if not cafile:
         cafile = next((f for f in LINUX_CA_FILES if os.path.isfile(f)), None)
     if not cafile and not capath:
         raise ssl.SSLError("no certificate store found on this computer")

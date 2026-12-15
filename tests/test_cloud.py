@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import ssl
 import stat
 import sys
 import types
@@ -535,6 +536,7 @@ def test_a_client_that_cannot_be_built_pauses_rather_than_drops(monkeypatch):
 
     stub = types.SimpleNamespace(Anthropic=broken, DefaultHttpxClient=lambda **kw: None)
     monkeypatch.setitem(sys.modules, "anthropic", stub)
+    monkeypatch.setattr(cloud, "tls_context", ssl.create_default_context)  # not this PC's store
     model = cloud.ClaudeModel(cloud.CloudConfig(api_key=KEY))
     with pytest.raises(
         cloud.CloudError, match=r"could not be set up \(ValueError: bad proxy"

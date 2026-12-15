@@ -52,7 +52,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PASS = "correct horse battery staple"
 CASE_NAME = "Synthetic leak audit"
 MIN_MARKER = 20  # shorter texts can occur by chance in page markup or library output
-WINDOW = 24  # every 24-character run of a marker is searched too, to catch cut-short excerpts
+# Runs of 24 characters, starting every 12 (and one ending at the text's end), are searched
+# too, so any excerpt of 36 characters or more is caught even when cut short at both ends.
+WINDOW = 24
+STEP = WINDOW // 2
 
 
 class Refused(OSError):
@@ -147,14 +150,26 @@ class Browser:
 
 
 def _markers(case: cases.Case) -> set[bytes]:
-    """Case content that must never appear outside the encrypted case: message and other record
-    text, the government document's paragraphs and the claims' words."""
+    """Case content that must never appear outside the encrypted case: message bodies and their
+    translations, contact names and attachment file names, the government document's
+    paragraphs, the claims and their assumptions, and the evidence items' quotes and
+    rationales (texts of at least MIN_MARKER characters)."""
     conn = connect(case.db)
     try:
         texts = [
-            *(r[0] for r in conn.execute("SELECT body FROM messages WHERE body IS NOT NULL")),
-            *(r[0] for r in conn.execute("SELECT text FROM govdoc_paragraphs")),
-            *(r[0] for r in conn.execute("SELECT text FROM claims")),
+            r[0]
+            for sql in (
+                "SELECT body FROM messages",
+                "SELECT text FROM translations",
+                "SELECT name FROM contacts",
+                "SELECT file_name FROM attachments",
+                "SELECT text FROM govdoc_paragraphs",
+                "SELECT text FROM claims",
+                "SELECT text FROM assumptions",
+                "SELECT quote FROM evidence_items",
+                "SELECT rationale FROM evidence_items",
+            )
+            for r in conn.execute(sql)
         ]
     finally:
         conn.close()
@@ -167,7 +182,8 @@ def _markers(case: cases.Case) -> set[bytes]:
         # so a cut-short excerpt in a log line is caught too.
         for form in (t, json.dumps(t)[1:-1], html.escape(t)):
             out.add(form.encode("utf-8"))
-            for start in range(0, max(len(form) - WINDOW, 0) + 1, WINDOW):
+            starts = [*range(0, max(len(form) - WINDOW, 0) + 1, STEP), max(len(form) - WINDOW, 0)]
+            for start in starts:
                 out.add(form[start : start + WINDOW].encode("utf-8"))
     out.add(CASE_NAME.encode("utf-8"))  # case.json holds it by design; nothing else may
     assert len(out) > 50, "too few markers to make the scan meaningful"

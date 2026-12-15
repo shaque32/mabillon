@@ -3,9 +3,9 @@
   files) found two ways a Fast case's excerpts could leave the encrypted case, both set by the
   computer's environment rather than by Mabillon. Both are closed in `core/llm/cloud.py`.
   - Logs: with `ANTHROPIC_LOG=debug` set, the Anthropic SDK wrote every request body (the
-    filled-in prompt: claim, record, nearby messages) to the error stream, which the Mac app
-    (`~/Library/Logs/Mabillon.log`) and the Windows shortcuts (`%LOCALAPPDATA%\Mabillon\Mabillon.log`)
-    keep as a plain file. `quiet_sdk_logs()` now holds the SDK's and its HTTP library's loggers at
+    filled-in prompt: claim, record, nearby messages) to the error stream, which the Mac app's launcher
+    (`~/Library/Logs/Mabillon.log`) and, on Windows with no console, Mabillon itself
+    (`%LOCALAPPDATA%\Mabillon\Mabillon.log`, `cli/main.py`) keep as a plain file. `quiet_sdk_logs()` now holds the SDK's and its HTTP library's loggers at
     WARNING before the client is built and before every send.
   - Certificates: the SDK's client trusted a certificate file or folder named in
     `SSL_CERT_FILE` or `SSL_CERT_DIR`, which any program on the account can set to let a proxy
@@ -27,8 +27,9 @@
     `tests/test_cloud.py`.
 - Where: PR #296
 - Verified: new `tests/test_privacy_leaks.py` (7 tests, 8 cases; Linux, Python 3.13, anthropic 1.17.0,
-  2026-12-15). On the old `cloud.py` the log, logger-level and certificate tests fail, and pass
-  with the fix; the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
+  2026-12-15). On the old `cloud.py` the debug log case, the logger-level test and the certificate
+  test fail, and pass with the fix (the info log case passed already: at INFO neither library
+  logs a body; it guards against that changing); the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
   api.anthropic.com; a handshake test names an inspecting proxy's authority in both variables and
   points api.anthropic.com at a stand-in holding a certificate it signed: the client refuses the
   handshake and the stand-in reads nothing (with the library's default context, or truststore on
@@ -56,6 +57,7 @@
   a proxy set in HTTPS_PROXY; the SDK's debug logging is held off, so no request body reaches
   the app's log (#296, `tests/test_privacy_leaks.py`)." Section 8, item 7 (Pilot support):
   replace "Recent unexpected errors are kept in memory only, without messages; no log file." with
-  "Recent unexpected errors are kept in memory only, without messages. Mabillon keeps no error
-  log of its own; the Mac app and the Windows shortcuts keep what it prints in Mabillon.log
-  (request paths and error types, no case text, `tests/test_privacy_leaks.py`)."
+  "Recent unexpected errors are kept in memory only, without messages. With no console, what
+  Mabillon prints goes to a Mabillon.log (on Windows Mabillon writes it, in
+  %LOCALAPPDATA%\Mabillon; the Mac app's launcher writes ~/Library/Logs/Mabillon.log): request
+  paths and error types, no case text (`tests/test_privacy_leaks.py`)."

@@ -1,8 +1,9 @@
 """Recent unexpected errors in this Mabillon session, kept in memory for the bug report.
 
-Mabillon keeps no error log of its own. (The Mac app and the Windows shortcuts send what it
-prints to a Mabillon.log: request paths and error types, never case text; see
-tests/test_privacy_leaks.py.) When the review screen or a background job hits an unexpected
+What Mabillon prints goes to a Mabillon.log when it runs with no console: on Windows it writes
+that file itself (%LOCALAPPDATA%\Mabillon, cli/main.py _log_when_no_console), and the Mac
+app's launcher sends it to ~/Library/Logs. It holds request paths and error types, never case
+text (tests/test_privacy_leaks.py). When the review screen or a background job hits an unexpected
 error, this keeps what a developer needs and nothing from the case: the time, where it happened
 (a fixed label), the exception's type names, and the file and line of each frame in Mabillon's
 own code. The error message is never kept, because it can quote a file name, a path or case text.
