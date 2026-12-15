@@ -13,8 +13,7 @@
   (`core/ingest/leapp.py`): a sent MMS's From is marked as one of the phone's own accounts, as
   iLEAPP's Destination Caller ID already is for iOS. No verdict rule, prompt, contract or schema
   changed.
-- Where: local only (built as a patch while #287 is open; opened as its own PR after #287
-  merges)
+- Where: PR #307 (branch claude/project-thread-6j97yb)
 - Verified: new tests in tests/checks/test_unit.py (a received message with no receiver fails
   the time check on its time; another sender's row stays out; a row of unknown direction stays
   open; one party's own row decides) and tests/test_leapp.py (a sent MMS's From has the phone's
