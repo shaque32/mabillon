@@ -1163,7 +1163,17 @@ def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_p
         ({"direction": "Outgoing", "type": "Incoming"}, "unknown"),
         ({"direction": "Outgoing", "status": "Received"}, "unknown"),
         ({"direction": "Missed", "status": "Established"}, "unknown"),
-        ({"type": "Missed", "status": "Outgoing"}, "unknown"),
+        # the same facts in any column give the same direction (Claude review on #318)
+        ({"direction": "Incoming", "type": "Outgoing", "status": "Missed"}, "unknown"),
+        ({"direction": "Outgoing", "type": "Incoming", "status": "Missed"}, "unknown"),
+        ({"type": "Outgoing", "status": "Missed"}, "outgoing"),
+        ({"type": "Missed", "status": "Outgoing"}, "outgoing"),
+        # a connected status however it is written, never 'answered elsewhere'
+        ({"direction": "Missed", "status": "Established (Wi-Fi)"}, "unknown"),
+        ({"direction": "Missed", "status": "Answered on this device"}, "unknown"),
+        ({"direction": "Missed", "status": "Connected HD"}, "unknown"),
+        ({"direction": "Incoming", "type": "Missed", "status": "Established"}, "unknown"),
+        ({"direction": "Missed", "status": "Answered elsewhere"}, "missed"),
         # columns that agree, or a status on a call the phone placed
         ({"direction": "Outgoing", "type": "Outgoing", "status": "Established"}, "outgoing"),
         ({"direction": "Outgoing", "status": "Missed"}, "outgoing"),
@@ -1195,3 +1205,26 @@ def test_a_voice_call_keeps_its_direction_and_ufdr_check_agrees(tmp_path):
     assert d["differences"] == 0
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
     assert check["compared"] == 2 and check["differ"] == 0
+
+
+def test_a_call_stating_only_its_kind_still_names_the_value_not_read():
+    # Claude review on #318: the coverage page must still say why the direction is unknown
+    assert stated_call_direction(_row("Call[1]", {"type": "Voice"}, {})) == (None, "Voice")
+    assert stated_call_direction(_row("Call[1]", {"type": "Video", "status": "Busy"}, {})) == (
+        None,
+        "Busy",
+    )
+
+
+def test_ufdr_check_agrees_with_the_import_on_every_mix_of_call_columns(tmp_path):
+    """Every Direction, Type and Status mix below: the import and ufdr-check, which reads the
+    columns on its own, give the same direction or both give none."""
+    directions = ["Incoming", "Outgoing", "Missed", "Unknown", None]
+    kinds = [None, "Voice", "Incoming", "Outgoing", "Missed"]
+    statuses = [None, "Established", "Missed", "Rejected", "Unknown", "Busy",
+                "Answered on this device", "Voicemail", "Received"]  # fmt: skip
+    calls = [_call(d, s, k) for d in directions for k in kinds for s in statuses]
+    path = write_package(tmp_path / "mix.ufdr", report_xml({"Call": calls}))
+    d = ufdr_check.run(path).shareable
+    (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
+    assert check["differ"] == 0 and check["compared"] > 100

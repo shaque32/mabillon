@@ -867,36 +867,39 @@ def _squeeze(v: str) -> str:
     return re.sub(r"[\s_\-]+", "", v.lower())
 
 
+_CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
+
+
 def call_direction(x: CallRec) -> str | None:
-    """The direction a call's own fields state: Direction (else Type) Incoming or Received,
-    Outgoing or Dialed, or Missed; an Incoming call whose Type or Status says it was missed,
-    declined or never connected is missed; one they say was blocked, sent to voicemail or
-    answered elsewhere, or anything not in `_CONNECTED_WORDS`, states none. An Outgoing call
-    whose Type or Status says Incoming or Received, and a Missed one whose Type or Status says
-    Outgoing or that it connected, state none (the columns disagree). A call kind (Voice,
-    Video) is skipped. Rejected or Declined alone states none. None when nothing states one."""
-    first = (x.direction or "").lower().split(" ")[0]
-    # the words the importer reads as a direction, Received and Dialed included (Claude review)
-    stated = _CALL_WORDS.get(first)
-    if stated is None:
+    """The direction a call's Direction, Type and Status state together, read separately from
+    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped.
+    Outgoing beside Incoming or Received states none (they disagree); Outgoing otherwise is
+    outgoing whatever its status. Missed, or Incoming with a status saying missed, declined or
+    never connected, is missed, unless a value says it connected (established, answered,
+    connected or accepted, not answered elsewhere): then none. Incoming blocked, sent to
+    voicemail or answered elsewhere, or with any value not in `_CONNECTED_WORDS`, states none.
+    None when nothing states one."""
+    written = [x.direction, *x.answered]
+    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
+    squeezed = [_squeeze(v) for v in values]
+    if "outgoing" in said:
+        return None if "incoming" in said else "outgoing"
+    connected = any(
+        v.startswith(_CONNECTED_PREFIXES) and not v.startswith(_NOT_PUT_THROUGH) for v in squeezed
+    )
+    if "missed" in said or (
+        "incoming" in said and any(v.startswith(_UNANSWERED_STATUS) for v in squeezed)
+    ):
+        return None if connected else "missed"
+    if "incoming" not in said:
         return None
-    written = [v for v in x.answered if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
-    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in written]
-    squeezed = [_squeeze(v) for v in written]
-    if stated == "outgoing":
-        return None if "incoming" in said else stated
-    if stated == "missed":
-        connected = _CONNECTED_WORDS - {"incoming", "received"}
-        if "outgoing" in said or any(v in connected for v in squeezed):
-            return None  # the columns disagree (Grok review on #297)
-        return stated
-    if any(v.startswith(_UNANSWERED_STATUS) for v in squeezed):
-        return "missed"
-    if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
+    others = [v for v, d in zip(squeezed, said, strict=True) if d != "incoming"]
+    if any(v.startswith(_NOT_PUT_THROUGH) for v in others):
         return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
-    if any(v not in _CONNECTED_WORDS for v in squeezed):
+    if any(v not in _CONNECTED_WORDS for v in others):
         return None  # a status or type not read as connected (Grok review on #297)
-    return stated
+    return "incoming"
 
 
 # Stated message directions, read separately from the importer: Direction, then Folder, then
