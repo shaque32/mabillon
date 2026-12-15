@@ -10,9 +10,12 @@ the assumption, one record, its nearby messages and the claim). Never an input f
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
 
-The connection trusts only the computer's own certificate store, never SSL_CERT_FILE or
-SSL_CERT_DIR (a certificate named there would let a proxy read the requests); a proxy set in
-HTTPS_PROXY is still used, and its tunnel carries the TLS connection to the API unread.
+Certificates come from the computer's own store, never from SSL_CERT_FILE or SSL_CERT_DIR,
+which any program this account runs can set. That moves the choice of which inspecting proxy
+may read the requests from the user account to whoever administers the computer; it does not
+stop one the computer itself trusts (a managed lab PC with TLS inspection). A proxy set in
+HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the tunnel request); a plain
+tunnel carries the TLS connection to the API unread.
 
 The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
 ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
@@ -354,10 +357,9 @@ class ClaudeModel:
                     base_url=self.cfg.base_url,
                     timeout=REQUEST_TIMEOUT_SECONDS,
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
-                    # trust_env=False: certificates come from the computer's own trust store,
-                    # never from SSL_CERT_FILE or SSL_CERT_DIR, which any program this account
-                    # runs can set to let a proxy read the requests. The SDK's client still
-                    # takes HTTPS_PROXY, whose tunnel carries the encrypted request unread.
+                    # trust_env=False: certificates from the computer's own store, never
+                    # SSL_CERT_FILE or SSL_CERT_DIR (any program on the account can set them).
+                    # The SDK's client still takes HTTPS_PROXY (see the module docstring).
                     http_client=anthropic.DefaultHttpxClient(trust_env=False),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting

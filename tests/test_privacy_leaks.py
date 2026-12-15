@@ -446,3 +446,41 @@ def test_the_cloud_client_ignores_a_certificate_file_named_in_the_environment(mo
     monkeypatch.setenv("SSL_CERT_DIR", str(ROOT / "no-such-folder"))
     model = cloud_llm.ClaudeModel(cloud_llm.CloudConfig(api_key="sk-ant-test"))
     model.prepare()  # builds the client; a CloudError here means the variable was read
+
+
+def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):
+    """Ignoring SSL_CERT_FILE must not also drop the firm's proxy: with HTTPS_PROXY pointing at
+    a stand-in proxy on this computer, the client asks it for a tunnel to api.anthropic.com.
+    The stand-in refuses, so nothing goes further and the call fails as a pause, never silently."""
+    pytest.importorskip("anthropic")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    seen: list[bytes] = []
+
+    def proxy() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            conn.settimeout(10)
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            seen.append(data)
+            conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+
+    t = threading.Thread(target=proxy, daemon=True)
+    t.start()
+    for var in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{listener.getsockname()[1]}")
+    model = cloud_llm.ClaudeModel(cloud_llm.CloudConfig(api_key="sk-ant-test"))
+    try:
+        with pytest.raises(cloud_llm.CloudError):
+            model.generate_json("no case data", {"type": "object"})
+    finally:
+        t.join(10)
+        listener.close()
+    assert seen and seen[0].startswith(b"CONNECT api.anthropic.com:443 "), seen

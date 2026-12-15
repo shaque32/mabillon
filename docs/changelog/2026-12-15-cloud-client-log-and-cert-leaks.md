@@ -9,19 +9,23 @@
     WARNING before the client is built and before every send.
   - Certificates: the SDK's client trusted a certificate file or folder named in
     `SSL_CERT_FILE` or `SSL_CERT_DIR`, which any program on the account can set to let a proxy
-    read the requests. The client is now built with `trust_env=False`, so it trusts only the
-    computer's own certificate store. A proxy in `HTTPS_PROXY` is still used: its tunnel carries
-    the TLS connection to api.anthropic.com unread. A firm proxy whose certificate is installed
-    in the computer's own store can still read the requests (unchanged, out of Mabillon's reach).
+    read the requests. The client is now built with `trust_env=False`, so certificates come from
+    the computer's own store. That moves the choice of an inspecting proxy from the user account
+    to whoever administers the computer; it does not stop a proxy the computer itself trusts (a
+    managed lab PC with TLS inspection can still read requests). A proxy in `HTTPS_PROXY` is
+    still used, on anthropic 1.x (a test checks the tunnel request; an SDK major bump must pass
+    it). Checked at this PR's head from the cloud container, keyless: a send answers 401 and
+    GET / answers 404 from api.anthropic.com, so the run path still reaches the API.
   - `core/support/errors.py`: its docstring said Mabillon writes no log file; it now names the
     apps' Mabillon.log and what goes in it.
   - CI installs the `cloud` extra, so the tests that drive the real SDK (on a stand-in
     transport, no network, no spend) run instead of skipping, including two older ones in
     `tests/test_cloud.py`.
 - Where: PR #296
-- Verified: new `tests/test_privacy_leaks.py` (6 tests; Linux, Python 3.13, anthropic 1.17.0,
+- Verified: new `tests/test_privacy_leaks.py` (6 tests, 7 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the log, logger-level and certificate tests fail, and pass
-  with the fix. The others check behavior that already held and now has a test: (a) an
+  with the fix; the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
+  api.anthropic.com. The others check behavior that already held and now has a test: (a) an
   encrypted case on this computer, through the real screen server: three uploads, claims, a full
   audit, every page, report and bug report, lock, with an API key in the environment and in
   `~/.mabillon/cloud.json`: no socket connect or name lookup except the screen's own, no cloud
