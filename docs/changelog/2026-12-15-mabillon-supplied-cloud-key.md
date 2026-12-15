@@ -33,7 +33,12 @@
     `docs/SECURITY_PRIVACY.md` cloud key bullet, the opening of `docs/install.md` and of
     `docs/PILOT_ONBOARDING.md`. The same sentence goes in `docs/install-mac.md`, and
     `docs/ARCHITECTURE.md` and the `core/llm/cloud.py` and `core/casework/cloud.py` docstrings
-    no longer say the key is the expert's own.
+    no longer say the key is the expert's own. A second set, approved by Arsh 2026-12-15 07:58Z after
+    the privacy review: `docs/SECURITY_PRIVACY.md` limitation 2 tells the expert to pick "Only
+    this case" to keep the key sealed, a new limitation 5 says a key saved for every case on
+    Windows is protected only by the user account (no DPAPI yet), and `docs/SUPPORT.md` no
+    longer says Mabillon writes no log file (what it prints goes to Mabillon.log) and names the
+    key check.
 - Where: PR #302
 - Verified: new `tests/test_key_sweep.py` plants one key and searches every output for it: a full
   cloud run of synthetic case01 through `eval/validation/hickman_run.py` that finishes (case

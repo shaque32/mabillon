@@ -36,9 +36,10 @@ of inputs, records, the model file and the audit log; API keys.
 
 **How that is enforced** (`core/support/bug_report.py`): the report is built from an allowlist of
 fields, never by copying and cleaning case data. Errors are kept in memory only
-(`core/support/errors.py`), as type names and Mabillon file and line, never the message; Mabillon writes
-no log file. Before the report is shown or saved, it is checked again: if it holds a run of 32 or
-more hex characters (a hash or a key) or any of the open case's name, folder, file names or input
+(`core/support/errors.py`), as type names and Mabillon file and line, never the message; Mabillon keeps
+no error log of its own; with no console, what it prints (pages opened, by address, error types,
+start and stop lines; never case text) goes to Mabillon.log. Before the report is shown or saved, it is checked again: if it holds a run of 32 or
+more hex characters (a hash or a key), or what looks like an Anthropic key, or any of the open case's name, folder, file names or input
 hashes, it is withheld, not cleaned, and the Help tab says so. `tests/test_bug_report.py` builds a
 synthetic case with marked values in every one of those places and checks that none comes out.
 

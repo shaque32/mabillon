@@ -227,13 +227,20 @@ each answer's API request id, message id and the model the API says answered are
    `~/.mabillon/cloud.json` (owner-only but unencrypted, used when the case holds no key of its
    own) is not, even when the case itself is encrypted. A machine set up before the rename may
    still use `$BAKER_ANTHROPIC_API_KEY` or `~/.baker/cloud.json` the same way. To keep the key
-   sealed, save it into the encrypted case and leave the variable and the file unset.
+   sealed, save it in the encrypted case with **Use it for: Only this case**, and leave the
+   variable and the file unset.
 3. **The attestation is self-certified.** Mabillon records who attested, when and the exact words,
    but cannot check the protective order, the government's consent or the client's consent.
 4. **Hosted labels cannot be regenerated.** The same request to the same model can answer
    differently later. What can be re-checked is the recorded labels and the rules applied to them
    (the reproducibility bundle, `docs/bundle.md`). The report says so in its "What can be checked
    again" section.
+5. **On Windows the saved key is protected only by the user account.** A key saved for every case
+   sits in a plain file in the user's profile folder. Windows' folder permissions keep other
+   non-administrator accounts out, but any program running as this user, and any administrator,
+   can read it. Mabillon limits the harm: each pilot examiner gets their own key with a spending
+   cap, and it is turned off when the pilot ends. Encrypting it with Windows' own key protection
+   (DPAPI) is not done yet.
 
 **For a case where the tool's reliability may be challenged in court,** running on this computer is the
 safer choice: the local model's file is pinned by SHA-256 and run with a fixed seed, nothing
