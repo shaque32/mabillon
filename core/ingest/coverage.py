@@ -116,8 +116,11 @@ _ATTENTION_COUNTERS = {
         "Messages listing more than one sender, where only the first was kept"
     ),
     "calls_party_unattributed": (
-        "Calls naming a party without saying whether it called or was called (the party is "
-        "recorded, but not as caller or callee)"
+        "Calls naming a party without saying whether it called or was called (the party's "
+        "account is kept, but the call names no caller or callee, so no check ties it to anyone)"
+    ),
+    "calls_with_no_party": (
+        "Calls that name no party at all (no caller or callee), so no check ties them to anyone"
     ),
     "values_contradicting_field_date_format": (
         "Time values that can only be read the other way round from the date format their "

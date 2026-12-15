@@ -17,7 +17,10 @@
   with only copies is flagged. One that may be the same message but says something else, or the same in another
   record state, is imported, flagged `may_be_held_twice` and listed in `numbered_copy_records`, so a count
   over it never passes. `mabillon ufdr-check` reads call Type and Status on its own and checks
-  each listed copy against the message kept. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
+  each listed copy against the message kept. A call that names no party at all (iOS 15: one
+  Teams call) is now counted on the coverage page (`calls_with_no_party`), next to calls naming
+  a party with no side (`calls_party_unattributed`: Android 13 38, Android 12 9 voicemail
+  calls); both stay with no side, never a guessed one. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
   AXIOM importer 0.3.0, ufdr-check 0.4.0. Plan: baker/plans/ingestion-solid.md (project files).
 - Where: PR #297
 - Verified: Public packages, cloud container 2026-12-15: Android 13, 63 of 101 phone calls now
@@ -30,7 +33,7 @@
   runs on records patched to the new import: verdicts unchanged, 0 false Supported, 0 false
   Contradicted; 9 claims cite fewer copy rows, same outcomes. `make eval` unchanged (case01
   model-free 1.00, unreviewed 0.70, hostile pass, case02 aggregate 0.90, 0 false supported).
-  tests/test_import_traps.py (45 tests; the trap tests fail on main), ingest suites pass.
+  tests/test_import_traps.py (51 tests; the trap tests fail on main), ingest suites pass.
   Call length: an absent length is stored NULL, never 0, in every importer (tests); Android
   12/13 Reader writes no Duration on Missed and Rejected rows (NULL), iOS 15 writes 00:00:00 (0).
 - Open: Not compared with Cellebrite Reader's own counts (gate 5a still waived). Google

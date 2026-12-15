@@ -1582,6 +1582,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             elif p.role == "to":
                 to.append(p)
         unroled = [p for p in parties if p.role is None]
+        unattributed = False
         if unroled and not frm and not to:
             if direction in (CallDirection.INCOMING, CallDirection.MISSED):
                 frm = unroled
@@ -1591,8 +1592,13 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 for p in unroled:
                     w.account(app, p, r.locator, scope)
                 cov.counters["calls_party_unattributed"] += 1
+                unattributed = True
         from_id = w.account(app, frm[0], r.locator, scope) if frm else None
         to_id = w.account(app, to[0], r.locator, scope) if to else None
+        if from_id is None and to_id is None and not unattributed:
+            # No caller or callee at all (an iOS Teams call with no Party element): kept, but no
+            # check can tie it to anyone, so the expert is told (overseer 12-15).
+            cov.counters["calls_with_no_party"] += 1
         if len(frm) > 1 or len(to) > 1:
             cov.counters["calls_with_extra_parties_dropped"] += 1
         ts = _row_time(r, tctx, cov)

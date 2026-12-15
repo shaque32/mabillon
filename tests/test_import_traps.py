@@ -679,3 +679,39 @@ def test_a_blocked_incoming_call_is_counted_apart_not_as_an_unread_value(tmp_pat
     assert conn.execute("SELECT direction FROM calls").fetchone()[0] == "unknown"
     assert p["counts"]["incoming_calls_blocked_or_sent_elsewhere"] == 1
     assert p["unmapped_direction_values"] == {}
+
+
+# ---------------------------------------------------------------- 2d. calls naming nobody (#297)
+
+
+def test_a_call_naming_no_party_is_kept_and_counted_for_the_expert(tmp_path):
+    # overseer 12-15: the public iOS 15 UFDR holds a Teams call with no Parties element; it
+    # imported with both sides empty and nothing on the coverage page said so.
+    nobody = model(
+        "Call",
+        field("Source", "Microsoft Teams"),
+        field("Direction", "Unknown"),
+        ts_field("TimeStamp", T),
+        field("Duration", "00:00:10", "TimeSpan"),
+    )
+    voicemail = model(
+        "Call",
+        field("Direction", "Unknown"),
+        field("Status", "Voicemail"),
+        ts_field("TimeStamp", T),
+        many("Parties", [party(*SAM)]),
+    )
+    path = write_package(tmp_path / "n.ufdr", report_xml({"Call": [nobody, voicemail]}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    sides = conn.execute("SELECT from_account_id, to_account_id FROM calls").fetchall()
+    assert sides == [(None, None), (None, None)]  # kept, never a guessed side
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    counts = json.loads(payload)["counts"]
+    assert counts["calls_with_no_party"] == 1
+    assert counts["calls_party_unattributed"] == 1  # the voicemail names Sam, with no side
+    from core.ingest import coverage
+
+    shown = " ".join(i.plain for i in coverage.summary(conn, "u1").attention)
+    assert "name no party at all" in shown
+    assert "naming a party without saying whether it called" in shown
