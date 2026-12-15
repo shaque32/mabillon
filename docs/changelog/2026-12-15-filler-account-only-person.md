@@ -1,4 +1,4 @@
-## 2026-12-15: filler 19, a person tied to a checked claim only through an account
+## 2026-12-15: filler 19, a person tied to a checked claim only through an account (#311)
 - Changed: `core/audit/assumption_filler.py` filler 18 -> 19. `unbound_person` now returns a gap
   when a communication, timing or count claim names a person whom its core rows tie to the
   records only through an account (an expert-confirmed identity link or phone-owner
@@ -12,7 +12,7 @@
   the claim's own words, which the check reads literally; a handle tied to a named person is the
   account case above (Claude review on #289). A claim with a core row no check reads (an event)
   is not affected: it cannot reach a checked SUPPORTED. No signed file changes.
-- Where: branch claude/project-thread-os36w5
+- Where: PR #311
 - Verified: new test in `tests/test_assumption_filler.py`; free replay of stored filler answers
   and labels (no model call, $0, recount tool in baker/validation/coverage-recount, cloud
   container Linux x86_64, 2026-12-15), main `87153df` against this branch: v5 (150 claims),
