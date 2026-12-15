@@ -1137,9 +1137,61 @@ def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_p
     assert got == ["unknown"] * 4 + ["incoming"]
     (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
     p = json.loads(payload)
-    assert p["counts"]["incoming_calls_status_not_read"] == 4
+    # Type Outgoing on an Incoming call is a direction the import reads: the columns disagree
+    assert p["counts"]["incoming_calls_status_not_read"] == 3
+    assert p["counts"]["calls_direction_columns_disagree"] == 1
     assert set(p["unmapped_direction_values"]) == {"Unknown", "Cancelled", "Busy", "Outgoing"}
     d = ufdr_check.run(path).shareable
     assert d["differences"] == 0
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
     assert check["compared"] == 1 and check["differ"] == 0  # the four state no direction
+
+
+# ------------------------------------ follow-up to #297: call kinds, disagreeing direction columns
+
+
+@pytest.mark.parametrize(
+    ("values", "want"),
+    [
+        # a call's kind neither states nor contradicts a direction (overseer on #297)
+        ({"direction": "Incoming", "type": "Voice", "status": "Established"}, "incoming"),
+        ({"direction": "Incoming", "type": "Video"}, "incoming"),
+        ({"direction": "Outgoing", "type": "FaceTime Audio"}, "outgoing"),
+        ({"direction": "Incoming", "type": "Video", "status": "Missed"}, "missed"),
+        ({"direction": "Incoming", "type": "Wi-Fi Call Missed"}, "unknown"),  # not a kind
+        # direction columns that disagree (Grok review on #297)
+        ({"direction": "Outgoing", "type": "Incoming"}, "unknown"),
+        ({"direction": "Outgoing", "status": "Received"}, "unknown"),
+        ({"direction": "Missed", "status": "Established"}, "unknown"),
+        ({"type": "Missed", "status": "Outgoing"}, "unknown"),
+        # columns that agree, or a status on a call the phone placed
+        ({"direction": "Outgoing", "type": "Outgoing", "status": "Established"}, "outgoing"),
+        ({"direction": "Outgoing", "status": "Missed"}, "outgoing"),
+        ({"direction": "Missed", "type": "Incoming"}, "missed"),
+    ],
+)
+def test_call_kinds_are_skipped_and_disagreeing_columns_leave_no_direction(values, want):
+    direction, _value = stated_call_direction(_row("Call[1]", values, {}))
+    assert direction is CallDirection(want)
+
+
+def test_a_voice_call_keeps_its_direction_and_ufdr_check_agrees(tmp_path):
+    calls = [
+        _call("Incoming", "Established", "Voice"),
+        _call("Outgoing", "Established", "Video"),
+        _call("Outgoing", "Established", "Incoming"),
+    ]
+    path = write_package(tmp_path / "k.ufdr", report_xml({"Call": calls}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
+    assert got == ["incoming", "outgoing", "unknown"]
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert p["counts"]["calls_direction_columns_disagree"] == 1
+    assert "incoming_calls_status_not_read" not in p["counts"]
+    assert set(p["unmapped_direction_values"]) == {"Incoming"}
+    d = ufdr_check.run(path).shareable
+    assert d["differences"] == 0
+    (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
+    assert check["compared"] == 2 and check["differ"] == 0

@@ -48,7 +48,7 @@ from core.ingest import ufdr
 from core.ingest.cellebrite_common import is_forwarded_label
 
 # 0.4.0: an incoming call whose Type or Status says it was not answered is checked as missed.
-CHECK_VERSION = "0.4.0"
+CHECK_VERSION = "0.4.1"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -853,26 +853,49 @@ _CALL_WORDS = {
 }
 
 
+# A call's kind written where a direction may be ('Voice', 'Video'), read separately from the
+# importer: skipped, it neither states nor contradicts a direction.
+_CALL_KIND_WORDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
+def _squeeze(v: str) -> str:
+    return re.sub(r"[\s_\-]+", "", v.lower())
+
+
 def call_direction(x: CallRec) -> str | None:
     """The direction a call's own fields state: Direction (else Type) Incoming or Received,
     Outgoing or Dialed, or Missed; an Incoming call whose Type or Status says it was missed,
     declined or never connected is missed; one they say was blocked, sent to voicemail or
-    answered elsewhere, or anything not in `_CONNECTED_WORDS`, states none. Rejected or
-    Declined alone states none. None when nothing states one."""
+    answered elsewhere, or anything not in `_CONNECTED_WORDS`, states none. An Outgoing call
+    whose Type or Status says Incoming or Received, and a Missed one whose Type or Status says
+    Outgoing or that it connected, state none (the columns disagree). A call kind (Voice,
+    Video) is skipped. Rejected or Declined alone states none. None when nothing states one."""
     first = (x.direction or "").lower().split(" ")[0]
     # the words the importer reads as a direction, Received and Dialed included (Claude review)
     stated = _CALL_WORDS.get(first)
     if stated is None:
         return None
-    if stated == "incoming":
-        squeezed = [re.sub(r"[\s_\-]+", "", (v or "").lower()) for v in x.answered]
-        if any(v.startswith(_UNANSWERED_STATUS) for v in squeezed):
-            return "missed"
-        if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
-            return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
-        written = [v for v, raw in zip(squeezed, x.answered, strict=True) if raw is not None]
-        if any(v not in _CONNECTED_WORDS for v in written):
-            return None  # a status or type not read as connected (Grok review on #297)
+    written = [v for v in x.answered if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in written]
+    squeezed = [_squeeze(v) for v in written]
+    if stated == "outgoing":
+        return None if "incoming" in said else stated
+    if stated == "missed":
+        connected = _CONNECTED_WORDS - {"incoming", "received"}
+        if "outgoing" in said or any(v in connected for v in squeezed):
+            return None  # the columns disagree (Grok review on #297)
+        return stated
+    if any(v.startswith(_UNANSWERED_STATUS) for v in squeezed):
+        return "missed"
+    if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
+        return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
+    if any(v not in _CONNECTED_WORDS for v in squeezed):
+        return None  # a status or type not read as connected (Grok review on #297)
     return stated
 
 

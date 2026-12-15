@@ -140,6 +140,11 @@ _ATTENTION_COUNTERS = {
     ),
 }
 _INFO_COUNTERS = {
+    "calls_direction_columns_disagree": (
+        "Calls whose direction columns disagree (for example Direction Outgoing with Type "
+        "Incoming, or Missed with Status Established), imported with no direction; each "
+        "disagreeing value is listed with the direction values not read"
+    ),
     "incoming_calls_status_not_read": (
         "Incoming calls whose status or type Mabillon does not read as connected (for example "
         "Unknown, Cancelled or Busy, or a column stating another direction), imported with no "
@@ -1060,7 +1065,10 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
                 "info",
                 "unmapped_direction_values",
                 (
-                    _t("Direction values Mabillon does not read: "),
+                    _t(
+                        "Direction values Mabillon does not read, or that disagree with another "
+                        "column of the same record: "
+                    ),
                     *_names(sorted(unmapped)),
                     _t("."),
                 ),

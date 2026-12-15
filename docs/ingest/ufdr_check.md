@@ -33,7 +33,9 @@ records of each kind go in the private sample (default 20). Nothing is added to 
      NotEstablished..., Unanswered, Not answered or No answer is expected as missed, read apart
      from the importer; Rejected or Declined with no Incoming direction states none, and so
      does an Incoming call whose Type or Status is anything but Incoming, Received,
-     Established, Answered, Connected or Accepted, so it is not compared) and
+     Established, Answered, Connected or Accepted, so it is not compared; a call kind such as
+     Voice or Video is skipped, and an Outgoing call whose Type or Status says Incoming, or a
+     Missed one whose Type or Status says Outgoing or that it connected, states none) and
      duration; contact entries and name; the identifier of each of the
      phone's own accounts.
    A check that cannot be made for a record (no stated sender, a time without an offset) is
