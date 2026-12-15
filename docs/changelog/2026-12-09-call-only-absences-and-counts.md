@@ -5,7 +5,7 @@
   before any record was read, because such a number was never read as the call log's for a
   count or an absence (a count code read from a call's time proposal could already reach the
   call log) (Greptile on #253:
-  "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18 (17 is #285, which merges first; main is 16 until then)
+  "no contact with X" read on the call log alone would miss texts). Assumption filler 17 to 18 (17 is #285, merged)
   (`core/audit/assumption_filler.py`, `calls_alone`): when the claim's one kind of contact is
   calls, written as the noun right after a determiner, a number in figures, or a number word
   from zero to ninety-nine (`_NUMBER_WORDS`; "one hundred calls" is refused) ("no calls", "no
