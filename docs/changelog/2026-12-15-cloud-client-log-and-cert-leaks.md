@@ -26,6 +26,8 @@
   - CI installs the `cloud` extra, so the tests that drive the real SDK (on a stand-in
     transport, no network, no spend) run instead of skipping, including two older ones in
     `tests/test_cloud.py`.
+  - `tests/test_govdoc.py`'s guard against network imports in `core/` now allows exactly one:
+    `ssl` in `core/llm/cloud.py`, for `tls_context()`; any other is still refused.
 - Where: PR #296
 - Verified: new `tests/test_privacy_leaks.py` (7 tests, 8 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the debug log case, the logger-level test and the certificate
