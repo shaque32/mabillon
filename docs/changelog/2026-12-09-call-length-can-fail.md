@@ -47,8 +47,10 @@
   inconclusive). Free replay of stored filler answers (no model call): v5 unchanged at 63 of 150
   (V037 went Contradicted on an earlier head; since Claude review 2 it stays open, because its
   claim names no app and a14's call log is not read in full: 2,154 voicemail rows imported with
-  no sides), Android 13 development phone D119 and iOS 15 C25
-  Contradicted (gold Contradicted); 0 false Supported and 0 false Contradicted on all three.
+  no sides), Android 13 development phone D119 Contradicted (gold Contradicted); iOS 15 C25
+  went Contradicted on an earlier head but, since Grok round 1, stays open on an undated Teams
+  row with no sides and unknown direction (0 s) that may be its call (replay on main d3acf22,
+  after #297 and #318); 0 false Supported and 0 false Contradicted on all three.
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
   numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
