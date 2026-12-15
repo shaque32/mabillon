@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from core import zones
-from core.ingest import coverage
+from core.ingest import coverage, leapp
 from core.ingest.leapp import LeappImporter
 from core.zones import same_clock
 from tests.test_leapp import _android, _db
@@ -167,11 +167,32 @@ def test_a_record_with_a_bad_far_date_sets_no_zone_and_never_fails_the_import(
     )  # fmt: skip
     conn = _db()
     LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    # every system stores the far record's time (the import never calls fromtimestamp, which
+    # Windows refuses past year 3000), so the span reaches it and no zone is set
     (far,) = conn.execute("SELECT ts_utc FROM messages WHERE body = 'far'").fetchone()
-    # Windows cannot read an epoch that far out (fromtimestamp raises OSError), so there the
-    # record has no time, stays out of the span, and the two names set the zone as usual.
-    want = None if far is not None else "Asia/Calcutta"
-    assert conn.execute("SELECT timezone FROM devices").fetchall() == [(want,)]
+    assert far is not None and far[:4] == bad[:4]
+    assert conn.execute("SELECT timezone FROM devices").fetchall() == [(None,)]
+
+
+@pytest.mark.parametrize(
+    ("epoch", "utc"),
+    [
+        ("253402257600", datetime(9999, 12, 31, 12, tzinfo=UTC)),
+        ("32503680000", datetime(3000, 1, 1, tzinfo=UTC)),
+        ("-86400.5", datetime(1969, 12, 30, 23, 59, 59, 500000, tzinfo=UTC)),
+        # rounded as fromtimestamp rounds the float (1.5e-06 is held just under)
+        ("1700000000.0000015", datetime(2023, 11, 14, 22, 13, 20, 1, tzinfo=UTC)),
+        ("253402300800", None),  # past 9999-12-31
+        ("nan", None),
+        ("inf", None),
+    ],
+)
+def test_a_leapp_epoch_is_read_the_same_on_every_system(epoch: str, utc: datetime | None) -> None:
+    # Windows' fromtimestamp refuses times before 1970 or past year 3000 that Linux and macOS
+    # read, so one file stored different rows on different systems; this runs in CI on both.
+    t = leapp._time(epoch)
+    assert t.utc == utc
+    assert t.raw == (f"{epoch} (LEAPP UTC epoch)" if utc else epoch)
 
 
 def test_a_name_seen_only_undated_is_never_passed_over_as_not_the_last() -> None:

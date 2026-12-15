@@ -15,7 +15,12 @@
   (`leapp_timezone_same_clock`). Names that differ at any instant in the span, a zone value the
   reader cannot read, or a phone with no dated record still set no zone, as before. The v6
   driver (`eval/validation/hickman_run.py`) runs such a phone in that zone and accepts any of its
-  names as `--phone-zone`. LEAPP importer 0.3.0 to 0.3.1. UFDR and Cellebrite Excel give one
+  names as `--phone-zone`. Also (overseer, on 2153f50): a LEAPP epoch is now read as
+  1970-01-01 UTC plus its seconds instead of the platform's `fromtimestamp`, which on Windows
+  refused times before 1970 or after year 3000 that Linux and macOS read, so one file stored
+  different rows on different systems (a bundle's rows digest would not verify across them).
+  Every system now stores any time in years 1-9999; values in ordinary ranges are unchanged
+  (400,000 random epochs compared equal on Linux). LEAPP importer 0.3.0 to 0.3.1. UFDR and Cellebrite Excel give one
   zone field, so they need no change.
 - Where: PR #297 (branch claude/project-thread-jc9qvd)
 - Verified: tests/test_zone_same_clock.py (15): Asia/Calcutta with Asia/Kolkata passes;
@@ -25,7 +30,9 @@
   from 2005 (Indiana kept no daylight time until 2006), also when only a message, not a zone row,
   is from 2005; a change found between two samples is checked at its exact second; tie and
   unread-value cases. Driver test in tests/test_validation_run.py. 447 LEAPP, zone, coverage and
-  driver tests pass (cloud container, 2026-12-15, tzdata 2026f).
+  driver tests pass (cloud container, 2026-12-15, tzdata 2026f). Epoch reading: tests run in CI
+  on Ubuntu and Windows assert the same stored time for 9999, year 3000, pre-1970 and fractional
+  epochs, and no time past 9999, NaN or infinite.
 - Open: A change a zone makes and undoes within one hour is not looked for (none known). The
   held-out phone's own build has not been re-run here (that thread runs it). If #289 or #307
   lands first with LEAPP 0.4.0 or 0.4.1, the later lander renumbers.

@@ -727,6 +727,9 @@ def _ident(v: object) -> str | None:
     return _ACCOUNT_PREFIX_RE.sub("", s).strip() or None if s else None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _time(v: object) -> Timestamp:
     """LEAPP's UTC epoch (seconds) as stored; anything else is kept raw with no time."""
     raw = _text(v)
@@ -736,9 +739,13 @@ def _time(v: object) -> Timestamp:
         sec = float(raw)
     except ValueError:
         return Timestamp(utc=None, offset_min=None, raw=raw)
+    # The epoch plus the seconds, not the platform's fromtimestamp: Windows refuses times before
+    # 1970 or after year 3000 that Linux and macOS read, so one file stored different rows on
+    # different systems. One rule everywhere: any time in datetime's range (years 1-9999),
+    # rounded to the microsecond as fromtimestamp rounds it.
     try:
-        utc = datetime.fromtimestamp(sec, tz=UTC)
-    except (OverflowError, OSError, ValueError):
+        utc = _EPOCH + timedelta(seconds=sec)
+    except (OverflowError, ValueError):  # outside years 1-9999, NaN or infinite
         return Timestamp(utc=None, offset_min=None, raw=raw)
     return Timestamp(utc=utc, offset_min=0, raw=f"{raw} (LEAPP UTC epoch)")
 

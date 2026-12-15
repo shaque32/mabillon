@@ -296,6 +296,12 @@ milliseconds are dropped), so each time is stored as UTC with offset 0, and the 
 marked `(LEAPP UTC epoch)`, is the raw value. A timing claim closer than a second needs the
 phone's own value, from the source path LEAPP names.
 
+The epoch is read as 1970-01-01 UTC plus its seconds (importer 0.3.1), never through the
+platform's `fromtimestamp`, which on Windows refuses times before 1970 or after year 3000 that
+Linux and macOS read. Any time in years 1-9999 is stored, rounded to the microsecond, on every
+system; a value outside that range, NaN or infinite keeps its raw text and no time. Times in
+ordinary ranges are stored exactly as before.
+
 ## The phone's time zone and OS
 
 `devices.timezone` is the IANA zone the phone's own tables recorded: iLEAPP's `powerlogTimeZone`
