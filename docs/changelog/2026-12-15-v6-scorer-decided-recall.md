@@ -1,4 +1,4 @@
-## 2026-12-15: Scorer 1.7.0 (decided recall, v6 bars) and the pilot closed-case protocol (#PR)
+## 2026-12-15: Scorer 1.7.0 (decided recall, v6 bars) and the pilot closed-case protocol (#294)
 - Changed: v5's verdict accuracy (61 of 150, 41%) counts 51 gold-unproven claims that a run
   deciding nothing also gets right (34%); of the 99 claims the records settle, v5 pass 1
   decided 10 (10%). The validation card now prints decided recall (gold supported or
@@ -11,7 +11,7 @@
   by SHA-256 before the run, every claim in the document scored, unreviewed verdicts compared,
   stop on any confirmed false Supported or Contradicted, only tallies leave the examiner's
   computer; and its answer-sheet template. Eval tooling and docs only: no file under `core/`.
-- Where: PR #PR
+- Where: PR #294
 - Verified: tests/test_validation_card.py, tests/test_validation_score.py and
   tests/test_score_leapp.py pass locally (153 tests); new tests cover decided recall, the
   baseline, bar 4's wording under v5 and v6, bar 10 at its edge (16 of 100 passes, 15 of 100
@@ -24,6 +24,6 @@
 - Status doc: pending: header's versions line, replace "validation scorer 1.3.0
   (`eval/validation/score_hickman.py`, #165)" with "validation scorer 1.7.0
   (`eval/validation/score_hickman.py`; decided recall and the always-Unproven baseline on the
-  card, `--plan v5|v6` bars; #PR)"; section 11 (Pilot readiness), beside the onboarding and
+  card, `--plan v5|v6` bars; #294)"; section 11 (Pilot readiness), beside the onboarding and
   feedback form docs, add "closed-case comparison protocol (`docs/validation/PILOT_CLOSED_CASE.md`,
   draft, not yet run with an examiner)".
