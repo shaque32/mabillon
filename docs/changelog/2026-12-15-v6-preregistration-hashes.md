@@ -6,7 +6,7 @@
 - Where: PR #317
 - Verified: the hashes match the signed files in the project files (sha256sum, 2026-12-15).
   Docs only; no code, test or eval change.
-- Open: the full texts (`eval/validation/PREREGISTERED_v6.md`, with a test checking these
-  hashes) land after the tag. v6 has not run.
+- Open: the full texts land after the tag as two byte-exact files, `PREREGISTERED_v6.md` (plan)
+  and `PREREGISTERED_v6_AMENDMENT_1.md`, each matching its hash, with a test. v6 has not run.
 - Affects: none
 - Status doc: no change
