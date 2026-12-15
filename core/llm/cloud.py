@@ -10,10 +10,12 @@ assumption, the record, its nearby messages and the claim. Never an input file o
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
 
-The key is the expert's own Anthropic key (bring your own key; Mabillon runs no server). It is read
-from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case, from the key saved in that case,
-sealed under the case key (core/encryption.py seal_secret), so it is unreadable while the case is
-locked; else from ~/.mabillon/cloud.json (owner-only), which also holds the other settings:
+The key is one Mabillon supplies from its own Anthropic organization or the firm's own, either
+with zero data retention in writing; Mabillon runs no server and the calls go straight to the API.
+It is read from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case where the expert saved
+it for that case only, from the key sealed in that case (core/encryption.py seal_secret), so it is
+unreadable while the case is locked; else from ~/.mabillon/cloud.json (owner-only), where a key
+saved for every case goes, and which also holds the other settings:
 
     {"api_key": "sk-ant-...", "model": "claude-opus-5-5", "effort": "medium"}
 
