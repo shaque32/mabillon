@@ -20,7 +20,10 @@
   Assumption filler 18 to 19 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
-  gives the call's time row a length of 1 second to a day. No verdict rule, prompt, contract
+  gives the call's time row a length of 1 second to a day. "Answered" alone also says who
+  took the call, so it is read only beside a caller row; without one the claim keeps its core
+  event row (Claude review 2 on #304: with the event row dropped, a call the phone placed passed
+  and rule 3c' could carry the claim). No verdict rule, prompt, contract
   or schema changed.
 - Where: PR #304 (branch claude/project-thread-pwc30c).
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
@@ -29,9 +32,13 @@
   "answered" and holds it open; Claude review on #304: with one party, a withheld call to the
   phone's own line that may fit holds it open, a source that did not read a named app in full
   never fails (with no app named, the detail lists the apps read only in part), a row logged as neither way never grounds a fail, a row with no side on app "unknown"
-  holds a named app's length open, and a missed row outside the window holds nothing) and
+  holds a named app's length open, and a missed row outside the window holds nothing; Claude
+  review 2 on #304: with no app named, a source that did not read the phone's call log in full
+  never fails, and a party who owns the one phone searched is that phone's side, so
+  with it alone no length fails) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
-  open on a missed call with no length). Case01 C09's "about ten minutes" row now fails (was
+  open on a missed call with no length; with no caller row, "answered" keeps its event row and a
+  call the phone placed never carries the claim). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 63 to 64 of 150
   (V037 Contradicted, as gold says), Android 13 development phone D119 and iOS 15 C25
   Contradicted (gold Contradicted); 0 false Supported and 0 false Contradicted on all three.

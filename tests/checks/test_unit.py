@@ -1,5 +1,6 @@
 """Deterministic checks on a tiny hand-built case. Every value is invented."""
 
+import json
 import sqlite3
 from datetime import datetime as D
 
@@ -1382,3 +1383,35 @@ def test_a_missed_row_outside_the_window_holds_nothing_open() -> None:
               duration_s=(500, 700), window=_P1_WINDOW)  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
     assert "call:p1:x" not in r.record_ids
+
+
+# Claude review 2 on #304: more calls that may be the claim's keep a length open.
+
+
+def test_with_no_app_named_a_call_log_read_only_in_part_never_fails_a_length() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    payload = {"apps_read_in_full": ["sms", "unknown"]}
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('p1', 'leapp', '0', ?)",
+        (json.dumps(payload),),
+    )
+    assert check(conn, "record_time", **both).outcome is CheckOutcome.FAIL  # call log read
+    payload["apps_read_in_full"] = ["sms"]
+    conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(payload),))
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_the_phone_s_own_owner_with_that_phone_is_one_side_not_two() -> None:
+    # "Ay answered a call on Item 1": Ay owns Item 1, so the call's other side is not named,
+    # and a row naming only the other number is never seen as Ay's
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    r = check(conn, "record_time", person_ids=[A], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # Bee with Ay's phone are two sides, as before
+    r = check(conn, "record_time", person_ids=[B], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail

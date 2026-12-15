@@ -2214,3 +2214,25 @@ def test_an_answered_call_is_a_call_of_at_least_one_second(conn: sqlite3.Connect
     assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
     (r,) = run_checks(made["record_time"], conn)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_answered_with_no_caller_row_keeps_its_event_row(conn: sqlite3.Connection) -> None:
+    # Claude review 2 on #304: "answered" says who took the call. Read as a length alone it
+    # dropped the event row, so a call Item 1 placed passed and rule 3c' could carry the claim.
+    june2 = W("June 2, 2026", "2026-06-02T20:52", "2026-06-02T21:09")
+    text = "On June 2, 2026, at about 9:00 p.m. EDT, Item 1 answered a call from (212) 555-0199."
+    made, f = fill(conn, text, window=june2)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    assert "caller" not in made
+    assert made["event"].is_core, f.drops
+    assert "answered" in f.unread_words(text, tests={"call"})
+    # the same call placed by Item 1: the time row still passes, but the claim is not carried
+    flipped = conn.execute(
+        "UPDATE calls SET direction = 'outgoing' WHERE ts_utc LIKE '2026-06-02T%' AND"
+        " duration_s = 100"
+    )
+    assert flipped.rowcount == 1
+    assumptions = list(made.values())
+    checks = [r for a in assumptions for r in run_checks(a, conn)]
+    v = decide_verdict(claim(text), assumptions, [], checks, load_stipulations(conn), "run")
+    assert v.verdict is not Verdict.SUPPORTED, v.reasons

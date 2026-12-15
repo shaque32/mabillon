@@ -241,6 +241,8 @@ MAX_PROPOSALS = 8
 #  19: a claim that its one call was answered ("answered a call from X", "the call was
 #      answered"), stating no length, gives the call's time row a length of at least one
 #      second (`ANSWERED_S`), which the time check reads (policy P1, Arsh, 2026-12-09).
+#      "answered" alone counts as read only beside a caller row, since it also says who took
+#      the call (Claude review 2 on #304).
 FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -7159,7 +7161,14 @@ class LocalAssumptionFiller:
             # "messaged each other": a message from each side, read only by a count that sets
             # each_way; a total between the two may all be one side's (CodeRabbit on #265)
             tests.add("both_ways")
-        if any(p.params.get("duration_s") for p in core):
+        # "answered" alone (`ANSWERED_S`) also says who took the call, so it is read only beside
+        # a caller row that tests the direction (Claude review 2 on #304): "Item 1 answered a
+        # call from (212) 555-0199" with no caller row keeps its event row
+        if any(
+            (d := p.params.get("duration_s"))
+            and (tuple(d) != ANSWERED_S or any(q.template_id == "caller" for q in core))
+            for p in core
+        ):
             tests.add("length")
         if any(p.template_id == "contact_entry" for p in core):
             tests.add("contact")

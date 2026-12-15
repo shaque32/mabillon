@@ -66,7 +66,9 @@ class TimeCheck(TemplateCheck):
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
     # 1.2.1: the searched line keeps the claim's case.
     # 1.4.0: a call whose stated length no call between the two sides in the window has fails
-    # (policy P1, Arsh, 2026-12-09; 1.3.0 is #289's).
+    # (policy P1, Arsh, 2026-12-09; 1.3.0 is #289's). A call log read only in part with no
+    # app named, and the phone's own owner with that phone (one side, not two) keep it open
+    # (Claude review 2 on #304).
     version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -147,7 +149,13 @@ class TimeCheck(TemplateCheck):
         # The two sides: two parties, or one party and the one phone whose log is searched
         # ("the SECOND PHONE received a call from (919) 205-9852 that lasted about four
         # minutes"): a call on that phone's log with the number is a call between the two.
-        two_sides = len(party_ids) == 2 or (len(party_ids) == 1 and len(p.device_ids) == 1)
+        # A party who holds an account on that phone (its stipulated owner) is that phone's own
+        # side, not the other one: rows naming only the other number are then never seen
+        # (Claude review 2 on #304).
+        own = {a.id for a in data.accounts.values() if a.device_id in set(p.device_ids)}
+        two_sides = len(party_ids) == 2 or (
+            len(party_ids) == 1 and len(p.device_ids) == 1 and not party_ids[0] & own
+        )
         if not rows and held:
             return self.done(
                 assumption_id,
@@ -280,6 +288,10 @@ class TimeCheck(TemplateCheck):
         partial = [m for sid in sources if (m := apps_not_read(data, sid, apps))]
         if apps and partial:
             return None
+        # With no app named, a source that did not read the phone's call log in full may not
+        # hold the claim's call (Claude review 2 on #304).
+        if not apps and any(apps_not_read(data, sid, {_NATIVE_CALL_LOG}) for sid in sources):
+            return None
         if any(r.ts_utc is None and may_fit(r) for r in between):
             return None
         # With one party every row naming it is already between the two sides.
@@ -344,6 +356,11 @@ def _calls_with_one_side(
             (json.dumps(sorted(sources)),),
         )
     ]
+
+
+# the phone's own call log, as an import lists it among the apps it read in full
+# (core/ingest/leapp.py apps_read_in_full)
+_NATIVE_CALL_LOG = "unknown"
 
 
 def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
