@@ -11,7 +11,12 @@ import pytest
 
 from core.contracts import ClaimType, GoldClaim, Verdict
 from eval.probe import claim_extraction as ce
-from eval.probe.govdoc_read_check import diff_counts, reference_paragraphs, tokens
+from eval.probe.govdoc_read_check import (
+    diff_counts,
+    reference_paragraphs,
+    reference_unnumbered,
+    tokens,
+)
 
 PARA = (
     '4. On March 12, 2026, at about 9:14 p.m., PETROV wrote to @northstar: "need 2 more by '
@@ -114,8 +119,9 @@ def test_bars_need_every_proposal_graded(tmp_path: Path) -> None:
     (tmp_path / "x4z" / "gold.jsonl").write_text(G.model_dump_json() + "\n", encoding="utf-8")
     res = ce.score([d], {}, tmp_path)
     assert res["fresh"]["B1"]["pass"] and "B6" not in res["fresh"]
-    grade = {"case": "x4z", "para": "4", "text": G.text, "stated": True, "checkable": True,
-             "qualifiers_kept": True, "type_safe": True, "self_contained": True}  # fmt: skip
+    grade = {"case": "x4z", "para": "4", "text": G.text, "claim_type": "communication",
+             "stated": True, "checkable": True, "qualifiers_kept": True, "type_safe": True,
+             "self_contained": True}  # fmt: skip
     gfile = tmp_path / "grades.jsonl"
     gfile.write_text(json.dumps(grade) + "\n", encoding="utf-8")
     res = ce.score([d], ce.load_grades(gfile), tmp_path)
@@ -179,25 +185,6 @@ def test_a_model_without_a_price_is_refused() -> None:
         ce.Capped(Unpriced(), 1.0)
 
 
-def test_a_cut_off_case_is_set_aside_not_scored(tmp_path: Path, monkeypatch) -> None:
-    import eval.probe.claim_recall as cr
-
-    def stops(model, case, out):
-        (out / f"{case}.db").write_text("half a case", encoding="utf-8")
-        raise RuntimeError("spend cap: $2.40 of $2.50 used")
-
-    monkeypatch.setattr(cr, "recall_for", stops)
-
-    class M:
-        def usage(self):
-            return {"cost_usd": 0.0}
-
-    with pytest.raises(RuntimeError, match="spend cap"):
-        ce.run(["case03"], M(), tmp_path)
-    assert not (tmp_path / "case03.db").exists()
-    assert (tmp_path / "case03.db.aborted").exists()
-
-
 def test_doc_names_may_not_reuse_an_eval_case(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MABILLON_ANTHROPIC_API_KEY", "not-a-key")
     for name in ("case01", "case02x"):
@@ -209,3 +196,135 @@ def test_doc_names_may_not_reuse_an_eval_case(tmp_path: Path, monkeypatch) -> No
 def test_reference_paragraph_ends_at_unnumbered_text_after_a_blank_line() -> None:
     txt = "2. Next.[1]\n\nWHEREFORE, the affiant asks.\nSworn this day.\n"
     assert reference_paragraphs(txt) == {"2": ["2.", "Next."]}
+
+
+# ---------------------------------------------------------------- Grok review of #298 (1.0.3)
+
+
+class _MeteredFake:
+    """A priced stand-in for eval.bench.cloud_steps.Metered: each call costs $0.30."""
+
+    name, sha256, params, where = "claude-opus-5-5", "0" * 64, None, "cloud"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def generate_json(self, prompt, schema, params=None):  # noqa: ANN001, ANN201
+        from core.llm.runtime import ModelOutput
+
+        self.calls += 1
+        raw = '{"claims": []}'
+        return ModelOutput(raw_text=raw, parsed={"claims": []}, error=None)
+
+    def usage(self) -> dict[str, float]:
+        return {"calls": self.calls, "cost_usd": round(0.30 * self.calls, 2)}
+
+
+def test_the_spend_cap_stops_a_case_through_the_real_extractor(tmp_path: Path) -> None:
+    """1.0.2's cap raised a plain RuntimeError, which call_model turns into a dropped output:
+    a capped case looked like a case where the model proposed nothing."""
+    model = ce.Capped(_MeteredFake(), max_usd=0.75)  # room for 2 calls; case03 has more paras
+    with pytest.raises(ce.SpendCapReached, match="spend cap"):
+        ce.run(["case03"], model, tmp_path, {"model": "claude-opus-5-5"})
+    assert not (tmp_path / "case03.db").exists()
+    assert (tmp_path / "case03.db.aborted").exists()
+    assert not (tmp_path / "run.json").exists()  # nothing finished, nothing listed
+
+
+def test_a_case_with_a_failed_model_call_is_set_aside(tmp_path: Path, monkeypatch) -> None:
+    import eval.probe.claim_recall as cr
+
+    def one_failed(model, case, out):  # noqa: ANN001, ANN202
+        (out / f"{case}.db").write_text("a case", encoding="utf-8")
+        return {"recall": 0.5, "proposed": 3, "dropped": 1,
+                "drop_reasons": ["para:7: model call failed: CloudError: overloaded"]}  # fmt: skip
+
+    monkeypatch.setattr(cr, "recall_for", one_failed)
+    with pytest.raises(ce.CaseCutOff, match="1 model call"):
+        ce.run(["case03"], _MeteredFake(), tmp_path, {"model": "m"})
+    assert (tmp_path / "case03.db.aborted").exists() and not (tmp_path / "case03.db").exists()
+
+
+def test_every_bar_fails_when_a_bar_case_is_missing(tmp_path: Path) -> None:
+    d = ce.CaseDoc("case03", {"4": PARA}, [prop(G.text)])
+    gfile = tmp_path / "g.jsonl"
+    gfile.write_text(json.dumps({"case": "case03", "para": "4", "text": G.text,
+                                 "claim_type": "communication", "stated": True,
+                                 "checkable": True, "qualifiers_kept": True, "type_safe": True,
+                                 "self_contained": True}) + "\n", encoding="utf-8")  # fmt: skip
+    bars = ce.score([d], ce.load_grades(gfile))["bars"]
+    assert bars["missing_cases"] == ["case04", "case05", "case06"]
+    assert [bars[b]["pass"] for b in ("B1", "B2", "B3", "B4", "B5", "B6")] == [False] * 6
+    assert "case04" in bars["not_passing_because"]
+
+
+def test_missing_cases_are_reported_when_no_bar_case_was_scored() -> None:
+    d = ce.CaseDoc("case01", {"4": PARA}, [prop(G.text)])
+    res = ce.score([d], {})
+    assert res["bars"]["missing_cases"] == list(ce.BAR_CASES)
+    assert "B1" not in res["bars"]
+    assert "not scored" in ce.markdown(res, "t")
+
+
+def test_a_grade_matches_only_the_claim_type_it_was_graded_for(tmp_path: Path) -> None:
+    d = ce.CaseDoc("x4z", {"4": PARA}, [ce.Proposal("x4z", "c1", "4", G.text, "timing", None)])
+    (tmp_path / "x4z").mkdir()
+    (tmp_path / "x4z" / "gold.jsonl").write_text(G.model_dump_json() + "\n", encoding="utf-8")
+    grade = {"case": "x4z", "para": "4", "text": G.text, "claim_type": "communication",
+             "stated": True, "checkable": True, "qualifiers_kept": True, "type_safe": True,
+             "self_contained": True}  # fmt: skip
+    gfile = tmp_path / "g.jsonl"
+    gfile.write_text(json.dumps(grade) + "\n", encoding="utf-8")
+    res = ce.score([d], ce.load_grades(gfile), tmp_path)
+    assert res["fresh"]["graded"] == "0/1" and "B4" not in res["fresh"]
+    del grade["claim_type"]
+    gfile.write_text(json.dumps(grade) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="claim_type"):
+        ce.load_grades(gfile)
+
+
+def test_score_reads_only_databases_run_json_lists(tmp_path: Path) -> None:
+    (tmp_path / "case03.db").write_bytes(b"run db")
+    with pytest.raises(SystemExit, match="no run.json"):
+        ce.listed_dbs(tmp_path)
+    ce.record(tmp_path, {"model": "claude-opus-5-5"}, "case03", {"proposed": 1})
+    assert ce.listed_dbs(tmp_path) == ["case03"]
+    (tmp_path / "case04.db").write_bytes(b"a leftover")
+    with pytest.raises(SystemExit, match="case04.db not listed"):
+        ce.listed_dbs(tmp_path)
+    (tmp_path / "case04.db").unlink()
+    (tmp_path / "case03.db").write_bytes(b"swapped after the run")
+    with pytest.raises(SystemExit, match="recorded sha256"):
+        ce.listed_dbs(tmp_path)
+
+
+def test_an_unlisted_pdf_is_refused_before_any_model_is_built(tmp_path: Path, monkeypatch) -> None:
+    import core.llm.cloud as cloud
+
+    def no_model(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("a model was built")
+
+    monkeypatch.setattr(cloud, "load_config", no_model)
+    monkeypatch.setattr(cloud, "ClaudeModel", no_model)
+    pdf = tmp_path / "real.pdf"
+    pdf.write_bytes(b"%PDF-1.4 not a pinned document")
+    for name in ("x4a", "x9z"):
+        with pytest.raises(SystemExit, match="not an allowed fresh document"):
+            ce.main(["run", "--out", str(tmp_path / "o"), "--cases", "", "--max-usd", "1",
+                     "--doc", f"{name}={pdf}"])  # fmt: skip
+    assert not (tmp_path / "o").exists()
+
+
+def test_the_pinned_fresh_documents_pass_the_allowlist() -> None:
+    base = Path("/mnt/project-files/baker/validation/claim-extraction/2026-12-15/fresh-docs")
+    if not base.exists():
+        pytest.skip("fresh documents live in project files, not the repo")
+    for name in ce.FRESH_DOCS:
+        assert ce.check_fresh_doc(name, base / name / "affidavit.pdf")
+
+
+def test_unlabeled_text_may_hold_only_the_references_unnumbered_words() -> None:
+    txt = "CAPTION LINE\n1. Body words here.\n\nSworn before me.\n[1] A footnote.\n"
+    out = reference_unnumbered(txt)
+    assert {"caption", "line", "sworn", "before", "me", "1", "a", "footnote"} <= out
+    assert not {"body", "words", "here"} & out

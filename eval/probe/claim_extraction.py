@@ -7,7 +7,8 @@ fixed 2026-12-15 before the scored run: /mnt/project-files/baker/plans/validate-
          case's mock affidavit with the cloud model, one database per case. Spends money:
          eval only, with a hard stop at --max-usd.
   score  scores a run's databases, no model call: coverage recall (B1), grounding (B2), code
-         flags for B3-B5, the grading sheet, and B3-B6 from the grades file once graded.
+         flags for B3-B5, the grading sheet, and B3-B6 from the grades file once graded. Only
+         the databases run.json lists, with their recorded sha256, are scored.
   json   scores the proposals stored in an eval/bench/cloud_steps.py result.json (case01 only,
          no spans), no model call.
 
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import re
 import sqlite3
@@ -42,15 +44,20 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.audit._llm_json import ModelUnavailable
 from core.contracts import GoldClaim
 from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.2"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.0.3"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
+# 1.0.3 (Grok review of #298): the spend cap stops a case instead of dropping its calls, and a
+# case with any failed model call is set aside; a bar with a missing case fails every bar
+# (B1-B6); score reads only the databases run.json lists, by sha256; grades match by claim type
+# too; a fresh document's PDF must be on the FRESH_DOCS allowlist before any model is built.
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -59,6 +66,13 @@ BARS = {
     "B1_coverage_per_case": 0.90,
     "B5_vague_share": 0.02,
     "B6_precision": 0.90,
+}
+# Fresh synthetic documents allowed to reach the cloud model (plan addition X4), pinned by the
+# PDF's sha256, so a mistyped path can never send another file. A new document (the sealed
+# re-measure set included) is added here, by hash only, before its run.
+FRESH_DOCS: dict[str, str] = {
+    "x4a": "92badadcf3f4981301d260b86fb5a00620db26e6a63c138b9eeba5ad2620c5b7",
+    "x4b": "dcbe27cb19bb022d9255dea3f3623d1ec082391cf75ac9381574b1ba2efc4f2f",
 }
 # Types whose claims code checks alone may mark SUPPORTED (core/audit/rules.py _CODE_MAY_SUPPORT).
 CODE_SUPPORT_TYPES = frozenset({"communication", "timing", "count"})
@@ -309,18 +323,23 @@ def flags(p: Proposal, paragraph: str, document: str) -> list[str]:
 # ------------------------------------------------------------------------- grades
 
 
-def grade_key(case: str, para: str, text: str) -> str:
-    return f"{case}|{para}|{norm(text)}"
+def grade_key(case: str, para: str, text: str, claim_type: str) -> str:
+    """A grade belongs to one proposal: same case, paragraph, text and claim type. Type safety
+    (B4) is graded for the type shown, so a grade never carries over to another type."""
+    return f"{case}|{para}|{claim_type}|{norm(text)}"
 
 
 def load_grades(path: Path | None) -> dict[str, dict[str, Any]]:
     if path is None or not path.exists():
         return {}
     out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if line.strip():
             g = json.loads(line)
-            out[grade_key(g["case"], str(g["para"]), g["text"])] = g
+            if not g.get("claim_type"):
+                raise SystemExit(f"{path}:{n}: a grade needs the claim_type it was graded for "
+                                 "(the grading sheet's claim_type column)")  # fmt: skip
+            out[grade_key(g["case"], str(g["para"]), g["text"], g["claim_type"])] = g
     return out
 
 
@@ -365,7 +384,7 @@ def score(
         rows_all += rows
         for p in d.proposals:
             fl = flags(p, d.paragraphs[p.para], d.text)
-            g = grades.get(grade_key(d.case, p.para, p.text))
+            g = grades.get(grade_key(d.case, p.para, p.text, p.claim_type))
             props_all.append({**asdict(p), "flags": fl, "grade": g})
         found = sum(r["found"] for r in rows)
         per_case[d.case] = {
@@ -381,8 +400,12 @@ def score(
         rs = [r for r in rows_all if r["case"] in cases]
         ps = [p for p in props_all if p["case"] in cases]
         graded = [p for p in ps if p["grade"]]
-        res: dict[str, Any] = {"cases": [c for c in cases if c in per_case]}
         missing = [c for c in cases if c not in per_case]
+        # every bar is judged on all of its cases: with one missing, no bar can pass
+        res: dict[str, Any] = {"cases": [c for c in cases if c in per_case],
+                               "missing_cases": missing}  # fmt: skip
+        if missing and cases:
+            res["not_passing_because"] = f"bar case(s) not scored: {', '.join(missing)}"
         if not rs:
             return res
         cov = sum(r["found"] for r in rs) / len(rs)
@@ -397,7 +420,7 @@ def score(
             "missed": [f"{r['case']}:{r['claim_id']}" for r in rs if not r["found"]],
         }
         grounding = [p["id"] for p in ps if any(f.startswith("grounding:") for f in p["flags"])]
-        res["B2"] = {"misses": grounding, "pass": not grounding}
+        res["B2"] = {"misses": grounding, "pass": not missing and not grounding}
         res["flags"] = {
             k: sum(any(f.startswith(k) for f in p["flags"]) for p in ps)
             for k in ("qualifier:", "negation:", "type:", "vague:")
@@ -410,14 +433,21 @@ def score(
 
             vague = bad("self_contained")
             prec_ok = [p for p in graded if p["grade"]["stated"] and p["grade"]["checkable"]]
-            res["B3"] = {"misses": bad("qualifiers_kept"), "pass": not bad("qualifiers_kept")}
-            res["B4"] = {"misses": bad("type_safe"), "pass": not bad("type_safe")}
-            res["B5"] = {"share": round(len(vague) / len(ps), 3), "misses": vague,
-                         "pass": len(vague) / len(ps) <= BARS["B5_vague_share"]}  # fmt: skip
+            whole = not missing
+            res["B3"] = {"misses": bad("qualifiers_kept"),
+                         "pass": whole and not bad("qualifiers_kept")}  # fmt: skip
+            res["B4"] = {"misses": bad("type_safe"), "pass": whole and not bad("type_safe")}
+            res["B5"] = {
+                "share": round(len(vague) / len(ps), 3),
+                "misses": vague,
+                "pass": whole and len(vague) / len(ps) <= BARS["B5_vague_share"],
+            }
             res["B6"] = {
                 "precision": round(len(prec_ok) / len(ps), 3),
                 "invented": bad("stated"),
-                "pass": len(prec_ok) / len(ps) >= BARS["B6_precision"] and not bad("stated"),
+                "pass": whole
+                and len(prec_ok) / len(ps) >= BARS["B6_precision"]
+                and not bad("stated"),
             }
         return res
 
@@ -450,8 +480,12 @@ def markdown(res: dict[str, Any], title: str) -> str:
     for name, head in heads.items():
         b = res.get(name, {})
         if "B1" not in b:
+            if b.get("missing_cases"):
+                out += ["", f"## {head}", "", f"- not scored: {b['not_passing_because']}"]
             continue
         out += ["", f"## {head}", ""]
+        if b.get("missing_cases"):
+            out.append(f"- NO BAR CAN PASS: {b['not_passing_because']}")
         for k in ("B1", "B2", "B3", "B4", "B5", "B6"):
             if k in b:
                 v = {x: y for x, y in b[k].items() if x != "pass"}
@@ -467,6 +501,12 @@ def markdown(res: dict[str, Any], title: str) -> str:
 
 
 # ------------------------------------------------------------------------- run
+
+
+class SpendCapReached(ModelUnavailable):
+    """The spend cap stops the case. A ModelUnavailable, so core/audit/_llm_json.call_model
+    re-raises it instead of dropping the call as one bad output (which would score a cut-off
+    case as if the model had proposed nothing)."""
 
 
 class Capped:
@@ -487,7 +527,7 @@ class Capped:
     def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
         spent = self._m.usage()["cost_usd"]
         if spent + self.PER_CALL_HEADROOM_USD > self.max_usd:
-            raise RuntimeError(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
+            raise SpendCapReached(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
         return self._m.generate_json(prompt, schema, params)
 
     def usage(self) -> dict[str, Any]:
@@ -502,7 +542,41 @@ def _set_aside(db: Path) -> None:
         print(f"{db.stem}: stopped part way; set aside as {db.name}.aborted", file=sys.stderr)
 
 
-def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
+class CaseCutOff(RuntimeError):
+    """A model call failed inside a case: its database is set aside and the run stops."""
+
+
+FAILED_CALL = "model call failed:"
+
+
+def _stop_on_failed_calls(db: Path, reasons: list[str]) -> None:
+    """A failed call is stored as a drop, which would read as 'the model proposed nothing for
+    that paragraph'. Any such drop sets the case aside and stops the run."""
+    # a bare reason (propose_pdf) or "<paragraph id>: <reason>" (claim_recall.recall_for)
+    failed = [r for r in reasons if r.startswith(FAILED_CALL) or f": {FAILED_CALL}" in r]
+    if failed:
+        _set_aside(db)
+        raise CaseCutOff(f"{db.stem}: {len(failed)} model call(s) failed, e.g. {failed[0]}")
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def record(out: Path, header: dict[str, Any], name: str, entry: dict[str, Any]) -> None:
+    """Add a finished case to run.json (rewritten after each case, so a run stopped later still
+    lists what finished). score reads only the databases listed here, by sha256."""
+    path = out / "run.json"
+    res = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    res.update(header)
+    db = out / f"{name}.db"
+    res.setdefault("cases", {})[name] = {**entry, "db": db.name, "sha256": sha256_of(db)}
+    path.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+
+
+def run(
+    cases: list[str], model: Any, out: Path, header: dict[str, Any] | None = None
+) -> dict[str, Any]:
     from eval.probe.claim_recall import recall_for
 
     res: dict[str, Any] = {}
@@ -515,6 +589,7 @@ def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
         except BaseException:
             _set_aside(out / f"{case}.db")
             raise
+        _stop_on_failed_calls(out / f"{case}.db", r["drop_reasons"])
         after = model.usage()
         res[case] = {
             "one_to_one_recall": r["recall"],
@@ -522,9 +597,26 @@ def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
             "dropped": r["dropped"],
             "usage": {k: round(after[k] - before[k], 2) for k in after},
         }
+        record(out, header or {}, case, res[case])
         print(f"{case}: {r['proposed']} proposed, ${after['cost_usd']:.2f} so far", file=sys.stderr,
               flush=True)  # fmt: skip
     return res
+
+
+def check_fresh_doc(name: str, pdf: Path) -> Path:
+    """A fresh document's PDF may reach the cloud model only when its sha256 is pinned under
+    the same name in FRESH_DOCS. Checked for every --doc before any model is built."""
+    if name in CASES or name.startswith("case02"):
+        raise SystemExit(f"--doc {name}: an eval case's name; give the PDF its own")
+    if not pdf.is_file():
+        raise SystemExit(f"--doc {name}: no file at {pdf}")
+    pinned = FRESH_DOCS.get(name)
+    if pinned is None or sha256_of(pdf) != pinned:
+        raise SystemExit(
+            f"--doc {name}: not an allowed fresh document; only PDFs pinned by sha256 in "
+            "eval/probe/claim_extraction.py FRESH_DOCS may go to a cloud model"
+        )
+    return pdf
 
 
 def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
@@ -553,11 +645,39 @@ def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
         raise
     finally:
         conn.close()
+    _stop_on_failed_calls(db, [d.reason for d in result.drops])
     return {
         "proposed": len(result.claims),
         "dropped": len(result.drops),
         "usage": {k: round(after[k] - before[k], 2) for k in after},
     }
+
+
+def listed_dbs(out: Path) -> list[str]:
+    """The case names run.json lists, each database checked against its recorded sha256. A
+    database in the folder that run.json does not list (a leftover, a copy, another run's file)
+    is refused, so a score can only be of the run it names."""
+    path = out / "run.json"
+    if not path.exists():
+        raise SystemExit(f"{out}: no run.json; score reads only databases a run recorded")
+    run_ = json.loads(path.read_text(encoding="utf-8"))
+    if not run_.get("model"):
+        raise SystemExit(f"{path}: records no model")
+    listed = run_.get("cases", {})
+    for name, entry in listed.items():
+        if name.startswith("case02"):
+            raise SystemExit(f"{path}: lists {name}, the hidden held-out case")
+        db = out / str(entry.get("db", ""))
+        if db.name != f"{name}.db" or not db.is_file():
+            raise SystemExit(f"{path}: {name}: no database {db.name or '(none)'}")
+        if entry.get("sha256") != sha256_of(db):
+            raise SystemExit(f"{path}: {name}: {db.name} does not match its recorded sha256")
+    stray = sorted(
+        p.name for p in out.glob("*.db") if not p.stem.endswith("-doc") and p.stem not in listed
+    )
+    if stray:
+        raise SystemExit(f"{out}: {', '.join(stray)} not listed in run.json; refused")
+    return sorted(listed)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -584,31 +704,41 @@ def main(argv: list[str] | None = None) -> int:
         from core.llm import cloud
         from eval.bench.cloud_steps import Metered
 
+        docs_in: list[tuple[str, Path]] = []
+        for spec in args.doc:  # before any model is built, so a refused PDF costs nothing
+            if "=" not in spec:
+                raise SystemExit(f"--doc {spec}: give NAME=PDF")
+            name, pdf = spec.split("=", 1)
+            docs_in.append((name, check_fresh_doc(name, Path(pdf))))
+        cases = [c for c in args.cases.split(",") if c]
+        if any(c.startswith("case02") for c in cases):
+            raise SystemExit("case02 is the hidden held-out case")
+        if (args.out / "run.json").exists():
+            raise SystemExit(f"{args.out}: already holds a run; give an empty --out")
         cfg = cloud.load_config()
         cc = cloud.CloudConfig(api_key=cfg.api_key, model=args.model or cloud.DEFAULT_MODEL,
                                effort=args.effort or cloud.DEFAULT_EFFORT)  # fmt: skip
         model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
         args.out.mkdir(parents=True, exist_ok=True)
-        cases = [c for c in args.cases.split(",") if c]
-        for spec in args.doc:  # before any spend
-            name = spec.split("=", 1)[0]
-            if name in CASES or name.startswith("case02"):
-                raise SystemExit(f"--doc {name}: an eval case's name; give the PDF its own")
+        header = {"model": cc.model, "effort": cc.effort, "scorer_version": VERSION,
+                  "max_usd": args.max_usd}  # fmt: skip
         try:
-            res = {"model": cc.model, "effort": cc.effort, "cases": run(cases, model, args.out)}
-            for spec in args.doc:
-                name, pdf = spec.split("=", 1)
-                res["cases"][name] = propose_pdf(model, name, Path(pdf), args.out)
+            run(cases, model, args.out, header)
+            for name, pdf in docs_in:
+                entry = propose_pdf(model, name, pdf, args.out)
+                record(args.out, header, name, {**entry, "pdf_sha256": FRESH_DOCS[name]})
         finally:
             usage = model.usage()
             print(json.dumps(usage), file=sys.stderr)
+        path = args.out / "run.json"
+        res = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         res["usage_total"] = usage
-        (args.out / "run.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         return 0
 
     if args.cmd == "score":
-        names = sorted(p.stem for p in args.out.glob("*.db") if not p.stem.endswith("-doc"))
-        docs = [load_db(c, args.out / f"{c}.db") for c in names if not c.startswith("case02")]
+        names = listed_dbs(args.out)
+        docs = [load_db(c, args.out / f"{c}.db") for c in names]
         title = f"Claim extraction, {args.out.name}"
     else:
         from core.claims.propose import load_paragraphs

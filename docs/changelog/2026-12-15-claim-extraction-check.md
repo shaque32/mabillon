@@ -25,11 +25,25 @@
   Scorer 1.0.2 after a Claude review (names case-insensitive, "n't" flag, missing bar cases
   fail, no-gold documents and unpriced models refused, cut-off cases set aside, read-check
   reference paragraphing): rescoring both passes and the fresh documents gives identical numbers.
+  Scorer 1.0.3 after the Grok review: the spend cap now stops a case (1.0.2's cap error was
+  dropped as one bad output, so a capped case read as "nothing proposed"), and any case with a
+  failed model call is set aside; a missing bar case fails B1-B6, not only B1; score reads only
+  the databases run.json lists, each checked by sha256, with the model recorded; a grade matches
+  only the claim type it was graded for; a `--doc` PDF must be pinned by sha256 in `FRESH_DOCS`
+  (x4a, x4b) before any model is built; the read check fails an unlabeled paragraph that holds
+  words outside the reference's unnumbered text, and says contamination is "not checked" without
+  a reference. Rescoring pass 1, pass 2 and the fresh documents under 1.0.3 (each with a run.json
+  written for it and the claim type added to each grade from its grading sheet) gives identical
+  bar results. The new contamination check fails x4a and x4b on main (as the read check already
+  did) and passes both with the reader fix (#300).
 - Open: bars B1 and B3-B6 fail; fixes not started (signed prompt v1.1 needs Arsh's approval; code
   guard; ingest fixes; scan wording or bundled OCR). Graders are Claude sessions; a 20-row human
   spot-check is pending. Synthetic documents only; real affidavits are messier. One code-matcher
   miss (case03 C10) is a scorer artifact (Russian words not counted). case03-06 are spent for B3-B6
-  once the prompt changes; a third fresh document (scanned) is held in reserve, unopened.
+  once the prompt changes; a third fresh document (scanned) is held in reserve, unopened. Stored run
+  folders from before 1.0.3 have no run.json listing their databases and grades without a claim
+  type, so 1.0.3 refuses to score them as they are; their 1.0.2 results stand. The sealed
+  re-measure set's PDFs must be added to `FRESH_DOCS` (by hash only) before its run.
 - Affects: customer-facing claims (claim proposal output needs examiner editing before audit;
   scanned affidavits need a manual Tesseract install); no capability, privacy or runtime change.
 - Status doc: pending: section 7, add under the claim proposal results: "Claim extraction check,
