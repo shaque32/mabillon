@@ -27,7 +27,7 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
@@ -1898,6 +1898,7 @@ def write_report(
         )
         audit_log.append(conn, imported_at, "system", "import", payload)
         audit_log.append(conn, imported_at, "system", tested.ACTION, check.payload())
+        rows_digest.log(conn, imported_at, source.id)  # after the last write
     return source
 
 

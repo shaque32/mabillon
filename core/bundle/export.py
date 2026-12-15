@@ -78,9 +78,11 @@ from core.timeline.settings import Settings
 
 FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development name (CLAUDE.md)
 # 1.1.0: METHOD.md and the notice name the product Mabillon. 1.2.0: METHOD.md names the
-# `mabillon verify-bundle` command. A minor version changes only text the exporter writes, which
-# only that version's code gives again; the tables read the same.
-BUNDLE_VERSION = "1.2.0"
+# `mabillon verify-bundle` command. 1.3.0: METHOD.md says verify also checks each import's rows
+# against the digest its import logged (import.rows), and verify binds every other field
+# (verify.NOT_BOUND lists what it does not). A minor version changes only text the exporter
+# writes, which only that version's code gives again; the tables read the same.
+BUNDLE_VERSION = "1.3.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"
@@ -1027,9 +1029,11 @@ def method_note(manifest: dict[str, Any]) -> str:
             "",
             f"- Offline, with Mabillon at commit {commit} (rules {run['rule_version']}): "
             "`mabillon verify-bundle <this zip> [--inputs <folder holding the original files>]`. "
-            "It checks every file's hash, the audit log's hash chain, that each label matches the "
-            "model's answer as stored, and re-applies the rules to the recorded labels and "
-            "expert decisions; every verdict must come out exactly as recorded.",
+            "It checks every file's hash, the audit log's hash chain, that each import's rows "
+            "(phones, records, the document's paragraphs) are the ones its import logged, that "
+            "each label matches the model's answer as stored, and re-applies the rules to the "
+            "recorded labels and expert decisions; every verdict must come out exactly as "
+            "recorded.",
             "- Without Mabillon: every table is JSON lines. Each audit-log entry's hash is the "
             "SHA-256 of the JSON array [prev_hash, at_utc, actor, action, payload_json] "
             "(core/review/audit_log.py).",

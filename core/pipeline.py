@@ -179,6 +179,17 @@ def claim_digest(conn: sqlite3.Connection, claim_id: str) -> str:
     return _sha(canonical_json(_stored(conn, "claims", "id = ?", (claim_id,))))
 
 
+def progress_digest(conn: sqlite3.Connection, run_id: str, claim_id: str) -> str:
+    """One SHA-256 over the claim's run_claims row (state, counts, new model calls, start and
+    finish) when its audit-log entry is written; nothing changes it after. core/bundle/verify.py
+    recomputes it."""
+    return _sha(
+        canonical_json(
+            _stored(conn, "run_claims", "pipeline_run_id = ? AND claim_id = ?", (run_id, claim_id))
+        )
+    )
+
+
 _RECORD_TABLES = {
     "message": "messages",
     "call": "calls",
@@ -1572,6 +1583,7 @@ def run_audit(
                         "rows_sha256": rows_digest(conn, result.manifest[claim.id], claim.id),
                         "decided_at_utc": iso(decision.decided_at_utc),
                         "claim_sha256": claim_digest(conn, claim.id),
+                        "progress_sha256": progress_digest(conn, result.run_id, claim.id),
                     },
                 )
                 for entry in result.challenge.get(claim.id, []):  # one entry per search

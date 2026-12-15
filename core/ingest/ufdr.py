@@ -45,7 +45,7 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
     Cell,
@@ -1126,6 +1126,7 @@ class UfdrImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_file(path) != sha:  # the package changed while it was read: store nothing
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "

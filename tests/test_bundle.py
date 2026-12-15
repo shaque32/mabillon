@@ -1402,7 +1402,11 @@ def test_hiding_an_item_a_verdict_rests_on_fails(scoped, tmp_path):
         ),
         f"{export.TABLES}audit_log.jsonl": _lines(lambda rs: [r for r in rs if r not in decided]),
         export.WITHHELD: _lines(
-            lambda rs: [*rs, {"kind": "evidence", "id": eid, "sha256": sha}, *stubs]
+            lambda rs: [
+                *rs,
+                {"kind": "evidence", "id": eid, "why": "dismissed", "sha256": sha},
+                *stubs,
+            ]
         ),
     }
     findings = verify_bundle(_rewrite_many(path, tmp_path / "b.zip", edits))

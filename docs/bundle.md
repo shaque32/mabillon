@@ -139,7 +139,11 @@ something could not be checked, and 1 when anything failed:
    log's `timeline.settings` entries set them) and log head are recomputed from the tables and
    must match exactly; `METHOD.md` must be the note `bundle.json` gives.
 6. **Inputs.** Each import entry in the log names the hash, file name, fidelity and coverage
-   record stored for that source, and every logged import's source is there. With
+   record stored for that source, and every logged import's source is there. Each source's
+   rows (its own row, phones, accounts, threads, messages and recipients, attachments, calls,
+   contacts, locations, the government document and its paragraphs) are the ones its import
+   logged a digest of (`import.rows`, from this release on); a table a scoped bundle left rows
+   out of is noted, not passed. Every stored time is written exactly as Mabillon writes one. With
    `--inputs`, the files there are hashed: a file of the same name with another hash fails, and
    a folder that does not exist fails.
 7. **Run and rows.** The audit run's row (start time, versions, configuration with build,
@@ -148,7 +152,9 @@ something could not be checked, and 1 when anything failed:
    the items and checks cite (every column: body, sender, direction, times) with the accounts,
    thread and message shown beside them, and the model runs the items, reviews and claim name
    (model, file hash, prompt, settings, seed) are the rows its claim's log entry recorded a
-   digest of; a left-out item counts by the hash `withheld.jsonl` gives.
+   digest of; a left-out item counts by the hash `withheld.jsonl` gives. So is each claim's
+   progress row (counts, new model calls, start and finish: `progress_sha256`, from this
+   release on).
 8. **Labels.** Each evidence item's id still matches its content and it cites its record's own
    source and locator; its label and rationale are the model's answer as stored, exactly, or
    exactly as the pipeline rewrites one it records as complicates; its quote is found word for
@@ -172,7 +178,9 @@ something could not be checked, and 1 when anything failed:
    expert decisions as they stood when each verdict was decided (a full audit's stipulations as
    of the log position it read them at), give every verdict exactly
    (verdict, basis, reasons, coverage, citations), at the decision time the log recorded.
-   Confirmations and overrides in the log replay to the stored outcome.
+   Confirmations and overrides in the log replay to the stored outcome. Each verdict's reasons,
+   coverage and citations are stored exactly as the pipeline writes them. Each pasted exhibit's
+   excerpts and matches are what matching it gives again on the bundle's messages.
 12. **Report.** The report rendered from the tables is byte for byte the one in the bundle. A
    scoped bundle's report says what it left out, counts each claim's left-out items, and leaves
    out the sections that read the whole phone (timeline, restore, selection, holdings, other
@@ -212,8 +220,28 @@ bundle left out.
 - An identity link or device owner the expert changes after the audit reaches the checks only
   on the next full audit (as on the screen); the report, in the bundle as elsewhere, shows the
   links as they stand at export. Run the full audit again before exporting after such a change.
-- Not bound to the log: a proposed identity link's basis text, the nearby messages and group
-  members shown with a record, and imported rows no verdict or check cites. Imported rows are not
-  re-parsed from the original files; `--inputs` checks the files' hashes.
+- Not bound to the log: a proposed identity link's basis text, and the nearby messages and group
+  members shown with a record. Imported rows are bound to the digest their import logged, not
+  re-parsed from the original files; `--inputs` checks the files' hashes. A case imported
+  before import row digests (bundle 1.2.0 and earlier) binds only the rows a verdict or check
+  cites; verify says so.
+
+## What no check binds
+
+Every other field of every table is bound: editing it, even with `bundle.json`'s hashes
+rewritten, fails a check. `tests/test_bundle_fields.py` edits each one, so a new column fails
+the tests until a check binds it or this list names it (`verify.NOT_BOUND`):
+
+- `translations`: no released step writes translations (`core/audit/translation.py` is not
+  wired in). Retrieval reads them; the evidence it found is bound by each claim's digests.
+- `withheld.jsonl why`: which left-out part an evidence item belongs to (dismissed, irrelevant,
+  history) is checked only to name a part the bundle left out; the item itself is not in the
+  bundle.
+
+Bundles before 1.3.0 (Mabillon before this release) did not bind a phone's model, OS, zone and
+locator, the document's paragraphs, a claim's progress row, who added a person, or a scoped
+bundle's withheld reasons, and accepted any character between a stored date and time. This
+version names the commit to verify such a bundle with (its `METHOD.md` wording differs), and
+that commit's check has those gaps.
 - Producing a bundle is no claim that Mabillon's results are correct or court-ready; it lets them
   be checked.

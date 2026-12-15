@@ -46,7 +46,7 @@ from openpyxl import load_workbook
 
 from core.contracts import Fidelity, Source, SourceKind
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     HEADER_SCAN_ROWS,
     Cell,
@@ -1212,6 +1212,7 @@ class AxiomImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if rep.fmt == "xml" and sha256_file(path) != sha:
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "
