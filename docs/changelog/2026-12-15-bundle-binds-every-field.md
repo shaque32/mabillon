@@ -25,7 +25,9 @@
   and tests/test_restore_case01.py pass. Free replay of the Hickman iOS 15 UFDR on this branch
   (no model calls, $0, cloud container, 2026-12-15): same verdicts as before (2 supported, 93
   unproven, 11 contradicted); its scoped bundle verifies; 190 of 190 field edits fail (was 173
-  of 190) and 218 of 220 random edits (the 2 left are a left-out log entry's time, now listed). make eval: unverified until CI runs it.
+  of 190) and 218 of 220 random edits (the 2 left are a left-out log entry's time, now listed). make eval identical to main 5d9e6bf (CI on
+  f924dab: case01 model-free accuracy 1.00, 0 false supported; case02 aggregate 0.90, 0 false
+  supported).
 - Open: a scoped bundle grows by the left-out rows' hashes (iOS 15 default scope: 1.13 MB to
   1.83 MB, 18,875 row hashes). A scoped bundle without the phone's other messages cannot
   re-derive exhibit matches; verify notes it. Imported rows are bound to their import's digest, not re-parsed from the original files.
