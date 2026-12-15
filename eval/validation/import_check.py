@@ -402,7 +402,7 @@ def held_twice_problems(
     held: dict[str, str],
     by_loc: dict[str, dict[str, Any]],
     chats: dict[str, dict[str, Any]],
-    own: set[tuple[str, str]],
+    own: rules.Owners,
     stored: set[str],
 ) -> list[dict[str, str]]:
     """Each copy the importer lists as held twice, checked from the plain rows: it must say
@@ -447,7 +447,7 @@ def ufdr_counts(
     conn: sqlite3.Connection,
     rows: dict[str, list[dict[str, Any]]],
     rep: set[str],
-    own: set[tuple[str, str]],
+    own: rules.Owners,
 ) -> dict[str, Any]:
     cov = _coverage(conn)
     tables = {t["name"]: t for t in cov.get("tables", [])}
@@ -567,10 +567,10 @@ def check_message(
     conn: sqlite3.Connection,
     row: dict[str, Any],
     chat: dict[str, Any] | None,
-    own: set[tuple[str, str]],
+    own: rules.Owners,
     sha: tuple,
 ) -> dict[str, Any]:
-    out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
+    out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": [], "notes": []}
     loc = row["locator"]
     got = conn.execute(
         "SELECT m.id, m.source_id, m.sender_account_id, m.direction, m.ts_utc, m.ts_offset_min,"
@@ -583,6 +583,10 @@ def check_message(
         return out
     mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
     want = rules.message(row, chat, own)
+    if "if_unknown" in want and direction == "unknown":
+        # only a record later in the file names the owner: the importer had not met it yet
+        want = want["if_unknown"]
+        out["notes"].append("unknown_before_the_owner_was_named")
     _compare("source_ref", (f"msg:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (mid, sid, sha[1]), out)
     recips = sorted(
         {
@@ -674,7 +678,7 @@ def ufdr_sample(
     rows: dict[str, list[dict[str, Any]]],
     order: dict[str, list[str]],
     rep: set[str],
-    own: set[tuple[str, str]],
+    own: rules.Owners,
     sha: str,
     n: int = N_PER_KIND,
 ) -> dict[str, Any]:
@@ -722,6 +726,7 @@ def ufdr_sample(
             "required": n,
             "repeats_and_copies_met": len(listed),
             "repeats_and_copies_wrong": sum(bool(r["wrong"]) for r in listed),
+            "notes": dict(Counter(n for r in mine for n in r.get("notes", []))),
             "fields": fields,
             # fewer than n comparable records: all of them were compared
             "met": all(v["met"] for v in fields.values())

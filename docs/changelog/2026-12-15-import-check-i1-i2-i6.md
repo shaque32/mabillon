@@ -38,7 +38,11 @@
   a shifted UTC time) are each caught; a time the rules cannot read leaves the field not met. Not
   run on any public, held-out or sealed package: the scored run is a fresh session's, on the
   merged commit.
-- Open: LEAPP I2 (field sample) not built. Time forms other than ISO 8601 are not checked
+- Open: LEAPP I2 (field sample) not built. A message stored as unknown because only a later
+  record names the owner is accepted and counted (`unknown_before_the_owner_was_named`): the
+  importer reads owner flags in file order. The UFDR importer refuses a package with a record
+  model that has no type attribute (its two reads count it differently): safe (nothing
+  stored), for a later importer PR. Time forms other than ISO 8601 are not checked
   (the field is then not met). The held-twice check does not re-read forwarded or carved marks.
 - Affects: none on capabilities, privacy, performance or customer-facing claims (eval code;
   writes only to the out folder given).

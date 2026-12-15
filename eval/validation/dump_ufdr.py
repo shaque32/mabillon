@@ -19,8 +19,8 @@ Each row also carries, for the import check (eval/validation/import_check.py):
   chat's Messages field (`Chat[3]/Messages[17]`);
 - "fields": every simple field of the model, by name as written, with its first value's text
   exactly as written ("" for an empty value, None for a field with no value);
-- "models": every model field, by name as written (Parties, From, To, Entries, Attachments...),
-  each model with its type and its own "fields".
+- "models": every model field, by name as written (Parties, From, To, Entries, Attachments...):
+  "many" for a multiModelField, "one" for a modelField, each model with its type and "fields".
 These are read here from the XML alone, never from Mabillon's importer.
 """
 
@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = "{http://pa.cellebrite.com/report/2.0}"
+MESSAGE_TYPES = {"InstantMessage", "Message", "SMS", "MMS"}  # message models a chat holds
 
 
 def t(el):
@@ -63,28 +64,38 @@ def parties(m, name):
 
 
 def fields(m):
-    """Every simple field, by name as written: the first value's text as written."""
+    """Every simple field, by name as written: its first value's text as written ("" for an
+    empty value, None for a field with no value). Of a field written twice, the first with a
+    value."""
     out = {}
     for c in m:
         if t(c) != "field":
             continue
         name = c.get("name")
-        if name is None or name in out:
-            continue  # the first of a repeated field, as the first value of a field
+        if name is None or out.get(name) is not None:
+            continue
         v = c.find(NS + "value")
         out[name] = None if v is None else (v.text or "")
     return out
 
 
 def models(m, skip=()):
-    """Every model field but `skip`, by name as written: each model's type and fields."""
+    """Every model field but `skip` (lower case), by name as written: "many", the models of
+    its multiModelField (of one written twice, the last), and "one", the first model of its
+    modelField (of one written twice, the last that holds a model); each model with its type
+    and fields."""
     out = {}
     for c in m:
-        if t(c) not in ("multiModelField", "modelField") or c.get("name") in skip:
+        tag = t(c)
+        name = c.get("name") or ""
+        if tag not in ("multiModelField", "modelField") or name.lower() in skip:
             continue
-        out.setdefault(c.get("name"), []).extend(
-            {"type": x.get("type"), "fields": fields(x)} for x in c.findall(NS + "model")
-        )
+        ms = [{"type": x.get("type"), "fields": fields(x)} for x in c.findall(NS + "model")]
+        slot = out.setdefault(name, {"many": None, "one": None})
+        if tag == "multiModelField":
+            slot["many"] = ms
+        elif ms:
+            slot["one"] = ms[0]
     return out
 
 
@@ -127,18 +138,26 @@ def main(argv=None):
     depth = 0
     seen = {}  # top-level models read so far per type, for the locator
     top = 0  # top-level models read so far
+    path = []  # (tag, type attribute) of each open element
     # Public test packages only; Python's expat resolves no external entities.
     for ev, el in ET.iterparse(src, events=("start", "end")):  # noqa: S314
         if ev == "start":
+            path.append((t(el), el.get("type")))
             if t(el) == "model":
                 depth += 1
             continue
+        path.pop()
         if t(el) != "model":
             continue
         depth -= 1
         if depth != 0:
             continue
-        kind = el.get("type")
+        # a record is a model right under decodedData's modelType; a model without a type
+        # takes its modelType's
+        if len(path) < 2 or path[-1][0] != "modelType" or path[-2][0] != "decodedData":
+            el.clear()
+            continue
+        kind = el.get("type") or path[-1][1]
         seen[kind] = seen.get(kind, 0) + 1
         loc = f"{kind}[{seen[kind]}]"
         top += 1
@@ -151,18 +170,27 @@ def main(argv=None):
                         "app": field(el, "Source"),
                         "participants": ps,
                         "deleted_state": el.get("deleted_state"),
-                        **plain(el, loc, [top, 0], skip=("Messages",)),
+                        **plain(el, loc, [top, 0], skip=("messages",)),
                     }
                 )
                 + "\n"
             )
+            # a chat's messages: the models of its Messages field (any case), and any message
+            # model in another of its fields, numbered per field name as written
+            per_field, k = {}, 0
             for c in el:
-                if t(c) == "multiModelField" and c.get("name") == "Messages":
-                    for j, m in enumerate(c.findall(NS + "model"), 1):
-                        row = message(m, el)
-                        row["participants"] = ps
-                        row.update(plain(m, f"{loc}/Messages[{j}]", [top, j]))
-                        files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
+                if t(c) != "multiModelField":
+                    continue
+                fname = c.get("name") or ""
+                for m in c.findall(NS + "model"):
+                    if fname.lower() != "messages" and m.get("type") not in MESSAGE_TYPES:
+                        continue
+                    per_field[fname] = per_field.get(fname, 0) + 1
+                    k += 1
+                    row = message(m, el)
+                    row["participants"] = ps
+                    row.update(plain(m, f"{loc}/{fname}[{per_field[fname]}]", [top, k]))
+                    files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "InstantMessage":
             row = {**message(el), **plain(el, loc, [top, 0])}
             files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")

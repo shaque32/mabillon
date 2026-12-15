@@ -12,8 +12,10 @@ A value these rules cannot work out from the record alone is returned as NOT_CHE
 reason, and counted as not checked, never as a match.
 
 Rules, field by field:
-- Field names are compared lower case with everything but letters and digits removed
-  ("Time Stamp" is "timestamp"). A field's value is its first value as written.
+- Field names are compared lower case. A field's value is its first value as written; a field
+  with no value is passed over, and of a field written twice the first with a value counts.
+  Of a model field written twice, the last multiModelField counts, and the last modelField
+  holding a model; a name's models are its multiModelField's, then its modelField's.
 - app: the message's Source, else (a chat's message) its chat's Source, else "SMS" for a
   top-level SMS or MMS and "unknown" for anything else; a call's Source, else "unknown".
   Stripped of surrounding white space.
@@ -43,7 +45,10 @@ Rules, field by field:
   party marked IsPhoneOwner, or one whose app and identifier are the phone's own (`owners`):
   a UserAccount's (its Username, else its first UserID entry, else its first other entry, with
   the account's Source as app), or those of any party the file marks IsPhoneOwner anywhere.
-  Without `owners`, a direction only other records could settle is not checked.
+  The importer meets a flagged party only as it reads the file, so a message whose owner only
+  a later record names may be stored as unknown: that is accepted (and counted), with the
+  party values worked out for an unknown direction; never a direction the other way. Without
+  `owners`, a direction only other records could settle is not checked.
 - direction (call): Direction, Type and Status read together; a call kind (Voice, Video,
   FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states incoming,
   outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming: unknown.
@@ -109,25 +114,37 @@ _SPAN = re.compile(r"(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?")
 
 
 def key(name: str | None) -> str:
+    """A field's name as compared."""
+    return (name or "").lower()
+
+
+def type_key(name: str | None) -> str:
+    """A model type as compared: lower case, letters and digits only ("User ID" is "userid")."""
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
 
-def raw(fields: dict[str, Any], *names: str) -> str | None:
-    """The first named field the record has, as written (blank included)."""
-    by = {}
+def _valued(fields: dict[str, Any]) -> dict[str, str]:
+    """Each field name (lower case) with the first value written for it."""
+    by: dict[str, str] = {}
     for n, v in fields.items():
-        by.setdefault(key(n), v)
+        if v is not None and key(n) not in by:
+            by[key(n)] = v
+    return by
+
+
+def raw(fields: dict[str, Any], *names: str) -> str | None:
+    """The first named field the record has with a value, as written (a blank value included;
+    a field written with no value element is passed over)."""
+    by = _valued(fields)
     for n in names:
         if n in by:
-            return by[n] if by[n] is not None else ""
+            return by[n]
     return None
 
 
 def text(fields: dict[str, Any], *names: str) -> str | None:
     """The first named field with a non-blank value, stripped."""
-    by: dict[str, Any] = {}
-    for n, v in fields.items():
-        by.setdefault(key(n), v)
+    by = _valued(fields)
     for n in names:
         v = by.get(n)
         if v is not None and v.strip():
@@ -136,12 +153,18 @@ def text(fields: dict[str, Any], *names: str) -> str | None:
 
 
 def model_list(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
+    many: dict[str, list[dict[str, Any]]] = {}
+    one: dict[str, dict[str, Any]] = {}
+    for n, slot in (row.get("models") or {}).items():
+        if slot.get("many") is not None:
+            many[key(n)] = slot["many"]
+        if slot.get("one") is not None:
+            one[key(n)] = slot["one"]
     out: list[dict[str, Any]] = []
-    by: dict[str, list[dict[str, Any]]] = {}
-    for n, ms in (row.get("models") or {}).items():
-        by.setdefault(key(n), []).extend(ms)
     for n in names:
-        out += by.get(n, [])
+        out += many.get(n, [])
+        if n in one:
+            out.append(one[n])
     return out
 
 
@@ -285,7 +308,7 @@ def account_ident(row: dict[str, Any]) -> str | None:
     if (u := text(f, "username")) is not None:
         return u
     entries = [e for e in model_list(row, "entries") if not _PICTURE.search(e.get("type") or "")]
-    ordered = [e for e in entries if key(e.get("type")) == "userid"] + entries
+    ordered = [e for e in entries if type_key(e.get("type")) == "userid"] + entries
     for e in ordered:
         v = text(e.get("fields") or {}, "value", "identifier", "number", "address")
         if v:
@@ -293,13 +316,30 @@ def account_ident(row: dict[str, Any]) -> str | None:
     return None
 
 
-def owners(rows: dict[str, list[dict[str, Any]]]) -> set[tuple[str, str]]:
-    """(app, identifier) of the phone's own accounts, from the plain rows alone."""
+class Owners:
+    """The phone's own accounts as (app, identifier), from the plain rows alone: those of its
+    UserAccount records (`accounts`), and those of any party the file marks IsPhoneOwner
+    (`flagged`). The importer knows the first before it maps any record, and a flagged party
+    only from the record that flags it on; so a message whose owner only a later record names
+    may be stored as unknown, which the check accepts and counts (never a direction the other
+    way)."""
+
+    def __init__(self, accounts: set[tuple[str, str]], flagged: set[tuple[str, str]]) -> None:
+        self.accounts = accounts
+        self.flagged = flagged
+
+    def __contains__(self, item: object) -> bool:
+        return item in self.accounts or item in self.flagged
+
+
+def owners(rows: dict[str, list[dict[str, Any]]]) -> Owners:
+    """The phone's own accounts, from the plain rows alone."""
+    accounts: set[tuple[str, str]] = set()
     out: set[tuple[str, str]] = set()
     for a in rows.get("accounts", []):
         ident = account_ident(a)
         if ident is not None:
-            out.add((slug(text(a.get("fields") or {}, "source") or "unknown"), ident))
+            accounts.add((slug(text(a.get("fields") or {}, "source") or "unknown"), ident))
     chats = {c["locator"]: c for c in rows.get("chats", [])}
     for r in rows.get("messages", []):
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
@@ -311,22 +351,40 @@ def owners(rows: dict[str, list[dict[str, Any]]]) -> set[tuple[str, str]]:
         app = slug(text(r.get("fields") or {}, "source") or "unknown")
         found = parties(r, "from", "to", "parties")
         out |= {(app, p["ident"]) for p in found if p["owner"] and p["ident"] is not None}
-    return out
+    return Owners(accounts, out)
 
 
 def message(
     row: dict[str, Any],
     chat: dict[str, Any] | None,
-    own: set[tuple[str, str]] | None = None,
+    own: Owners | None = None,
 ) -> dict[str, Any]:
     """Expected values of one message (not an embedded one) from its dump row, for a chat's
-    message its chat's dump row, and the phone's own accounts (`owners`)."""
+    message its chat's dump row, and the phone's own accounts (`owners`). When only a party
+    flagged elsewhere in the file makes the direction, "if_unknown" holds what the message
+    should say if the importer stored it as unknown (Owners)."""
+    full = _message(row, chat, own, flagged=True)
+    if own is not None:
+        early = _message(row, chat, own, flagged=False)
+        if early["direction"] == "unknown" and full["direction"] != "unknown":
+            full["if_unknown"] = early
+    return full
+
+
+def _message(
+    row: dict[str, Any], chat: dict[str, Any] | None, own: Owners | None, flagged: bool
+) -> dict[str, Any]:
     f = row.get("fields") or {}
     sms = is_top_sms(row)
     app = message_app(row, chat)
 
     def is_owner(p: dict[str, Any]) -> bool:
-        return p["owner"] or (own is not None and (slug(app), p["ident"]) in own)
+        if p["owner"]:
+            return True
+        if own is None:
+            return False
+        k = (slug(app), p["ident"])
+        return k in own.accounts or (flagged and k in own.flagged)
 
     senders = parties(row, "from")
     to = parties(row, "to")

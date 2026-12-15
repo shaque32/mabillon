@@ -485,3 +485,42 @@ def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps
     assert result["common_mode_limit"] and result["plain_python"]
     with pytest.raises(SystemExit):
         import_check.main(["ufdr", str(traps), "cli", "--seed", "7"])
+
+
+def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
+    """A chat's messages under a lower-case "messages" field and under another field holding
+    message models; a TimeStamp field with no value before a StartTime; and an owner the file
+    names only in a later record."""
+    calls = [
+        _call(field("Direction", "Incoming"), _roled(SAM, OWNER)),
+        model("Call", field("TimeStamp", None, "TimeStamp"), ts_field("StartTime", T2),
+              field("Direction", "Incoming"), _roled(JO, OWNER), id="k-start"),
+    ]  # fmt: skip
+    me_late = ("+15550100009", None, False)  # flagged as the owner only in the second chat
+    chats = [
+        model("Chat", field("Source", "Signal"), field("Id", "x"),
+              many("Participants", [party(*me_late), party(*JO)]),
+              many("messages", [_msg("lower case field", T2, frm=me_late, to=(JO,))],
+                   "InstantMessage"),
+              many("Extra", [_msg("in another field", T2)], "InstantMessage"), id="cx"),
+        model("Chat", field("Source", "Signal"), field("Id", "y"),
+              many("Messages", [_msg("flagged here", T2, frm=("+15550100009", None, True),
+                                     to=(JO,))], "InstantMessage"), id="cy"),
+    ]  # fmt: skip
+    package = write_package(tmp_path / "edge.ufdr", report_xml({"Chat": chats, "Call": calls}))
+    r = _run(tmp_path, package)
+    assert r["i1"]["pass"], r["i1"]["types"]
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"] or x["not_checked"]]
+    locs = {x["locator"] for x in r["i2"]["records"]}
+    assert {"Chat[1]/messages[1]", "Chat[1]/Extra[1]", "Call[2]"} <= locs
+    # stored as unknown: the owner was named only after it, which is accepted and counted
+    assert r["i2"]["per_kind"]["message"]["notes"] == {"unknown_before_the_owner_was_named": 1}
+
+
+def test_a_model_without_a_type_takes_its_model_types(tmp_path):
+    """Numbered as the importer counts it (its modelType's type), so later locators line up.
+    (The importer itself refuses such a package today: its two reads count it differently.)"""
+    untyped = '<model deleted_state="Intact">' + field("Direction", "Outgoing") + "</model>"
+    xml = report_xml({"Call": [untyped, _call(field("Direction", "Incoming"))]})
+    rows = import_check.plain_dump(write_package(tmp_path / "u.ufdr", xml), tmp_path / "plain")
+    assert [r["locator"] for r in rows["calls"]] == ["Call[1]", "Call[2]"]
