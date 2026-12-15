@@ -491,6 +491,20 @@ def unbalanced(span: str) -> bool:
 # ------------------------------------------------------------------ the pages
 
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
+_JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
+_Q_OPEN = '<span class="q">'
+
+
+def _join_cited(m: re.Match[str]) -> str:
+    """Join two cited spans written side by side: the gap's spacing stays, inline marks go.
+    Leaves the text as it is when the closing </span> ends anything but a cited span."""
+    opened = m.string.rfind("<span", 0, m.start())
+    if not m.string.startswith(_Q_OPEN, opened) or "</span>" in m.string[opened : m.start()]:
+        return m.group(0)
+    gap = m.group(1)
+    return "" if gap.startswith("<") else gap
+
+
 _MSG_RE = re.compile(r"<div class='msg[^']*'>(.*?)</div></div>(?=<div class='msg|</div>)", re.S)
 _LT_RE = re.compile(r"<span class='lt' title='([^']+)'>([^<]+)</span>")
 _LOCAL_RE = re.compile(
@@ -690,8 +704,10 @@ class Tracer:
         # Spans written side by side (a claim printed sentence by sentence) are one citation.
         # Inline marks between them (a quoted message highlighted inside its paragraph) do not
         # end the citation either.
-        text = re.sub(r'</span>(\s*)<span class="q">', r"\1", text)
-        text = re.sub(r'</span>((?:</?mark>)+)<span class="q">', "", text)
+        # Only a cited span joins the next: a label ("Quoted:", "As exported:") or a link arrow
+        # closed by the same </span> stays apart, or the span after it is never read
+        # (independent re-run of the tracer, 2026-12-15).
+        text = _JOIN_RE.sub(_join_cited, text)
         for raw in _Q_RE.findall(text):
             span = html.unescape(raw)
             rep.counts["spans"] += 1

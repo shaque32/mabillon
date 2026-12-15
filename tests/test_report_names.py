@@ -207,3 +207,12 @@ def test_an_account_id_with_a_space_is_named_whole(conn):
     # a longer id written here never shows under a shorter held id's name (review of #299)
     out = Names(conn).html("by acct:item1:Native Messages:+155512345678 then")
     assert "acct:item1:Native Messages:+15551234567'" not in out
+    # ids joined by "/" or "|" are each named whole (independent re-run of the tracer)
+    out = Names(conn).html(
+        "by acct:item1:Native Messages:+15551234567/acct:item1:GroupMe:name:Ann Lee|name:Bo"
+    )
+    assert re.sub(r"<[^>]+>", "", out) == (
+        "by Native Messages +15551234567/GroupMe name:Ann Lee|name:Bo"
+    )
+    out = Names(conn).html("by acct:item1:Native Messages:+15551234567/ Signal")
+    assert re.sub(r"<[^>]+>", "", out) == "by Native Messages +15551234567/ Signal"

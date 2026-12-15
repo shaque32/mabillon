@@ -19,9 +19,12 @@
 - Verified: tests/test_fidelity_tracer.py, tests/test_report_review_label.py and new cases in
   tests/test_report_names.py, test_timeline_stated.py, test_timeline_case01.py. Free replays on
   main 5d9e6bf plus this branch (no model calls, $0; cloud container, 2026-12-15): v5 two-phone
-  LEAPP (157 pages, 43,854 cited spans), Hickman Android 13 UFDR (157 pages) and iOS 15 UFDR
-  (113 pages): 0 wrong times, 0 wrong values, 0 records without their original row. Planted
-  faults on the v5 pages: 175 of 175 caught. Before the display fixes the v5 pages had 336 cut
+  LEAPP (157 pages, 44,421 cited spans), Hickman Android 13 UFDR (157 pages, 44,563) and iOS 15
+  UFDR (113 pages, 34,202): 0 wrong times, 0 wrong values, 0 records without their original
+  row. Planted faults: 175 of 175 caught on v5 and on Android 13. An independent session re-ran
+  the tracer at c75bcb7 (fidelity/runs/rerun-2026-12-15) and found two gaps, both fixed here:
+  account ids joined by "/" printed raw (a review fix had dropped "/" as an id end), and the
+  tracer skipped a cited span right after a label's closing tag (about 1% of spans). Before the display fixes the v5 pages had 336 cut
   spans (90 numbers without "(", 246 sentences cut at a quoted full stop). make eval
   identical to main 5d9e6bf (CI on f924dab: case01 model-free accuracy 1.00, 0 false
   supported; unreviewed 0.70, report only; case02 aggregate 0.90, 0 false supported).

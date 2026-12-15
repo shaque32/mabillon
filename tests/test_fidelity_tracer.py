@@ -143,6 +143,21 @@ def test_a_message_shown_lower_case_is_named_as_such(tracer):
     assert "letter case changed" in f.detail
 
 
+def test_a_cited_span_after_a_label_is_read_on_its_own(tracer):
+    # a label's </span> right before a cited span hid that span from the tracer (independent
+    # re-run, 2026-12-15): it was never checked or counted
+    page = PAGE.replace(
+        "<p>Searched",
+        '<p><span class="lbl">Quoted:</span> <span class="q">Hello thera.</span> Searched',
+    )
+    assert tc.UNTRACED in _kinds(_check(tracer, page))
+    page = PAGE.replace(
+        "<p>Searched",
+        '<p><span class="lbl">Quoted:</span> <span class="q">Hello there.</span> Searched',
+    )
+    assert _check(tracer, page).counts["spans from source"] == 2
+
+
 def test_part_of_a_document_sentence_with_an_open_bracket_is_cut(tracer):
     page = PAGE.replace("She wrote back at 2:14 p.m.</span>", "She wrote (back at</span>")
     claims_text = "She wrote (back at 2:14 p.m.)"

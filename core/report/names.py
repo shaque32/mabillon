@@ -26,7 +26,9 @@ from core.report.fmt import e, q
 # is not part of it ("placed by acct:x:unknown:9193035700: every call ..." showed the colon
 # inside the cited name; fidelity validation 2026-12-15).
 # What may follow an account id in text: its end, a space, or punctuation that ends it.
-_ID_ENDS = re.compile(r"$|[\s.,;:)'\"]")
+# what may follow a held id: an end, a space, punctuation, or the "/" and "|" that join ids
+# (re-run of the fidelity tracer: "acct:ios15:WhatsApp:(919) 888-7386/ WhatsApp" printed raw)
+_ID_ENDS = re.compile(r"$|[\s.,;:)'\"/|]")
 _CASE_ID = re.compile(
     r"(?<![\w:])(?:acct:[^\s'\"(),]+|person:[\w.:-]+|dev:[\w.-]+)(?<![.:;])", re.IGNORECASE
 )
