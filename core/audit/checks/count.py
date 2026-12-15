@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     CaseData,
     Party,
     Row,
@@ -527,13 +528,14 @@ class CountCheck(TemplateCheck):
         ]
         # A call that names neither side (an Android voicemail row) may be one of theirs: it
         # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
         sideless = [
             r
-            for r in calls_with_no_side(data, [source_id])
+            for r in calls_with_no_side(data, [source_id], p.device_ids, pids)
             if (not apps or r.app.strip().lower() in apps)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
-        unplaced += sideless
+        unplaced += sideless[:SIDELESS_SHOWN]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         no_time = [r for r in rows if r.ts_utc is None]
         n, want, op = len(counted), p.expected_count, p.count_op
@@ -555,13 +557,16 @@ class CountCheck(TemplateCheck):
                 f"{len(one_side)} calls with a party on them name no other side, so they may "
                 f"be among them: {', '.join(r.id for r in one_side)}"
             )
-        if sideless:
-            shown = ", ".join(r.id for r in sideless[:10])
-            more = f" and {len(sideless) - 10} more" if len(sideless) > 10 else ""
+        if sideless and op != "ge":
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
             lines.append(
-                f"{len(sideless)} calls in the window or with no usable time name neither side, "
-                f"so the call log was read only in part and they may be among them: "
-                f"{shown}{more}"
+                f"{len(sideless)} calls in the window or with no usable time name neither side "
+                f"(they record no number), so they may be among them: {shown}{more}"
             )
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".

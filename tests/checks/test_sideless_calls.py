@@ -55,7 +55,7 @@ def test_an_absence_with_a_call_naming_neither_side_in_the_window_stays_open() -
     assert "call:p1:vm" in r.record_ids
     assert "Found none" not in r.detail
     assert "1 calls in the searched sources" in r.detail and "name neither side" in r.detail
-    assert "read only in part" in r.detail
+    assert "they record no number" in r.detail
     # Of every kind too, and one with no usable time as well.
     r = check(conn, "no_contact", **{**common, "channels": []})
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
@@ -81,7 +81,9 @@ def test_a_call_naming_neither_side_outside_the_window_or_on_another_app_changes
 
 
 @pytest.mark.parametrize(("op", "want"), [("eq", 1), ("le", 1)])
-def test_an_exact_or_at_most_call_count_with_a_call_naming_neither_side_stays_open(op, want):
+def test_an_exact_or_at_most_call_count_with_a_call_naming_neither_side_stays_open(
+    op: str, want: int
+) -> None:
     conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call"])
     conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
@@ -100,6 +102,46 @@ def test_an_at_least_call_count_is_unchanged_by_a_call_naming_neither_side() -> 
     r = check(conn, "message_count", expected_count=1, count_op="ge", person_ids=[A, B],
               device_ids=["dev:p1"], window=MARCH, channels=["call"])  # fmt: skip
     assert r.outcome is CheckOutcome.PASS, r.detail
+    # a floor that passes does not say the rows may be among the calls (Claude review on #308)
+    assert "name neither side" not in r.detail and "call:p1:vm" not in r.record_ids
+
+
+def _absence_setup() -> sqlite3.Connection:
+    conn = without_undated_row(build())
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    _with_calls(conn, ["2026-02-02T15:00:00Z", "2026-04-20T15:00:00Z"])  # the log spans March
+    conn.execute("UPDATE calls SET to_account_id = 'a:p1:c'")  # with someone else
+    return conn
+
+
+def test_a_call_naming_neither_side_on_a_third_persons_phone_changes_nothing() -> None:
+    """A phone whose one confirmed owner is neither party holds no call between them
+    (Claude review on #308); a phone with no confirmed owner still may."""
+    conn = _absence_setup()
+    common = dict(person_ids=[A, B], window=LATE_MARCH, channels=["call"])
+    _sideless(conn, "2026-03-25T15:00:00Z")
+    conn.execute("INSERT INTO devices VALUES ('dev:p9', 'p1', 'y', 'phone', NULL, NULL, NULL)")
+    conn.execute("UPDATE calls SET device_id = 'dev:p9' WHERE id = 'call:p1:vm'")
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail  # no owner yet: it may be theirs
+    assert "call:p1:vm" in r.record_ids
+    stipulate(conn, "person:c", "Cee", "dev:p9")
+    r = check(conn, "no_contact", **common)
+    assert "call:p1:vm" not in r.record_ids, r.detail
+    assert "name neither side" not in r.detail
+
+
+def test_many_calls_naming_neither_side_are_counted_but_only_ten_are_cited() -> None:
+    conn = _absence_setup()
+    for i in range(12):
+        _sideless(conn, f"2026-03-25T15:{i:02d}:00Z", f"call:p1:vm{i:02d}")
+    r = check(conn, "no_contact", person_ids=[A, B], device_ids=["dev:p1"], window=LATE_MARCH,
+              channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "12 calls in the searched sources" in r.detail and "and 2 more" in r.detail
+    assert sorted(x for x in r.record_ids if x.startswith("call:p1:vm")) == [
+        f"call:p1:vm{i:02d}" for i in range(10)
+    ]
 
 
 def test_a_call_count_on_some_apps_reads_only_their_calls_naming_neither_side() -> None:
@@ -175,7 +217,9 @@ def _accounts(conn: sqlite3.Connection, number: str) -> list[str]:
     ]
 
 
-def test_a_ufdr_call_naming_neither_side_holds_an_exact_count_open_and_is_named(tmp_path):
+def test_a_ufdr_call_naming_neither_side_holds_an_exact_count_open_and_is_named(
+    tmp_path: Path,
+) -> None:
     # A UFDR imports with fidelity unknown, so an absence and an "at most" count were already
     # open on it; an "exactly" count passed beside a call naming neither side. Now that call
     # holds it open, and every finding names it.
@@ -206,7 +250,9 @@ def test_a_ufdr_call_naming_neither_side_holds_an_exact_count_open_and_is_named(
         assert r.outcome is CheckOutcome.PASS, r.detail
 
 
-def test_an_exact_count_that_passes_never_makes_a_count_claim_supported_by_code(tmp_path):
+def test_an_exact_count_that_passes_never_makes_a_count_claim_supported_by_code(
+    tmp_path: Path,
+) -> None:
     # Rule 3c' keeps a claim with an "exactly" core count off the code-checked path, so the
     # pass above never reached a verdict; pinned here beside the check change.
     conn = _ufdr(tmp_path, sideless=False)
@@ -224,7 +270,7 @@ def test_an_exact_count_that_passes_never_makes_a_count_claim_supported_by_code(
     assert any("an exact count needs an expert" in x for x in v.reasons), v.reasons
 
 
-def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path):
+def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path: Path) -> None:
     # LEAPP already marks the phone's call app as not read in full when it holds a call naming
     # neither side, which keeps an absence open; the rows themselves are now named and cited.
     from tests.test_leapp import _android
@@ -264,6 +310,14 @@ def test_a_call_naming_neither_side_holds_the_caller_open() -> None:
     r = check(conn, "caller", **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "call:p1:vm" in r.record_ids and "name neither side" in r.detail
+    # only the voicemail row in the window: no call between them was found
+    conn.execute("UPDATE calls SET ts_utc = '2026-02-01T15:00:00Z' WHERE id != 'call:p1:vm'")
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "No call between them in the window names both sides" in r.detail
+    assert "Not found does not mean it did not happen" in r.detail
+    assert "do not all say the same caller" not in r.detail
+    conn.execute("UPDATE calls SET ts_utc = '2026-03-10T15:00:00Z' WHERE id != 'call:p1:vm'")
     # and a fail: B placed every visible call, yet the voicemail row may be A's
     r = check(conn, "caller", **{**common, "sent_by": [B]})
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail

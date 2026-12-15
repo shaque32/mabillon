@@ -11,6 +11,7 @@ from __future__ import annotations
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SIDELESS_SHOWN,
     CaseData,
     Row,
     calls_for_accounts,
@@ -115,12 +116,11 @@ class AbsenceCheck(TemplateCheck):
         # A call that names neither side (an Android voicemail row, a withheld number with no
         # line of the phone's own) may be a call between the two parties: it is never read as
         # absent, so the absence stays open and the rows are named (overseer, 2026-12-15).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
         sideless = [
             r
-            for r in calls_with_no_side(data, sources)
-            if r.id not in seen
-            and channel_ok(r, p.channels)
-            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+            for r in calls_with_no_side(data, sources, p.device_ids, pids)
+            if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
 
         if found:
@@ -149,12 +149,16 @@ class AbsenceCheck(TemplateCheck):
                 f"parties: {', '.join(r.id for r in unplaced)}"
             )
         if sideless:
-            shown = ", ".join(r.id for r in sideless[:10])
-            more = f" and {len(sideless) - 10} more" if len(sideless) > 10 else ""
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
             lines.append(
                 f"{len(sideless)} calls in the searched sources, in the window or with no usable "
-                f"time, name neither side, so the call log was read only in part and any of "
-                f"them may be a call between the parties: {shown}{more}"
+                f"time, name neither side (they record no number), so any of them may be a call "
+                f"between the parties: {shown}{more}"
             )
         if not unplaced and not sideless and not gaps:
             lines.append("Every source is a full extraction whose records span the window")
@@ -168,7 +172,7 @@ class AbsenceCheck(TemplateCheck):
             CheckOutcome.INCONCLUSIVE,
             searched,
             sentences(lines, notes),
-            [r.id for r in unplaced + sideless],
+            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN]],
             sources,
         )
 

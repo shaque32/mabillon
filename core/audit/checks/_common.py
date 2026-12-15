@@ -634,16 +634,41 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ]
 
 
-def calls_with_no_side(data: CaseData, source_ids: Iterable[str]) -> list[Row]:
+SIDELESS_SHOWN = 10  # calls naming neither side that a finding names and cites
+
+
+def calls_with_no_side(
+    data: CaseData,
+    source_ids: Iterable[str],
+    device_ids: Iterable[str] = (),
+    pids: Iterable[str | None] = (),
+) -> list[Row]:
     """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
-    export names no number): it may be a call between any two parties."""
+    export names no number): it may be a call between any two parties. Only on the devices
+    named, if any; and when every party is a person (`pids` holds no None), not on a phone
+    whose one confirmed device_owner is none of them (Claude review on #308)."""
     ids = json.dumps(sorted(set(source_ids)))
-    rows = data.conn.execute(
-        "SELECT id, source_id, app, ts_utc, ts_raw, duration_s, deleted_flag FROM calls"
-        " WHERE from_account_id IS NULL AND to_account_id IS NULL"
-        " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
-        (ids,),
-    )
+    wanted = set(device_ids)
+    people = list(pids)
+    owners: dict[str, set[str]] = {}
+    for _stip, device_id, person_id, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device_id, set()).add(person_id)
+
+    def elsewhere(device_id: str | None) -> bool:
+        mine = owners.get(device_id or "", set())
+        return bool(people) and None not in people and len(mine) == 1 and not mine & set(people)
+
+    rows = [
+        (cid, sid, app, ts, raw, dur, deleted)
+        for cid, sid, dev, app, ts, raw, dur, deleted in data.conn.execute(
+            "SELECT id, source_id, device_id, app, ts_utc, ts_raw, duration_s, deleted_flag"
+            " FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+            " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (ids,),
+        )
+        if (not wanted or dev in wanted) and not elsewhere(dev)
+    ]
     return [
         Row(
             id=cid,

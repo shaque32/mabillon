@@ -7,17 +7,21 @@
   read calls only through the parties' accounts, so they never saw such a row.
   - Absence: a fitting row now holds the check open, whether it is a call-only absence or an
     absence of every kind, dated in the window or undated, on a searched source and a matching
-    channel. The finding names the rows (the first ten, then a count) and says the call log was
-    read only in part. It no longer says "Found none" beside rows it could not place.
-  - Count: a fitting row holds an "exactly" or "at most" count of calls open and is cited.
-    "At least" is unchanged.
+    channel. The finding names and cites the first ten rows, then gives a count, and says they
+    record no number. It no longer says "Found none" beside rows it could not place.
+  - Count: a fitting row holds an "exactly" or "at most" count of calls open and is cited (the
+    first ten). "At least" is unchanged, and its finding does not mention the rows.
   - Caller: a fitting row holds both a pass and a fail open, since it may be the claimed call or
     one placed the other way. A row fits when all of these hold: it is on a source the check
     searched; its app is one of the claim's apps, or the claim names none; its length is unknown
     or inside the claim's length range, or the claim gives none; it is dated inside the claim's
-    window or has no usable time; and it is on the claim's phone, or the claim names none. A
+    window or has no usable time; and it is on the claim's phone, or the claim names none. When
+    such rows are the only calls in the window, the finding keeps "no call between them ... not
+    found does not mean it did not happen". A
     pass needs holding because the check reads only rows that name a side, so "every call
     between them was placed by X" could stand beside a row that is the same call placed by Y.
+  - All three: a row on a phone whose one confirmed owner is neither party, when both parties
+    are people, does not count; only the first ten rows are cited (Claude review on #308).
 
   Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
   read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a
@@ -37,6 +41,8 @@
     now open; absence and le stay open and now name the row; ge passes.
   - A pin that an eq count that passes never makes a count claim supported by code.
   - Through the LEAPP importer: the voicemail row is named and cited.
+  - Claude review on #308: a third person's phone, twelve rows (ten cited), a caller with only
+    a voicemail row in the window, and an "at least" finding that names no row.
 
   Free replay of stored filler answers (no model call, cloud container, 2026-12-15) on v5 and the
   Android 13 and iOS 15 development runs: no check outcome, tier or verdict changes, and 0 false

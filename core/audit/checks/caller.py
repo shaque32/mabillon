@@ -8,6 +8,7 @@ from typing import Any
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     CaseData,
     Row,
     _ts,
@@ -166,7 +167,7 @@ class CallerCheck(TemplateCheck):
         # placed the other way: it holds a pass and a fail open (overseer, 2026-12-15).
         sideless = [
             r.id
-            for r in calls_with_no_side(data, sources)
+            for r in calls_with_no_side(data, sources, wanted_devices, pids)
             if (not apps or r.app.strip().lower() in apps)
             and (
                 p.duration_s is None
@@ -174,16 +175,24 @@ class CallerCheck(TemplateCheck):
                 or p.duration_s[0] <= r.duration_s <= p.duration_s[1]
             )
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
-            and (not wanted_devices or _device(data, r.id) in wanted_devices)
         ]
         if sideless:
-            unread += sideless
-            shown = ", ".join(sideless[:10])
-            more = f" and {len(sideless) - 10} more" if len(sideless) > 10 else ""
-            lines.append(
-                f"{len(sideless)} calls in the window or with no usable time name neither side, "
-                f"so any of them may be this call or one placed the other way: {shown}{more}"
+            unread += sideless[:SIDELESS_SHOWN]
+            shown = ", ".join(sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
             )
+            lines.append(
+                f"{len(sideless)} calls in the window or with no usable time name neither side "
+                f"(they record no number), so any of them may be this call or one placed the "
+                f"other way: {shown}{more}"
+            )
+        # only calls naming neither side: no call between them was found (Claude review on #308)
+        only_sideless = (
+            bool(sideless) and not agree and not against and set(unread) <= set(sideless)
+        )
         record_ids = [*agree, *against, *unread]
         if not record_ids:
             return inconclusive(
@@ -206,17 +215,15 @@ class CallerCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             verdict = (
-                "The calls in the window do not all say the same caller, or some do not say who"
-                " placed them"
+                "No call between them in the window names both sides. Not found does not mean "
+                "it did not happen"
+                if only_sideless
+                else "The calls in the window do not all say the same caller, or some do not say"
+                " who placed them"
             )
         return self.done(
             assumption_id, outcome, searched, sentences(lines, verdict, notes), record_ids, sources
         )
-
-
-def _device(data: CaseData, call_id: str) -> str | None:
-    row = data.conn.execute("SELECT device_id FROM calls WHERE id = ?", (call_id,)).fetchone()
-    return row[0] if row else None
 
 
 def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:

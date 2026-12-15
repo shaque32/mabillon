@@ -465,7 +465,9 @@ def test_a_call_only_absence_never_reads_a_message_whose_app_is_named_call(conn)
     assert r.outcome is CheckOutcome.PASS, text(r)
 
 
-def test_a_call_only_absence_stays_open_on_a_call_naming_neither_side(conn):
+def test_a_call_only_absence_stays_open_on_a_call_naming_neither_side(
+    conn: sqlite3.Connection,
+) -> None:
     # A call on the TARGET PHONE that names no number (a voicemail row) may be the call the
     # claim says never happened: the absence stays open and names it (overseer, 2026-12-15).
     claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
