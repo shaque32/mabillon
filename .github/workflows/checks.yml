@@ -30,7 +30,11 @@ jobs:
     # Passing Windows runs of the same tree took 14 to 26 minutes (2026-10-21), and two runs of
     # main 355d2fb hit 30 with no test failing, so 30 left no headroom. The steps below print
     # each step's time and the slowest tests, so the cause can be fixed rather than waited out.
-    timeout-minutes: 45
+    # 2026-12-15: 45 left no headroom either. Windows runs of main and of open pull requests took
+    # 29 to 42 minutes, and one (#308, a1cb4a2) was cancelled at 45 with 84% of the tests run and
+    # none failing. The suite has grown to about 5,800 tests and every open pull request adds more,
+    # so the limit is 75 until the Windows tests are split or sped up.
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
