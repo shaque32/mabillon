@@ -242,3 +242,41 @@ def test_main_writes_the_card_and_says_a_draft_key_is_unsigned(tmp_path):
     assert card["inputs"]["gold_status"] == "DRAFT (1 of 2 unsigned)"
     assert card["inputs"]["run"] == "run:a"
     assert "| Verdict accuracy | 2 of 2 (100%)" in (out / "card.md").read_text("utf-8")
+
+
+def test_decided_recall_counts_only_the_claims_gold_settles():
+    # validation v6 (Arsh's card, 2026-12-15): accuracy counts every gold-unproven claim left
+    # unproven as right, so the card shows what a run deciding nothing would score beside it
+    g = [
+        gold("S1", Verdict.SUPPORTED),
+        gold("S2", Verdict.SUPPORTED, ClaimType.TIMING),
+        gold("C1", Verdict.CONTRADICTED),
+        gold("U1", Verdict.UNPROVEN),
+        gold("U2", Verdict.UNPROVEN),
+    ]
+    p = [
+        pred("S1", Verdict.SUPPORTED),  # decided right
+        pred("S2", Verdict.UNPROVEN),  # left open: a miss
+        # C1 has no prediction: a miss
+        pred("U1", Verdict.UNPROVEN),
+        pred("U2", Verdict.UNPROVEN),
+    ]
+    card = build_card(g, p)
+    assert (card["decided_recall"]["k"], card["decided_recall"]["n"]) == (1, 3)
+    assert (card["unproven_baseline"]["k"], card["unproven_baseline"]["n"]) == (2, 5)
+    assert card["accuracy"]["k"] == 3  # the two unproven count; decided recall does not
+    by_type = card["by_claim_type"]
+    comm = by_type["communication"]["decided_recall"]
+    assert (comm["k"], comm["n"]) == (1, 2)
+    assert by_type["timing"]["decided_recall"]["k"] == 0
+    md = render_markdown(card)
+    assert "| Decided recall (gold supported or contradicted, predicted the same) | 1 of 3" in md
+    assert "| Always-Unproven baseline (the accuracy of a run that decides nothing) | 2 of 5" in md
+
+
+def test_decided_recall_with_no_settled_claim_has_no_rate():
+    card = build_card([gold("U1", Verdict.UNPROVEN)], [pred("U1", Verdict.UNPROVEN)])
+    assert card["decided_recall"] == {"k": 0, "n": 0, "rate": None, "ci95": None}
+    assert "| Decided recall (gold supported or contradicted, predicted the same) | 0 of 0 |" in (
+        render_markdown(card)
+    )
