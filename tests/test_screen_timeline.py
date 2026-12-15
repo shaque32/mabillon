@@ -440,26 +440,34 @@ def test_a_cards_fold_keeps_the_stored_times_and_record_ids(app, views) -> None:
             f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>."
         )
         assert either in report.gap_card(g, views.data)  # the report's sentence
-        # in the card's Read more (a card in the threads fold shows it there, unfolded)
-        assert f"<p class='meta'>Exported values for these 2 records</p><p>{either}</p>" in page
+        # under a plain head in the card's Read more; in its own fold on a card in the
+        # threads fold, as before
+        lead = (
+            "<details class='exported'><summary>Exported values for these 2 records</summary>"
+            if g.series.scope == "thread"
+            else "<p class='meta'>Exported values for these 2 records</p>"
+        )
+        assert f"{lead}<p>{either}</p>" in page
         for r in (g.before, g.after):  # and the UTC value Mabillon stores
             assert r.ts_utc is not None
             assert f"{e(r.when())} (stored as {r.ts_utc:%Y-%m-%d %H:%M:%S} UTC)" in page
-    in_view = re.sub(r"<details\b.*?</details>", "", page, flags=re.S)  # no fold sits in a fold
+    in_view = re.sub(r"<details class='(?:exported|readmore)'>.*?</details>", "", page, flags=re.S)
     for g in views.gaps:
         assert e(g.before.id) not in in_view
 
 
-def test_the_tier_is_said_once_a_phone_and_each_pace_keeps_its_caveat(app, views) -> None:
+def test_the_pace_caveat_and_the_tier_are_said_once_a_phone(app, views) -> None:
     page = _get(app, "/gaps")
     phones = {g.series.source_id for g in views.gaps}
+    assert page.count(e(timeline_rows.PACE_NOTE)) == len(phones)
     assert page.count(e(timeline_rows.GAP_TIERS)) == len(phones)
+    assert "That is a rate, not a count of missing records." not in page
     for g in views.gaps:
-        # the report's Pace line, word for word, with its caveat beside the number
-        pace = timeline_rows.pace(g)
-        assert f"<dt>Pace</dt><dd>{pace}</dd>" in report.gap_card(g, views.data)
-        assert f"<dt>Pace</dt><dd>{pace}</dd>" in page
-        assert pace.endswith("That is a rate, not a count of missing records.")
+        assert (
+            f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
+            "stretch at that pace.</dd>"
+        ) in page
+    # how to read the times is one click away, under the phone's note
     note = page.split(e(timeline_rows.GAP_TIERS), 1)[1].split("</details>", 1)[0]
     assert "Times are the phone's local time (America/New_York)" in _text(note)
 

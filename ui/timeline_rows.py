@@ -14,6 +14,7 @@ stored time are observed; a comparison, a local time and a quiet stretch are der
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Iterable
 from datetime import UTC
@@ -65,6 +66,10 @@ _WHEN = re.compile(
 _NO_ZONE = ("device zone unknown", "phone zone unknown")
 # records further from the stated time than the tolerance, beside ones that are at it
 FURTHER = "further from the stated time"
+PACE_NOTE = (
+    "Pace is a series' average between its first and last record: a rate, not a count of "
+    "missing records."
+)
 TIMELINE_TIERS = (
     "Tier: what the document states and each phone record are observed; each comparison is "
     "derived, computed by code."
@@ -164,6 +169,16 @@ def excel_note(records: Iterable[Record], sources: screen_records.Sources) -> st
     spreadsheet."""
     ids = [r.source_id for r in records]
     return e(screen_records.EXCEL_ROW_NOTE) if sources.excel(ids) else ""
+
+
+def one_zone(records: Iterable[Record], data: CaseRecords) -> bool:
+    """Every one of the records' times reads in one known zone, so the rows' short zone names
+    (EST, EDT) read one way and the note on how to read them can sit under a Read more. With
+    two zones on the page, or a time whose phone states no zone, the note stays in view."""
+    recs = [r for r in records if r.ts_utc is not None]
+    readings = [screen_records.reading(local(r)) for r in recs]
+    names = {data.phone(r.source_id).tz for r in recs}
+    return len(names) == 1 and all(x is not None and not x.caveat for x in readings)
 
 
 # ---------------------------------------------------------------- timeline
@@ -392,16 +407,6 @@ def shown_records(rows: Iterable[TimelineRow]) -> list[Record]:
 # ---------------------------------------------------------------- quiet stretches
 
 
-# What the report's card says on its Pace line (core/report/timeline.py gap_card), word for
-# word: the screen shows it in the card's Read more, with its caveat beside the number.
-def pace(g: Gap) -> str:
-    return (
-        f"{g.per_day:.1f} a day between this series' first and last record; about "
-        f"{g.expected:.0f} would fall in this stretch at that pace. That is a rate, not a count "
-        "of missing records."
-    )
-
-
 # The coverage a card shows in view, in short form; the full wording (FIDELITY) is in the
 # card's Read more, in the report's own Searched line. A source not listed here shows FIDELITY.
 SHORT_FIDELITY = {
@@ -418,88 +423,89 @@ def searched(g: Gap, data: CaseRecords) -> str:
     return f"{gap_what(g)} in {q(phone.file_name)}, {e(cover)}."
 
 
+def untimed(g: Gap) -> str:
+    """The report's row for a series' records with no usable time (core/report/timeline.py
+    gap_facts), word for word; "" when the series has none. They could fall in the stretch, so
+    a card keeps this row in view."""
+    n = g.series.untimed
+    if not n:
+        return ""
+    return (
+        f"<dt>No usable time</dt><dd>{n} record{'s' if n != 1 else ''} "
+        "in this series have no usable time and could fall in this stretch.</dd>"
+    )
+
+
 def gap_card(
-    g: Gap,
-    data: CaseRecords,
-    sources: screen_records.Sources,
-    folded: bool = True,
-    nth: int = 0,
+    g: Gap, data: CaseRecords, sources: screen_records.Sources, folded: bool = True
 ) -> str:
     """One quiet stretch: what the file holds none of and for how long, then from when to
-    when, then what was searched and the source's coverage, in view on every card. The rest
-    (the pace with its caveat, the records on either side with their stored UTC times, the
-    report's own Searched line, the other phones, the document's times in the stretch, and the
-    exported values) is in the card's Read more. folded=False: a card already inside a fold
-    shows it all, unfolded. nth: the card's number on the page, so its Read more says which
-    stretch it is about to a screen reader."""
+    when, then the limits, in view on every card: what was searched with the source's coverage,
+    and the series' records with no usable time. The rest (the pace, the records on either side
+    with their stored UTC times, the report's own Searched line, the other phones, the
+    document's times in the stretch, and the exported values) is in the card's Read more.
+    folded=False: a card already inside a fold (the threads fold) is drawn as it was before the
+    trim, every row in view once that fold is open."""
     either = (
         f"<p>Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
         f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>.</p>"
     )
-    rest = (
-        f"<dl><dt>Pace</dt><dd>{pace(g)}</dd>"
-        f"<dt>Either side</dt><dd>Last record before: {place(g.before, sources)}. First after: "
-        f"{place(g.after, sources)}.</dd>"
-        f"{gap_facts(g, data)}</dl>" + exported((g.before, g.after), data, either, folded=False)
-    )
-    return (
+    head = (
         f"<div class='gap'><div class='stmt'>No {gap_what(g)} for {e(fmt_delta(g.seconds))}"
         f"</div><div class='span'>{clock(g.before)} to {clock(g.after)}</div>"
-        f"<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd></dl>"
-        + (read_more("", rest, f"about quiet stretch {nth}" if nth else "") if folded else rest)
+    )
+    rows = (
+        f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
+        "stretch at that pace.</dd>"
+        f"<dt>Either side</dt><dd>Last record before: {place(g.before, sources)}. First after: "
+        f"{place(g.after, sources)}.</dd>"
+    )
+    facts = gap_facts(g, data)
+    if not folded:  # as before the trim: the rows, and the exported values in their own fold
+        return f"{head}<dl>{rows}{facts}</dl>{exported((g.before, g.after), data, either)}</div>"
+    limit = untimed(g)  # in view; said once, so it leaves the fold's rows
+    values = exported((g.before, g.after), data, either, folded=False)  # no fold in a fold
+    rest = f"<dl>{rows}{facts.replace(limit, '', 1) if limit else facts}</dl>{values}"
+    # the fold is named by the card's own first time, in the rows' reading words
+    about = f"about the quiet stretch from {_text_of(clock(g.before))}"
+    return (
+        f"{head}<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd>{limit}</dl>"
+        + read_more("", rest, about)
         + "</div>"
     )
 
 
-# The strip's caption (core/report/timeline.py strip_block) shows up to its first two parts;
-# the whole caption is in the phone's Read more.
-_CAPTION = re.compile(
-    r"<span class='meta'>(records per local [^<]*?); (at the right, [^<]*)</span>"
-)
-
-
-def _strip(sp_html: str) -> tuple[str, str]:
-    """The report's day strip with its caption shortened, and the whole caption, as HTML."""
-    m = _CAPTION.search(sp_html)
-    if m is None:
-        return sp_html, ""
-    short = f"<span class='meta'>{m[1]}</span>"
-    return sp_html.replace(m[0], short, 1), f"<p>The strip: {m[1]}; {m[2]}.</p>"
+def _text_of(markup: str) -> str:
+    """Markup the tool wrote (a time in reading words) as plain text."""
+    return html.unescape(re.sub(r"<[^>]+>", "", markup))
 
 
 def gap_lists(views: Views, sources: screen_records.Sources) -> str:
-    """Each phone's day strip and its quiet stretches, widest first. One line per phone says
-    the tier; its Read more holds the strip's whole caption and how to read the times and
-    Excel rows."""
+    """Each phone's day strip and its quiet stretches, widest first. One note per phone says
+    the tier and what a pace is; how to read the times and Excel rows is in its Read more when
+    every time reads in one known zone, and in view otherwise."""
     data = views.data
     out = []
-    nth = 0  # cards are numbered down the page, so each Read more has its own name
-    for phone_n, sid in enumerate(data.phones, 1):
+    for sid in data.phones:
         mine = [g for g in views.gaps if g.series.source_id == sid]
         sp = next((x for x in views.strips if x.source_id == sid), None)
         out.append(f"<h2>{q(data.phone(sid).name)}</h2>")
-        caption = ""
         if sp is not None:
-            strip, caption = _strip(strip_block(sp, mine, data))
-            out.append(strip)
+            out.append(strip_block(sp, mine, data))
         wide = sorted((g for g in mine if g.series.scope != "thread"), key=lambda g: -g.expected)
         threads = sorted((g for g in mine if g.series.scope == "thread"), key=lambda g: -g.expected)
         if not wide and not threads:
-            if caption:
-                out.append(read_more("", caption, f"about the strip of phone {phone_n}"))
             out.append("<p class='muted'>No quiet stretch meets the settings on this phone.</p>")
             continue
         recs = [r for g in mine for r in (g.before, g.after)]
-        how = " ".join(x for x in (times_note(recs, data), excel_note(recs, sources)) if x)
-        more = caption + (f"<p>{how}</p>" if how else "")
-        about = f"about the strip and the times of phone {phone_n}"
-        tiers = (
-            read_more(e(GAP_TIERS), more, about) if more else f"<p class='short'>{e(GAP_TIERS)}</p>"
-        )
-        out.append(f"<div class='cited-note'>{tiers}</div>")
-        for g in wide:
-            nth += 1
-            out.append(gap_card(g, data, sources, nth=nth))
+        how = reading_note(recs, data, sources)
+        said = f"{e(GAP_TIERS)} {e(PACE_NOTE)}"
+        if how and one_zone(recs, data):
+            note = read_more(said, f"<p>{how}</p>", "about how to read this phone's times")
+        else:
+            note = f"<p class='short'>{said}{' ' + how if how else ''}</p>"
+        out.append(f"<div class='cited-note'>{note}</div>")
+        out += [gap_card(g, data, sources) for g in wide]
         if threads:
             out.append(
                 f"<details><summary>Quiet stretches inside single threads ({len(threads)})"

@@ -6,6 +6,7 @@ Synthetic demo case only."""
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import re
 
@@ -29,10 +30,41 @@ def views(app):  # noqa: ANN001, ANN201, F811
         conn.close()
 
 
+@pytest.fixture(scope="module")
+def sources(app):  # noqa: ANN001, ANN201, F811
+    conn = connect(app._open().db)
+    try:
+        yield screen_records.Sources(conn)
+    finally:
+        conn.close()
+
+
+class _OnePhone:
+    """The case's records with one phone's row swapped, for a coverage the demo does not have."""
+
+    def __init__(self, data, source_id: str, phone) -> None:  # noqa: ANN001
+        self._data, self._sid, self._phone = data, source_id, phone
+
+    def phone(self, source_id: str):  # noqa: ANN201
+        return self._phone if source_id == self._sid else self._data.phone(source_id)
+
+
 def _plain(markup: str) -> str:
     """Markup as words: tags off, entities read, spaces collapsed."""
     words = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
     return re.sub(r"\( ", "(", re.sub(r" ([,.;:)])", r"\1", words))
+
+
+def _in_view(page: str) -> str:
+    """The page without what any fold holds, a fold inside a fold included (the threads fold
+    holds each card's exported values in a fold of its own)."""
+    out, depth, at = [], 0, 0
+    for m in re.finditer(r"<details\b|</details>", page):
+        if depth == 0:
+            out.append(page[at : m.start()])
+        depth += 1 if m[0] != "</details>" else -1
+        at = m.end()
+    return html.unescape("".join(out) + page[at:])
 
 
 def _row(page: str, stated_id: str) -> str:
@@ -84,38 +116,38 @@ def test_every_record_keeps_its_file_row_and_zoned_time_in_view(app, views) -> N
     page = get(app, "/timeline")
     checked = 0
     for row in views.rows:
-        shown = _plain(visible(_row(page, row.stated.id)))
+        mine = _row(page, row.stated.id)
+        in_view = re.sub(r"<details\b.*?</details>", "", mine, flags=re.S)
+        lines = [_plain(x) for x in re.findall(r"<li>.*?</li>", in_view, flags=re.S)]
         for c in [c for lk in row.links for c in lk.shown] + list(row.nearby):
-            folded_off = row.status == "matches" and c.status not in ("inside", "within")
-            if folded_off:  # further than the tolerance: in the row's "N more" fold already
-                continue
+            if row.status == "matches" and c.status not in ("inside", "within"):
+                continue  # further than the tolerance: in the row's "N more" fold already
             r = c.record
-            assert f"{views.data.phone(r.source_id).file_name}, " in shown
-            row_no = r.locator.rsplit("!", 1)[-1]
-            assert f"Excel row {row_no}" in shown
-            assert re.search(r"\d{1,2}:\d\d:\d\d [AP]M E[SD]T", shown)  # a time with its zone
+            where = f"{views.data.phone(r.source_id).file_name}, "
+            row_no = f"Excel row {r.locator.rsplit('!', 1)[-1]}"
+            # this record's own line: its file, its Excel row and its time with the zone
+            mine_ = [x for x in lines if where in x and x.endswith(row_no)]
+            assert mine_, (row.stated.id, r.id)
+            assert all(re.search(r"\d{1,2}:\d\d:\d\d [AP]M E[SD]T", x) for x in mine_)
             checked += 1
     assert checked >= 15
+
+
+def test_the_times_note_stays_in_view_unless_every_time_reads_in_one_zone(views) -> None:
+    data = views.data
+    recs = timeline_rows.shown_records(views.rows)
+    assert timeline_rows.one_zone(recs, data)  # the demo: both phones in America/New_York
+    bare = dataclasses.replace(recs[0], tz=None)  # a phone that states no zone
+    assert not timeline_rows.one_zone([*recs, bare], data)
+    assert timeline_rows.one_zone([], data) is False  # nothing to read: nothing to fold
 
 
 # ---------------------------------------------------------------- gaps
 
 
-def test_every_card_shows_what_was_searched_and_the_curated_limit(app, views) -> None:  # noqa: F811
-    page = get(app, "/gaps")
-    cards = page.split("<div class='gap'>")[1:]
-    assert len(cards) == len(views.gaps)
-    for g, card in zip(_in_page_order(views), cards, strict=True):
-        card = card.split("<div class='gap'>", 1)[0]
-        phone = views.data.phone(g.series.source_id)
-        shown = _plain(re.sub(r"<details class='readmore'>.*?</details>", "", card, flags=re.S))
-        assert f"Searched {_plain(report.gap_what(g))} in {phone.file_name}, " in shown
-        assert "a quiet stretch may only reflect the examiner's choice" in shown
-        # the report's full Searched line, word for word, one click away on the same card
-        assert report.gap_facts(g, views.data) in card
-        assert _plain(report.FIDELITY["curated_report"]) in _plain(card)
-    # the page's not-found caveat stays in view, once, above every card
-    assert visible(page).count(report.NOT_FOUND) == 1
+def _cards(page: str) -> list[str]:
+    # a card ends where the next card, or the next phone's heading, starts
+    return [c.split("<h2>", 1)[0] for c in page.split("<div class='gap'>")[1:]]
 
 
 def _in_page_order(views):  # noqa: ANN001, ANN202
@@ -128,31 +160,85 @@ def _in_page_order(views):  # noqa: ANN001, ANN202
     return out
 
 
+def test_every_card_shows_what_was_searched_and_the_curated_limit(app, views) -> None:  # noqa: F811
+    page = get(app, "/gaps")
+    cards = _cards(page)
+    assert len(cards) == len(views.gaps)
+    short = 0
+    for g, card in zip(_in_page_order(views), cards, strict=True):
+        phone = views.data.phone(g.series.source_id)
+        # the report's full Searched line, word for word, on every card
+        assert report.gap_facts(g, views.data) in card
+        if g.series.scope == "thread":  # inside the threads fold: the card as it was, said once
+            assert card.count("<dt>Searched</dt>") == 1 and "class='readmore'" not in card
+            continue
+        shown = _plain(re.sub(r"<details class='readmore'>.*?</details>", "", card, flags=re.S))
+        assert f"Searched {_plain(report.gap_what(g))} in {phone.file_name}, " in shown
+        assert "a quiet stretch may only reflect the examiner's choice" in shown
+        assert "it holds only what the examiner chose to include" not in shown
+        short += 1
+    assert short >= 3
+    # the page's not-found caveat stays in view, once, above every card
+    assert _in_view(page).count(report.NOT_FOUND) == 1
+
+
+def test_a_source_with_no_short_wording_shows_the_reports_coverage_words(views) -> None:
+    g = views.gaps[0]
+    phone = views.data.phone(g.series.source_id)
+    full = dataclasses.replace(phone, fidelity="full_extraction")
+    data = _OnePhone(views.data, g.series.source_id, full)
+    assert "full_extraction" not in timeline_rows.SHORT_FIDELITY
+    line = _plain(timeline_rows.searched(g, data))
+    assert line.endswith(f"{_plain(report.FIDELITY['full_extraction'])}.")
+
+
+def test_records_with_no_usable_time_stay_in_view_on_the_card(views, sources) -> None:
+    g = next(x for x in views.gaps if x.series.scope != "thread")
+    assert timeline_rows.untimed(g) == ""  # the demo has none
+    some = dataclasses.replace(g, series=dataclasses.replace(g.series, untimed=12))
+    limit = timeline_rows.untimed(some)
+    assert limit in report.gap_facts(some, views.data)  # the report's row, word for word
+    card = timeline_rows.gap_card(some, views.data, sources)
+    shown = re.sub(r"<details class='readmore'>.*?</details>", "", card, flags=re.S)
+    assert "12 records in this series have no usable time and could fall in this stretch" in shown
+    assert card.count(limit) == 1  # said once: in view, not again in the fold
+    # a card inside the threads fold shows the report's rows whole
+    assert limit in timeline_rows.gap_card(some, views.data, sources, folded=False)
+
+
 def test_a_cards_detail_is_in_its_read_more_and_never_a_fold_in_a_fold(app, views) -> None:  # noqa: F811
     page = get(app, "/gaps")
-    shown = _plain(visible(page))
+    shown = _plain(_in_view(page))
     for g in views.gaps:
-        assert _plain(timeline_rows.pace(g)) not in shown
-        assert _plain(timeline_rows.pace(g)) in _plain(page)
-    # the repeated lines of the old card are no longer in view
-    assert "That is a rate, not a count of missing records." not in shown
+        pace = f"{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this stretch"
+        assert pace not in shown and pace in _plain(page)
+    # the old card's long coverage wording is no longer in view
     assert "it holds only what the examiner chose to include" not in shown
-    # no <details> opens inside another one
-    depth = 0
-    for tag in re.findall(r"</?details\b", page):
-        depth += 1 if tag == "<details" else -1
-        assert depth <= 1
-
-
-def test_the_strip_caption_is_short_and_whole_in_the_phones_read_more(app, views) -> None:  # noqa: F811
-    page = get(app, "/gaps")
-    full = (
-        "records per local day, America/New_York; shaded: a quiet stretch listed below; at the "
-        "right, each app's pace between its first and last record, as the cards give it"
+    # each card's fold is named by the card's own first time
+    for g in views.gaps:
+        if g.series.scope != "thread":
+            when = _plain(timeline_rows.clock(g.before))
+            assert f"Read more: about the quiet stretch from {when}" in _plain(page)
+    # a Read more holds no fold, and none sits inside another fold
+    for fold in folds(page):
+        assert "<details" not in fold
+    assert "class='readmore'" not in "".join(
+        re.findall(r"<details>.*?</details>", page.split("<h1>Gaps</h1>", 1)[1], flags=re.S)
     )
-    shown = _plain(visible(page))
-    assert "records per local day, America/New_York; shaded: a quiet stretch listed below" in shown
-    assert "as the cards give it" not in shown
-    assert any(full in _plain(f) for f in folds(page))
-    assert full in _plain(report.strip_block(views.strips[0], views.gaps, views.data))
-    assert shown.count(timeline_rows.GAP_TIERS) == len(views.data.phones)
+
+
+def test_the_strip_keeps_its_caption_and_the_pace_note_stays_in_view(app, views) -> None:  # noqa: F811
+    page = get(app, "/gaps")
+    shown = _plain(_in_view(page))
+    phones = {g.series.source_id for g in views.gaps}
+    # the pace figures at the right of the strip are labelled, and said to be a rate, in view
+    assert shown.count("at the right, each app's pace between its first and last record") == len(
+        views.strips
+    )
+    assert shown.count(timeline_rows.PACE_NOTE) == len(phones)
+    assert shown.count(timeline_rows.GAP_TIERS) == len(phones)
+    # how to read the times is in the phone's Read more (one zone on the demo)
+    assert "Times are the phone's local time" not in shown
+    assert any(
+        "Times are the phone's local time (America/New_York)" in _plain(f) for f in folds(page)
+    )

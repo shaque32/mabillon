@@ -19,6 +19,7 @@ from ui.timeline_rows import (
     TIMELINE_TIERS,
     excel_note,
     gap_lists,
+    one_zone,
     shown_records,
     timeline_rows,
     times_note,
@@ -94,17 +95,20 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     sources = screen_records.Sources(conn)
     data = views.data
     # said once for the page: the counts, the tiers and what an Excel row is in view; the
-    # full summary and how to read the records' times in one Read more
+    # full summary in one Read more, with how to read the records' times when every time reads
+    # in one known zone (with two zones, or a phone that states none, that note stays in view)
     shown = shown_records(rows)
     excel = excel_note(shown, sources)
     times = times_note(shown, data)
+    folded = f"<p>{times}</p>" if times and one_zone(shown, data) else ""
+    in_view = [e(TIMELINE_TIERS), "" if folded else times, excel]
     out.append(
         f"<p class='tl-summary'>{e(counts_line(rows))}</p>"
         "<div class='cited-note'>"
         + read_more(
-            e(TIMELINE_TIERS) + (f" {excel}" if excel else ""),
-            f"<p>{e(timeline_summary(rows, s))}</p>" + (f"<p>{times}</p>" if times else ""),
-            "about the comparisons and the times",
+            " ".join(x for x in in_view if x),
+            f"<p>{e(timeline_summary(rows, s))}</p>{folded}",
+            "about the comparisons and the times" if folded else "about the comparisons",
         )
         + "</div>"
     )

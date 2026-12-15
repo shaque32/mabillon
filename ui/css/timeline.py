@@ -95,9 +95,11 @@ CSS = """
 .pg-gaps .gap details.exported { margin: var(--s2) 0 0; }
 .pg-gaps .gap details.exported ul { list-style: none; margin: 0; padding: 0;
   font-size: var(--t1); line-height: var(--l1); }
-/* a card's Read more: the rest of the card, and the exported values under a plain head */
+/* a card's Read more: the rest of the card, and the exported values under a plain head, in
+   the small type they have in their own fold on a card in the threads fold */
 .pg-gaps .gap details.readmore { margin: var(--s2) 0 0; }
 .pg-gaps .gap details.readmore > dl { margin: 0 0 var(--s2); }
+.pg-gaps .gap details.readmore > p { font-size: var(--t1); line-height: var(--l1); }
 .pg-gaps .gap ul.exported { list-style: none; margin: 0; padding: 0; font-size: var(--t1);
   line-height: var(--l1); overflow-wrap: anywhere; }
 .pg-gaps .gap dl { display: grid; grid-template-columns: 104px minmax(0, 1fr);
