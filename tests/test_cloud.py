@@ -1249,3 +1249,15 @@ def test_a_key_saved_for_every_case_replaces_the_one_sealed_in_this_case(tmp_pat
     assert not sealed.exists()
     assert cloud.load_config(plain, case_db=dbp).api_key == KEY
     assert cloud.load_config(plain, case_db=_encrypted_case(tmp_path, "b")).api_key == KEY
+
+
+def test_a_stale_temporary_file_never_lends_the_key_its_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+    stale = tmp_path / ".cloud.json.tmp"
+    stale.write_text("{}")
+    os.chmod(stale, 0o644)  # left by a crash, readable by everyone
+    cloud.save_key(KEY, path)
+    assert cloud.load_config(path).api_key == KEY
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

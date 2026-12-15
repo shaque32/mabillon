@@ -261,12 +261,20 @@ def remove_key(path: Path | None = None, case_db: Path | None = None) -> str | N
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("api_key", None)
         tmp = path.with_name(f".{path.name}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = _new_owner_only(tmp)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
         return "file"
     return None
+
+
+def _new_owner_only(tmp: Path) -> int:
+    """A fresh file readable by this user only (0600 on a Mac or Linux; on Windows the mode is
+    ignored and the folder's permissions apply). A stale temporary file from a crash is removed
+    first, since opening it again would keep whatever mode it had."""
+    tmp.unlink(missing_ok=True)
+    return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 
 
 def key_from_environment() -> bool:
@@ -318,7 +326,7 @@ def save_key(
     data["api_key"] = key
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = _new_owner_only(tmp)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, path)
