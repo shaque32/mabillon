@@ -17,7 +17,7 @@
   a count's extra word, a limit on "exchanged", the words a claim states beyond its checks, an
   app alias, a plain-word app and the wider-app and ambiguous-alias refusals. Reasons only; no
   assumption changes.
-- Where: local only (patch for a PR after #287; the branch is held by #287)
+- Where: PR #303 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_quotes.py (both claims; three more act-clause wordings
   refused; three one-act wordings kept); re-cased reasons in tests/test_fill_calls.py and
   tests/test_assumption_filler.py (each fails before the fix); targeted filler tests pass. Free replay of stored
