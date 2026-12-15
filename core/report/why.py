@@ -32,8 +32,8 @@ from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
 
-_RULE = re.compile(r"^Rule (\w+'?): ")
-_RECORD = re.compile(r"^Rule \w+'?: (\S+) (contradicts|complicates) ")
+_RULE = re.compile(r"^Rule (\w+'{0,2}): ")
+_RECORD = re.compile(r"^Rule \w+'{0,2}: (\S+) (contradicts|complicates) ")
 _COUNTED = re.compile(r"Counted (\d+) (\w+); the claim says ([^.]+)")
 _WAITING = re.compile(r"; (\d+) AI-accepted item\(s\) await (?:an expert|review)")
 _COVERED_AT = re.compile(r"covered at tier (\w+) by ")
@@ -457,6 +457,15 @@ class _Writer:
                 "Every part of the claim that has to be true passed Mabillon's checks against the "
                 "phone records. No model label and no reviewer was used, and no expert has "
                 "confirmed it. You can confirm or override it."
+            )
+        if rule == "3c''" and a is not None:  # rules 0.8.0
+            return None, (
+                f"Passed Mabillon's checks against the phone records, but it names a person "
+                f"only through the phone-owner stipulation: {self.said(a)}. "
+                + e(
+                    "Whose phone it is does not say who used it, so the claim is supported once "
+                    "an expert accepts its supporting record."
+                )
             )
         if rule == "3" and "reviewed by counsel" in reason:
             return None, e(

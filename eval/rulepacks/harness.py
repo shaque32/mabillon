@@ -18,6 +18,15 @@ The gate (a pack is dropped if any part fails):
    mutated, once with the time moved six hours and once (for a claim about who placed a call)
    with the direction flipped.
 
+Rule 3c'' (rules 0.8.0) is set aside here. SUBJECT-1 holds the TARGET LINE by a confirmed
+phone-owner stipulation, and under 0.8.0 that alone never lets code checks carry a claim
+naming SUBJECT-1: the claim waits for an expert to accept its supporting record. That rule is
+not a property of any pack, and with it every true claim and every trap would stop at
+UNPROVEN, so the gate could no longer tell a good pack from a bad one. The harness therefore
+decides each claim as it stands once an expert has accepted SUBJECT-1's use of the line:
+confirmed phone-owner stipulations are left out of the verdict (the checks still read them
+from the case database). `decide(..., owner_rule=True)` keeps them, as the product does.
+
 Layout mistakes are reported beside the gate: each plausible one (a wrong zone, a flipped
 direction map) must change some claim's verdict from the pack's own result, so the mistake
 shows. One that changes nothing is a gap in the claim set.
@@ -40,7 +49,15 @@ from pathlib import Path
 from core.audit.assumptions import instantiate
 from core.audit.checks import run_checks
 from core.audit.rules import RULE_VERSION, decide_verdict
-from core.contracts import CheckOutcome, CheckResult, Claim, ClaimStatus, Verdict
+from core.contracts import (
+    CheckOutcome,
+    CheckResult,
+    Claim,
+    ClaimStatus,
+    StipulationKind,
+    StipulationStatus,
+    Verdict,
+)
 from core.pipeline import load_stipulations
 from eval.rulepacks import carrier, reader
 from eval.rulepacks.carrier_claims import CLAIMS
@@ -82,7 +99,12 @@ def guarded(r: CheckResult, guards: tuple[Guard, ...], types: dict[str, str]) ->
 
 
 def decide(
-    claim: GoldClaim, conn: sqlite3.Connection, guards: tuple[Guard, ...], types: dict[str, str]
+    claim: GoldClaim,
+    conn: sqlite3.Connection,
+    guards: tuple[Guard, ...],
+    types: dict[str, str],
+    *,
+    owner_rule: bool = False,
 ) -> Outcome:
     c = Claim(
         id=claim.id,
@@ -93,7 +115,16 @@ def decide(
     )
     assumptions = [instantiate(c.id, t, p) for t, p in claim.assumptions]
     checks = [guarded(r, guards, types) for a in assumptions for r in run_checks(a, conn)]
-    d = decide_verdict(c, assumptions, [], checks, load_stipulations(conn), RUN_ID)
+    stipulations = load_stipulations(conn)
+    if not owner_rule:  # rule 3c'' set aside: see the module docstring
+        stipulations = [
+            s
+            for s in stipulations
+            if not (
+                s.kind is StipulationKind.DEVICE_OWNER and s.status is StipulationStatus.CONFIRMED
+            )
+        ]
+    d = decide_verdict(c, assumptions, [], checks, stipulations, RUN_ID)
     cited = tuple(
         sorted({rid for r in checks if r.id in d.cited_check_ids for rid in r.record_ids})
     )

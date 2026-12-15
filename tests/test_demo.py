@@ -75,13 +75,13 @@ def test_demo_matches_the_answer_key_except_the_claim_left_for_the_demo(root):
     assert (got["D02"], got["D03"]) == ("supported", "unproven")
     for claim_id in extra:
         del got[claim_id]
-    for claim_id in demo.LEFT_OPEN:  # rules 0.5.0: its code checks carry it until you accept
-        assert got[claim_id] == "supported"
-        basis = conn.execute(
-            "SELECT supported_basis FROM verdicts WHERE claim_id = ? AND pipeline_run_id = ?",
+    for claim_id in demo.LEFT_OPEN:  # rules 0.8.0: it waits for you to accept its record
+        assert got[claim_id] == "unproven"
+        reasons = conn.execute(
+            "SELECT reasons_json FROM verdicts WHERE claim_id = ? AND pipeline_run_id = ?",
             (claim_id, pipeline.last_run(conn)["run_id"]),
         ).fetchone()[0]
-        assert basis == "checked", claim_id
+        assert "Rule 3c''" in reasons, claim_id  # PETROV is named only through the stipulation
     assert {c: v for c, v in got.items() if c not in demo.LEFT_OPEN} == {
         c: v for c, v in gold.items() if c not in demo.LEFT_OPEN
     }
@@ -91,10 +91,11 @@ def test_the_live_step_makes_c05_expert_confirmed_only_after_the_expert_accepts(
     conn = connect(_case(root).db)
     run = pipeline.last_run(conn)
     before = conn.execute(
-        "SELECT supported_basis FROM verdicts WHERE claim_id = 'C05' AND pipeline_run_id = ?",
+        "SELECT verdict, supported_basis FROM verdicts WHERE claim_id = 'C05'"
+        " AND pipeline_run_id = ?",
         (run["run_id"],),
-    ).fetchone()[0]
-    assert before == "checked"  # rule 3c': supported by the records, no reviewer yet
+    ).fetchone()
+    assert tuple(before) == ("unproven", None)  # rule 3c'': checks pass, the expert decides
     items = [
         e
         for e in pipeline.load_evidence(conn, run["manifest"]["C05"]["evidence"])
@@ -402,9 +403,9 @@ def test_overview_groups_claims_and_says_why_each_unproven_claim_is_unproven(roo
     sections = re.findall(r"<section class='(?:group|nextup)' id='([a-z]+)'>", page)
     assert sections == ["next", "you", "con", "unp", "sup"]  # C16's open doubt waits on you
     you = page.split("<section class='group' id='you'>", 1)[1].split("</section>", 1)[0]
-    assert "id=C16" in you and "id=C05" not in you  # C05 is supported by its code checks
+    assert "id=C16" in you and "id=C05" in you  # rule 3c'': C05 waits for the expert
     sup = page.split("<section class='group' id='sup'>", 1)[1].split("</section>", 1)[0]
-    assert "id=C05" in sup
+    assert "id=C05" not in sup
     unp = page.split("<section class='group' id='unp'>", 1)[1].split("</section>", 1)[0]
     assert "id=C06" in unp and GAP_TOPICS[K.MEANING] in unp  # the topic; the claim page says it
     # Next up: D03, the agent's proposal waiting for the person giving the demo.
@@ -601,11 +602,23 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
     for cid in ("C01", "C02"):
         row = sup.split(f"id={cid}'", 1)[1].split("</li>", 1)[0]
         assert "<span class='gap you'>Needs you</span>" in row, cid
-    assert "4 claims need you</h1>" in page  # C16, D03 and these two
+    assert "5 claims need you</h1>" in page  # C05 (rule 3c''), C16, D03 and these two
     # the Supported count and heading are green only when every supported claim earned it: one
     # AI-reviewed claim leaves both pages without the class the green rules hang on
     assert "<div class='pg-claims'>" in page
     assert "<ul class='findings'>" in pages._case_status(states)
+
+
+def _as_checked(st):
+    """A claim state with the checked Supported verdict that rules 0.7.0 gave it."""
+    import dataclasses
+
+    from core.contracts import SupportedBasis
+
+    decision = st.decision.model_copy(
+        update={"verdict": Verdict.SUPPORTED, "supported_basis": SupportedBasis.CHECKED}
+    )
+    return dataclasses.replace(st, decision=decision)
 
 
 def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_verdict(root):
@@ -623,9 +636,11 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
 
     case = _case(root)
     conn = connect(case.db)
-    states = claim_states(conn)
+    # rules 0.8.0: no demo claim rests on the code checks alone (rule 3c'' holds C05 for the
+    # expert), so C05, whose checks all pass, takes the checked verdict 0.7.0 gave it here
+    states = [_as_checked(st) if st.claim.id == "C05" else st for st in claim_states(conn)]
     sup = [st for st in states if pages._verdict_group(st) == "sup"]
-    assert {st.css for st in sup} == {"v-sup", "v-supchk"}  # the demo case holds both kinds
+    assert {st.css for st in sup} == {"v-sup", "v-supchk"}  # both kinds
     for st in states:  # every current supported verdict earned it, and nothing else did
         assert ("v-earned" in pages._vcls(st)) == (st in sup), st.claim.id
     assert pages._support_mark(states) == " sup-earned"  # one rests on the code checks: a ring
@@ -655,8 +670,9 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     def get(path: str, **query: str) -> str:
         return app.handle(Request("GET", path, query, dict(HOST))).body.decode()
 
-    assert "<div class='pg-claims sup-earned'>" in get("/claims")
-    assert "<ul class='findings sup-earned'>" in get("/")
+    # served from the case as audited: every Supported verdict there is expert-confirmed
+    assert "<div class='pg-claims sup-confirmed'>" in get("/claims")
+    assert "<ul class='findings sup-confirmed'>" in get("/")
     assert "<span class='verdict v-sup v-earned'>" in get("/claim", id="C01")
     selection = get("/selection")
     assert "class='verdict v-sup'" in selection and "v-earned'" not in selection
@@ -708,7 +724,7 @@ def test_records_found_is_green_only_on_a_covered_assumption_nothing_stands_agai
     assert "<li class='ok' data-tier=" not in rows
     assert rows.count("unopposed") == rows.count("<li class='ok unopposed' data-tier='")
 
-    st = next(x for x in states if x.css == "v-supchk")  # covered by its passing checks alone
+    st = next(x for x in states if x.claim.id == "C05")  # covered by its passing checks alone
     assert st.assumptions and not pages._opposed(st)
     core = next(a for a in st.assumptions if a.is_core)
     cv = next(c for c in st.decision.coverage if c.assumption_id == core.id)
