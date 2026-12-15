@@ -3,7 +3,7 @@
   it was answered, and every call between the two sides in the claim's window has a recorded
   length outside that range (answered means at least 1 second), the time check fails. A
   matching call with no recorded length, no usable time, or a side that cannot be placed keeps
-  it open. A call the log does not hold is not seen, and the report says so." Time check 1.2.0
+  it open. A call the log does not hold is not seen, and the report says so." Time check 1.2.1
   to 1.4.0 (`core/audit/checks/timing.py`; 1.3.0 is #289's): a call picked by its parties with
   a stated length fails when the window holds a call between the two sides (two parties, or
   one party and the one phone searched) and every such call has a recorded length outside the
