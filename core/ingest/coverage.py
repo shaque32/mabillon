@@ -132,6 +132,14 @@ _ATTENTION_COUNTERS = {
     ),
 }
 _INFO_COUNTERS = {
+    "incoming_calls_blocked_or_sent_elsewhere": (
+        "Incoming calls the export marks blocked, sent to voicemail or answered on another "
+        "device, imported with no direction (as LEAPP does), so no check reads who placed them"
+    ),
+    "messages_held_twice_kept_in_another_chat": (
+        "Messages held twice in two chats and imported once, in the chat that held them first; "
+        "the other chat no longer shows them (each is listed as held twice)"
+    ),
     "embedded_messages_imported": (
         "Forwarded or quoted messages carried inside other messages, imported as records of their "
         "own (not in the extraction's own message count)"
@@ -301,6 +309,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "row in the phone's message store, but say{s0} something else (text, time, sender, "
         "recipients, attachments or record state). Both were imported, so a count over {them} "
         "stays open; compare each with the other in {tool} before counting.",
+    ),
+    "held_twice_kept_in_another_chat": (
+        "attention",
+        "{n} {be} not imported in this chat because the same message was imported from another "
+        "chat; a search of this chat does not find {them}. Each is listed as held twice with "
+        "the message imported in its place.",
     ),
     "thread_holds_only_messages_held_twice": (
         "attention",

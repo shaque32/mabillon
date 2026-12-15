@@ -214,6 +214,7 @@ class MessageRec:
     sender_ident: str | None = None
     recipient_idents: list[str] = field(default_factory=list)
     att_written: tuple[tuple[str, str | None], ...] = ()  # sorted (name, MIME), as written
+    ident: str | None = None  # the Identifier field (message id, GUID or content:// row)
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -631,6 +632,7 @@ class Tally:
             state=_state(f),
             att_refs=list(f.attachments),
             att_written=tuple(sorted(f.att_written, key=repr)),
+            ident=_text(f.fields.get("identifier")),
             body_written=body is not None,
             parties_written=(
                 tuple((p[0], p[1], p[3]) for p in senders),
@@ -978,13 +980,29 @@ def _held_twice(conn: sqlite3.Connection, src: str) -> dict[str, str]:
 
 
 def _number(ident: str | None) -> str | None:
-    """An identifier compared as one number when it is a phone number (last ten digits)."""
+    """An identifier compared as one number when it is a phone number: its digits, an 11-digit
+    number without its leading country code 1."""
     if ident is None:
         return None
     if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
         digits = re.sub(r"\D", "", ident)
-        return digits[-10:] if len(digits) >= 10 else digits
+        return digits[1:] if len(digits) == 11 and digits[0] == "1" else digits
     return ident.strip().lower()
+
+
+_STORE_ROW = re.compile(r"content://(?:sms|mms)/(\d+)")
+
+
+def _same_id(a: str | None, b: str | None) -> bool:
+    """Whether two Identifiers can name one message: the same id, or Google Messages'
+    content://sms|mms/N and the store's row N, or such a row and a store SMS that writes none.
+    Two messages with no id at all are never a copy (the import never pairs them)."""
+    if a is None and b is None:
+        return False
+    if a is None or b is None:
+        return _STORE_ROW.fullmatch(a or b or "") is not None
+    row_a, row_b = _STORE_ROW.fullmatch(a), _STORE_ROW.fullmatch(b)
+    return a == b or (row_a is not None and row_a[1] == b) or (row_b is not None and row_b[1] == a)
 
 
 def _norm_state(state: str | None) -> str | None:
@@ -1004,15 +1022,19 @@ def _same_message(x: MessageRec, k: MessageRec) -> bool:
         _norm_state(x.state) == _norm_state(k.state)
         and x.recovery == k.recovery == (False, False)
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
+        and x.meta_written[:1] == k.meta_written[:1]  # the same app
+        and _same_id(x.ident, k.ident)
         and x.body == k.body
         and _number(x.sender) == _number(k.sender)
-        # stated recipients, by number; one with none stated is matched on its chat
+        # stated recipients, by number; one with none stated is matched by app and id
         and (
             not x.recipients
             or not k.recipients
             or sorted(map(_number, x.recipients)) == sorted(map(_number, k.recipients))
         )
         and x.attachments == k.attachments
+        and x.att_written == k.att_written
+        and x.attachment_files == k.attachment_files
         and gap <= 2
         and (dx is None or dk is None or dx == dk)
     )

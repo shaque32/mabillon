@@ -1192,13 +1192,15 @@ class _Copy:
     direction: str
     ts: datetime | None
     body: bytes  # blake2b of the body as imported
-    attachments: int
+    # each attachment as imported: (file name, MIME type, SHA-256 of the file found), sorted
+    attachments: tuple[tuple[str, str | None, str | None], ...]
     recipients: frozenset[str]
     state: str | None  # deleted state as written, lower case
     # forwarded, carrying an embedded message, recovered by carving or decoded with less than
     # high confidence: never dropped as a copy, since the kept row would not show it
     marked: bool
     mirror: bool  # Google Messages' copy (content:// id), not the message store's row
+    thread: str = ""
     matched: bool = False  # a store row and its Google Messages copy pair once
 
     def same_as(self, o: _Copy) -> bool:
@@ -1302,14 +1304,17 @@ _PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
 
 
 def _party_key_for_copy(ident: str | None) -> str | None:
-    """An account's identifier as the copy match compares it: a phone number by its last ten
-    digits ('+19195550100' and '9195550100' are one number; the two stores of one Android phone
-    write them both ways), anything else as written, lower case."""
+    """An account's identifier as the copy match compares it: a phone number by its digits, with
+    a leading country code 1 dropped from an 11-digit number ('+19195550100' and '9195550100'
+    are one number; the two stores of one Android phone write them both ways), anything else as
+    written, lower case."""
     if ident is None:
         return None
     if _PHONE_RE.fullmatch(ident.strip()):
         digits = re.sub(r"\D", "", ident)
-        return digits[-10:] if len(digits) >= 10 else digits
+        # only a North American number with and without its country code 1 is one number;
+        # two numbers that merely end alike never are
+        return digits[1:] if len(digits) == 11 and digits[0] == "1" else digits
     return ident.strip().lower()
 
 
@@ -1703,7 +1708,10 @@ class _RecordMapper:
         recips: dict[str, set[str]] = {}
         for mid, aid in w.recipients[r0:]:
             recips.setdefault(mid, set()).add(aid)
-        atts = Counter(str(a[3]) for a in w.attachments[a0:])
+        atts: dict[str, list[tuple[str, str | None, str | None]]] = {}
+        for a in w.attachments[a0:]:
+            mime, sha = w.att_meta.get(str(a[0]), (None, None))
+            atts.setdefault(str(a[3]), []).append((str(a[4]), mime, sha))
         drop: set[str] = set()
         for t in w.messages[m0:]:
             mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
@@ -1717,10 +1725,11 @@ class _RecordMapper:
             sender = self._copy_party(t[4])
             me = _Copy(
                 mid, loc, sender, direction, _utc(t[6]),
-                hashlib.blake2b(body.encode(), digest_size=16).digest(), atts[mid],
+                hashlib.blake2b(body.encode(), digest_size=16).digest(),
+                tuple(sorted(atts.get(mid, ()), key=repr)),
                 frozenset(self._copy_party(a) for a in recips.get(mid, ())),
                 meta.state.strip().lower() if meta.state is not None else None,
-                meta.marked, bool(ident and ident.startswith("content://")),
+                meta.marked, bool(ident and ident.startswith("content://")), tid,
             )  # fmt: skip
             keys = _copy_keys(app, tid, ident, meta.kind, me)
             hit, possible = self._find_copy(keys, me)
@@ -1729,6 +1738,10 @@ class _RecordMapper:
                 self._unmap(loc, meta, added.get(loc))
                 self.held_twice[loc] = hit.locator
                 self.threads_of_copies.setdefault(tid, loc)
+                if hit.thread != tid:
+                    # the message stays in the chat that held it first, not in this one
+                    self.cov.counters["messages_held_twice_kept_in_another_chat"] += 1
+                    self._flag(loc.split("[", 1)[0], "held_twice_kept_in_another_chat", loc)
                 # a further copy with this one's id is a copy of the message kept
                 for k in keys:
                     if k[0] == "id" and hit not in self.copy_index.setdefault(k, []):
@@ -1752,10 +1765,8 @@ class _RecordMapper:
             else:
                 kept.append(a)
         w.attachments[a0:] = kept
-        for reason, mids in self.cov.forwarded_records.items():
-            self.cov.forwarded_records[reason] = [x for x in mids if x not in drop]
-        for mid in drop:
-            self.cov.forwarded_from.pop(mid, None)
+        # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
+        # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
         made = {a for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop for a in x.accounts}
         if made:

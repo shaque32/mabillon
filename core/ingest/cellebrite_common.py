@@ -610,12 +610,21 @@ def _not_answered(value: str) -> bool:
     return _squeezed(value).startswith(_NOT_ANSWERED)
 
 
+def not_put_through(row: Row) -> bool:
+    """An Incoming call whose other columns say blocked, voicemail or answered elsewhere."""
+    values = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    return any(_CALL_DIR.get(_first_word(v)) is CallDirection.INCOMING for v in values) and any(
+        _squeezed(v).startswith(_NOT_PUT_THROUGH) for v in values
+    )
+
+
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
     """Direction from the Direction, Type or Status column: the first that states one. An
     incoming call whose other columns (in any order) say it was missed, declined or never
     connected is a missed call, as LEAPP reads Android's types 3 and 5 and iOS's unanswered
     incoming calls (core/ingest/leapp.py); one they say was blocked, sent to voicemail or
-    answered elsewhere has no direction, as in LEAPP. An outgoing call stays outgoing whatever
+    answered elsewhere is UNKNOWN, as in LEAPP (counted apart by `not_put_through`, never as
+    an unread value). An outgoing call stays outgoing whatever
     its status: the phone placed it. 'Rejected' or 'Declined' with no Incoming direction stays
     unmapped: an export could use it for an outgoing call the other side declined.
     Returns (direction, unmapped raw value)."""
@@ -631,9 +640,8 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
         others = [o for j, o in enumerate(values) if j != i]
         if any(_not_answered(o) for o in others):
             return CallDirection.MISSED, None
-        held = next((o for o in others if _squeezed(o).startswith(_NOT_PUT_THROUGH)), None)
-        if held is not None:
-            return None, held
+        if any(_squeezed(o).startswith(_NOT_PUT_THROUGH) for o in others):
+            return CallDirection.UNKNOWN, None  # read, and left unknown on purpose
         return CallDirection.INCOMING, None
     return None, unmapped
 
@@ -1559,6 +1567,8 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         direction, unmapped = stated_call_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
+        if direction is CallDirection.UNKNOWN and not_put_through(r):
+            cov.counters["incoming_calls_blocked_or_sent_elsewhere"] += 1
         direction = direction or CallDirection.UNKNOWN
         frm = r.parties("from")
         to = r.parties("to")

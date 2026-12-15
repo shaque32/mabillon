@@ -573,9 +573,9 @@ def test_an_account_only_a_dropped_copy_named_is_not_kept(tmp_path):
 @pytest.mark.parametrize(
     ("values", "want"),
     [
-        ({"direction": "Incoming", "status": "Blocked"}, None),
-        ({"direction": "Incoming", "status": "Voicemail"}, None),
-        ({"direction": "Incoming", "status": "Answered elsewhere"}, None),
+        ({"direction": "Incoming", "status": "Blocked"}, CallDirection.UNKNOWN),
+        ({"direction": "Incoming", "status": "Voicemail"}, CallDirection.UNKNOWN),
+        ({"direction": "Incoming", "status": "Answered elsewhere"}, CallDirection.UNKNOWN),
         ({"type": "Not Established", "status": "Incoming"}, CallDirection.MISSED),
         ({"type": "Rejected", "status": "Incoming"}, CallDirection.MISSED),
     ],
@@ -585,3 +585,97 @@ def test_an_incoming_call_not_put_through_has_no_direction(values, want):
     not-answered word counts in any column order."""
     direction, _unmapped = stated_call_direction(_row("Call[1]", values, {}))
     assert direction == want
+
+
+# ---------------------------------------------------------------- 2d. review round 3 (#297)
+
+
+def _guid_msg(guid: str, ts: str, *atts: str) -> str:
+    return model(
+        "InstantMessage",
+        field("Source", "Native Messages"),
+        one("From", party(*JO)),
+        many("To", [party(*OWNER)]),
+        field("Body", "look"),
+        field("Identifier", guid),
+        ts_field("TimeStamp", ts),
+        field("Type", "IMessage"),
+        many(
+            "Attachments", [model("Attachment", field("Filename", a)) for a in atts], "Attachment"
+        ),
+        id=f"m{next(_ids)}",
+    )
+
+
+def test_a_copy_with_another_attachment_file_is_kept_and_flagged(tmp_path):
+    """Attachments are compared by name, MIME type and file hash, not only by count."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000005"
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat("a", _guid_msg(guid, T1, "a.jpg")),
+        _native_chat("b", _guid_msg(guid, T1B, "b.jpg")),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert _table(p, "Chat")["flagged_locators"]["may_be_held_twice"] == ["Chat[2]/Messages[1]"]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_copy_kept_in_another_chat_is_flagged_in_the_chat_that_lost_it(tmp_path):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000006"
+    _conn, _path, p = _import(
+        tmp_path,
+        _native_chat("a", _guid_msg(guid, T1)),
+        _native_chat("b", _guid_msg(guid, T1B), _text("more", T1)),
+    )
+    assert p["counts"]["messages_held_twice_kept_in_another_chat"] == 1
+    flagged = _table(p, "Chat")["flagged_locators"]
+    assert flagged["held_twice_kept_in_another_chat"] == ["Chat[2]/Messages[1]"]
+    assert "thread_holds_only_messages_held_twice" not in flagged
+
+
+def test_numbers_that_only_end_alike_are_two_parties(tmp_path):
+    """+44 20 7946 0958 and (207) 946-0958 share ten digits but are two numbers."""
+    uk = ("+442079460958", "Al", False)
+    us = ("2079460958", "Bo", False)
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("hi", T1, frm=uk),
+            _text("hi", T1B, "content://sms/9", frm=us),
+        ),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+
+
+def test_ufdr_check_needs_the_same_app_and_a_matching_id(tmp_path, monkeypatch):
+    """Planted fault: the import drops a message from another chat with no id as a copy."""
+    from core.ingest import ufdr
+
+    def wrong(self, keys, me):
+        others = [c for v in self.copy_index.values() for c in v]
+        return (others[0] if others else None), None
+
+    monkeypatch.setattr(ufdr, "_indexed", lambda ident, kind: True)
+    monkeypatch.setattr(ufdr._RecordMapper, "_find_copy", wrong)
+    path = write_package(
+        tmp_path / "w.ufdr",
+        report_xml(
+            {"Chat": [_native_chat("a", _text("ok", T1)), _native_chat("b", _text("ok", T1B))]}
+        ),
+    )
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1
+
+
+def test_a_blocked_incoming_call_is_counted_apart_not_as_an_unread_value(tmp_path):
+    xml = report_xml({"Call": [_call("Incoming", "Blocked")]})
+    path = write_package(tmp_path / "b.ufdr", xml)
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert conn.execute("SELECT direction FROM calls").fetchone()[0] == "unknown"
+    assert p["counts"]["incoming_calls_blocked_or_sent_elsewhere"] == 1
+    assert p["unmapped_direction_values"] == {}

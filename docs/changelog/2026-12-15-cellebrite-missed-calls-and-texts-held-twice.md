@@ -39,8 +39,10 @@
   SMS is not kept (both wait for contracts/schema 0.10.0, #289). One number written two ways
   (`+19198887386`, `9198887386`) is still two accounts; only the copy match treats them as one.
   Untested on any Excel or AXIOM export with these call statuses (no such sample).
-- Affects: capabilities (UFDR, Excel and AXIOM call direction; UFDR message counts); none on
-  privacy or customer-facing claims.
+- Affects: capabilities (UFDR, Excel and AXIOM call direction; UFDR message counts);
+  performance (UFDR import keeps one small entry per SMS, MMS or GUID/content:// message for the
+  whole import, and maps each such message on its own: memory and time unmeasured, to be
+  measured by the I6 run); none on privacy or customer-facing claims.
 - Status doc: pending: in the import section, add "An incoming call the export marks missed,
   declined or never connected imports as missed (Cellebrite importer 0.4.0, as LEAPP). A phone
   text a UFDR holds twice (Google Messages' copy, the same message id in two chats) is imported
