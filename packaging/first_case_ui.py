@@ -274,27 +274,36 @@ def step_claims(w: Walk) -> None:
     w.wait_for("/setup", lambda b: "is proposing claims" not in b, 300, "claim proposal")
     proposed = w.page.locator("form[action='/claims/accept_all']")
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
-    m = re.search(r"Accept all (\d+) proposed claims?", w.text())
-    need(m, "the Accept all button does not say how many claims it accepts")
+    # Every proposed claim, including any Accept all leaves for the examiner: a communication
+    # or timing claim that names no record of its own (no quote, clock time, number, account
+    # or file name) waits to be decided one by one (core/claims/guard.py).
+    listed = proposed.locator("input[name=claims]").get_attribute("value") or ""
+    total = len([c for c in listed.split(",") if c])
     if w.claims is not None:
-        need(int(m.group(1)) == w.claims, f"{m.group(1)} claims proposed, wanted {w.claims}")
-    w.submit(proposed)
-    # Accept all leaves a communication or timing claim that names no record of its own (no
-    # quote, clock time, number, account or file name) for the examiner, with a plain note.
-    held = re.search(r"(\d+) left for you to decide one by one", w.text())
-    if held:
-        w.says("Accept it as written, edit it, or remove it.")
-        for _ in range(int(held.group(1))):
-            accept = w.page.locator(
-                "form[action='/claim/edit']:has(button[name=status][value=accepted])"
-            ).first
-            need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
-            w.reveal(accept)
-            w.submit(accept)
+        need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
+    one_by_one = total
+    if proposed.locator("[type=submit]").count():
+        m = re.search(r"Accept all (\d+) proposed claims?", w.text())
+        need(m, "the Accept all button does not say how many claims it accepts")
+        w.submit(proposed)
+        held = re.search(r"(\d+) left for you to decide one by one", w.text())
+        one_by_one = int(held.group(1)) if held else 0
+        if held:
+            w.says("Accept it as written, edit it, or remove it.")
+        need(int(m.group(1)) + one_by_one == total, "Accept all and the held claims miscount")
+    else:  # every one is held: there is no Accept all button, only the note
+        w.says("no record of")
+    for _ in range(one_by_one):
+        accept = w.page.locator(
+            "form[action='/claim/edit']:has(button[name=status][value=accepted])"
+        ).first
+        need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
+        w.reveal(accept)
+        w.submit(accept)
     need("proposed (model)" not in w.text(), "a proposed claim is still waiting after Accept all")
     w.step.notes.append(
-        f"{m.group(1)} claims proposed and accepted"
-        + (f", {held.group(1)} of them one by one" if held else "")
+        f"{total} claims proposed and accepted"
+        + (f", {one_by_one} of them one by one" if one_by_one else "")
     )
 
 
@@ -469,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--claims",
         type=int,
-        help="how many claims must be proposed (the stand-in proposes case01's 20 signed ones)",
+        help="how many claims must be proposed, held ones included (the stand-in proposes the"
+        " 20 signed claims in eval/gold/case01/gold.jsonl)",
     )
     p.add_argument("--chrome", action="store_true", help="use this machine's Google Chrome")
     p.add_argument("--executable", help="a Chromium binary to use instead of Playwright's own")
