@@ -613,6 +613,28 @@ def test_the_cloud_client_trusts_the_computers_certificate_store():
         assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
 
+@pytest.mark.skipif(
+    __import__("platform").system() in ("Windows", "Darwin"), reason="the Linux store lookup"
+)
+def test_an_empty_or_unhashed_compiled_store_falls_back_to_the_distribution_bundle(
+    monkeypatch, tmp_path
+):
+    """Some Python builds name a bundle file that is empty or missing and a folder with no
+    hash links; the context then loads the first non-empty distribution bundle instead."""
+    real = ssl.get_default_verify_paths()
+    bundle = real.openssl_cafile if os.path.getsize(real.openssl_cafile or os.devnull) else None
+    bundle = bundle or next(f for f in cloud_llm.LINUX_CA_FILES if os.path.isfile(f))
+    empty = tmp_path / "empty.pem"
+    empty.write_text("")
+    plain_folder = tmp_path / "certs"
+    plain_folder.mkdir()
+    (plain_folder / "not-hashed.pem").write_text("")
+    fake = real._replace(openssl_cafile=str(empty), openssl_capath=str(plain_folder))
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: fake)
+    monkeypatch.setattr(cloud_llm, "LINUX_CA_FILES", (str(empty), bundle))
+    assert cloud_llm.tls_context().cert_store_stats()["x509_ca"] > 0
+
+
 def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):
     """Ignoring SSL_CERT_FILE must not also drop the firm's proxy: with HTTPS_PROXY pointing at
     a stand-in proxy on this computer, the client asks it for a tunnel to api.anthropic.com.

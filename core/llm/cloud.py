@@ -149,6 +149,14 @@ LINUX_CA_FILES = (
 )
 
 
+def _nonempty_file(path: str) -> bool:
+    """An empty bundle file would make the load fail, so a later one is tried instead."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
 def _hashed_folder(folder: str) -> bool:
     """OpenSSL reads a certificate folder only through hash-named links (such as 5ad8a5d6.0);
     a folder of plain files gives it nothing."""
@@ -171,10 +179,10 @@ def tls_context() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
     # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*.
     paths = ssl.get_default_verify_paths()
-    cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
+    cafile = paths.openssl_cafile if _nonempty_file(paths.openssl_cafile) else None
     capath = paths.openssl_capath if _hashed_folder(paths.openssl_capath) else None
     if not cafile:
-        cafile = next((f for f in LINUX_CA_FILES if os.path.isfile(f)), None)
+        cafile = next((f for f in LINUX_CA_FILES if _nonempty_file(f)), None)
     if not cafile and not capath:
         raise ssl.SSLError("no certificate store found on this computer")
     context.load_verify_locations(cafile, capath)

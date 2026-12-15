@@ -1,7 +1,7 @@
 """Recent unexpected errors in this Mabillon session, kept in memory for the bug report.
 
 What Mabillon prints goes to a Mabillon.log when it runs with no console: on Windows it writes
-that file itself (%LOCALAPPDATA%\Mabillon, cli/main.py _log_when_no_console), and the Mac
+that file itself (%LOCALAPPDATA%/Mabillon, cli/main.py _log_when_no_console), and the Mac
 app's launcher sends it to ~/Library/Logs. It holds request paths and error types, never case
 text (tests/test_privacy_leaks.py). When the review screen or a background job hits an unexpected
 error, this keeps what a developer needs and nothing from the case: the time, where it happened

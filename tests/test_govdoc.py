@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import re
 import shutil
@@ -313,10 +314,7 @@ def test_scan_without_language_data_fails_loudly(fixtures, tmp_path):
 # ---------------------------------------------------------------- safety
 
 
-NETWORK_MODULES = re.compile(
-    r"^\s*(import|from)\s+((socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib)\w*)\b",
-    re.M,
-)
+NETWORK_MODULES = re.compile(r"(socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib)\w*")
 
 
 # The one exception: the cloud model client (CLAUDE.md, Data safety) builds its own certificate
@@ -324,12 +322,25 @@ NETWORK_MODULES = re.compile(
 ALLOWED_NETWORK_IMPORTS = {"llm/cloud.py": {"ssl"}}
 
 
+def _imported_packages(source: str) -> set[str]:
+    """The top-level package of every module a file imports, each name of a combined import
+    (`import ssl, smtplib`) and imports inside functions included."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".")[0])
+    return found
+
+
 def test_core_makes_no_network_imports():
     root = Path(__file__).resolve().parents[1] / "core"
     offenders = []
     for p in root.rglob("*.py"):
         rel = p.relative_to(root).as_posix()
-        found = {m.group(2) for m in NETWORK_MODULES.finditer(p.read_text(encoding="utf-8"))}
-        if found - ALLOWED_NETWORK_IMPORTS.get(rel, set()):
+        network = {m for m in _imported_packages(p.read_text(encoding="utf-8"))
+                   if NETWORK_MODULES.fullmatch(m)}  # fmt: skip
+        if network - ALLOWED_NETWORK_IMPORTS.get(rel, set()):
             offenders.append(rel)
     assert offenders == []

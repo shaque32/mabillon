@@ -29,7 +29,7 @@
   - `tests/test_govdoc.py`'s guard against network imports in `core/` now allows exactly one:
     `ssl` in `core/llm/cloud.py`, for `tls_context()`; any other is still refused.
 - Where: PR #296
-- Verified: new `tests/test_privacy_leaks.py` (7 tests, 8 cases; Linux, Python 3.13, anthropic 1.17.0,
+- Verified: new `tests/test_privacy_leaks.py` (8 tests, 9 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the debug log case, the logger-level test and the certificate
   test fail, and pass with the fix (the info log case passed already: at INFO neither library
   logs a body; it guards against that changing); the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
@@ -53,7 +53,10 @@
   temp copy for databases over 2 GB is still there (disclosed in `docs/encryption.md`); claim
   proposal, assumption filling and the AI reviewer on the cloud are not in the byte-for-byte test
   (same SentLog path). The `docs/SECURITY_PRIVACY.md` sentence that case folders and backups are
-  readable by this account only waits for the local-hardening PR that makes it true.
+  readable by this account only waits for the local-hardening PR that makes it true. Caveat to
+  the approved section 2 wording (CodeRabbit, verified): if the random rename fails
+  (`os.replace` error, `core/casework/cases.py` `_hide_name`), the import still succeeds and the
+  copy keeps its uploaded name; the local-hardening PR is to surface that to the examiner.
 - Affects: privacy; customer-facing claims (`docs/SECURITY_PRIVACY.md`, wording approved by Arsh
   2026-12-15: files outside the case folders including Mabillon.log and the LEAPP temp copy;
   proxy, certificate store and the inspecting-proxy limit, added as open limitation 5; no
