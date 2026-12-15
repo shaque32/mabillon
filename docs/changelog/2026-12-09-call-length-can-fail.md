@@ -1,4 +1,4 @@
-## 2026-12-09: A call's stated length, or "answered", can fail the time check (policy P1)
+## 2026-12-09: A call's stated length, or "answered", can fail the time check (policy P1) (#304)
 - Changed: Arsh approved policy P1 on 2026-12-09: "When a claim states a call's length or that
   it was answered, and every call between the two sides in the claim's window has a recorded
   length outside that range (answered means at least 1 second), the time check fails. A
@@ -22,7 +22,7 @@
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. No verdict rule, prompt, contract
   or schema changed.
-- Where: local only (patch stacked on PR #287 (baker/plans/v5-accuracy-patches/), not yet a PR).
+- Where: PR #304 (branch claude/project-thread-pwc30c).
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
   call in the window has another length; one party fails only with one phone searched; no call
   in the window never fails; five kinds of row keep it open, three never do; a missed or direction-unknown row that fits never passes a length or
