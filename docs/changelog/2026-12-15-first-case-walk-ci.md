@@ -19,7 +19,11 @@
   screenshot per step and the saved report as an artifact. The same walk also runs on the
   installed copy, served by the installed app's own Python, packages and files: in the Windows
   installer's fresh-runner smoke test (`windows-installer.yml`) and in the Mac clean install
-  (`clean-install.yml`). No product code changes.
+  (`clean-install.yml`). `docs/validation/first-case-test.md` is the human version: task cards,
+  observer rules (what counts as a rescue), pass bars for an outside install and for a
+  first-time examiner finishing the synthetic case alone, and a results sheet;
+  `python -m eval.first_case_standin --inputs DIR --inputs-only` builds its synthetic pack.
+  No product code changes.
 - Where: PR #295
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New

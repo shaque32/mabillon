@@ -26,7 +26,8 @@ cloud key the walk types is a dummy and no request leaves this computer.
 writes the walk's input files (affidavit.pdf, the two phone reports, owners.json), serves the
 screen on 127.0.0.1 and saves its screen key where `mabillon serve` does (~/.mabillon/screen).
 With --cloud-pause-after N the first audit loses the cloud model after N labels, so the walk
-sees the pause and resumes.
+sees the pause and resumes. `--inputs-only` writes the input files and stops: the pack a human
+tester gets (docs/validation/first-case-test.md).
 """
 
 from __future__ import annotations
@@ -185,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     from ui.server import launch_url
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--home", type=Path, required=True, help="a new, empty cases folder")
+    p.add_argument("--home", type=Path, help="a new, empty cases folder")
     p.add_argument("--inputs", type=Path, required=True, help="where to write the walk's files")
     p.add_argument("--port", type=int, default=8770)
     p.add_argument(
@@ -195,7 +196,18 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="the first audit loses the cloud model after N labels (0: never)",
     )
+    p.add_argument(
+        "--inputs-only",
+        action="store_true",
+        help="only write the input files (the human first-case test's pack), then stop",
+    )
     a = p.parse_args(argv)
+    if a.inputs_only:
+        write_inputs(a.inputs)
+        print(f"first-case inputs (synthetic case01) in {a.inputs}")
+        return 0
+    if a.home is None:
+        p.error("--home is required unless --inputs-only")
     PAUSE["after"] = a.cloud_pause_after
     if a.home.exists() and any(a.home.iterdir()):
         raise SystemExit(f"{a.home} is not empty; the walk starts from no cases")
