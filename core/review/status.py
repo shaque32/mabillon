@@ -128,6 +128,14 @@ OTHER_RULE = (
     "No coverage gap; another verdict rule keeps it unproven. The rule's reasons are listed "
     "with the claim.",
 )
+# rules 0.8.0, rule 3c'': every core assumption passed its checks, but one names a person only a
+# phone-owner stipulation ties to the phone, and no supporting record waits for the expert
+OWNER_ONLY = (
+    "Phone owner, not user",
+    "Its checks pass, but it names a person only through the phone-owner stipulation, and whose "
+    "phone it is does not say who used it. No supporting record waits for your review: check "
+    "who used the phone yourself. It stays unproven until you accept a supporting record.",
+)
 STALE = (
     "Not current",
     "Something this verdict rests on changed after the run. Re-run the verdicts, or the full "
@@ -289,8 +297,17 @@ class ClaimState:
         if kinds:
             return [(GAP_TOPICS[k], GAP_TEXT[k]) for k in kinds]
         if self._explainable() and not (self.awaiting_expert or self.contradiction_found):
-            return [OTHER_RULE]
+            return [OWNER_ONLY if self.owner_only else OTHER_RULE]
         return []
+
+    @property
+    def owner_only(self) -> bool:
+        """Rule 3c'' (rules 0.8.0) holds this unproven verdict: its checks pass, but it names a
+        person only through a phone-owner stipulation."""
+        return self._explainable() and any(
+            str(r).startswith("Rule 3c'':")
+            for r in self.decision.reasons  # type: ignore[union-attr]
+        )
 
     @property
     def label(self) -> str:
@@ -356,6 +373,10 @@ class ClaimState:
                     "Check each one: accept the ones you agree with and dismiss the rest.",
                 )
             )
+        if self.owner_only and not (
+            self.gaps() or self.awaiting_expert or self.contradiction_found or self.open_against
+        ):
+            out.append((2, OWNER_ONLY[1]))
         against = self.open_against + (0 if self.contradiction_found else self.open_contradicts)
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))

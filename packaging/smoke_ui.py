@@ -108,9 +108,9 @@ def demo_case(page: Page, base: str) -> None:
     for i in range(folds.count()):  # settled groups fold while claims wait on the expert
         folds.nth(i).click()
     body = page.inner_text("body")
-    # rules 0.5.0: the demo's C05 opens as supported by its code checks (rule 3c')
+    # rules 0.8.0: the demo's C05 passes its checks but opens waiting on the expert (rule 3c'')
     want = (
-        "Supported by the records (code checks)",
+        "Support found: do you agree?",
         "Contradicted",
         "Supported (expert-confirmed)",
     )

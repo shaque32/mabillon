@@ -52,6 +52,16 @@ def test_with_rule_3c_double_prime_a_true_claim_about_the_line_owner_waits_for_a
             assert any(r.startswith("Rule 3c'':") for r in o.reasons), claim.id
 
 
+def test_the_report_says_on_its_face_that_rule_3c_double_prime_was_set_aside(
+    report: harness.Report,
+) -> None:
+    n = sum(len(rows) for rows in report.layouts.values())
+    assert report.owner_rule == (
+        "rule 3c'' set aside (phone-owner stipulations left out of the verdict); with it, "
+        f"0 of {n} claim runs are Supported by code"
+    )
+
+
 def test_each_guard_blocks_the_traps_it_names(report: harness.Report) -> None:
     assert report.rule_kill == {
         "voicemail-leg": ["t-count-voicemail", "t-voicemail"],

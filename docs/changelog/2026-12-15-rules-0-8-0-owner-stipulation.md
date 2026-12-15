@@ -14,7 +14,11 @@
   phone records, but it names a person only through the phone-owner stipulation ...") and its
   rule pattern accepts two primes; `docs/METHODS.md` and `docs/demo.md` describe 3c''
   (demo: C05 now starts "Support found: do you agree?", 8 supported, 9 unproven, and turns
-  expert-confirmed once the presenter accepts it, as before); `eval/demo.py` comment.
+  expert-confirmed once the presenter accepts it, as before); `eval/demo.py` comment;
+  `packaging/smoke_ui.py` now looks for C05's "Support found: do you agree?" on the claims
+  queue. `core/review/status.py`: a claim 3c'' holds with no supporting record left to review
+  shows "Phone owner, not user" (not "Other verdict rule") and waits on the expert (Claude
+  review on #316).
 - Tests moved by the rule: contract version pins (0.8.0; the 0.7.0 file's own pin removed, as
   0.6.0's was); `tests/contract/test_rules_080.py` (new, 12 tests). Demo tests: C05 starts
   UNPROVEN with a 3c'' reason, 5 claims need you, served pages show `sup-confirmed`; the
@@ -28,6 +32,8 @@
   claim names SUBJECT-1, the TARGET LINE's stipulated owner, and with 3c'' no claim could be
   SUPPORTED, so the gate could not tell a good pack from a bad one; `owner_rule=True` keeps the
   product's behaviour, and a new test shows every true reference claim then waits on 3c''.
+  Its printed report and JSON (`owner_rule`) say on their face that 3c'' was set aside and how
+  many claim runs code would carry with it (0 of 20 on the reference pack).
 - Where: PR #316 (branch `claude/project-thread-9m4mxv`, from main `9ad7db67`), unmerged.
 - Verified: `make eval` (cloud container Linux x86_64, 2026-12-15): case01 gated 1.00 PASS, 0
   false supported (unchanged); case01 unreviewed 0.70 -> 0.55, 0 false supported (report only;
@@ -38,7 +44,13 @@
   UNPROVEN (all gold SUPPORTED, all checks still pass); nothing else moves; 0 false Supported and
   0 false Contradicted before and after on all three phones. Full suite: all pass except the
   local-only encryption tests (no sqlcipher3 in the container; CI runs them).
-- Open: 3c'' fires on any core assumption naming a covered person, including a person who also
+- Open: two points in the signed wording, recorded here and left as signed (Claude review on
+  #316): (1) 3c'' lifts once an expert accepts any supporting record on the claim's core
+  assumptions, not necessarily on the owner-named row (the signed text says acceptance of its
+  support, per claim); (2) when 3c'' takes away the checked basis, the generic "Rule 3c': code
+  checks alone do not cover every core assumption, or an exact count needs an expert" line
+  still prints beside it, though every core assumption is covered (the plain-language "why"
+  line gives the 3c'' reason). 3c'' fires on any core assumption naming a covered person, including a person who also
   has a confirmed identity link to the account used (expert acceptance of the record clears it).
   Code-checked SUPPORTED now comes almost only from claims naming accounts, numbers or the phone.
   v5 replay numbers are regression evidence only (v5 is development data); v6 measures. Synthetic

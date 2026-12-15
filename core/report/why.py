@@ -463,8 +463,8 @@ class _Writer:
                 f"Passed Mabillon's checks against the phone records, but it names a person "
                 f"only through the phone-owner stipulation: {self.said(a)}. "
                 + e(
-                    "Whose phone it is does not say who used it, so the claim is supported once "
-                    "an expert accepts its supporting record."
+                    "Whose phone it is does not say who used it, so the claim waits for an "
+                    "expert to accept a supporting record."
                 )
             )
         if rule == "3" and "reviewed by counsel" in reason:

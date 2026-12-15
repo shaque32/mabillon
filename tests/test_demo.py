@@ -1017,3 +1017,22 @@ def test_a_phone_named_with_a_blocked_word_keeps_the_claim_page_open(root):
     assert resp.status == 200
     plain = resp.body.decode().split("<ul class='why-lines'>", 1)[1].split("</ul>", 1)[0]
     assert '<span class="q">Leader&#x27;s phone</span> prints it in UTC' in plain
+
+
+def test_a_claim_rule_3c_double_prime_holds_with_no_record_to_accept_still_needs_you(root):
+    """Rules 0.8.0: C05's checks pass but it names Petrov only through the phone-owner
+    stipulation. With its supporting records waiting, it is "Support found"; with none left to
+    review it says so and waits on the expert, never "Other verdict rule"."""
+    import dataclasses
+
+    from core.review.status import OTHER_RULE, OWNER_ONLY, claim_states
+    from ui import pages
+
+    st = next(s for s in claim_states(connect(_case(root).db)) if s.claim.id == "C05")
+    assert st.owner_only and st.awaiting_expert and st.explain_lines() == []
+    bare = dataclasses.replace(st, open_support=0, ai_accepted=0)
+    assert not bare.awaiting_expert
+    assert bare.explain_lines() == [OWNER_ONLY] != [OTHER_RULE]
+    assert (2, OWNER_ONLY[1]) in bare.needs() and pages.needs_you(bare)
+    c01 = next(s for s in claim_states(connect(_case(root).db)) if s.claim.id == "C01")
+    assert not c01.owner_only  # an expert-confirmed claim
