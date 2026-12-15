@@ -32,7 +32,14 @@ from core.audit.assumption_filler import (
 )
 from core.audit.assumptions import TEMPLATES, Proposal, TemplateAssumptionBuilder, is_code_made
 from core.audit.checks import CHECKS
-from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType, ModelCallOutcome
+from core.contracts import (
+    CheckOutcome,
+    Claim,
+    ClaimStatus,
+    ClaimType,
+    ModelCallOutcome,
+    TimeWindow,
+)
 from eval.synthetic.generate import generate
 from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
@@ -3313,30 +3320,107 @@ def test_an_owner_confirmed_on_another_copy_of_the_account_binds_the_writer(conn
     assert "Daniel Petrov" in (filler.unbound_person(c, [other]) or "")
 
 
-def test_a_person_bound_only_through_an_account_needs_an_identity_assumption(conn):
-    # Claude review on #288: rule 3d'' (rules 0.7.0) reads person_ids alone. A timing claim
-    # whose named person only an owner binds (no core identity assumption) would count as
-    # naming no person, so an open "complicates" on its time would not block. It stays
-    # unproven; with the person in person_ids, or with a core identity row, it goes on.
-    text = "PETROV posted from the Instagram account dp_garage at 9:05 p.m. on March 12, 2026."
-    c = Claim(
+def _owner_bound_claim(claim_type: ClaimType = ClaimType.TIMING) -> Claim:
+    return Claim(
         id="X1",
         paragraph_id=claim("C05").paragraph_id,
-        text=text,
-        claim_type=ClaimType.TIMING,
+        text="PETROV posted from the Instagram account dp_garage at 9:05 p.m. on March 12, 2026.",
+        claim_type=claim_type,
         status=ClaimStatus.ACCEPTED,
     )
+
+
+DP_GARAGE_ID = "acct:item2:Instagram:dp_garage"  # Item 1 holds it as PETROV's own (owner)
+AT_905 = TimeWindow(
+    start_utc=D(2026, 3, 13, 1, 50, tzinfo=UTC),
+    end_utc=D(2026, 3, 13, 2, 20, tzinfo=UTC),
+    tz="America/New_York",
+    raw="at 9:05 p.m. on March 12, 2026",
+)
+
+
+def test_a_person_tied_only_through_an_account_gets_a_core_identity_row(conn):
+    # Claude review on #288 (filler 19): rule 3d'' reads person_ids alone, so a timing claim
+    # whose named person only an owner ties to its rows read as naming no person. Code adds a
+    # core person_identity row for that person, which no check reads.
+    c = _owner_bound_claim()
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
-    account = {"account_ids": ["acct:item2:Instagram:dp_garage"]}
-    gap = filler.unbound_person(c, [Proposal("record_time", account)])
-    assert gap is not None and "Daniel Petrov" in gap and "only through an account" in gap
-    named = Proposal("record_time", {**account, "person_ids": [PETROV]})
-    assert filler.unbound_person(c, [named]) is None
-    sender = Proposal("sender", {"quoted_text": QUOTE16, **account})
-    assert filler.unbound_person(c, [sender, Proposal("record_time", account)]) is None
-    # a core row no check reads already keeps the claim from a checked SUPPORTED
-    event = Proposal("event", {"text": "posted", **account})
-    assert filler.unbound_person(c, [Proposal("record_time", account), event]) is None
+    timed = Proposal("record_time", {"account_ids": [DP_GARAGE_ID], "window": AT_905})
+    out = filler._tie_account_people(c, [timed])
+    added = [p for p in out if p.template_id == "person_identity"]
+    assert [(p.is_core, p.code_made, p.params) for p in added] == [
+        (True, True, {"person_ids": [PETROV], "account_ids": [DP_GARAGE_ID]})
+    ]
+    assert filler.unbound_person(c, out) is None
+    # by handle as well as by account id
+    by_handle = Proposal("record_time", {"handles": ["dp_garage"], "window": AT_905})
+    (tie,) = [p for p in filler._tie_account_people(c, [by_handle]) if p is not by_handle]
+    assert tie.params == {"person_ids": [PETROV], "handles": ["dp_garage"]}
+    # an identity row about someone else does not bind PETROV (Claude review on #311)
+    other = Proposal("same_account", {"channels": ["Instagram"], "handles": ["@a", "@b"]})
+    assert any(
+        p.template_id == "person_identity" for p in filler._tie_account_people(c, [timed, other])
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # PETROV in person_ids: the 0.6.0 guard holds
+        Proposal(
+            "record_time", {"account_ids": [DP_GARAGE_ID], "person_ids": [PETROV], "window": AT_905}
+        ),
+        # a core identity row that ties PETROV: rule 3d' with its own check
+        Proposal("sender", {"quoted_text": QUOTE16, "account_ids": [DP_GARAGE_ID]}),
+        # a core row no check reads: no checked SUPPORTED to guard
+        Proposal("event", {"account_ids": [DP_GARAGE_ID]}),
+    ],
+)
+def test_no_identity_row_is_added_when_the_claim_is_already_guarded(conn, extra):
+    c = _owner_bound_claim()
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    timed = Proposal("record_time", {"account_ids": [DP_GARAGE_ID], "window": AT_905})
+    rows = [extra] if "person_ids" in extra.params else [timed, extra]
+    out = filler._tie_account_people(c, rows)
+    assert not any(p.template_id == "person_identity" for p in out)
+
+
+def test_a_count_claim_without_a_time_row_gets_no_identity_row(conn):
+    # rule 3d'' only frees a "complicates" on a core time row (Claude review on #311)
+    c = _owner_bound_claim(ClaimType.COUNT)
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    count = Proposal(
+        "message_count",
+        {"account_ids": [DP_GARAGE_ID], "window": AT_905, "expected_count": 1, "count_op": "eq"},
+    )
+    assert filler._tie_account_people(c, [count]) == [count]
+
+
+def test_the_gap_case_from_288_no_longer_reaches_a_checked_supported(conn):
+    # Failing first: under filler 18 this claim's only core row was its time, so rules 0.7.0
+    # (3d'') let the open "complicates" through to a checked SUPPORTED with PETROV's use of
+    # dp_garage untested. With filler 19's identity row it stays UNPROVEN; a failed time
+    # check would still contradict it.
+    from core.audit.assumptions import from_proposal
+    from core.contracts import EvidenceStatus as S
+    from core.contracts import Stance, Verdict
+    from tests.contract.test_rules import claim_of, decide, ev
+    from tests.contract.test_rules_050 import chk
+
+    timing = claim_of(ClaimType.TIMING)
+    c = _owner_bound_claim()
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    row = {"account_ids": [DP_GARAGE_ID], "window": AT_905, "quoted_text": QUOTE16}
+    timed = Proposal("record_time", row)
+    made = [from_proposal(timing.id, p) for p in filler._tie_account_people(c, [timed])]
+    (time_row,) = [a for a in made if a.template_id == "record_time"]
+    flag = ev(2, time_row, Stance.COMPLICATES, S.OPEN)
+    before = decide([time_row], [flag], [chk(time_row)], claim=timing)
+    assert before.verdict is Verdict.SUPPORTED  # the gap, as filler 18 left it
+    after = decide(made, [flag], [chk(time_row)], claim=timing)
+    assert after.verdict is Verdict.UNPROVEN
+    failed = decide(made, [], [chk(time_row, outcome=CheckOutcome.FAIL)], claim=timing)
+    assert failed.verdict is Verdict.CONTRADICTED
 
 
 @pytest.mark.parametrize(

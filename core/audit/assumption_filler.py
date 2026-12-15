@@ -238,10 +238,13 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-#  19: a checked claim that names a person bound to its records only through an account (a
-#      confirmed identity link or owner), with no core identity assumption, stays unproven:
-#      rule 3d'' (rules 0.7.0) reads person_ids alone and would take it as naming no person
-#      (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
+#  19: a communication, timing or count claim with a core time row, checks on every core row
+#      and no core identity row for a person it names whom only an account ties to its rows
+#      (a confirmed identity link or owner) gets a core person_identity row for that person,
+#      which no check reads: rule 3d'' (rules 0.7.0) reads person_ids alone and took such a
+#      claim as naming no person, so an open "complicates" on its time did not block. The
+#      claim keeps its checks (a failed one still contradicts) and a SUPPORTED needs the
+#      expert (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
 FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -4881,87 +4884,16 @@ class LocalAssumptionFiller:
         if claim.claim_type not in _CHECKED_TYPES:
             return None
         try:
-            spans = self._person_spans(_unquoted(_nfc(claim.text)))
+            named = self._named_people(claim, proposals)
         except Reject as e:
             return str(e)
-        flat = _flat(_nfc(claim.text))
-        # A person named inside a kept time range's own words is when, not who: in "At 10:05
-        # p.m. ... REYES received a phone call ..., and after that call PETROV sent ..." the
-        # range tests PETROV's message, and the call only dates it.
-        low = flat.casefold()
-        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
-        # texted" does not free SUBJECT-1.
-        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
-        writer = self.stated_sender(claim, quote) if quote else None
-        stated: list[tuple[int, int]] = []
-        for p in proposals:
-            w = p.params.get("window") if isinstance(p.params, Mapping) else None
-            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
-            at = low.find(raw) if raw else -1
-            while at >= 0:
-                stated.append((at, at + len(raw)))
-                at = low.find(raw, at + 1)
-        named = {
-            pid
-            for pid, found in spans.items()
-            if found
-            and not all(
-                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
-            )
-        }
-        data = self.data
-        # By account key (app and identifier), as the checks read a party (person_party): a
-        # confirmed link or owner on one phone's copy of an account binds every copy of it.
-        owners: dict[str, set[str]] = {}
-        for _, device, person, status in data.stipulations:
-            if status == "confirmed":
-                owners.setdefault(device, set()).add(person)
-        by_key: dict[object, set[str]] = {}
-        for _, account_id, person in data.links:
-            if (acc := data.accounts.get(account_id)) is not None:
-                by_key.setdefault(acc.key, set()).add(person)
-        for acc in data.accounts.values():
-            if acc.device_id is not None and acc.device_id in owners:
-                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
-        bound: set[str] = set()
-        by_name: set[str] = set()  # people a core proposal names in person_ids
-        identity = False  # some core proposal is an identity assumption
-        checked = True  # every core proposal has checks, so checks alone could support it
-        for p in proposals:
-            if not p.is_core:
-                continue
-            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
-            bound |= set(params.get("person_ids") or [])
-            by_name |= set(params.get("person_ids") or [])
-            tpl = TEMPLATES.get(p.template_id)
-            identity |= tpl is not None and tpl.kind is AssumptionKind.IDENTITY
-            checked &= tpl is not None and bool(tpl.checks)
-            handles = {_nfc(h).strip().casefold() for h in params.get("handles") or []}
-            for acc in data.accounts.values():
-                names = (acc.identifier, acc.display_name)
-                written = {_nfc(x).strip().casefold() for x in names if x}
-                if acc.id in (params.get("account_ids") or []) or written & handles:
-                    bound |= by_key.get(acc.key, set())
+        bound = {pid for people in self._binders(proposals).values() for pid in people}
+        stated = self._stated_spans(claim, proposals)
         loose = sorted(named - bound)
         if loose:
             names = person_names(self.conn)
             who = ", ".join(names[pid][0] if pid in names else pid for pid in loose)
             return f"the claim names {who} but no assumption ties them to the records it tests"
-        # Bound only through an account (a confirmed link or owner), with no core identity
-        # assumption, on a claim whose checks alone could support it: rule 3d'' (rules 0.7.0)
-        # reads person_ids alone, so such a claim would count as naming no person and an open
-        # "complicates" on its checked time would not block. Nothing then tests that this
-        # person used the account at that moment, so the claim stays unproven (Arsh,
-        # 2026-12-09: "Merge as signed, fix gap later"). A core row no check reads (an event)
-        # already keeps the claim from a checked SUPPORTED, so it goes on to the expert.
-        through = sorted((named & bound) - by_name) if checked and not identity else []
-        if through:
-            names = person_names(self.conn)
-            who = ", ".join(names[pid][0] if pid in names else pid for pid in through)
-            return (
-                f"the claim names {who}, tied to the records only through an account, and no"
-                " identity assumption tests that they used it"
-            )
         # Whom the message went to, written as a number or a handle ("PETROV wrote to
         # @northstar"): a sender row tests the writer only, so some core time or count row must
         # hold both sides (its check asks every record to involve each side, involves_all).
@@ -4978,6 +4910,137 @@ class LocalAssumptionFiller:
                         " assumption tests it"
                     )
         return None
+
+    @staticmethod
+    def _stated_spans(claim: Claim, proposals: list[Proposal]) -> list[tuple[int, int]]:
+        """Where the claim's flattened, case-folded text holds a kept time range's own words.
+        A person named inside them is when, not who: in "At 10:05 p.m. ... REYES received a
+        phone call ..., and after that call PETROV sent ..." the range tests PETROV's message,
+        and the call only dates it."""
+        low = _flat(_nfc(claim.text)).casefold()
+        stated: list[tuple[int, int]] = []
+        for p in proposals:
+            w = p.params.get("window") if isinstance(p.params, Mapping) else None
+            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
+            at = low.find(raw) if raw else -1
+            while at >= 0:
+                stated.append((at, at + len(raw)))
+                at = low.find(raw, at + 1)
+        return stated
+
+    def _named_people(self, claim: Claim, proposals: list[Proposal]) -> set[str]:
+        """The people a claim names outside quoted words that unbound_person asks to be bound:
+        not one named only inside a kept time range's own words, unless the writer. Raises
+        Reject when the names cannot be read."""
+        spans = self._person_spans(_unquoted(_nfc(claim.text)))
+        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
+        # texted" does not free SUBJECT-1.
+        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
+        writer = self.stated_sender(claim, quote) if quote else None
+        stated = self._stated_spans(claim, proposals)
+        return {
+            pid
+            for pid, found in spans.items()
+            if found
+            and not all(
+                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
+            )
+        }
+
+    def _binders(
+        self, proposals: list[Proposal]
+    ) -> dict[int, dict[str, tuple[set[str], set[str]]]]:
+        """For each core proposal (by index), the people it binds and how: each person maps to
+        the account ids and handles that tie them, both empty when person_ids name them. A
+        person is tied by an expert's confirmed identity link or device_owner stipulation on
+        an account the proposal names (by id, or a handle that is the account's identifier or
+        display name)."""
+        data = self.data
+        # By account key (app and identifier), as the checks read a party (person_party): a
+        # confirmed link or owner on one phone's copy of an account binds every copy of it.
+        owners: dict[str, set[str]] = {}
+        for _, device, person, status in data.stipulations:
+            if status == "confirmed":
+                owners.setdefault(device, set()).add(person)
+        by_key: dict[object, set[str]] = {}
+        for _, account_id, person in data.links:
+            if (acc := data.accounts.get(account_id)) is not None:
+                by_key.setdefault(acc.key, set()).add(person)
+        for acc in data.accounts.values():
+            if acc.device_id is not None and acc.device_id in owners:
+                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
+        out: dict[int, dict[str, tuple[set[str], set[str]]]] = {}
+        for i, p in enumerate(proposals):
+            if not p.is_core:
+                continue
+            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
+            mine = out.setdefault(i, {})
+            for pid in params.get("person_ids") or []:
+                mine[pid] = (set(), set())
+            given = list(params.get("handles") or [])
+            handles = {_nfc(h).strip().casefold(): h for h in given}
+            for acc in data.accounts.values():
+                names = (acc.identifier, acc.display_name)
+                written = {_nfc(x).strip().casefold() for x in names if x}
+                by_id = acc.id in (params.get("account_ids") or [])
+                hit = written & handles.keys()
+                if not (by_id or hit):
+                    continue
+                for pid in by_key.get(acc.key, set()):
+                    ids, hs = mine.setdefault(pid, (set(), set()))
+                    if pid in (params.get("person_ids") or []):
+                        continue  # named outright
+                    if by_id:
+                        ids.add(acc.id)
+                    hs.update(handles[h] for h in hit)
+        return out
+
+    def _tie_account_people(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
+        """Filler 19 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
+        later"). Rule 3d'' (rules 0.7.0) lets an open "complicates" on a checked core time
+        through when no core assumption names a person in person_ids. A person the claim
+        names whom only an account ties to its rows has no person_ids there, so such a claim
+        read as naming no person. For a communication, timing or count claim with a core time
+        row and checks on every core row, each such person, unless a core identity row binds
+        them, gets a core person_identity row ("the account belongs to PETROV") that no check
+        reads: the claim keeps its checks, so a failed one still contradicts, but a SUPPORTED
+        needs the expert to accept that row."""
+        if claim.claim_type not in _CHECKED_TYPES:
+            return out
+        core = [(i, p, TEMPLATES.get(p.template_id)) for i, p in enumerate(out) if p.is_core]
+        if not core or any(t is None or not t.checks for _, _, t in core):
+            return out
+        if not any(t.kind is AssumptionKind.TIME for _, _, t in core if t is not None):
+            return out
+        try:
+            named = self._named_people(claim, out)
+        except Reject:
+            return out  # unbound_person reports it
+        binders = self._binders(out)
+        by_name: set[str] = set()
+        by_identity: set[str] = set()
+        ties: dict[str, tuple[set[str], set[str]]] = {}
+        for i, _, t in core:
+            for pid, (ids, hs) in binders.get(i, {}).items():
+                if not ids and not hs:
+                    by_name.add(pid)
+                if t is not None and t.kind is AssumptionKind.IDENTITY:
+                    by_identity.add(pid)
+                acc_ids, handles = ties.setdefault(pid, (set(), set()))
+                acc_ids |= ids
+                handles |= hs
+        added = list(out)
+        for pid in sorted(named - by_name - by_identity):
+            if pid not in ties:
+                continue  # not bound at all: unbound_person reports it
+            acc_ids, handles = ties[pid]
+            params: dict[str, Any] = {"person_ids": [pid]}
+            if acc_ids:
+                params["account_ids"] = sorted(acc_ids)
+            if handles:
+                params["handles"] = sorted(handles)
+            added.append(Proposal("person_identity", params, is_core=True, code_made=True))
+        return added
 
     def unread_words(
         self,
@@ -6441,7 +6504,8 @@ class LocalAssumptionFiller:
             out = self._shaped(claim, self._add_call_count(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._bind_named_app(claim, out), call_id)
             out = self._add_meaning(claim, out, allowed_ids, call_id)
-            return self._add_unread_event(claim, out, allowed_ids, call_id)
+            out = self._add_unread_event(claim, out, allowed_ids, call_id)
+            return self._shaped(claim, self._tie_account_people(claim, out), call_id)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
