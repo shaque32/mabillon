@@ -4,28 +4,33 @@
   past verb after "after" or "before" ('at about 4:00 p.m., after SUBJECT-2 requested a ride,
   the SECOND PHONE received ...', v5 V025; '"You there?" at 9:05 a.m. ..., about 17 minutes
   after SUBJECT-2 left the group', Android 13 D063) was not read as a second act, so a row with
-  no quote (the ride request, the leave) kept the other act's time. `_SECOND_ACT_RE` now reads
-  such a clause as a second act. The subject is a pronoun, up to four capitalized words or
-  "the" and one word, and the verb is a past form ending in -ed or a common irregular one.
-  Such a clause counts only when it trails an act verb the claim already wrote (D063) or a
-  comma ends it before any quote or clock time (V025), so "the day after the RAID PETROV
-  sent", "after the meeting PETROV wrote", "Shortly after the RAID PETROV wrote" and "after
-  Mass PETROV wrote" stay one act (`_AFTER_CLAUSE_RE`, `_after_clause_act`). A
-  quoted row keeps the time when its quote is in the main clause around one such clause set
-  off by commas after every clock time (`_main_clause_quote`); a comma-set "after which" or
-  "after that" is never that clause. The colon of "9:05" and the dots of "a.m."/"p.m." no
-  longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message keeps its own time;
-  a period after "p.m." that ends a sentence still does. Also from the fidelity validation: a refusal reason that quotes a word
-  code read in lower case now shows it as the claim writes it (`_as_written`), not re-cased
+  no quote (the ride request, the leave) kept the other act's time. `_second_act_at` now
+  reads such a clause as a second act (`_AFTER_CLAUSE_RE`, `_after_clause_act`). The subject is
+  a pronoun, up to four capitalized words or "the" and one word, and the verb a past form
+  ending in -ed or a common irregular one. The clause counts only when it trails an act verb the
+  claim already wrote (D063), or when a comma closes it before any quote or clock time and the
+  words after that comma hold an act or reply verb (V025). So "the day after the RAID PETROV
+  sent", "Shortly after the RAID PETROV wrote" and "after Mass PETROV wrote" stay one act, as
+  does one followed by an appositive ("..., his brother."); "The day after SUBJECT-2 left the
+  group, SUBJECT-3 wrote ..." is two. A quoted row keeps the time when its quote is in the main
+  clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
+  comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
+  the clause's act and keeps no time (`_in_after_clause`). The colon of "9:05" and the dots of
+  "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
+  keeps its own time; a period after "p.m." that ends a sentence still does, and so does a time
+  a determiner or possessive opens ("to the 9:10 p.m. message PETROV sent",
+  `_TIME_AS_MODIFIER_RE`).
+  Also from the fidelity validation: a refusal reason that quotes a word code read in lower case
+  now shows it as the claim writes it outside quoted words (`_as_written`), not re-cased
   ("'november'" for "November", Android 13 D106). It covers the words before a count's clause,
   a count's extra word, a limit on "exchanged", the words a claim states beyond its checks, an
   app alias, a plain-word app and the wider-app and ambiguous-alias refusals. Reasons only; no
   assumption changes.
 - Where: PR #303 (branch claude/project-thread-ftbgdp)
 - Verified: new tests in tests/test_fill_quotes.py (both claims; three more act-clause wordings
-  refused; three one-act wordings kept; the Claude review's seven wordings on #303);
-  re-cased reasons in tests/test_fill_calls.py and
-  tests/test_assumption_filler.py (each fails before the fix); targeted filler tests pass. Free replay of stored
+  refused; three one-act wordings kept; the wordings from two Claude review rounds on #303);
+  re-cased reasons in tests/test_fill_calls.py and tests/test_assumption_filler.py (each fails
+  before the fix); targeted filler tests pass. Free replay of stored
   filler answers (no model call, cloud container, 2026-12-15) against #287's head: only v5 V025
   changes, code_checked to untested. Its event row is now refused (it borrowed the time), so
   SUBJECT-2 is tied to nothing and the claim is dropped. Verdict stays unproven, as gold says.

@@ -581,7 +581,9 @@ def _as_written(text: str, word: str) -> str:
     rx = re.compile(
         r"(?<![^\W_])" + r"\W+".join(map(re.escape, parts)) + r"(?![^\W_])", re.IGNORECASE
     )
-    m = rx.search(text)
+    # the claim's own words before a quoted message's: "NOVEMBER rain" in a quote is not
+    # the "november" code read outside it (Claude review on #303)
+    m = rx.search(_unquoted(text)) or rx.search(text)
     return m.group(0) if m else word
 
 
@@ -2141,8 +2143,7 @@ _SECOND_ACT_RE = re.compile(
 # so a match is a second act only where `_after_clause_act` finds its clause apart from the
 # main one (Claude review on #303).
 _AFTER_CLAUSE_RE = re.compile(
-    r"(?<!\bday\s)(?<!\bnight\s)(?<!\bweek\s)(?<!\bmonth\s)(?<!\byear\s)(?<!\bmorning\s)"
-    r"(?<!\bevening\s)(?<!\bafternoon\s)\b(?:after|before)\s+"
+    r"\b(?:after|before)\s+"
     r"(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
     r"(?:\s+(?-i:[A-Z][\w'\u2019-]*)){0,3}|the\s+[\w-]+)"
     r"\s+(?:had\s+)?(?:[a-z]+ed|left|sent|got|made|took|"
@@ -2162,11 +2163,34 @@ def _after_clause_act(flat_claim: str, bare: str, m: re.Match[str]) -> bool:
     the RAID PETROV wrote "ok"'), and the claim has one act (Claude review on #303)."""
     if _SECOND_ACT_VERB_RE.search(bare, 0, m.start()):
         return True
-    end = re.compile(r"[^,;:.!?]*,").match(bare, m.end())
+    end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
     if end is None:
         return False
     tail = slice(m.end(), end.end())
-    return not (_QUOTE_SPAN_RE.search(flat_claim[tail]) or _ANY_TIME_RE.search(bare[tail]))
+    if _QUOTE_SPAN_RE.search(flat_claim[tail]) or _ANY_TIME_RE.search(bare[tail]):
+        return False
+    # the comma must open a main clause with its own act: "..., shortly after the RAID PETROV
+    # called REYES, his brother." sets off an appositive, not a clause (Claude review on #303)
+    main = _MAIN_AFTER_COMMA_RE.match(bare, end.end())
+    rest = bare[end.end() : end.end() + (len(main.group()) if main else 0)]
+    return bool(_SECOND_ACT_VERB_RE.search(rest) or _REPLY_VERB_RE.search(rest))
+
+
+# The words an after-clause runs to (`_after_clause_act`), and the clause after its comma.
+_AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
+_MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
+
+
+def _in_after_clause(flat_claim: str, span: tuple[int, int]) -> bool:
+    """Whether a quote sits inside an "after/before X verbed" clause that a comma closes ('At
+    4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'): the quoted message is
+    the clause's act, never the main clause's time (Claude review on #303)."""
+    bare = _unquoted(flat_claim)
+    for m in _AFTER_CLAUSE_RE.finditer(bare):
+        end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
+        if end is not None and m.start() < span[0] and span[1] <= end.end():
+            return True
+    return False
 
 
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
@@ -2453,6 +2477,13 @@ _CLAUSE_END_RE = re.compile(
 )
 
 
+_TIME_AS_MODIFIER_RE = re.compile(
+    r"(?:\b(?:the|a|an|this|that|these|those|his|her|their|its|my|your|our)|['\u2019]s?)\s+"
+    r"(?:(?:about|approximately|roughly|around)\s+)?$",
+    re.IGNORECASE,
+)
+
+
 def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     """Whether every clock time comes before the second act and before the end of the quoted
     message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
@@ -2460,6 +2491,13 @@ def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     rest = _CLAUSE_END_RE.search(bare, quote_end, at)
     cut = rest.start() if rest is not None else at
     times = list(_ANY_TIME_RE.finditer(bare))
+    # a time a determiner or a possessive opens names another record ('wrote "ok" to the 9:10
+    # p.m. message PETROV sent', 'an hour before the 9:10 p.m. call'): the clause ends there
+    # (Claude review on #303)
+    for t in times:
+        if quote_end <= t.start() < cut and _TIME_AS_MODIFIER_RE.search(bare, 0, t.start()):
+            cut = t.start()
+            break
     return all(m.end() <= at for m in times) and all(
         m.end() <= cut or m.start() < quote_end for m in times
     )
@@ -2500,6 +2538,12 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     flat = _flat(_nfc(claim_text))
     bare = _unquoted(flat)
     if _answers_a_quote(flat):
+        return True
+    if (
+        quote.strip()
+        and (span := _quote_span(flat, quote)) is not None
+        and _in_after_clause(flat, span)
+    ):
         return True
     at = _second_act_at(flat)
     if at is None:

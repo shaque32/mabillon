@@ -2177,3 +2177,5 @@ def test_a_word_code_read_in_lower_case_is_shown_as_the_claim_writes_it() -> Non
     assert _as_written("at 5 o’clock", "o clock") == "o’clock"
     assert _as_written("no such word", "november") == "november"
     assert _as_written("NOVEMBERS", "november") == "november"  # whole words only
+    # the claim's own word before one inside a quoted message (Claude review on #303)
+    assert _as_written('PETROV wrote "NOVEMBER rain" in november', "november") == "november"

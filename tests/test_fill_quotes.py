@@ -1591,3 +1591,46 @@ def test_a_comma_set_joining_word_or_a_new_sentence_is_still_another_act(text):
 )
 def test_an_after_phrase_before_the_main_clause_s_subject_stays_one_act(text):
     assert not _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words", "quote"),
+    [
+        # a time a determiner opens names another record (Claude review round 2 on #303)
+        ('REYES wrote "ok" to the 9:10 p.m. message PETROV sent.', "9:10 p.m.", "ok"),
+        ('REYES wrote "ok" an hour before the 9:10 p.m. call PETROV placed.', "9:10 p.m.", "ok"),
+        (
+            'SUBJECT-3 wrote "Got it" under the 9:10 p.m. picture SUBJECT-2 sent.',
+            "9:10 p.m.",
+            "Got it",
+        ),  # fmt: skip
+        # "the day after X verbed, ..." is another act, a day before
+        (
+            'The day after SUBJECT-2 left the group, SUBJECT-3 wrote "You there?" at 9:05 a.m.',
+            "at 9:05 a.m.",
+            "",
+        ),  # fmt: skip
+        # a quote inside the comma-set after-clause is that clause's act
+        (
+            'At 4:00 p.m., after REYES wrote "where are you", PETROV wrote "here".',
+            "At 4:00 p.m.",
+            "where are you",
+        ),  # fmt: skip
+    ],
+)
+def test_a_time_or_quote_of_another_record_is_not_the_row_s(text, range_words, quote):
+    assert _clock_time_of_another_act(text, range_words, quote)
+
+
+@pytest.mark.parametrize(
+    ("text", "quote"),
+    [
+        # an appositive after the comma opens no main clause (Claude review round 2 on #303)
+        ("At 9:10 p.m., shortly after the RAID PETROV called REYES, his brother.", ""),
+        ("At 9:10 p.m. two days after the RAID PETROV called REYES, his brother.", ""),
+        ('At 9:10 p.m. after Mass PETROV wrote to REYES, his brother, "ok".', "ok"),
+        ('PETROV wrote "ok" at 9:10 p.m. to REYES.', "ok"),
+    ],
+)
+def test_one_act_beside_an_appositive_keeps_its_time(text, quote):
+    assert not _clock_time_of_another_act(text, AT_910, quote)
