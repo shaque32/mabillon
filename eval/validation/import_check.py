@@ -92,6 +92,7 @@ FIELDS = {
 }
 SOURCE_ID = "checked"
 HELD_TWICE_SECONDS = 2
+LISTED = 20  # locators listed per problem in the result
 HAND_READ = 30  # records per package a person reads from report.xml, without import_rules.py
 REPO = Path(__file__).resolve().parents[2]
 DUMP = Path(__file__).with_name("dump_ufdr.py")
@@ -281,6 +282,10 @@ def _report_member(z: zipfile.ZipFile) -> zipfile.ZipInfo:
     return top[0]
 
 
+class PlainReaderFailed(Exception):
+    """The plain reader could not read the package's report.xml."""
+
+
 def plain_python(python: str) -> str:
     """The version of the interpreter the plain reader runs on (recorded: Python 3.12's expat
     refused the 1.96 GB iOS 15 report.xml in the fidelity trace)."""
@@ -304,7 +309,7 @@ def plain_dump(
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     if done.returncode != 0:
-        raise SystemExit(f"import_check: the plain reader failed:\n{done.stderr[-4000:]}")
+        raise PlainReaderFailed(done.stderr[-4000:])
     rows: dict[str, list[dict[str, Any]]] = {}
     for name in ("messages", "calls", "contacts", "chats", "accounts"):
         with (out / f"{name}.jsonl").open(encoding="utf-8") as f:
@@ -379,6 +384,19 @@ def _stored_per_type(conn: sqlite3.Connection) -> Counter[str]:
     ):
         got[_type_of(loc)] += 1
     return got
+
+
+def _stored_locators(conn: sqlite3.Connection) -> set[str]:
+    """Every stored message (not an embedded copy), call and contact locator."""
+    out: set[str] = set()
+    for t in ("messages", "calls", "contacts"):
+        for (loc,) in conn.execute(
+            f"SELECT DISTINCT locator FROM {t} WHERE source_id = ?",  # noqa: S608 - fixed names
+            (SOURCE_ID,),
+        ):
+            if EMBEDDED not in loc:
+                out.add(loc)
+    return out
 
 
 def _utc(row: dict[str, Any]) -> datetime | None:
@@ -458,8 +476,21 @@ def ufdr_counts(
     plain_rep = Counter(_type_of(loc) for loc in rep)
     plain_held = Counter(_type_of(loc) for loc in held)
     stored = _stored_per_type(conn)
+    # which records, not only how many: every plain record but repeats and listed copies is
+    # stored under its own locator, and nothing else is
+    want_locs = {
+        r["locator"]
+        for r in rows["messages"] + rows["calls"] + rows["contacts"]
+        if r["locator"] not in rep and r["locator"] not in held
+    }
+    got_locs = _stored_locators(conn)
+    missing, extra_locs = sorted(want_locs - got_locs), sorted(got_locs - want_locs)
+    listed_repeats = set()
+    for t in tables.values():
+        listed_repeats |= set((t.get("skipped_locators") or {}).get(
+            "same_id_as_an_earlier_record", []))  # fmt: skip
     per_type: dict[str, Any] = {}
-    every = True
+    every = not missing and not extra_locs and listed_repeats <= rep
     for t in UFDR_TYPES:
         tc = tables.get(t, {})
         skipped = dict(tc.get("rows_skipped") or {})
@@ -497,6 +528,9 @@ def ufdr_counts(
     return {
         "types": per_type,
         "types_read_here_not_imported": extra,
+        "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
+        "records_stored_not_expected": {"count": len(extra_locs), "first": extra_locs[:LISTED]},
+        "repeats_listed_not_found_here": sorted(listed_repeats - rep)[:LISTED],
         "held_twice_problems": problems,
         "row_digest": digest,
         "pass": every and not problems and digest["pass"],
@@ -543,9 +577,18 @@ class _Text:
 
 
 def _show(v: Any) -> Any:
+    """A value as JSON can hold it."""
     if isinstance(v, _Text):
         return v.shown()
-    return v.isoformat() if isinstance(v, datetime) else v
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, set | frozenset):
+        return sorted((_show(x) for x in v), key=repr)
+    if isinstance(v, tuple | list):
+        return [_show(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _show(x) for k, x in v.items()}
+    return v
 
 
 def _time_fields(want: dict[str, Any], got: dict[str, Any], out: dict[str, Any]) -> None:
@@ -640,8 +683,8 @@ def check_contact(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> 
     _compare(
         "source_ref",
         ([f"contact:{SOURCE_ID}:{loc}#{n}" for n in range(1, len(want["identifiers"]) + 1)],
-         {SOURCE_ID}, sha[0]),
-        ([r[0] for r in ids], {r[1] for r in ids}, sha[1]),
+         [SOURCE_ID] * len(want["identifiers"]), sha[0]),
+        ([r[0] for r in ids], [r[1] for r in ids], sha[1]),
         out,
     )  # fmt: skip
     _compare(
@@ -763,7 +806,15 @@ def check_ufdr(
     # first, while this process holds nothing large: the child's peak memory can include its
     # parent's on Linux (ru_maxrss survives fork and exec)
     i6 = run_import("ufdr", package, db)
-    rows = plain_dump(package, out / "plain", python)
+    try:
+        rows = plain_dump(package, out / "plain", python)
+    except PlainReaderFailed as e:
+        # I1 and I2 not run; never measured another way. I6 stands.
+        why = {"pass": None, "not_run": f"the plain reader failed: {e}"}
+        return {
+            "format": "ufdr", "package_sha256": sha, "importer_version": None,
+            "plain_python": plain_python(python), "i1": why, "i2": dict(why), "i6": i6,
+        }  # fmt: skip
     rep = repeats(rows)
     own = rules.owners(rows)
     order = draw(rows, seed)
@@ -858,6 +909,7 @@ def main(argv: list[str] | None = None) -> int:
         result = check_leapp(package, out, a.kinds)
         seed_value, i2_run = None, False
     passed = bool(result["i1"]["pass"]) and bool(result["i2"]["pass"])
+    not_run = result["i1"].get("not_run")
     result = {
         "import_check_version": VERSION,
         "seed": seed_value,
@@ -869,8 +921,9 @@ def main(argv: list[str] | None = None) -> int:
         "package_name": package.name,
         **result,
         # a LEAPP run checks I1 and I6 only: never reported as a pass of all three bars
-        "pass": passed if i2_run else None,
-        "verdict": ("pass" if passed else "fail") if i2_run else (
+        "pass": None if not_run else passed if i2_run else None,
+        "verdict": f"I6 only; I1 and I2 not run: {not_run}" if not_run else (
+            "pass" if passed else "fail") if i2_run else (
             "I1 and I6 only; I2 not run (UFDR only)" + ("" if result["i1"]["pass"]
                                                          else ", and I1 failed")),
     }  # fmt: skip

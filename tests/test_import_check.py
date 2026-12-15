@@ -524,3 +524,52 @@ def test_a_model_without_a_type_takes_its_model_types(tmp_path):
     xml = report_xml({"Call": [untyped, _call(field("Direction", "Incoming"))]})
     rows = import_check.plain_dump(write_package(tmp_path / "u.ufdr", xml), tmp_path / "plain")
     assert [r["locator"] for r in rows["calls"]] == ["Call[1]", "Call[2]"]
+
+
+def test_a_stored_record_under_another_locator_fails_the_counts(tmp_path, traps):
+    """Counts alone would agree: the call is stored, under a locator the file does not have."""
+    sql = "UPDATE calls SET locator = 'Call[99]' WHERE locator = ?"
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, (CALL,))))
+    assert r["i1"]["records_not_stored"]["first"] == [CALL]
+    assert r["i1"]["records_stored_not_expected"]["first"] == ["Call[99]"]
+    assert not r["i1"]["pass"]
+
+
+def test_a_contact_fault_is_written_to_the_result(tmp_path, traps, monkeypatch):
+    sql = "DELETE FROM contacts WHERE id LIKE 'contact:%:Contact[1]#2'"
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, ())))
+    assert "source_ref" in _wrong(r, "Contact[1]")
+    json.dumps(r)  # a set or tuple never reaches the JSON writer
+
+
+def test_an_unknown_direction_is_wrong_when_an_earlier_record_named_the_owner(tmp_path):
+    flagged = ("+15550100009", None, True)
+    plain_me = ("+15550100009", None, False)
+    chats = [
+        _chat("a", "Signal", [flagged, JO], _msg("first, flagged", T2, frm=flagged, to=(JO,))),
+        _chat("b", "Signal", [plain_me, JO], _msg("later, not flagged", T2, frm=plain_me,
+                                                   to=(JO,))),
+    ]  # fmt: skip
+    package = write_package(tmp_path / "o.ufdr", report_xml({"Chat": chats}))
+    sql = "UPDATE messages SET direction = 'unknown' WHERE locator = 'Chat[2]/Messages[1]'"
+    r = _run(tmp_path, package, lambda db, _s: _sql(db, (sql, ())))
+    assert _wrong(r, "Chat[2]/Messages[1]") == ["direction"]
+
+
+def test_a_date_that_cannot_be_is_not_checked_and_never_stops_the_run(tmp_path):
+    calls = [_call(field("Direction", "Incoming"), _roled(SAM, OWNER))]
+    calls.append(model("Call", ts_field("TimeStamp", "2022-02-30T10:00:00+00:00"),
+                       field("Direction", "Outgoing"), _roled(OWNER, SAM), id="k-bad"))  # fmt: skip
+    r = _run(tmp_path, write_package(tmp_path / "d.ufdr", report_xml({"Call": calls})))
+    assert r["i2"]["per_kind"]["call"]["fields"]["time"]["not_checked"] == 1
+    assert r["i2"]["not_met"] == ["call.time"]
+
+
+def test_a_plain_reader_failure_keeps_the_timing_and_runs_nothing_else(tmp_path, traps,
+                                                                       monkeypatch):  # fmt: skip
+    monkeypatch.setattr(import_check, "DUMP", tmp_path / "no_such_reader.py")
+    out = tmp_path / "out"
+    assert import_check.main(["ufdr", str(traps), str(out), "--seed", "1"]) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["pass"] is None and r["verdict"].startswith("I6 only; I1 and I2 not run")
+    assert r["i6"]["import_seconds"] >= 0 and r["i1"]["pass"] is None

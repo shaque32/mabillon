@@ -5,7 +5,8 @@
   is stored or listed with a reason this check explains (a repeated model id, found here from
   the plain rows; a message held twice, each listed copy checked against the message kept: text
   byte for byte, app, sender, recipients, direction, attachment names, record state, times
-  within 2 s; copy not stored, kept one stored), and the stored rows equal the import's row
+  within 2 s; copy not stored, kept one stored), every plain record but those is stored under its
+  own locator and nothing else is, and the stored rows equal the import's row
   digest (`import.rows`, #299), every logged table hashing as logged. I2: each kind's records in
   a seeded order drawn from the plain rows and written to `sample.json` before any stored row is
   read, walked until `N_PER_KIND = 300` messages, calls and contacts are compared (all when
@@ -40,7 +41,9 @@
   merged commit.
 - Open: LEAPP I2 (field sample) not built. A message stored as unknown because only a later
   record names the owner is accepted and counted (`unknown_before_the_owner_was_named`): the
-  importer reads owner flags in file order. The UFDR importer refuses a package with a record
+  importer reads owner flags in file order; one an earlier record named is wrong. A time that
+  is no real date is not checked (the field then not met). If the plain reader fails, the
+  result keeps I6 and says I1 and I2 were not run. The UFDR importer refuses a package with a record
   model that has no type attribute (its two reads count it differently): safe (nothing
   stored), for a later importer PR. Time forms other than ISO 8601 are not checked
   (the field is then not met). The held-twice check does not re-read forwarded or carved marks.
