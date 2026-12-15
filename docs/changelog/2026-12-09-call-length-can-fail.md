@@ -39,8 +39,10 @@
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
   call the phone placed never carries the claim). Case01 C09's "about ten minutes" row now fails (was
-  inconclusive). Free replay of stored filler answers (no model call): v5 63 to 64 of 150
-  (V037 Contradicted, as gold says), Android 13 development phone D119 and iOS 15 C25
+  inconclusive). Free replay of stored filler answers (no model call): v5 unchanged at 63 of 150
+  (V037 went Contradicted on an earlier head; since Claude review 2 it stays open, because its
+  claim names no app and a14's call log is not read in full: 2,154 voicemail rows imported with
+  no sides), Android 13 development phone D119 and iOS 15 C25
   Contradicted (gold Contradicted); 0 false Supported and 0 false Contradicted on all three.
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
@@ -59,7 +61,9 @@
   length; an "answered" claim about it then comes out contradicted when the log holds a length
   under 1 s (a row with no length stays open). v6 bar 3 and the pilot closed-case tally measure
   this. The policy also needs every importer to store a duration the source does not give as
-  NULL, never 0.
+  NULL, never 0. A fitting call between one party and a number that no stipulation or link ties
+  to anyone does not hold a length open. That is P1 as signed, and the signed case04 to 06 C45
+  rest on it (Claude review 2 on #304).
   Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
