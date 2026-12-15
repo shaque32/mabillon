@@ -304,7 +304,10 @@ def test_timeline_reads_the_sentence_whole_across_a_page_break(tmp_path, conn):
 
     PdfGovDocIngester(clock=lambda: FIXED).ingest_full(broken(tmp_path), conn)
     (st,) = [s for s in read_document(conn) if "April 28" in s.raw]
-    assert flat(st.sentence).endswith('"Here is your bad message.')  # runs on past the break
+    # runs on past the break, and (#299) does not stop at the full stop inside the quote
+    assert flat(st.sentence).endswith(
+        '"Here is your bad message. Please delete it when you get a chance."'
+    )  # noqa: E501
     assert st.page == 1
 
 
