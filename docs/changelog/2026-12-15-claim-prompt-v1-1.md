@@ -10,7 +10,7 @@
   negations, and types a claim by its strongest part. Only the prompt text changes; the
   placeholder (`{paragraph}`), the output schema and the code are unchanged. The recorded
   prompt version (content hash) changes for every new claim proposal.
-- Where: branch claude/project-thread-hpp3hd-prompt
+- Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
   `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 77 passed.
   `make eval` identical to main apart from the build's dirty flag (claim proposal is not on
