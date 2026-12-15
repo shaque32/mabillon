@@ -265,6 +265,32 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    same = device.get("same_clock")
+    if device.get("timezone") and same and len(seen) > 1:
+        # several names, one clock: core/ingest/leapp._one_clock
+        names = " and ".join(same["names"])
+        return [
+            CoverageItem(
+                "info",
+                "leapp_timezone_same_clock",
+                (
+                    _t(
+                        f"The phone recorded its time zone as {names}, the same clock over this "
+                        f"phone's records ({same['first']} to {same['last']}): every name has "
+                        "the same UTC offset at every moment in that span, so the zone was set "
+                        f"as {device['timezone']}, "
+                        + (
+                            "the name it recorded last. "
+                            if same.get("chosen_by") == "recorded_last"
+                            else "the first name in alphabetical order (no time says which it "
+                            "recorded last). "
+                        )
+                        + "; ".join(span(z) for z in seen)
+                        + "."
+                    ),
+                ),
+            )
+        ]
     if len(seen) > 1:
         return [
             CoverageItem(

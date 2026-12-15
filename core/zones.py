@@ -117,3 +117,58 @@ def device_zones(conn: sqlite3.Connection) -> dict[str, str | None]:
         did: tz if tz else (given[did][0] if did in given else None)
         for did, tz in conn.execute("SELECT id, timezone FROM devices ORDER BY id")
     }
+
+
+# How far apart same_clock samples two zones. Every zone's offset is checked at each step and
+# at the exact second of each change found between steps, so the only change it can miss is one
+# a zone makes and undoes within the hour; no zone has done that.
+_STEP = timedelta(hours=1)
+
+
+def _offsets(zones: list[ZoneInfo], t: datetime) -> list[timedelta | None]:
+    return [t.astimezone(z).utcoffset() for z in zones]
+
+
+def _first_change(z: ZoneInfo, lo: datetime, hi: datetime) -> datetime:
+    """The first whole second after lo at which zone z's offset differs from its offset at lo
+    (one is known to exist by hi)."""
+    before = lo.astimezone(z).utcoffset()
+    a, b = 0, int((hi - lo).total_seconds())
+    while b - a > 1:
+        mid = (a + b) // 2
+        if (lo + timedelta(seconds=mid)).astimezone(z).utcoffset() == before:
+            a = mid
+        else:
+            b = mid
+    return lo + timedelta(seconds=b)
+
+
+def same_clock(names: list[str], first: datetime, last: datetime) -> bool:
+    """True when the zones named keep the same UTC offset at every instant from first to last
+    (both UTC), so a phone that recorded them all places every record in that span alike. It
+    compares offsets, not names: it does not ask whether this tzdata build lists one name as a
+    link to another. Offsets are compared at both ends, at every hour, and at the exact second
+    of every change of any of the zones in between. A name this build does not know, a span
+    that runs backwards, or any differing offset gives False."""
+    zones = [z for z in (_zone(n) for n in names) if z is not None]
+    if len(zones) != len(names) or len(zones) < 2 or first > last:
+        return False
+    t, prev = first, _offsets(zones, first)
+    if len(set(prev)) != 1:
+        return False
+    while t < last:
+        nxt = min(t + _STEP, last)
+        cur = _offsets(zones, nxt)
+        if len(set(cur)) != 1:
+            return False
+        for i, z in enumerate(zones):
+            lo = t
+            # every change of this zone inside the step, not only the first
+            while lo < nxt and lo.astimezone(z).utcoffset() != cur[i]:
+                at = _first_change(z, lo, nxt)
+                if len(set(_offsets(zones, at))) != 1:
+                    return False
+                lo = at
+            # a change and its undoing inside one step is not looked for (see _STEP)
+        t, prev = nxt, cur
+    return True

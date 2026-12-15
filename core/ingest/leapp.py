@@ -75,7 +75,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -108,9 +108,10 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
+from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.3.0"
+IMPORTER_VERSION = "0.3.1"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -2045,6 +2046,60 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     }
 
 
+def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
+    """Set the zone of a phone that recorded several zone names when they are one clock over
+    its records: every name keeps the same UTC offset at every instant from the phone's earliest
+    dated record to its latest (messages, calls, locations and the zone rows themselves, a day
+    wider at each end), checked by core.zones.same_clock on offsets, not on which names this
+    tzdata build lists as links. Names that differ at any instant in that span, a zone value
+    this reader cannot read, or a phone with no dated record keep the zone unset, as before.
+
+    The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
+    no dated zone rows, goes to the name first in alphabetical order). Every name stays in
+    zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
+    True when the zone was set."""
+    names = [z["zone"] for z in device["zones_seen"]]
+    if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
+        return False
+    ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
+    for table in ("messages", "calls", "locations"):
+        lo, hi = conn.execute(
+            f"SELECT MIN(ts_utc), MAX(ts_utc) FROM {table} WHERE source_id = ?",  # noqa: S608  (a fixed table name)
+            (source_id,),
+        ).fetchone()
+        ends += [w for w in (lo, hi) if w]
+    times = [t for t in (_parse_utc(w) for w in ends) if t is not None]
+    if not times:
+        return False
+    first, last = min(times) - _DAY, max(times) + _DAY
+    if not same_clock(names, first, last):
+        return False
+    # max keeps the first of equals, so a tie goes to the name first in alphabetical order
+    by_name = sorted(device["zones_seen"], key=lambda z: z["zone"])
+    chosen = max(by_name, key=lambda z: z["last"] or "")
+    lasts = [z["last"] for z in by_name if z["last"] == chosen["last"]]
+    device["timezone"] = chosen["zone"]
+    device["same_clock"] = {
+        "names": sorted(names),
+        "first": _iso(first),
+        "last": _iso(last),
+        "chosen_by": "recorded_last" if chosen["last"] and len(lasts) == 1 else "first_by_name",
+    }
+    return True
+
+
+_DAY = timedelta(days=1)
+
+
+def _parse_utc(text: str) -> datetime | None:
+    """A stored UTC time ('2024-03-01T15:00:00Z', fractions allowed), else None."""
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t.astimezone(UTC) if t.tzinfo else t.replace(tzinfo=UTC)
+
+
 # ---------------------------------------------------------------- importer
 
 
@@ -2289,6 +2344,10 @@ class LeappImporter:
                             f"{tc.rows_read} rows."
                         )
             w.flush()
+            if _one_clock(conn, src, device):
+                conn.execute(
+                    "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
+                )
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,
