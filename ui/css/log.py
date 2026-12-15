@@ -43,6 +43,7 @@ CSS = """
 .pg-log .logtable td.when { width: 1%; white-space: nowrap; }
 .pg-log .logtable td:nth-child(3) { width: 22%; }
 .pg-log .logtable .kind { color: var(--muted); }
+.pg-log .logtable .mono.short { overflow-wrap: anywhere; color: var(--muted); }
 .pg-log .logtable td.payload { width: 20%; }
 .pg-log .logtable td.payload details { margin: 0; }
 .pg-log .logtable td.payload details[open] { min-width: 28ch; }

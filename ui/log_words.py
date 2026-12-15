@@ -17,7 +17,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from core.report.fmt import q, said
+from core.identity.links import CITE_CLOSE, CITE_OPEN
+from core.report.fmt import e, q, said
 from ui import records
 
 DECIDED = {
@@ -81,6 +82,17 @@ def _reason(p: dict, key: str = "reason") -> str:
     return f": {said(text)}" if text else "."
 
 
+def _noted(note: str) -> str:
+    """A note the tool stored in its own words, with the case's words inside it (marked with
+    core/identity/links.cite) shown as cited text."""
+    out, rest = [], note
+    while CITE_OPEN in rest:
+        before, _, after = rest.partition(CITE_OPEN)
+        cited, _, rest = after.partition(CITE_CLOSE)
+        out.append(e(before) + q(cited))
+    return "".join(out) + e(rest)
+
+
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -129,7 +141,9 @@ def _challenge(p: dict) -> str:
         return f"No counter-search applies{_for_or_to(p)}."
     total = _n(p, "total")
     found = f": {_plural(total, 'record')} found" if total is not None else ""
-    return f"Ran the counter-search{_for(p)}{found}."
+    # nothing found is said with what was searched, in the words the entry stored
+    searched = _s(p, "searched").strip() if total == 0 else ""
+    return f"Ran the counter-search{_for(p)}{found}." + (f" {_noted(searched)}" if searched else "")
 
 
 def _for_or_to(p: dict) -> str:
@@ -148,18 +162,38 @@ def _testability_repair(p: dict) -> str:
 
 def _exhibit_match(p: dict) -> str:
     found, missing = _n(p, "excerpts_found"), _n(p, "excerpts_not_found")
+    # the files that were searched, so "not found" is read against them
+    ids = p.get("source_ids") if isinstance(p.get("source_ids"), list) else []
+    of = " of " + ", ".join(q(s) for s in ids if isinstance(s, str)) if ids else ""
     if found is None or missing is None:
-        return "Matched an exhibit against the records."
+        return f"Matched an exhibit against the records{of}."
     return (
-        f"Matched an exhibit against the records: {_plural(found, 'excerpt')} found, "
+        f"Matched an exhibit against the records{of}: {_plural(found, 'excerpt')} found, "
         f"{missing} not found."
     )
 
 
 def _claim_status(p: dict) -> str:
     was, now = _s(p, "was"), _s(p, "status")
-    change = f" from {q(was)} to {q(now)}" if was and now and was != now else ""
-    return f"Changed{_claim(p) or ' a claim'}{change}."
+    which = _claim(p) or " a claim"
+    if was and now and was != now:
+        return f"Changed{which} from {q(was)} to {q(now)}."
+    # the same status twice: a second rewording changes only the text
+    if _s(p, "text") != _s(p, "was_text"):
+        return f"Reworded{which}."
+    return f"Changed{which}."
+
+
+def _claim_move(p: dict) -> str:
+    was, now = _n(p, "from"), _n(p, "to")
+    places = f" from place {was} to place {now}" if was is not None and now is not None else ""
+    return f"Moved{_claim(p) or ' a claim'}{places} in the list."
+
+
+def _verdict_carry(p: dict) -> str:
+    # `was` is in the entry only when the kept decision is an override (core/review/redecide.py)
+    what = "override" if _s(p, "was") else "confirmed verdict"
+    return f"Kept the {what}{_on(p)} from the earlier run."
 
 
 def _identity_decide(p: dict) -> str:
@@ -195,6 +229,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "import.format": _import_format,
     "claim.add": lambda p: f"Added{_claim(p) or ' a claim'}.",
     "claim.status": _claim_status,
+    "claim.move": _claim_move,
     "stipulation.confirm": lambda p: f"Confirmed a stipulation: {q(_s(p, 'statement'))}",
     "stipulation.withdraw": lambda p: "Withdrew a stipulation.",
     "exhibit_add": lambda p: f"Added the exhibit {q(_s(p, 'label'))}.",
@@ -208,9 +243,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "evidence.decide": _evidence_decide,
     "verdict.confirm": lambda p: f"Confirmed the verdict{_on(p)}{_reason(p, 'note')}",
     "verdict.override": _verdict_override,
-    "verdict.carry": lambda p: (
-        f"Kept the expert's verdict{_on(p)} from the earlier run: nothing it rests on changed."
-    ),
+    "verdict.carry": _verdict_carry,
     "identity.link": lambda p: f"Linked an account to a person{_reason(p, 'note')}",
     "identity.decide": _identity_decide,
     "person.add": lambda p: f"Added the person {q(_s(p, 'name'))}.",

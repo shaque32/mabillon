@@ -6,20 +6,23 @@
     audit log, flags). It is now one line
     ("Audit run Nov 25, 2026, 9:29:01 AM UTC (how it ran) · rule version 0.7.0 · audit log
     verified, 159 entries · 0 flags") with the same table one fold away ("Record details (run,
-    versions)"). The chain of custody table words a file's kind, coverage and extraction as the
+    versions)"). After a re-run of the verdict rules the line gives the time of the audit the
+    evidence came from, then the re-run's. The chain of custody table words a file's kind, coverage and extraction as the
     report words them.
   - Audit log: each entry showed its action id and the start of its JSON payload. It now reads
     as one sentence (`ui/log_words.py`: "Accepted an evidence item on claim C05: ...", "Read
     item1.xlsx: 1031 messages, 18 calls, 8 contacts.", "Re-ran the verdict rules on the stored
     evidence. No model ran."), with its time to the second in reading words. The stored entry,
     which the hash chain covers, is in the row's "Full entry" fold: the action id, the time in
-    full and the whole payload. An action with no sentence shows its action id, as before. Text
+    full and the whole payload. An action with no sentence shows its action id and the start of its stored payload, as
+    before. Text
     a source or the case holds (a name, a label, a file name) is shown as cited text, and a
     reason or note an expert typed as their own words, as the rest of the screen marks it. A
     sentence says only what the entry holds: an override says what the verdict was (the stored
     one, which after an earlier override is not the rules' own); the audit run's entry, which
     carries the run's start as its time, says so and gives the finish time; a flag is worded by
-    its kind.
+    its kind; a counter-search that found nothing says what was searched, in the entry's own
+    words; an exhibit match names the files it was matched against.
   - Activity: an expert's action reads as the same sentence without the reason the person gave
     (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
     item id takes the room of the time-on-page cell, which only a page view fills.
@@ -31,10 +34,10 @@
   - Set up and run: after a finished audit with no proposed claim, the claims table folds under
     one line ("23 claims: reword, reorder or remove one"). The screen runs no scripts, so a
     form inside the fold returns to `/setup?claims=1`, which draws the table open at the row.
-    A proposed claim, or a running audit, keeps the table in view as before.
+    A proposed claim, or any running job (the page reloads itself then), keeps the table in view.
 - Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df,
   after the Timeline and Gaps change #291 and the ease-of-use change #293).
-- Verified: `tests/test_screen_log_words.py` (36 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_log_words.py` (44 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
   evidence id and a verdict id; counsel's acceptance worded as counsel's; a
   banned word in a name appears only as cited text and one in a typed reason only as the
@@ -46,9 +49,10 @@
   back with `?claims=1`, so deciding the last one leaves the table open at the row);
   Activity says a step without its reason and the Audit log says it with the reason.
   Measured on the scripted demo case in headless Chromium (cloud container, 2026-12-15, main
-  87153df against this change, 1440 px wide, then 390 px): Audit log 14,072 to 9,976 px tall
-  (26,208 to 19,108); Set up and run 4,350 to 2,890 px (7,688 to 4,137); Case page at 390 px
-  1,382 to 1,151 px; Activity 6,663 to 6,635 px (12,985 to 12,757). No page scrolls sideways.
+  87153df against this change, each on a freshly built demo case, 1440 px wide, then 390 px):
+  Audit log 14,072 to 11,816 px tall (26,208 to 21,148); Set up and run 4,350 to 2,890 px
+  (7,688 to 4,137); Case page at 390 px 1,382 to 1,171 px; Activity is about 2% longer, 6,515
+  to 6,635 px (12,717 to 12,797). No page scrolls sideways.
   Unverified: no examiner has used the new pages.
 - Open: the Set up page's model step is not folded, because it holds the cloud consent wording.
   A sentence uses only the payload fields today's code writes; an entry from an older build

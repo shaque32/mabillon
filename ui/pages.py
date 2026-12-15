@@ -522,6 +522,21 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
             else "full audit"
         )
         mode = f"{how}, from {e(run['from_run'])}" if rerun else how
+        started = screen_records.stamp(run["started_at_utc"])
+        ran = f"Audit run {started} ({how})"
+        if rerun:
+            # a re-run of the rules reuses an earlier audit's evidence: its own start is not
+            # when the case was audited (cases.audited_on), so the line gives both times
+            source = conn.execute(
+                "SELECT started_at_utc FROM pipeline_runs WHERE id = ?",
+                (run.get("evidence_from_run"),),
+            ).fetchone()
+            ran = f"Verdict rules re-run {started} after expert review"
+            if source is not None:
+                ran = (
+                    f"Audit run {screen_records.stamp(source[0])}, verdict rules re-run "
+                    f"{started} after expert review"
+                )
         rows += [
             (
                 "Latest run",
@@ -535,10 +550,7 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
                 f"check {e(quote_check_label(run))}, contracts {e(run['contracts_version'])}",
             ),
         ]
-        line += [
-            f"Audit run {screen_records.stamp(run['started_at_utc'])} ({how})",
-            f"rule version {e(run['rule_version'])}",
-        ]
+        line += [ran, f"rule version {e(run['rule_version'])}"]
     chain = "verified" if summary["chain_ok"] else "<strong>FAILED VERIFICATION</strong>"
     rows.append(
         ("Audit log", f"<a href='/log'>{summary['entries']} entries</a>, hash chain {chain}")
@@ -2781,8 +2793,12 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
         who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
-        # the sentence, or the action id where this screen has no sentence for it
-        said = log_words.say(action, payload) or f"<span class='mono'>{e(action)}</span>"
+        # the sentence; where this screen has none for the action, its id and the start of
+        # the stored payload, as the page showed every entry before
+        said = log_words.say(action, payload) or (
+            f"<span class='mono'>{e(action)}</span> "
+            f"<span class='mono short'>{q(_short(payload, 120))}</span>"
+        )
         out.append(
             f"<tr><td>{seq}</td><td class='when'>{screen_records.stamp(at)}</td><td>{who}</td>"
             f"<td>{said}</td>"
@@ -2954,6 +2970,17 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
+
+
+def _short(payload_json: str, limit: int = 400) -> str:
+    try:
+        p = json.loads(payload_json)
+    except ValueError:
+        return payload_json[:limit]
+    if isinstance(p, dict) and "manifest" in p:
+        p = {**p, "manifest": f"{len(p['manifest'])} claims"}
+    text = json.dumps(p, ensure_ascii=False)
+    return text if len(text) <= limit else text[:limit] + " ..."
 
 
 def error_page(page: Page, status: int, message: str) -> str:
@@ -3420,7 +3447,9 @@ def setup_page(
         # screen runs no scripts and the server never sees a fragment, so a form in the table
         # comes back with ?claims=1 and the table is drawn open again. That holds while a claim
         # still waits too: deciding the last one folds the table, and the row must stay in view.
-        folded = audited is not None and not waiting and not audit_busy
+        # While any job runs the page reloads itself, which would close a fold opened by hand,
+        # so the table stays in view then.
+        folded = audited is not None and not waiting and not busy
         back = "/setup?claims=1" if audited is not None and not audit_busy else "/setup"
         if folded:
             n_c, n_r = len(order), len(removed)

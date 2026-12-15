@@ -13,13 +13,14 @@ import re
 
 import pytest
 
+from core import pipeline
 from core.audit.invariants import check_report_text
 from core.casework import cases
 from core.db import connect
 from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
-from ui import log_words, records
+from ui import log_words, pages, records
 from ui.app import App, Request
 
 PORT = 8766
@@ -141,8 +142,40 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
         ("flag.add", {"claim_id": "C01"}, "Flagged a label or verdict on claim C01."),
         (
             "challenge.query",
-            {"claim_id": "C03", "kind": "window", "total": 1},
+            {"claim_id": "C03", "kind": "window", "total": 1, "searched": "Searched a window."},
             "Ran the counter-search for claim C03: 1 record found.",
+        ),
+        # nothing found is said with what was searched
+        (
+            "challenge.query",
+            {
+                "claim_id": "C03",
+                "kind": "other_app",
+                "total": 0,
+                "searched": "Searched messages on \x02item1\x03, on every app it does not name.",
+            },
+            "Ran the counter-search for claim C03: 0 records found. Searched messages on "
+            "item1, on every app it does not name.",
+        ),
+        (
+            "claim.status",
+            {"claim_id": "C02", "was": "edited", "status": "edited", "text": "b", "was_text": "a"},
+            "Reworded claim C02.",
+        ),
+        (
+            "claim.move",
+            {"claim_id": "C02", "from": 3, "to": 2},
+            "Moved claim C02 from place 3 to place 2 in the list.",
+        ),
+        (
+            "verdict.carry",
+            {"verdict_id": "vd:C07@run:2", "verdict": "unproven", "confirmed_by": "expert:A"},
+            "Kept the confirmed verdict on claim C07 from the earlier run.",
+        ),
+        (
+            "verdict.carry",
+            {"verdict_id": "vd:C07@run:2", "verdict": "unproven", "was": "supported"},
+            "Kept the override on claim C07 from the earlier run.",
         ),
         (
             "challenge.query",
@@ -182,6 +215,13 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             "exhibit_match",
             {"excerpts_found": 2, "excerpts_not_found": 1},
             "Matched an exhibit against the records: 2 excerpts found, 1 not found.",
+        ),
+        # with the files it was matched against, so "not found" is read against them
+        (
+            "exhibit_match",
+            {"excerpts_found": 2, "excerpts_not_found": 1, "source_ids": ["item1", "item2"]},
+            "Matched an exhibit against the records of item1, item2: 2 excerpts found, "
+            "1 not found.",
         ),
         ("view", {"page": "/claims"}, "Opened the page /claims."),
     ],
@@ -298,10 +338,26 @@ def test_every_log_row_says_what_happened_and_folds_the_stored_entry(app, conn) 
             assert f"<td>{sentence}</td>" in view
             said += 1
         else:
-            assert f"<td><span class='mono'>{e(action)}</span></td>" in view
+            assert f"<td><span class='mono'>{e(action)}</span> <span class='mono short'>" in view
         assert records.stamp(at) in view
     assert said >= 20
     assert "<th>What happened</th><th>Stored entry</th>" in page
+
+
+def test_an_entry_with_no_sentence_keeps_its_id_and_the_start_of_its_payload(
+    app, conn, monkeypatch
+) -> None:
+    """An action this screen has no sentence for still shows what its entry holds without
+    opening the fold, as every row did before."""
+    monkeypatch.delitem(log_words.SENTENCES, "claim.add")
+    (payload,) = conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = 'claim.add' ORDER BY seq LIMIT 1"
+    ).fetchone()
+    page = _get(app, "/log", all="1")
+    rows = [r for r in page.split("<tr><td>") if "<span class='mono'>claim.add</span> " in r]
+    assert rows and "Added claim" not in page.split("<table class='logtable'>", 1)[1]
+    view = rows[-1].split("<details><summary>Full entry</summary>", 1)[0]
+    assert "<span class='mono short'>" in view and e(payload[:120]) in view
 
 
 def test_the_demo_log_reads_in_sentences(app, conn) -> None:
@@ -320,6 +376,21 @@ def test_the_record_is_one_line_with_its_details_one_fold_away(app) -> None:
     line = record.split("<p class='rec-line'>", 1)[1].split("</p>", 1)[0]
     assert _text(line).startswith("Audit run ")
     assert "rule version" in line and "audit log verified, " in _text(line)
+    # the demo's verdicts were re-run after its review: the line dates the audit by the run
+    # the evidence came from, and gives the re-run its own time
+    c = connect(app.case_db)
+    try:
+        run = pipeline.view_run(c)
+        source = c.execute(
+            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run["evidence_from_run"],)
+        ).fetchone()[0]
+    finally:
+        c.close()
+    assert run["mode"] == "rules_only" and source != run["started_at_utc"]
+    assert line.startswith(
+        f"Audit run {records.stamp(source)}, verdict rules re-run "
+        f"{records.stamp(run['started_at_utc'])} after expert review"
+    )
     fold = record.split("<summary>Record details (run, versions)</summary>", 1)[1]
     for row in ("Latest run", "Versions"):
         assert f"<dt>{row}</dt>" in fold
@@ -351,6 +422,16 @@ def test_after_an_audit_the_claims_table_folds_and_a_form_reopens_it(app, conn) 
     opened = _claims_section(_get(app, "/setup", claims="1"))
     assert "<details class='fold' id='claims-table' open>" in opened
     assert opened.count("<tr id='claim-") == n
+
+
+def test_the_claims_table_stays_in_view_while_the_page_reloads_itself(app, monkeypatch) -> None:
+    """While a job runs the page reloads itself, which would close a fold opened by hand."""
+    real = pages.setup_page
+    monkeypatch.setattr(
+        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"})
+    )
+    section = _claims_section(_get(app, "/setup"))
+    assert "id='claims-table'" not in section and "<tr id='claim-" in section
 
 
 def test_a_claim_waiting_for_a_decision_keeps_the_table_in_view(app) -> None:
