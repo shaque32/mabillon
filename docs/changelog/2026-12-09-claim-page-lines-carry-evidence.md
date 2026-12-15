@@ -21,7 +21,11 @@
   test_design_system.py, test_report_consistency.py pass locally; full `make check` in CI
   (unverified until the PR runs).
   Checked by eye on the synthetic demo at 1440 px (C09, C10, C13, C16, D03).
-- Open: the tier of an account or thread a failed check cites is still not shown (from #280's
+- Open: the report's review_label (core/report/html.py) still raises KeyError on an item whose
+  latest review is counsel's; fixing it changes a report fragment (REPORT_VERSION bump, Arsh's
+  go-ahead), so it is not in this PR. The screen now lists counsel-accepted items as "Accepted by
+  counsel, awaiting your decision" (they fell under "Supporting, not reviewed"). The tier of an
+  account or thread a failed check cites is still not shown (from #280's
   review; needs a decision on that tier). Undecided items keep their full card with the
   decision form in view, now under their line.
 - Affects: none (screen layout and wording; verdicts, the report, the audit log and

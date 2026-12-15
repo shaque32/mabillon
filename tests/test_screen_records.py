@@ -945,7 +945,7 @@ def test_the_failed_checks_records_sit_under_the_line_it_failed_on(app, conn) ->
     (failed,) = [ln for ln in _lines(body) if "Contradicted by the records" in ln]
     assert "Records the failed check cites (2)" in failed and "item1.xlsx" in failed
     assert "Assumption:" not in body.split("<section class='truths'>", 1)[1]
-    assert "under the line it failed on, is the evidence" in body
+    assert "under the line it failed on, are the evidence" in body
 
 
 def test_the_why_lines_show_under_the_verdict_and_backed_parts_fold(app, conn) -> None:
@@ -1001,3 +1001,15 @@ def test_a_counsel_review_says_counsel_not_an_expert() -> None:
     )
     words = _text(review_words(db, SimpleNamespace(id="ev:1")))  # type: ignore[arg-type]
     assert words == "Accepted by counsel Lee, not an expert: “fits the timeline”"
+
+
+def test_a_backed_part_folds_only_on_the_tier_after_the_quoted_assumption() -> None:
+    from ui.pages import BACKED
+
+    assert BACKED.match("Rule 2: 'A sent it' covered at tier derived by check c1")
+    assert BACKED.match("Rule 2: 'A sent it' covered at tier confirmed by ev:1")
+    assert not BACKED.match("Rule 2: 'A sent it' covered at tier ai_reviewed by ev:1")
+    # the assumption's own words never count as its tier
+    assert not BACKED.match(
+        "Rule 2: 'covered at tier observed by x' covered at tier inferred by ev:2"
+    )

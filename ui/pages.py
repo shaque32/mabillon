@@ -1660,10 +1660,14 @@ def flags_overview(conn: sqlite3.Connection) -> str:
     )
 
 
+COUNSEL_GROUP = "Accepted by counsel, awaiting your decision"
+
+
 def _groups(st: ClaimState) -> list[tuple[str, list[EvidenceItem]]]:
     groups: dict[str, list[EvidenceItem]] = {
         CONTRADICTION_FOUND: [],
         "AI-accepted, awaiting your decision": [],
+        COUNSEL_GROUP: [],
         "Supporting, not reviewed": [],
         "Contradicting or complicating": [],
         "Dismissed by the AI reviewer, not reviewed by you": [],
@@ -1681,6 +1685,9 @@ def _groups(st: ClaimState) -> list[tuple[str, list[EvidenceItem]]]:
             groups["Contradicting or complicating"].append(x)
         elif x.status == EvidenceStatus.AI_ACCEPTED:
             groups["AI-accepted, awaiting your decision"].append(x)
+        elif x.status == EvidenceStatus.COUNSEL_ACCEPTED:
+            # counsel's acceptance is work product, never an expert's: it waits for the expert
+            groups[COUNSEL_GROUP].append(x)
         elif x.status == EvidenceStatus.DISMISSED:
             groups["Dismissed by the AI reviewer, not reviewed by you"].append(x)
         else:
@@ -1792,15 +1799,21 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
         # a check on a listed line draws its records under that line (_failed_check_records);
         # any other check's records are drawn below, under Evidence
         listed = {a.id for a in st.assumptions}
-        where = (
-            "under the line it failed on"
-            if all(ch.assumption_id in listed for ch in failed_checks)
-            else "below"
-        )
+        on_line = [ch.assumption_id in listed for ch in failed_checks]
+        if not failed_checks:  # no failed check cites anything: no evidence to point to
+            pointer = "The model was not asked to label any evidence."
+        else:
+            if all(on_line):
+                where = "under the line it failed on" if len(on_line) == 1 else "under its line"
+            elif any(on_line):
+                where = "under its line, or below where it has none"
+            else:
+                where = "below"
+            verb = "are" if what == "The records that check cites" else "is"
+            pointer = f"{what}, {where}, {verb} the evidence; the model was not asked to label any."
         lead.append(
             "<p class='muted'>A check on the phone records failed on a core part of this claim, "
-            "so the verdict rules contradict it whatever the evidence says. "
-            f"{what}, {where}, is the evidence; the model was not asked to label any.</p>"
+            f"so the verdict rules contradict it whatever the evidence says. {pointer}</p>"
         )
         ev.append(_failed_check_records(conn, st, nested=under))
     elif st.unlabeled:
@@ -1883,7 +1896,18 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
 
     # in the page's order: the lines as "What has to be true" lists them, then each line's
     # groups in their usual order, so "the item above" is above
-    for a in sorted(st.assumptions, key=lambda a: not a.is_core):
+    in_order = sorted(st.assumptions, key=lambda a: not a.is_core)
+    # a contradiction waiting for the expert's confirmation (rule 1b) led the old Evidence
+    # list; under the lines it can sit low, so the lead links to the first one
+    waiting = dict(groups).get(CONTRADICTION_FOUND, [])
+    if waiting:
+        rank = {a.id: i for i, a in enumerate(in_order)}
+        first = min(waiting, key=lambda x: rank.get(x.assumption_id or "", len(rank)))
+        lead.append(
+            f"<p class='ev-review'><strong>{e(CONTRADICTION_FOUND)} ({len(waiting)}):</strong> "
+            f"<a href='#{e(first.id)}'>go to the first</a>.</p>"
+        )
+    for a in in_order:
         for title, group in groups:
             mine = [x for x in group if x.assumption_id == a.id]
             if not mine:
@@ -1909,8 +1933,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             around=around,
         )
         note = (
-            f"<p class='muted cited-note'>{how}{' ' if how else ''}Each item's Details fold "
-            "gives the values as exported.</p>"
+            f"<p class='muted cited-note'>{how}{' ' if how else ''}Each card's fold gives the "
+            "values as exported.</p>"
         )
     truths = _must_be_true(
         conn,
@@ -1919,9 +1943,10 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
         under=under,
         lead="".join(lead),
     )
-    if not truths:  # no assumptions: the evidence and the note stand on their own
-        ev[:0] = lead
-    out.insert(truths_at, truths + note)
+    if truths:
+        out.insert(truths_at, truths + note)
+    else:  # no assumptions: the lead and the note go with the cards, under Evidence
+        ev[:0] = [*lead, note]
     if any(ev):
         out.append("<h2 id='evidence'>Evidence</h2>")
         out.extend(ev)
@@ -2171,6 +2196,9 @@ def _conversation_link(row: screen_records.Row) -> str | None:
     return link("/selection/context", id=row.record_id)
 
 
+BACKED = re.compile(r"Rule 2: '.*' covered at tier (?:observed|derived|confirmed) by ", re.S)
+
+
 def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     """Why the verdict: one plain line per reason (core/report/why.py), then the reasons exactly
     as the rules stored them, with the rule version and run, folded as Technical details."""
@@ -2195,13 +2223,11 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     # says a part is backed, and by what, repeats that part's line under "What has to be true"
     # ("Records found"): those fold, and the reasons as the rules stored them stay one click away
     def backed(ln: why.Line) -> bool:
-        # only parts backed by the records or by an expert; a part the AI reviewer or counsel
-        # covered, or one only inferred, stays in view because that is what the reader must weigh
-        return all(
-            r.startswith("Rule 2:")
-            and any(f" covered at tier {t}" in r for t in ("observed", "derived", "confirmed"))
-            for r in ln.reasons
-        )
+        # only parts backed by the records or by an expert, and only while the checklist shows
+        # that coverage (it does while the decision is current); a part the AI reviewer or
+        # counsel covered, or one only inferred, stays in view: that is what the reader weighs.
+        # The tier is read after the quoted assumption, whose own text could hold the words.
+        return not st.stale and all(BACKED.match(r) for r in ln.reasons)
 
     shown = [ln for ln in plain if not backed(ln)] or plain
     folded = [ln for ln in plain if ln not in shown]
