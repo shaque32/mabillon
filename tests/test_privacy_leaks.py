@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -455,34 +456,140 @@ def test_a_cloud_case_sends_only_to_anthropic_exactly_what_it_logged_first(tmp_p
     assert verify_chain(conn)
 
 
-def test_the_cloud_client_ignores_a_certificate_file_named_in_the_environment(monkeypatch):
-    """SSL_CERT_FILE lets whoever sets it choose which certificates the connection trusts, so a
-    proxy could read the requests. The client is built without it (a missing file named there
-    would stop the SDK's default client from building at all)."""
-    pytest.importorskip("anthropic")
-    monkeypatch.setenv("SSL_CERT_FILE", str(ROOT / "no-such-folder" / "proxy-ca.pem"))
-    monkeypatch.setenv("SSL_CERT_DIR", str(ROOT / "no-such-folder"))
+API_HOST = "api.anthropic.com"
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+
+
+def _inspecting_proxy_certificates(folder: Path) -> tuple[Path, Path, Path]:
+    """A certificate authority of the kind an inspecting proxy installs, and a certificate it
+    signed for api.anthropic.com: (authority, certificate, private key) as PEM files."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.datetime.now(datetime.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Inspecting proxy test CA")])
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+            critical=True,
+        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    key = ec.generate_private_key(ec.SECP256R1())
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, API_HOST)]))
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(API_HOST)]), False)
+        .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    paths = (folder / "proxy-ca.pem", folder / "api.pem", folder / "api.key")
+    paths[0].write_bytes(ca.public_bytes(pem))
+    paths[1].write_bytes(leaf.public_bytes(pem))
+    paths[2].write_bytes(
+        key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    return paths
+
+
+def test_a_certificate_named_in_ssl_cert_file_never_lets_a_proxy_read_a_request(
+    monkeypatch, tmp_path
+):
+    """SSL_CERT_FILE and SSL_CERT_DIR let whoever sets them choose which certificates the
+    connection trusts. Here they name an inspecting proxy's authority, and api.anthropic.com
+    resolves to a stand-in server on this computer holding a certificate that authority signed.
+    The client must refuse it at the handshake, so the stand-in never reads a request; the
+    call fails as a pause, never silently. (With the library's own default context the
+    handshake goes through and the request arrives: the check this guards.)"""
+    anthropic = pytest.importorskip("anthropic")
+    ca, cert, key = _inspecting_proxy_certificates(tmp_path)
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    for name in PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(cert, key)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(15)
+    port = listener.getsockname()[1]
+    read: list[bytes] = []
+
+    def stand_in() -> None:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(10)
+            try:
+                with server_context.wrap_socket(conn, server_side=True) as tls:
+                    read.append(tls.recv(4096))  # only after the client trusted the handshake
+            except OSError:
+                pass  # the client refused the certificate
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        if host == API_HOST:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    thread = threading.Thread(target=stand_in, daemon=True)
+    thread.start()
     model = cloud_llm.ClaudeModel(cloud_llm.CloudConfig(api_key="sk-ant-test"))
-    model.prepare()  # builds the client; a CloudError here means the variable was read
+    try:
+        with pytest.raises(anthropic.APIConnectionError):
+            model._get_client().messages.create(
+                model=cloud_llm.DEFAULT_MODEL,
+                max_tokens=1,
+                messages=[{"role": "user", "content": "canary"}],
+            )
+    finally:
+        thread.join(20)
+        listener.close()
+    assert read == []
 
 
 def test_the_cloud_client_trusts_the_computers_certificate_store():
-    """The docs say certificates come from the computer's own store. httpx2 before 2.3 used a
-    bundled certifi file instead, so pyproject.toml asks for 2.3 or later; on a Mac or Windows
-    PC the context the client builds is the operating system's (truststore)."""
+    """On a Mac or Windows PC the connection uses the operating system's verifier
+    (truststore); elsewhere a context that checks the chain and the host name."""
     pytest.importorskip("anthropic")
-    import importlib.metadata
     import platform
 
-    import httpx2
-
-    major, minor = (int(part) for part in importlib.metadata.version("httpx2").split(".")[:2])
-    assert (major, minor) >= (2, 3)
-    context = httpx2.create_ssl_context(trust_env=False)
+    context = cloud_llm.tls_context()
     if platform.system() in ("Windows", "Darwin"):
         import truststore
 
         assert isinstance(context, truststore.SSLContext)
+    else:
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
 
 def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):

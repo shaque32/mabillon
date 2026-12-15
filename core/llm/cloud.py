@@ -10,13 +10,13 @@ the assumption, one record, its nearby messages and the claim). Never an input f
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
 
-Certificates come from the computer's own store (httpx2 2.3 or later, pinned in pyproject.toml:
-earlier ones used a bundled certifi file), never from SSL_CERT_FILE or SSL_CERT_DIR, which any
-program this account runs can set. That moves the choice of which inspecting proxy
-may read the requests from the user account to whoever administers the computer; it does not
-stop one the computer itself trusts (a managed lab PC with TLS inspection). A proxy set in
-HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the tunnel request); a plain
-tunnel carries the TLS connection to the API unread.
+Certificates come from the computer's own store (tls_context: the operating system's verifier
+on a Mac or Windows PC, OpenSSL's compiled-in locations on Linux), never from SSL_CERT_FILE or
+SSL_CERT_DIR, which any program this account runs can set. That moves the choice of which
+inspecting proxy may read the requests from the user account to whoever administers the
+computer; it does not stop one the computer itself trusts (a managed lab PC with TLS
+inspection). A proxy set in HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the
+tunnel request); a plain tunnel carries the TLS connection to the API unread.
 
 The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
 ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
@@ -44,6 +44,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
+import ssl
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -131,6 +133,38 @@ RETRY_STATUS = frozenset({408, 409, 429})
 # The loggers that can carry a request's or an answer's body: the SDK's own, and its HTTP
 # client's under either name (httpx, or httpx2 in newer SDKs) with the transport below it.
 SDK_LOGGERS = ("anthropic", "httpx", "httpx2", "httpcore", "httpcore2")
+
+
+# Where a Linux computer keeps its certificate authorities when OpenSSL's compiled-in paths are
+# missing (some Python builds): the usual distribution bundles.
+LINUX_CA_FILES = (
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Alpine
+    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+)
+
+
+def tls_context() -> ssl.SSLContext:
+    """The certificates the cloud connection trusts: the computer's own store, never a file or
+    folder named in SSL_CERT_FILE or SSL_CERT_DIR (any program on the account can set those to
+    let a proxy read the requests). Built here rather than left to the HTTP library, whose
+    choice differs between versions (certifi before httpx2 2.3; on Linux, truststore reads both
+    variables at every handshake)."""
+    if platform.system() in ("Windows", "Darwin"):
+        import truststore  # the operating system's verifier; comes with httpx2 2.3 and later
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
+    # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*.
+    paths = ssl.get_default_verify_paths()
+    cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
+    capath = paths.openssl_capath if os.path.isdir(paths.openssl_capath) else None
+    if not cafile and not capath:
+        cafile = next((f for f in LINUX_CA_FILES if os.path.isfile(f)), None)
+    if not cafile and not capath:
+        raise ssl.SSLError("no certificate store found on this computer")
+    context.load_verify_locations(cafile, capath)
+    return context
 
 
 def quiet_sdk_logs() -> None:
@@ -358,10 +392,11 @@ class ClaudeModel:
                     base_url=self.cfg.base_url,
                     timeout=REQUEST_TIMEOUT_SECONDS,
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
-                    # trust_env=False: certificates from the computer's own store, never
-                    # SSL_CERT_FILE or SSL_CERT_DIR (any program on the account can set them).
-                    # The SDK's client still takes HTTPS_PROXY (see the module docstring).
-                    http_client=anthropic.DefaultHttpxClient(trust_env=False),
+                    # Certificates from the computer's own store (tls_context), never
+                    # SSL_CERT_FILE or SSL_CERT_DIR; trust_env=False keeps the HTTP library
+                    # from reading them too. The SDK's client still takes HTTPS_PROXY (see the
+                    # module docstring).
+                    http_client=anthropic.DefaultHttpxClient(trust_env=False, verify=tls_context()),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(

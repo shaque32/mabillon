@@ -9,9 +9,12 @@
     WARNING before the client is built and before every send.
   - Certificates: the SDK's client trusted a certificate file or folder named in
     `SSL_CERT_FILE` or `SSL_CERT_DIR`, which any program on the account can set to let a proxy
-    read the requests. The client is now built with `trust_env=False`, and the `cloud` and `bench`
-    extras ask for `httpx2>=2.3` (earlier versions, which anthropic 1.x allows, used a bundled
-    certifi file), so certificates come from the computer's own store. That moves the choice of an inspecting proxy from the user account
+    read the requests. The client now gets its certificates from `tls_context()` in
+    `cloud.py`: the operating system's verifier (truststore) on a Mac or Windows PC, OpenSSL's
+    compiled-in locations on Linux, and `trust_env=False` keeps the HTTP library from reading
+    the variables. Left to the library this varied by version (httpx2 before 2.3 used a bundled
+    certifi file; on Linux, truststore reads both variables at each handshake), so the choice
+    is made in Mabillon's code; the `cloud` extra names `truststore` and `httpx2>=2.3`. That moves the choice of an inspecting proxy from the user account
     to whoever administers the computer; it does not stop a proxy the computer itself trusts (a
     managed lab PC with TLS inspection can still read requests). A proxy in `HTTPS_PROXY` is
     still used, on anthropic 1.x (a test checks the tunnel request; an SDK major bump must pass
@@ -26,8 +29,11 @@
 - Verified: new `tests/test_privacy_leaks.py` (7 tests, 8 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the log, logger-level and certificate tests fail, and pass
   with the fix; the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
-  api.anthropic.com; the store test checks httpx2 is 2.3 or later and, on a Mac or Windows PC,
-  that the context is the operating system's (truststore). The others check behavior that already held and now has a test: (a) an
+  api.anthropic.com; a handshake test names an inspecting proxy's authority in both variables and
+  points api.anthropic.com at a stand-in holding a certificate it signed: the client refuses the
+  handshake and the stand-in reads nothing (with the library's default context, or truststore on
+  Linux, the request arrives, checked 2026-12-15); the store test checks the context is
+  truststore on a Mac or Windows PC. The others check behavior that already held and now has a test: (a) an
   encrypted case on this computer, through the real screen server: three uploads, claims, a full
   audit, every page, report and bug report, lock, with an API key in the environment and in
   `~/.mabillon/cloud.json`: no socket connect or name lookup except the screen's own, no cloud
