@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import html
 import http.client
+import inspect
 import json
 import logging
 import os
@@ -622,7 +623,7 @@ def test_an_empty_or_unhashed_compiled_store_falls_back_to_the_distribution_bund
     """Some Python builds name a bundle file that is empty or missing and a folder with no
     hash links; the context then loads the first non-empty distribution bundle instead."""
     real = ssl.get_default_verify_paths()
-    bundle = real.openssl_cafile if os.path.getsize(real.openssl_cafile or os.devnull) else None
+    bundle = real.openssl_cafile if cloud_llm._nonempty_file(real.openssl_cafile) else None
     bundle = bundle or next(f for f in cloud_llm.LINUX_CA_FILES if os.path.isfile(f))
     empty = tmp_path / "empty.pem"
     empty.write_text("")
@@ -633,6 +634,36 @@ def test_an_empty_or_unhashed_compiled_store_falls_back_to_the_distribution_bund
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: fake)
     monkeypatch.setattr(cloud_llm, "LINUX_CA_FILES", (str(empty), bundle))
     assert cloud_llm.tls_context().cert_store_stats()["x509_ca"] > 0
+
+
+@pytest.mark.skipif(
+    __import__("platform").system() in ("Windows", "Darwin"), reason="the Linux store lookup"
+)
+def test_a_bundle_that_will_not_load_falls_through_to_the_next(monkeypatch, tmp_path):
+    """A non-empty bundle that holds no certificate (a broken or half-written file) makes
+    OpenSSL refuse it; the context moves on to the next distribution bundle, not to an error."""
+    real = ssl.get_default_verify_paths()
+    good = real.openssl_cafile if cloud_llm._nonempty_file(real.openssl_cafile) else None
+    good = good or next(f for f in cloud_llm.LINUX_CA_FILES if cloud_llm._nonempty_file(f))
+    junk = tmp_path / "junk.pem"
+    junk.write_text("not a certificate\n")
+    fake = real._replace(openssl_cafile=str(junk), openssl_capath=str(tmp_path / "missing"))
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: fake)
+    monkeypatch.setattr(cloud_llm, "LINUX_CA_FILES", (str(junk), good))
+    assert cloud_llm.tls_context().cert_store_stats()["x509_ca"] > 0
+
+
+def test_the_sdk_records_no_traces_even_when_the_environment_asks_for_content(monkeypatch):
+    """SDKs from 1.14 can put each request's messages (case excerpts) on OpenTelemetry traces
+    when the environment asks for it; the client Mabillon builds has tracing turned off."""
+    anthropic = pytest.importorskip("anthropic")
+    monkeypatch.setenv("ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE", "content")
+    model = cloud_llm.ClaudeModel(cloud_llm.CloudConfig(api_key="sk-ant-test"))
+    client = model._get_client()  # builds the client; makes no call
+    if "open_telemetry" not in inspect.signature(anthropic.Anthropic.__init__).parameters:
+        assert not hasattr(client, "_open_telemetry")  # an SDK with no tracing at all
+        return
+    assert client._open_telemetry["traces"]["enabled"] is False
 
 
 def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):

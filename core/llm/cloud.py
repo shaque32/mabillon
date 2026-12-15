@@ -176,17 +176,36 @@ def tls_context() -> ssl.SSLContext:
         import truststore  # the operating system's verifier; comes with httpx2 2.3 and later
 
         return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
-    # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*.
+    # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*;
+    # then each distribution bundle, in case those are missing, empty or unreadable.
     paths = ssl.get_default_verify_paths()
     cafile = paths.openssl_cafile if _nonempty_file(paths.openssl_cafile) else None
     capath = paths.openssl_capath if _hashed_folder(paths.openssl_capath) else None
-    if not cafile:
-        cafile = next((f for f in LINUX_CA_FILES if _nonempty_file(f)), None)
-    if not cafile and not capath:
-        raise ssl.SSLError("no certificate store found on this computer")
-    context.load_verify_locations(cafile, capath)
-    return context
+    attempts = [(cafile, capath)] if cafile else []
+    attempts += [(f, capath) for f in LINUX_CA_FILES if _nonempty_file(f)]
+    if capath:
+        attempts.append((None, capath))
+    for bundle, folder in attempts:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
+        try:
+            context.load_verify_locations(bundle, folder)
+        except ssl.SSLError:
+            continue  # a bundle that holds no certificate: try the next one
+        return context
+    raise ssl.SSLError("no certificate store found on this computer")
+
+
+def _no_tracing(anthropic: Any) -> dict[str, Any]:
+    """SDKs from 1.14 record OpenTelemetry traces, and ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE
+    set to content puts the messages (case excerpts) on them, for any tracer the process has.
+    Turned off where the SDK has the option; older SDKs record no traces."""
+    import inspect
+
+    try:
+        params = inspect.signature(anthropic.Anthropic.__init__).parameters
+    except (TypeError, ValueError):  # a stand-in SDK with no readable signature
+        return {}
+    return {"open_telemetry": False} if "open_telemetry" in params else {}
 
 
 def quiet_sdk_logs() -> None:
@@ -419,6 +438,7 @@ class ClaudeModel:
                     # from reading them too. The SDK's client still takes HTTPS_PROXY (see the
                     # module docstring).
                     http_client=anthropic.DefaultHttpxClient(trust_env=False, verify=tls_context()),
+                    **_no_tracing(anthropic),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(

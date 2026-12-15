@@ -12,8 +12,8 @@
     read the requests. The client now gets its certificates from `tls_context()` in
     `cloud.py`: the operating system's verifier (truststore) on a Mac or Windows PC, OpenSSL's
     compiled-in locations on Linux (the distribution bundle when those are missing or
-    empty), and `trust_env=False` keeps the HTTP library from reading
-    the variables. Left to the library this varied by version (httpx2 before 2.3 used a bundled
+    empty, or a bundle OpenSSL will not load, the next one), and `trust_env=False` keeps the
+    HTTP library from reading the variables. Left to the library this varied by version (httpx2 before 2.3 used a bundled
     certifi file; on Linux, truststore reads both variables at each handshake), so the choice
     is made in Mabillon's code; the `cloud` extra names `truststore` and `httpx2>=2.3`. That moves the choice of an inspecting proxy from the user account
     to whoever administers the computer; it does not stop a proxy the computer itself trusts (a
@@ -21,6 +21,10 @@
     still used, on anthropic 1.x (a test checks the tunnel request; an SDK major bump must pass
     it). Checked at this PR's head from the cloud container, keyless: a send answers 401 and
     GET / answers 404 from api.anthropic.com, so the run path still reaches the API.
+  - Traces: anthropic 1.14 and later can record OpenTelemetry traces, and with
+    `ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE=content` in the environment put each
+    request's messages on them for any tracer the process has. The client is now built with
+    `open_telemetry=False` where the SDK has the option (older 1.x SDKs record no traces).
   - `core/support/errors.py`: its docstring said Mabillon writes no log file; it now names the
     apps' Mabillon.log and what goes in it.
   - CI installs the `cloud` extra, so the tests that drive the real SDK (on a stand-in
@@ -29,7 +33,7 @@
   - `tests/test_govdoc.py`'s guard against network imports in `core/` now allows exactly one:
     `ssl` in `core/llm/cloud.py`, for `tls_context()`; any other is still refused.
 - Where: PR #296
-- Verified: new `tests/test_privacy_leaks.py` (8 tests, 9 cases; Linux, Python 3.13, anthropic 1.17.0,
+- Verified: new `tests/test_privacy_leaks.py` (10 tests, 11 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the debug log case, the logger-level test and the certificate
   test fail, and pass with the fix (the info log case passed already: at INFO neither library
   logs a body; it guards against that changing); the proxy test checks the client still asks HTTPS_PROXY for a tunnel to
@@ -37,7 +41,9 @@
   points api.anthropic.com at a stand-in holding a certificate it signed: the client refuses the
   handshake and the stand-in reads nothing (with the library's default context, or truststore on
   Linux, the request arrives, checked 2026-12-15); the store test checks the context is
-  truststore on a Mac or Windows PC. The others check behavior that already held and now has a test: (a) an
+  truststore on a Mac or Windows PC; on Linux, an empty, unhashed or unloadable compiled-in store
+  falls through to a distribution bundle, and with the content mode set the built client's
+  traces are off (both fail on the code before the fix). The others check behavior that already held and now has a test: (a) an
   encrypted case on this computer, through the real screen server: three uploads, claims, a full
   audit, every page, report and bug report, lock, with an API key in the environment and in
   `~/.mabillon/cloud.json`: no socket connect or name lookup except the screen's own, no cloud
@@ -64,8 +70,8 @@
   Mabillon.log on the delete list; the byte-for-byte cloud test)
 - Status doc: pending: section 5 (External services), under the #68 line add: "The cloud client
   trusts only the computer's own certificate store, never SSL_CERT_FILE or SSL_CERT_DIR, and uses
-  a proxy set in HTTPS_PROXY; the SDK's debug logging is held off, so no request body reaches
-  the app's log (#296, `tests/test_privacy_leaks.py`)." Section 8, item 7 (Pilot support):
+  a proxy set in HTTPS_PROXY; the SDK's debug logging and its OpenTelemetry tracing are held
+  off, so no request body reaches the app's log or a trace (#296, `tests/test_privacy_leaks.py`)." Section 8, item 7 (Pilot support):
   replace "Recent unexpected errors are kept in memory only, without messages; no log file." with
   "Recent unexpected errors are kept in memory only, without messages. With no console, what
   Mabillon prints goes to a Mabillon.log (on Windows Mabillon writes it, in
