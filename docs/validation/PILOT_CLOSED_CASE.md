@@ -29,24 +29,27 @@ outside the pilot without Arsh's written OK.
    document, but never drop one because it looks hard. Claims you cannot answer stay in, marked
    Not examined in step 3. Do not run the audit.
 3. **Write your answer sheet before any verdict exists.** Copy `answer-sheet-template.csv`
-   (section 5). For each claim give Supported, Contradicted, Unproven or Not examined, from your
+   (section 5) to `answers.csv`. For each claim give Supported, Contradicted, Unproven or Not examined, from your
    earlier report and notes (you may re-read the records; never Mabillon's output), how sure you
    are (certain or judgment call), and for Supported or Contradicted the records you relied on,
    in your own tool's terms. The sheet stays on your computer.
 4. **Seal it.** Compute its SHA-256 (`shasum -a 256 answers.csv` on a Mac,
    `Get-FileHash answers.csv -Algorithm SHA256` on Windows) and send only the hash, the claim
    count and the date to the team by the agreed route. The team records when it arrived. This
-   shows the answers came before the run. Do not edit the sheet after sealing; a correction is a
-   new row in a separate file, sealed the same way, and both are reported.
-5. **Run the audit** with its defaults. Before reviewing anything, write Mabillon's verdict for
-   each claim in the sheet's `mabillon_unreviewed` column (from the Claims page or the report).
-   Then review as you normally would, and write the verdicts after your review in
+   shows the answers came before the run. `answers.csv` is never opened for editing again; a
+   correction is a new file, sealed the same way, and both are reported.
+5. **Run the audit** with its defaults. Make `comparison.csv`: a copy of `answers.csv`'s rows
+   with `comparison-template.csv`'s four extra columns, and work only there. Before reviewing anything,
+   write Mabillon's verdict for each claim in `mabillon_unreviewed` (from the Claims page or the
+   report). Then review as you normally would, and write the verdicts after your review in
    `mabillon_after_review`. Note your review time.
-6. **Look again at every disagreement** where either side said Supported or Contradicted and the
+6. **Check the seal.** Hash `answers.csv` again and report whether it still matches the hash you
+   sent. A mismatch is reported, and that case's result is not counted.
+7. **Look again at every disagreement** where either side said Supported or Contradicted and the
    other did not agree. Mark each: (a) Mabillon was wrong, (b) my earlier answer was wrong, or
    (c) both readings are defensible. For (a), describe the kind of problem without content (for
    example "sender read wrong in a group chat", "time zone", "wrong record cited").
-7. **Count and send** (section 4), with the pilot feedback form (`docs/PILOT_FEEDBACK_FORM.md`).
+8. **Count and send** (section 4), with the pilot feedback form (`docs/PILOT_FEEDBACK_FORM.md`).
 
 ## 3. Measures and stop rules (fixed before any case is run)
 Every claim in the list is scored. Counted from the unreviewed verdicts (the comparison that is
@@ -72,14 +75,15 @@ allows a false Supported rate of up to about 9% (Wilson 95% upper bound): a clea
 gate, not an error rate.
 
 ## 4. What the team receives (and never receives)
-Receives: the sealed hash and its date; per case, the 3 by 3 tables (examiner answer by Mabillon
+Receives: the sealed hash, its date, and whether it still matched after the run; per case, the 3 by 3 tables (examiner answer by Mabillon
 verdict), unreviewed and after review; the not-examined count; disagreements by category and
 kind; review time; Mabillon version, rule version and model mode; the feedback form.
 Never: claim text, records, names, numbers, quotes, screenshots, the answer sheet, the case
 database or the report. A screen share showing evidence is not part of this protocol.
 
-## 5. Answer sheet columns
-`answer-sheet-template.csv`: `para_no, claim_id, examiner_answer, confidence, examiner_records,
-mabillon_unreviewed, mabillon_after_review, disagreement_category, problem_kind`. Answers use the
-words Supported, Contradicted, Unproven, Not examined. The first five columns are filled and
-sealed before the run.
+## 5. Sheets
+- `answer-sheet-template.csv` (sealed before the run): `para_no, claim_id, examiner_answer,
+  confidence, examiner_records`. Answers use the words Supported, Contradicted, Unproven, Not
+  examined; confidence is certain or judgment call.
+- `comparison-template.csv` (filled after the run, in a copy): the same five columns, then
+  `mabillon_unreviewed, mabillon_after_review, disagreement_category, problem_kind`.

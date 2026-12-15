@@ -544,6 +544,7 @@ def test_pass_2_is_compared_claim_by_claim(scored, tmp_path):
         run / "results.zip", base / "keys", base / "dump", tmp_path / "out", run / "results.zip"
     )
     assert s["repeat"]["same"]["k"] == 3 and s["repeat"]["same"]["n"] == 3
+    assert s["pass_2_r1"]["false_supported"]["k"] == 0  # the same run: no new error
     assert s["v4_bars"]["6"]["pass"] is True
     assert set(s["v4_bars"]["6"]["by_type"]) == {r["type"] for r in s["r1"]["per_claim"].values()}
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
@@ -1025,7 +1026,9 @@ def test_v5_and_v6_print_bar_4_in_decision_a_wording():
     ("decided", "supported", "contradicted", "passes"),
     [
         ((18, 100), 40, 60, True),  # lower bound 11.7%
-        ((16, 100), 40, 60, True),  # lower bound 10.1%: just above
+        ((17, 100), 40, 60, True),  # lower bound 10.89%: just above 10 of 99 (10.10%)
+        # lower bound 10.095%: rounds to 10.1% for display, but is not above 10 of 99
+        ((16, 100), 40, 60, False),
         ((15, 100), 40, 60, False),  # lower bound 9.3%: a gain inside the noise
         ((10, 99), 37, 62, False),  # v5 itself
         ((30, 80), 29, 51, False),  # high recall, but a key short of 30 Supported
@@ -1045,10 +1048,11 @@ def test_the_v6_plan_is_printed_and_an_unknown_plan_is_refused(scored, tmp_path)
     s = score_hickman.score(
         run / "results.zip", base / "keys", base / "dump", tmp_path / "out", plan="v6"
     )
-    assert s["plan"] == "v6" and "10" in s["plan_bars"]
-    assert s["plan_bars"]["10"]["pass"] is False  # a three-claim key cannot pass bar 10
+    assert s["plan"] == "v6" and "10" in s["bars"]
+    assert s["bars"]["10"]["pass"] is False  # a three-claim key cannot pass bar 10
+    assert "v4_bars" not in s  # one bar 4 only, in the plan's wording
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
-    assert "## Validation v6 bars (eval/validation/PREREGISTERED_v6.md)" in md
+    assert "## Validation v6 bars (v6 draft pre-registration, not yet signed;" in md
     assert "Validation v4 bars" not in md
     assert "| 10 |" in md and "Decided recall" in md
     with pytest.raises(SystemExit, match="unknown plan"):
@@ -1056,3 +1060,35 @@ def test_the_v6_plan_is_printed_and_an_unknown_plan_is_refused(scored, tmp_path)
             run / "results.zip", base / "keys", base / "dump", tmp_path / "out2", plan="v7"
         )
     assert not (tmp_path / "out2").exists()  # refused before anything is written
+
+
+def test_v5_and_v6_hold_bars_1_and_3_to_pass_2_as_well():
+    # PREREGISTERED_v5.md: bar 1 is 0 "in both passes" and pass 2 is scored for bars 1 to 3
+    result = _bars_input((20, 99), 37, 62)
+    clean = {"k": 0, "n": 113, "rate": 0.0, "ci95": [0.0, 0.03], "claims": []}
+    result["pass_2_r1"] = {"false_supported": {**clean, "k": 1, "claims": ["X"]},
+                           "false_contradicted": clean}  # fmt: skip
+    for plan in ("v5", "v6"):
+        bars = score_hickman.plan_bars(result, plan)
+        assert bars["1"]["pass"] is False and "both passes" in bars["1"]["line"]
+        assert bars["3"]["pass"] is True
+    assert score_hickman.plan_bars(result, "v4")["1"]["pass"] is True  # v4 scored pass 1 only
+
+
+def test_pass_2_errors_count_against_gold_and_skip_missing_verdicts():
+    from core.contracts import ClaimType, GoldClaim, Verdict
+
+    def g(cid: str, v: Verdict) -> GoldClaim:
+        return GoldClaim(claim_id=cid, page=1, para_no=1, text="t",
+                         claim_type=ClaimType.COMMUNICATION, cross_device=False,
+                         gold_verdict=v, core_assumptions=(), key_evidence=(), trap=None,
+                         rationale="r", labeled_by="t",
+                         labeled_at="2026-12-15T00:00:00+00:00")  # fmt: skip
+
+    gold = [g("S", Verdict.SUPPORTED), g("C", Verdict.CONTRADICTED), g("U", Verdict.UNPROVEN)]
+    second = {"S": "contradicted", "C": "supported"}  # U has no verdict in pass 2
+    e = score_hickman._pass_2_errors(gold, second)
+    assert (e["false_supported"]["k"], e["false_supported"]["n"]) == (1, 2)
+    assert e["false_supported"]["claims"] == ["C"]
+    assert (e["false_contradicted"]["k"], e["false_contradicted"]["n"]) == (1, 2)
+    assert e["false_contradicted"]["claims"] == ["S"]

@@ -49,14 +49,17 @@ rules, not a model. The Opus row re-scores the stored database and predictions o
 
 `python -m eval.validation.score_hickman ... --plan v4|v5|v6` prints the bars of the
 pre-registration a run was registered under (default v4, every earlier output unchanged). v5 and
-v6 read bar 4 as decision A (no core assumption left open); v6 adds bar 10, decided recall with a
-Wilson 95% lower bound above 10% (v5 pass 1: 10 of 99) over a key with at least 30 Supported and
-30 Contradicted claims (Arsh's card, 2026-12-15). Scorer 1.7.0.
+v6 read bar 4 as decision A (no core assumption left open); v5 and v6 also hold bars 1 and 3 to pass 2's
+verdicts before review when `--repeat` gives it. v6 adds bar 10: decided recall whose Wilson 95%
+lower bound, unrounded, is above v5 pass 1's 10 of 99 (10.1%), over a key with at least 30
+Supported and 30 Contradicted claims (Arsh's card, 2026-12-15; the v6 plan is a draft until
+signed). Scorer 1.7.0.
 
 ## Pilot closed cases
 
 `PILOT_CLOSED_CASE.md`: how a pilot examiner compares Mabillon with closed cases they already
 worked, with answers sealed by hash before the run and only tallies leaving their computer.
+Draft, not yet run with an examiner.
 
 ## Protocol for a validation release (planned)
 
