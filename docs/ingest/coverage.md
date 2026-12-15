@@ -67,7 +67,7 @@ unread. It is not an error; the import still holds everything it could read.
 | `duplicate_column` | A second column for a time, text, party or duration field; only the first was read |
 | `merged_cells_not_filled` | Merged cells down text, time, attachment or flag columns; only the first row has the value |
 | `body_at_excel_cell_limit` | Text exactly 32,767 characters long, Excel's cell limit; it may be cut off |
-| `calls_with_extra_parties_dropped`, `messages_with_multiple_senders_first_kept`, `calls_party_unattributed`, `values_contradicting_stated_date_order` | Information a row held that the canonical record cannot carry |
+| `calls_with_extra_parties_dropped`, `messages_with_multiple_senders_first_kept`, `calls_party_unattributed`, `calls_with_no_party`, `values_contradicting_stated_date_order` | Information a row held that the canonical record cannot carry |
 
 Info codes include `category_not_imported` (Timeline, Locations and other categories Mabillon does
 not import), `categories_not_found` (the report has no section for chats, SMS, calls, contacts
