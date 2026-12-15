@@ -53,10 +53,15 @@ def _plain(s: str) -> str:
 
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every double-quoted span in the claim appears in the paragraph character for
-    character (line breaks, spacing and apostrophe style aside): a claim never quotes words
-    the document did not write."""
+    character (line breaks, spacing and apostrophe style aside, and the case of its first
+    letter, which a claim opening on the quote capitalizes): a claim never quotes words the
+    document did not write."""
     para = _plain(paragraph)
-    return all(_plain(m.group(1)) in para for m in _CLAIM_QUOTE.finditer(text))
+
+    def found(q: str) -> bool:
+        return q in para or (q[:1].swapcase() + q[1:]) in para
+
+    return all(found(_plain(m.group(1))) for m in _CLAIM_QUOTE.finditer(text))
 
 
 def span_in(span: str, paragraph: str) -> bool:

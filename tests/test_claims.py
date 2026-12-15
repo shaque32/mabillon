@@ -135,10 +135,18 @@ def test_claim_quoting_words_the_paragraph_did_not_write_is_dropped():
         ]
     }
     ex, _ = extractor(reply)
+    reply["claims"].append(
+        {
+            "text": '"U got the stuff?" was written by PETROV.',
+            "claim_type": "communication",
+            "span": span,
+        }
+    )  # a claim opening on the quote capitalizes it: kept
     kept = [c.text for c in ex.extract([para])]
     assert kept == [
         'On March 5, 2026, PETROV wrote to REYES "u got the stuff?".',
         "REYES didn't answer PETROV.",
+        '"U got the stuff?" was written by PETROV.',
     ]
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
 

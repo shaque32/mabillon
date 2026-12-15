@@ -7,19 +7,23 @@
   dropped (B3); and 51-54 proposals were typed communication/timing/count while saying more than
   the records show (B4). v1.1 keeps one record's details in one claim, never allows a claim that
   names its record only as "the message", "the call" or "that text", keeps qualifiers, scope and
-  negations, and types a claim by its strongest part. Only the prompt text changes; the
+  negations, and types a claim by its strongest part. In the signed file only the prompt text changes; the
   placeholder (`{paragraph}`) and output schema are unchanged. The recorded prompt version
-  (content hash) changes for every new claim proposal. Two code checks in
-  `core/claims/extract.py` follow (Claude review): a proposed claim whose double-quoted words are
-  not in its paragraph as written (spacing, line breaks and apostrophe style aside) is dropped
-  ("quote not verbatim in paragraph"), since v1.1 puts a message's quote in most communication
-  claims and a tidied quote would be tested in place of the document's words; and the claim
-  length limit rises from 600 to 1,500 characters, so a claim that keeps a long quote with its
-  parties and time is not dropped as "wrong shape".
+  (content hash) changes for every new claim proposal.
+  Unsigned code in the same PR, separate from the signed text (Claude review,
+  `core/claims/extract.py`): (1) a proposed claim whose double-quoted words are not in its
+  paragraph as written (spacing, line breaks, apostrophe style and the case of the quote's first
+  letter aside) is dropped, "quote not verbatim in paragraph", since v1.1 puts a message's quote
+  in most communication claims; (2) the claim length limit rises from 600 to 1,500 characters,
+  so a claim that keeps a long quote with its parties and time is not dropped as "wrong shape".
+  On the 1,026 development proposals of the 2026-12-15 check (two v1.0 passes on case01, 03-06,
+  plus x4a and x4b), (1) drops 0 (396 carry a quote; 4 that capitalize a quote opening the
+  claim are kept by the first-letter rule) and (2) alters 0 (no model claim reached 600).
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
   `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 79 passed,
-  including a tidied quote dropped and a 750-character quote kept (both fail before); tests
+  each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
+  kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.
   `make eval` identical to main apart from the build's dirty flag (claim proposal is not on
   the eval's scored path). No model call, $0. Cloud container, Linux x86_64, 2026-12-15.
