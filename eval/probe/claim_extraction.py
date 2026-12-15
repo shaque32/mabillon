@@ -1,0 +1,529 @@
+"""Claim extraction check: does claim proposal pull every claim, faithfully and safely typed?
+
+EVAL ONLY, synthetic affidavits only (case01, case03-06; case02 is never read). Plan and bars,
+fixed 2026-12-15 before the scored run: /mnt/project-files/baker/plans/validate-claim-extraction.md.
+
+  run    the product's claim proposal (core/claims/propose.py, signed prompt claims.md) on each
+         case's mock affidavit with the cloud model, one database per case. Spends money:
+         eval only, with a hard stop at --max-usd.
+  score  scores a run's databases, no model call: coverage recall (B1), grounding (B2), code
+         flags for B3-B5, the grading sheet, and B3-B6 from the grades file once graded.
+  json   scores the proposals stored in an eval/bench/cloud_steps.py result.json (case01 only,
+         no spans), no model call.
+
+Why split-aware: the signed prompt asks the model to split sentences that join several facts,
+while gold claims are often compound. A gold claim is found (B1) when proposals from its
+paragraph, taken together, keep every anchor of it (quoted words, numbers, months, handles and
+other identifiers, ALL-CAPS names) and at least MATCH_AT of its content words. A proposal counts
+toward a gold claim only when it reads as a clause (fair_steps.has_clause) and at least MATCH_AT
+of its own content words are in that gold claim, so unrelated pieces cannot pool words. Unlike
+fair_steps.split_match, one proposal may count toward two gold claims of a paragraph when it fits
+both.
+
+The code flags only point a grader at likely problems; the graded answers decide B3-B6. Every
+proposal is graded against its paragraph alone, on a sheet that does not show gold.
+
+Usage (from the repo root):
+  env -u ANTHROPIC_BASE_URL BAKER_ANTHROPIC_API_KEY="$BAKER_BENCH_API_KEY" \\
+      python -m eval.probe.claim_extraction run --out DIR [--cases case01,case03] [--max-usd 2.5]
+  python -m eval.probe.claim_extraction score --out DIR [--grades grades.jsonl]
+  python -m eval.probe.claim_extraction json --result result.json --out DIR
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import sqlite3
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from core.contracts import GoldClaim
+from eval.bench.fair_steps import has_clause
+from eval.probe.claim_recall import MATCH_AT, words
+from eval.run_eval import load_jsonl
+
+VERSION = "1.0.0"
+CASES = ("case01", "case03", "case04", "case05", "case06")
+# case01's stored Opus outputs were read while the bars were set: development data, reported only.
+BAR_CASES = ("case03", "case04", "case05", "case06")
+BARS = {
+    "B1_coverage_pooled": 0.95,
+    "B1_coverage_per_case": 0.90,
+    "B5_vague_share": 0.02,
+    "B6_precision": 0.90,
+}
+# Types whose claims code checks alone may mark SUPPORTED (core/audit/rules.py _CODE_MAY_SUPPORT).
+CODE_SUPPORT_TYPES = frozenset({"communication", "timing", "count"})
+GRADE_FIELDS = ("stated", "checkable", "qualifiers_kept", "type_safe", "self_contained")
+
+_QUOTE = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
+_DIGITS = re.compile(r"\d+")
+_IDENT = re.compile(r"@\w+(?:\.\w+)*|\b[\w.+-]+@[\w-]+(?:\.\w+)+|\b\w*_\w+\b")
+_CAPS = re.compile(r"\b[A-Z][A-Z\-]*[A-Z]\b")  # possessive 's / ' stays outside the name
+_MONTHS = frozenset(
+    "january february march april may june july august september october november december".split()
+)
+ACRONYMS = frozenset(
+    "SMS MMS GPS UTC EST EDT CST PST IMEI IMSI SIM PIN URL PDF USB DEA FBI HSI ATF NYPD LAPD CDR "
+    "ISP VPN ICCID MSISDN DOB SSN USA CSLI".split()
+)
+HEDGES = (
+    "about", "approximately", "approx", "around", "roughly", "nearly", "almost", "at least",
+    "at most", "appears", "appear", "appeared", "apparently", "believed", "believe", "likely",
+    "probably", "possibly", "may", "might", "in this context", "consistent with", "reportedly",
+    "purportedly", "on or about",
+)  # fmt: skip
+NEGATIONS = ("no", "not", "never", "none", "nothing", "without", "n't", "neither", "nor")
+MEANING_WORDS = (
+    "refers to", "referred to", "referring to", "meant", "means", "meaning", "code for",
+    "coded", "in this context", "narcotics", "drugs", "a reference to",
+)  # fmt: skip
+IDENTITY_WORDS = (
+    "is the same person", "same person", "belongs to", "belonged to", "owned by", "used by",
+    "using the account", "user of", "is the user", "was the user",
+)  # fmt: skip
+ROLE_WORDS = ("directed", "chose", "instructed", "ordered", "organized", "in charge", "supplier")
+EVENT_WORDS = ("deleted", "met ", "seized", "sold", "delivered", "picked up", "dropped off")
+_VAGUE = re.compile(
+    r"\b(the|this|that|these|those|such)\s+(message|messages|text|texts|call|calls|exchange|"
+    r"conversation|chat|post|email|reply|voicemail|photo|picture|image)\b",
+    re.IGNORECASE,
+)
+_CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b")
+
+
+# ------------------------------------------------------------------------- text helpers
+
+
+def norm(text: str) -> str:
+    t = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return " ".join(t.casefold().split())
+
+
+def quotes(text: str) -> set[str]:
+    return {norm(q) for q in _QUOTE.findall(text) if q.strip()}
+
+
+def anchors(text: str) -> dict[str, set[str]]:
+    """What a faithful restatement must keep, as written."""
+    lower = norm(text)
+    return {
+        "quotes": quotes(text),
+        "numbers": set(_DIGITS.findall(text)),
+        "months": {m for m in _MONTHS if re.search(rf"\b{m}\b", lower)} - {"may"},
+        "identifiers": {norm(i) for i in _IDENT.findall(text)},
+        "names": {n for n in _CAPS.findall(text) if len(n) >= 3 and n not in ACRONYMS},
+    }
+
+
+def _has(phrase: str, text: str) -> bool:
+    return re.search(rf"(?<![\w']){re.escape(phrase)}(?![\w])", norm(text)) is not None
+
+
+# ------------------------------------------------------------------------- proposals
+
+
+@dataclass(frozen=True)
+class Proposal:
+    case: str
+    id: str
+    para: str  # the paragraph's printed number (govdoc_paragraphs.label)
+    text: str
+    claim_type: str
+    span: str | None  # the model's span, when its raw output is stored
+
+
+@dataclass
+class CaseDoc:
+    case: str
+    paragraphs: dict[str, str]  # printed number -> text
+    proposals: list[Proposal]
+    drops: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.paragraphs.values())
+
+
+def _spans(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
+    """(paragraph id, claim text) -> the span the model gave, from the stored raw outputs."""
+    out: dict[tuple[str, str], str] = {}
+    rows = conn.execute("SELECT subject_json, raw_output FROM model_calls ORDER BY seq").fetchall()
+    for subject, raw in rows:
+        try:
+            pid = json.loads(subject)[0]
+            items = json.loads(raw).get("claims", [])
+        except (ValueError, TypeError, IndexError, AttributeError):
+            continue
+        for it in items:
+            if isinstance(it, dict) and isinstance(it.get("text"), str):
+                out.setdefault((pid, it["text"].strip()), str(it.get("span") or ""))
+    return out
+
+
+def load_db(case: str, db: Path) -> CaseDoc:
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        paras = conn.execute(
+            "SELECT id, label, text FROM govdoc_paragraphs ORDER BY govdoc_id, para_no"
+        ).fetchall()
+        label = {pid: str(lab) for pid, lab, _ in paras}
+        spans = _spans(conn)
+        rows = conn.execute(
+            "SELECT id, paragraph_id, text, claim_type FROM claims ORDER BY id"
+        ).fetchall()
+        audit = conn.execute(
+            "SELECT payload_json FROM audit_log WHERE action = 'claims.proposed'"
+        ).fetchall()
+    finally:
+        conn.close()
+    drops = []
+    for (payload,) in audit:
+        for d in json.loads(payload).get("drops", []):
+            drops.append(f"{label.get(d['paragraph_id'], '?')}: {d['reason']}")
+    props = [
+        Proposal(case, cid, label[pid], text, ctype, spans.get((pid, text)) or None)
+        for cid, pid, text, ctype in rows
+    ]
+    return CaseDoc(case, {str(lab): t for _, lab, t in paras}, props, drops)
+
+
+def load_result_json(
+    result: Path, paragraphs: dict[str, str], labels: dict[tuple[int, int], str]
+) -> CaseDoc:
+    """case01 proposals stored by eval/bench/cloud_steps.py (no spans). A claim id ends
+    '<page>:<para_no>:<n>'; `labels` maps (page, para_no) of the same rendered affidavit to the
+    paragraph's printed number."""
+    c = json.loads(result.read_text(encoding="utf-8"))["claims"]
+    found = [(r["proposal_id"], r["proposal_text"], r["proposal_type"]) for r in c["rows"]
+             if r.get("proposal_id")]  # fmt: skip
+    found += [(u["id"], u["text"], u["type"]) for u in c["unmatched_proposals"]]
+    props: dict[str, Proposal] = {}
+    for pid, text, ctype in found:
+        page, para_no = (int(x) for x in pid.split(":")[-3:-1])
+        props[pid] = Proposal("case01", pid, labels[(page, para_no)], text, ctype, None)
+    return CaseDoc("case01", paragraphs, sorted(props.values(), key=lambda p: p.id),
+                   list(c.get("drop_reasons", [])))  # fmt: skip
+
+
+# ------------------------------------------------------------------------- B1 coverage
+
+
+def counts_toward(gold_text: str, proposal_text: str) -> bool:
+    pw = words(proposal_text)
+    return has_clause(proposal_text) and bool(pw) and len(pw & words(gold_text)) / len(pw) >= MATCH_AT
+
+
+def coverage(gold: list[GoldClaim], doc: CaseDoc) -> list[dict[str, Any]]:
+    """One row per gold claim: found, what anchors were lost, which proposals cover it."""
+    rows = []
+    for g in gold:
+        mine = [p for p in doc.proposals if p.para == str(g.para_no) and counts_toward(g.text, p.text)]
+        ga = anchors(g.text)
+        held = {k: set().union(*(anchors(p.text)[k] for p in mine)) if mine else set() for k in ga}
+        texts = [norm(p.text) for p in mine]
+        lost = {
+            "quotes": sorted(q for q in ga["quotes"] if not any(q in t for t in texts)),
+            **{k: sorted(ga[k] - held[k]) for k in ("numbers", "months", "identifiers", "names")},
+        }
+        lost = {k: v for k, v in lost.items() if v}
+        gw = words(g.text)
+        pooled = set().union(*(words(p.text) for p in mine)) if mine else set()
+        share = len(gw & pooled) / len(gw) if gw else 0.0
+        rows.append(
+            {
+                "case": doc.case,
+                "claim_id": g.claim_id,
+                "para": g.para_no,
+                "gold_type": g.claim_type.value,
+                "found": bool(mine) and not lost and share >= MATCH_AT,
+                "word_share": round(share, 2),
+                "lost_anchors": lost,
+                "proposals": [p.id for p in mine],
+                "types": sorted({p.claim_type for p in mine}),
+            }
+        )
+    return rows
+
+
+# ------------------------------------------------------------------------- code flags
+
+
+def _sentence(paragraph: str, text: str) -> str:
+    """The paragraph sentence sharing the most content words with `text` (span stand-in)."""
+    sents = [s for s in re.split(r"(?<=[.;])\s+", paragraph) if s.strip()] or [paragraph]
+    tw = words(text)
+    return max(sents, key=lambda s: len(words(s) & tw))
+
+
+def flags(p: Proposal, paragraph: str, document: str) -> list[str]:
+    """Code flags for one proposal. grounding:* counts toward B2 directly; the rest point a
+    grader at B3 (qualifier:*, negation:*), B4 (type:*) and B5 (vague)."""
+    out: list[str] = []
+    doc_n = norm(document)
+    a = anchors(p.text)
+    out += [f"grounding:quote:{q}" for q in sorted(a["quotes"]) if q not in doc_n]
+    out += [f"grounding:number:{n}" for n in sorted(a["numbers"] - set(_DIGITS.findall(document)))]
+    out += [f"grounding:id:{i}" for i in sorted(a["identifiers"]) if i not in doc_n]
+    out += [f"grounding:name:{n}" for n in sorted(a["names"]) if n not in document]
+    source = p.span or _sentence(paragraph, p.text)
+    out += [f"qualifier:{h}" for h in HEDGES if _has(h, source) and not _has(h, p.text)]
+    out += [f"negation:{n}" for n in NEGATIONS if _has(n, source) and not _has(n, p.text)]
+    if p.claim_type in CODE_SUPPORT_TYPES:
+        for kind, vocab in (("meaning", MEANING_WORDS), ("identity", IDENTITY_WORDS),
+                            ("role", ROLE_WORDS), ("event", EVENT_WORDS)):  # fmt: skip
+            hit = [w for w in vocab if _has(w.strip(), p.text)]
+            if hit:
+                out.append(f"type:{p.claim_type}-says-{kind}:{hit[0].strip()}")
+    if _VAGUE.search(p.text) and not a["quotes"] and not _CLOCK.search(p.text):
+        out.append("vague:" + _VAGUE.search(p.text).group(0).lower())  # type: ignore[union-attr]
+    return out
+
+
+# ------------------------------------------------------------------------- grades
+
+
+def grade_key(case: str, para: str, text: str) -> str:
+    return f"{case}|{para}|{norm(text)}"
+
+
+def load_grades(path: Path | None) -> dict[str, dict[str, Any]]:
+    if path is None or not path.exists():
+        return {}
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            g = json.loads(line)
+            out[grade_key(g["case"], str(g["para"]), g["text"])] = g
+    return out
+
+
+def write_sheet(docs: list[CaseDoc], path: Path) -> None:
+    """The grading sheet: every proposal with its paragraph and the code flags, no gold."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["case", "para", "proposal_id", "claim_type", "text", "span", "flags",
+                    "paragraph", *GRADE_FIELDS, "note"])  # fmt: skip
+        for d in docs:
+            for p in d.proposals:
+                fl = flags(p, d.paragraphs[p.para], d.text)
+                w.writerow([d.case, p.para, p.id, p.claim_type, p.text, p.span or "",
+                            "; ".join(fl), d.paragraphs[p.para], *[""] * len(GRADE_FIELDS), ""])  # fmt: skip
+
+
+# ------------------------------------------------------------------------- summary
+
+
+def score(docs: list[CaseDoc], grades: dict[str, dict[str, Any]], gold_dir: Path) -> dict[str, Any]:
+    per_case: dict[str, Any] = {}
+    rows_all: list[dict[str, Any]] = []
+    props_all: list[dict[str, Any]] = []
+    for d in docs:
+        gold = load_jsonl(gold_dir / d.case / "gold.jsonl", GoldClaim)
+        rows = coverage(gold, d)
+        rows_all += rows
+        for p in d.proposals:
+            fl = flags(p, d.paragraphs[p.para], d.text)
+            g = grades.get(grade_key(d.case, p.para, p.text))
+            props_all.append({**asdict(p), "flags": fl, "grade": g})
+        found = sum(r["found"] for r in rows)
+        per_case[d.case] = {
+            "gold": len(gold),
+            "found": found,
+            "coverage": round(found / len(gold), 3) if gold else None,
+            "proposed": len(d.proposals),
+            "dropped": len(d.drops),
+            "type_agrees": sum(r["found"] and r["gold_type"] in r["types"] for r in rows),
+        }
+
+    def bar_rows(cases: tuple[str, ...]) -> dict[str, Any]:
+        rs = [r for r in rows_all if r["case"] in cases]
+        ps = [p for p in props_all if p["case"] in cases]
+        graded = [p for p in ps if p["grade"]]
+        res: dict[str, Any] = {"cases": [c for c in cases if c in per_case]}
+        if not rs:
+            return res
+        cov = sum(r["found"] for r in rs) / len(rs)
+        worst = min(per_case[c]["coverage"] for c in res["cases"])
+        res["B1"] = {
+            "coverage": round(cov, 3),
+            "worst_case": worst,
+            "pass": cov >= BARS["B1_coverage_pooled"] and worst >= BARS["B1_coverage_per_case"],
+            "missed": [f"{r['case']}:{r['claim_id']}" for r in rs if not r["found"]],
+        }
+        grounding = [p["id"] for p in ps if any(f.startswith("grounding:") for f in p["flags"])]
+        res["B2"] = {"misses": grounding, "pass": not grounding}
+        res["flags"] = {
+            k: sum(any(f.startswith(k) for f in p["flags"]) for p in ps)
+            for k in ("qualifier:", "negation:", "type:", "vague:")
+        }
+        res["graded"] = f"{len(graded)}/{len(ps)}"
+        if graded and len(graded) == len(ps):
+
+            def bad(field_: str) -> list[str]:
+                return [p["id"] for p in graded if not p["grade"][field_]]
+
+            vague = bad("self_contained")
+            prec_ok = [p for p in graded if p["grade"]["stated"] and p["grade"]["checkable"]]
+            res["B3"] = {"misses": bad("qualifiers_kept"), "pass": not bad("qualifiers_kept")}
+            res["B4"] = {"misses": bad("type_safe"), "pass": not bad("type_safe")}
+            res["B5"] = {"share": round(len(vague) / len(ps), 3), "misses": vague,
+                         "pass": len(vague) / len(ps) <= BARS["B5_vague_share"]}  # fmt: skip
+            res["B6"] = {
+                "precision": round(len(prec_ok) / len(ps), 3),
+                "invented": bad("stated"),
+                "pass": len(prec_ok) / len(ps) >= BARS["B6_precision"] and not bad("stated"),
+            }
+        return res
+
+    return {
+        "version": VERSION,
+        "per_case": per_case,
+        "bars": bar_rows(BAR_CASES),
+        "development": bar_rows(("case01",)),
+        "coverage_rows": rows_all,
+        "proposals": props_all,
+    }
+
+
+def markdown(res: dict[str, Any], title: str) -> str:
+    out = [f"# {title}", "", f"Scorer {res['version']}. Bars judged on {', '.join(BAR_CASES)}.", ""]
+    out += ["| case | coverage | found/gold | proposed | dropped | type agrees |", "|---|---|---|---|---|---|"]
+    for c, v in res["per_case"].items():
+        out.append(f"| {c} | {v['coverage']:.0%} | {v['found']}/{v['gold']} | {v['proposed']} "
+                   f"| {v['dropped']} | {v['type_agrees']}/{v['found']} |")  # fmt: skip
+    for name in ("bars", "development"):
+        b = res[name]
+        if "B1" not in b:
+            continue
+        out += ["", f"## {'Bars' if name == 'bars' else 'case01 (development, no bar)'}", ""]
+        for k in ("B1", "B2", "B3", "B4", "B5", "B6"):
+            if k in b:
+                v = {x: y for x, y in b[k].items() if x != "pass"}
+                out.append(f"- {k}: {'PASS' if b[k]['pass'] else 'FAIL'} {json.dumps(v)}")
+        out.append(f"- code flags: {json.dumps(b['flags'])}; graded {b['graded']}")
+    out += ["", "## Gold claims not found", ""]
+    for r in res["coverage_rows"]:
+        if not r["found"]:
+            out.append(f"- {r['case']} {r['claim_id']} (para {r['para']}): word share "
+                       f"{r['word_share']}, lost {json.dumps(r['lost_anchors'])}, "
+                       f"proposals {len(r['proposals'])}")  # fmt: skip
+    return "\n".join(out) + "\n"
+
+
+# ------------------------------------------------------------------------- run
+
+
+class Capped:
+    """A metered cloud model that refuses a call once spend could pass the cap."""
+
+    PER_CALL_HEADROOM_USD = 0.10
+
+    def __init__(self, model: Any, max_usd: float) -> None:
+        self._m, self.max_usd = model, max_usd
+        self.name, self.sha256, self.params, self.where = (
+            model.name, model.sha256, model.params, model.where
+        )  # fmt: skip
+
+    def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
+        spent = self._m.usage()["cost_usd"]
+        if spent + self.PER_CALL_HEADROOM_USD > self.max_usd:
+            raise RuntimeError(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
+        return self._m.generate_json(prompt, schema, params)
+
+    def usage(self) -> dict[str, Any]:
+        return self._m.usage()
+
+
+def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
+    from eval.probe.claim_recall import recall_for
+
+    res: dict[str, Any] = {}
+    for case in cases:
+        if case.startswith("case02"):
+            raise SystemExit("case02 is the hidden held-out case")
+        before = model.usage()
+        r = recall_for(model, case, out)
+        after = model.usage()
+        res[case] = {
+            "one_to_one_recall": r["recall"],
+            "proposed": r["proposed"],
+            "dropped": r["dropped"],
+            "usage": {k: round(after[k] - before[k], 2) for k in after},
+        }
+        print(f"{case}: {r['proposed']} proposed, ${after['cost_usd']:.2f} so far", file=sys.stderr,
+              flush=True)  # fmt: skip
+    return res
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--cases", default=",".join(CASES))
+    r.add_argument("--max-usd", type=float, required=True)
+    r.add_argument("--model", default=None)
+    r.add_argument("--effort", default=None)
+    s = sub.add_parser("score")
+    s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--grades", type=Path, default=None)
+    j = sub.add_parser("json")
+    j.add_argument("--result", type=Path, required=True)
+    j.add_argument("--out", type=Path, required=True)
+    j.add_argument("--grades", type=Path, default=None)
+    args = ap.parse_args(argv)
+    gold_dir = Path("eval/gold")
+
+    if args.cmd == "run":
+        from core.llm import cloud
+        from eval.bench.cloud_steps import Metered
+
+        cfg = cloud.load_config()
+        cc = cloud.CloudConfig(api_key=cfg.api_key, model=args.model or cloud.DEFAULT_MODEL,
+                               effort=args.effort or cloud.DEFAULT_EFFORT)  # fmt: skip
+        model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
+        args.out.mkdir(parents=True, exist_ok=True)
+        cases = [c for c in args.cases.split(",") if c]
+        try:
+            res = {"model": cc.model, "effort": cc.effort, "cases": run(cases, model, args.out)}
+        finally:
+            usage = model.usage()
+            print(json.dumps(usage), file=sys.stderr)
+        res["usage_total"] = usage
+        (args.out / "run.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+        return 0
+
+    if args.cmd == "score":
+        docs = [load_db(c, args.out / f"{c}.db") for c in CASES if (args.out / f"{c}.db").exists()]
+        title = f"Claim extraction, {args.out.name}"
+    else:
+        from eval.probe.claim_recall import build_doc
+        from core.claims.propose import load_paragraphs
+
+        conn = build_doc("case01", args.out / "case01-doc.db")
+        try:
+            paras = load_paragraphs(conn)
+        finally:
+            conn.close()
+        docs = [load_result_json(args.result, {str(p.label): p.text for p in paras},
+                                 {(p.page, p.para_no): str(p.label) for p in paras})]  # fmt: skip
+        title = f"Claim extraction, {args.result.parent.name} (stored case01 outputs)"
+    res = score(docs, load_grades(args.grades), gold_dir)
+    write_sheet(docs, args.out / "grading_sheet.csv")
+    (args.out / "score.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
+                                         encoding="utf-8")  # fmt: skip
+    md = markdown(res, title)
+    (args.out / "score.md").write_text(md, encoding="utf-8")
+    print(md)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
