@@ -331,15 +331,20 @@ def _folded(banner: str) -> str:
     )
 
 
-def read_more(short: str, full: str, about: str = "", label: str = "Read more") -> str:
+def read_more(
+    short: str, full: str, about: str = "", label: str = "Read more", cited: str = ""
+) -> str:
     """One short line on the page, and the full wording in a native fold under it (the screen
     runs no scripts). `short` is the HTML of the line, "" when a line already on the page says
     it; `full` is whole elements (<p>, <ul>), already escaped. `about` names what the fold
     holds, in the tool's own words, for a screen reader, so the page's folds do not all read
-    "Read more". A trim that uses this cuts nothing: every word the page showed before stays in
-    the fold, on the same page."""
+    "Read more". `cited` ends that name with source text (a file or an app name), as HTML
+    already through q(), where the tool's own words alone would give two folds one name. A trim
+    that uses this cuts nothing: every word the page showed before stays in the fold, on the
+    same page."""
     line = f"<p class='short'>{short}</p>" if short else ""
-    what = f"<span class='vh'>: {e(about)}</span>" if about else ""
+    named = e(about) + cited
+    what = f"<span class='vh'>: {named}</span>" if named else ""
     return f"{line}<details class='readmore'><summary>{e(label)}{what}</summary>{full}</details>"
 
 

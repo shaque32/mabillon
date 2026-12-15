@@ -125,10 +125,13 @@ eval or re-decided.
    states beside the phone records' own timestamps and lists the differences first; the Gaps tab
    lists stretches with no messages or calls on each phone, app and thread. Both are derived by
    code, change no verdict, and appear in the report. Their two case settings (time tolerance,
-   shortest quiet stretch) are logged with your name. On screen each record reads in the
+   shortest quiet stretch) are logged with your name. On the Timeline each record reads in the
    phone's local time with its file and Excel row; that time as the report prints it, the UTC
    value Mabillon stores, the time as the source printed it and the record id are in the row's
-   "Exported values" fold.
+   "Exported values" fold. A Gaps card shows the stretch, its times and what was searched; the
+   records on either side, with their file and Excel rows and the same exported values, are in
+   the card's "Read more". A card inside "Quiet stretches inside single threads" shows every
+   row once that fold is open, with its exported values in an "Exported values" fold.
    See [timeline.md](timeline.md).
 8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
    the browser; the print layout is built in. **Audit log** verifies the hash chain.
