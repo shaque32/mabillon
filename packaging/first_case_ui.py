@@ -265,8 +265,23 @@ def step_claims(w: Walk) -> None:
     m = re.search(r"Accept all (\d+) proposed claims", w.text())
     need(m, "the Accept all button does not say how many claims it accepts")
     w.submit(proposed)
+    # Accept all leaves a communication or timing claim that names no record of its own (no
+    # quote, clock time, number, account or file name) for the examiner, with a plain note.
+    held = re.search(r"(\d+) left for you to decide one by one", w.text())
+    if held:
+        w.says("Accept it as written, edit it, or remove it.")
+        for _ in range(int(held.group(1))):
+            accept = w.page.locator(
+                "form[action='/claim/edit']:has(button[name=status][value=accepted])"
+            ).first
+            need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
+            w.reveal(accept)
+            w.submit(accept)
     need("proposed (model)" not in w.text(), "a proposed claim is still waiting after Accept all")
-    w.step.notes.append(f"{m.group(1)} claims proposed and accepted")
+    w.step.notes.append(
+        f"{m.group(1)} claims proposed and accepted"
+        + (f", {held.group(1)} of them one by one" if held else "")
+    )
 
 
 def step_owners(w: Walk) -> None:
