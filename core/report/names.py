@@ -22,9 +22,11 @@ from core import db
 from core.report.fmt import e, q
 
 # An id starts after a space, a quote or a bracket, never inside another id
-# (stip:device_owner:dev:item1 stays whole). A sentence's closing period is not part of it.
+# (stip:device_owner:dev:item1 stays whole). A sentence's closing period, colon or semicolon
+# is not part of it ("placed by acct:x:unknown:9193035700: every call ..." showed the colon
+# inside the cited name; fidelity validation 2026-12-15).
 _CASE_ID = re.compile(
-    r"(?<![\w:])(?:acct:[^\s'\"(),]+|person:[\w.:-]+|dev:[\w.-]+)(?<!\.)", re.IGNORECASE
+    r"(?<![\w:])(?:acct:[^\s'\"(),]+|person:[\w.:-]+|dev:[\w.-]+)(?<![.:;])", re.IGNORECASE
 )
 # Only the filler's own count wording ("holds eq 13 messages"), so quoted record text that
 # happens to read "lt 3" stays verbatim.
@@ -119,6 +121,43 @@ class Names:
         parts = aid.split(":", 3)
         return f"{parts[2]} {parts[3]}" if len(parts) == 4 else aid
 
+    def _whole_account(self, text: str, start: int, token: str) -> str:
+        """An account id the case holds whose app or identifier has a space ("acct:ios17:Native
+        Messages:+15639293174", "acct:ios15:GroupMe:name:participants:name:DFIR Two|..."): the
+        pattern stops at the space, so the longest such id written here is taken whole
+        (fidelity validation 2026-12-15: the screen cited "GroupMe name:participants:name:DFIR"
+        as an account's name)."""
+        if not token.lower().startswith("acct:") or self._known(token):
+            return token
+        rows = self.conn.execute(
+            "SELECT id FROM accounts WHERE id LIKE ? ESCAPE '\\' AND id LIKE '% %'",
+            (token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+        ).fetchall()
+        here = text[start:].lower()
+        held = [r[0] for r in rows if here.startswith(r[0].lower())]
+        if not held:
+            return token
+        whole = max(held, key=len)
+        return text[start : start + len(whole)]
+
+    def _known(self, token: str) -> bool:
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM accounts WHERE id = ? COLLATE NOCASE", (token,)
+            ).fetchone()
+            is not None
+        )
+
+    def _account_token(self, token: str) -> str:
+        """The account ids a match holds. A filler joins an account and the handle the claim
+        gave it with a slash ("acct:a13:Instagram:49849116416/This Is DFIRTwo"); the handle is
+        the claim's words, not part of the id, unless the case holds an account by that id
+        (fidelity validation 2026-12-15: the screen cited "Instagram 49849116416/This")."""
+        cut = re.search(r"/(?!acct:)", token, re.IGNORECASE)
+        if cut is None or not token.lower().startswith("acct:") or self._known(token):
+            return token
+        return token[: cut.start()]
+
     def name(self, token: str) -> str:
         if token.lower().startswith("acct:"):
             ids = re.split(r"/(?=acct:)", token, flags=re.IGNORECASE)
@@ -173,14 +212,17 @@ class Names:
     def _ids(self, text: str) -> str:
         out, at = [], 0
         for m in _CASE_ID.finditer(text):
+            if m.start() < at:  # inside an id already shown (one with a space)
+                continue
+            token = self._account_token(self._whole_account(text, m.start(), m[0]))
             out.append(_plain(text[at : m.start()]))
-            shown = self.name(m[0])
-            if shown == m[0]:
-                out.append(e(m[0]))
+            shown = self.name(token)
+            if shown == token:
+                out.append(e(token))
             else:
-                self.used.setdefault(m[0].lower(), (m[0], shown))
-                out.append(f"<span title='{e(m[0])}'>{q(shown)}</span>")
-            at = m.end()
+                self.used.setdefault(token.lower(), (token, shown))
+                out.append(f"<span title='{e(token)}'>{q(shown)}</span>")
+            at = m.start() + len(token)
         out.append(_plain(text[at:]))
         return "".join(out)
 

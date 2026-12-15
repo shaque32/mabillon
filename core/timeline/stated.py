@@ -210,10 +210,16 @@ _NO_END = re.compile(
 
 def sentences(text: str) -> list[tuple[int, int]]:
     """Sentence spans. A full stop after 'a.m.', a title or an initial ("R. Calder") does not
-    end a sentence; a stray split only narrows what a quote is tied to."""
+    end a sentence, and neither does one inside a quoted message ('"It depends. Lol.", SMITH
+    meant ...'): the screen cites the sentence, so a split there would cite part of the
+    document's sentence as if it were all of it. A stray split only narrows what a quote is
+    tied to."""
+    inside = [(qt.start, qt.end) for qt in quotes(text)]
     spans, start = [], 0
     for m in _SENTENCE_END.finditer(text):
         if _NO_END.search(text[max(start, m.start() - 8) : m.start() + 1]):
+            continue
+        if any(a <= m.start() < b for a, b in inside):
             continue
         spans.append((start, m.start() + len(m.group(0).rstrip())))
         start = m.end()

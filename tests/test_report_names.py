@@ -161,3 +161,46 @@ def test_a_quoted_backslash_is_compared_as_written_first(conn):
     check_report_text(
         "<p>" + names.html("'deleted C:\\\\temp' is not inside quotation marks") + "</p>"
     )
+
+
+def test_a_colon_after_an_id_is_the_sentences_not_the_ids(conn):
+    # "placed by acct:...:5551234: every call ..." showed "Telegram 5551234:" as a cited name
+    # (fidelity validation 2026-12-15)
+    out = Names(conn).html("No such call was placed by acct:item1:Telegram:5551234: every call")
+    assert "<span title='acct:item1:Telegram:5551234'>" in out
+    assert re.sub(r"<[^>]+>", "", out) == "No such call was placed by Telegram 5551234: every call"
+
+
+def test_a_handle_joined_to_an_account_by_a_slash_is_not_part_of_its_name(conn):
+    # the filler writes "acct:.../This Is DFIRTwo"; the screen cited "Instagram 49849116416/This"
+    # as the account's name (fidelity validation 2026-12-15)
+    out = Names(conn).html("a call with acct:item1:Telegram:5551234/Petrov Two on Telegram")
+    assert "<span title='acct:item1:Telegram:5551234'>" in out
+    assert re.sub(r"<[^>]+>", "", out) == "a call with Telegram 5551234/Petrov Two on Telegram"
+    # two accounts joined by a slash stay one name
+    out = Names(conn).html("acct:item1:Telegram:5551234/acct:item2:Telegram:5551234 called")
+    assert re.sub(r"<[^>]+>", "", out) == "Telegram 5551234 called"
+
+
+def test_an_account_id_with_a_space_is_named_whole(conn):
+    # "acct:item1:Native Messages:+15551234567" stopped at the space; a GroupMe id holding
+    # "DFIR Two" was cited as "GroupMe name:participants:name:DFIR" (fidelity validation 2026-12-15)
+    conn.execute(
+        "INSERT INTO accounts VALUES ('acct:item1:Native Messages:+15551234567', "
+        "'Native Messages', '+15551234567')"
+    )
+    conn.execute(
+        "INSERT INTO accounts VALUES ('acct:item1:GroupMe:name:Ann Lee|name:Bo', 'GroupMe', "
+        "'name:Ann Lee|name:Bo')"
+    )
+    names = Names(conn)
+    out = names.html(
+        "sent by acct:item1:Native Messages:+15551234567 to "
+        "acct:item1:GroupMe:name:Ann Lee|name:Bo."
+    )
+    assert re.sub(r"<[^>]+>", "", out) == (
+        "sent by Native Messages +15551234567 to GroupMe name:Ann Lee|name:Bo."
+    )
+    assert "<span title='acct:item1:Native Messages:+15551234567'>" in out
+    # an id the case does not hold still stops at the space
+    assert Names(conn).html("by acct:item1:Signal Two:5") == "by acct:item1:Signal Two:5"
