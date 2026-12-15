@@ -45,7 +45,7 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
     Cell,
@@ -73,7 +73,9 @@ IMPORTER_NAME = "ufdr"
 # 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
 # missed (cellebrite 0.4.0); a message held twice (the same message id, or Google Messages' copy
 # of a message-store row) is imported once, and one that may be held twice is flagged (_Copy).
-IMPORTER_VERSION = "0.4.1"
+# 0.4.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2:
+# call kinds skipped and disagreeing direction columns read as no direction (shared mapper).
+IMPORTER_VERSION = "0.4.2"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -1139,6 +1141,7 @@ class UfdrImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_file(path) != sha:  # the package changed while it was read: store nothing
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "

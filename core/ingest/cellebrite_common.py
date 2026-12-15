@@ -27,7 +27,7 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
@@ -35,10 +35,11 @@ from core.review import audit_log
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
 # (core/ingest/tested.py). 0.4.0: an incoming call whose type or status says missed, declined
 # or never connected imports as missed, not incoming, and one whose other columns say anything
-# not read as connected has no direction (stated_call_direction, `_CONNECTED`).
-# 0.4.1: a call kind in Type (Voice, Video) is skipped, and direction columns that disagree
-# (Outgoing with Incoming, Missed with Established) leave the call with no direction.
-IMPORTER_VERSION = "0.4.1"
+# not read as connected has no direction (stated_call_direction, `_CONNECTED`). 0.4.1: logs
+# import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2: a call kind
+# in Type (Voice, Video) is skipped, and direction columns that disagree (Outgoing with
+# Incoming, Missed with Established) leave the call with no direction.
+IMPORTER_VERSION = "0.4.2"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -2031,6 +2032,7 @@ def write_report(
         )
         audit_log.append(conn, imported_at, "system", "import", payload)
         audit_log.append(conn, imported_at, "system", tested.ACTION, check.payload())
+        rows_digest.log(conn, imported_at, source.id)  # after the last write
     return source
 
 
