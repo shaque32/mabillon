@@ -46,6 +46,8 @@
 - Status doc: pending: section 5 (External services), under the #68 line add: "The cloud client
   trusts only the computer's own certificate store, never SSL_CERT_FILE or SSL_CERT_DIR, and uses
   a proxy set in HTTPS_PROXY; the SDK's debug logging is held off, so no request body reaches
-  the app's log (#296, `tests/test_privacy_leaks.py`)." Section 7 (Pilot support): replace "no log
-  file" with "no error log of its own; the Mac app and the Windows shortcuts keep what Mabillon
-  prints in Mabillon.log (request paths and error types, no case text, `tests/test_privacy_leaks.py`)".
+  the app's log (#296, `tests/test_privacy_leaks.py`)." Section 8, item 7 (Pilot support):
+  replace "Recent unexpected errors are kept in memory only, without messages; no log file." with
+  "Recent unexpected errors are kept in memory only, without messages. Mabillon keeps no error
+  log of its own; the Mac app and the Windows shortcuts keep what it prints in Mabillon.log
+  (request paths and error types, no case text, `tests/test_privacy_leaks.py`)."

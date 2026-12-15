@@ -15,6 +15,7 @@ anywhere but that server is refused and recorded.
 
 from __future__ import annotations
 
+import html
 import http.client
 import json
 import logging
@@ -50,6 +51,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PASS = "correct horse battery staple"
 CASE_NAME = "Synthetic leak audit"
 MIN_MARKER = 20  # shorter texts can occur by chance in page markup or library output
+WINDOW = 24  # every 24-character run of a marker is searched too, to catch cut-short excerpts
 
 
 class Refused(OSError):
@@ -155,7 +157,18 @@ def _markers(case: cases.Case) -> set[bytes]:
         ]
     finally:
         conn.close()
-    out = {t.strip().encode("utf-8") for t in texts if t and len(t.strip()) >= MIN_MARKER}
+    out: set[bytes] = set()
+    for t in texts:
+        t = (t or "").strip()
+        if len(t) < MIN_MARKER:
+            continue
+        # The text as stored, and as it would look in JSON or a web page; and windows of it,
+        # so a cut-short excerpt in a log line is caught too.
+        for form in (t, json.dumps(t)[1:-1], html.escape(t)):
+            out.add(form.encode("utf-8"))
+            for start in range(0, max(len(form) - WINDOW, 0) + 1, WINDOW):
+                out.add(form[start : start + WINDOW].encode("utf-8"))
+    out.add(CASE_NAME.encode("utf-8"))  # case.json holds it by design; nothing else may
     assert len(out) > 50, "too few markers to make the scan meaningful"
     return out
 
@@ -245,6 +258,9 @@ def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_not
         status, report = b.get("/help/bug-report.json")
         assert status == 200
         assert _found(report, markers) == [], "the bug report holds case text"
+        # While the case is open, before lock and shutdown could tidy anything away.
+        for f in _files(home, skip=case.folder) + _files(tmp):
+            assert _found(f.read_bytes(), markers) == [], f"{f.name} holds case text while open"
         assert b.post("/case/lock")[0] == 303 and app.case is None
     finally:
         server.shutdown()
@@ -264,9 +280,11 @@ def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_not
     assert outside, "expected the screen's settings files"
     for f in outside:
         assert _found(f.read_bytes(), markers) == [], f"{f.relative_to(f.anchor)} holds case text"
-    # 4. Inside the (now locked) case folder only case.json is readable, and it holds no case text.
+    # 4. Inside the (now locked) case folder only case.json is readable: it names the case (by
+    # design, docs/encryption.md) and holds no other case text.
     for f in _files(case.folder):
-        assert _found(f.read_bytes(), markers) == [], f"{f.name} holds plain case text"
+        allowed = {CASE_NAME.encode("utf-8")} if f.name == "case.json" else set()
+        assert _found(f.read_bytes(), markers - allowed) == [], f"{f.name} holds plain case text"
 
 
 # ---------------------------------------------------------------- the cloud SDK's own logs
@@ -459,7 +477,10 @@ def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):
     seen: list[bytes] = []
 
     def proxy() -> None:
-        conn, _ = listener.accept()
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return  # nobody came: `seen` stays empty and the test fails below
         with conn:
             conn.settimeout(10)
             data = b""
@@ -471,8 +492,17 @@ def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):
             seen.append(data)
             conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 
+    listener.settimeout(15)  # a client that never comes to the proxy fails the test, not hangs
     t = threading.Thread(target=proxy, daemon=True)
     t.start()
+    real_getaddrinfo = socket.getaddrinfo
+
+    def loopback_only(host: object, *args: object, **kw: object) -> object:
+        if host != "127.0.0.1":  # a client that skipped the proxy would look up the API here
+            raise OSError(f"name lookup attempted: {host!r}")
+        return real_getaddrinfo(host, *args, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", loopback_only)
     for var in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy", "http_proxy", "https_proxy"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{listener.getsockname()[1]}")
