@@ -31,7 +31,9 @@
 - Affects: customer-facing claims (what a bundle lets someone re-check now covers every field;
   docs/bundle.md "What no check binds" lists the rest); capabilities (verify-bundle); privacy:
   none (the digest holds hashes and column names only); performance: one hashing pass over a
-  source's rows at import (unmeasured on a large phone).
+  source's rows at import, about 5 microseconds a row (0.01 s for the v5 iOS 17 LEAPP package
+  whose LAVA database is 5.58 GB, 0.10 s for iOS 15 UFDR's 19,295 rows; cloud container,
+  2026-12-15).
 - Status doc: pending: in the bundle section, bundle format 1.3.0; verify-bundle binds each
   import's rows (import.rows), claim progress rows, time format, verdict JSON and exhibit
   matches, and lists what it does not bind (docs/bundle.md "What no check binds").
