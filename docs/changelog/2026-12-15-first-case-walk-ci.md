@@ -19,7 +19,12 @@
   screenshot per step and the saved report as an artifact. The same walk also runs on the
   installed copy, served by the installed app's own Python, packages and files: in the Windows
   installer's fresh-runner smoke test (`windows-installer.yml`) and in the Mac clean install
-  (`clean-install.yml`). `docs/validation/first-case-test.md` is the human version: task cards,
+  (`clean-install.yml`). A new `reinstall` job in `windows-installer.yml` installs the last good
+  build of main on a fresh runner, has it build a case and remember an examiner's name, then runs
+  this build's Setup over it: every file under ~/Mabillon and ~/.mabillon must be byte for byte
+  the same (Setup's own model.json aside), the new copy must read the old case with the same
+  counts and an intact audit log, and uninstalling must keep the case.
+  `docs/validation/first-case-test.md` is the human version: task cards,
   observer rules (what counts as a rescue), pass bars for an outside install and for a
   first-time examiner finishing the synthetic case alone, and a results sheet;
   `python -m eval.first_case_standin --inputs DIR --inputs-only` builds its synthetic pack.
@@ -34,7 +39,9 @@
   and the installed copy on a fresh macos-15 runner (clean-install). Each took 14 to 24 s of
   walking with the stand-in; these times are not an examiner's. `make check` passed on Ubuntu
   and Windows: case01 model-free 1.00, 0 false supported; unreviewed 0.70; hostile PASS; case02
-  0.90, 0 false supported (same as main).
+  0.90, 0 false supported (same as main). The `reinstall` job is unverified until its first CI
+  run (added at the head after `8aa9bec`); it skips with a warning when no main installer from
+  the last 30 days is left.
 - Open: the stand-in makes this a test of the examiner's path, not of accuracy. Chromium only:
   not the Windows app window (WebView2) or Safari. A key with
   no credit, a full disk and stop-then-resume by the Stop button are not walked here (the last is
