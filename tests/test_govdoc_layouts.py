@@ -293,7 +293,7 @@ def test_claim_page_shows_the_whole_paragraph(tmp_path, conn):
     PdfGovDocIngester(clock=lambda: FIXED).ingest_full(broken(tmp_path), conn)
     pid = conn.execute("SELECT id FROM govdoc_paragraphs WHERE page = 1 AND para_no = 2").fetchone()
     where, text = _where(conn, pid[0])
-    assert where == "page 1, paragraph 2"
+    assert where == "pages 1 to 2, paragraph 2"  # every page it is printed on
     assert flat(text).endswith(
         '"Here is your bad message. Please delete it when you get a chance."'
     )  # noqa: E501
@@ -368,7 +368,7 @@ def test_a_sentence_running_on_in_lower_case_is_joined_without_a_flag(tmp_path, 
 
     PdfGovDocIngester(clock=lambda: FIXED).ingest_full(broken(tmp_path), conn)
     pid = conn.execute("SELECT id FROM govdoc_paragraphs WHERE page = 1 AND para_no = 2").fetchone()
-    assert _where(conn, pid[0])[0] == "page 1, paragraph 2"
+    assert _where(conn, pid[0])[0] == "pages 1 to 2, paragraph 2"
 
 
 # ---------------------------------------------------------------- Claude review on #300
@@ -450,3 +450,139 @@ def test_a_time_printed_after_the_page_break_names_its_own_page(tmp_path, conn):
     st = read_document(conn)
     assert {s.page for s in st if "April 28" in s.raw} == {1}
     assert {s.page for s in st if "April 29" in s.raw or "9:15" in s.raw} == {2}
+
+
+# ---------------------------------------------------------------- Grok review of #300, round 1
+
+
+def _raised_after(text: str, mark: str, rest: str, y: float = 90) -> list[T]:
+    """`text`, then `mark` set smaller and raised right after it, then `rest`."""
+    after = 72 + stringWidth(text, "Times-Roman", 11)
+    tail = after + 0.5 + stringWidth(mark, "Times-Roman", 7) + 1
+    return [T(72, y, text), T(after + 0.5, y, mark, size=7, rise=4.5), T(tail, y, rest)]
+
+
+def test_a_raised_number_with_no_footnote_of_its_own_stays_in_the_text(tmp_path):
+    """A superscript cents figure or exponent looks like a footnote mark. With no footnote on
+    the page opening with it, it is kept (1.0 of govdoc-pdf/4 dropped '00' and '3')."""
+    runs = [
+        *_raised_after("1. The subject paid $25", "00", " for the phone on March 3, 2026."),
+        *_raised_after("2. The distance was 10", "3", " meters from the door.", y=120),
+    ]
+    r = parse(write(tmp_path / "values.pdf", [runs]))
+    texts = [flat(p.text) for p in r.paragraphs]
+    assert texts == [
+        "1. The subject paid $25 00 for the phone on March 3, 2026.",
+        "2. The distance was 10 3 meters from the door.",
+    ]
+    assert not [m for m in r.furniture if m[1] in ("00", "3")]
+
+
+def test_a_raised_mark_is_left_out_only_when_its_footnote_is_on_the_page(tmp_path):
+    runs = [
+        *_raised_after("1. The call was at 7:48 p.m.,", "1", " and lasted two minutes."),
+        *_raised_after("2. The distance was 10", "3", " meters from the door.", y=120),
+        T(72, 650, "1", size=6, rise=3.5),
+        T(78, 650, "Times are as displayed in the extraction reports.", size=9),
+    ]
+    r = parse(write(tmp_path / "mixed.pdf", [runs]))
+    texts = [flat(p.text) for p in r.paragraphs]
+    assert texts[0] == "1. The call was at 7:48 p.m., and lasted two minutes."
+    assert texts[1] == "2. The distance was 10 3 meters from the door."
+    assert (1, "1") in r.furniture and (1, "3") not in r.furniture
+
+
+def test_left_out_marks_and_lines_are_shown_at_import(tmp_path):
+    """Nothing is dropped silently: the import's summary counts what was left out, and its
+    audit-log entry lists it."""
+    import hashlib
+    import json
+    import shutil
+
+    from core.casework import cases
+    from core.db import connect
+
+    actor = "expert:Test Expert"
+    case = cases.create_case(tmp_path / "home", "Layout", actor, clock=lambda: FIXED)
+    pdf = footnoted(tmp_path)
+    upload = cases.upload_path(case)
+    shutil.copyfile(pdf, upload)
+    sha = hashlib.sha256(upload.read_bytes()).hexdigest()
+    c = connect(case.db)
+    try:
+        got = cases.import_upload(case, c, upload, sha, pdf.name, "govdoc", actor)
+        (payload,) = c.execute(
+            "SELECT payload_json FROM audit_log WHERE action = 'case.import'"
+        ).fetchone()
+    finally:
+        c.close()
+    assert "1 footnote mark" in got.summary and "left out" in got.summary
+    left = json.loads(payload)["left_out"]
+    assert {"page": 1, "text": "2", "why": "footnote mark"} in left
+    assert any(x["why"] == "header or footer" for x in left)
+
+
+def test_the_report_heading_names_the_pages_and_the_page_break_note(tmp_path, conn):
+    """The claim heading changed with this reader, so the report's version changed too
+    (an honest bundle exported by 0.42.0 must fail verify on the version, not on its bytes)."""
+    from core.report.html import REPORT_VERSION, render_report
+
+    p1 = body(
+        ["1. The first paragraph.", '2. At 8:15 p.m., in a direct message, the user "DFIR Two"']
+    )
+    p2 = body(['asked "This Is DFIR," "Can you delete this?"', "3. The last paragraph."])
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "guess.pdf", [p1, p2]), conn
+    )
+    pid = conn.execute("SELECT id FROM govdoc_paragraphs WHERE label = '2' AND page = 1").fetchone()
+    conn.execute(
+        "INSERT INTO claims (id, paragraph_id, text, claim_type, status) VALUES (?, ?, ?, ?, ?)",
+        ("claim:t:1", pid[0], 'The user "DFIR Two" asked "Can you delete this?"',
+         "communication", "accepted"),
+    )  # fmt: skip
+    html = render_report(conn)
+    assert "pages 1 to 2, paragraph 2 (" in html
+    assert "running on from page 1 to page 2" in html
+    assert REPORT_VERSION not in ("0.41.0", "0.42.0")
+
+
+def test_the_filler_reads_the_whole_paragraph_not_its_first_page_part(tmp_path, conn):
+    """Grok round 1 on #300: the claim is stored on the first page part, which holds another
+    date's year. Read alone it dates "May 7" in 2025; read whole, two years make the day
+    ambiguous and the filler refuses it (filler 19)."""
+    from core.audit._llm_json import prompt_body
+    from core.audit.assumption_filler import LocalAssumptionFiller, stated_part_day
+    from core.contracts import Claim, ClaimStatus, ClaimType
+    from core.llm.runtime import FakeModel
+
+    p1 = body(
+        [
+            "1. The first paragraph.",
+            "2. On March 3, 2025, Detective Hale reviewed the phone extraction. The report",
+            "states that the subject",
+        ]
+    )
+    p2 = body(
+        [
+            "deleted all contact with REYES. On May 7, 2026, there was no Signal contact",
+            "after 10:00 a.m.",
+            "3. The last paragraph.",
+        ]
+    )
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "years.pdf", [p1, p2]), conn
+    )
+    first, second = conn.execute(
+        "SELECT id, text FROM govdoc_paragraphs WHERE label = '2' ORDER BY page"
+    ).fetchall()
+    text = "On May 7 there was no Signal contact after 10:00 a.m."
+    assert stated_part_day(text, first[1]) is not None  # the trap: dated from part 1's year
+    draft = prompt_body(
+        (Path(__file__).resolve().parents[1] / "docs/prompts/assumptions.md").read_text("utf-8")
+    )
+    filler = LocalAssumptionFiller(FakeModel(name="f"), conn, template=draft)
+    claim = Claim(id="c1", paragraph_id=first[0], text=text, claim_type=ClaimType.ABSENCE,
+                  status=ClaimStatus.ACCEPTED)  # fmt: skip
+    para = filler.paragraph_text(claim)
+    assert first[1] in para and second[1] in para
+    assert stated_part_day(text, para) is None

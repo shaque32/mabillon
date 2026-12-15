@@ -16,7 +16,12 @@ The definitions below are what an expert would need to reproduce a citation by h
   and label.
 - Page furniture. Lines in the top or bottom margin that are page numbers, or that repeat on
   most pages once digits are ignored (running headers, Bates stamps), are left out of
-  paragraphs. They are listed in GovDocIngestResult.furniture so nothing is dropped silently.
+  paragraphs. They are listed in GovDocIngestResult.furniture so nothing is dropped silently;
+  the case import counts them on screen and lists them in its audit-log entry.
+- Footnote marks. A number or symbol set smaller and raised right after text is left out of
+  the line only when a footnote block on the same page opens with that mark; otherwise it
+  stays in the line, joined with a space, since it may be part of a value. Left-out marks are
+  listed with the furniture (and in GovDocIngestResult.marks).
 - OCR. A page is OCR'd only when its text layer is nearly empty and an image covers most of
   it (a scan, possibly with a Bates stamp on top). OCR text is not verbatim source text; its
   paragraphs carry ocr=True, and the pages are listed in GovDocIngestResult.ocr_pages and in
@@ -130,7 +135,8 @@ class GovDocIngestResult:
     paragraphs: list[GovDocParagraph]
     pages: tuple[PageText, ...]
     ocr_pages: tuple[int, ...]
-    furniture: tuple[tuple[int, str], ...]  # (page, line text) left out as header/footer
+    furniture: tuple[tuple[int, str], ...]  # (page, text) left out: header/footer, then marks
+    marks: tuple[tuple[int, str], ...] = ()  # (page, mark): the footnote marks among them
 
 
 # ---------------------------------------------------------------- reading
@@ -200,15 +206,25 @@ def _raised_mark(prev: list, r: list) -> bool:
     return prev[1] < r[3] < prev[3] - MARK_RAISE_UNSIZED * height
 
 
-def _merge_baselines(raw: list[list]) -> tuple[list[list], list[str]]:
+def _merge_baselines(
+    raw: list[list], notes: frozenset[str] | None = None
+) -> tuple[list[list], list[str]]:
     """Segments on one baseline become one line. A raised footnote mark is left out of the line
-    (and returned), so the text on its either side stays one line and one sentence."""
+    (and returned), so the text on its either side stays one line and one sentence. With
+    `notes` (the marks the page's footnote block opens with), only a mark found there is left
+    out; any other raised number or symbol stays in the line, joined with a space, because it
+    may be part of a printed value ('$25' and a raised '00', '10' and a raised '3')."""
     merged: list[list] = []
     marks: list[str] = []
     for r in raw:
         prev = merged[-1] if merged else None
         if prev is not None and _raised_mark(prev, r):
-            marks.append(r[4].strip())
+            mark = r[4].strip()
+            if notes is None or mark in notes:
+                marks.append(mark)
+                continue
+            prev[4] = f"{prev[4]} {mark}"
+            prev[2] = max(prev[2], r[2])
             continue
         if prev is not None and _same_baseline(prev, r) and r[0] >= prev[2] - 1:
             prev[4] = f"{prev[4]} {r[4]}"
@@ -225,10 +241,25 @@ def _merge_baselines(raw: list[list]) -> tuple[list[list], list[str]]:
 def _build_page(
     number: int, height: float, raw: list[list], ocr: bool, width: float = 0.0
 ) -> PageText:
+    merged, marks = _merge_baselines([list(r) for r in raw])
+    lines, parts = _lines_of(merged)
+    if marks:
+        # A raised mark is left out only when a footnote block on this page opens with it;
+        # otherwise it is read again with the mark kept in its line.
+        _, notes = _footnotes(list(lines))
+        opened = frozenset(
+            m.group(1) for n in notes if (m := _NOTE_START.match(n[0].text)) is not None
+        )
+        if not set(marks) <= opened:
+            merged, marks = _merge_baselines([list(r) for r in raw], opened)
+            lines, parts = _lines_of(merged)
+    return PageText(number, "\n".join(parts), tuple(lines), height, ocr, tuple(marks), width)
+
+
+def _lines_of(merged: list[list]) -> tuple[list[Line], list[str]]:
     lines: list[Line] = []
     parts: list[str] = []
     pos = 0
-    merged, marks = _merge_baselines(raw)
     for x0, y0, x1, y1, text, *rest in merged:
         if parts:
             pos += 1  # the "\n" joining this line to the previous one
@@ -236,7 +267,7 @@ def _build_page(
         lines.append(Line(text, x0, y0, x1, y1, pos, pos + len(text), size))
         parts.append(text)
         pos += len(text)
-    return PageText(number, "\n".join(parts), tuple(lines), height, ocr, tuple(marks), width)
+    return lines, parts
 
 
 def _needs_ocr(page: pdfium.PdfPage, raw: list[list]) -> bool:
@@ -739,13 +770,17 @@ class PdfGovDocIngester:
             )
             for r in rows
         ]
-        dropped = tuple(
-            (p.page, p.lines[k].text)
-            for p in pages
-            for k in range(len(p.lines))
-            if (p.page, k) in furniture
-        ) + tuple((p.page, m) for p in pages for m in p.marks)
-        return GovDocIngestResult(source, govdoc, paragraphs, pages, ocr_pages, dropped)
+        marks = tuple((p.page, m) for p in pages for m in p.marks)
+        dropped = (
+            tuple(
+                (p.page, p.lines[k].text)
+                for p in pages
+                for k in range(len(p.lines))
+                if (p.page, k) in furniture
+            )
+            + marks
+        )
+        return GovDocIngestResult(source, govdoc, paragraphs, pages, ocr_pages, dropped, marks)
 
     def ingest_full(self, path: Path, conn: sqlite3.Connection) -> GovDocIngestResult:
         """Parse and write sources, govdocs and govdoc_paragraphs in one transaction.
@@ -769,6 +804,7 @@ class PdfGovDocIngester:
                 result.pages,
                 result.ocr_pages,
                 result.furniture,
+                result.marks,
             )
         s = result.source
         with conn:

@@ -3,7 +3,9 @@
   paragraphs in four layouts found by the claim extraction and fidelity checks: a short all-capitals
   last line that ends the sentence ('... the name "ThisIs' / 'DFIR."') stays in its paragraph
   instead of becoming a "heading"; a raised footnote mark is left out of the text (and listed with
-  the left-out lines), so the sentence around it stays one paragraph; a footnote block at the foot
+  the left-out lines) when a footnote block on the same page opens with that mark, so the
+  sentence around it stays one paragraph, and any other raised number or symbol stays in the
+  text, joined with a space ('$25 00', '10 3'), since it may be part of a value; a footnote block at the foot
   of a page (below a gap, smaller font, opening with its mark) becomes its own paragraph, numbered
   after the body, and no longer stops the paragraph above it from joining its next-page
   continuation; a bare number after text counts as a mark only when set smaller than that text
@@ -28,6 +30,13 @@
   page 4; check on the printed pages that it does" for any page-break join other than a sentence
   running on in lower case, and "ends mid-sentence on page N and may be incomplete" for a
   paragraph that stops mid-sentence with more of the body after it (footnotes do not count).
+  After the Grok review (round 1): the case import's summary counts the header and footer lines
+  and footnote marks left out, and its audit-log entry (`case.import`, `left_out`) lists them,
+  page by page; a claim's place names every page its paragraph is printed on ("pages 3 to 4,
+  paragraph 5"); the filler, the testability step and verify-bundle replay read a claim's whole
+  paragraph (`assumption_filler.paragraph_text` now returns `govdoc.whole_text`, filler 19), so a
+  claim stored on a paragraph's first page part is never dated by another part's year; report
+  0.44.0.
 - Where: PR #300
 - Verified: new tests/test_govdoc_layouts.py (22 tests; 5 added for the Claude review's
   findings, each failing before its fix; including a planted false join across a
@@ -43,27 +52,32 @@
   on all nine dev and check affidavits (A13, v5, case01, case03-06, x4a, x4b); read check passes
   all seven; related suites (govdoc, claim, timeline, stated, job, status, casework, bundle,
   changelog) 861 passed; make eval metrics identical to main.
-- Audit path (v6 driver, eval/validation/hickman_run.py, claims given): verdicts do not read
-  the changed code (the filler reads the claim's own stored row, core/audit/assumption_filler.py
-  paragraph_text, unchanged; stance and checks read records). The reader does run there (the
-  rendered affidavit is imported), and the report's claim headings and Timeline read the changed
-  code, so shown output can change on an affidavit with page breaks. On the three dev affidavits
+- Audit path (v6 driver, eval/validation/hickman_run.py, claims given): the filler now reads a
+  claim's whole paragraph (filler 19), so an assumption on a page-crossing paragraph can be
+  filled differently: it may read a value printed past the break, or refuse a day that two
+  printed years make ambiguous. Paragraphs that stay on one page read exactly as before. The
+  reader also runs there (the rendered affidavit is imported), and the report's claim headings
+  and Timeline read the changed code, so shown output can change on an affidavit with page
+  breaks. On the three dev affidavits
   one paragraph each gets the "running on" note (A13 148, iOS 15 40, v5 137).
 - Open: footnote detection needs the PDF's font sizes, so OCR pages never split a footnote off.
   Line numbers printed on the same baseline as body text (some pleading templates) are not
   handled. A file imported before this change re-imports with AlreadyImportedError (parse
   differs), by design. The paragraph list on the setup screen (ui/pages.py) still lists one row
-  per page part. hickman_run attaches a page-crossing claim to its last page part (labels map to
-  the later row), so the filler sees only that part; that is the accuracy thread's file. In
-  the app, a claim proposed from a page-crossing paragraph is stored on its first page part and
-  the filler (`paragraph_text`, also used by testability and verify-bundle replay) reads only
-  that part: it fails safe (a value or year written only after the break is not found, so the
-  assumption is refused and the claim goes untested), and the fix (read `whole_text`) is owed by
-  the accuracy thread, which owns assumption_filler.py until the v6 tag. This reader fix alone
-  does not close it; the v6 go/no-go needs 0 such claims. Expect a
-  small conflict with PR #299 in core/timeline/stated.py.
-- Affects: customer-facing wording of the scan refusal; claim proposal input and two screens (claim page, Timeline) on affidavits with page
-  breaks, footnotes or pleading line numbers; no verdict rule, model job, privacy or network change.
+  per page part. The filler change (filler 19) sits in this PR because the reader change needs
+  it: alone, the reader stored a page-crossing claim on its first part while the filler read
+  only that part, which could date a claim by another part's year (Grok round 1). The accuracy
+  thread, which owns assumption_filler.py until the v6 tag, was told; under its rule the
+  later-merging filler PR renumbers. v5 replay of the affected claims (V037, V054, V055, V061,
+  V110, V131) is not run here: the replay tool sits in the accuracy thread's container
+  (unverified). A raised mark whose footnote sits on another page stays in the text (no
+  cross-page note matching). The report version is 0.44.0, taking the number after #299's
+  0.43.0; whichever merges second keeps its number above the other's. Expect a small conflict
+  with PR #299 in core/timeline/stated.py.
+- Affects: customer-facing wording of the scan refusal; claim proposal input, the assumption
+  filler's paragraph (filler 19) and two screens (claim page, Timeline) plus the report (0.44.0)
+  on affidavits with page breaks, footnotes or pleading line numbers; the import summary; no
+  verdict rule, privacy or network change.
 - Status doc: pending: section 9, replace the affidavit reader limits line from the claim
   extraction check (#298) with: "The affidavit reader keeps a paragraph whole across page breaks,
   footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/4); on OCR pages it cannot
