@@ -483,7 +483,7 @@ def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # Mabillon's own window has no Back button: the report on screen links back to the case.
     app = App(db, expert="Test Expert", port=PORT)
     on_screen = get(app, "/report").body.decode()
-    assert on_screen.count("Back to the case</a>") == 1
+    assert on_screen.count("Back to the case</a>") == 2  # at the top and again at the end
     assert "@media print{.screen-said{display:none}}" in on_screen
     saved = get(app, "/report", download="1").body.decode()
     assert "Back to the case" not in saved and "screen-said" not in saved
@@ -540,7 +540,13 @@ def test_the_side_ledger_keeps_the_open_claim_in_view(db, conn):
     assert "<a href='/claim?id=C10#lg-C10'>" in side
     assert "<li id='lg-C01'>" in side and "<a href='/claim?id=C01#lg-C01'>" in side
     assert ".pg-claim aside.side .ledger li.on { scroll-initial-target: nearest;" in page
-    assert "html:has(.pg-claim aside.side .ledger li:target) { scroll-padding-top: 100vh; }" in page
+    # the padding holds only until a field has focus: with it, Safari scrolled the window up
+    # at the first key typed in a reason box (Arsh, 2026-12-09)
+    assert (
+        "html:not(:has(:is(input, textarea, select, button,\n"
+        "  summary):focus)):has(.pg-claim aside.side .ledger li:target) {\n"
+        "  scroll-padding-top: 100vh; }"
+    ) in page
     # an overflow:hidden ledger would itself be the nearest scroll box and nothing would move
     assert ".pg-claim aside.side .ledger { overflow: clip; }" in page
     # Safari has no scroll-initial-target: the open claim's row is pinned to the ledger's edge

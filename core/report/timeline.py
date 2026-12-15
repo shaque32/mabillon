@@ -1,5 +1,8 @@
-"""The Timeline check and the quiet stretches in HTML, shared by the review screen and the report
-(the same fragments, so the two never disagree).
+"""The Timeline check and the quiet stretches in HTML, for the report. The review screen draws
+its own shorter rows and cards (ui/timeline_rows.py) and takes the sentences that state a
+finding from the public helpers here (read_as, status_chip, compared_how, link_head, gap_what,
+gap_facts, strip_block), so the two never disagree on them. A row's summary and notes are the
+row's own parts (TimelineRow.summary_parts, note_parts), which each renderer draws.
 
 Everything cited (government document text, message bodies, call parties, thread titles, file
 names) goes through q(), so the forbidden-word check can tell it from the tool's own words.
@@ -111,7 +114,9 @@ def compute(conn: sqlite3.Connection, s: Settings, rows: bool = True, gaps: bool
 # ---------------------------------------------------------------- timeline
 
 
-def _read_as(st: StatedTime, data: CaseRecords) -> str:
+def read_as(st: StatedTime, data: CaseRecords) -> str:
+    """How a stated time was read: its wall-clock range in the zone it was read in, and in UTC;
+    "" when it was not compared or no one zone applies."""
     tz = st.zone or data.shared_zone()
     if tz is None or not st.compared:
         return ""
@@ -121,14 +126,13 @@ def _read_as(st: StatedTime, data: CaseRecords) -> str:
     return f"Read as {wall} {tz} ({utc} UTC); the end is exclusive."
 
 
-def _status_chip(row: TimelineRow) -> str:
+def status_chip(row: TimelineRow) -> str:
     cls = "flag" if row.status in FLAGGED else "ok" if row.status == "matches" else ""
     return f"<span class='chip {cls}'>{e(STATUS_TEXT[row.status])}</span>"
 
 
-def _compared_line(c: Compared, data: CaseRecords) -> str:
-    r = c.record
-    phone = data.phone(r.source_id)
+def compared_how(c: Compared) -> str:
+    """How a record's time sits against the stated time, as HTML."""
     if c.status == "no_time":
         how = "<span class='d-flag'>no usable time</span>"
     elif c.status == "no_zone":
@@ -141,6 +145,13 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
         how = f"<span class='{cls}'>{e(fmt_delta(c.delta_s or 0))} {side} the stated time</span>"
     if c.order_conflict:
         how += " <span class='d-flag'>(the document puts it on the other side)</span>"
+    return how
+
+
+def _compared_line(c: Compared, data: CaseRecords) -> str:
+    r = c.record
+    phone = data.phone(r.source_id)
+    how = compared_how(c)
     what = f"&ldquo;{q(r.what)}&rdquo;" if r.kind == "message" else q(r.what)
     printed = f", printed {q(r.ts_raw)}" if r.ts_raw else ""
     label = forwarded.copy_label(r.locator)
@@ -153,7 +164,9 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
     )
 
 
-def _link_block(lk: Link, data: CaseRecords) -> str:
+def link_head(lk: Link) -> str:
+    """What ties records to the stated time (the quoted words or the call number), the order
+    the document gives them, and how many were found, as HTML."""
     head = (
         f"Quoted words &ldquo;{q(lk.words)}&rdquo;"
         if lk.how == "quote"
@@ -171,22 +184,28 @@ def _link_block(lk: Link, data: CaseRecords) -> str:
             if lk.how == "quote"
             else "no call in the case has this number"
         )
-        return f"<div>{head}{e(rel)}: {found}.</div>"
+        return f"{head}{e(rel)}: {found}."
+    return f"{head}{e(rel)}: {lk.total} found"
+
+
+def _link_block(lk: Link, data: CaseRecords) -> str:
+    if not lk.total:
+        return f"<div>{link_head(lk)}</div>"
     more = (
         f"<div class='meta'>{lk.total - len(lk.shown)} more, further from the stated time</div>"
         if lk.total > len(lk.shown)
         else ""
     )
     items = "".join(_compared_line(c, data) for c in lk.shown)
-    return f"<div>{head}{e(rel)}: {lk.total} found<ul>{items}</ul>{more}</div>"
+    return f"<div>{link_head(lk)}<ul>{items}</ul>{more}</div>"
 
 
-def _summary_html(row: TimelineRow) -> str:
+def summary_html(row: TimelineRow) -> str:
     """The row's summary, with the source text it repeats (a tied message's words) cited."""
     return joined(row.summary_parts, q, e) if row.summary_parts else e(row.summary)
 
 
-def _notes_html(row: TimelineRow) -> str:
+def notes_html(row: TimelineRow) -> str:
     """The row's notes, with the raw time a report printed cited (Claude review on #267)."""
     parts = row.note_parts if len(row.note_parts) == len(row.notes) else ()
     return "".join(
@@ -216,7 +235,7 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
                 f"<details><summary>Records the phones hold in this time</summary><ul>{items}"
                 "</ul></details>"
             )
-        notes = _notes_html(row)
+        notes = notes_html(row)
         if row.zoneless:  # each phone label is source text: cited, never the tool's own words
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
@@ -224,10 +243,10 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
             f"<li{flag} id='{e(st.id)}'><div><div class='meta'>{e(st.location)} · document"
             f"</div><div class='said'>{q(st.text)}</div>"
             f"<details><summary>The sentence</summary>{q(' '.join(st.sentence.split()))}"
-            f"</details><div class='meta'>{e(_read_as(st, data)) or e(row.zone_label)}</div>"
+            f"</details><div class='meta'>{e(read_as(st, data)) or e(row.zone_label)}</div>"
             f"</div><div class='recs'><div class='meta'>Phone records</div>"
-            f"<div>{_summary_html(row)}</div>{recs}</div>"
-            f"<div class='st'>{_status_chip(row)}<div class='meta'>derived</div></div>"
+            f"<div>{summary_html(row)}</div>{recs}</div>"
+            f"<div class='st'>{status_chip(row)}<div class='meta'>derived</div></div>"
             + (f"<ul class='notes'>{notes}</ul>" if notes else "")
             + "</li>"
         )
@@ -276,7 +295,7 @@ def _phone_name(data: CaseRecords, source_id: str) -> str:
     return data.phone(source_id).name
 
 
-def _what(g: Gap) -> str:
+def gap_what(g: Gap) -> str:
     """What the stretch has none of, with the app and thread names cited as the data has them."""
     sr = g.series
     if sr.scope == "phone":
@@ -290,11 +309,31 @@ def gap_card(g: Gap, data: CaseRecords, timeline_href: str = "/timeline") -> str
     """timeline_href: where the timeline rows are ('' when they are on the same page)."""
     sr = g.series
     phone = data.phone(sr.source_id)
-    what = _what(g)
+    what = gap_what(g)
     stmt = (
         f"No {what} on {q(phone.name)} between {e(g.before.when())} and "
         f"{e(g.after.when())}: {e(fmt_delta(g.seconds))}."
     )
+    return (
+        f"<div class='gap'><div class='meta'>{e(sr.scope)} · derived</div>"
+        f"<div class='stmt'>{stmt}</div><dl>"
+        f"<dt>Pace</dt><dd>{g.per_day:.1f} a day between this series' first and last record; "
+        f"about {g.expected:.0f} would fall in this stretch at that pace. That is a rate, not "
+        "a count of missing records.</dd>"
+        f"<dt>Either side</dt><dd>Last before: {e(g.before.when())} "
+        f"<span class='mono'>{e(g.before.id)}</span>; first after: {e(g.after.when())} "
+        f"<span class='mono'>{e(g.after.id)}</span>.</dd>"
+        f"{gap_facts(g, data, timeline_href)}"
+        f"</dl><div class='meta'>{e(NOT_FOUND)}</div></div>"
+    )
+
+
+def gap_facts(g: Gap, data: CaseRecords, timeline_href: str = "/timeline") -> str:
+    """A quiet stretch's rows after its pace and the records on either side: what was searched
+    and the source's coverage, what the other phones hold, the series' records with no usable
+    time, and the times the document states inside the stretch. As <dt>/<dd> pairs."""
+    sr = g.series
+    phone = data.phone(sr.source_id)
     elsewhere = (
         "; ".join(
             f"{q(p)} holds {n} record{'s' if n != 1 else ''} of any app or call in this stretch"
@@ -317,15 +356,7 @@ def gap_card(g: Gap, data: CaseRecords, timeline_href: str = "/timeline") -> str
         else ""
     )
     return (
-        f"<div class='gap'><div class='meta'>{e(sr.scope)} · derived</div>"
-        f"<div class='stmt'>{stmt}</div><dl>"
-        f"<dt>Pace</dt><dd>{g.per_day:.1f} a day between this series' first and last record; "
-        f"about {g.expected:.0f} would fall in this stretch at that pace. That is a rate, not "
-        "a count of missing records.</dd>"
-        f"<dt>Either side</dt><dd>Last before: {e(g.before.when())} "
-        f"<span class='mono'>{e(g.before.id)}</span>; first after: {e(g.after.when())} "
-        f"<span class='mono'>{e(g.after.id)}</span>.</dd>"
-        f"<dt>Searched</dt><dd>{what} imported from {q(phone.file_name)}, "
+        f"<dt>Searched</dt><dd>{gap_what(g)} imported from {q(phone.file_name)}, "
         f"{e(FIDELITY.get(phone.fidelity, phone.fidelity))}.</dd>"
         f"<dt>Other phones</dt><dd>{elsewhere}</dd>{untimed}"
         + (
@@ -333,7 +364,6 @@ def gap_card(g: Gap, data: CaseRecords, timeline_href: str = "/timeline") -> str
             if stated
             else ""
         )  # fmt: skip
-        + f"</dl><div class='meta'>{e(NOT_FOUND)}</div></div>"
     )
 
 
@@ -382,28 +412,6 @@ def strip_block(sp: Strip, gaps: list[Gap], data: CaseRecords) -> str:
         f"<div class='strip'><div></div><div class='axis'><span>{first:%b %d}</span>"
         f"<span>{last:%b %d}</span></div><div></div></div></div>"
     )
-
-
-def gap_lists(views: Views) -> str:
-    data = views.data
-    out = []
-    for sid in data.phones:
-        mine = [g for g in views.gaps if g.series.source_id == sid]
-        sp = next((x for x in views.strips if x.source_id == sid), None)
-        out.append(f"<h2>{q(_phone_name(data, sid))}</h2>")
-        if sp is not None:
-            out.append(strip_block(sp, mine, data))
-        wide = sorted((g for g in mine if g.series.scope != "thread"), key=lambda g: -g.expected)
-        threads = sorted((g for g in mine if g.series.scope == "thread"), key=lambda g: -g.expected)
-        if not wide and not threads:
-            out.append("<p class='muted'>No quiet stretch meets the settings on this phone.</p>")
-        out += [gap_card(g, data) for g in wide]
-        if threads:
-            out.append(
-                f"<details><summary>Quiet stretches inside single threads ({len(threads)})"
-                f"</summary>{''.join(gap_card(g, data) for g in threads)}</details>"
-            )
-    return "".join(out)
 
 
 # ---------------------------------------------------------------- report
