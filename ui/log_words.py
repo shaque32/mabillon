@@ -112,12 +112,30 @@ def _import(p: dict) -> str:
 
 
 def _import_format(p: dict) -> str:
-    fmt = " ".join(x for x in (_s(p, "format"), _s(p, "stated_version")) if x)
-    # only what the entry says: an entry with no `tested` field says neither
-    tested = {True: ", tested with Mabillon", False: ", not tested with Mabillon"}.get(
-        p.get("tested") if isinstance(p.get("tested"), bool) else None, ""
-    )
-    return f"Checked the export format of {q(_s(p, 'source_id'))}: {q(fmt)}{tested}."
+    """The format check, in the notice the entry stored (core/ingest/tested.py), word for
+    word: that wording says what was and was not tested and no more, so this module never says
+    "tested" in words of its own."""
+    source = q(_s(p, "source_id"))
+    notice, version = _s(p, "notice").strip(), _s(p, "stated_version")
+    if not notice:
+        # an entry from before the notice was stored: the format as stated, and "not tested"
+        # only where the entry says so
+        fmt = " ".join(x for x in (_s(p, "format"), version) if x)
+        untested = ", not tested with Mabillon" if p.get("tested") is False else ""
+        return f"Checked the export format of {source}: {q(fmt)}{untested}."
+    # In an untested format's notice the stated version is the export's own text, so it is
+    # cited, as the report cites it (FormatCheck.parts); a tested format's notice is one fixed
+    # wording with nothing of the export's in it.
+    cut = f" {_s(p, 'version_kind')} {version} "
+    if p.get("tested") is True or not version.strip():
+        said_notice = e(notice)
+    elif notice.count(cut) == 1:
+        head, tail = notice.split(cut)
+        said_notice = f"{e(head)} {e(_s(p, 'version_kind'))} {q(version)} {e(tail)}"
+    else:
+        # the version cannot be placed exactly: every run of it is cited, never left as ours
+        said_notice = q(version).join(e(part) for part in notice.split(version))
+    return f"Checked the export format of {source}. {said_notice}"
 
 
 def _pipeline_run(p: dict) -> str:
@@ -134,7 +152,18 @@ def _pipeline_run(p: dict) -> str:
 def _pipeline_claim(p: dict) -> str:
     done, total = _n(p, "done"), _n(p, "total")
     of = f" ({done} of {total})" if done is not None and total is not None else ""
-    return f"Audited{_claim(p)}{of}."
+    # the entry holds why nothing was checked, or why its evidence was not labeled, in long
+    # words of core's that quote the case: the row says that it happened and where the why is
+    gaps = [
+        words
+        for key, words in (
+            ("not_tested", "Nothing was checked for it"),
+            ("unlabeled", "Its evidence was not labeled"),
+        )
+        if _s(p, key).strip()
+    ]
+    why = f" {'. '.join(gaps)}. The full entry says why." if gaps else ""
+    return f"Audited{_claim(p)}{of}.{why}"
 
 
 def _challenge(p: dict) -> str:

@@ -17,6 +17,7 @@ from core import pipeline
 from core.audit.invariants import check_report_text
 from core.casework import cases
 from core.db import connect
+from core.ingest import tested
 from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
@@ -117,6 +118,32 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             {"source_id": "item1", "format": "Cellebrite Excel export", "tested": False},
             "Checked the export format of item1: Cellebrite Excel export, not tested with "
             "Mabillon.",
+        ),
+        # an older entry with no notice never says "tested" in this screen's words
+        (
+            "import.format",
+            {
+                "source_id": "s1",
+                "format": "Cellebrite UFDR",
+                "stated_version": "7.48",
+                "tested": True,
+            },
+            "Checked the export format of s1: Cellebrite UFDR 7.48.",
+        ),
+        (
+            "pipeline.claim",
+            {"claim_id": "D03", "done": 23, "total": 23, "not_tested": "Not tested: because."},
+            "Audited claim D03 (23 of 23). Nothing was checked for it. The full entry says why.",
+        ),
+        (
+            "pipeline.claim",
+            {"claim_id": "C04", "done": 4, "total": 23, "unlabeled": "Evidence was not sent."},
+            "Audited claim C04 (4 of 23). Its evidence was not labeled. The full entry says why.",
+        ),
+        (
+            "pipeline.claim",
+            {"claim_id": "C01", "done": 1, "total": 23, "unlabeled": None, "not_tested": None},
+            "Audited claim C01 (1 of 23).",
         ),
         # an entry that does not say whether the format was tested says neither
         (
@@ -303,6 +330,43 @@ def test_a_list_of_steps_says_each_without_its_reason(app) -> None:
     activity = _get(app, "/activity", all="1")
     assert "Accepted an evidence item on claim " in activity and reason not in _text(activity)
     assert reason in _text(_get(app, "/log", all="1"))
+
+
+def _format_entry(importer: str, name: str, version: str | None) -> dict[str, object]:
+    """An import.format payload as core/ingest/tested.py writes it."""
+    return tested.FormatCheck("src1", "a.ufdr", importer, name, "report version", version).payload()
+
+
+def test_a_format_check_reads_in_the_stored_notice_word_for_word() -> None:
+    """The notice says what was and was not tested and no more; the row says it whole and
+    never says "tested with Mabillon" in words of its own."""
+    entry = _format_entry("ufdr", "Cellebrite UFDR", "7.48")
+    assert entry["tested"] is True
+    row = log_words.sentence("import.format", entry)
+    assert _text(row) == f"Checked the export format of src1. {entry['notice']}"
+    assert "Counts not yet compared with Cellebrite Reader" in row
+    assert "Not tested on your case data" in row
+    assert "tested with Mabillon" not in row
+
+    odd = _format_entry("ufdr", "Cellebrite UFDR", "9.9 deleted")
+    assert odd["tested"] is False
+    row = log_words.sentence("import.format", odd)
+    assert _text(row) == f"Checked the export format of src1. {odd['notice']}"
+    assert "Check results against the source tool" in row
+    # the stated version is the export's own text: cited, as the report cites it
+    assert f"report version {q('9.9 deleted')} has not been tested" in row
+    check_report_text(row)
+
+    unstated = _format_entry("axiom", "Magnet AXIOM report", None)
+    row = log_words.sentence("import.format", unstated)
+    assert _text(row) == f"Checked the export format of src1. {unstated['notice']}"
+    assert "Check results against the source tool" in row
+
+    # a version that cannot be placed exactly is still never left as the tool's words
+    moved = {**odd, "notice": "Untested: 9.9 deleted (9.9 deleted)."}
+    row = log_words.sentence("import.format", moved)
+    assert _text(row) == "Checked the export format of src1. Untested: 9.9 deleted (9.9 deleted)."
+    check_report_text(row)
 
 
 def test_a_list_of_steps_keeps_what_turns_on_a_reason_being_given() -> None:

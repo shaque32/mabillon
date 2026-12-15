@@ -23,7 +23,12 @@
     carries the run's start as its time, says so and gives the finish time; a flag is worded by
     its kind; a counter-search that found nothing says what was searched, in the entry's own
     words; an exhibit match names the files it was matched against; a carried decision is an
-    override when it has a note, as `core/review/status.py` reads it.
+    override when it has a note, as `core/review/status.py` reads it. A format check says the
+    notice the entry stored (`core/ingest/tested.py`), word for word, with what the tested set
+    did not cover ("Counts not yet compared with Cellebrite Reader. Not tested on your case
+    data."); the sentence never says "tested" in words of its own, and an older entry with no
+    notice gives the format only. An audited claim's entry says when nothing was checked for
+    the claim or its evidence was not labeled, and points to the full entry for the reason.
   - Activity: an expert's action reads as the same sentence without the reason the person gave
     (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
     item id takes the room of the time-on-page cell, which only a page view fills.
@@ -32,7 +37,10 @@
     a colon, keeps the stored form). An evidence
     item's review line is not changed here; the claim page layout change words it. Any other
     reviewer (counsel, the AI reviewer, the system) keeps its role, so counsel never reads as
-    an expert; the Audit log's Actor column still shows the stored actor.
+    an expert; the Audit log's Actor column still shows the stored actor. The report is not
+    changed: it still prints the stored form (its stipulation line begins "expert:Dana Reyes
+    stipulated on"), so the screen and the report name an expert differently until a report
+    change, which needs a REPORT_VERSION bump.
   - Set up and run: after a finished audit with no proposed claim, the claims table folds under
     one line ("23 claims: reword, reorder or remove one"). The screen runs no scripts, so a
     form inside the fold returns to `/setup?claims=1`, which draws the table open at the row; the page view is stored as a view of `/setup`, as
@@ -40,9 +48,11 @@
     A proposed claim, or any running job (the page reloads itself then), keeps the table in view.
 - Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df,
   after the Timeline and Gaps change #291 and the ease-of-use change #293).
-- Verified: `tests/test_screen_log_words.py` (52 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_log_words.py` (57 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
-  evidence id and a verdict id; counsel's acceptance worded as counsel's; a
+  evidence id and a verdict id; counsel's acceptance worded as counsel's; a format check's
+  row equals the stored notice for a tested format, cites the stated version of an untested
+  one and never says "tested with Mabillon" on its own; a
   banned word in a name appears only as cited text and one in a typed reason only as the
   expert's own words; an unknown action, a payload
   that is not an object and unreadable JSON fall back to the action id; every row of the demo
@@ -53,7 +63,7 @@
   Activity says a step without its reason and the Audit log says it with the reason.
   Measured on the scripted demo case in headless Chromium (cloud container, 2026-12-15, main
   87153df against this change, each on a freshly built demo case, 1440 px wide, then 390 px):
-  Audit log 14,072 to 11,816 px tall (26,208 to 21,148); Set up and run 4,350 to 2,890 px
+  Audit log 14,072 to 11,976 px tall (26,208 to 21,348); Set up and run 4,350 to 2,890 px
   (7,688 to 4,137); Case page at 390 px 1,382 to 1,171 px; Activity is about 2% longer, 6,515
   to 6,635 px (12,717 to 12,797). No page scrolls sideways.
   Unverified: no examiner has used the new pages.
