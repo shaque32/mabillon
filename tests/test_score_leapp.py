@@ -584,6 +584,8 @@ def test_repeated_empty_dedupe_values_are_each_a_record_and_a_lost_one_fails(tmp
     assert (t["mabillon"], t["reader"], t["empty_key_adjustment"]) == (7, 5, 2)
     assert t["null_dedupe_rows"] == 1
     assert got["pass"]
+    lost = "SELECT id FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'"
+    conn.execute(f"DELETE FROM message_services WHERE message_id IN ({lost})")  # noqa: S608
     conn.execute("DELETE FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'")
     assert not score_leapp.import_counts(conn, phones, _skipped(conn, phones))["pass"]
 

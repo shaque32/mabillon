@@ -128,7 +128,7 @@ from core.contracts import (
     review_id,
     verdict_id,
 )
-from core.enrich.records import get_record, kind_of
+from core.enrich.records import get_record, kind_of, side_row
 from core.hypotheses import explain
 from core.ingest import forwarded
 from core.review import audit_log
@@ -193,8 +193,9 @@ _LINKED = {"thread_id": "threads", "message_id": "messages"}  # and every *_acco
 
 def _cited(conn: sqlite3.Connection, record_id: str) -> dict[str, object]:
     """A cited record as stored (every column: body, sender, direction, times, locator), the
-    rows the report shows beside it (its accounts, thread and, for an attachment, message),
-    and the record as the labeler and the report read it (text and time)."""
+    rows the report shows beside it (its accounts, thread and, for an attachment, message), its
+    stored service or call kind where the source gave one, and the record as the labeler and
+    the report read it (text and time)."""
     table = _RECORD_TABLES.get(kind_of(record_id) or "") or _CHECK_TABLES.get(
         record_id.split(":", 1)[0]
     )
@@ -206,13 +207,20 @@ def _cited(conn: sqlite3.Connection, record_id: str) -> dict[str, object]:
         for col, val in sorted(r.items())
         if val is not None and (col in _LINKED or col.endswith("_account_id"))
     }
-    return {
+    out: dict[str, object] = {
         "id": record_id,
         "row": row,
         "linked": linked,
         "text": rec.text if rec else None,
         "ts_utc": rec.ts_utc if rec else None,
     }
+    side = side_row(conn, record_id)
+    if side is not None:
+        # the message's stored service or the call's stored kind, which counts, absences and
+        # the sender and time checks read (schema 0.10.0; Grok review on #289); left out when
+        # the source said none, so a record without one keeps the digest it had
+        out["side"] = side
+    return out
 
 
 def evidence_sha256(conn: sqlite3.Connection, evidence_id: str) -> str:
@@ -1476,6 +1484,7 @@ def run_audit(
         "build": build.build_info(),  # release and git commit; nor this
     }
     db.upgrade_verdicts(conn)  # a case made before 0.8.0 cannot store a checked verdict
+    db.ensure_side_tables(conn)  # nor, before 0.10.0, export the service and kind tables
     with conn:
         conn.execute(
             "INSERT INTO pipeline_runs (id, started_at_utc, finished_at_utc, status, baker_version,"

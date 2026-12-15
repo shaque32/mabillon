@@ -2481,3 +2481,114 @@ def test_a_temporary_copy_sqlite_cannot_open_is_not_called_a_bad_database(
         leapp.read_lava(f, z.name)
     assert "not a SQLite database" not in str(got.value)
     assert list(temp.iterdir()) == []
+
+
+# ---------------------------------------------------------------- services and call kinds
+
+
+def _services(conn: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    return conn.execute(
+        "SELECT m.locator, s.service, s.raw FROM message_services s"
+        " JOIN messages m ON m.id = s.message_id ORDER BY m.locator"
+    ).fetchall()
+
+
+def _kinds(conn: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    return conn.execute(
+        "SELECT c.ts_utc, k.kind, k.raw FROM call_kinds k JOIN calls c ON c.id = k.call_id"
+        " ORDER BY c.ts_utc"
+    ).fetchall()
+
+
+def test_ios_messages_keep_the_service_and_calls_the_kind_leapp_wrote(tmp_path: Path) -> None:
+    # contracts and schema 0.10.0: iLEAPP's Service and Call Type, as the public iOS 15 and 17
+    # phones write them ("iMessage", "SMS"; "Phone Call", "FaceTime Audio", "FaceTime Video")
+    lv = _ios()
+    for row_id, service in (("21", "SMS"), ("22", "iMessageLite")):
+        lv.add(
+            "sms",
+            **{
+                "Message Timestamp": "2024-02-03T10:00:00Z",
+                "From Me": "0",
+                "Sender": ALICE,
+                "Chat Contact ID": ALICE,
+                "Message": f"row {row_id}",
+                "Chat Participants": ALICE,
+                "Service": service,
+                "Destination Caller ID": OWNER,
+                "Message Row ID": row_id,
+                "Chat ID": "3",
+            },
+        )
+    for at, kind in (("2024-02-01T18:00:00Z", "FaceTime Video"),
+                     ("2024-02-01T19:00:00Z", "FaceTime Audio"),
+                     ("2024-02-01T20:00:00Z", "Third-Party App")):  # fmt: skip
+        lv.add(
+            "callHistory",
+            **{
+                "Starting Timestamp": at,
+                "Service Provider": "com.apple.FaceTime",
+                "Call Type": kind,
+                "Call Direction": "Outgoing",
+                "Phone Number": ALICE,
+                "Answered": "Yes",
+                "Call Duration": "00:01:00",
+            },
+        )
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(lv.write_zip(tmp_path / "i.zip"), conn)
+    assert _services(conn) == [
+        ("sms/message_row_id=11", "imessage", "iMessage"),
+        ("sms/message_row_id=12", "imessage", "iMessage"),
+        ("sms/message_row_id=13", "imessage", "iMessage"),
+        ("sms/message_row_id=21", "sms", "SMS"),
+        # a value Mabillon does not read is no service, never a guess
+    ]
+    assert _kinds(conn) == [
+        ("2024-02-01T16:00:00Z", "voice", "Phone Call"),
+        ("2024-02-01T17:00:00Z", "voice", "Phone Call"),
+        ("2024-02-01T18:00:00Z", "video", "FaceTime Video"),
+        ("2024-02-01T19:00:00Z", "voice", "FaceTime Audio"),
+        # "Third-Party App" says nothing of voice or video: no kind
+    ]
+    tables = {t["name"]: t for t in coverage.load(conn, "ios").payload["tables"]}
+    (sms,) = [t for n, t in tables.items() if "sms" in n.lower() or "message" in n.lower()]
+    assert sms["flag_counts"]["service_not_read"] == 1
+
+
+def test_android_sms_and_mms_tables_name_their_service_and_type_4_is_a_voicemail(
+    tmp_path: Path,
+) -> None:
+    lv = _android()
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T16:00:00Z",
+            "Phone Account Address": OWNER,
+            "Phone Account Package": "com.android.phone",
+            "Partner": ALICE,
+            "Raw Call Type (as stored)": "4",
+            "Type": "Voicemail<i>icon</i>",
+            "Duration in Secs": "20",
+            "Deleted": "0",
+        },
+    )
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    assert _services(conn) == [
+        # Google Messages names no service per row (RCS chiefly, not only): none stored
+        ("get_sms_mms/msg_id=5", "sms", None),
+        ("get_sms_mms/msg_id=6", "sms", None),
+        ("get_sms_mms/msg_id=7", "sms", None),
+        ("get_sms_mms_mms/msg_id=40", "mms", None),
+    ]
+    # ALEAPP exports no column for video, so an incoming, missed or rejected call has no kind
+    assert _kinds(conn) == [("2024-03-01T16:00:00Z", "voicemail", "4")]
+
+
+def test_a_case_made_before_the_service_tables_gets_them_on_import(tmp_path: Path) -> None:
+    conn = _db()
+    conn.execute("DROP TABLE message_services")
+    conn.execute("DROP TABLE call_kinds")
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "i.zip"), conn)
+    assert len(_services(conn)) == 3 and len(_kinds(conn)) == 2
