@@ -238,7 +238,12 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-FILLER_VERSION = "18"
+#  19: an "after" or "before" clause with its own subject and past verb ('after SUBJECT-2
+#      requested a ride', '17 minutes after SUBJECT-2 left the group') is a second act, so a
+#      row with no quote keeps no clock time; a quote in the main clause around one such
+#      clause set off by commas keeps it, and the colon of "9:05" and the dots of "a.m." no
+#      longer end a quote's clause (fidelity validation, v5 V025, Android 13 D063, 2026-12-15).
+FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -2106,7 +2111,23 @@ _SECOND_ACT_RE = re.compile(
     r"\s+)(?:(?:phone\s+)?calls?|messages?|texts?|iMessages?|pictures?|photos?|photographs?|"
     r"images?|videos?|voicemails?|e-?mails?|questions?|requests?|posts?|FaceTimes?|voice\s+"
     r"notes?|Snapchats?|MMS|DMs?|screenshots?|attachments?|files?|links?|conversations?|"
-    r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
+    r"chats?|exchanges?)\b"
+    + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b"
+    # A clause with its own subject and past verb after "after" or "before" is another act:
+    # 'at about 4:00 p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received ...',
+    # '"You there?" at 9:05 a.m., about 17 minutes after SUBJECT-2 left the group' (fidelity
+    # validation, v5 V025 and Android 13 D063). The subject is a pronoun, a name or a "the"
+    # phrase: a pronoun, up to four capitalized words ("SUBJECT-2", "the SECOND PHONE", "Mary
+    # Lee"), or "the" and one word ("the call ended"), so 'after the meeting PETROV wrote'
+    # is one act; the verb any past form ending in -ed or a common irregular one.
+    # "the day after the RAID PETROV sent" dates the act; it names no other one
+    + r"|(?<!\bday\s)(?<!\bnight\s)(?<!\bweek\s)(?<!\bmonth\s)(?<!\byear\s)(?<!\bmorning\s)"
+    r"(?<!\bevening\s)(?<!\bafternoon\s)\b(?:after|before)\s+(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
+    r"(?:\s+(?-i:[A-Z][\w'\u2019-]*)){0,3}|the\s+[\w-]+)"
+    r"\s+(?:had\s+)?(?:[a-z]+ed|left|sent|got|made|took|"
+    r"came|went|spoke|wrote|told|said|saw|met|ran|rang|gave|found|heard|paid|sold|bought|"
+    r"brought|drove|rode|hung\s+up|shut|put|set|read|deleted|lost|kept|began|broke|"
+    r"threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
     re.IGNORECASE,
 )
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
@@ -2378,7 +2399,11 @@ _SAME_TIME_RE = re.compile(
 
 
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
-_CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
+# The colon of "9:05" and the dots of "a.m." and "p.m." end no clause ('wrote "You there?" at
+# 9:05 a.m. on ...'; fidelity validation, Android 13 D063).
+_CLAUSE_END_RE = re.compile(
+    r"[,;]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.|\band\b|\bbut\b", re.IGNORECASE
+)
 
 
 def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
@@ -2434,6 +2459,8 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         return False
     if quote.strip():
         span = _quote_span(flat, quote)
+        if span is not None and _main_clause_quote(flat, span):
+            return False
         return not (
             span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
         )
@@ -2442,6 +2469,38 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     # acts (Claude review rounds 8 to 15 on #283 and #285: each narrower rule left a wording
     # where a later call, picture or message got the first act's minute).
     return True
+
+
+# An act clause set off by commas after the clock time, before the main clause: 'at about 4:00
+# p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received the text "..."' (v5 V025).
+# The time is the main clause's; the clause's own act has none.
+_EMBEDDED_ACT_CLAUSE_RE = re.compile(
+    r",\s*(?P<w>after|before)\s+[^,;:.!?\"\u201c\u201d]*,", re.IGNORECASE
+)
+
+
+def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
+    """True when the claim's only second act is one comma-set "after/before X verbed" clause
+    that comes after every clock time, and the quoted row's quote is in the main clause after
+    it, with no other second act: blanking that clause leaves a claim of one act. A row with
+    no quote is still refused, since it may time the clause's act (fidelity validation on
+    v5 V025)."""
+    bare = _unquoted(flat_claim)
+    clauses = [
+        m
+        for m in _EMBEDDED_ACT_CLAUSE_RE.finditer(bare)
+        if _SECOND_ACT_RE.match(bare, m.start("w"))
+    ]
+    if len(clauses) != 1:
+        return False
+    c = clauses[0]
+    times = list(_ANY_TIME_RE.finditer(bare))
+    if not times or any(t.end() > c.start() for t in times) or span[0] < c.end():
+        return False
+    blanked = (
+        flat_claim[: c.start()] + "," + " " * (c.end() - c.start() - 1) + flat_claim[c.end() :]
+    )
+    return _second_act_at(blanked) is None
 
 
 def _answers_a_quote(flat_claim: str) -> bool:
