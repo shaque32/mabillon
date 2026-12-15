@@ -1,0 +1,366 @@
+"""What Mabillon should store for one UFDR record, worked out from the plain reader's row alone.
+
+The import check (eval/validation/import_check.py, bar I2 in baker/plans/validation-master.md)
+compares a seeded sample of imported records with the rows eval/validation/dump_ufdr.py reads
+from report.xml with ElementTree. This module turns such a row into the values the record should
+have in the case database. Like the plain readers, it imports nothing from core/ on purpose: the
+rules below are restated from the format and from the importer's documented behaviour
+(docs/ingest/ufdr.md, docs/ingest/cellebrite_report.md), never imported from the importer, so
+a change to the importer cannot also change what it is checked against.
+
+A value these rules cannot work out from the record alone is returned as NOT_CHECKED with a
+reason, and counted as not checked, never as a match.
+
+Rules, field by field:
+- Field names are compared lower case with everything but letters and digits removed
+  ("Time Stamp" is "timestamp"). A field's value is its first value as written.
+- app: the message's Source, else (a chat's message) its chat's Source, else "SMS" for a
+  top-level SMS or MMS and "unknown" for anything else; a call's Source, else "unknown".
+  Stripped of surrounding white space.
+- text: the first of Body, Text, Message, Content the record has, exactly as written (an
+  empty value is ""); "" when it has none. Compared byte for byte.
+- time: the first of TimeStamp, DateTime (a call also StartTime) the record has. ts_raw is that
+  value exactly as written (None when blank). An ISO 8601 date and time with an offset (or Z)
+  gives ts_utc (compared as an instant) and ts_offset_min; without an offset, both are None.
+  Any other form is not checked (the importer may read a day/month order the package states).
+- party: a party is a model with an Identifier or a Name (stripped); an account is stored under
+  its Identifier, else its Name. Its role is its Role field, lower case.
+  - Message sender: the first party of From, then of Parties with role From (a top-level SMS or
+    MMS also reads Participants). Recipients: To and Parties with role To, Cc or Bcc; when none,
+    a chat message's recipients are the chat's Participants other than the sender (same
+    identifier and name). A top-level SMS or MMS with a party of no role (the counterpart):
+    the first such party not marked IsPhoneOwner is a recipient of an outgoing message and the
+    sender of an incoming one that names none.
+  - Call: caller = first party of From, then Parties with role From; callee = first of To, then
+    Parties with role To. A call with neither, but with parties of any other role, gives them to
+    the caller side when the call is incoming or missed and to the callee side when outgoing;
+    with no direction, to neither.
+- direction (message): the first of Direction, Type, Folder, Status whose first word (lower
+  case) states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status
+  only received, incoming / sent, outgoing). Else outgoing when the sender is marked
+  IsPhoneOwner, incoming when a recipient is; else not checked (the importer also knows the
+  phone's accounts from UserAccount records and other records' IsPhoneOwner marks).
+- direction (call): Direction, Type and Status read together; a call kind (Voice, Video,
+  FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states incoming,
+  outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming: unknown.
+  Outgoing: outgoing. Missed, or incoming beside a value starting (spaces, dashes and
+  underscores removed) missed, rejected, declined, notestablished, unanswered, notanswered or
+  noanswer: missed, unless a value starts established, answered, connected or accepted (and not
+  answeredelsewhere or answeredexternally): unknown. Incoming beside blocked, voicemail,
+  answeredelsewhere or answeredexternally: unknown. Incoming beside any value other than
+  incoming, received, established, answered, connected or accepted: unknown. Incoming: incoming.
+  Nothing stated: unknown.
+- duration (call): Duration stripped; blank or absent is None (never 0); whole seconds; or
+  [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
+- contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
+  Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
+  model type names a picture or photo; a contact with none has one row with "".
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+
+NOT_CHECKED = "not checked"
+
+TS = ("timestamp", "datetime")
+CALL_TS = (*TS, "starttime")
+BODY = ("body", "text", "message", "content")
+_TRUE = {"true", "1", "yes"}
+_PICTURE = re.compile(r"picture|photo", re.IGNORECASE)
+
+MSG_IN = {"incoming", "received", "inbox", "in"}
+MSG_OUT = {"outgoing", "sent", "outbox", "out"}
+STATUS_IN = {"received", "incoming"}
+STATUS_OUT = {"sent", "outgoing"}
+
+CALL_WORDS = {
+    "incoming": "incoming",
+    "received": "incoming",
+    "outgoing": "outgoing",
+    "dialed": "outgoing",
+    "dialled": "outgoing",
+    "missed": "missed",
+}
+CALL_KINDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+NOT_ANSWERED = (
+    "missed", "rejected", "declined", "notestablished", "unanswered", "notanswered", "noanswer",
+)  # fmt: skip
+NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+CONNECTED = frozenset({"incoming", "received", "established", "answered", "connected", "accepted"})
+CONNECTED_STATUS = ("established", "answered", "connected", "accepted")
+
+_ISO = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?"
+    r"\s*(Z|[+-]\d{2}:?\d{2})?"
+)
+_SPAN = re.compile(r"(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?")
+
+
+def key(name: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def raw(fields: dict[str, Any], *names: str) -> str | None:
+    """The first named field the record has, as written (blank included)."""
+    by = {}
+    for n, v in fields.items():
+        by.setdefault(key(n), v)
+    for n in names:
+        if n in by:
+            return by[n] if by[n] is not None else ""
+    return None
+
+
+def text(fields: dict[str, Any], *names: str) -> str | None:
+    """The first named field with a non-blank value, stripped."""
+    by: dict[str, Any] = {}
+    for n, v in fields.items():
+        by.setdefault(key(n), v)
+    for n in names:
+        v = by.get(n)
+        if v is not None and v.strip():
+            return v.strip()
+    return None
+
+
+def model_list(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    by: dict[str, list[dict[str, Any]]] = {}
+    for n, ms in (row.get("models") or {}).items():
+        by.setdefault(key(n), []).extend(ms)
+    for n in names:
+        out += by.get(n, [])
+    return out
+
+
+def party(m: dict[str, Any]) -> dict[str, Any] | None:
+    f = m.get("fields") or {}
+    ident, name = text(f, "identifier"), text(f, "name")
+    if ident is None and name is None:
+        return None
+    return {
+        "ident": ident,
+        "name": name,
+        "owner": (text(f, "isphoneowner") or "").lower() in _TRUE,
+        "role": (text(f, "role") or "").lower(),
+    }
+
+
+def parties(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
+    return [p for m in model_list(row, *names) if (p := party(m)) is not None]
+
+
+def account(p: dict[str, Any]) -> str:
+    """The identifier an account is stored under."""
+    return p["ident"] if p["ident"] is not None else (p["name"] or "")
+
+
+def first_word(value: str) -> str:
+    return value.strip().lower().split()[0] if value.strip() else ""
+
+
+def squeezed(value: str) -> str:
+    return re.sub(r"[\s_\-]+", "", value.lower())
+
+
+# ---------------------------------------------------------------- values
+
+
+def time(fields: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """ts_raw, and ts_utc (an aware datetime) and ts_offset_min or NOT_CHECKED."""
+    value = raw(fields, *names)
+    if value is None or not value.strip():
+        return {"ts_raw": None, "ts_utc": None, "ts_offset_min": None}
+    m = _ISO.fullmatch(value.strip())
+    if not m:
+        return {"ts_raw": value, "ts_utc": NOT_CHECKED, "ts_offset_min": NOT_CHECKED}
+    y, mo, d, h, mi, s, frac, off = m.groups()
+    if off is None:
+        return {"ts_raw": value, "ts_utc": None, "ts_offset_min": None}
+    if off == "Z":
+        minutes = 0
+    else:
+        digits = off[1:].replace(":", "")
+        minutes = int(digits[:2]) * 60 + int(digits[2:])
+        minutes = -minutes if off[0] == "-" else minutes
+    micro = int((frac or "0")[:6].ljust(6, "0"))
+    local = datetime(int(y), int(mo), int(d), int(h), int(mi), int(s or 0), micro)
+    utc = local.replace(tzinfo=timezone(timedelta(minutes=minutes))).astimezone(UTC)
+    return {"ts_raw": value, "ts_utc": utc, "ts_offset_min": minutes}
+
+
+def duration(fields: dict[str, Any]) -> int | None:
+    t = text(fields, "duration")
+    if t is None:
+        return None
+    if re.fullmatch(r"\d+", t):
+        return int(t)
+    m = _SPAN.fullmatch(t)
+    if not m:
+        return None
+    d, h, mi, s = m.groups()
+    return int(d or 0) * 86400 + int(h) * 3600 + int(mi) * 60 + int(s)
+
+
+def message_direction(fields: dict[str, Any]) -> str | None:
+    """The direction the record states, or None."""
+    for name in ("direction", "type", "folder", "status"):
+        v = text(fields, name)
+        if v is None:
+            continue
+        w = first_word(v)
+        ins, outs = (STATUS_IN, STATUS_OUT) if name == "status" else (MSG_IN, MSG_OUT)
+        if w in ins:
+            return "incoming"
+        if w in outs:
+            return "outgoing"
+    return None
+
+
+def _connected(v: str) -> bool:
+    s = squeezed(v)
+    return s.startswith(CONNECTED_STATUS) and not s.startswith(NOT_PUT_THROUGH)
+
+
+def call_direction(fields: dict[str, Any]) -> str:
+    values = [v for n in ("direction", "type", "status") if (v := text(fields, n)) is not None]
+    values = [v for v in values if squeezed(v) not in CALL_KINDS]
+    said = {v: CALL_WORDS.get(first_word(v)) for v in values}
+    ins = [v for v in values if said[v] == "incoming"]
+    outs = [v for v in values if said[v] == "outgoing"]
+    if ins and outs:
+        return "unknown"
+    if outs:
+        return "outgoing"
+    missed = [
+        v for v in values if said[v] == "missed" or (ins and squeezed(v).startswith(NOT_ANSWERED))
+    ]
+    if missed:
+        return "unknown" if any(_connected(v) for v in values) else "missed"
+    if ins:
+        others = [v for v in values if said[v] != "incoming"]
+        if any(squeezed(o).startswith(NOT_PUT_THROUGH) for o in others):
+            return "unknown"
+        if any(squeezed(o) not in CONNECTED for o in others):
+            return "unknown"
+        return "incoming"
+    return "unknown"
+
+
+# ---------------------------------------------------------------- records
+
+
+def is_top_sms(row: dict[str, Any]) -> bool:
+    return row.get("model") in ("SMS", "MMS")
+
+
+def message(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
+    """Expected values of one message (not an embedded one) from its dump row and, for a
+    chat's message, its chat's dump row."""
+    f = row.get("fields") or {}
+    sms = is_top_sms(row)
+    app = (
+        text(f, "source")
+        or (text(chat.get("fields") or {}, "source") if chat else None)
+        or ("SMS" if sms else "unknown")
+    )
+    senders = parties(row, "from")
+    to = parties(row, "to")
+    counterpart: list[dict[str, Any]] = []
+    for p in parties(row, "parties", "participants") if sms else parties(row, "parties"):
+        if p["role"] == "from":
+            senders.append(p)
+        elif p["role"] in ("to", "cc", "bcc"):
+            to.append(p)
+        elif sms:
+            counterpart.append(p)
+    participants = parties(chat, "participants") if chat else []
+    sender = senders[0] if senders else None
+    if to:
+        recips = list(to)
+    elif participants and sender:
+        recips = [
+            p for p in participants if (p["ident"], p["name"]) != (sender["ident"], sender["name"])
+        ]
+    else:
+        recips = []
+
+    direction: str = message_direction(f) or ""
+    if not direction:
+        if sender and sender["owner"]:
+            direction = "outgoing"
+        elif sender and any(p["owner"] for p in recips):
+            direction = "incoming"
+        else:
+            direction = NOT_CHECKED
+
+    party_value: Any
+    sender_id = account(sender) if sender else None
+    recip_ids = [account(p) for p in recips]
+    other = [p for p in counterpart if not p["owner"]]
+    if other and direction == NOT_CHECKED:
+        party_value = NOT_CHECKED  # where the counterpart goes depends on the direction
+    else:
+        if other:
+            if direction == "outgoing" and account(other[0]) not in recip_ids:
+                recip_ids.append(account(other[0]))
+            elif direction == "incoming" and sender_id is None:
+                sender_id = account(other[0])
+        party_value = {"sender": sender_id, "recipients": sorted(set(recip_ids))}
+    body = raw(f, *BODY)
+    return {
+        "app": app,
+        "text": body if body is not None else "",
+        "direction": direction,
+        "party": party_value,
+        **time(f, TS),
+    }
+
+
+def call(row: dict[str, Any]) -> dict[str, Any]:
+    f = row.get("fields") or {}
+    direction = call_direction(f)
+    frm = parties(row, "from")
+    to = parties(row, "to")
+    unroled = []
+    for p in parties(row, "parties"):
+        if p["role"] == "from":
+            frm.append(p)
+        elif p["role"] == "to":
+            to.append(p)
+        else:
+            unroled.append(p)
+    if unroled and not frm and not to:
+        if direction in ("incoming", "missed"):
+            frm = unroled
+        elif direction == "outgoing":
+            to = unroled
+    return {
+        "app": text(f, "source") or "unknown",
+        "direction": direction,
+        "party": {
+            "caller": account(frm[0]) if frm else None,
+            "callee": account(to[0]) if to else None,
+        },
+        "duration": duration(f),
+        **time(f, CALL_TS),
+    }
+
+
+def contact(row: dict[str, Any]) -> dict[str, Any]:
+    idents: list[str] = []
+    for e in model_list(row, "entries"):
+        if _PICTURE.search(e.get("type") or ""):
+            continue
+        v = text(e.get("fields") or {}, "value", "identifier", "number", "address")
+        if v and v not in idents:
+            idents.append(v)
+    return {"name": text(row.get("fields") or {}, "name"), "identifiers": idents or [""]}
