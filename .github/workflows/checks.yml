@@ -123,9 +123,12 @@ jobs:
         run: python3 tools/pytest_shard.py check build/test-shard --expect Linux=2 --expect Windows=4
 
       # Seconds per test file on Windows, to refresh tools/test_shard_weights.json when the parts
-      # drift apart (the table only balances them; it never decides what runs).
+      # drift apart (the table only balances them; it never decides what runs). Printed in the
+      # log as well as uploaded, so it can be copied without downloading the artifact.
       - name: Windows time table
-        run: python3 tools/pytest_shard.py weights build/test-shard --platform Windows > test_shard_weights.json
+        run: |
+          python3 tools/pytest_shard.py weights build/test-shard --platform Windows > test_shard_weights.json
+          cat test_shard_weights.json
 
       - uses: actions/upload-artifact@v7
         with:
