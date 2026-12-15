@@ -1,4 +1,4 @@
-## 2026-12-15: Cloud client: no request bodies in logs, no certificate file from the environment; leak audit tests (#PR)
+## 2026-12-15: Cloud client: no request bodies in logs, no certificate file from the environment; leak audit tests (#296)
 - Changed: a privacy validation pass (plan: `baker/plans/validate-privacy.md` in the project
   files) found two ways a Fast case's excerpts could leave the encrypted case, both set by the
   computer's environment rather than by Mabillon. Both are closed in `core/llm/cloud.py`.
@@ -18,7 +18,7 @@
   - CI installs the `cloud` extra, so the tests that drive the real SDK (on a stand-in
     transport, no network, no spend) run instead of skipping, including two older ones in
     `tests/test_cloud.py`.
-- Where: branch claude/project-thread-413trd
+- Where: PR #296
 - Verified: new `tests/test_privacy_leaks.py` (6 tests; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the log, logger-level and certificate tests fail, and pass
   with the fix. The others check behavior that already held and now has a test: (a) an
@@ -42,6 +42,6 @@
 - Status doc: pending: section 5 (External services), under the #68 line add: "The cloud client
   trusts only the computer's own certificate store, never SSL_CERT_FILE or SSL_CERT_DIR, and uses
   a proxy set in HTTPS_PROXY; the SDK's debug logging is held off, so no request body reaches
-  the app's log (#PR, `tests/test_privacy_leaks.py`)." Section 7 (Pilot support): replace "no log
+  the app's log (#296, `tests/test_privacy_leaks.py`)." Section 7 (Pilot support): replace "no log
   file" with "no error log of its own; the Mac app and the Windows shortcuts keep what Mabillon
   prints in Mabillon.log (request paths and error types, no case text, `tests/test_privacy_leaks.py`)".
