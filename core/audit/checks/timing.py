@@ -50,6 +50,7 @@ class TimeCheck(TemplateCheck):
     # 1.1.1: a message with the words that names no sender or no receiver keeps it from failing
     # (Greptile on #264).
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
+    # 1.2.1: the searched line keeps the claim's case (str.capitalize lowercased the quote).
     # 1.3.0 (contracts 0.10.0): a message with the words that may be on the service the
     # channels name but is not stored as it (`channel_maybe`) keeps it from failing.
     version = "1.3.0"
@@ -126,7 +127,10 @@ class TimeCheck(TemplateCheck):
         rows = [
             r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
         ]
-        searched = f"{what.capitalize()} in {', '.join(sources)}; window {window_str(p.window)}."
+        # first letter only: str.capitalize() lowercased the claim's quote and the parties
+        # (fidelity validation on #287)
+        lead = what[:1].upper() + what[1:]
+        searched = f"{lead} in {', '.join(sources)}; window {window_str(p.window)}."
         notes = [n for x in found for n in x.notes] + zone_notes(data, p.window, sources)
         if not rows:
             return self.done(

@@ -701,6 +701,15 @@ class CountCheck(TemplateCheck):
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart
 
 
+_MIN_DIGITS = 8  # the shortest phone number read, as `phone_digits` reads it
+
+
+def _whole(d: str) -> str:
+    """A number's digits, with the "1" of an 11-digit North American number dropped, so
+    "+1 555 000 0001" and "5550000001" are one number and "+44 555 000 0001" is not."""
+    return d[1:] if len(d) == 11 and d.startswith("1") else d
+
+
 def _same_number_elsewhere(
     data: CaseData, source_id: str, apps: set[str], account_ids: set[str], p: AssumptionParams
 ) -> list[Row]:
@@ -709,23 +718,38 @@ def _same_number_elsewhere(
     any form). Only other people's accounts are matched, not the phone's own (`device_id`),
     every call of which has the phone's number on it. Matching on ten digits may take two
     numbers as one, which only holds a count open."""
+    # the phone's own number as another phone records it (no device_id there) is not another
+    # person's: drop a number this source holds as its own, compared whole (a leading "1" of
+    # an 11-digit number aside), never by its last ten digits, which another country's number
+    # may share (Claude review and CodeRabbit on #287)
+    own = {
+        _whole(digits(a.identifier))
+        for a in data.accounts.values()
+        if a.source_id == source_id and a.device_id is not None
+    }
+    # a number of 8 or 9 digits (a short international number) is matched whole, or as the
+    # end of a longer one; ten digits or more by its last ten (CodeRabbit on #287)
     keys = {
         d[-10:]
         for x in account_ids
         if (acc := data.accounts.get(x)) is not None
         and acc.device_id is None
-        and len(d := digits(acc.identifier)) >= 10
+        and len(d := digits(acc.identifier)) >= _MIN_DIGITS
+        and _whole(d) not in own
     }
     if not keys or p.window is None:
         return []
+    short = [k for k in keys if len(k) < 10]
     twins = {
         a.id
         for a in data.accounts.values()
         if a.source_id == source_id
         and a.app.strip().lower() not in apps
         and a.device_id is None
-        and len(d := digits(a.identifier)) >= 10
-        and d[-10:] in keys
+        and len(d := digits(a.identifier)) >= _MIN_DIGITS
+        # a copy of the phone's own number on another app is the owner, not the other party
+        and _whole(d) not in own
+        and (d[-10:] in keys or any(d.endswith(k) for k in short))
     }
     return [
         r

@@ -277,6 +277,17 @@ def test_time_reports_each_record_in_its_own_phones_zone() -> None:
     assert "p2's phone is set to America/Chicago" in r.detail
 
 
+def test_the_time_checks_searched_line_holds_the_claims_quote_exactly() -> None:
+    # str.capitalize() lowercased the rest of the line, so a quote and the parties were shown
+    # beside "(verbatim ...)" in words the claim never wrote (fidelity validation on #287).
+    conn = build()
+    conn.execute("UPDATE messages SET body = 'See You At NOON' WHERE id = 'msg:p1:2'")
+    w = window(D(2026, 3, 10, 11), D(2026, 3, 10, 12), "11 a.m. New York time")
+    r = check(conn, "record_time", quoted_text="See You At NOON", person_ids=[A, B], window=w)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert r.searched.startswith("Messages containing 'See You At NOON'"), r.searched
+
+
 def test_time_with_unknown_phone_zone_is_said() -> None:
     w = window(D(2026, 3, 10, 11), D(2026, 3, 10, 12), "11 a.m.")
     r = check(build(tz2=None), "record_time", quoted_text="see you at noon", device_ids=["dev:p2"],
@@ -533,7 +544,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
     assert CHECKS["sender"].version == "1.3.0"
-    assert CHECKS["time"].version == "1.3.0"  # and a call is on the app named beside "call"
+    # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
+    # case
+    assert CHECKS["time"].version == "1.3.0"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0), and reads a
@@ -649,6 +662,96 @@ def test_an_exact_call_count_on_one_app_is_held_open_by_another_apps_call_with_t
     r = check(conn, "message_count", expected_count=3, count_op="ge",
               **{**common, "channels": ["call"]})  # fmt: skip
     assert "other apps" not in r.detail
+
+
+def test_the_phones_own_number_on_another_app_is_not_another_persons_call():
+    # Ay's number as the other phone records it (a:p2:a, no device_id) is this phone's own
+    # (a:p1:own): a WhatsApp account of that number on this phone is the owner, so its calls
+    # do not hold an SMS call count open (Claude review on #287).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', 'a:p1:wa', 'a:p1:c', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
+        assert "other apps" not in r.detail
+
+
+def test_another_countrys_number_sharing_the_owners_last_ten_digits_still_holds_a_count_open():
+    # Bee's +44 555 000 0001 ends in the owner's ten digits (+1 555 000 0001) but is another
+    # number: Bee's WhatsApp call still holds an "exactly"/"at most" SMS count open
+    # (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+44 555 000 0001' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+445550000001' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '445550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wa', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "call:p1:w" in r.record_ids
+
+
+def test_a_short_international_number_still_holds_a_count_open():
+    # Bee's 9-digit number (+376 123456) and its WhatsApp twin are matched whole, not dropped
+    # for having fewer than ten digits (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+376 123456' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+376123456' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wb', 'p1', 'x', NULL, 'WhatsApp',"
+        " '376123456@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', NULL, 'a:p1:wb', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (op, r.detail)
+        assert "call:p1:w" in r.record_ids
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_a_copy_of_the_owners_number_is_no_twin_of_a_number_sharing_its_last_ten_digits():
+    # Bee (+44 555 000 0001) shares the owner's last ten digits (+1 555 000 0001). The owner's
+    # own WhatsApp account (15550000001@...) is the owner, so its call with Cee holds nothing
+    # open (CodeRabbit on #287)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z", "2026-03-12T15:00:00Z"])
+    conn.execute("UPDATE accounts SET identifier = '+44 555 000 0001' WHERE id = 'a:p1:b'")
+    conn.execute("UPDATE accounts SET identifier = '+445550000001' WHERE id = 'a:p2:own'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', NULL, 'WhatsApp',"
+        " '15550000001@s.whatsapp.net', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:w', 'p1', 'x', 'dev:p1',"
+        " 'WhatsApp', 'a:p1:wa', 'a:p1:c', 'outgoing', '2026-03-14T15:00:00Z', 60)"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, channels=["call", "SMS"])
+    for op in ("eq", "le"):
+        r = check(conn, "message_count", expected_count=2, count_op=op, **common)
+        assert r.outcome is CheckOutcome.PASS, (op, r.detail)
 
 
 def test_a_call_with_no_length_may_not_have_connected() -> None:
