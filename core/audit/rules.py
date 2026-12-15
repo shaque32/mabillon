@@ -82,7 +82,10 @@ Rule 3. SUPPORTED needs all of:
         and it has a core identity assumption, a complicating item that no reviewer accepted, on
         a core time assumption whose checks all passed and named their records, does not block;
         the time check computed that time from the records, and who the claim is about passed
-        its own checks. The reasons list the item for the expert. A complicating item that the
+        its own checks. Rule 3d'' (0.7.0, Arsh): the same holds for a claim with no core
+        identity assumption when no core assumption names a person (it names only accounts,
+        numbers or the phone), so no shared-account doubt is left for an identity check to
+        settle. The reasons list the item for the expert. A complicating item that the
         AI reviewer, counsel or an expert accepted, or one on any other assumption, identity
         included, still blocks;
     (e) the core assumptions include the kind the claim type turns on: identity for a
@@ -131,6 +134,10 @@ COMMUNICATION, TIMING or COUNT claim with a core identity assumption and no acce
 whose only blocker was an open (unreviewed) "complicates" label on a core time assumption that
 passed its checks, is SUPPORTED (checked) under 0.6.0, where 0.5.0 left it UNPROVEN until an
 expert dismissed the label.
+0.7.0 (Arsh) adds rule 3d''. A claim decides as under 0.6.0, except that rule 3d' also
+applies to a COMMUNICATION, TIMING or COUNT claim with no core identity assumption when no
+core assumption names a person, so such a claim whose only blocker was an open "complicates"
+label on a passing core time assumption is SUPPORTED (checked) where 0.6.0 left it UNPROVEN.
 """
 
 from __future__ import annotations
@@ -161,7 +168,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.6.0"
+RULE_VERSION = "0.7.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -527,14 +534,18 @@ def decide_verdict(
             by_code
             # an expert's or counsel's accepted support takes another basis: 3d' never applies
             and not supports
-            # who the claim is about passed its own checks, so identity doubts block there
-            and any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
+            # who the claim is about passed its own checks, so identity doubts block there;
+            # rule 3d'' (0.7.0): or the claim names no person, so there is no who to doubt
+            and (
+                any(g.assumption.kind is AssumptionKind.IDENTITY for g in core)
+                or not any(g.assumption.params.person_ids for g in core)
+            )
             and _time_settled_by_check(f, ck_by[f.assumption.id])
             # only open model labels: one that any reviewer accepted keeps blocking
             and all(e.status is EvidenceStatus.OPEN for e in f.complicating)
         ):
-            # rule 3d' (0.6.0): a time the check computed is not left open by a model's
-            # "complicates"; the label stays on the claim for the expert
+            # rules 3d' (0.6.0) and 3d'' (0.7.0): a time the check computed is not left open
+            # by a model's "complicates"; the label stays on the claim for the expert
             notes += [
                 f"Rule 3d': {e.record_id} complicates '{f.assumption.text}' and is not "
                 "dismissed. The time check computed this time from the records, so the label "

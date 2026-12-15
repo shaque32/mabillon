@@ -1,6 +1,7 @@
 """Timeline check and Gaps pages of the review screen. Pure functions of the case database and
-the case's timeline settings, rendered with the report's own fragments (core/report/timeline.py),
-so the screen and the report never disagree. Changing a setting goes through
+the case's timeline settings. The rows are the screen's own (ui/timeline_rows.py): the same
+findings the report prints (core/report/timeline.py), in reading words, with the report's values
+one fold away, so the screen and the report never disagree. Changing a setting goes through
 core/timeline/settings.py, which writes the audit log.
 """
 
@@ -8,17 +9,19 @@ from __future__ import annotations
 
 import sqlite3
 
-from core.report.timeline import (
-    NOT_FOUND,
-    compute,
-    gap_lists,
-    timeline_rows,
-    timeline_summary,
-)
+from core.report.timeline import NOT_FOUND, compute, timeline_summary
 from core.timeline.check import FLAGGED
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.settings import GAP_RANGE, TOLERANCE_RANGE, Settings
+from ui import records as screen_records
 from ui.pages import Page, e
+from ui.timeline_rows import (
+    TIMELINE_TIERS,
+    gap_lists,
+    reading_note,
+    shown_records,
+    timeline_rows,
+)
 
 
 def _settings_form(page: Page, s: Settings, back: str) -> str:
@@ -74,21 +77,30 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
         )
         return page.wrap("Timeline check", "".join(out), wide=True)
     flagged = [r for r in rows if r.status in FLAGGED]
-    out.append(f"<p class='tl-summary'>{e(timeline_summary(rows, s))}</p>")
+    sources = screen_records.Sources(conn)
+    data = views.data
+    # said once for the page: the tiers, and how to read the records' times and Excel rows
+    how = reading_note(shown_records(rows), data, sources)
+    out.append(
+        f"<p class='tl-summary'>{e(timeline_summary(rows, s))}</p>"
+        f"<p class='muted cited-note'>{e(TIMELINE_TIERS)}{' ' if how else ''}{how}</p>"
+    )
     out.append(folds)
     if flagged:
         out.append(
-            f"<h2>Differences{_count(len(flagged))}</h2>" + timeline_rows(flagged, views.data)
+            f"<h2>Differences{_count(len(flagged))}</h2>" + timeline_rows(flagged, data, sources)
         )
     rest = [r for r in rows if r.status not in FLAGGED and r.status != "not_compared"]
     if rest:
-        out.append(f"<h2>In time order{_count(len(rest))}</h2>" + timeline_rows(rest, views.data))
+        out.append(
+            f"<h2>In time order{_count(len(rest))}</h2>" + timeline_rows(rest, data, sources)
+        )
     skipped = [r for r in rows if r.status == "not_compared"]
     if skipped:
         out.append(
             f"<h2>Not compared{_count(len(skipped))}</h2><p class='muted'>Dates that read more "
             "than one way. Mabillon never picks a month and day order.</p>"
-            + timeline_rows(skipped, views.data)
+            + timeline_rows(skipped, data, sources)
         )
     out.append("</div>")
     return page.wrap("Timeline check", "".join(out), wide=True)
@@ -112,6 +124,6 @@ def gaps_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
             "<a href='/setup'>Set up and run</a>.</p>"
         )
     else:
-        out.append(gap_lists(views))
+        out.append(gap_lists(views, screen_records.Sources(conn)))
     out.append("</div>")
     return page.wrap("Gaps", "".join(out), wide=True)
