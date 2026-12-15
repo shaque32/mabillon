@@ -414,15 +414,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $runs = gh run list -R "${{ github.repository }}" --workflow windows-installer.yml --branch main `
-            --event push --status success --limit 10 --json databaseId,headSha | ConvertFrom-Json
-          $run = $runs | Where-Object { $_.headSha -ne '${{ github.sha }}' } | Select-Object -First 1
-          if ($run) { gh run download $run.databaseId -R "${{ github.repository }}" -n mabillon-installer -D old }
-          if (-not $run -or $LASTEXITCODE -or -not (Get-ChildItem old -Filter *.exe -ErrorAction SilentlyContinue)) {
-            Write-Host '::warning title=Reinstall not checked::No installer from a good build of main in the last 30 days.'
+          # Only "no installer left" (none built, or past its 30 days) skips the check; a failing
+          # gh call fails the job, so the check cannot stop running unnoticed.
+          $repo = "${{ github.repository }}"
+          $json = gh run list -R $repo --workflow windows-installer.yml --branch main `
+            --event push --status success --limit 10 --json databaseId,headSha
+          if ($LASTEXITCODE) { throw 'gh run list failed' }
+          $run = $json | ConvertFrom-Json | Where-Object { $_.headSha -ne '${{ github.sha }}' } |
+            Select-Object -First 1
+          $live = $null
+          if ($run) {
+            $live = gh api "repos/$repo/actions/runs/$($run.databaseId)/artifacts" `
+              --jq '.artifacts[] | select(.name == "mabillon-installer" and (.expired | not)) | .id'
+            if ($LASTEXITCODE) { throw 'gh api (the run''s artifacts) failed' }
+          }
+          if (-not $live) {
+            Write-Host '::warning title=Reinstall not checked::No installer from a good build of main is left (none, or past its 30 days).'
             "found=false" | Out-File $env:GITHUB_OUTPUT -Append
             exit 0
           }
+          gh run download $run.databaseId -R $repo -n mabillon-installer -D old
+          if ($LASTEXITCODE -or -not (Get-ChildItem old -Filter *.exe)) { throw 'gh run download failed' }
           "found=true" | Out-File $env:GITHUB_OUTPUT -Append
           "### Reinstall`n`nOver main ``$($run.headSha.Substring(0, 7))`` (run $($run.databaseId))" |
             Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

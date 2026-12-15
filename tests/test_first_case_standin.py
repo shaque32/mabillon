@@ -17,6 +17,7 @@ from core.casework import cases
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import Stance
 from core.db import connect
+from core.review import actions
 from eval import first_case_standin as standin
 
 ACTOR = "expert:Test Expert"
@@ -72,6 +73,11 @@ def test_proposes_every_signed_claim_then_fills_and_labels_from_the_key(inputs, 
         assert label.stance == Stance.SUPPORTS
         assert label.model_run_id == standin.STANDIN_RUN.id
         assert label.rationale.startswith("Stand-in label")
+        # The demo's authorship doubt on C16 applies under the signed id too.
+        c16 = next(cid for cid, gid in ids.items() if gid == "C16")
+        asm = SimpleNamespace(id="asm:test16", claim_id=c16, template_id="authorship")
+        doubt = labeler.label(asm, SimpleNamespace(record_id="msg:item1:Chats!1026"))
+        assert doubt.stance == Stance.COMPLICATES
     finally:
         conn.close()
 
@@ -81,12 +87,13 @@ def test_a_claim_the_examiner_typed_gets_no_scripted_assumptions(inputs, tmp_pat
     conn = connect(case.db)
     try:
         _import(case, conn, inputs / "affidavit.pdf", "govdoc")
-        filler = standin.filler_for(conn, standin._gold_ids(conn))
-
-        class Typed:
-            id = "claim:typed"
-            text = "A claim nobody signed."
-
-        assert filler(Typed(), []) == []
+        # Typed by the examiner with a signed claim's exact text: still no scripted answers.
+        c01 = next(g for g in standin.load_gold() if g.claim_id == "C01")
+        para = load_paragraphs(conn)[0].id
+        actions.add_claim(conn, "claim:typed", para, c01.text, c01.claim_type, ACTOR)
+        ids = standin._gold_ids(conn)
+        assert "claim:typed" not in ids
+        filler = standin.filler_for(conn, ids)
+        assert filler(SimpleNamespace(id="claim:typed", text=c01.text), []) == []
     finally:
         conn.close()

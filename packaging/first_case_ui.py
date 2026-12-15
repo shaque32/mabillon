@@ -129,7 +129,12 @@ class Walk:
     def run(self, name: str, body: Callable[[Walk], None]) -> None:
         self.step = Step(name)
         start = time.monotonic()
-        body(self)
+        try:
+            body(self)
+        except Fail as err:  # a server error is the likelier cause: name it with the symptom
+            if self.problems:
+                raise Fail(f"{err} (after: {'; '.join(self.problems)})") from err
+            raise
         self.step.seconds = round(time.monotonic() - start, 1)
         need(not self.problems, f"{name}: " + "; ".join(self.problems))
         if self.shots is not None:
@@ -262,7 +267,7 @@ def step_claims(w: Walk) -> None:
     w.wait_for("/setup", lambda b: "is proposing claims" not in b, 300, "claim proposal")
     proposed = w.page.locator("form[action='/claims/accept_all']")
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
-    m = re.search(r"Accept all (\d+) proposed claims", w.text())
+    m = re.search(r"Accept all (\d+) proposed claims?", w.text())
     need(m, "the Accept all button does not say how many claims it accepts")
     w.submit(proposed)
     # Accept all leaves a communication or timing claim that names no record of its own (no

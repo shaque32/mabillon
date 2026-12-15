@@ -96,6 +96,10 @@ def _gold_by_paragraph(conn: sqlite3.Connection, gold: list[GoldClaim]) -> dict[
     by_para: dict[str, list[GoldClaim]] = {}
     for g in gold:
         by_para.setdefault(run_pipeline.paragraph_for(paras, g).id, []).append(g)
+    texts = [p.text for p in paras if p.text.strip()]
+    # The prompt carries a paragraph's text, not its id, so each text must name one paragraph.
+    if len(set(texts)) != len(texts):
+        raise ValueError("two paragraphs share their text; the stand-in cannot tell them apart")
     return {p.text: by_para.get(p.id, []) for p in paras if p.text.strip()}
 
 
@@ -118,9 +122,10 @@ def extractor_for(conn: sqlite3.Connection) -> object:
 
 
 def _gold_ids(conn: sqlite3.Connection) -> dict[str, str]:
-    """Each case claim whose text is a signed claim's text -> that signed claim's id."""
+    """Each claim the stand-in proposed whose text is still a signed claim's text -> that signed
+    claim's id. A claim the examiner typed (no model run) gets none, even with the same text."""
     by_text = {g.text: g.claim_id for g in load_gold()}
-    rows = conn.execute("SELECT id, text FROM claims").fetchall()
+    rows = conn.execute("SELECT id, text FROM claims WHERE model_run_id IS NOT NULL").fetchall()
     return {cid: by_text[text] for cid, text in rows if text in by_text}
 
 
@@ -130,11 +135,13 @@ PAUSE = {"after": 0, "labels": 0, "done": False}
 
 
 class _Labeler:
-    """The demo's scripted labels, keyed by the signed claim each case claim matches."""
+    """The demo's scripted labels (eval/demo.py ScriptedLabeler), asked under the signed claim
+    id each case claim matches, so its signed key and its authorship doubts both apply. The
+    demo's agent claims are not proposed here, so their labels never come up."""
 
     def __init__(self, conn: sqlite3.Connection, ids: dict[str, str]) -> None:
-        gold = {g.claim_id: g for g in load_gold()}
-        self.inner = ScriptedLabeler(conn, {cid: gold[gid] for cid, gid in ids.items()})
+        self.ids = ids
+        self.inner = ScriptedLabeler(conn, {g.claim_id: g for g in load_gold()})
 
     def label(self, assumption: Assumption, candidate: EvidenceCandidate) -> StanceLabel:
         if PAUSE["after"] and not PAUSE["done"]:
@@ -142,7 +149,11 @@ class _Labeler:
             if PAUSE["labels"] > PAUSE["after"]:
                 PAUSE["done"] = True
                 raise CloudPaused("the cloud model stopped answering (stand-in: connection lost)")
-        out = self.inner.label(assumption, candidate)
+        gid = self.ids.get(assumption.claim_id)
+        asked = SimpleNamespace(
+            id=assumption.id, claim_id=gid or "", template_id=assumption.template_id
+        )
+        out = self.inner.label(asked, candidate)  # type: ignore[arg-type]
         why = out.rationale.replace("Demo label", "Stand-in label", 1)
         return out.model_copy(update={"model_run_id": STANDIN_RUN.id, "rationale": why})
 
