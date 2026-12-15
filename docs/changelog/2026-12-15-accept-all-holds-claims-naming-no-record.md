@@ -1,4 +1,4 @@
-## 2026-12-15: "Accept all" leaves claims that name no record for one-by-one decisions
+## 2026-12-15: "Accept all" leaves claims that name no record for one-by-one decisions (#301)
 - Changed: a proposed communication or timing claim with no quote, clock time, telephone number,
   account or file name of its own (`core/claims/guard.py` 1.0.0) is no longer accepted by "Accept
   all" (`ui/app.py` `_accept_all`). It stays proposed, and the message names it: "N left for you
@@ -9,7 +9,7 @@
   name their record only by a pointer such as "the text", which read alone may not say which
   record it means, and these are types code checks alone may mark Supported. This is a sorting
   aid: it reads text only and changes no claim, type, verdict rule or check.
-- Where: branch local/claim-guard (PR to follow)
+- Where: PR #301
 - Verified: tests/test_claim_guard.py; tests/test_start_case.py (Accept all leaves a held claim,
   the message, one-by-one accept stores it unchanged). Development numbers (the guard was shaped
   on these; not a measure): held 17 of 20 vague communication and 47 of 60 vague timing
