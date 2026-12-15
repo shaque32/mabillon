@@ -5,7 +5,11 @@ Status: **draft for Arsh's approval (2026-12-15). Not run with any examiner yet.
 Before a pilot examiner uses Mabillon on a live case, they run it on closed cases they already
 worked, and we compare its verdicts with the answers they reached. This is how Mabillon's
 verdicts meet real phone data for the first time. Everything below happens on the examiner's
-computer; the Mabillon team receives counts and kinds of problems, never case content.
+computer, and the Mabillon team receives counts and kinds of problems, never case content.
+With cloud AI on, the files still stay on the computer, but the filled-in prompts (a claim, the
+records it is checked against and nearby messages) go to the cloud AI provider under the
+examiner's opt-in at case setup, which attests that the order allows it. "On this computer"
+sends nothing out.
 
 **What it is not.** The examiner's answers are expert opinion, not ground truth, and the cases
 are a handful from one examiner. A result is never called validation and is never quoted
@@ -36,15 +40,21 @@ outside the pilot without Arsh's written OK.
 4. **Seal it.** Compute its SHA-256 (`shasum -a 256 answers.csv` on a Mac,
    `Get-FileHash answers.csv -Algorithm SHA256` on Windows) and send only the hash, the claim
    count and the date to the team by the agreed route. The team records when it arrived. This
-   shows the answers came before the run. `answers.csv` is never opened for editing again; a
-   correction is a new file, sealed the same way, and both are reported.
-5. **Run the audit** with its defaults. Make `comparison.csv`: a copy of `answers.csv`'s rows
+   shows the answers came before the run. `answers.csv` is never opened for editing again. A
+   correction is a whole new sheet (for example `answers-2.csv`), sealed the same way before
+   the run; the latest sheet sealed before the run is the active sheet, and both hashes are
+   reported. Steps 5 and 6 use the active sheet.
+5. **Run the audit** with its defaults. Make `comparison.csv`: a copy of the active sheet's rows
    with `comparison-template.csv`'s four extra columns, and work only there. Before reviewing anything,
    write Mabillon's verdict for each claim in `mabillon_unreviewed` (from the Claims page or the
-   report). Then review as you normally would, and write the verdicts after your review in
-   `mabillon_after_review`. Note your review time.
-6. **Check the seal.** Hash `answers.csv` again and report whether it still matches the hash you
-   sent. A mismatch is reported, and that case's result is not counted.
+   report). Record only Supported, Contradicted or Unproven: "Support found: do you agree?",
+   "Contradiction found, confirm to finalize" and "Unproven (rules not written yet)" are
+   Unproven until you act on them, and a claim with no verdict ("Not audited", "Labeling
+   incomplete", or a run that stopped) is recorded as `no verdict` and counted as Unproven.
+   Then review as you normally would, and write the verdicts after your review in
+   `mabillon_after_review`, by the same mapping. Note your review time.
+6. **Check the seal.** Hash the active sheet (and any earlier sealed sheet) again and report
+   whether each still matches the hash you sent. A mismatch is reported, and that case's result is not counted.
 7. **Look again at every disagreement** where either side said Supported or Contradicted and the
    other did not agree. Mark each: (a) Mabillon was wrong, (b) my earlier answer was wrong, or
    (c) both readings are defensible. For (a), describe the kind of problem without content (for
@@ -54,20 +64,25 @@ outside the pilot without Arsh's written OK.
 ## 3. Measures and stop rules (fixed before any case is run)
 Every claim in the list is scored. Counted from the unreviewed verdicts (the comparison that is
 not circular), and reported again after review. "Not examined" claims are left out of every
-measure, counted, and reported beside the result.
+rate, counted, and reported beside the result. They are still checked: a Supported or
+Contradicted from Mabillon on a Not examined claim is looked at in step 7, and if it is
+confirmed wrong it is a confirmed (a) and the stop rule applies.
 
 | Measure | Over | Rule |
 | --- | --- | --- |
-| False Supported | claims the examiner did not answer Supported | **any confirmed (a): stop** |
-| False Contradicted | claims the examiner did not answer Contradicted | **any confirmed (a): stop** |
+| False Supported | claims the examiner did not answer Supported (Not examined included for the stop rule only) | **any confirmed (a): stop** |
+| False Contradicted | claims the examiner did not answer Contradicted (Not examined included for the stop rule only) | **any confirmed (a): stop** |
 | Decided recall | claims the examiner answered Supported or Contradicted | reported with its interval |
 | Agreement, beside the always-Unproven baseline | all answered claims | reported |
 | Disagreements by category (a), (b), (c) and by kind | | reported; (c) never counts for Mabillon |
 | Review time, against the examiner's estimate for the case without Mabillon | | reported |
 
 **Stop** means: live use waits; the team finds the cause from the kind description and, where
-possible, a synthetic case that reproduces it; the fix ships in a new version; that closed case
-is run again under a new sealed sheet. Each stop and its fix are reported in the changelog.
+possible, a synthetic case that reproduces it; the fix ships in a new version. A retest of
+that case reuses its original sealed sheet (never a new one) and shows the fix works; it is
+reported apart and does not count toward the gate below, because the case is no longer blind.
+The gate is met only on fresh closed cases with their own sealed sheets. Each stop and its fix
+are reported in the changelog.
 
 **Live use may start** after at least 60 answered claims with 0 confirmed false Supported and 0
 confirmed false Contradicted, unreviewed. Even then, 0 of about 40 not-Supported claims still
@@ -75,7 +90,8 @@ allows a false Supported rate of up to about 9% (Wilson 95% upper bound): a clea
 gate, not an error rate.
 
 ## 4. What the team receives (and never receives)
-Receives: the sealed hash, its date, and whether it still matched after the run; per case, the 3 by 3 tables (examiner answer by Mabillon
+Receives: each sealed hash, its date, which one was active, and whether each still matched
+after the run; per case, the 3 by 3 tables (examiner answer by Mabillon
 verdict), unreviewed and after review; the not-examined count; disagreements by category and
 kind; review time; Mabillon version, rule version and model mode; the feedback form.
 Never: claim text, records, names, numbers, quotes, screenshots, the answer sheet, the case

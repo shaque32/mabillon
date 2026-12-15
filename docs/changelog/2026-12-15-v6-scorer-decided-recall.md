@@ -8,8 +8,8 @@
   in decision A's wording only (v5's score printed v4's beside it), bars 1 and 3 held to pass
   2's verdicts before review as well when `--repeat` gives it, and for v6 bar 10: decided
   recall whose unrounded Wilson 95% lower bound is above v5 pass 1's 10 of 99 (10.1%), over a
-  key with at least 30 Supported and 30 Contradicted (Arsh's card, 2026-12-15). `--plan v4` stays the default and every earlier output is
-  unchanged. Adds `docs/validation/PILOT_CLOSED_CASE.md` (draft for Arsh): examiner answers sealed
+  key with at least 30 Supported and 30 Contradicted (Arsh's card, 2026-12-15). `--plan v4` stays the default and its bar decisions are
+  unchanged; every report gains the new measures (JSON `plan` and `bars`, card rows and a column). Adds `docs/validation/PILOT_CLOSED_CASE.md` (draft for Arsh): examiner answers sealed
   by SHA-256 before the run and re-hashed after it, Mabillon's verdicts kept in a separate copy, every claim in the document scored, unreviewed verdicts compared,
   stop on any confirmed false Supported or Contradicted, only tallies leave the examiner's
   computer; and its answer-sheet template. The run driver (`hickman_run.py`) now maps each

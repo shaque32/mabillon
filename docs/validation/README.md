@@ -48,7 +48,7 @@ rules, not a model. The Opus row re-scores the stored database and predictions o
 ## Scorer plans
 
 `python -m eval.validation.score_hickman ... --plan v4|v5|v6` prints the bars of the
-pre-registration a run was registered under (default v4, every earlier output unchanged). v5 and
+pre-registration a run was registered under (default v4: its bar decisions are unchanged, and reports gain the new measures). v5 and
 v6 read bar 4 as decision A (no core assumption left open); v5 and v6 also hold bars 1 and 3 to pass 2's
 verdicts before review when `--repeat` gives it. v6 adds bar 10: decided recall whose Wilson 95%
 lower bound, unrounded, is above v5 pass 1's 10 of 99 (10.1%), over a key with at least 30

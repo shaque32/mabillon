@@ -77,10 +77,11 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # 1.6.0: the LEAPP path (validation v5, eval/validation/score_leapp.py): keys by LAVA row, and
 # bar 8 table by table against dump_lava with each skipped Google Messages pair confirmed; the
 # UFDR path and every measure are unchanged.
-# 1.7.0: validation v6 (PREREGISTERED_v6.md): the card adds decided recall and the
+# 1.7.0: validation v6 (draft PREREGISTERED_v6): the card adds decided recall and the
 # always-Unproven baseline; --plan v5 or v6 prints that plan's bars, so bar 4 reads in decision
 # A's wording (v5's score printed v4's), and v6 adds bar 10, decided recall (Arsh's card,
-# 2026-12-15). With --plan v4, the default, every earlier output is unchanged.
+# 2026-12-15). With --plan v4, the default, the bar decisions
+# are unchanged; reports gain the new measures (JSON plan and bars, card rows and a column).
 SCORER_VERSION = "1.7.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
