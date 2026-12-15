@@ -17,13 +17,17 @@
   part, the same whatever the collection order; a file with no time counts as the median; the
   check catches a missing part, a test run twice or in no part, a kept test that did not run, a
   part that collected a different suite and a failed part; three real pytest parts on a small
-  suite together run it once. Locally (cloud container, 4 cores, Python 3.13, 2026-12-15) the
-  four Windows parts collect 1,572 + 1,684 + 1,181 + 1,668 = 6,105 tests, the whole suite. The
-  first time table is from that local Linux run (645 s); Windows part times: unverified until
-  the first CI run on this branch.
+  suite together run it once. CI on this branch (GitHub runners, 2026-12-15): on 354f8c2 and
+  cd2052e every part passed and the last job found all 6,105 tests run exactly once on each OS.
+  Windows part jobs took 7.7, 9.8, 15.4 and 10.4 min, then 7.4, 9.5, 10.2 and 10.9 min (the
+  same split; the same files ran 863 s in one run and 556 s in the next, so runner speed varies
+  a lot); Linux parts 6 to 8 min; the whole workflow 15.8, then 11.1 min (was 29 to 42 min for
+  the Windows job alone). The first table came from a local Linux run; it is now the Windows
+  table from cd2052e (2,032 s of tests, about 508 s a part). Times after that change:
+  unverified until this branch's next run.
 - Open: the time table goes stale as tests are added; that can only unbalance the parts. The
-  last job uploads a fresh Windows table (`test-shard-weights` artifact) to copy in when it
-  does. Each part pays its own setup (about 1 minute on Windows) and collection (about 15 s).
+  last job prints a fresh Windows table in its log (and uploads it as `test-shard-weights`)
+  to copy in when it does. Each part pays its own setup (about 1 minute on Windows) and collection (about 15 s).
 - Affects: performance (CI wall time only). No capability, verdict path, model, privacy or
   network use, benchmark or customer-facing claim changes.
 - Status doc: pending: in "CI (GitHub Actions `checks`, ...)" (the paragraph after the eval
