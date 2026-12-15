@@ -50,7 +50,8 @@ def _claim_in(evidence_id: str, verdict_id: str) -> str:
     """The claim id inside an evidence id ("ev:asm:<claim>:<template>:<hash>|<record>|<hash>")
     or a verdict id ("vd:<claim>@<run>"), as core/contracts.py builds them; "" when the id has
     another shape. A claim id may itself hold colons ("claim:para:<hash>:1:7:2")."""
-    head = evidence_id.split("|", 1)[0]
+    # the record and its hash are the last two parts; a claim id typed by hand may hold a bar
+    head = evidence_id.rsplit("|", 2)[0]
     if head.startswith("ev:asm:"):
         parts = head.removeprefix("ev:asm:").rsplit(":", 2)
         return parts[0] if len(parts) == 3 else ""
@@ -167,9 +168,11 @@ def _exhibit_match(p: dict) -> str:
     of = " of " + ", ".join(q(s) for s in ids if isinstance(s, str)) if ids else ""
     if found is None or missing is None:
         return f"Matched an exhibit against the records{of}."
+    # "not found" is said only against the files the entry names
+    where = " in those files" if of else " in the files searched, which this entry does not name"
     return (
         f"Matched an exhibit against the records{of}: {_plural(found, 'excerpt')} found, "
-        f"{missing} not found."
+        f"{missing} not found{where}."
     )
 
 
@@ -178,8 +181,9 @@ def _claim_status(p: dict) -> str:
     which = _claim(p) or " a claim"
     if was and now and was != now:
         return f"Changed{which} from {q(was)} to {q(now)}."
-    # the same status twice: a second rewording changes only the text
-    if _s(p, "text") != _s(p, "was_text"):
+    # the same status twice: a second rewording changes only the text. Only an entry that
+    # carries new text is a rewording (an accept, a removal and a put back store no text).
+    if isinstance(p.get("text"), str) and p["text"] != _s(p, "was_text"):
         return f"Reworded{which}."
     return f"Changed{which}."
 
@@ -191,14 +195,16 @@ def _claim_move(p: dict) -> str:
 
 
 def _verdict_carry(p: dict) -> str:
-    # `was` is in the entry only when the kept decision is an override (core/review/redecide.py)
-    what = "override" if _s(p, "was") else "confirmed verdict"
+    # an override is a decision with a note, as core/review/status.py reads it; `was` is in
+    # the entry only when the override differs from the rules' own verdict
+    what = "override" if p.get("note") is not None or _s(p, "was") else "confirmed verdict"
     return f"Kept the {what}{_on(p)} from the earlier run."
 
 
 def _identity_decide(p: dict) -> str:
     was, now = _s(p, "was"), _s(p, "status")
-    return f"Set an identity link to {q(now)}" + (f" (it was {q(was)})" if was else "") + "."
+    change = f"Set an identity link to {q(now)}" + (f" (it was {q(was)})" if was else "")
+    return change + _reason(p, "note")
 
 
 def _verdict_override(p: dict) -> str:
@@ -239,7 +245,8 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "pipeline.claim": _pipeline_claim,
     "challenge.query": _challenge,
     "testability.repair": _testability_repair,
-    "testability.accept": lambda p: f"Accepted the proposed check{_for(p)}.",
+    "testability.accept": lambda p: f"Accepted the proposed check{_for(p)}{_reason(p)}",
+    "testability.reject": lambda p: f"Rejected the proposed check{_for(p)}{_reason(p)}",
     "evidence.decide": _evidence_decide,
     "verdict.confirm": lambda p: f"Confirmed the verdict{_on(p)}{_reason(p, 'note')}",
     "verdict.override": _verdict_override,
@@ -266,7 +273,10 @@ def sentence(action: str, payload: object, brief: bool = False) -> str:
     make = SENTENCES.get(action)
     if make is None or not isinstance(payload, dict):
         return ""
-    return make({k: v for k, v in payload.items() if k not in REASONS} if brief else payload)
+    if brief:
+        # the reason's words go, but not the fact that one was given (a sentence may turn on it)
+        payload = {k: "" if k in REASONS and v is not None else v for k, v in payload.items()}
+    return make(payload)
 
 
 def say(action: str, payload_json: str) -> str:

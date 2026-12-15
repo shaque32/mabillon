@@ -214,14 +214,49 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
         (
             "exhibit_match",
             {"excerpts_found": 2, "excerpts_not_found": 1},
-            "Matched an exhibit against the records: 2 excerpts found, 1 not found.",
+            "Matched an exhibit against the records: 2 excerpts found, 1 not found in the files "
+            "searched, which this entry does not name.",
         ),
         # with the files it was matched against, so "not found" is read against them
         (
             "exhibit_match",
             {"excerpts_found": 2, "excerpts_not_found": 1, "source_ids": ["item1", "item2"]},
             "Matched an exhibit against the records of item1, item2: 2 excerpts found, "
-            "1 not found.",
+            "1 not found in those files.",
+        ),
+        # an override back to the rules' own verdict has a note and no `was`
+        (
+            "verdict.carry",
+            {"verdict_id": "vd:C07@run:2", "verdict": "unproven", "note": "Read again."},
+            "Kept the override on claim C07 from the earlier run.",
+        ),
+        # an accept, a removal and a put back store no text: none is a rewording
+        (
+            "claim.status",
+            {
+                "claim_id": "C02",
+                "was": "accepted",
+                "status": "accepted",
+                "text": None,
+                "was_text": "a",
+            },
+            "Changed claim C02.",
+        ),
+        (
+            "identity.decide",
+            {"link_id": "l1", "status": "rejected", "was": "proposed", "note": "Saved as S."},
+            "Set an identity link to rejected (it was proposed): Saved as S.",
+        ),
+        (
+            "testability.reject",
+            {"claim_id": "D02", "reason": "Not what it says."},
+            "Rejected the proposed check for claim D02: Not what it says.",
+        ),
+        # a claim id typed by hand may hold a bar
+        (
+            "evidence.decide",
+            {"evidence_id": "ev:asm:claim:para:x|2:quote:ab|msg|ff", "status": "accepted"},
+            "Accepted an evidence item on claim claim:para:x|2.",
         ),
         ("view", {"page": "/claims"}, "Opened the page /claims."),
     ],
@@ -268,6 +303,24 @@ def test_a_list_of_steps_says_each_without_its_reason(app) -> None:
     activity = _get(app, "/activity", all="1")
     assert "Accepted an evidence item on claim " in activity and reason not in _text(activity)
     assert reason in _text(_get(app, "/log", all="1"))
+
+
+def test_a_list_of_steps_keeps_what_turns_on_a_reason_being_given() -> None:
+    """brief drops a reason's words, not the fact that one was given."""
+    carried = {"verdict_id": "vd:C07@run:2", "verdict": "unproven", "note": "Read again."}
+    assert _text(log_words.sentence("verdict.carry", carried, brief=True)) == (
+        "Kept the override on claim C07 from the earlier run."
+    )
+    assert "Read again" not in log_words.sentence("verdict.carry", carried, brief=True)
+
+
+def test_an_expert_named_like_a_role_keeps_the_stored_form() -> None:
+    assert records.by("expert:Dana Reyes") == "Dana Reyes"
+    for actor in ("expert:system", "expert:Counsel", "expert:counsel:Dana Reyes", "expert:ai"):
+        assert records.by(actor) == actor
+    for actor in ("system", "counsel:Dana Reyes", "ai:reviewer", ""):
+        assert records.by(actor) == actor
+    assert records.by(None) == ""
 
 
 def test_counsels_acceptance_never_reads_as_an_experts() -> None:
@@ -432,6 +485,19 @@ def test_the_claims_table_stays_in_view_while_the_page_reloads_itself(app, monke
     )
     section = _claims_section(_get(app, "/setup"))
     assert "id='claims-table'" not in section and "<tr id='claim-" in section
+
+
+def test_the_way_back_to_the_open_table_is_not_stored_with_the_view(app, conn) -> None:
+    """`claims=1` only draws the table open: the view is stored as a view of /setup, with
+    no field counted as one the page does not read."""
+    _get(app, "/log")  # another page, so the next one is a new view
+    _get(app, "/setup", claims="1")
+    (payload,) = conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = 'view' ORDER BY seq DESC LIMIT 1"
+    ).fetchone()
+    stored = json.loads(payload)
+    assert stored["page"] == "/setup"
+    assert "query_left_out" not in stored and "query" not in stored
 
 
 def test_a_claim_waiting_for_a_decision_keeps_the_table_in_view(app) -> None:

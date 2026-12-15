@@ -509,10 +509,12 @@ class App:
             return
         # the card a conversation was opened from is the screen's way back, not part of the
         # view: it is neither stored nor counted as a field the page does not read
+        # the same holds for `claims` on Set up, which a form in the folded claims table comes
+        # back with so the table is drawn open: a view of /setup is stored as before
         query = {
             k: v
             for k, v in req.query.items()
-            if not (req.path == "/selection/context" and k == "from")
+            if (req.path, k) not in (("/selection/context", "from"), ("/setup", "claims"))
         }
         key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()

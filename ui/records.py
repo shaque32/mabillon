@@ -81,12 +81,22 @@ def when(local: str, date: bool = True) -> str:
     )
 
 
+# what a stored actor that is not an expert starts with or is ("system", "ai:...", "counsel:...")
+ROLE_WORDS = frozenset({"system", "ai", "counsel", "expert"})
+
+
 def by(actor: str | None) -> str:
     """Who did something, as the screen names them (plain text, not HTML): an expert by name
     alone ("Demo expert" for the stored "expert:Demo expert"). Any other actor keeps its role
     (counsel, the system, an unnamed viewer), so counsel never reads as an expert. The stored
     actor, role and all, is what the Audit log shows."""
-    return (actor or "").removeprefix("expert:")
+    actor = actor or ""
+    name = actor.removeprefix("expert:")
+    # a name that is itself a role word, or holds a colon, would read as that role: such an
+    # expert keeps the stored form
+    if ":" in name or name.strip().casefold() in ROLE_WORDS:
+        return actor
+    return name
 
 
 def stamp(at_utc: str | None) -> str:

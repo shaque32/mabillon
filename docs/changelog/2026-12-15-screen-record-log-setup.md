@@ -22,22 +22,25 @@
     one, which after an earlier override is not the rules' own); the audit run's entry, which
     carries the run's start as its time, says so and gives the finish time; a flag is worded by
     its kind; a counter-search that found nothing says what was searched, in the entry's own
-    words; an exhibit match names the files it was matched against.
+    words; an exhibit match names the files it was matched against; a carried decision is an
+    override when it has a note, as `core/review/status.py` reads it.
   - Activity: an expert's action reads as the same sentence without the reason the person gave
     (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
     item id takes the room of the time-on-page cell, which only a page view fills.
   - Names: a flag, an identity decision, a stipulation and an exhibit name an expert by name
-    alone ("Rejected by Dana Reyes") in place of the stored "expert:Dana Reyes". An evidence
+    alone ("Rejected by Dana Reyes") in place of the stored "expert:Dana Reyes" (an expert whose name is a role word, or holds
+    a colon, keeps the stored form). An evidence
     item's review line is not changed here; the claim page layout change words it. Any other
     reviewer (counsel, the AI reviewer, the system) keeps its role, so counsel never reads as
     an expert; the Audit log's Actor column still shows the stored actor.
   - Set up and run: after a finished audit with no proposed claim, the claims table folds under
     one line ("23 claims: reword, reorder or remove one"). The screen runs no scripts, so a
-    form inside the fold returns to `/setup?claims=1`, which draws the table open at the row.
+    form inside the fold returns to `/setup?claims=1`, which draws the table open at the row; the page view is stored as a view of `/setup`, as
+    before, with `claims` left out of it.
     A proposed claim, or any running job (the page reloads itself then), keeps the table in view.
 - Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df,
   after the Timeline and Gaps change #291 and the ease-of-use change #293).
-- Verified: `tests/test_screen_log_words.py` (44 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_log_words.py` (52 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
   evidence id and a verdict id; counsel's acceptance worded as counsel's; a
   banned word in a name appears only as cited text and one in a typed reason only as the
