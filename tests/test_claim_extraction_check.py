@@ -7,6 +7,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from core.contracts import ClaimType, GoldClaim, Verdict
 from eval.probe import claim_extraction as ce
 from eval.probe.govdoc_read_check import diff_counts, reference_paragraphs, tokens
@@ -136,3 +138,74 @@ def test_reference_paragraphs_and_word_diffs() -> None:
         "extra_words": 1,
     }
     assert tokens("over-\nlap “x”") == ["over-lap", '"x"']
+
+
+# ---------------------------------------------------------------- Claude review of #298 (1.0.2)
+
+
+def test_a_name_kept_in_ordinary_capitals_is_kept() -> None:
+    p = prop('On March 12, 2026, Petrov wrote to @northstar: "need 2 more by friday".')
+    (row,) = ce.coverage([G], doc(p))
+    assert row["found"] and "names" not in row["lost_anchors"]
+
+
+def test_a_dropped_contraction_negation_is_flagged() -> None:
+    span = ce.Proposal("case03", "c", "4", "PETROV called REYES.", "communication",
+                       "PETROV didn't call REYES.")  # fmt: skip
+    assert "negation:n't" in ce.flags(span, PARA, PARA)
+    kept = ce.Proposal("case03", "c", "4", "PETROV didn't call REYES.", "communication",
+                       "PETROV didn't call REYES.")  # fmt: skip
+    assert not any(f.startswith("negation") for f in ce.flags(kept, PARA, PARA))
+
+
+def test_bars_fail_when_a_bar_case_is_missing() -> None:
+    d = ce.CaseDoc("case03", {"4": PARA}, [prop(G.text)])
+    res = ce.score([d], {})
+    assert res["bars"]["B1"]["missing_cases"] == ["case04", "case05", "case06"]
+    assert not res["bars"]["B1"]["pass"]
+
+
+def test_a_document_without_gold_is_refused(tmp_path: Path) -> None:
+    d = ce.CaseDoc("x4y", {"4": PARA}, [prop(G.text)])
+    with pytest.raises(SystemExit, match="no gold"):
+        ce.score([d], {}, tmp_path)
+
+
+def test_a_model_without_a_price_is_refused() -> None:
+    class Unpriced:
+        name, sha256, params, where = "claude-unknown-9", "", {}, "cloud"
+
+    with pytest.raises(SystemExit, match="no price"):
+        ce.Capped(Unpriced(), 1.0)
+
+
+def test_a_cut_off_case_is_set_aside_not_scored(tmp_path: Path, monkeypatch) -> None:
+    import eval.probe.claim_recall as cr
+
+    def stops(model, case, out):
+        (out / f"{case}.db").write_text("half a case", encoding="utf-8")
+        raise RuntimeError("spend cap: $2.40 of $2.50 used")
+
+    monkeypatch.setattr(cr, "recall_for", stops)
+
+    class M:
+        def usage(self):
+            return {"cost_usd": 0.0}
+
+    with pytest.raises(RuntimeError, match="spend cap"):
+        ce.run(["case03"], M(), tmp_path)
+    assert not (tmp_path / "case03.db").exists()
+    assert (tmp_path / "case03.db.aborted").exists()
+
+
+def test_doc_names_may_not_reuse_an_eval_case(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MABILLON_ANTHROPIC_API_KEY", "not-a-key")
+    for name in ("case01", "case02x"):
+        with pytest.raises(SystemExit, match="eval case's name"):
+            ce.main(["run", "--out", str(tmp_path), "--cases", "", "--max-usd", "1",
+                     "--doc", f"{name}=x.pdf"])  # fmt: skip
+
+
+def test_reference_paragraph_ends_at_unnumbered_text_after_a_blank_line() -> None:
+    txt = "2. Next.[1]\n\nWHEREFORE, the affiant asks.\nSworn this day.\n"
+    assert reference_paragraphs(txt) == {"2": ["2.", "Next."]}

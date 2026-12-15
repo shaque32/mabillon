@@ -37,24 +37,27 @@ _TOKEN = re.compile(r"\S+")
 
 def tokens(text: str) -> list[str]:
     t = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    t = re.sub(r"\[\d{1,3}\]", "", t)  # a reference text's footnote mark, "[1]"
     t = re.sub(r"-\s*\n\s*", "-", t)  # a word hyphenated across a line break
     return _TOKEN.findall(t)
 
 
 def reference_paragraphs(txt: str) -> dict[str, list[str]]:
     """Numbered paragraphs of the author's text: from a line "N. ..." to the next such line or
-    a blank line followed by an unnumbered heading in capitals."""
+    a blank line followed by an unnumbered line."""
     out: dict[str, list[str]] = {}
     current: str | None = None
+    after_blank = False
     for line in txt.splitlines():
         m = _NUMBERED.match(line)
         if m:
             current = m.group(1)
             out[current] = []
-        elif current is not None and line.strip() and line.strip().isupper():
-            current = None
+        elif current is not None and line.strip() and after_blank:
+            current = None  # unnumbered text after a blank line: a heading, a jurat, a signature
         if current is not None:
             out[current] += tokens(line)
+        after_blank = not line.strip()
     return out
 
 

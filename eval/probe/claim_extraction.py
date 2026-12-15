@@ -47,7 +47,10 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.1"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.0.2"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+# 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
+# bars report missing bar cases; a document without gold is refused; unknown-price models and
+# cut-off cases are refused.
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -122,7 +125,9 @@ def anchors(text: str) -> dict[str, set[str]]:
 
 
 def _has(phrase: str, text: str) -> bool:
-    return re.search(rf"(?<![\w']){re.escape(phrase)}(?![\w])", norm(text)) is not None
+    if phrase == "n't":  # a contraction: didn't, can't, won't
+        return re.search(r"\wn't(?![\w])", norm(text)) is not None
+    return re.search(rf"(?<![\w']){re.escape(norm(phrase))}(?![\w])", norm(text)) is not None
 
 
 # ------------------------------------------------------------------------- proposals
@@ -243,7 +248,9 @@ def coverage(gold: list[GoldClaim], doc: CaseDoc) -> list[dict[str, Any]]:
         texts = [norm(p.text) for p in mine]
         lost = {
             "quotes": sorted(q for q in ga["quotes"] if not any(q in t for t in texts)),
-            **{k: sorted(ga[k] - held[k]) for k in ("numbers", "months", "identifiers", "names")},
+            **{k: sorted(ga[k] - held[k]) for k in ("numbers", "months", "identifiers")},
+            # a name kept in ordinary capitals ("Petrov" for "PETROV") is kept
+            "names": sorted(n for n in ga["names"] if not any(_has(n, t) for t in texts)),
         }
         lost = {k: v for k, v in lost.items() if v}
         gw = words(g.text)
@@ -284,7 +291,7 @@ def flags(p: Proposal, paragraph: str, document: str) -> list[str]:
     out += [f"grounding:quote:{q}" for q in sorted(a["quotes"]) if q not in doc_n]
     out += [f"grounding:number:{n}" for n in sorted(a["numbers"] - set(_DIGITS.findall(document)))]
     out += [f"grounding:id:{i}" for i in sorted(a["identifiers"]) if i not in doc_n]
-    out += [f"grounding:name:{n}" for n in sorted(a["names"]) if n not in document]
+    out += [f"grounding:name:{n}" for n in sorted(a["names"]) if not _has(n, document)]
     source = p.span or _sentence(paragraph, p.text)
     out += [f"qualifier:{h}" for h in HEDGES if _has(h, source) and not _has(h, p.text)]
     out += [f"negation:{n}" for n in NEGATIONS if _has(n, source) and not _has(n, p.text)]
@@ -350,7 +357,10 @@ def score(
     rows_all: list[dict[str, Any]] = []
     props_all: list[dict[str, Any]] = []
     for d in docs:
-        gold = load_jsonl(gold_path(d.case, extra_gold), GoldClaim)
+        path = gold_path(d.case, extra_gold)
+        if not path.exists():
+            raise SystemExit(f"{d.case}: no gold at {path} (a fresh document needs --extra-gold)")
+        gold = load_jsonl(path, GoldClaim)
         rows = coverage(gold, d)
         rows_all += rows
         for p in d.proposals:
@@ -372,14 +382,18 @@ def score(
         ps = [p for p in props_all if p["case"] in cases]
         graded = [p for p in ps if p["grade"]]
         res: dict[str, Any] = {"cases": [c for c in cases if c in per_case]}
+        missing = [c for c in cases if c not in per_case]
         if not rs:
             return res
         cov = sum(r["found"] for r in rs) / len(rs)
-        worst = min(per_case[c]["coverage"] for c in res["cases"])
+        worst = min(per_case[c]["coverage"] or 0.0 for c in res["cases"])
         res["B1"] = {
             "coverage": round(cov, 3),
             "worst_case": worst,
-            "pass": cov >= BARS["B1_coverage_pooled"] and worst >= BARS["B1_coverage_per_case"],
+            "missing_cases": missing,  # a bar needs every one of its cases scored
+            "pass": not missing
+            and cov >= BARS["B1_coverage_pooled"]
+            and worst >= BARS["B1_coverage_per_case"],
             "missed": [f"{r['case']}:{r['claim_id']}" for r in rs if not r["found"]],
         }
         grounding = [p["id"] for p in ps if any(f.startswith("grounding:") for f in p["flags"])]
@@ -425,7 +439,8 @@ def markdown(res: dict[str, Any], title: str) -> str:
         "|---|---|---|---|---|---|",
     ]
     for c, v in res["per_case"].items():
-        out.append(f"| {c} | {v['coverage']:.0%} | {v['found']}/{v['gold']} | {v['proposed']} "
+        cov = "n/a" if v["coverage"] is None else f"{v['coverage']:.0%}"
+        out.append(f"| {c} | {cov} | {v['found']}/{v['gold']} | {v['proposed']} "
                    f"| {v['dropped']} | {v['type_agrees']}/{v['found']} |")  # fmt: skip
     heads = {
         "bars": "Bars",
@@ -460,6 +475,10 @@ class Capped:
     PER_CALL_HEADROOM_USD = 0.10
 
     def __init__(self, model: Any, max_usd: float) -> None:
+        from eval.bench.claude_bench import PRICES_PER_MTOK
+
+        if model.name not in PRICES_PER_MTOK:  # unpriced tokens cost $0, so no cap would hold
+            raise SystemExit(f"no price for {model.name!r}; add it to PRICES_PER_MTOK first")
         self._m, self.max_usd = model, max_usd
         self.name, self.sha256, self.params, self.where = (
             model.name, model.sha256, model.params, model.where
@@ -475,6 +494,14 @@ class Capped:
         return self._m.usage()
 
 
+def _set_aside(db: Path) -> None:
+    """A case cut off by the spend cap or a model error is renamed out of score's sight, so it is
+    never scored as if the model had proposed nothing."""
+    if db.exists():
+        db.replace(db.with_name(db.name + ".aborted"))
+        print(f"{db.stem}: stopped part way; set aside as {db.name}.aborted", file=sys.stderr)
+
+
 def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
     from eval.probe.claim_recall import recall_for
 
@@ -483,7 +510,11 @@ def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
         if case.startswith("case02"):
             raise SystemExit("case02 is the hidden held-out case")
         before = model.usage()
-        r = recall_for(model, case, out)
+        try:
+            r = recall_for(model, case, out)
+        except BaseException:
+            _set_aside(out / f"{case}.db")
+            raise
         after = model.usage()
         res[case] = {
             "one_to_one_recall": r["recall"],
@@ -516,6 +547,10 @@ def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
             conn, extract.create(conn, model=model), load_paragraphs(conn), clock=rp._clock
         )
         after = model.usage()
+    except BaseException:
+        conn.close()
+        _set_aside(db)
+        raise
     finally:
         conn.close()
     return {
@@ -555,6 +590,10 @@ def main(argv: list[str] | None = None) -> int:
         model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
         args.out.mkdir(parents=True, exist_ok=True)
         cases = [c for c in args.cases.split(",") if c]
+        for spec in args.doc:  # before any spend
+            name = spec.split("=", 1)[0]
+            if name in CASES or name.startswith("case02"):
+                raise SystemExit(f"--doc {name}: an eval case's name; give the PDF its own")
         try:
             res = {"model": cc.model, "effort": cc.effort, "cases": run(cases, model, args.out)}
             for spec in args.doc:

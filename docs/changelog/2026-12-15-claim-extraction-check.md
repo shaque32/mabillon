@@ -22,6 +22,9 @@
   (one negation cut off; Opus then proposed the opposite meaning), and a scanned PDF is refused
   with Tesseract wording, which no installer ships. New tests: tests/test_claim_extraction_check.py.
   Results and per-item grades: project files baker/validation/claim-extraction/2026-12-15/.
+  Scorer 1.0.2 after a Claude review (names case-insensitive, "n't" flag, missing bar cases
+  fail, no-gold documents and unpriced models refused, cut-off cases set aside, read-check
+  reference paragraphing): rescoring both passes and the fresh documents gives identical numbers.
 - Open: bars B1 and B3-B6 fail; fixes not started (signed prompt v1.1 needs Arsh's approval; code
   guard; ingest fixes; scan wording or bundled OCR). Graders are Claude sessions; a 20-row human
   spot-check is pending. Synthetic documents only; real affidavits are messier. One code-matcher
