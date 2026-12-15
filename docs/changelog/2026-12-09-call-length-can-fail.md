@@ -26,7 +26,10 @@
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
   call in the window has another length; one party fails only with one phone searched; no call
   in the window never fails; five kinds of row keep it open, three never do; a missed or direction-unknown row that fits never passes a length or
-  "answered" and holds it open) and
+  "answered" and holds it open; Claude review on #304: with one party, a withheld call to the
+  phone's own line that may fit holds it open, a source that did not read a named app in full
+  never fails (with no app named, the detail lists the apps read only in part), a row logged as neither way never grounds a fail, a row with no side on app "unknown"
+  holds a named app's length open, and a missed row outside the window holds nothing) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 63 to 64 of 150
@@ -35,16 +38,14 @@
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
   numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
-  unreviewed run moves one claim from unproven to contradicted, and its key evidence retrieved
-  falls from 62% to 54% (surfaced 59% to 51%, claims ready for the expert 16/20 to 15/20;
-  aggregate only, not investigated, since case02 stays hidden).
+  aggregate key evidence retrieved falls from 62% to 54% (surfaced 59% to 51%, claims ready for
+  the expert 16/20 to 15/20; not investigated, since case02 stays hidden).
 - Re-signed: the signed keys of case04, case05 and case06 held C45 ("spoke by phone for about
   ten minutes", their only call 45 to 50 s) as unproven with an inconclusive time row; under P1
   it is contradicted with a failed time row. Arsh approved re-signing those rows on 2026-12-09
-  (labeled_by kept), applied verbatim with the drafts, keys and their tests. case02's C08
-  record_time sheet row (a 62 s call where the claim says about ten minutes) is re-signed from
-  inconclusive to fail with the wording Arsh approved on 2026-12-09 (labeled_by kept), in the
-  signed sheet and its draft generator (`eval/synthetic/case02_assumptions.py`).
+  (labeled_by kept), applied verbatim with the drafts, keys and their tests. case02's gold was
+  re-signed under P1 with the wording Arsh approved on 2026-12-09 (labeled_by kept), in the
+  signed sheet and its draft generator (aggregate only).
 - Open: a curated report may omit the call the claim describes; the policy fails it anyway and
   the detail says so. Unverified: a call answered somewhere other than this handset (a paired
   device, carrier voicemail pickup, forwarding) may be logged on the phone as missed or with no

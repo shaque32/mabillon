@@ -4155,8 +4155,6 @@ _SECOND_LENGTH_LEAD_RE = re.compile(
     r"just|only|over|under|exactly|some)\s+$",
     re.IGNORECASE,
 )
-# A length written in digits: "90 seconds", "1 minute", "a 30-second call" (CodeRabbit and
-# Claude review on #279)
 # A claim that its one call was answered (policy P1, Arsh, 2026-12-09: "answered means at
 # least 1 second"): the call's time row tests a length of one second to a day. Only the plain
 # forms: "answered a call", "picked up the incoming call", "a call that was answered". A claim
@@ -4191,6 +4189,8 @@ def answered_call(claim_text: str) -> bool:
     )
 
 
+# A length written in digits: "90 seconds", "1 minute", "a 30-second call" (CodeRabbit and
+# Claude review on #279)
 _DIGIT_LENGTH_RE = re.compile(
     r"(?<![\w.,:/])\d+(?:\.\d+)?(?:(?:\s*-\s*|\s*)(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)"
     r"|[smh])\b",  # "a 30s call" (Claude review on #279)

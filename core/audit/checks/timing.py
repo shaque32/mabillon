@@ -9,12 +9,15 @@ this check exists to catch.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
     TEXT_MATCH,
     CaseData,
     Row,
+    _ts,
+    apps_not_read,
     calls_for_accounts,
     calls_with_no_side,
     channel_ok,
@@ -129,7 +132,12 @@ class TimeCheck(TemplateCheck):
             # the call's: it never passes a stated length or "answered", and it holds the
             # check open (overseer, 2026-12-15; until call kinds mark voicemail).
             odd = _not_connected(data, rows)
-            held = [r for r in rows if r.id in odd]
+            # only one that may be the claim's call holds it (Claude review on #304)
+            held = [
+                r
+                for r in rows
+                if r.id in odd and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+            ]
             rows = [r for r in rows if r.id not in odd]
         # first letter only: str.capitalize() lowercased the claim's quote and the parties
         # (fidelity validation on #287)
@@ -261,6 +269,17 @@ class TimeCheck(TemplateCheck):
         timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
         if not timed or any(r.duration_s is None for r in timed):
             return None
+        # A missed or direction-unknown row's length may be a voicemail's, not the call's, so it
+        # never shows the call had another length (Claude review on #304).
+        if _not_connected(data, timed):
+            return None
+        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+        # A source that did not read a named app in full may not hold the claim's call at all
+        # (Claude review on #304). With no app named, the phone's call log is what the claim
+        # is read against, and the detail says which apps the source read only in part.
+        partial = [m for sid in sources if (m := apps_not_read(data, sid, apps))]
+        if apps and partial:
+            return None
         if any(r.ts_utc is None and may_fit(r) for r in between):
             return None
         # With one party every row naming it is already between the two sides.
@@ -275,11 +294,20 @@ class TimeCheck(TemplateCheck):
             and (r.ts_utc is None or in_window(r.ts_utc, window))
             and may_fit(r)
         ]
-        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+        # With one party and the phone, a call on the phone's log with one side blank (a
+        # withheld number) may be that party's call (Claude review on #304).
+        one_side = [] if len(party_ids) == 2 else _calls_with_one_side(data, sources)
+        if any(
+            (ts is None or in_window(ts, window)) and (dur is None or lo <= dur <= hi)
+            for ts, dur in one_side
+        ):
+            return None
+        # A call another app placed through the phone's call service imports with app
+        # 'unknown' and no sides, so it may be the named app's call (Claude review on #304).
         sideless = [
             r
             for r in calls_with_no_side(data, sources)
-            if (not apps or r.app.strip().lower() in apps)
+            if (not apps or r.app.strip().lower() in apps | {"unknown"})
             and (r.ts_utc is None or in_window(r.ts_utc, window))
             and may_fit(r)
         ]
@@ -290,6 +318,7 @@ class TimeCheck(TemplateCheck):
             f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
             + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
             "A call the log does not hold is not seen",
+            *partial,
             *(
                 f"{sid} is a curated report, so it may omit calls"
                 for sid in sources
@@ -297,6 +326,24 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return lines, [r.id for r in timed]
+
+
+def _calls_with_one_side(
+    data: CaseData, sources: list[str]
+) -> list[tuple[datetime | None, int | None]]:
+    """(time, length) of every call on the sources whose only side set is one of the phone's
+    own accounts: the other side (a withheld number) may be anyone."""
+    return [
+        (_ts(ts), dur)
+        for ts, dur in data.conn.execute(
+            "SELECT c.ts_utc, c.duration_s FROM calls c JOIN accounts a"
+            " ON a.id = COALESCE(c.from_account_id, c.to_account_id)"
+            " WHERE (c.from_account_id IS NULL) != (c.to_account_id IS NULL)"
+            " AND a.device_id IS NOT NULL"
+            " AND c.source_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(sources)),),
+        )
+    ]
 
 
 def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:

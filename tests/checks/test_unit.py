@@ -1317,3 +1317,68 @@ def test_a_call_logged_as_neither_incoming_nor_outgoing_never_passes_a_length(di
     r = check(conn, "record_time", duration_s=(1, 86400), **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
     assert "call:p1:0" not in r.record_ids
+
+
+# Claude review on #304: a length fail rests only on calls that show the call had another length.
+_P1 = dict(duration_s=(1, 86400), window=_P1_WINDOW)
+
+
+def test_one_party_a_withheld_call_on_the_phone_keeps_a_length_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    one = dict(person_ids=[B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # the control
+    # a call to Ay's own line from a withheld number may be Bee's
+    _side_call(conn, "call:p1:w", None, "a:p1:own", "2026-03-10T15:03:00Z", 240)
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # one naming only someone else's number is a call with them, not a withheld one
+    conn.execute("UPDATE calls SET to_account_id = 'a:p1:c' WHERE id = 'call:p1:w'")
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_source_that_read_the_app_only_in_part_never_fails_a_length() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET app = 'Signal'")
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call", "Signal"], **_P1)
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # the control
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('p1', 'leapp', '0', ?)",
+        ('{"apps_read_in_full": ["sms", "phone"]}',),
+    )
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_call_logged_as_neither_way_never_grounds_a_length_fail() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET direction = 'unknown'")
+    r = check(conn, "record_time", person_ids=[A, B], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_call_with_no_side_on_app_unknown_keeps_a_named_apps_length_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET app = 'WhatsApp'")
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call", "WhatsApp"], **_P1)
+    _side_call(conn, "call:p1:v", None, None, "2026-03-10T15:04:00Z", 600)
+    conn.execute("UPDATE calls SET app = 'Telegram' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # another named app's row: the control
+    conn.execute("UPDATE calls SET app = 'unknown' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_missed_row_outside_the_window_holds_nothing_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:x", "a:p1:b", "a:p1:own", "2026-03-03T15:00:00Z", 600)
+    conn.execute("UPDATE calls SET direction = 'missed' WHERE id = 'call:p1:x'")
+    r = check(conn, "record_time", person_ids=[A, B], device_ids=["dev:p1"], channels=["call"],
+              duration_s=(500, 700), window=_P1_WINDOW)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    assert "call:p1:x" not in r.record_ids
