@@ -111,6 +111,11 @@ NOT_BOUND: dict[str, str] = {
         "no released step writes translations (core/audit/translation.py is not wired in); "
         "retrieval reads them, and the evidence it found is bound by each claim's digests"
     ),
+    "withheld.jsonl at_utc, actor, action": (
+        "a log entry a scoped bundle left out is kept in the hash chain by its hashes; its "
+        "payload is not in the bundle, so its time, actor and action are as the export listed "
+        "them (verify reports the bundle as partly verified)"
+    ),
     "withheld.jsonl why": (
         "which left-out part an evidence item belongs to (dismissed, irrelevant, history) is "
         "checked only to name a part the bundle left out: the item itself is not in the bundle"

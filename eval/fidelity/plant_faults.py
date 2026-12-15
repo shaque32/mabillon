@@ -28,8 +28,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import trace_citations as tc  # noqa: E402  (a sibling file, never core/)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
+from eval.fidelity import trace_citations as tc  # noqa: E402  (the tracer; never core/)
 
 Planter = Callable[[str, random.Random], tuple[str, str] | None]
 
