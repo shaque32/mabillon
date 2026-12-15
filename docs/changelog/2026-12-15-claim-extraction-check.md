@@ -1,0 +1,41 @@
+## 2026-12-15: Claim extraction check: Opus finds the claims but splits them unsafely (#PR)
+- Changed: new eval-only check of claim proposal with bars fixed before the run
+  (`eval/probe/claim_extraction.py`: split-aware coverage with anchors, grounding, code flags,
+  a grading sheet that hides gold) and an affidavit read check
+  (`eval/probe/govdoc_read_check.py`: the ingester against the author's text or pdfplumber).
+  No product code changes. Part of the pre-pilot validation push.
+- Where: branch claude/project-thread-hpp3hd
+- Verified: claude-opus-5-5 medium, signed prompt claims.md v1.0, main 5d9e6bf, 2026-12-15,
+  cloud container, about $4.00. Five synthetic affidavits (case01, 03-06; bars judged on
+  case03-06, 161 gold claims), two passes, plus two fresh affidavits written by a session with no
+  repo access (pleading paper; footnotes and running header). 758 unique proposals graded by
+  fresh graders that saw only paragraph and proposal; gold coverage graded separately. Results:
+  coverage by the code matcher 96.3% both passes (case03 88% on pass 1, below the 90% per-case
+  bar); graded coverage 0 gold claims missing, 148 and 151 of 161 fully covered; grounding 0
+  made-up quotes, numbers, handles or names in 1,026 proposals; 12-17 proposals drop a scope or
+  qualifier (bar 0); 51-54 typed communication, timing or count but stating a meaning, identity
+  or event-relative time (bar 0); 24-27% name no record ("the text was sent on March 7", bar 2%);
+  precision 88.2% and 90.2% with 8 and 3 not stated (bar 90%, 0). Fresh documents: code matcher
+  69% and 44%, graded 39/42 and 39/45 covered, mostly from the PDF reader. Read check: our five
+  PDFs match pdfplumber; pleading line numbers are read into paragraph text, a footnote marker
+  splits a paragraph from its number, a footnote block stops a page-break paragraph from joining
+  (one negation cut off; Opus then proposed the opposite meaning), and a scanned PDF is refused
+  with Tesseract wording, which no installer ships. New tests: tests/test_claim_extraction_check.py.
+  Results and per-item grades: project files baker/validation/claim-extraction/2026-12-15/.
+- Open: bars B1 and B3-B6 fail; fixes not started (signed prompt v1.1 needs Arsh's approval; code
+  guard; ingest fixes; scan wording or bundled OCR). Graders are Claude sessions; a 20-row human
+  spot-check is pending. Synthetic documents only; real affidavits are messier. One code-matcher
+  miss (case03 C10) is a scorer artifact (Russian words not counted). case03-06 are spent for B3-B6
+  once the prompt changes; a third fresh document (scanned) is held in reserve, unopened.
+- Affects: customer-facing claims (claim proposal output needs examiner editing before audit;
+  scanned affidavits need a manual Tesseract install); no capability, privacy or runtime change.
+- Status doc: pending: section 7, add under the claim proposal results: "Claim extraction check,
+  2026-12-15 (claude-opus-5-5 medium, claims.md v1.0, main 5d9e6bf, synthetic, two passes,
+  fresh graders): coverage 96.3% by the code matcher, 0 gold claims missing by graders; 0 made-up
+  quotes, numbers or names; but 24-27% of proposals name no record, 13-14% have a type that lets
+  code checks alone support a meaning, identity or event-relative claim, precision 88-90%. Bars
+  B1 and B3-B6 fail (baker/validation/claim-extraction/2026-12-15/RESULTS.md)." Section 9, add:
+  "The affidavit reader mis-reads pleading paper (margin line numbers go into paragraph text) and
+  footnotes (a marker line or footnote block splits a paragraph from its number or from its
+  next-page continuation); a scanned affidavit is refused unless Tesseract is installed by hand,
+  and no installer ships it."

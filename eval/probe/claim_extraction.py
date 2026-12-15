@@ -47,7 +47,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -166,13 +166,20 @@ def _spans(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
     return out
 
 
+def para_key(label: str | None, para_no: int) -> str:
+    """The printed number, or 'unlabeled-<position>' for a paragraph the ingester found no
+    number for (each stays its own paragraph; 1.0.0 merged them all under 'None')."""
+    return str(label) if label is not None else f"unlabeled-{para_no}"
+
+
 def load_db(case: str, db: Path) -> CaseDoc:
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         paras = conn.execute(
-            "SELECT id, label, text FROM govdoc_paragraphs ORDER BY govdoc_id, para_no"
+            "SELECT id, label, text, para_no FROM govdoc_paragraphs"
+            " ORDER BY govdoc_id, para_no, page"
         ).fetchall()
-        label = {pid: str(lab) for pid, lab, _ in paras}
+        label = {pid: para_key(lab, no) for pid, lab, _, no in paras}
         spans = _spans(conn)
         rows = conn.execute(
             "SELECT id, paragraph_id, text, claim_type FROM claims ORDER BY id"
@@ -190,7 +197,10 @@ def load_db(case: str, db: Path) -> CaseDoc:
         Proposal(case, cid, label[pid], text, ctype, spans.get((pid, text)) or None)
         for cid, pid, text, ctype in rows
     ]
-    return CaseDoc(case, {str(lab): t for _, lab, t in paras}, props, drops)
+    texts: dict[str, str] = {}
+    for pid, _, text, _ in paras:  # a paragraph across a page break is one row per page
+        texts[label[pid]] = texts[label[pid]] + "\n" + text if label[pid] in texts else text
+    return CaseDoc(case, texts, props, drops)
 
 
 def load_result_json(
@@ -325,12 +335,22 @@ def write_sheet(docs: list[CaseDoc], path: Path) -> None:
 # ------------------------------------------------------------------------- summary
 
 
-def score(docs: list[CaseDoc], grades: dict[str, dict[str, Any]], gold_dir: Path) -> dict[str, Any]:
+def gold_path(case: str, extra_gold: Path | None) -> Path:
+    """eval/gold for the eval's own cases; `extra_gold`/<name>/gold.jsonl for fresh documents
+    (written outside the repo by a session that never saw it, plan addition X4)."""
+    if case in CASES or extra_gold is None:
+        return Path("eval/gold") / case / "gold.jsonl"
+    return extra_gold / case / "gold.jsonl"
+
+
+def score(
+    docs: list[CaseDoc], grades: dict[str, dict[str, Any]], extra_gold: Path | None = None
+) -> dict[str, Any]:
     per_case: dict[str, Any] = {}
     rows_all: list[dict[str, Any]] = []
     props_all: list[dict[str, Any]] = []
     for d in docs:
-        gold = load_jsonl(gold_dir / d.case / "gold.jsonl", GoldClaim)
+        gold = load_jsonl(gold_path(d.case, extra_gold), GoldClaim)
         rows = coverage(gold, d)
         rows_all += rows
         for p in d.proposals:
@@ -392,6 +412,7 @@ def score(docs: list[CaseDoc], grades: dict[str, dict[str, Any]], gold_dir: Path
         "per_case": per_case,
         "bars": bar_rows(BAR_CASES),
         "development": bar_rows(("case01",)),
+        "fresh": bar_rows(tuple(c for c in per_case if c not in CASES)),
         "coverage_rows": rows_all,
         "proposals": props_all,
     }
@@ -406,11 +427,16 @@ def markdown(res: dict[str, Any], title: str) -> str:
     for c, v in res["per_case"].items():
         out.append(f"| {c} | {v['coverage']:.0%} | {v['found']}/{v['gold']} | {v['proposed']} "
                    f"| {v['dropped']} | {v['type_agrees']}/{v['found']} |")  # fmt: skip
-    for name in ("bars", "development"):
-        b = res[name]
+    heads = {
+        "bars": "Bars",
+        "development": "case01 (development, no bar)",
+        "fresh": "Fresh documents (X4, bars apply as in the plan addition)",
+    }
+    for name, head in heads.items():
+        b = res.get(name, {})
         if "B1" not in b:
             continue
-        out += ["", f"## {'Bars' if name == 'bars' else 'case01 (development, no bar)'}", ""]
+        out += ["", f"## {head}", ""]
         for k in ("B1", "B2", "B3", "B4", "B5", "B6"):
             if k in b:
                 v = {x: y for x, y in b[k].items() if x != "pass"}
@@ -470,6 +496,35 @@ def run(cases: list[str], model: Any, out: Path) -> dict[str, Any]:
     return res
 
 
+def propose_pdf(model: Any, name: str, pdf: Path, out: Path) -> dict[str, Any]:
+    """Claim proposal on a fresh document's PDF, ingested as the product ingests one."""
+    from core.claims import extract
+    from core.claims.propose import load_paragraphs, propose_claims
+    from core.contracts import DocKind
+    from core.db import apply_schema, connect
+    from core.ingest.govdoc import PdfGovDocIngester
+    from eval import run_pipeline as rp
+
+    db = out / f"{name}.db"
+    db.unlink(missing_ok=True)
+    conn = connect(db)
+    try:
+        apply_schema(conn)
+        PdfGovDocIngester(DocKind.AFFIDAVIT, clock=rp._clock).ingest(pdf, conn)
+        before = model.usage()
+        result = propose_claims(
+            conn, extract.create(conn, model=model), load_paragraphs(conn), clock=rp._clock
+        )
+        after = model.usage()
+    finally:
+        conn.close()
+    return {
+        "proposed": len(result.claims),
+        "dropped": len(result.drops),
+        "usage": {k: round(after[k] - before[k], 2) for k in after},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -477,17 +532,18 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--cases", default=",".join(CASES))
     r.add_argument("--max-usd", type=float, required=True)
+    r.add_argument("--doc", action="append", default=[], help="NAME=PDF, a fresh document")
     r.add_argument("--model", default=None)
     r.add_argument("--effort", default=None)
     s = sub.add_parser("score")
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--grades", type=Path, default=None)
+    s.add_argument("--extra-gold", type=Path, default=None, help="gold of fresh documents")
     j = sub.add_parser("json")
     j.add_argument("--result", type=Path, required=True)
     j.add_argument("--out", type=Path, required=True)
     j.add_argument("--grades", type=Path, default=None)
     args = ap.parse_args(argv)
-    gold_dir = Path("eval/gold")
 
     if args.cmd == "run":
         from core.llm import cloud
@@ -501,6 +557,9 @@ def main(argv: list[str] | None = None) -> int:
         cases = [c for c in args.cases.split(",") if c]
         try:
             res = {"model": cc.model, "effort": cc.effort, "cases": run(cases, model, args.out)}
+            for spec in args.doc:
+                name, pdf = spec.split("=", 1)
+                res["cases"][name] = propose_pdf(model, name, Path(pdf), args.out)
         finally:
             usage = model.usage()
             print(json.dumps(usage), file=sys.stderr)
@@ -509,7 +568,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "score":
-        docs = [load_db(c, args.out / f"{c}.db") for c in CASES if (args.out / f"{c}.db").exists()]
+        names = sorted(p.stem for p in args.out.glob("*.db") if not p.stem.endswith("-doc"))
+        docs = [load_db(c, args.out / f"{c}.db") for c in names if not c.startswith("case02")]
         title = f"Claim extraction, {args.out.name}"
     else:
         from core.claims.propose import load_paragraphs
@@ -520,10 +580,14 @@ def main(argv: list[str] | None = None) -> int:
             paras = load_paragraphs(conn)
         finally:
             conn.close()
-        docs = [load_result_json(args.result, {str(p.label): p.text for p in paras},
-                                 {(p.page, p.para_no): str(p.label) for p in paras})]  # fmt: skip
+        texts: dict[str, str] = {}
+        for p in paras:
+            k = para_key(p.label, p.para_no)
+            texts[k] = texts[k] + "\n" + p.text if k in texts else p.text
+        keys = {(p.page, p.para_no): para_key(p.label, p.para_no) for p in paras}
+        docs = [load_result_json(args.result, texts, keys)]
         title = f"Claim extraction, {args.result.parent.name} (stored case01 outputs)"
-    res = score(docs, load_grades(args.grades), gold_dir)
+    res = score(docs, load_grades(args.grades), getattr(args, "extra_gold", None))
     write_sheet(docs, args.out / "grading_sheet.csv")
     (args.out / "score.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
                                          encoding="utf-8")  # fmt: skip
