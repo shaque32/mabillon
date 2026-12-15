@@ -34,6 +34,9 @@ local = [
 ]
 cloud = [
     "anthropic>=1.0,<2",  # the cloud stance labeler (core/llm/cloud.py), the expert's own key (MIT)
+    # the SDK's HTTP library: 2.3 is the first that trusts the computer's certificate store
+    # (truststore) instead of a bundled certifi file (BSD-3)
+    "httpx2>=2.3,<3",
 ]
 app = [
     # Mabillon's own window (ui/window.py) on the system's web view: WebKit on a Mac, Edge WebView2
@@ -43,6 +46,7 @@ app = [
 ]
 bench = [
     "anthropic>=1.0,<2",  # eval/bench: the cloud benchmark (MIT)
+    "httpx2>=2.3,<3",  # as in `cloud`
 ]
 
 [build-system]

@@ -10,8 +10,9 @@ the assumption, one record, its nearby messages and the claim). Never an input f
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
 
-Certificates come from the computer's own store, never from SSL_CERT_FILE or SSL_CERT_DIR,
-which any program this account runs can set. That moves the choice of which inspecting proxy
+Certificates come from the computer's own store (httpx2 2.3 or later, pinned in pyproject.toml:
+earlier ones used a bundled certifi file), never from SSL_CERT_FILE or SSL_CERT_DIR, which any
+program this account runs can set. That moves the choice of which inspecting proxy
 may read the requests from the user account to whoever administers the computer; it does not
 stop one the computer itself trusts (a managed lab PC with TLS inspection). A proxy set in
 HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the tunnel request); a plain

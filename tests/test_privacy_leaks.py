@@ -466,6 +466,25 @@ def test_the_cloud_client_ignores_a_certificate_file_named_in_the_environment(mo
     model.prepare()  # builds the client; a CloudError here means the variable was read
 
 
+def test_the_cloud_client_trusts_the_computers_certificate_store():
+    """The docs say certificates come from the computer's own store. httpx2 before 2.3 used a
+    bundled certifi file instead, so pyproject.toml asks for 2.3 or later; on a Mac or Windows
+    PC the context the client builds is the operating system's (truststore)."""
+    pytest.importorskip("anthropic")
+    import importlib.metadata
+    import platform
+
+    import httpx2
+
+    major, minor = (int(part) for part in importlib.metadata.version("httpx2").split(".")[:2])
+    assert (major, minor) >= (2, 3)
+    context = httpx2.create_ssl_context(trust_env=False)
+    if platform.system() in ("Windows", "Darwin"):
+        import truststore
+
+        assert isinstance(context, truststore.SSLContext)
+
+
 def test_a_proxy_set_in_https_proxy_is_still_used_for_the_tunnel(monkeypatch):
     """Ignoring SSL_CERT_FILE must not also drop the firm's proxy: with HTTPS_PROXY pointing at
     a stand-in proxy on this computer, the client asks it for a tunnel to api.anthropic.com.
