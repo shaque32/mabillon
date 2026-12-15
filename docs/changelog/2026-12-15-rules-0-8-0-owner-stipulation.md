@@ -28,7 +28,7 @@
   claim names SUBJECT-1, the TARGET LINE's stipulated owner, and with 3c'' no claim could be
   SUPPORTED, so the gate could not tell a good pack from a bad one; `owner_rule=True` keeps the
   product's behaviour, and a new test shows every true reference claim then waits on 3c''.
-- Where: branch of the signed rules 0.8.0 PR, from main `9ad7db67` (unmerged).
+- Where: PR #316 (branch `claude/project-thread-9m4mxv`, from main `9ad7db67`), unmerged.
 - Verified: `make eval` (cloud container Linux x86_64, 2026-12-15): case01 gated 1.00 PASS, 0
   false supported (unchanged); case01 unreviewed 0.70 -> 0.55, 0 false supported (report only;
   its code-checked supports name a stipulated owner); case02 aggregate 0.90, 0 false supported
@@ -46,7 +46,7 @@
 - Affects: capabilities (a verdict path: fewer code-checked SUPPORTED, more claims wait for the
   expert); customer-facing claims (the demo's C05 no longer shows "Supported by the records (code
   checks)" before the presenter accepts it); privacy and performance no change.
-- Status doc: pending: Header "Rule version" line: 0.8.0 on main (add "0.8.0 #<this PR>").
+- Status doc: pending: Header "Rule version" line: 0.8.0 on main (add "0.8.0 #316").
   Pipeline table row 11: "applies rules 0.8.0". Outcome table heading: "(rules 0.8.0)", and in
   the code-checked Supported row add "and no core assumption names a person a confirmed
   phone-owner stipulation covers (rule 3c'', rules 0.8.0; such a claim waits for the expert)".
