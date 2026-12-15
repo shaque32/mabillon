@@ -6,7 +6,8 @@ It imports nothing from core/ on purpose.
 
 Usage: python3 -I -m eval.validation.dump_ufdr <report.xml> <out_dir>
 Writes messages.jsonl (chat messages, and standalone instant messages, SMS and MMS; a standalone
-SMS or MMS row says which in "model"), calls.jsonl, contacts.jsonl and chats.jsonl.
+SMS or MMS row says which in "model"), calls.jsonl, contacts.jsonl, chats.jsonl and
+accounts.jsonl (the phone's own UserAccount records).
 Every row keeps the model id and source_index so a key can cite the record.
 Only top-level records are written; a model nested in another is read as part of its holder.
 
@@ -121,7 +122,7 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     files = {
         k: open(out / f"{k}.jsonl", "w", encoding="utf-8")
-        for k in ("messages", "calls", "contacts", "chats")
+        for k in ("messages", "calls", "contacts", "chats", "accounts")
     }
     depth = 0
     seen = {}  # top-level models read so far per type, for the locator
@@ -196,6 +197,9 @@ def main(argv=None):
                 )
                 + "\n"
             )
+        elif kind == "UserAccount":
+            row = {"kind": "account", "id": el.get("id"), **plain(el, loc, [top, 0])}
+            files["accounts"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "Contact":
             entries = []
             for c in el:

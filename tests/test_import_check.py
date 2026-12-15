@@ -31,6 +31,8 @@ from eval.validation import import_check, import_rules
 from tests.test_leapp import _android
 
 OWNER = ("+15550100001", None, True)
+ME_TG = ("tg-owner", "Me", False)  # the owner only by the UserAccount record
+JO_TG = ("tg-jo", "Jo", False)
 JO = ("+15550100002", "Jo", False)
 SAM = ("+15550100003", "Sam", False)
 T1 = "2022-11-08T19:13:49.316+00:00"
@@ -91,6 +93,9 @@ def trap_package(path: Path) -> Path:
                                                       Folder="Inbox")),
         _chat("g1", "WhatsApp", [OWNER, JO, SAM], _msg("hi all", T2, to=None),
               _msg("from me", T2, frm=OWNER, to=None)),
+        _chat("j", "Signal", [OWNER, JO], _msg("ok", T2, Type="Sent", Folder="Inbox")),
+        _chat("s", "Signal", [OWNER, SAM], _msg("ok", T2, frm=SAM)),
+        _chat("u", "Telegram", [ME_TG, JO_TG], _msg("by account", T2, frm=ME_TG, to=(JO_TG,))),
     ]  # fmt: skip
     standalone = [_msg("again", T2, mid="repeated-id")]
     sms = [
@@ -125,7 +130,9 @@ def trap_package(path: Path) -> Path:
         model("Contact", field("Name", "No Number"), id="p2"),
     ]  # fmt: skip
     xml = report_xml(
-        {"Chat": chats, "InstantMessage": standalone, "SMS": sms, "MMS": mms, "Call": calls,
+        {"UserAccount": [model("UserAccount", field("Source", "Telegram"),
+                               field("Username", "tg-owner"), id="ua1")],
+         "Chat": chats, "InstantMessage": standalone, "SMS": sms, "MMS": mms, "Call": calls,
          "Contact": contacts},
         project={"reportVersion": "7.48"},
     )  # fmt: skip
@@ -138,7 +145,9 @@ def _run(
     after: Callable[[Path, dict[str, list[str]]], None] | None = None,
     n: int = import_check.N_PER_KIND,
 ) -> dict:
-    return import_check.check_ufdr(package, tmp_path / "out", n=n, after_import=after)
+    return import_check.check_ufdr(
+        package, tmp_path / "out", import_check.TEST_SEED, n=n, after_import=after
+    )
 
 
 @pytest.fixture(scope="module")
@@ -164,8 +173,11 @@ def test_the_trap_package_passes_and_each_trap_is_read_as_the_rules_say(tmp_path
     assert len(held) == 1 and held[0]["right"] == ["source_ref"]
     # the time without an offset is checked (no UTC); nothing here is left unchecked
     per = r["i2"]["per_kind"]
-    assert not any(k.startswith("not_checked") for v in per.values() for k in v), per
-    assert per["call"]["records"] == 7 and per["contact"]["records"] == 2
+    assert r["i2"]["not_met"] == [], per
+    assert all(f["not_checked"] == 0 for v in per.values() for f in v["fields"].values())
+    assert per["call"]["compared"] == 6 and per["call"]["repeats_and_copies_met"] == 1
+    assert per["contact"]["compared"] == 2 and per["message"]["compared"] == 11
+    assert per["message"]["repeats_and_copies_met"] == 2  # the repeated id and the copy
 
 
 def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
@@ -179,6 +191,18 @@ def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
     assert [calls[f"Call[{i}]"]["duration"] for i in range(1, 5)] == [None, 0, 93784, 65]
     assert calls["Call[5]"]["party"] == {"caller": None, "callee": None}
     assert calls["Call[4]"]["party"] == {"caller": SAM[0], "callee": None}
+    own = import_rules.owners(rows)
+    assert ("Telegram", "tg-owner") in own and ("Native Messages", OWNER[0]) in own
+    tg = import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"], own)
+    assert tg["direction"] == "outgoing"  # the owner only by its UserAccount
+    assert import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"])["direction"] == (
+        import_rules.NOT_CHECKED
+    )
+    # a message's Type is never read for its direction: Type Sent, Folder Inbox is incoming
+    assert (
+        import_rules.message(by["Chat[4]/Messages[1]"], chats["Chat[4]"], own)["direction"]
+        == "incoming"
+    )
     g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"])
     assert g["app"] == "WhatsApp" and g["direction"] == "incoming"
     assert g["party"] == {"sender": JO[0], "recipients": sorted([OWNER[0], SAM[0]])}
@@ -213,17 +237,41 @@ def test_the_sample_is_fixed_by_seed_and_drawn_before_anything_is_compared(tmp_p
     package = write_case01(tmp_path / "pkgs")[0]
     seen: list[dict] = []
 
-    def look(db: Path, sample: dict[str, list[str]]) -> None:
+    def look(db: Path, order: dict[str, list[str]]) -> None:
         seen.append(json.loads((tmp_path / "out" / "sample.json").read_text("utf-8")))
 
     r = _run(tmp_path, package, look)
     (first,) = seen
-    assert first["seed"] == import_check.SEED and first["n_per_kind"] == 300
-    assert len(first["sample"]["message"]) == 300  # 1,031 messages: 300 drawn
-    assert len(first["sample"]["call"]) == r["i1"]["types"]["Call"]["plain"]  # fewer: all
+    assert first["seed"] == import_check.TEST_SEED and first["n_per_kind"] == 300
+    assert len(first["order"]["message"]) == 1031  # every message, in the seeded order
+    assert r["i2"]["per_kind"]["message"]["compared"] == 300  # walked until 300 compared
+    assert r["i2"]["per_kind"]["call"]["compared"] == 18  # fewer: all
+    assert (
+        len(first["hand_read"]) == 30 and first["hand_read"][:10] == first["order"]["message"][:10]
+    )
     rows = import_check.plain_dump(package, tmp_path / "again")
-    assert import_check.draw(rows, import_check.SEED, 300) == first["sample"]
-    assert import_check.draw(rows, import_check.SEED + 1, 300) != first["sample"]
+    assert import_check.draw(rows, import_check.TEST_SEED) == first["order"]
+    assert import_check.draw(rows, import_check.TEST_SEED + 1) != first["order"]
+
+
+def test_the_scored_seed_comes_from_a_merge_commit_nobody_knows_early(tmp_path, traps):
+    assert import_check.seed_from_commit("d3acf22aa") == int("d3acf22a", 16)
+    with pytest.raises(SystemExit):  # no seed given
+        import_check.main(["ufdr", str(traps), str(tmp_path / "a")])
+    with pytest.raises(SystemExit):  # not a commit id
+        import_check.main(["ufdr", str(traps), str(tmp_path / "b"), "--seed-commit", "main"])
+
+
+def test_a_field_left_unchecked_is_not_met(tmp_path):
+    """A time the rules cannot read (not ISO 8601) is not checked, so time is not met."""
+    xml = report_xml({"Call": [model("Call", ts_field("TimeStamp", "05/03/2026 21:31"),
+                                     field("Direction", "Incoming"), id="k")]})  # fmt: skip
+    r = _run(tmp_path, write_package(tmp_path / "odd.ufdr", xml))
+    call = r["i2"]["per_kind"]["call"]
+    assert call["fields"]["time"] == {"checked": 0, "right": 0, "wrong": 0, "not_checked": 1,
+                                      "met": False}  # fmt: skip
+    assert r["i2"]["not_met"] == ["call.time"] and not r["i2"]["pass"]
+    assert r["i2"]["wrong_records"] == 0
 
 
 def test_the_plain_side_imports_nothing_from_mabillon():
@@ -334,6 +382,29 @@ def test_a_copy_listed_as_held_twice_that_is_stored_anyway_is_caught(tmp_path, t
     assert any(x["outcome"] == "held_twice" and x["wrong"] for x in r["i2"]["records"])
 
 
+def test_a_copy_dropped_with_another_sender_is_caught(tmp_path, traps):
+    """Jo's "ok" and Sam's "ok" in the same second: an importer that dropped Sam's as a copy
+    of Jo's would keep its counts consistent; the plain rows show the senders differ."""
+
+    def drop_sams(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            p["ufdr"]["held_twice"]["Chat[5]/Messages[1]"] = "Chat[4]/Messages[1]"
+            for t in p["tables"]:
+                if t["name"] == "Chat":
+                    t["rows_imported"] -= 1
+                    t["rows_skipped"]["held_twice"] += 1
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(p),))
+            conn.execute("DELETE FROM messages WHERE locator = 'Chat[5]/Messages[1]'")
+            conn.commit()
+
+    r = _run(tmp_path, traps, drop_sams)
+    why = {x["copy"]: x["why"] for x in r["i1"]["held_twice_problems"]}
+    assert why["Chat[5]/Messages[1]"] == "the senders or recipients differ"
+    assert not r["i1"]["pass"]
+
+
 def test_a_count_the_importer_misstates_is_caught(tmp_path, traps):
     def misstate(db: Path, _s) -> None:
         with closing(sqlite3.connect(db)) as conn:
@@ -391,22 +462,26 @@ def test_a_time_shifted_by_the_importer_is_caught(tmp_path, traps, monkeypatch):
 # ---------------------------------------------------------------- LEAPP: I1 and I6
 
 
-def test_a_leapp_package_gets_counts_and_timing(tmp_path):
+def test_a_leapp_package_gets_counts_and_timing_and_never_a_full_pass(tmp_path):
     lv: Lava = _android()
     zipped = lv.write_zip(tmp_path / "and.zip")
     out = tmp_path / "out"
-    out.mkdir()
-    r = import_check.check_leapp(zipped, out, import_check.Path(import_check.__file__).with_name(
-        "lava_kinds.json"))  # fmt: skip
+    assert import_check.main(["leapp", str(zipped), str(out)]) == 0
+    r = json.loads((out / "result.json").read_text("utf-8"))
     assert r["i1"]["pass"], r["i1"]
-    assert r["i2"]["pass"] is None and r["i6"]["import_seconds"] >= 0
+    assert r["i2"]["pass"] is None and r["pass"] is None and r["seed"] is None
+    assert r["verdict"] == "I1 and I6 only; I2 not run (UFDR only)"
+    assert r["i6"]["import_seconds"] >= 0
+    with pytest.raises(SystemExit, match="zip"):
+        import_check.main(["leapp", str(tmp_path), str(tmp_path / "out2")])
 
 
-def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps):
-    out = tmp_path / "cli"
-    assert import_check.main(["ufdr", str(traps), str(out)]) == 0
-    result = json.loads((out / "result.json").read_text("utf-8"))
-    assert result["pass"] and result["seed_is_preregistered"]
+def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # a relative out folder, outside the repository
+    assert import_check.main(["ufdr", str(traps), "cli", "--seed", "7"]) == 0
+    result = json.loads((tmp_path / "cli" / "result.json").read_text("utf-8"))
+    assert result["pass"] and result["verdict"] == "pass" and result["seed"] == 7
     assert result["fields"]["message"] == list(import_check.FIELDS["message"])
+    assert result["common_mode_limit"] and result["plain_python"]
     with pytest.raises(SystemExit):
-        import_check.main(["ufdr", str(traps), str(out)])
+        import_check.main(["ufdr", str(traps), "cli", "--seed", "7"])

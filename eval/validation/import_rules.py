@@ -35,11 +35,15 @@ Rules, field by field:
     Parties with role To. A call with neither, but with parties of any other role, gives them to
     the caller side when the call is incoming or missed and to the callee side when outgoing;
     with no direction, to neither.
-- direction (message): the first of Direction, Type, Folder, Status whose first word (lower
-  case) states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status
-  only received, incoming / sent, outgoing). Else outgoing when the sender is marked
-  IsPhoneOwner, incoming when a recipient is; else not checked (the importer also knows the
-  phone's accounts from UserAccount records and other records' IsPhoneOwner marks).
+- direction (message): the first of Direction, Folder, Status whose first word (lower case)
+  states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status only
+  received, incoming / sent, outgoing). A message's Type is not read for its direction (its
+  Type is the kind of message, Sms or Mms). Else outgoing when the sender is the phone's owner,
+  incoming when there is a sender and a recipient is the owner, else unknown. The owner is a
+  party marked IsPhoneOwner, or one whose app and identifier are the phone's own (`owners`):
+  a UserAccount's (its Username, else its first UserID entry, else its first other entry, with
+  the account's Source as app), or those of any party the file marks IsPhoneOwner anywhere.
+  Without `owners`, a direction only other records could settle is not checked.
 - direction (call): Direction, Type and Status read together; a call kind (Voice, Video,
   FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states incoming,
   outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming: unknown.
@@ -212,7 +216,7 @@ def duration(fields: dict[str, Any]) -> int | None:
 
 def message_direction(fields: dict[str, Any]) -> str | None:
     """The direction the record states, or None."""
-    for name in ("direction", "type", "folder", "status"):
+    for name in ("direction", "folder", "status"):
         v = text(fields, name)
         if v is None:
             continue
@@ -262,16 +266,68 @@ def is_top_sms(row: dict[str, Any]) -> bool:
     return row.get("model") in ("SMS", "MMS")
 
 
-def message(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
-    """Expected values of one message (not an embedded one) from its dump row and, for a
-    chat's message, its chat's dump row."""
+def slug(app: str) -> str:
+    return re.sub(r"\s+", " ", app).strip()
+
+
+def message_app(row: dict[str, Any], chat: dict[str, Any] | None) -> str:
+    return (
+        text(row.get("fields") or {}, "source")
+        or (text(chat.get("fields") or {}, "source") if chat else None)
+        or ("SMS" if is_top_sms(row) else "unknown")
+    )
+
+
+def account_ident(row: dict[str, Any]) -> str | None:
+    """A UserAccount's identifier: its Username, else its first UserID entry's value, else its
+    first other entry's (a picture entry is never one)."""
+    f = row.get("fields") or {}
+    if (u := text(f, "username")) is not None:
+        return u
+    entries = [e for e in model_list(row, "entries") if not _PICTURE.search(e.get("type") or "")]
+    ordered = [e for e in entries if key(e.get("type")) == "userid"] + entries
+    for e in ordered:
+        v = text(e.get("fields") or {}, "value", "identifier", "number", "address")
+        if v:
+            return v
+    return None
+
+
+def owners(rows: dict[str, list[dict[str, Any]]]) -> set[tuple[str, str]]:
+    """(app, identifier) of the phone's own accounts, from the plain rows alone."""
+    out: set[tuple[str, str]] = set()
+    for a in rows.get("accounts", []):
+        ident = account_ident(a)
+        if ident is not None:
+            out.add((slug(text(a.get("fields") or {}, "source") or "unknown"), ident))
+    chats = {c["locator"]: c for c in rows.get("chats", [])}
+    for r in rows.get("messages", []):
+        chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
+        app = slug(message_app(r, chat))
+        found = parties(r, "from", "to", "parties", "participants")
+        found += parties(chat, "participants") if chat else []
+        out |= {(app, p["ident"]) for p in found if p["owner"] and p["ident"] is not None}
+    for r in rows.get("calls", []):
+        app = slug(text(r.get("fields") or {}, "source") or "unknown")
+        found = parties(r, "from", "to", "parties")
+        out |= {(app, p["ident"]) for p in found if p["owner"] and p["ident"] is not None}
+    return out
+
+
+def message(
+    row: dict[str, Any],
+    chat: dict[str, Any] | None,
+    own: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Expected values of one message (not an embedded one) from its dump row, for a chat's
+    message its chat's dump row, and the phone's own accounts (`owners`)."""
     f = row.get("fields") or {}
     sms = is_top_sms(row)
-    app = (
-        text(f, "source")
-        or (text(chat.get("fields") or {}, "source") if chat else None)
-        or ("SMS" if sms else "unknown")
-    )
+    app = message_app(row, chat)
+
+    def is_owner(p: dict[str, Any]) -> bool:
+        return p["owner"] or (own is not None and (slug(app), p["ident"]) in own)
+
     senders = parties(row, "from")
     to = parties(row, "to")
     counterpart: list[dict[str, Any]] = []
@@ -295,12 +351,13 @@ def message(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
 
     direction: str = message_direction(f) or ""
     if not direction:
-        if sender and sender["owner"]:
+        if sender and is_owner(sender):
             direction = "outgoing"
-        elif sender and any(p["owner"] for p in recips):
+        elif sender and any(is_owner(p) for p in recips):
             direction = "incoming"
         else:
-            direction = NOT_CHECKED
+            # with the phone's own accounts known, no owner on either side reads as unknown
+            direction = "unknown" if own is not None else NOT_CHECKED
 
     party_value: Any
     sender_id = account(sender) if sender else None

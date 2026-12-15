@@ -5,36 +5,46 @@ one public package: does Mabillon's importer store what the package holds?
   importer read, and every one read is either stored or listed by the importer with a reason
   this check can explain: a record repeating an earlier record's model id (found here from the
   plain rows), or a message held twice (each listed copy must say what the message kept says:
-  same text byte for byte, times within two seconds). The stored rows also equal the counts the
-  import logged in its row digest (`import.rows`, core/ingest/rows_digest.py), and the digest
-  recomputed from the rows equals the one logged.
-- I2, fields: a seeded sample of N_PER_KIND records of each kind (messages, calls, contacts;
-  all when fewer), drawn from the plain reader's rows before any stored row is read, each
-  compared field by field (FIELDS) with what the plain row says it should be
-  (eval/validation/import_rules.py). 0 wrong passes; a field the rules cannot work out from the
-  record alone is counted as not checked, never as right.
-- I6, size: the import runs in a process of its own, timed, with its peak memory read from the
-  operating system, and the machine's memory recorded.
+  text byte for byte, app, sender, recipients, direction, attachment names and record state,
+  times within two seconds; the copy not stored, the message kept stored). The stored rows also
+  equal the counts the import logged in its row digest (`import.rows`,
+  core/ingest/rows_digest.py), and every table the digest logged still hashes as logged.
+- I2, fields: each kind's records (messages, calls, contacts) in a seeded order drawn from the
+  plain reader's rows and written to sample.json before any stored row is read; the check walks
+  that order until N_PER_KIND records of the kind are compared field by field (all when fewer),
+  each field (FIELDS) against what the plain row says it should be
+  (eval/validation/import_rules.py). A repeat or a listed copy met on the way is checked as not
+  stored and does not count toward N_PER_KIND. Per kind and field the result gives checked,
+  right, wrong and not checked; a field is met only when it was checked on every record compared
+  and none was wrong, so a field the rules could not work out never passes quietly.
+- I6, size: the import runs first, in a process of its own, timed, with its peak memory read
+  from the operating system, and the machine's memory recorded.
 
-UFDR only for I2 today. A LEAPP package (iLEAPP, ALEAPP: LAVA output in a zip or folder) gets
-I1 through eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against
-the records imported from it) and I6; its field sample (I2) is a later PR. Service and call
-kind join FIELDS when contracts 0.10.0 (#289) is on main; the result names the importer and
-checker versions so a run says what it measured.
+Common-mode limit (COMMON_MODE_LIMIT): import_rules.py restates the importer's documented
+mapping and was written by the importer's author, so one misreading can sit on both sides. The
+scored run therefore also has a person read HAND_READ records per package (sample.json's
+hand_read) straight from report.xml, every field, without import_rules.py
+(eval/validation/IMPORT_CHECK_RUN.md).
+
+UFDR only for I2 today. A LEAPP package (the zip of iLEAPP or ALEAPP's LAVA output) gets I1
+through eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against the
+records imported from it) plus the row digest, and I6; its verdict says I2 was not run. Service
+and call kind join FIELDS when contracts 0.10.0 (#289) is on main; the result names the
+importer and checker versions so a run says what it measured.
 
 The plain side: report.xml is copied out of the package with zipfile and read by
-eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path, so it
-cannot import Mabillon; import_rules.py imports nothing from core/ either. Only the import side
-(the import itself, reading the case database) uses Mabillon's code.
+eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path (any
+interpreter, `--plain-python`), so it cannot import Mabillon; import_rules.py imports nothing
+from core/ either. Only the import side (the import itself, reading the case database) uses
+Mabillon's code.
 
 Usage (a public package only; never a held-out or sealed one):
-    python -m eval.validation.import_check ufdr <package.ufdr> <out_dir>
-    python -m eval.validation.import_check leapp <lava.zip or folder> <out_dir>
-out_dir must be new or empty. It gets result.json (the verdicts), sample.json (the records
-drawn, written before any is compared), the plain dump and the case database.
-
-The sample is fixed by N_PER_KIND and SEED; after any importer fix the next scored run takes a
-new seed (`--seed`), recorded in the result.
+    python -m eval.validation.import_check ufdr <package.ufdr> <out_dir> --seed-commit <sha>
+    python -m eval.validation.import_check leapp <lava.zip> <out_dir>
+out_dir must be new or empty. It gets result.json (the verdicts), sample.json (the order and
+the hand-read records, written before any stored row is read), the plain dump and the case
+database. The seed is SEED_RULE: nobody can know it before the checker merges. TEST_SEED is for
+tests only.
 """
 
 from __future__ import annotations
@@ -45,6 +55,7 @@ import json
 import os
 import platform
 import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -62,7 +73,16 @@ from eval.validation import import_rules as rules
 
 VERSION = "1.0.0"
 N_PER_KIND = 300
-SEED = 20261215
+TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
+SEED_RULE = (
+    "int(first 8 hex digits of the checker's merge commit on main, 16); after an importer fix,"
+    " of that fix's merge commit"
+)
+COMMON_MODE_LIMIT = (
+    "import_rules.py restates the importer's documented mapping and was written by the "
+    "importer's author, so one misreading can sit on both sides; HAND_READ records per package "
+    "(sample.json hand_read) are read by a person straight from report.xml, without it"
+)
 KINDS = ("message", "call", "contact")
 # What I2 compares, per kind (main d3acf22; service and call kind join after #289).
 FIELDS = {
@@ -72,6 +92,7 @@ FIELDS = {
 }
 SOURCE_ID = "checked"
 HELD_TWICE_SECONDS = 2
+HAND_READ = 30  # records per package a person reads from report.xml, without import_rules.py
 REPO = Path(__file__).resolve().parents[2]
 DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
@@ -80,6 +101,10 @@ EMBEDDED = "/Embedded["
 
 
 # ---------------------------------------------------------------- shared
+
+
+def seed_from_commit(commit: str) -> int:
+    return int(commit[:8], 16)
 
 
 def sha256(path: Path) -> str:
@@ -256,20 +281,32 @@ def _report_member(z: zipfile.ZipFile) -> zipfile.ZipInfo:
     return top[0]
 
 
-def plain_dump(package: Path, out: Path) -> dict[str, list[dict[str, Any]]]:
+def plain_python(python: str) -> str:
+    """The version of the interpreter the plain reader runs on (recorded: Python 3.12's expat
+    refused the 1.96 GB iOS 15 report.xml in the fidelity trace)."""
+    done = subprocess.run(  # noqa: S603 - an interpreter the person running the check named
+        [python, "-I", "-c", "import platform; print(platform.python_version())"],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return done.stdout.strip()
+
+
+def plain_dump(
+    package: Path, out: Path, python: str = sys.executable
+) -> dict[str, list[dict[str, Any]]]:
     """report.xml out of the zip, read by dump_ufdr.py in an isolated process."""
     out.mkdir(parents=True)
     xml = out / "report.xml"
     with zipfile.ZipFile(package) as z, z.open(_report_member(z)) as src, xml.open("wb") as dst:
         shutil.copyfileobj(src, dst, 1 << 20)
     done = subprocess.run(  # noqa: S603 - this interpreter, the reader by path, isolated
-        [sys.executable, "-I", str(DUMP), str(xml), str(out)],
+        [python, "-I", str(DUMP), str(xml), str(out)],
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     if done.returncode != 0:
         raise SystemExit(f"import_check: the plain reader failed:\n{done.stderr[-4000:]}")
     rows: dict[str, list[dict[str, Any]]] = {}
-    for name in ("messages", "calls", "contacts", "chats"):
+    for name in ("messages", "calls", "contacts", "chats", "accounts"):
         with (out / f"{name}.jsonl").open(encoding="utf-8") as f:
             rows[name] = [json.loads(line) for line in f]
     return rows
@@ -294,8 +331,10 @@ def repeats(rows: dict[str, list[dict[str, Any]]]) -> set[str]:
     return out
 
 
-def draw(rows: dict[str, list[dict[str, Any]]], seed: int, n: int) -> dict[str, list[str]]:
-    """The sample: per kind, n locators (all when fewer), from the plain rows alone."""
+def draw(rows: dict[str, list[dict[str, Any]]], seed: int) -> dict[str, list[str]]:
+    """The sample order: per kind, every record's locator in a seeded order, from the plain rows
+    alone. The check walks it until N_PER_KIND records are compared field by field (a repeat or
+    a listed copy met on the way is checked as not stored and does not count toward them)."""
     pools = {
         "message": sorted(r["locator"] for r in rows["messages"]),
         "call": sorted(r["locator"] for r in rows["calls"]),
@@ -304,10 +343,18 @@ def draw(rows: dict[str, list[dict[str, Any]]], seed: int, n: int) -> dict[str, 
     out = {}
     for kind in KINDS:
         pool = pools[kind]
-        # a fixed, reproducible draw (a str seed is hashed with SHA-512), not a secret
-        pick = random.Random(f"{seed}:{kind}").sample(pool, min(n, len(pool)))  # noqa: S311
-        out[kind] = sorted(pick)
+        # a fixed, reproducible order (a str seed is hashed with SHA-512), not a secret
+        out[kind] = random.Random(f"{seed}:{kind}").sample(pool, len(pool))  # noqa: S311
     return out
+
+
+def hand_read(order: dict[str, list[str]], n: int = HAND_READ) -> list[str]:
+    """The records a person reads straight from report.xml: the first of each kind's order,
+    a third each, the rest from messages when a kind has fewer."""
+    per = n // len(KINDS)
+    picked = [loc for kind in KINDS for loc in order[kind][:per]]
+    extra = [loc for loc in order["message"][per:] if loc not in picked]
+    return picked + extra[: n - len(picked)]
 
 
 # ---------------------------------------------------------------- UFDR I1
@@ -339,21 +386,53 @@ def _utc(row: dict[str, Any]) -> datetime | None:
     return v if isinstance(v, datetime) else None
 
 
+def _chat_of(row: dict[str, Any], chats: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    loc = row["locator"]
+    return chats.get(loc.split("/", 1)[0]) if "/" in loc else None
+
+
+def _attachment_names(row: dict[str, Any]) -> list[str | None]:
+    return sorted(
+        (rules.text(a.get("fields") or {}, "filename", "name") or "")
+        for a in rules.model_list(row, "attachments", "attachment")
+    )
+
+
 def held_twice_problems(
-    held: dict[str, str], by_loc: dict[str, dict[str, Any]], stored: set[str]
+    held: dict[str, str],
+    by_loc: dict[str, dict[str, Any]],
+    chats: dict[str, dict[str, Any]],
+    own: set[tuple[str, str]],
+    stored: set[str],
 ) -> list[dict[str, str]]:
-    """Each copy the importer lists as held twice, checked from the plain rows."""
+    """Each copy the importer lists as held twice, checked from the plain rows: it must say
+    what the message kept says (text byte for byte, app, sender, recipients, direction,
+    attachment names, record state as written, times within HELD_TWICE_SECONDS)."""
     out = []
     for copy, kept in sorted(held.items()):
         c, k = by_loc.get(copy), by_loc.get(kept)
+        wc = rules.message(c, _chat_of(c, chats), own) if c is not None else {}
+        wk = rules.message(k, _chat_of(k, chats), own) if k is not None else {}
         if c is None or k is None:
             why = "not a message the plain reader found"
         elif copy in stored:
             why = "the copy is stored too"
         elif kept not in stored:
             why = "the message kept is not stored"
-        elif rules.raw(c["fields"], *rules.BODY) != rules.raw(k["fields"], *rules.BODY):
+        elif wc["text"] != wk["text"]:
             why = "the two texts differ"
+        elif wc["app"] != wk["app"]:
+            why = "the two apps differ"
+        elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
+            why = "a sender, recipient or direction cannot be worked out"
+        elif wc["party"] != wk["party"]:
+            why = "the senders or recipients differ"
+        elif wc["direction"] != wk["direction"]:
+            why = "the two directions differ"
+        elif _attachment_names(c) != _attachment_names(k):
+            why = "the attachments differ"
+        elif c.get("deleted_state") != k.get("deleted_state"):
+            why = "the record states differ"
         elif (tc := _utc(c)) is None or (tk := _utc(k)) is None:
             why = "a time without an offset cannot be compared"
         elif abs((tc - tk).total_seconds()) > HELD_TWICE_SECONDS:
@@ -365,7 +444,10 @@ def held_twice_problems(
 
 
 def ufdr_counts(
-    conn: sqlite3.Connection, rows: dict[str, list[dict[str, Any]]], rep: set[str]
+    conn: sqlite3.Connection,
+    rows: dict[str, list[dict[str, Any]]],
+    rep: set[str],
+    own: set[tuple[str, str]],
 ) -> dict[str, Any]:
     cov = _coverage(conn)
     tables = {t["name"]: t for t in cov.get("tables", [])}
@@ -409,7 +491,8 @@ def ufdr_counts(
         loc for (loc,) in conn.execute(
             "SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,))
     }  # fmt: skip
-    problems = held_twice_problems(held, by_loc, stored_locs)
+    chats = {r["locator"]: r for r in rows["chats"]}
+    problems = held_twice_problems(held, by_loc, chats, own, stored_locs)
     digest = logged_rows(conn)
     return {
         "types": per_type,
@@ -481,7 +564,11 @@ def _time_fields(want: dict[str, Any], got: dict[str, Any], out: dict[str, Any])
 
 
 def check_message(
-    conn: sqlite3.Connection, row: dict[str, Any], chat: dict[str, Any] | None, sha: tuple
+    conn: sqlite3.Connection,
+    row: dict[str, Any],
+    chat: dict[str, Any] | None,
+    own: set[tuple[str, str]],
+    sha: tuple,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
@@ -495,7 +582,7 @@ def check_message(
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
     mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
-    want = rules.message(row, chat)
+    want = rules.message(row, chat, own)
     _compare("source_ref", (f"msg:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (mid, sid, sha[1]), out)
     recips = sorted(
         {
@@ -562,12 +649,34 @@ def check_contact(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> 
     return out
 
 
+def _field_counts(records: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    """Per field: checked (right or wrong), right, wrong, not checked, and whether I2 is met for
+    it: every record compared had the field checked, and none was wrong."""
+    compared = [r for r in records if r["outcome"] == "compared"]
+    out: dict[str, Any] = {}
+    for f in FIELDS[kind]:
+        right = sum(f in r["right"] for r in compared)
+        wrong = sum(any(w["field"].split(".")[0] == f for w in r["wrong"]) for r in compared)
+        not_checked = sum(f in r["not_checked"] for r in compared)
+        checked = right + wrong
+        out[f] = {
+            "checked": checked,
+            "right": right,
+            "wrong": wrong,
+            "not_checked": not_checked,
+            "met": wrong == 0 and checked == len(compared),
+        }
+    return out
+
+
 def ufdr_sample(
     conn: sqlite3.Connection,
     rows: dict[str, list[dict[str, Any]]],
-    sample: dict[str, list[str]],
+    order: dict[str, list[str]],
     rep: set[str],
+    own: set[tuple[str, str]],
     sha: str,
+    n: int = N_PER_KIND,
 ) -> dict[str, Any]:
     cov = _coverage(conn)
     held: dict[str, str] = (cov.get("ufdr") or {}).get("held_twice") or {}
@@ -577,78 +686,95 @@ def ufdr_sample(
     by_loc = {r["locator"]: r for k in ("messages", "calls", "contacts") for r in rows[k]}
     chats = {r["locator"]: r for r in rows["chats"]}
     records: list[dict[str, Any]] = []
-    tally: dict[str, Counter[str]] = {k: Counter(records=0, wrong_records=0) for k in KINDS}
+    per_kind: dict[str, Any] = {}
     for kind in KINDS:
-        for loc in sample[kind]:
+        mine: list[dict[str, Any]] = []
+        compared = 0
+        for loc in order[kind]:
+            if compared >= n:
+                break
             row = by_loc[loc]
             rec: dict[str, Any] = {"kind": kind, "locator": loc}
-            stored = (
-                conn.execute(
+            if loc in rep or loc in held:
+                # imported once, under the earlier record or the message kept: never stored here
+                stored = conn.execute(
                     f"SELECT COUNT(*) FROM {kind}s WHERE source_id = ? AND locator = ?",  # noqa: S608
                     (SOURCE_ID, loc),
                 ).fetchone()[0]
-                > 0
-            )
-            if loc in rep or loc in held:
-                # imported once, under the earlier record or the message kept: never stored here
                 rec["outcome"] = "repeat" if loc in rep else "held_twice"
                 rec.update(right=[], wrong=[], not_checked=[])
                 _compare("source_ref", "not stored", "stored" if stored else "not stored", rec)
             else:
                 if kind == "message":
-                    chat = chats.get(loc.split("/", 1)[0]) if "/" in loc else None
-                    rec.update(check_message(conn, row, chat, shas))
+                    rec.update(check_message(conn, row, _chat_of(row, chats), own, shas))
                 elif kind == "call":
                     rec.update(check_call(conn, row, shas))
                 else:
                     rec.update(check_contact(conn, row, shas))
                 rec["outcome"] = "compared"
-            tally[kind]["records"] += 1
-            tally[kind]["wrong_records"] += bool(rec["wrong"])
-            for f in rec["right"]:
-                tally[kind][f"right:{f}"] += 1
-            for f in rec["not_checked"]:
-                tally[kind][f"not_checked:{f}"] += 1
-            for w in rec["wrong"]:
-                tally[kind][f"wrong:{w['field']}"] += 1
-            records.append(rec)
-    wrong = sum(t["wrong_records"] for t in tally.values())
+                compared += 1
+            mine.append(rec)
+        fields = _field_counts(mine, kind)
+        listed = [r for r in mine if r["outcome"] != "compared"]
+        per_kind[kind] = {
+            "records_in_package": len(order[kind]),
+            "compared": compared,
+            "required": n,
+            "repeats_and_copies_met": len(listed),
+            "repeats_and_copies_wrong": sum(bool(r["wrong"]) for r in listed),
+            "fields": fields,
+            # fewer than n comparable records: all of them were compared
+            "met": all(v["met"] for v in fields.values())
+            and not any(r["wrong"] for r in listed)
+            and (compared == n or compared + len(listed) == len(order[kind])),
+        }
+        records += mine
+    wrong = sum(bool(r["wrong"]) for r in records)
     return {
-        "per_kind": {k: dict(sorted(v.items())) for k, v in tally.items()},
+        "per_kind": per_kind,
         "wrong_records": wrong,
+        "not_met": sorted(
+            f"{k}.{f}" for k, v in per_kind.items() for f, c in v["fields"].items() if not c["met"]
+        ),
         "records": records,
-        "pass": wrong == 0,
+        "pass": all(v["met"] for v in per_kind.values()),
     }
 
 
 def check_ufdr(
     package: Path,
     out: Path,
-    seed: int = SEED,
+    seed: int,
     n: int = N_PER_KIND,
     after_import: Callable[[Path, dict[str, list[str]]], None] | None = None,
+    python: str = sys.executable,
 ) -> dict[str, Any]:
     """I1, I2 and I6 on one UFDR. `after_import` (tests only) changes the case database before
     it is compared, to show a planted fault is caught."""
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
     sha = sha256(package)
-    rows = plain_dump(package, out / "plain")
+    db = out / "case.db"
+    # first, while this process holds nothing large: the child's peak memory can include its
+    # parent's on Linux (ru_maxrss survives fork and exec)
+    i6 = run_import("ufdr", package, db)
+    rows = plain_dump(package, out / "plain", python)
     rep = repeats(rows)
-    sample = draw(rows, seed, n)
+    own = rules.owners(rows)
+    order = draw(rows, seed)
     (out / "sample.json").write_text(
-        json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "sample": sample},
-                   indent=1) + "\n",
+        json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
+                    "hand_read": hand_read(order)}, indent=1) + "\n",
         "utf-8",
     )  # fmt: skip
-    db = out / "case.db"
-    i6 = run_import("ufdr", package, db)
     if after_import is not None:
-        after_import(db, sample)
-    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
-        i1 = ufdr_counts(conn, rows, rep)
-        i2 = ufdr_sample(conn, rows, sample, rep, sha)
+        after_import(db, order)
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        i1 = ufdr_counts(conn, rows, rep, own)
+        i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
-            "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
+            "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
 
 
 # ---------------------------------------------------------------- LEAPP
@@ -657,23 +783,23 @@ def check_ufdr(
 def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
     from eval.validation import dump_lava, score_leapp
 
-    sha = sha256(package) if package.is_file() else None
+    if not package.is_file():
+        raise SystemExit("import_check: give the LEAPP output as the zip the importer reads")
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    sha = sha256(package)
+    db = out / "case.db"
+    i6 = run_import("leapp", package, db)  # first, as for a UFDR
     folder = out / "lava"
     folder.mkdir()
-    if package.is_file():
-        score_leapp._extract(package, folder)
-    else:
-        for name in (score_leapp.MANIFEST, score_leapp.DATABASE):
-            shutil.copyfile(package / name, folder / name)
+    score_leapp._extract(package, folder)
     kinds, kinds_sha = score_leapp.load_kinds(kinds_path)
     reader = dump_lava.read(folder, kinds)
     phone = score_leapp.LavaPhone(
-        SOURCE_ID, folder, sha or "", reader, {dump_lava.fold(t): s for t, s in kinds.items()},
+        SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
         kinds_sha,
     )  # fmt: skip
-    db = out / "case.db"
-    i6 = run_import("leapp", package, db)
-    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
         skipped = {SOURCE_ID: score_leapp.confirm_skipped(conn, phone)}
         bar8 = score_leapp.import_counts(conn, {SOURCE_ID: phone}, skipped)
         digest = logged_rows(conn)
@@ -683,7 +809,7 @@ def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
     i1 = {"tables": bar8["phones"][SOURCE_ID], "row_digest": digest,
           "pass": bar8["pass"] and digest["pass"]}  # fmt: skip
     return {"format": "leapp", "package_sha256": sha, "importer_version": version, "i1": i1,
-            "i2": {"pass": None, "note": "LEAPP field sample not built yet (later PR)"},
+            "i2": {"pass": None, "note": "UFDR only: the LEAPP field sample is not built yet"},
             "i6": i6}  # fmt: skip
 
 
@@ -699,33 +825,58 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("format", choices=("ufdr", "leapp"))
     ap.add_argument("package", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--seed", type=int, default=SEED)
+    seed = ap.add_mutually_exclusive_group()
+    seed.add_argument("--seed-commit", help="the merge commit the seed is read from (scored run)")
+    seed.add_argument("--seed", type=int, help="a seed given as a number (tests, trials)")
+    ap.add_argument("--plain-python", default=sys.executable,
+                    help="the interpreter the plain reader runs on")  # fmt: skip
     ap.add_argument("--kinds", type=Path, default=Path(__file__).with_name("lava_kinds.json"))
     a = ap.parse_args(args)
-    if a.out.exists() and any(a.out.iterdir()):
-        raise SystemExit(f"import_check: {a.out} must be new or empty")
-    a.out.mkdir(parents=True, exist_ok=True)
+    out = a.out.resolve()
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"import_check: {out} must be new or empty")
     package = a.package.resolve()
     if a.format == "ufdr":
-        result = check_ufdr(package, a.out, a.seed, N_PER_KIND)
+        if a.seed_commit is None and a.seed is None:
+            raise SystemExit("import_check: a UFDR check needs --seed-commit (or --seed)")
+        if a.seed_commit is not None:
+            if not re.fullmatch(r"[0-9a-f]{8,40}", a.seed_commit):
+                raise SystemExit("import_check: --seed-commit takes a commit's hex id")
+            seed_value = seed_from_commit(a.seed_commit)
+        else:
+            seed_value = a.seed
+    out.mkdir(parents=True, exist_ok=True)
+    if a.format == "ufdr":
+        result = check_ufdr(package, out, seed_value, python=a.plain_python)
+        i2_run = True
     else:
-        result = check_leapp(package, a.out, a.kinds)
+        result = check_leapp(package, out, a.kinds)
+        seed_value, i2_run = None, False
+    passed = bool(result["i1"]["pass"]) and bool(result["i2"]["pass"])
     result = {
         "import_check_version": VERSION,
-        "seed": a.seed if a.format == "ufdr" else None,
-        "seed_is_preregistered": a.seed == SEED,
+        "seed": seed_value,
+        "seed_commit": a.seed_commit if a.format == "ufdr" else None,
+        "seed_rule": SEED_RULE,
         "n_per_kind": N_PER_KIND,
         "fields": FIELDS,
+        "common_mode_limit": COMMON_MODE_LIMIT,
         "package_name": package.name,
         **result,
-        "pass": bool(result["i1"]["pass"]) and result["i2"]["pass"] is not False,
-    }
-    (a.out / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", "utf-8")
-    print(json.dumps({k: result[k] for k in ("format", "pass")} | {
+        # a LEAPP run checks I1 and I6 only: never reported as a pass of all three bars
+        "pass": passed if i2_run else None,
+        "verdict": ("pass" if passed else "fail") if i2_run else (
+            "I1 and I6 only; I2 not run (UFDR only)" + ("" if result["i1"]["pass"]
+                                                         else ", and I1 failed")),
+    }  # fmt: skip
+    (out / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", "utf-8")
+    print(json.dumps({k: result[k] for k in ("format", "verdict")} | {
         "i1": result["i1"]["pass"], "i2": result["i2"]["pass"],
         "import_seconds": result["i6"]["import_seconds"],
         "peak_memory_bytes": result["i6"]["peak_memory_bytes"]}))  # fmt: skip
-    return 0 if result["pass"] else 1
+    if not i2_run:
+        return 0 if result["i1"]["pass"] else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
