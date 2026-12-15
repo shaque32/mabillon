@@ -868,9 +868,11 @@ def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conv
     truths = c06.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
     assert "What has to be true" in truths and "<li class='no'>" in truths
     assert "Meaning of words" in truths and "Not established" in truths
-    # each line carries its own evidence; an Evidence heading, where one is left, comes after
-    if "<h2 id='evidence'>" in c06:
-        assert c06.index("<section class='truths'>") < c06.index("<h2 id='evidence'>")
+    # each line carries its own evidence, so C06 has no Evidence heading; D01 keeps one for
+    # what sits under no line, and it comes after the lines
+    assert "<h2 id='evidence'>" not in c06
+    d01 = app.handle(Request("GET", "/claim", {"id": "D01"}, dict(HOST))).body.decode()
+    assert d01.index("<section class='truths'>") < d01.index("<h2 id='evidence'>")
     working = c06.split("<details class='working'>", 1)[1].split("</details>", 1)[0]
     assert "Covered (computed by the rules)" in working and "What was searched" in working
     c05 = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()

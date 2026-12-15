@@ -1865,7 +1865,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             said_once = len(reviews) == 1
             if said_once:
                 lead.append(
-                    f"<p class='ev-review ev-said'><strong>Review, all {len(group)}:</strong> "
+                    f"<p class='ev-review ev-said'><strong>Review of the {len(group)} items the "
+                    "expert already decided:</strong> "
                     f"{next(iter(reviews))}</p>"
                 )
 
@@ -2196,7 +2197,7 @@ def _conversation_link(row: screen_records.Row) -> str | None:
     return link("/selection/context", id=row.record_id)
 
 
-BACKED = re.compile(r"Rule 2: '.*' covered at tier (?:observed|derived|confirmed) by ", re.S)
+BACKED_TIERS = frozenset({"observed", "derived", "confirmed"})  # parts the "Why" lines fold
 
 
 def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
@@ -2222,12 +2223,23 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     # the plain lines are the answer to "why", so they show under the verdict. A line that only
     # says a part is backed, and by what, repeats that part's line under "What has to be true"
     # ("Records found"): those fold, and the reasons as the rules stored them stay one click away
+    coverage = {cv.assumption_id: cv for cv in d.coverage}
+
+    def backed_reason(r: str) -> bool:
+        """A Rule 2 reason whose one assumption the stored coverage backs by the records or an
+        expert. The tier comes from the stored coverage, never from the reason's words: an
+        assumption's text can quote anything, "covered at tier derived by" included."""
+        mine = [a for a in st.assumptions if r.startswith(f"Rule 2: '{a.text}' covered at tier ")]
+        if len(mine) != 1:  # none, or two assumptions whose texts both fit: keep it in view
+            return False
+        cv = coverage.get(mine[0].id)
+        return bool(cv and cv.covered and cv.tier and cv.tier.value in BACKED_TIERS)
+
     def backed(ln: why.Line) -> bool:
         # only parts backed by the records or by an expert, and only while the checklist shows
         # that coverage (it does while the decision is current); a part the AI reviewer or
-        # counsel covered, or one only inferred, stays in view: that is what the reader weighs.
-        # The tier is read after the quoted assumption, whose own text could hold the words.
-        return not st.stale and all(BACKED.match(r) for r in ln.reasons)
+        # counsel covered, or one only inferred, stays in view: that is what the reader weighs
+        return not st.stale and bool(ln.reasons) and all(backed_reason(r) for r in ln.reasons)
 
     shown = [ln for ln in plain if not backed(ln)] or plain
     folded = [ln for ln in plain if ln not in shown]

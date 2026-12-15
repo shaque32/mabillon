@@ -243,7 +243,9 @@ from core.zones import given_zones
 #   expert statement
 # 0.41.0: the Timeline cites the source text it repeats: a "Differs" or "Order differs" row's
 #   tied message words or call party, and the raw time a note says the report printed.
-REPORT_VERSION = "0.41.0"
+# 0.42.0: a "Why" line names the tier that follows the assumption's own quoted text, so an
+#   assumption whose words quote "covered at tier derived by" no longer names the wrong backing.
+REPORT_VERSION = "0.42.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

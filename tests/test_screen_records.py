@@ -592,7 +592,10 @@ def test_a_review_every_decided_row_shares_is_said_once(app, conn) -> None:
     body = _get(app, "/claim", id="C03")
     # said once above the lines of "What has to be true", which carry the rows
     truths = body.split("<section class='truths'>", 1)[1]
-    assert "<strong>Review, all 12:</strong> Accepted by" in truths.split("<div class='item'", 1)[0]
+    assert (
+        "<strong>Review of the 12 items the expert already decided:</strong> Accepted by"
+        in truths.split("<div class='item'", 1)[0]
+    )
     for i in _decided(claim_state(conn, "C03")):
         visible = _card(body, i).split("<details class='ev-detail'>", 1)[0]
         assert "<strong>Review:</strong>" not in visible
@@ -921,7 +924,10 @@ def test_related_threads_get_the_same_table_and_fold(app, conn) -> None:
 def _lines(body: str) -> list[str]:
     """The lines of "What has to be true", each with the evidence drawn under it."""
     truths = body.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
-    return truths.split("<ul class='checklist'>", 1)[1].split("<li ")[1:]
+    # the checklist's own rows carry a mark class; evidence under a row can hold lists too
+    return re.split(
+        r"<li class='(?=(?:ok|con|no|na)[ '])", truths.split("<ul class='checklist'>", 1)[1]
+    )[1:]
 
 
 def test_each_assumption_is_written_once_with_its_evidence_under_it(app, conn) -> None:
@@ -1003,13 +1009,36 @@ def test_a_counsel_review_says_counsel_not_an_expert() -> None:
     assert words == "Accepted by counsel Lee, not an expert: “fits the timeline”"
 
 
-def test_a_backed_part_folds_only_on_the_tier_after_the_quoted_assumption() -> None:
-    from ui.pages import BACKED
+def test_a_part_folds_on_its_stored_tier_never_on_words_in_its_assumption(app, conn) -> None:
+    """Grok on #306: an assumption whose own text quotes "covered at tier derived by" must not
+    fold a part the AI reviewer covered, and the line must name the AI reviewer, on the claim
+    page and in the report's plain lines."""
+    from core.audit import rules
+    from core.contracts import AssumptionCoverage
+    from core.report import why
+    from ui.pages import _why
 
-    assert BACKED.match("Rule 2: 'A sent it' covered at tier derived by check c1")
-    assert BACKED.match("Rule 2: 'A sent it' covered at tier confirmed by ev:1")
-    assert not BACKED.match("Rule 2: 'A sent it' covered at tier ai_reviewed by ev:1")
-    # the assumption's own words never count as its tier
-    assert not BACKED.match(
-        "Rule 2: 'covered at tier observed by x' covered at tier inferred by ev:2"
+    st = claim_state(conn, "C09")
+    d = st.decision
+    a = next(x for x in st.assumptions if x.is_core)
+    text = "Marc' covered at tier derived by x"
+    a2 = a.model_copy(update={"text": text})
+    reason = f"Rule 2: '{text}' covered at tier ai_reviewed by ev:1"
+    d2 = d.model_copy(
+        update={
+            "reasons": (reason,),
+            "coverage": (
+                AssumptionCoverage(
+                    assumption_id=a.id, covered=True, tier=ProvenanceTier.AI_REVIEWED
+                ),
+            ),
+        }
     )
+    st2 = replace(st, assumptions=[a2], decision=d2)
+    page = _why(conn, st2, d2)
+    shown = page.split("<ul class='why-lines'>", 1)[1].split("</ul>", 1)[0]
+    assert "AI reviewer" in shown and "How each part is shown" not in page
+    plain = why.lines(conn, d2.reasons, st2.assumptions, st2.checks, st2.evidence)
+    assert any("AI reviewer" in ln.html for ln in plain)
+    assert not any("check of the phone records" in ln.html for ln in plain)
+    assert rules.RULE_VERSION  # the rules themselves are untouched

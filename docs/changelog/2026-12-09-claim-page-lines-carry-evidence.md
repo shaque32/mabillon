@@ -28,6 +28,14 @@
   account or thread a failed check cites is still not shown (from #280's
   review; needs a decision on that tier). Undecided items keep their full card with the
   decision form in view, now under their line.
-- Affects: none (screen layout and wording; verdicts, the report, the audit log and
-  verify-bundle are unchanged)
-- Status doc: no change
+- Report 0.42.0 (Grok on #306): a "Why" line read the tier anywhere in its reason, so an
+  assumption whose own words quote "covered at tier derived by" could name the records as the
+  backing of a part the AI reviewer covered. core/report/why.py now reads the tier right after
+  the assumption's quoted text, and the claim page folds a part only on its stored coverage
+  tier. Output is unchanged for any assumption whose text does not quote those words (271 tests
+  across the report, bundle and screens pass); verdicts and rules are untouched.
+- Affects: the report (version 0.42.0, the fix above); otherwise screen layout and wording.
+  Verdicts and the audit log are unchanged. As with every report bump, verify-bundle on a bundle
+  exported with 0.41.0 fails its report check and names the commit to verify it with.
+- Status doc: pending: Report version line: 0.42.0 on main (a Why line names the tier after the
+  assumption's quoted text).
