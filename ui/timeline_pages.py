@@ -1,8 +1,9 @@
 """Timeline check and Gaps pages of the review screen. Pure functions of the case database and
 the case's timeline settings. The rows are the screen's own (ui/timeline_rows.py): the same
 findings the report prints (core/report/timeline.py), in reading words, with the report's values
-one fold away, so the screen and the report never disagree. Changing a setting goes through
-core/timeline/settings.py, which writes the audit log.
+one fold away, so the screen and the report never disagree (a Gaps card's in-view Searched line
+is the screen's short form of the report's line, which is in the card's Read more). Changing a
+setting goes through core/timeline/settings.py, which writes the audit log.
 """
 
 from __future__ import annotations
@@ -17,12 +18,10 @@ from ui import records as screen_records
 from ui.pages import Page, e, read_more
 from ui.timeline_rows import (
     TIMELINE_TIERS,
-    excel_note,
     gap_lists,
-    one_zone,
+    reading_note,
     shown_records,
     timeline_rows,
-    times_note,
 )
 
 
@@ -50,12 +49,13 @@ def _settings_form(page: Page, s: Settings, back: str) -> str:
 
 
 def counts_line(rows: list[TimelineRow]) -> str:
-    """The page's summary in one line, in the status chips' own words: "19 dates or times: 1
-    differs, 1 order differs, 6 matches, 11 no record tied." The full sentence
-    (timeline_summary) is in the Read more under it."""
+    """The page's summary in one line: each status as its chip names it, with its count, so
+    the words read the same for one row and for many: "19 dates or times: Differs 1, Order
+    differs 1, Matches 6, No record tied 11." The full sentence (timeline_summary) is in the
+    Read more under it."""
     n = len(rows)
     each = [
-        f"{k} {STATUS_TEXT[status].lower()}"
+        f"{STATUS_TEXT[status]} {k}"
         for status in STATUS_TEXT
         if (k := sum(1 for r in rows if r.status == status))
     ]
@@ -94,23 +94,15 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     flagged = [r for r in rows if r.status in FLAGGED]
     sources = screen_records.Sources(conn)
     data = views.data
-    # said once for the page: the counts, the tiers and what an Excel row is in view; the
-    # full summary in one Read more, with how to read the records' times when every time reads
-    # in one known zone (with two zones, or a phone that states none, that note stays in view)
+    # the counts in one line; the full summary under Read more; then the page's note as it
+    # was: the tiers, how to read the records' times (each phone's zone by its full name) and
+    # what an Excel row is
     shown = shown_records(rows)
-    excel = excel_note(shown, sources)
-    times = times_note(shown, data)
-    folded = f"<p>{times}</p>" if times and one_zone(shown, data) else ""
-    in_view = [e(TIMELINE_TIERS), "" if folded else times, excel]
+    note = " ".join(x for x in (e(TIMELINE_TIERS), reading_note(shown, data, sources)) if x)
     out.append(
         f"<p class='tl-summary'>{e(counts_line(rows))}</p>"
-        "<div class='cited-note'>"
-        + read_more(
-            " ".join(x for x in in_view if x),
-            f"<p>{e(timeline_summary(rows, s))}</p>{folded}",
-            "about the comparisons and the times" if folded else "about the comparisons",
-        )
-        + "</div>"
+        + read_more("", f"<p>{e(timeline_summary(rows, s))}</p>", "about the comparisons")
+        + f"<p class='muted cited-note'>{note}</p>"
     )
     out.append(folds)
     if flagged:

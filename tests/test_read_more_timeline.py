@@ -15,7 +15,7 @@ import pytest
 from core.db import connect
 from core.report import timeline as report
 from core.timeline.check import STATUS_TEXT
-from tests.test_read_more import app, folds, get, visible  # noqa: F401
+from tests.test_read_more import FOLD, app, folds, get, visible  # noqa: F401
 from ui import records as screen_records
 from ui import timeline_rows
 from ui.timeline_pages import counts_line
@@ -80,23 +80,27 @@ def test_the_timeline_head_is_one_line_of_counts_and_folds_the_summary(app, view
     head = page.split("<h1>Timeline</h1>", 1)[1].split("<div class='tl-folds'>", 1)[0]
     shown, folded = _plain(visible(head)), _plain(" ".join(folds(head)))
     line = counts_line(views.rows)
-    assert line == "19 dates or times: 1 differs, 1 order differs, 6 matches, 11 no record tied."
+    assert line == ("19 dates or times: Differs 1, Order differs 1, Matches 6, No record tied 11.")
     assert line in shown
     # the 48-word summary, every word, in the fold and no longer in view
     summary = report.timeline_summary(views.rows, app._timeline())
     assert summary in folded and summary not in shown
-    # the tiers and what an Excel row is stay in view; how to read the times is in the fold
+    # the page's note stays in view, whole: the tiers, each phone's zone by its full name and
+    # what an Excel row is
     assert timeline_rows.TIMELINE_TIERS in shown
+    assert "Times are the phone's local time (America/New_York)" in shown
     assert screen_records.EXCEL_ROW_NOTE in shown
-    assert "Times are the phone's local time (America/New_York)" in folded
 
 
-def test_a_counts_line_uses_the_status_words_and_counts_every_row(views) -> None:
+def test_a_counts_line_reads_the_same_for_one_row_and_for_many(views) -> None:
     line = counts_line(views.rows)
-    total = sum(int(n) for n in re.findall(r"(\d+) [a-z]", line.split(": ", 1)[1]))
+    total = sum(int(n) for n in re.findall(r" (\d+)[,.]", line.split(": ", 1)[1]))
     assert total == len(views.rows)
     for status in {r.status for r in views.rows}:
-        assert STATUS_TEXT[status].lower() in line
+        assert STATUS_TEXT[status] in line
+    differs = [r for r in views.rows if r.status == "differs"]
+    assert counts_line(differs * 2) == "2 dates or times: Differs 2."  # no "2 differs"
+    assert counts_line(differs) == "1 date or time: Differs 1."
 
 
 def test_a_row_keeps_its_explanation_and_notes_in_view(app, views) -> None:  # noqa: F811
@@ -131,15 +135,6 @@ def test_every_record_keeps_its_file_row_and_zoned_time_in_view(app, views) -> N
             assert all(re.search(r"\d{1,2}:\d\d:\d\d [AP]M E[SD]T", x) for x in mine_)
             checked += 1
     assert checked >= 15
-
-
-def test_the_times_note_stays_in_view_unless_every_time_reads_in_one_zone(views) -> None:
-    data = views.data
-    recs = timeline_rows.shown_records(views.rows)
-    assert timeline_rows.one_zone(recs, data)  # the demo: both phones in America/New_York
-    bare = dataclasses.replace(recs[0], tz=None)  # a phone that states no zone
-    assert not timeline_rows.one_zone([*recs, bare], data)
-    assert timeline_rows.one_zone([], data) is False  # nothing to read: nothing to fold
 
 
 # ---------------------------------------------------------------- gaps
@@ -214,20 +209,24 @@ def test_a_cards_detail_is_in_its_read_more_and_never_a_fold_in_a_fold(app, view
         assert pace not in shown and pace in _plain(page)
     # the old card's long coverage wording is no longer in view
     assert "it holds only what the examiner chose to include" not in shown
-    # each card's fold is named by the card's own first time
+    # each card's fold says which card it is, and no two folds on the page share a name
+    names = [_plain(head) for head, _ in FOLD.findall(page)]
+    assert len(names) == sum(1 for g in views.gaps if g.series.scope != "thread")
+    assert len(set(names)) == len(names)
     for g in views.gaps:
         if g.series.scope != "thread":
+            file_name = views.data.phone(g.series.source_id).file_name
             when = _plain(timeline_rows.clock(g.before))
-            assert f"Read more: about the quiet stretch from {when}" in _plain(page)
-    # a Read more holds no fold, and none sits inside another fold
+            assert (
+                f"Read more: about the quiet stretch with no {_plain(report.gap_what(g))} "
+                f"in {file_name} from {when}"
+            ) in names
+    # a Read more holds no fold of its own
     for fold in folds(page):
         assert "<details" not in fold
-    assert "class='readmore'" not in "".join(
-        re.findall(r"<details>.*?</details>", page.split("<h1>Gaps</h1>", 1)[1], flags=re.S)
-    )
 
 
-def test_the_strip_keeps_its_caption_and_the_pace_note_stays_in_view(app, views) -> None:  # noqa: F811
+def test_the_strip_caption_and_the_phones_note_stay_in_view(app, views) -> None:  # noqa: F811
     page = get(app, "/gaps")
     shown = _plain(_in_view(page))
     phones = {g.series.source_id for g in views.gaps}
@@ -237,8 +236,5 @@ def test_the_strip_keeps_its_caption_and_the_pace_note_stays_in_view(app, views)
     )
     assert shown.count(timeline_rows.PACE_NOTE) == len(phones)
     assert shown.count(timeline_rows.GAP_TIERS) == len(phones)
-    # how to read the times is in the phone's Read more (one zone on the demo)
-    assert "Times are the phone's local time" not in shown
-    assert any(
-        "Times are the phone's local time (America/New_York)" in _plain(f) for f in folds(page)
-    )
+    # and how to read the times, with the phone's zone by its full name
+    assert shown.count("Times are the phone's local time (America/New_York)") == len(phones)

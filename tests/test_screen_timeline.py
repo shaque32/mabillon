@@ -467,8 +467,7 @@ def test_the_pace_caveat_and_the_tier_are_said_once_a_phone(app, views) -> None:
             f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
             "stretch at that pace.</dd>"
         ) in page
-    # how to read the times is one click away, under the phone's note
-    note = page.split(e(timeline_rows.GAP_TIERS), 1)[1].split("</details>", 1)[0]
+    note = page.split(e(timeline_rows.GAP_TIERS), 1)[1].split("</p>", 1)[0]
     assert "Times are the phone's local time (America/New_York)" in _text(note)
 
 

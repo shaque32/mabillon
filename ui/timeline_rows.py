@@ -6,7 +6,9 @@ record id, a caveat on every card). The screen says the same rows shorter and ke
 one fold away, on the same row. Nothing here changes what is compared, stored or reported: each
 row is built from the same TimelineRow and Gap the report prints, and every sentence that
 states a finding (a status, how far a record is from the stated time, what was searched) is the
-report's own, from the helpers that module shares.
+report's own, from the helpers that module shares. One line is the screen's own short form: the
+Searched line a Gaps card keeps in view (searched()), with the report's full line in the card's
+Read more.
 
 Tiers: said once above the rows, as the page's note. What the document states and a record's
 stored time are observed; a comparison, a local time and a quiet stretch are derived.
@@ -14,7 +16,6 @@ stored time are observed; a comparison, a local time and a quiet stretch are der
 
 from __future__ import annotations
 
-import html
 import re
 from collections.abc import Iterable
 from datetime import UTC
@@ -153,32 +154,10 @@ def reading_note(
     """How to read the rows' times and Excel rows, said once above them, as HTML; "" when the
     rows give neither."""
     recs = list(records)
-    return " ".join(x for x in (times_note(recs, data), excel_note(recs, sources)) if x)
-
-
-def times_note(records: Iterable[Record], data: CaseRecords) -> str:
-    """How to read the rows' times (the phone's local time, its zone), as HTML; "" when the
-    rows give none."""
-    recs = list(records)
     ids = [r.source_id for r in recs]
-    return screen_records.time_note((local(r) for r in recs), zones(data, ids), _NO_ZONE[1])
-
-
-def excel_note(records: Iterable[Record], sources: screen_records.Sources) -> str:
-    """That an Excel row is the spreadsheet's own row number, as HTML; "" when no row is in a
-    spreadsheet."""
-    ids = [r.source_id for r in records]
-    return e(screen_records.EXCEL_ROW_NOTE) if sources.excel(ids) else ""
-
-
-def one_zone(records: Iterable[Record], data: CaseRecords) -> bool:
-    """Every one of the records' times reads in one known zone, so the rows' short zone names
-    (EST, EDT) read one way and the note on how to read them can sit under a Read more. With
-    two zones on the page, or a time whose phone states no zone, the note stays in view."""
-    recs = [r for r in records if r.ts_utc is not None]
-    readings = [screen_records.reading(local(r)) for r in recs]
-    names = {data.phone(r.source_id).tz for r in recs}
-    return len(names) == 1 and all(x is not None and not x.caveat for x in readings)
+    times = screen_records.time_note((local(r) for r in recs), zones(data, ids), _NO_ZONE[1])
+    excel = e(screen_records.EXCEL_ROW_NOTE) if sources.excel(ids) else ""
+    return " ".join(x for x in (times, excel) if x)
 
 
 # ---------------------------------------------------------------- timeline
@@ -466,24 +445,20 @@ def gap_card(
     limit = untimed(g)  # in view; said once, so it leaves the fold's rows
     values = exported((g.before, g.after), data, either, folded=False)  # no fold in a fold
     rest = f"<dl>{rows}{facts.replace(limit, '', 1) if limit else facts}</dl>{values}"
-    # the fold is named by the card's own first time, in the rows' reading words
-    about = f"about the quiet stretch from {_text_of(clock(g.before))}"
+    # the fold's name says which card it is: the series, the file and the card's first time
+    file_name = q(data.phone(g.series.source_id).file_name)
+    start = re.sub(r"<[^>]+>", "", clock(g.before))  # the time's words, without its hover title
+    name = f" {gap_what(g)} in {file_name} from {start}"
     return (
         f"{head}<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd>{limit}</dl>"
-        + read_more("", rest, about)
+        + read_more("", rest, "about the quiet stretch with no", cited=name)
         + "</div>"
     )
 
 
-def _text_of(markup: str) -> str:
-    """Markup the tool wrote (a time in reading words) as plain text."""
-    return html.unescape(re.sub(r"<[^>]+>", "", markup))
-
-
 def gap_lists(views: Views, sources: screen_records.Sources) -> str:
-    """Each phone's day strip and its quiet stretches, widest first. One note per phone says
-    the tier and what a pace is; how to read the times and Excel rows is in its Read more when
-    every time reads in one known zone, and in view otherwise."""
+    """Each phone's day strip and its quiet stretches, widest first, with one note per phone
+    on the tier, the pace and how to read the times."""
     data = views.data
     out = []
     for sid in data.phones:
@@ -497,14 +472,9 @@ def gap_lists(views: Views, sources: screen_records.Sources) -> str:
         if not wide and not threads:
             out.append("<p class='muted'>No quiet stretch meets the settings on this phone.</p>")
             continue
-        recs = [r for g in mine for r in (g.before, g.after)]
-        how = reading_note(recs, data, sources)
-        said = f"{e(GAP_TIERS)} {e(PACE_NOTE)}"
-        if how and one_zone(recs, data):
-            note = read_more(said, f"<p>{how}</p>", "about how to read this phone's times")
-        else:
-            note = f"<p class='short'>{said}{' ' + how if how else ''}</p>"
-        out.append(f"<div class='cited-note'>{note}</div>")
+        how = reading_note((r for g in mine for r in (g.before, g.after)), data, sources)
+        said = " ".join(x for x in (e(GAP_TIERS), e(PACE_NOTE), how) if x)
+        out.append(f"<p class='muted cited-note'>{said}</p>")
         out += [gap_card(g, data, sources) for g in wide]
         if threads:
             out.append(
