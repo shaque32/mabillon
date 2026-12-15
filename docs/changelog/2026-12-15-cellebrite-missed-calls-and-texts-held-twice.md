@@ -14,7 +14,7 @@
   over it never passes. `mabillon ufdr-check` reads call Type and Status on its own and checks
   each listed copy against the message kept. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
   AXIOM importer 0.3.0, ufdr-check 0.4.0. Plan: baker/plans/ingestion-solid.md (project files).
-- Where: branch claude/project-thread-jc9qvd
+- Where: PR #297
 - Verified: Public packages, cloud container 2026-12-15: Android 13, 63 of 101 phone calls now
   missed (33 Missed, 30 Rejected), 159 texts imported once, 36 flagged; Android 12, 14 calls
   missed, 6 once, 3 flagged; iOS 15.3.1, 8 calls missed, 30 once, 8 flagged. `ufdr-check` 0.4.0:
