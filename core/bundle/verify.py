@@ -516,6 +516,14 @@ def _withheld(
                 out.add(FAIL, "scope", f"{kind} {key} is both left out and in the bundle")
                 return None
     left = [p for p in export.PARTS if p not in scope["included"]]
+    # Only the records part leaves an import's rows out, and only record rows: a rows line for
+    # a phone, the document or a record table while records are included hides an edit.
+    if any(
+        w["kind"] == "rows" and ("records" not in left or w["table"] not in export.WITHHELD_ROWS)
+        for w in lines
+    ):
+        out.add(FAIL, "scope", f"{export.WITHHELD} leaves out rows this scope ships whole")
+        return None
     # An item's reason names a part the bundle left out. Which of those parts cannot be
     # checked from the bundle (the item is not in it): NOT_BOUND lists it.
     why_ok = {p for p in ("dismissed", "irrelevant", "history") if p in left}
@@ -762,8 +770,12 @@ def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, A
     bad = checked = 0
     unlisted: set[str] = set()
     for sid in stored:
-        tables = (logged.get(sid) or {}).get("tables")
+        if sid not in logged:  # imported before import digests: noted below
+            continue
+        tables = logged[sid].get("tables")
         if not isinstance(tables, dict):
+            out.add(FAIL, "import rows", f"source {sid}: its import digest is malformed")
+            bad += 1
             continue
         for table in rows_digest.TABLES:
             have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -2236,8 +2248,9 @@ def _exhibits(
     undigested = set(r[0] for r in conn.execute("SELECT id FROM sources")) - set(
         rows_digest.logged([(act, p) for _s, _a, _c, act, p in _log(conn)])
     )
-    if any(w["kind"] == "rows" and w["table"] == "messages" for w in withheld) or (
-        undigested and isinstance(scope, dict) and "records" not in (scope.get("included") or [])
+    records_left = isinstance(scope, dict) and "records" not in (scope.get("included") or [])
+    if records_left and (
+        undigested or any(w["kind"] == "rows" and w["table"] == "messages" for w in withheld)
     ):
         out.add(
             NOTE,

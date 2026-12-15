@@ -14,7 +14,8 @@
   ("acct:x/This Is DFIR Two" showed "Instagram 49849116416/This"), or stops at a space inside
   its id ("GroupMe name:participants:name:DFIR"), core/report/names.py; and the report no longer
   raises KeyError on an item counsel reviewed (core/report/html.review_label; no screen creates
-  counsel reviews yet). Report 0.42.0.
+  counsel reviews yet), and its verdict trace no longer shows a counsel acceptance as the AI
+  reviewer's dismissal. Report 0.42.0.
 - Where: PR #299
 - Verified: tests/test_fidelity_tracer.py, tests/test_report_review_label.py and new cases in
   tests/test_report_names.py, test_timeline_stated.py, test_timeline_case01.py. Free replays on

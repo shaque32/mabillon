@@ -82,7 +82,7 @@ does not verify is refused, as for a report.
 | `METHOD.md` | Plain-English method note: what Mabillon did, who labelled the evidence, how to check the bundle, its limits |
 | `report.html` | The claims report, rendered from exactly the rows in `tables/` |
 | `tables/<table>.jsonl` | Every table `core/schema.sql` defines, one JSON object per row the scope holds, in the database's own order |
-| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out rows by their row hashes per source and table, log entries by time, actor, action and hashes (empty in a full bundle) |
+| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out record rows by their row hashes per source and table (only when the scope leaves records out), log entries by time, actor, action and hashes (empty in a full bundle) |
 
 Model identity, per model run (`bundle.json` `models`, and `tables/model_runs.jsonl`):
 - Local model: the model file's SHA-256, the seed, the generation settings and the prompt's

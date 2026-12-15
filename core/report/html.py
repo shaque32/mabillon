@@ -528,6 +528,10 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             "open": "Expert reopened",
         }[status]
         return f"{what}: {e(who)}{later}"
+    if kind == "counsel":  # a lawyer's work product, never an expert's or the AI's decision
+        if status == "counsel_accepted":
+            return f"Counsel accepted: {e(who)}; not confirmed by an expert{later}"
+        return f"Counsel reopened: {e(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
         return f"Local AI reviewer accepted; not confirmed by an expert{later}"
     return f"Local AI reviewer dismissed; no expert has decided it{later}"

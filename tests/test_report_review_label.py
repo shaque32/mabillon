@@ -47,3 +47,16 @@ def test_a_counsel_review_reads_as_counsels_never_as_an_experts(conn):
     assert re.sub(r"<[^>]+>", "", review_label(conn, _item())) == (
         "Reopened by counsel:Ann Lee: seen it"
     )
+
+
+def test_the_verdict_trace_names_counsels_review_as_counsels(conn):
+    # the trace read "Local AI reviewer dismissed" for a counsel acceptance (review of #299)
+    from core.report.html import _expert_step
+
+    decided = datetime(2026, 2, 1, tzinfo=UTC)
+    _review(conn, 1, "counsel", "counsel:Ann Lee", "counsel_accepted")
+    step = re.sub(r"<[^>]+>", "", _expert_step(conn, _item(), decided))
+    assert step == "Counsel accepted: counsel:Ann Lee; not confirmed by an expert"
+    _review(conn, 2, "counsel", "counsel:Ann Lee", "open")
+    step = re.sub(r"<[^>]+>", "", _expert_step(conn, _item(), decided))
+    assert step == "Counsel reopened: counsel:Ann Lee; no expert has decided it"

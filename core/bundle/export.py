@@ -229,6 +229,10 @@ _RECORD_ROWS = (
     "exhibit_matches",
 )
 
+# The digested tables (import.rows) whose rows a scope without "records" may leave out; verify
+# fails a withheld rows line for any other table, or while records are included.
+WITHHELD_ROWS = frozenset(_RECORD_ROWS) & frozenset(rows_digest.TABLES)
+
 
 def _table_of(record_id: str) -> str | None:
     return pipeline._RECORD_TABLES.get(kind_of(record_id) or "") or pipeline._CHECK_TABLES.get(
@@ -410,11 +414,18 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
     # verify recomputes each digest from the rows held and these.
     digests = rows_digest.logged([(act, p) for _s, _a, _c, act, p in log])
     for sid, entry in sorted(digests.items()):
-        for table, want in sorted((entry.get("tables") or {}).items()):
+        for table, logged_table in sorted((entry.get("tables") or {}).items()):
             kept_rows = keep.get(table)
-            if kept_rows is None or table not in rows_digest.TABLES:
+            if kept_rows is None or table not in WITHHELD_ROWS:
                 continue
-            hashes = rows_digest.row_hashes(conn, table, sid, list(want.get("columns") or []))
+            cols = list(logged_table.get("columns") or [])
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if not set(cols) <= have:  # a column the import digested has since gone
+                raise ReviewError(
+                    f"source {sid}'s import digest names {table} columns the case no longer "
+                    "has; export the whole case instead"
+                )
+            hashes = rows_digest.row_hashes(conn, table, sid, cols)
             gone = sorted(h for rowid, h in hashes.items() if rowid not in kept_rows)
             if gone:
                 lines.append({"kind": "rows", "source_id": sid, "table": table, "sha256": gone})

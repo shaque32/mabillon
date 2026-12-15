@@ -9,7 +9,7 @@
   their last write (core/ingest/rows_digest.py: per table, its columns, row count and one
   SHA-256 over per-row hashes) and verify-bundle recomputes it, in a scoped bundle from the
   rows it holds and the row hashes withheld.jsonl now lists for the rest (so a scope claim in
-  bundle.json cannot turn an edit into a note); each claim's audit-log entry
+  bundle.json cannot turn an edit into a note, and only record rows, in a scope without the records part, may be listed); the audit log writes every entry's time in UTC whatever zone the caller's clock is in; each claim's audit-log entry
   binds its run_claims row (`progress_sha256`); verify also checks that every stored UTC time is
   written exactly as Mabillon writes one, that verdict JSON is stored exactly as written, that a
   person was added by the expert its logged action names, that a withheld item's reason names a
@@ -22,7 +22,7 @@
   case01 bundle (with an alias, a defined event and a pasted exhibit) and the hosted bundle: each
   edit fails, except NOT_BOUND and the two tables no fixture fills (locations, bound by the
   import digest; translations); a new column fails it until bound or listed. tests/test_bundle.py
-  and tests/test_restore_case01.py pass. Free replay of the Hickman iOS 15 UFDR on this branch
+  and tests/test_restore_case01.py pass; a scoped bundle that lists a document paragraph, a phone, or a message while records are included as withheld fails. Free replay of the Hickman iOS 15 UFDR on this branch
   (no model calls, $0, cloud container, 2026-12-15): same verdicts as before (2 supported, 93
   unproven, 11 contradicted); its scoped bundle verifies; 190 of 190 field edits fail (was 173
   of 190) and 218 of 220 random edits (the 2 left are a left-out log entry's time, now listed). make eval identical to main 5d9e6bf (CI on

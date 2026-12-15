@@ -192,3 +192,36 @@ def test_a_scope_claim_cannot_turn_an_edited_row_into_a_note(everything):
     edited = _rebuilt(files, name, files[name])
     fails = {f.check for f in verify_data(edited) if f.level == FAIL}
     assert "import rows" in fails, fails
+
+
+@pytest.mark.parametrize(
+    ("table", "included"),
+    [
+        # a part the export always ships whole: the document's paragraphs, a phone
+        ("govdoc_paragraphs", [p for p in export.PARTS if p != "prompts"]),
+        ("devices", [p for p in export.PARTS if p != "records"]),
+        # a record table while the scope includes records
+        ("messages", [p for p in export.PARTS if p != "prompts"]),
+    ],
+)
+def test_a_scope_cannot_leave_out_rows_it_ships_whole(everything, table, included):
+    """A tamperer drops a row and lists its hash as withheld: only record rows, and only in a
+    scope without records, can be left out (review of #299, round 2)."""
+    files = _files(everything)
+    name = f"{export.TABLES}{table}.jsonl"
+    lines = files[name].decode("utf-8").splitlines()
+    if table == "govdoc_paragraphs":  # a row no other row names; others keep theirs
+        files[name] = ("\n".join(lines[:-1]) + "\n").encode("utf-8")
+    sid = json.loads(files[f"{export.TABLES}sources.jsonl"].decode().splitlines()[0])["id"]
+    gone = hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
+    withheld = {"kind": "rows", "source_id": sid, "table": table, "sha256": [gone]}
+    files[export.WITHHELD] = (json.dumps(withheld) + "\n").encode()
+    manifest = json.loads(files[export.MANIFEST])
+    manifest["scope"] = {"included": included, "left_out": {table: 1}}
+    manifest["files"][export.WITHHELD]["sha256"] = hashlib.sha256(
+        files[export.WITHHELD]
+    ).hexdigest()
+    files[export.MANIFEST] = json.dumps(manifest).encode()
+    edited = _rebuilt(files, name, files[name])
+    found = [f for f in verify_data(edited) if f.level == FAIL]
+    assert any(f.check == "scope" and "ships whole" in f.detail for f in found), found

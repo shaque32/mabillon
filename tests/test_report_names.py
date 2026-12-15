@@ -214,5 +214,12 @@ def test_an_account_id_with_a_space_is_named_whole(conn):
     assert re.sub(r"<[^>]+>", "", out) == (
         "by Native Messages +15551234567/GroupMe name:Ann Lee|name:Bo"
     )
+    # an id cut at a bracket, not a space, is named whole too (review of #299, round 2)
+    conn.execute(
+        "INSERT INTO accounts VALUES ('acct:item1:WhatsApp:(919)888-7386', 'WhatsApp', "
+        "'(919)888-7386')"
+    )
+    out = Names(conn).html("from acct:item1:WhatsApp:(919)888-7386, twice")
+    assert re.sub(r"<[^>]+>", "", out) == "from WhatsApp (919)888-7386, twice"
     out = Names(conn).html("by acct:item1:Native Messages:+15551234567/ Signal")
     assert re.sub(r"<[^>]+>", "", out) == "by Native Messages +15551234567/ Signal"

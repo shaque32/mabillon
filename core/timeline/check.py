@@ -47,9 +47,11 @@ RowStatus = Literal["differs", "order", "weekday", "matches", "not_tied", "not_c
 _CALL_WORDS = re.compile(r"\b(?:call|calls|called|calling|phoned|dialed|dialled|rang)\b", re.I)
 # A number as the document wrote it, its area code's brackets included only when they close
 # round three digits: the screen cites these words, so "(919) 928-2177" never shows as
-# "919) 928-2177", and "(919-477-3625)" or "(+1 919...)" never takes in a stray bracket.
+# "919) 928-2177", and "(919-477-3625)" or "(+1 919...)" never takes in a stray bracket. Any
+# spacing or dash after the bracket ("(919)-928-2177", "tel(919) 928-2177") is read as before.
 _NUMBER = re.compile(
-    r"(?<![\w])(?:\(\d{3}\)\s?\d[\d ().\-]{4,}|\+?(?!\d{3}\))\d[\d ().\-]{7,})\d(?![\w])"
+    r"(?:\(\d{3}\)[\s.\-]*\d[\d ().\-]{4,}"
+    r"|(?<![\w])(?:(?<=\()(?!\d{3}\))|(?<!\())\+?\d[\d ().\-]{7,})\d(?![\w])"
 )
 _AFTER = re.compile(r"\b(?:after|afterwards?|later|then|following|subsequently)\b", re.I)
 _BEFORE = re.compile(r"\b(?:before|earlier|prior|previously)\b", re.I)

@@ -17,6 +17,7 @@ import copy
 import re
 import sqlite3
 from collections.abc import Callable
+from typing import Any
 
 from core import db
 from core.report.fmt import e, q
@@ -28,6 +29,7 @@ from core.report.fmt import e, q
 # What may follow an account id in text: its end, a space, or punctuation that ends it.
 # what may follow a held id: an end, a space, punctuation, or the "/" and "|" that join ids
 # (re-run of the fidelity tracer: "acct:ios15:WhatsApp:(919) 888-7386/ WhatsApp" printed raw)
+_CUT_AT = re.compile(r"[\s'\"(),]")  # where _CASE_ID stops inside an account id
 _ID_ENDS = re.compile(r"$|[\s.,;:)'\"/|]")
 _CASE_ID = re.compile(
     r"(?<![\w:])(?:acct:[^\s'\"(),]+|person:[\w.:-]+|dev:[\w.-]+)(?<![.:;])", re.IGNORECASE
@@ -90,6 +92,8 @@ class Names:
         # each id shown, once whatever its case (a check writes acct:item1:telegram:5551234)
         self.used: dict[str, tuple[str, str]] = {}  # lowercased id -> (id, the name shown)
         self._claims: list[str] | None = None
+        # the case's account ids, read once and shared with for_claim's copies (_accounts)
+        self._account_ids: dict[str, Any] = {}
 
     def for_claim(self, claim_text: str) -> Names:
         """These names, citing quoted words only from this one claim: for the lines that
@@ -125,36 +129,39 @@ class Names:
         parts = aid.split(":", 3)
         return f"{parts[2]} {parts[3]}" if len(parts) == 4 else aid
 
+    def _accounts(self) -> tuple[set[str], list[str]]:
+        """The case's account ids, lowercased, and those the id pattern stops inside (a space,
+        a bracket, a comma or a quote), longest first. Read once per Names."""
+        if not self._account_ids:
+            ids = [str(i) for (i,) in self.conn.execute("SELECT id FROM accounts")]
+            self._account_ids["all"] = {i.lower() for i in ids}
+            self._account_ids["cut"] = sorted(
+                (i for i in ids if _CUT_AT.search(i)), key=len, reverse=True
+            )
+        return self._account_ids["all"], self._account_ids["cut"]
+
     def _whole_account(self, text: str, start: int, token: str) -> str:
-        """An account id the case holds whose app or identifier has a space ("acct:ios17:Native
-        Messages:+15639293174", "acct:ios15:GroupMe:name:participants:name:DFIR Two|..."): the
-        pattern stops at the space, so the longest such id written here is taken whole
-        (fidelity validation 2026-12-15: the screen cited "GroupMe name:participants:name:DFIR"
-        as an account's name)."""
+        """An account id the case holds that the pattern stops inside, at a space, bracket,
+        comma or quote ("acct:ios17:Native Messages:+15639293174", "acct:x:WhatsApp:(919)888-7386",
+        "acct:ios15:GroupMe:name:participants:name:DFIR Two|..."): the longest such id written
+        here is taken whole (fidelity validation 2026-12-15: the screen cited
+        "GroupMe name:participants:name:DFIR" as an account's name)."""
         if not token.lower().startswith("acct:") or self._known(token):
             return token
-        rows = self.conn.execute(
-            "SELECT id FROM accounts WHERE id LIKE ? ESCAPE '\\' AND id LIKE '% %'",
-            (token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
-        ).fetchall()
-        here = text[start:].lower()
-        # a held id counts only where the written id ends with it: a longer id written here
-        # must not show under a shorter account's name (review of #299)
-        held = [
-            r[0] for r in rows if here.startswith(r[0].lower()) and _ID_ENDS.match(here, len(r[0]))
-        ]
-        if not held:
-            return token
-        whole = max(held, key=len)
-        return text[start : start + len(whole)]
+        for aid in self._accounts()[1]:
+            stop = start + len(aid)
+            # a held id counts only where the written id ends with it: a longer id written
+            # here must not show under a shorter account's name (review of #299)
+            if (
+                len(aid) > len(token)
+                and text[start:stop].lower() == aid.lower()
+                and _ID_ENDS.match(text, stop)
+            ):
+                return text[start:stop]
+        return token
 
     def _known(self, token: str) -> bool:
-        return (
-            self.conn.execute(
-                "SELECT 1 FROM accounts WHERE id = ? COLLATE NOCASE", (token,)
-            ).fetchone()
-            is not None
-        )
+        return token.lower() in self._accounts()[0]
 
     def _account_token(self, token: str) -> str:
         """The account ids a match holds. A filler joins an account and the handle the claim
