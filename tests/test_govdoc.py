@@ -314,16 +314,22 @@ def test_scan_without_language_data_fails_loudly(fixtures, tmp_path):
 
 
 NETWORK_MODULES = re.compile(
-    r"^\s*(import|from)\s+(socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib)\b",
+    r"^\s*(import|from)\s+((socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib)\w*)\b",
     re.M,
 )
 
 
+# The one exception: the cloud model client (CLAUDE.md, Data safety) builds its own certificate
+# check with ssl, so no SSL_CERT_FILE can choose what it trusts. Nothing else, and nothing more.
+ALLOWED_NETWORK_IMPORTS = {"llm/cloud.py": {"ssl"}}
+
+
 def test_core_makes_no_network_imports():
     root = Path(__file__).resolve().parents[1] / "core"
-    offenders = [
-        str(p.relative_to(root))
-        for p in root.rglob("*.py")
-        if NETWORK_MODULES.search(p.read_text(encoding="utf-8"))
-    ]
+    offenders = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        found = {m.group(2) for m in NETWORK_MODULES.finditer(p.read_text(encoding="utf-8"))}
+        if found - ALLOWED_NETWORK_IMPORTS.get(rel, set()):
+            offenders.append(rel)
     assert offenders == []
