@@ -213,3 +213,16 @@ def test_a_name_seen_only_undated_is_never_passed_over_as_not_the_last() -> None
     assert _one_clock(conn, "none", device) is True
     assert device["timezone"] == "Asia/Calcutta"  # first by name, not "recorded last"
     assert device["same_clock"]["chosen_by"] == "first_by_name"
+
+
+def test_the_span_reads_every_table_with_a_record_time() -> None:
+    # A check can cite only stored records; the span must hold all of their times.
+    import re
+
+    schema = (Path(__file__).resolve().parents[1] / "core" / "schema.sql").read_text()
+    dated = {
+        m.group(1)
+        for m in re.finditer(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)\s*\((.*?)\n\);", schema, re.S)
+        if re.search(r"^\s*ts_utc\b", m.group(2), re.M)
+    }
+    assert dated == set(leapp._DATED_TABLES)

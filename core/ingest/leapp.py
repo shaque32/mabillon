@@ -2069,7 +2069,7 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
-    for table in ("messages", "calls", "locations"):
+    for table in _DATED_TABLES:
         lo, hi = conn.execute(
             f"SELECT MIN(ts_utc), MAX(ts_utc) FROM {table} WHERE source_id = ?",  # noqa: S608  (a fixed table name)
             (source_id,),
@@ -2107,6 +2107,10 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
 _DAY = timedelta(days=1)
 # The longest span of dated records _one_clock reads zones over (since 1970 is 57 years).
 _LONGEST_SPAN = timedelta(days=100 * 366)
+# Every table in core/schema.sql with a record time (ts_utc). A check passes or fails only on a
+# stored record, so every record a check can cite lies inside the span (Grok review on #297);
+# tests/test_zone_same_clock.py fails if a table with ts_utc is added and not listed here.
+_DATED_TABLES = ("messages", "calls", "locations")
 
 
 def _parse_utc(text: str) -> datetime | None:
