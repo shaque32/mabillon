@@ -8,6 +8,8 @@ this check exists to catch.
 
 from __future__ import annotations
 
+import json
+
 from core.audit.checks._common import (
     CALL_CHANNEL,
     TEXT_MATCH,
@@ -49,7 +51,8 @@ class TimeCheck(TemplateCheck):
     has a recorded length outside it (policy P1, Arsh, 2026-12-09). A call between them with no
     length or no usable time, a call with a party on it that names no other side, and a call
     on the phone that names no side at all keep it open when its length is unknown or inside
-    the range. A call the log does not hold is not seen, and the detail says so."""
+    the range. A call logged as neither incoming nor outgoing never passes a length; it holds
+    it open. A call the log does not hold is not seen, and the detail says so."""
 
     name = "time"
     # 1.0.2: a call is on the app named beside "call". 1.0.3: the text match folds (TEXT_MATCH).
@@ -117,9 +120,17 @@ class TimeCheck(TemplateCheck):
             r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
         ]
         between = rows
+        held: list[Row] = []
         if length is not None:
             # A call with no recorded duration never matches a stated duration.
             rows = [r for r in rows if _fits(r, length)]
+            # A call the phone logged as neither incoming nor outgoing (missed, or direction
+            # unknown, as an Android voicemail row imports) may hold a recording's length, not
+            # the call's: it never passes a stated length or "answered", and it holds the
+            # check open (overseer, 2026-12-15; until call kinds mark voicemail).
+            odd = _not_connected(data, rows)
+            held = [r for r in rows if r.id in odd]
+            rows = [r for r in rows if r.id not in odd]
         # first letter only: str.capitalize() lowercased the claim's quote and the parties
         # (fidelity validation on #287)
         lead = what[:1].upper() + what[1:]
@@ -129,6 +140,25 @@ class TimeCheck(TemplateCheck):
         # ("the SECOND PHONE received a call from (919) 205-9852 that lasted about four
         # minutes"): a call on that phone's log with the number is a call between the two.
         two_sides = len(party_ids) == 2 or (len(party_ids) == 1 and len(p.device_ids) == 1)
+        if not rows and held:
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    [
+                        owner_note,
+                        "Fits the length but logged as neither incoming nor outgoing, so its "
+                        "length may be a voicemail's, not the call's: "
+                        + "; ".join(
+                            f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held
+                        ),
+                    ],
+                    notes,
+                ),
+                [r.id for r in held],
+                sources,
+            )
         if not rows and length is not None and two_sides:
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
@@ -267,6 +297,19 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return lines, [r.id for r in timed]
+
+
+def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
+    """The ids of call rows the phone logged as neither incoming nor outgoing."""
+    ids = [r.id for r in rows if r.kind == "call"]
+    if not ids:
+        return set()
+    found = data.conn.execute(
+        "SELECT id FROM calls WHERE id IN (SELECT value FROM json_each(?))"
+        " AND direction NOT IN ('incoming', 'outgoing')",
+        (json.dumps(ids),),
+    )
+    return {cid for (cid,) in found}
 
 
 def _fits(row: Row, length: tuple[int, int]) -> bool:

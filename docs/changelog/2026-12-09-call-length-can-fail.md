@@ -12,6 +12,11 @@
   a call on the phone names no side at all (`calls_with_no_side`: an Android voicemail row in a
   LEAPP export names no number) and its length is unknown or fits. The detail lists each call
   and its length, says "A call the log does not hold is not seen", and names a curated report.
+  A call the phone logged as neither incoming nor outgoing (missed, or direction unknown, as
+  an Android voicemail row imports, with a length of 2 to 76 s on the public phones that may be
+  the recording's) never passes a stated length or "answered": a fitting row of that kind
+  holds the check open and is cited (`_not_connected`; overseer, 2026-12-15, until call kinds
+  mark voicemail). On main such a row could pass a stated length (v5 V164 did).
   Assumption filler 18 to 19 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
@@ -20,13 +25,15 @@
 - Where: local only (patch stacked on PR #287 (baker/plans/v5-accuracy-patches/), not yet a PR).
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
   call in the window has another length; one party fails only with one phone searched; no call
-  in the window never fails; five kinds of row keep it open, three never do) and
+  in the window never fails; five kinds of row keep it open, three never do; a missed or direction-unknown row that fits never passes a length or
+  "answered" and holds it open) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 63 to 64 of 150
   (V037 Contradicted, as gold says), Android 13 development phone D119 and iOS 15 C25
   Contradicted (gold Contradicted); 0 false Supported and 0 false Contradicted on all three.
-  V043 and V164 stay open on a voicemail row with no number in the window. `make eval`: gated
+  V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
+  which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
   numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
   unreviewed run moves one claim from unproven to contradicted, and its key evidence retrieved
   falls from 62% to 54% (surfaced 59% to 51%, claims ready for the expert 16/20 to 15/20;

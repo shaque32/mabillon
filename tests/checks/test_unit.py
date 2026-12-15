@@ -1297,3 +1297,23 @@ def test_a_call_whose_length_is_known_not_to_fit_never_keeps_it_open(frm, to, ts
     r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
               device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+@pytest.mark.parametrize("direction", ["unknown", "missed"])
+def test_a_call_logged_as_neither_incoming_nor_outgoing_never_passes_a_length(direction) -> None:
+    # An Android voicemail row imports with direction unknown and a length that may be the
+    # recording's (2 to 76 s on the public phones): it never makes "answered" or a stated
+    # length pass, and it holds the check open (overseer, 2026-12-15).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [30])
+    conn.execute("UPDATE calls SET direction = ? WHERE id = 'call:p1:0'", (direction,))
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])
+    for length in [(1, 86400), (20, 40)]:  # "answered", "lasted about half a minute"
+        r = check(conn, "record_time", duration_s=length, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+        assert r.record_ids == ("call:p1:0",) and "voicemail" in r.detail
+    # A connected call beside it still passes on its own row.
+    _side_call(conn, "call:p1:m", "a:p1:own", "a:p1:b", "2026-03-10T15:05:00Z", 30)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:m'")
+    r = check(conn, "record_time", duration_s=(1, 86400), **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "call:p1:0" not in r.record_ids
