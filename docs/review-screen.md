@@ -126,7 +126,8 @@ eval or re-decided.
    value Mabillon stores, the time as the source printed it and the record id are in the row's
    "Exported values" fold. A Gaps card shows the stretch, its times and what was searched; the
    records on either side, with their file and Excel rows and the same exported values, are in
-   the card's "Read more".
+   the card's "Read more". A card inside "Quiet stretches inside single threads" shows every
+   row once that fold is open, with its exported values in an "Exported values" fold.
    See [timeline.md](timeline.md).
 8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
    the browser; the print layout is built in. **Audit log** verifies the hash chain.

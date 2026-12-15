@@ -258,8 +258,7 @@ def exported(
     """The values the short lines leave out, folded: each record's time as the report prints
     it (the phone's local time), the UTC value Mabillon stores, the time as the source printed
     it, its file and locator, and its record id. folded=False gives the same values under a
-    plain heading, for a place that is already inside a fold (a fold never sits inside a
-    fold)."""
+    plain heading, for a Read more (a Read more never holds a fold of its own)."""
     recs = list({r.id: r for r in records}.values())
     if not recs:
         return ""
@@ -423,8 +422,9 @@ def gap_card(
     and the series' records with no usable time. The rest (the pace, the records on either side
     with their stored UTC times, the report's own Searched line, the other phones, the
     document's times in the stretch, and the exported values) is in the card's Read more.
-    folded=False: a card already inside a fold (the threads fold) is drawn as it was before the
-    trim, every row in view once that fold is open."""
+    folded=False: no Read more. A card already inside the threads fold is drawn as it was
+    before the trim, every row in view once that fold is open, with the exported values in
+    their own fold."""
     either = (
         f"<p>Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
         f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>.</p>"
@@ -443,12 +443,14 @@ def gap_card(
     if not folded:  # as before the trim: the rows, and the exported values in their own fold
         return f"{head}<dl>{rows}{facts}</dl>{exported((g.before, g.after), data, either)}</div>"
     limit = untimed(g)  # in view; said once, so it leaves the fold's rows
-    values = exported((g.before, g.after), data, either, folded=False)  # no fold in a fold
+    # a Read more never holds a fold: the exported values go in it under a plain heading
+    values = exported((g.before, g.after), data, either, folded=False)
     rest = f"<dl>{rows}{facts.replace(limit, '', 1) if limit else facts}</dl>{values}"
-    # the fold's name says which card it is: the series, the file and the card's first time
-    file_name = q(data.phone(g.series.source_id).file_name)
+    # the fold's name says which card it is: the series, the phone as its heading names it
+    # (two phones' files can share a file name) and the card's first time
+    phone = q(data.phone(g.series.source_id).name)
     start = re.sub(r"<[^>]+>", "", clock(g.before))  # the time's words, without its hover title
-    name = f" {gap_what(g)} in {file_name} from {start}"
+    name = f" {gap_what(g)} on {phone} from {start}"
     return (
         f"{head}<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd>{limit}</dl>"
         + read_more("", rest, "about the quiet stretch with no", cited=name)

@@ -14,10 +14,11 @@ import pytest
 
 from core.db import connect
 from core.report import timeline as report
+from core.report.fmt import q
 from core.timeline.check import STATUS_TEXT
 from tests.test_read_more import FOLD, app, folds, get, visible  # noqa: F401
+from ui import pages, timeline_rows
 from ui import records as screen_records
-from ui import timeline_rows
 from ui.timeline_pages import counts_line
 
 
@@ -215,15 +216,23 @@ def test_a_cards_detail_is_in_its_read_more_and_never_a_fold_in_a_fold(app, view
     assert len(set(names)) == len(names)
     for g in views.gaps:
         if g.series.scope != "thread":
-            file_name = views.data.phone(g.series.source_id).file_name
+            phone = views.data.phone(g.series.source_id).name  # the heading above the card
             when = _plain(timeline_rows.clock(g.before))
             assert (
                 f"Read more: about the quiet stretch with no {_plain(report.gap_what(g))} "
-                f"in {file_name} from {when}"
+                f"on {phone} from {when}"
             ) in names
     # a Read more holds no fold of its own
     for fold in folds(page):
         assert "<details" not in fold
+
+
+def test_a_folds_name_can_end_in_cited_source_text() -> None:
+    cited = q("item1.xlsx")  # source text keeps its citation mark inside the name
+    out = pages.read_more("", "<p>x</p>", "about the stretch on", cited=f" {cited}")
+    assert f"<summary>Read more<span class='vh'>: about the stretch on {cited}</span>" in out
+    # and is not dropped when it is the whole name
+    assert f"<span class='vh'>: {cited}</span>" in pages.read_more("", "<p>x</p>", cited=cited)
 
 
 def test_the_strip_caption_and_the_phones_note_stay_in_view(app, views) -> None:  # noqa: F811

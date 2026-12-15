@@ -16,11 +16,12 @@
     summary is in a Read more under it. The page's note and the rows are unchanged. Folds on
     the rows, and on the notes about how to read the times, were built and dropped in review:
     they saved a line or two and hid why a row has its status or which zone a time is in.
-  - `read_more()` takes `cited`: source text (a file or app name, through `q()`) that ends a
-    fold's screen-reader name, so two cards' folds never read the same.
+  - `read_more()` takes `cited`: source text (an app or phone name, through `q()`) that ends
+    a fold's screen-reader name. A card's fold is named by its series, its phone and its first
+    time, which tells two cards' folds apart.
 - Where: PR #309
-- Verified: `tests/test_read_more_timeline.py` (new, 9 tests) with the other tests on these
-  pages, 165 passed in the cloud container (encryption tests need sqlcipher3 and run in CI). On
+- Verified: `tests/test_read_more_timeline.py` (new, 10 tests) with the other tests on these
+  pages, 166 passed in the cloud container (encryption tests need sqlcipher3 and run in CI). On
   the scripted demo at 1440 px, measured 2026-12-15, words a sighted reader sees: Gaps 3,713 px
   and 1,505 words before, 2,333 px and 628 words after; Timeline 3,414 px and 1,562 words
   before, 3,394 px and 1,531 words after. No audit code is touched; eval numbers from GitHub's

@@ -342,7 +342,8 @@ def read_more(
     that uses this cuts nothing: every word the page showed before stays in the fold, on the
     same page."""
     line = f"<p class='short'>{short}</p>" if short else ""
-    what = f"<span class='vh'>: {e(about)}{cited}</span>" if about else ""
+    named = e(about) + cited
+    what = f"<span class='vh'>: {named}</span>" if named else ""
     return f"{line}<details class='readmore'><summary>{e(label)}{what}</summary>{full}</details>"
 
 
