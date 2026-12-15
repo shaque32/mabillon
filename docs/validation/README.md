@@ -54,3 +54,9 @@ rules, not a model. The Opus row re-scores the stored database and predictions o
    One scoring per tag; a fix means a new tag and a new run, both reported.
 4. An outside examiner's blind result on the same cases, and the local model's repeat check.
 5. A report in this folder, `v<N>.md`, with every failure listed and what was not tested.
+
+## Install and first use
+
+Accuracy is not the only thing to validate before a pilot. `first-case-test.md` is the human
+test of an outside install and a first-time examiner finishing a synthetic case alone; the
+scripted version of the same path runs in CI (`.github/workflows/first-case.yml`).

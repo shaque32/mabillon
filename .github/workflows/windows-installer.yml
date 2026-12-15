@@ -319,7 +319,9 @@ jobs:
       # The browser test's own Python and Chromium, set up only after Mabillon has run without them.
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: packaging/smoke_ui.py
+          sparse-checkout: |
+            packaging/smoke_ui.py
+            packaging/first_case_ui.py
           sparse-checkout-cone-mode: false
           path: src
       - uses: actions/setup-python@v7
@@ -346,6 +348,26 @@ jobs:
           }
           Get-ChildItem "$ui\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ }
           if ($failed) { throw 'browser smoke test failed' }
+      # The first-case walk (first-case.yml) on the installed copy: its own Python, packages and
+      # files serve the real screen, with the model's answers scripted from the signed case01 key
+      # (eval/first_case_standin.py), so no model loads and nothing is sent. One step, as above.
+      - name: First case on the installed copy (headless Chromium, scripted model answers)
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $baker = "$env:LOCALAPPDATA\Programs\Mabillon\baker"
+          $out = "$env:RUNNER_TEMP\first-case"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $standin = Start-Process "$baker\..\python\python.exe" -WorkingDirectory $baker -WindowStyle Hidden -PassThru `
+            -ArgumentList '-X', 'utf8', '-m', 'eval.first_case_standin', '--home', "$env:RUNNER_TEMP\fc\cases", `
+              '--inputs', "$env:RUNNER_TEMP\fc\inputs", '--port', '8770', '--cloud-pause-after', '60' `
+            -RedirectStandardOutput "$out\standin.log" -RedirectStandardError "$out\standin.err.log"
+          python src/packaging/first_case_ui.py --base http://127.0.0.1:8770 --inputs "$env:RUNNER_TEMP\fc\inputs" `
+            --expect-pause --out $out
+          $failed = $LASTEXITCODE
+          if (-not $standin.HasExited) { Stop-Process -Id $standin.Id -Force }
+          Get-ChildItem "$out\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
+          if ($failed) { throw 'first-case walk failed on the installed copy' }
       - name: Stop Mabillon
         if: always()
         run: |
@@ -356,7 +378,9 @@ jobs:
         if: always()
         with:
           name: windows-clean-install-screens
-          path: ${{ runner.temp }}/ui
+          path: |
+            ${{ runner.temp }}/ui
+            ${{ runner.temp }}/first-case
           retention-days: 14
       - name: Uninstall leaves no program files
         run: |
@@ -365,6 +389,133 @@ jobs:
           if ($p.ExitCode) { throw "uninstall exit code $($p.ExitCode)" }
           Start-Sleep -Seconds 3
           if (Test-Path "$app\python") { throw 'python folder left behind' }
+
+  reinstall:
+    # Setup over the last good build of main, the way an examiner updates: their cases and
+    # settings stay byte for byte, the new copy reads a case the old copy made (same counts, audit
+    # log intact), and uninstalling keeps the case. A job of its own so smoke-test stays a first
+    # install on a runner that has never seen Mabillon.
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mabillon-installer
+          path: dist
+      - name: The last good build of main
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only "no installer left" (none built, or past its 30 days) skips the check; a failing
+          # gh call fails the job, so the check cannot stop running unnoticed.
+          $repo = "${{ github.repository }}"
+          $json = gh run list -R $repo --workflow windows-installer.yml --branch main `
+            --event push --status success --limit 10 --json databaseId,headSha
+          if ($LASTEXITCODE) { throw 'gh run list failed' }
+          $run = $json | ConvertFrom-Json | Where-Object { $_.headSha -ne '${{ github.sha }}' } |
+            Select-Object -First 1
+          $live = $null
+          if ($run) {
+            $live = gh api "repos/$repo/actions/runs/$($run.databaseId)/artifacts" `
+              --jq '.artifacts[] | select(.name == "mabillon-installer" and (.expired | not)) | .id'
+            if ($LASTEXITCODE) { throw 'gh api (the run''s artifacts) failed' }
+          }
+          if (-not $live) {
+            Write-Host '::warning title=Reinstall not checked::No installer from a good build of main is left (none, or past its 30 days).'
+            "found=false" | Out-File $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+          gh run download $run.databaseId -R $repo -n mabillon-installer -D old
+          if ($LASTEXITCODE -or -not (Get-ChildItem old -Filter *.exe)) { throw 'gh run download failed' }
+          "found=true" | Out-File $env:GITHUB_OUTPUT -Append
+          "### Reinstall`n`nOver main ``$($run.headSha.Substring(0, 7))`` (run $($run.databaseId))" |
+            Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Install the old build; it makes a case and settings
+        if: steps.old.outputs.found == 'true'
+        run: |
+          $exe = Get-ChildItem old -Filter *.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -Wait -PassThru -ArgumentList `
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=addtopath,!downloadmodel', "/LOG=$PWD\old-setup.log"
+          if ($p.ExitCode) { throw "old setup exit code $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Mabillon"
+          & "$app\mabillon.cmd" demo --build-only
+          if ($LASTEXITCODE) { throw 'the old copy could not build the demo case' }
+          # An ordinary case in the cases folder, and the examiner's remembered name.
+          $demo = Get-ChildItem "$HOME\Mabillon\demo\cases" -Directory | Select-Object -First 1
+          $case = "$HOME\Mabillon\cases\reinstall-check"
+          New-Item -ItemType Directory -Force "$HOME\Mabillon\cases" | Out-Null
+          Copy-Item $demo.FullName $case -Recurse
+          New-Item -ItemType Directory -Force "$HOME\.mabillon" | Out-Null
+          '{"name": "Reinstall Check"}' | Set-Content "$HOME\.mabillon\reviewer.json" -Encoding utf8
+          & "$app\mabillon.cmd" bug-report --db "$case\case.db" --out "$env:RUNNER_TEMP\before.json"
+          if ($LASTEXITCODE) { throw 'the old copy could not describe its own case' }
+          # Setup rewrites model.json when Setup wrote it (packaging/windows/baker.iss), so it is
+          # left out; everything else under ~/Mabillon and ~/.mabillon must not change.
+          Get-ChildItem "$HOME\Mabillon", "$HOME\.mabillon" -Recurse -File |
+            Where-Object { $_.FullName -ne "$HOME\.mabillon\model.json" } | Sort-Object FullName |
+            ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.FullName)" } |
+            Set-Content "$env:RUNNER_TEMP\files-before.txt"
+          "$((Get-Content "$env:RUNNER_TEMP\files-before.txt").Count) files kept by the examiner"
+      - name: Setup of this build over it
+        if: steps.old.outputs.found == 'true'
+        run: |
+          $exe = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -Wait -PassThru -ArgumentList `
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=addtopath,!downloadmodel', "/LOG=$PWD\setup.log"
+          if ($p.ExitCode) { throw "setup exit code $($p.ExitCode)" }
+          $want = (Get-Content dist\BUILD_INFO.json -Raw | ConvertFrom-Json).git_commit
+          $got = (Get-Content "$env:LOCALAPPDATA\Programs\Mabillon\BUILD_INFO.json" -Raw | ConvertFrom-Json).git_commit
+          if ($got -ne $want) { throw "installed commit $got, expected $want" }
+      - name: The cases and settings are unchanged and the new copy reads the old case
+        if: steps.old.outputs.found == 'true'
+        run: |
+          Get-ChildItem "$HOME\Mabillon", "$HOME\.mabillon" -Recurse -File |
+            Where-Object { $_.FullName -ne "$HOME\.mabillon\model.json" } | Sort-Object FullName |
+            ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.FullName)" } |
+            Set-Content "$env:RUNNER_TEMP\files-after.txt"
+          $diff = Compare-Object (Get-Content "$env:RUNNER_TEMP\files-before.txt") (Get-Content "$env:RUNNER_TEMP\files-after.txt")
+          if ($diff) { $diff | Format-Table -AutoSize | Out-String -Width 400; throw 'Setup changed or removed the examiner''s files' }
+          $app = "$env:LOCALAPPDATA\Programs\Mabillon"
+          $case = "$HOME\Mabillon\cases\reinstall-check"
+          & "$app\mabillon.cmd" bug-report --db "$case\case.db" --out "$env:RUNNER_TEMP\after.json"
+          if ($LASTEXITCODE) { throw 'the new copy could not read the old case' }
+          $before = (Get-Content "$env:RUNNER_TEMP\before.json" -Raw | ConvertFrom-Json).open_case
+          $after = (Get-Content "$env:RUNNER_TEMP\after.json" -Raw | ConvertFrom-Json).open_case
+          if (-not $after.readable -or -not $after.audit_log_intact) { throw 'the old case is not readable, or its audit log broke' }
+          $b = $before.counts | ConvertTo-Json -Compress
+          $a = $after.counts | ConvertTo-Json -Compress
+          if ($a -ne $b) { throw "the case's counts changed: before $b, after $a" }
+          "Old case read by the new copy: $a"
+          & "$app\mabillon.cmd" demo --build-only
+          if ($LASTEXITCODE) { throw 'the new copy could not build the demo case' }
+      - name: Uninstall keeps the case
+        if: steps.old.outputs.found == 'true'
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Mabillon"
+          $p = Start-Process "$app\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES'
+          if ($p.ExitCode) { throw "uninstall exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\python") { throw 'python folder left behind' }
+          if (-not (Test-Path "$HOME\Mabillon\cases\reinstall-check\case.db")) { throw 'uninstall removed the case' }
+          if (-not (Test-Path "$HOME\.mabillon\reviewer.json")) { throw 'uninstall removed the settings' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-reinstall
+          path: |
+            *setup.log
+            ${{ runner.temp }}/before.json
+            ${{ runner.temp }}/after.json
+            ${{ runner.temp }}/files-*.txt
+          retention-days: 14
 
   wizard:
     # Setup the way a person runs it: every wizard page clicked through and saved as a picture

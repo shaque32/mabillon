@@ -1,0 +1,98 @@
+# A first-time examiner's first case, walked in headless Chromium from an empty cases folder:
+# name, a new encrypted case, three imports, Fast (cloud AI) with its attestation and a key, claims
+# proposed and accepted, phone owners, the audit (which loses the cloud model once and is
+# resumed), one claim reviewed and confirmed, the report saved and checked, then the case locked
+# and opened again with the passphrase and with the recovery key. Plus the plain messages for a
+# mistyped key and a wrong passphrase. packaging/first_case_ui.py has the steps.
+#
+# The screen is the product's own (ui/), served by eval/first_case_standin.py with the model's
+# answers scripted from the signed case01 key, so no model loads and no request leaves the runner
+# (no API spend). It tests the path an examiner takes, not accuracy. Synthetic case01 only.
+#
+# Linux and Windows: Windows is where pilots run (NTFS read-only copies, file locks, paths).
+# The installed-copy runs are in windows-installer.yml (smoke-test) and clean-install.yml.
+name: first-case
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly as well: Chromium and Playwright change under an unchanged repo.
+  schedule:
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-case-${{ github.ref }}
+  # A newer push cancels a pull request's walk; on main every merge keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  walk:
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-24.04, not -latest: Playwright 1.56 (the version the install tests pin) has no
+        # Chromium for Ubuntu 26.04.
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install Mabillon and the browser test's Playwright
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pip install --quiet playwright==1.56.0
+          python -m playwright install chromium
+
+      # One step: Windows ends the processes a step started when that step ends.
+      - name: Start the stand-in screen, then walk the first case
+        run: |
+          out="$RUNNER_TEMP/first-case"
+          mkdir -p "$out"
+          python -m eval.first_case_standin --home "$RUNNER_TEMP/fc/cases" \
+            --inputs "$RUNNER_TEMP/fc/inputs" --port 8770 --cloud-pause-after 60 \
+            > "$out/standin.log" 2>&1 &
+          server=$!
+          status=0
+          python packaging/first_case_ui.py --base http://127.0.0.1:8770 \
+            --inputs "$RUNNER_TEMP/fc/inputs" --expect-pause --out "$out" || status=$?
+          kill "$server" 2>/dev/null || true
+          echo "--- stand-in screen log (last 40 lines)"
+          tail -n 40 "$out/standin.log"
+          if [ -f "$out/first-case.json" ]; then
+            {
+              echo "### First case walk (${{ matrix.os }})"
+              echo
+              echo "| Step | Seconds | Clicks | Pages | Notes |"
+              echo "|---|---|---|---|---|"
+              python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(f\"| {s['name']} | {s['seconds']} | {s['clicks']} | {s['pages']} | {'; '.join(s['notes'])} |\") for s in d['steps']]" "$out/first-case.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        # Screenshots and the saved report are a convenience: a full artifact quota must not fail
+        # the walk.
+        continue-on-error: true
+        with:
+          name: first-case-${{ matrix.os }}
+          path: ${{ runner.temp }}/first-case
+          retention-days: 14
