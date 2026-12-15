@@ -1,4 +1,4 @@
-## 2026-12-15: Words that say which way a call went need a row that reads the direction
+## 2026-12-15: Words that say which way a call went need a row that reads the direction (#312)
 - Changed: assumption filler 18 to 19 (`core/audit/assumption_filler.py`). The claim extraction
   validation (X6, 2026-12-15) found a wrong code-SUPPORTED on main: case03 R009, "The call from
   Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026.", typed timing. The model gave
@@ -33,7 +33,7 @@
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
-- Where: local only (patch; a helper thread opens it as its own PR)
+- Where: PR #312 (branch claude/project-thread-c8s1lx)
 - Verified: in the cloud container, 2026-12-15.
   - New tests/test_call_direction_words.py: R009 with its exact words on case03 (the time check
     passes on the incoming Call Log!10, and the claim stays unproven); a direction-free control
