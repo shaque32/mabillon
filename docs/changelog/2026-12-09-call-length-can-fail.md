@@ -22,7 +22,7 @@
   from standing whatever its length, since its length may be a voicemail's; a row logged as
   incoming or outgoing of another length still does not. Decided: a sideless direction-unknown
   row of 0 s holds "answered" open too (Grok round 1 on #304).
-  Assumption filler 18 to 19 (`answered_call`, `ANSWERED_S`): a claim that its one call was
+  Assumption filler 19 to 20 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. "Answered" alone also says who
@@ -75,6 +75,6 @@
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the
-  assumption filler to 19 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
+  assumption filler to 20 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
   add "a call's stated length or 'answered' fails when every call between the two sides in the
   window has another recorded length (policy P1)".
