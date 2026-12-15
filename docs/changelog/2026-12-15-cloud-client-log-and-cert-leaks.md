@@ -52,9 +52,13 @@
 - Open: the leak scan runs on CI's Linux and Windows jobs, not on a Mac install; the LEAPP plain
   temp copy for databases over 2 GB is still there (disclosed in `docs/encryption.md`); claim
   proposal, assumption filling and the AI reviewer on the cloud are not in the byte-for-byte test
-  (same SentLog path). `docs/SECURITY_PRIVACY.md` still says nothing about Mabillon.log or the
-  proxy and certificate behavior: wording waits on Arsh.
-- Affects: privacy
+  (same SentLog path). The `docs/SECURITY_PRIVACY.md` sentence that case folders and backups are
+  readable by this account only waits for the local-hardening PR that makes it true.
+- Affects: privacy; customer-facing claims (`docs/SECURITY_PRIVACY.md`, wording approved by Arsh
+  2026-12-15: files outside the case folders including Mabillon.log and the LEAPP temp copy;
+  proxy, certificate store and the inspecting-proxy limit, added as open limitation 5; no
+  request bodies in logs; import-time file names and plain bundles from plain cases; bundle and
+  Mabillon.log on the delete list; the byte-for-byte cloud test)
 - Status doc: pending: section 5 (External services), under the #68 line add: "The cloud client
   trusts only the computer's own certificate store, never SSL_CERT_FILE or SSL_CERT_DIR, and uses
   a proxy set in HTTPS_PROXY; the SDK's debug logging is held off, so no request body reaches
