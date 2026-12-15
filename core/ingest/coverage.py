@@ -53,6 +53,11 @@ _SKIP_REASON_WORDS = {
         "repeated the record id of an earlier record (the same record listed twice); the "
         "earlier one was imported"
     ),
+    "held_twice": (
+        "repeated a message already imported: the same message id, or Google Messages' copy of "
+        "a row in the phone's message store, with the same sender, direction, text, recipients "
+        "and number of attachments within two seconds. The first one was imported"
+    ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
         "store (the same direction, text, other party and number of attachments within two "
@@ -289,6 +294,13 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "(such as '3(1)' after '3'), often the same database read at a second path. Each was "
         "imported as a record of its own, so a count of these messages may include one message "
         "twice; compare each with the row it copies before counting.",
+    ),
+    "may_be_held_twice": (
+        "attention",
+        "{n} {have} the same message id as another message, or {be} Google Messages' copy of a "
+        "row in the phone's message store, but say{s0} something else (text, time, sender, "
+        "recipients, attachments or record state). Both were imported, so a count over {them} "
+        "stays open; compare each with the other in {tool} before counting.",
     ),
     "carved": (
         "attention",

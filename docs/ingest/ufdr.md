@@ -66,7 +66,7 @@ entities are ever read). Field names are matched case-insensitively.
 | `Chat` | thread + its messages (`Messages`, or any other field holding message models: none is left unread) | `Source` (app), `Id` (thread key), `Name` (title), `Participants` |
 | `InstantMessage` (in a chat, or on its own) | `messages`, `message_recipients`, `attachments` | `Source`, `From`, `To`, `Body`, `TimeStamp`, `Direction`, `Folder`, `Status`, `Attachments` |
 | `SMS`, `MMS` | `messages` in one thread per counterpart | `Source` (else `SMS`), `Parties` with `Role` From/To, `Folder` (Inbox, Sent), `Status`, `Body`, `TimeStamp`, `Attachments` |
-| `Call` | `calls` | `Source` (else `unknown`), `Type` (Incoming, Outgoing, Missed), `Direction`, `Status`, `TimeStamp`, `Duration` (`[d.]hh:mm:ss[.fff]` or seconds; fractions dropped), `Parties` with `Role` |
+| `Call` | `calls` | `Source` (else `unknown`), `Type` (Incoming, Outgoing, Missed), `Direction`, `Status` (an incoming call whose `Type` or `Status` is Missed, Rejected, Declined or NotEstablished... is missed: Reader 7.48 writes these as Direction Incoming), `TimeStamp`, `Duration` (`[d.]hh:mm:ss[.fff]` or seconds; fractions dropped), `Parties` with `Role` |
 | `Contact` | `contacts`, one row per entry | `Name`, `Entries` (each entry's `Value`) |
 | `UserAccount` | the phone's own `accounts` | `Source`, `Username` (else the first entry), `Name` |
 | `Party` | accounts | `Identifier`, `Name`, `IsPhoneOwner`, `Role` |
@@ -76,6 +76,29 @@ A message's `Type` is not read for direction (it names the content kind), nor is
 `Subject`. Other field names are listed in coverage as fields Mabillon does not read.
 Known types not imported yet (`Location`, `Email`, `WebBookmark`, ... see `NOT_IMPORTED_TYPES`)
 are listed with their counts; any other type is listed for review as not recognised.
+
+**Messages held twice** (importer 0.4.0). The public Reader 7.48 packages hold many phone texts
+twice, outside RelatedModels: Android 13 writes Google Messages' copy of a message-store row
+(its `Identifier` is `content://sms/N` or `content://mms/N`, naming the store's row N; an MMS
+store row's `Identifier` is N, an SMS store row has none) beside the store's own row, and some
+Google Messages rows twice; iOS 15 writes each iMessage and SMS in two chats with the same GUID.
+A later message is not imported when it is the same message as one already imported (the same
+GUID or content:// id; the same app message id in the same thread; Google Messages' copy and the
+store row it names; or, for an SMS store row with no id, Google Messages' SMS copy in the same
+thread) and says the same: sender and recipients (a phone number by its last ten digits, since
+the two stores write `+19195550100` and `9195550100`), direction, text, number of attachments,
+time within two seconds, no Forwarded mark, and no conflicting deleted state. It is counted
+(`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
+uncapped, with the locator of the message kept (`ufdr.held_twice`). A store row and its Google
+Messages copy pair once each, so a text really sent twice stays two messages. Only SMS, MMS and
+messages with a GUID or content:// id are compared; apps number messages per chat, so an app's
+message number never matches across threads. One that has the same id or names the same store
+row but says something else (the store's MMS text with its emoji written `????`, an
+attachment only one of them lists) is imported, flagged (`may_be_held_twice`, attention) and
+listed with the message it may repeat in `numbered_copy_records`, so a count over either never
+passes. Measured 2026-12-15 on the public packages: Android 13, 159 imported once and 36
+flagged; iOS 15.3.1, 30 and 8; Android 12, 6 and 3. `mabillon ufdr-check` checks each one on
+its own (docs/ingest/ufdr_check.md).
 
 **RelatedModels.** Public Cellebrite Reader 7.48 packages end many models (chats, messages,
 calls, contacts, accounts, locations, cookies) with a `RelatedModels` element holding other

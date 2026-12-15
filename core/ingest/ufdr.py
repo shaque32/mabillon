@@ -70,7 +70,10 @@ from core.ingest.source_file import require_sha256
 from core.review import audit_log
 
 IMPORTER_NAME = "ufdr"
-IMPORTER_VERSION = "0.3.2"  # 0.3.2: records the format check (core/ingest/tested.py)
+# 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
+# missed (cellebrite 0.4.0); a message held twice (the same message id, or Google Messages' copy
+# of a message-store row) is imported once, and one that may be held twice is flagged (_Copy).
+IMPORTER_VERSION = "0.4.0"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -1109,6 +1112,9 @@ class UfdrImporter:
                     "model_counts": dict(sorted(scan.counts.items())),
                     "deleted_state_values": dict(sorted(rd.deleted_states.items())),
                     "related_copies_by_type": dict(sorted(rd.related_counts.items())),
+                    # every message not imported because it is held twice: its locator -> the
+                    # locator of the message imported (uncapped; ufdr-check verifies each)
+                    "held_twice": dict(rd.held_twice),
                 },
             )
             forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
@@ -1161,6 +1167,106 @@ def _scan(z: zipfile.ZipFile, report: zipfile.ZipInfo) -> _Scan:
 # ---------------------------------------------------------------- models -> canonical rows
 
 
+# A message held twice in one package (found on the public Reader 7.48 test phones, 2026-12-15):
+# - the same message id twice: iOS 15 writes each iMessage and SMS in two chats with the same
+#   GUID; Android 13 writes some Google Messages rows twice with the same content:// id;
+# - Google Messages' copy of a row in Android's message store: an Identifier
+#   'content://sms/N' or 'content://mms/N' names the store's row N (an MMS store row's
+#   Identifier is N; an SMS store row has none, so it is matched by its words).
+# The later one is imported only when it says what the earlier one says (_Copy.same_as); one
+# that may be the same message but differs is imported and flagged, so a count over it stays
+# open (count check: numbered copies).
+_GUID_RE = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+_STORE_ROW_RE = re.compile(r"content://(sms|mms)/(\d+)")
+COPY_WITHIN_S = 2  # seconds: as LEAPP matches Google Messages copies (core/ingest/leapp.py)
+
+
+@dataclass(slots=True)
+class _Copy:
+    """What a message says, as imported, for matching a later copy of it."""
+
+    mid: str
+    locator: str
+    sender: str | None
+    direction: str
+    ts: datetime | None
+    body: bytes  # blake2b of the body as imported
+    attachments: int
+    recipients: frozenset[str]
+    deleted: int | None
+    forwarded: bool
+    mirror: bool  # Google Messages' copy (content:// id), not the message store's row
+    matched: bool = False  # a store row and its Google Messages copy pair once
+
+    def same_as(self, o: _Copy) -> bool:
+        if self.forwarded or o.forwarded or self.ts is None or o.ts is None:
+            return False
+        if self.deleted is not None and o.deleted is not None and self.deleted != o.deleted:
+            return False
+        return (
+            self.sender == o.sender
+            and self.direction == o.direction
+            and self.body == o.body
+            and self.attachments == o.attachments
+            and self.recipients == o.recipients
+            and abs((self.ts - o.ts).total_seconds()) <= COPY_WITHIN_S
+        )
+
+
+def _copy_keys(
+    app: str, thread: str, ident: str | None, kind: str, c: _Copy
+) -> list[tuple[str, tuple[object, ...]]]:
+    """The keys a message may be found under as a copy: ('id', ...) for its message id (the
+    thread too, unless the id is a GUID or a content:// row, which name one message wherever
+    they are), ('row', ...) for the store row it is or copies, ('text', ...) for an SMS by its
+    words. An app's own message numbers are per chat in many apps, so they never match
+    across threads. Only the phone's own texts (SMS, MMS) and messages with a GUID or a
+    content:// id are indexed, so the index stays small on a large package."""
+    keys: list[tuple[str, tuple[object, ...]]] = []
+    if not (
+        kind in ("sms", "mms")
+        or (ident and (_GUID_RE.fullmatch(ident) or ident.startswith("content://")))
+    ):
+        return keys
+    if ident:
+        row = _STORE_ROW_RE.fullmatch(ident)
+        if row or _GUID_RE.fullmatch(ident):
+            keys.append(("id", (app, ident)))
+        else:
+            keys.append(("id", (app, thread, ident)))
+        if row:
+            keys.append(("row", (app, row[1], row[2])))
+        elif kind == "mms" and ident.isdigit():
+            keys.append(("row", (app, "mms", ident)))
+    if kind == "sms" and (not ident or ident.startswith("content://sms/")):
+        keys.append(("text", (app, thread, c.sender, c.direction, c.body)))
+    return keys
+
+
+_PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
+
+
+def _party_key_for_copy(ident: str | None) -> str | None:
+    """An account's identifier as the copy match compares it: a phone number by its last ten
+    digits ('+19195550100' and '9195550100' are one number; the two stores of one Android phone
+    write them both ways), anything else as written, lower case."""
+    if ident is None:
+        return None
+    if _PHONE_RE.fullmatch(ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        return digits[-10:] if len(digits) >= 10 else digits
+    return ident.strip().lower()
+
+
+def _utc(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 class _RecordMapper:
     def __init__(
         self,
@@ -1197,6 +1303,11 @@ class _RecordMapper:
         self.chat_context: dict[str, bytes] = {}  # holder chat locator -> _chat_context
         self.record_keys: dict[str, bytes] = {}  # holder locator -> its content key
         self.chat_keys: dict[str, list[bytes]] = {}  # holder chat locator -> its messages' keys
+        # messages held twice (_Copy): what each message read so far says, by key, and each
+        # copy not imported -> the message it copies
+        self.msg_ident: dict[str, tuple[str | None, str, bool]] = {}  # locator -> id, type, fwd
+        self.copy_index: dict[tuple[str, tuple[object, ...]], list[_Copy]] = {}
+        self.held_twice: dict[str, str] = {}
 
     def _repeat(self, table: str, m: _Model, locator: str) -> bool:
         """True for a message or call whose model id an earlier record already had: the same
@@ -1491,7 +1602,96 @@ class _RecordMapper:
         tc = self.tables[table]
         tc.rows_read += n
         tc.rows_imported += n
-        _messages(self.w, kind, rows, self.tctx[table], None)
+        w = self.w
+        starts = (len(w.messages), len(w.recipients), len(w.attachments))
+        _messages(w, kind, rows, self.tctx[table], None)
+        self._held_twice(*starts)
+
+    def _held_twice(self, m0: int, r0: int, a0: int) -> None:
+        """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
+        recipients and attachments; flag each that may be one but says something else."""
+        w = self.w
+        recips: dict[str, set[str]] = {}
+        for mid, aid in w.recipients[r0:]:
+            recips.setdefault(mid, set()).add(aid)
+        atts = Counter(str(a[3]) for a in w.attachments[a0:])
+        drop: set[str] = set()
+        for t in w.messages[m0:]:
+            mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
+            meta = self.msg_ident.pop(loc, None)
+            if meta is None:  # an embedded original: never matched
+                continue
+            ident, kind, fwd = meta
+            app = w.threads[tid][1]
+            body = (t[9] or "") if isinstance(t[9], str) else ""
+            sender = self._copy_party(t[4])
+            me = _Copy(
+                mid, loc, sender, direction, _utc(t[6]),
+                hashlib.blake2b(body.encode(), digest_size=16).digest(), atts[mid],
+                frozenset(self._copy_party(a) for a in recips.get(mid, ())),
+                t[10] if isinstance(t[10], int) else None,
+                fwd, bool(ident and ident.startswith("content://")),
+            )  # fmt: skip
+            keys = _copy_keys(app, tid, ident, kind, me)
+            hit, possible = self._find_copy(keys, me)
+            if hit is not None:
+                drop.add(mid)
+                self.held_twice[loc] = hit.locator
+                table = loc.split("[", 1)[0]
+                tc = self.tables[table]
+                tc.rows_imported -= 1
+                tc.rows_skipped["held_twice"] += 1
+                _listed(tc.skipped_locators, "held_twice", loc)
+                self.cov.counters["messages_held_twice_imported_once"] += 1
+                continue
+            if possible is not None:
+                self._flag(loc.split("[", 1)[0], "may_be_held_twice", loc)
+                self.cov.numbered_copy_records += [possible.mid, mid]
+                self.cov.counters["messages_that_may_be_held_twice"] += 1
+            for k in keys:
+                self.copy_index.setdefault(k, []).append(me)
+        if not drop:
+            return
+        w.messages[m0:] = [t for t in w.messages[m0:] if t[0] not in drop]
+        w.recipients[r0:] = [r for r in w.recipients[r0:] if r[0] not in drop]
+        kept = []
+        for a in w.attachments[a0:]:
+            if a[3] in drop:
+                w.att_meta.pop(str(a[0]), None)
+            else:
+                kept.append(a)
+        w.attachments[a0:] = kept
+        for reason, mids in self.cov.forwarded_records.items():
+            self.cov.forwarded_records[reason] = [x for x in mids if x not in drop]
+        for mid in drop:
+            self.cov.forwarded_from.pop(mid, None)
+
+    def _copy_party(self, aid: object) -> str | None:
+        if not isinstance(aid, str) or aid not in self.w.accounts:
+            return None
+        return _party_key_for_copy(self.w.accounts[aid][2])
+
+    def _find_copy(
+        self, keys: list[tuple[str, tuple[object, ...]]], me: _Copy
+    ) -> tuple[_Copy | None, _Copy | None]:
+        """(the earlier message this one copies, else None; one it may copy, else None). A
+        message id names one message, so any number of copies match it; a store row and its
+        Google Messages copy pair once, and only across the two."""
+        possible: _Copy | None = None
+        for k in keys:
+            for c in self.copy_index.get(k, ()):
+                if k[0] != "id" and (c.matched or c.mirror == me.mirror):
+                    continue
+                if c.same_as(me):
+                    if k[0] != "id":
+                        c.matched = me.matched = True
+                    return c, None
+                if k[0] != "text" and possible is None:
+                    # the same id or store row, saying something else
+                    possible = c
+                    if k[0] == "row":
+                        c.matched = me.matched = True
+        return None, possible
 
     # chats ---------------------------------------------------------------
 
@@ -1567,7 +1767,14 @@ class _RecordMapper:
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
             self._record_key(locator, m)
+            self._note_ident(locator, m)
         return _row(locator, values, parties, self.attachments(table, locator, m))
+
+    def _note_ident(self, locator: str, m: _Model) -> None:
+        """What the copy match (_held_twice) needs that the mapped row does not keep."""
+        kind = (m.text("type") or ("sms" if m.type == "SMS" else "")).strip().lower()
+        fwd = _forwarded(m) or bool(m.models("embeddedinstantmessage"))
+        self.msg_ident[locator] = (m.text("identifier"), kind, fwd)
 
     def sms_row(self, table: str, locator: str, m: _Model) -> _ModelRow:
         self._fields(table, "message", m)
@@ -1593,6 +1800,7 @@ class _RecordMapper:
         }
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
+        self._note_ident(locator, m)
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
         return _row(locator, values, parties, self.attachments(table, locator, m))
 

@@ -963,6 +963,43 @@ def _listed_copies(conn: sqlite3.Connection, src: str) -> tuple[set[str], int, i
     )
 
 
+def _held_twice(conn: sqlite3.Connection, src: str) -> dict[str, str]:
+    """The messages the import lists as held twice: locator -> the locator it kept."""
+    row = conn.execute(
+        "SELECT payload_json FROM source_coverage WHERE source_id = ?", (src,)
+    ).fetchone()
+    if row is None:
+        return {}
+    held = (json.loads(row[0]).get("ufdr") or {}).get("held_twice") or {}
+    return {str(k): str(v) for k, v in held.items()} if isinstance(held, dict) else {}
+
+
+def _number(ident: str | None) -> str | None:
+    """An identifier compared as one number when it is a phone number (last ten digits)."""
+    if ident is None:
+        return None
+    if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        return digits[-10:] if len(digits) >= 10 else digits
+    return ident.strip().lower()
+
+
+def _same_message(x: MessageRec, k: MessageRec) -> bool:
+    """Whether two messages in report.xml say the same, as a copy must (see compare)."""
+    tx, tk = iso_utc(x.ts_raw), iso_utc(k.ts_raw)
+    if tx is None or tk is None:
+        return False
+    gap = abs((datetime.fromisoformat(tx[:-1]) - datetime.fromisoformat(tk[:-1])).total_seconds())
+    dx, dk = message_direction(x), message_direction(k)
+    return (
+        x.body == k.body
+        and _number(x.sender) == _number(k.sender)
+        and x.attachments == k.attachments
+        and gap <= 2
+        and (dx is None or dk is None or dx == dk)
+    )
+
+
 def _said(x: MessageRec) -> tuple[object, ...]:
     """What a message says, field by field as written (see compare)."""
     return (
@@ -1221,6 +1258,24 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         accounts.add(loc)
         if (want := t.user_accounts.get(loc)) is not None:
             acct_ident.see(ident == want, loc)
+    # A message the import lists as held twice (not imported; the same message as one it did
+    # import) must say what that message says here, read on its own: text, sender, time within
+    # two seconds, number of attachments, and the direction when both state one. Each that
+    # does counts as imported once; one that does not is missing.
+    held = check(
+        "messages",
+        "held_twice",
+        "a message the import lists as held twice says what the message it kept says (text,"
+        " sender, time within 2 s, attachments, stated direction)",
+    )
+    for copy, kept in _held_twice(conn, src).items():
+        x, k = t.messages.get(copy), t.messages.get(kept)
+        if x is None or copy in db_msgs:
+            continue  # not one of the package's messages, or imported after all: counted below
+        ok = k is not None and kept in db_msgs and _same_message(x, k)
+        held.see(ok, copy)
+        if ok:
+            t.repeats.add(copy)
     counts = [
         _counts("messages", t.messages, db_msgs, t.repeats),
         _counts("calls", t.calls, db_calls, t.repeats),

@@ -6,10 +6,16 @@ ingestion-solid.md in project files).
 1. A call the package writes as Direction 'Incoming' with Status 'Missed', 'Rejected' or
    'NotEstablishedUnknownReason' imported as an answered incoming call (Android 13: 63 of its
    101 phone calls).
+2. A phone text held twice imported as two messages, so a count could hold one message twice:
+   Google Messages' copy of a message-store row (Android 13: 159), and the same message id in
+   two chats (iOS 15: 30). A copy whose text differs (an MMS store row with its emoji written
+   '????') was not even a look-alike to the count check.
 """
 
 from __future__ import annotations
 
+import itertools
+import json
 import sqlite3
 from pathlib import Path
 
@@ -20,7 +26,16 @@ from core.db import apply_schema
 from core.ingest import ufdr_check
 from core.ingest.cellebrite_common import stated_call_direction
 from core.ingest.ufdr import UfdrImporter, _row
-from eval.synthetic.ufdr import field, many, model, party, report_xml, ts_field, write_package
+from eval.synthetic.ufdr import (
+    field,
+    many,
+    model,
+    one,
+    party,
+    report_xml,
+    ts_field,
+    write_package,
+)
 
 OWNER = ("+15550100001", None, True)
 SAM = ("+15550100003", "Sam", False)
@@ -106,3 +121,197 @@ def test_the_shared_mapper_reads_an_unanswered_status(values, want):
     """Excel and AXIOM imports use the same mapper (core/ingest/cellebrite_common.py)."""
     direction, _unmapped = stated_call_direction(_row("Call[1]", values, {}))
     assert direction == want
+
+
+# ---------------------------------------------------------------- 2. texts held twice
+
+JO = ("+15550100002", "Jo", False)
+_ids = itertools.count(1)
+
+
+def _text(
+    body: str,
+    ts: str,
+    ident: str | None = None,
+    kind: str = "Sms",
+    frm=JO,
+    to=(OWNER,),
+    folder: str = "Inbox",
+    **extra: str,
+) -> str:
+    return model(
+        "InstantMessage",
+        field("Source", "Native Messages"),
+        one("From", party(*frm)) if frm else "",
+        many("To", [party(*p) for p in to]),
+        field("Body", body),
+        field("Identifier", ident),
+        ts_field("TimeStamp", ts),
+        field("Type", kind),
+        field("Folder", folder),
+        id=f"m{next(_ids)}",
+        **extra,
+    )
+
+
+def _native_chat(key: str, *messages: str, app: str = "Native Messages") -> str:
+    return model(
+        "Chat",
+        field("Source", app),
+        field("Id", key),
+        many("Participants", [party(*OWNER), party(*JO)]),
+        many("Messages", messages, "InstantMessage"),
+        id=f"c{next(_ids)}",
+    )
+
+
+def _import(tmp_path: Path, *chats: str) -> tuple[sqlite3.Connection, Path, dict]:
+    path = write_package(tmp_path / "texts.ufdr", report_xml({"Chat": list(chats)}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    return conn, path, json.loads(payload)
+
+
+def _bodies(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    return conn.execute("SELECT locator, body FROM messages ORDER BY locator").fetchall()
+
+
+T1 = "2022-11-08T19:13:49.316+00:00"
+T1B = "2022-11-08T19:13:49.317+00:00"
+
+
+def test_a_google_messages_copy_of_a_store_sms_is_imported_once(tmp_path):
+    """Android 13 shape: the store row (no Identifier) in one chat, Google Messages' copy
+    (content://sms/48) in another chat with the same Id, a millisecond apart."""
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat("53", _text("How are you?", T1B, "content://sms/48")),
+        _native_chat("53", _text("How are you?", T1B)),
+    )
+    assert _bodies(conn) == [("Chat[1]/Messages[1]", "How are you?")]
+    assert p["ufdr"]["held_twice"] == {"Chat[2]/Messages[1]": "Chat[1]/Messages[1]"}
+    assert p["counts"]["messages_held_twice_imported_once"] == 1
+    (chat,) = [t for t in p["tables"] if t["name"] == "Chat"]
+    assert chat["rows_skipped"] == {"held_twice": 1}
+    assert chat["rows_imported"] == 1 and chat["rows_read"] == 2
+    d = ufdr_check.run(path).shareable
+    assert d["differences"] == 0
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["compared"] == 1 and held["differ"] == 0
+
+
+def test_the_same_number_written_two_ways_is_still_one_copy(tmp_path):
+    """The store writes '9195550100', Google Messages '+19195550100' (Android 13)."""
+    jo10 = ("5550100002", "Jo", False)
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "55",
+            _text("I know. Lol.", T1, frm=None, to=(jo10,), folder="Sent"),
+            _text("I know. Lol.", T1, "content://sms/52", frm=None, to=(JO,), folder="Sent"),
+        ),
+    )
+    assert len(_bodies(conn)) == 1 and len(p["ufdr"]["held_twice"]) == 1
+
+
+def test_the_same_message_id_in_two_chats_is_imported_once(tmp_path):
+    """iOS 15 shape: each iMessage in two chats, the same GUID, a tenth of a second apart."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000001"
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("+15550100002", _text("iMessages!", T1, guid, "IMessage", folder="")),
+        _native_chat("x", _text("iMessages!", "2022-11-08T19:13:49.416+00:00", guid, "IMessage")),
+    )
+    assert _bodies(conn) == [("Chat[1]/Messages[1]", "iMessages!")]
+    assert p["ufdr"]["held_twice"] == {"Chat[2]/Messages[1]": "Chat[1]/Messages[1]"}
+
+
+T_MMS = "2022-11-05T23:20:10.782+00:00"
+
+
+def test_an_mms_copy_whose_text_differs_is_kept_and_holds_a_count_open(tmp_path):
+    """Android 13 shape: the store's MMS row 53 writes the emoji as '????'; Google Messages'
+    copy (content://mms/53) has it. Both stay, both are listed, so no count passes on them."""
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat(
+            "50",
+            _text("Sleep better ????\n", "2022-11-05T23:20:10.000+00:00", "53", "Mms"),
+            _text("Sleep better \U0001f4a4", T_MMS, "content://mms/53", "Mms"),
+        ),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert set(p["numbered_copy_records"]) == {
+        "msg:u1:Chat[1]/Messages[1]",
+        "msg:u1:Chat[1]/Messages[2]",
+    }
+    (chat,) = [t for t in p["tables"] if t["name"] == "Chat"]
+    assert chat["flagged_locators"]["may_be_held_twice"] == ["Chat[1]/Messages[2]"]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_text_sent_twice_in_one_second_stays_two_messages(tmp_path):
+    """Two store rows (no Identifier) with the same words are two messages: a copy needs
+    Google Messages' row on the other side."""
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("53", _text("ok", T1), _text("ok", T1B)),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert "numbered_copy_records" not in p
+
+
+def test_a_google_messages_row_saying_something_else_is_not_a_copy(tmp_path):
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("53", _text("ok", T1), _text("ok!", T1B, "content://sms/9")),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    assert "numbered_copy_records" not in p
+
+
+def test_one_store_row_pairs_with_one_google_messages_copy(tmp_path):
+    """A message really sent twice is two store rows and two copies: each pair matches once."""
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("ok", T1),
+            _text("ok", T1B),
+            _text("ok", T1, "content://sms/1"),
+            _text("ok", T1B, "content://sms/2"),
+        ),
+    )
+    assert len(_bodies(conn)) == 2 and len(p["ufdr"]["held_twice"]) == 2
+
+
+def test_an_app_message_number_in_two_chats_is_two_messages(tmp_path):
+    """Apps number messages per chat (Telegram's 5 in two chats are two messages)."""
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("a", _text("hi", T1, "5", "Text"), app="Telegram"),
+        _native_chat("b", _text("hi", T1, "5", "Text"), app="Telegram"),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+
+
+def test_ufdr_check_catches_a_copy_the_import_lists_wrongly(tmp_path, monkeypatch):
+    """Planted fault: the import drops a message as a copy of one that says something else."""
+    from core.ingest import ufdr
+
+    def wrong(self, keys, me):
+        for k in keys:
+            for c in self.copy_index.get(k, ()):
+                return c, None
+        others = [c for v in self.copy_index.values() for c in v]
+        return (others[0] if others else None), None
+
+    monkeypatch.setattr(ufdr._RecordMapper, "_find_copy", wrong)
+    path = write_package(
+        tmp_path / "w.ufdr",
+        report_xml({"Chat": [_native_chat("53", _text("one", T1), _text("two", T1B))]}),
+    )
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1 and d["differences"] >= 1

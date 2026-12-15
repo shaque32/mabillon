@@ -1,0 +1,39 @@
+## 2026-12-15: Cellebrite import: missed and declined calls, phone texts held twice
+- Changed: Two import traps found on the three public Cellebrite Reader 7.48 test-phone
+  packages (Hickman Android 12, Android 13, iOS 15.3.1) are fixed. (1) A call written as
+  Direction Incoming with Status Missed, Rejected or NotEstablishedUnknownReason imported as an
+  answered incoming call. It now imports as missed, as LEAPP already reads Android types 3 and 5
+  (shared mapper, so Excel and AXIOM imports read it the same way; an outgoing call stays
+  outgoing; `Rejected` or `Declined` alone is missed). (2) A phone text held twice in one UFDR
+  (Google Messages' copy of a message-store row; the same message GUID in two iOS chats) imported
+  as two messages, and when the two copies' text differed (the store's MMS emoji written `????`)
+  the count check did not see them as look-alikes. A copy that says the same (sender and
+  recipients, direction, text, attachments, time within 2 s) is now imported once, with every
+  copy's locator listed (`ufdr.held_twice`); one that may be the same message but says something
+  else is imported, flagged `may_be_held_twice` and listed in `numbered_copy_records`, so a count
+  over it never passes. `mabillon ufdr-check` reads call Type and Status on its own and checks
+  each listed copy against the message kept. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
+  AXIOM importer 0.3.0, ufdr-check 0.4.0. Plan: baker/plans/ingestion-solid.md (project files).
+- Where: branch claude/project-thread-jc9qvd
+- Verified: Public packages, cloud container 2026-12-15: Android 13, 63 of 101 phone calls now
+  missed (33 Missed, 30 Rejected), 159 texts imported once, 36 flagged; Android 12, 14 calls
+  missed, 6 once, 3 flagged; iOS 15.3.1, 8 calls missed, 30 once, 8 flagged. `ufdr-check` 0.4.0:
+  0 differences on all three (every held copy verified, call direction compared with 0
+  differences). Free replay of the stored Android 13 (v4, 150 claims) and iOS 15 (106 claims)
+  runs on records patched to the new import: verdicts unchanged, 0 false Supported, 0 false
+  Contradicted; 9 claims cite fewer copy rows, same outcomes. `make eval` unchanged (case01
+  model-free 1.00, unreviewed 0.70, hostile pass, case02 aggregate 0.90, 0 false supported).
+  tests/test_import_traps.py (19 tests; the new ones fail on main), ingest suites pass.
+- Open: Not compared with Cellebrite Reader's own counts (gate 5a still waived). Google
+  Messages' conversation-start rows (an empty text, no sender, direction unknown; Android 13:
+  65) still import as messages. Voicemail still imports with direction unknown and iMessage vs
+  SMS is not kept (both wait for contracts/schema 0.10.0, #289). One number written two ways
+  (`+19198887386`, `9198887386`) is still two accounts; only the copy match treats them as one.
+  Untested on any Excel or AXIOM export with these call statuses (no such sample).
+- Affects: capabilities (UFDR, Excel and AXIOM call direction; UFDR message counts); none on
+  privacy or customer-facing claims.
+- Status doc: pending: in the import section, add "An incoming call the export marks missed,
+  declined or never connected imports as missed (Cellebrite importer 0.4.0, as LEAPP). A phone
+  text a UFDR holds twice (Google Messages' copy, the same message id in two chats) is imported
+  once, every copy listed; one that may be a copy but differs is flagged and holds a count open
+  (UFDR importer 0.4.0, measured on the three public Reader 7.48 packages)."
