@@ -307,12 +307,20 @@ def _coverage_gaps(
                 ).fetchone()
             elif service:
                 # the messages the source stored as that service, beside an app of its name
+                # (counted in SQL by source, copies left out: Claude review on #289); a case
+                # made before the side tables stores none
+                stored = (
+                    data.conn.execute(
+                        "SELECT count(*) FROM messages m JOIN message_services s"  # noqa: S608  (constant SQL; values are bound)
+                        " ON s.message_id = m.id WHERE m.source_id = ? AND s.service = ?"
+                        f" AND {NOT_COPY}",
+                        (sid, app.strip().lower()),
+                    ).fetchone()[0]
+                    if data.services
+                    else 0
+                )
                 n = (
-                    sum(
-                        1
-                        for mid, sv in data.services.items()
-                        if sv == app.strip().lower() and mid.startswith(f"msg:{sid}:")
-                    )
+                    stored
                     + data.conn.execute(
                         "SELECT count(*) FROM messages m JOIN threads t ON t.id = m.thread_id"  # noqa: S608  (constant SQL; values are bound)
                         f" WHERE m.source_id = ? AND lower(t.app) = lower(?) AND {NOT_COPY}",

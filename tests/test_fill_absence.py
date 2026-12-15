@@ -464,6 +464,32 @@ def test_a_second_period_after_throughout_is_refused(conn):
     assert _refused(conn, claim, prop)
 
 
+@pytest.mark.parametrize(
+    ("words", "refused"),
+    [
+        ("any iMessages", None),
+        ('any "urgent" iMessages', "quotes words"),
+        ("any iMessages about the car", "says more than plain contact"),
+    ],
+)
+def test_a_service_absence_with_no_app_given_reads_only_plain_words(conn, words, refused):
+    # Both people given and no app: code puts the row on the iMessage service, and a quote or
+    # a topic is a scope the absence check cannot keep (Claude review on #289). Before the
+    # service was read, the app holding both services refused all three.
+    _native_with_services(conn)
+    prop = P(people=["REYES", "PETROV"], phones=["TARGET PHONE"], window=EARLY_MARCH)
+    claim = (
+        f"On the TARGET PHONE, REYES did not exchange {words} with PETROV between March 1 and"
+        " March 10, 2026."
+    )
+    if refused is None:
+        (a,), filler = build(conn, claim, prop)
+        assert a.params.channels == ("imessage",), filler.drops
+    else:
+        reasons = _refused(conn, claim, prop)
+        assert any(refused in r for r in reasons), reasons
+
+
 def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
     # A message with the party whose service the source did not give may be an iMessage:
     # never taken as absent.

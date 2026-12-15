@@ -209,6 +209,21 @@ def test_a_service_no_stored_message_holds_gives_an_absence_no_pass() -> None:
     assert "no rcs records at all" in text(r)
 
 
+def test_a_service_held_only_by_copies_is_a_source_with_none() -> None:
+    # an RCS row that is a numbered copy inside another record is no RCS record of the source
+    # (counted with copies left out, by source: Claude review on #289)
+    conn = build()
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:c1', 'p1', 'x/Embedded[1]', 't1', 'a:own', 'unknown',"
+        " '2026-03-05T15:00:00Z', 'fwd')"
+    )
+    conn.execute("INSERT INTO message_services VALUES ('msg:p1:c1', 'rcs', 'raw')")
+    r = check(conn, "no_contact", window=day(11), **msgs(channels=["rcs"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE
+    assert "no rcs records at all" in text(r)
+
+
 def test_the_sender_check_reads_the_service_and_holds_an_unknown_one_open() -> None:
     q = {"quoted_text": "ok then", "person_ids": [A], "device_ids": ["dev:p1"]}
     assert check(build(), "sender", channels=["sms"], **q).outcome is CheckOutcome.PASS

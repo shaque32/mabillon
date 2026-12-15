@@ -6993,6 +6993,10 @@ class LocalAssumptionFiller:
                 raise Reject(
                     "the claim names one kind of contact, and the absence check reads every kind"
                 )
+            if p.template_id == "no_contact" and set(p.params.get("channels") or ()) & (
+                SERVICE_CHANNELS
+            ):
+                self._service_absence_plain(claim, p)
             chosen = list(p.params.get("channels") or ()) or apps
             if bad := [a for a in chosen if plain_word(a)]:
                 raise Reject(
@@ -7168,6 +7172,9 @@ class LocalAssumptionFiller:
             made[i] = Proposal(
                 p.template_id, {**p.params, "channels": scope}, is_core=True, code_made=True
             )
+            if p.template_id == "no_contact" and set(scope) & SERVICE_CHANNELS:
+                # a row with no app that code puts on the service ("no iMessages with X")
+                self._service_absence_plain(claim, made[i])
         return _parties_reach(made)
 
     def _claim_scope(
@@ -8943,6 +8950,25 @@ class LocalAssumptionFiller:
             _RECEIVED_AFTER_RE.match(bare, end) or _TO_BEFORE_RE.search(bare[:start])
             for start, end in spans
         )
+
+    def _service_absence_plain(self, claim: Claim, p: Proposal) -> None:
+        """Raises Reject when an absence on a phone message service, its sides given by the
+        model or code, writes words the absence check cannot keep: a quote ('no "urgent"
+        iMessages') or any word beyond plain contact once the sides' names, numbers, handles
+        and addresses, the range's date and the phone are taken out ("no iMessages about the
+        car"). On an app that holds both services the old reading refused these (WIDER_APPS);
+        reading the service must not admit them (Claude review on #289)."""
+        whole = _nfc(claim.text)
+        bare = _unquoted(whole)
+        if bare != whole:
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
+        spans = [s for found in self._person_spans(bare).values() for s in found]
+        for pattern in (_PHONE_DIGITS_RE, _HANDLE_RE, _ADDRESS_RE, _ADDRESS_PARTY_RE):
+            spans += [m.span() for m in pattern.finditer(bare)]
+        phones = list(p.params.get("device_ids") or ())
+        if self._absence_leftover(bare, phones[0] if len(phones) == 1 else "", spans,
+                                  services=True):  # fmt: skip
+            raise Reject("no contact: the claim says more than plain contact code can check")
 
     def _absence_leftover(
         self,

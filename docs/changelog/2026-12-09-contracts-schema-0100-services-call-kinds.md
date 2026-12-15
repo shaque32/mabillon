@@ -36,7 +36,11 @@
     the app only when a channel names it as the app. A count reads a copy that may be on the
     service beside the rows it counts, so one message stored three times holds "exactly" open.
     "Three iMessages" is a count; "as well as throughout the following month" is a second
-    period (CodeRabbit round 2).
+    period (CodeRabbit round 2). An absence on a service whose sides the model gave, also
+    one code puts on the service when no app was given, reads only plain contact words: a
+    quote or a topic ("no iMessages about the car") is refused, as the app holding both
+    services refused it before. A service's coverage counts its stored rows by source, copies
+    left out (Claude review).
   - Case removal and the reproducibility bundle carry the side rows.
 - Where: PR #289 (branch `claude/project-thread-p2sp0n`), which also holds #287 and
   #288 until they merge.
@@ -57,7 +61,7 @@
   absences can be held open by messages of unknown service); privacy no change; performance no
   change; customer-facing claims no change.
 - Status doc: pending: header "Contracts and schema" line: 0.10.0 on main (add "0.9.0 LEAPP
-  source kind #264, 0.10.0 message services, call sides and kinds #<this PR>"). "Importers
+  source kind #264, 0.10.0 message services, call sides and kinds #289"). "Importers
   (main)" line: add "iLEAPP and ALEAPP `leapp` 0.4.0 (`core/ingest/leapp.py`; message
   services and call kinds since 0.4.0)". "Other versions (main)" line: count 1.5.0, absence
   1.2.0, sender 1.3.0, time 1.3.0, assumption filler 19, retriever 0.3.0, alternatives
