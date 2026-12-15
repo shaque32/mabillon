@@ -499,3 +499,89 @@ def test_every_importer_reads_an_absent_length_as_unknown(cell, want):
     assert leapp._seconds(cell) == want
     if cell is None or (isinstance(cell, str) and (cell == "" or cell.isdecimal())):
         assert leapp._whole_seconds(cell) == want  # seconds-only columns
+
+
+# ---------------------------------------------------------------- 2c. review round 2 (#297)
+
+
+def test_a_third_copy_of_a_store_row_is_held_twice_too(tmp_path):
+    """Android 13 writes some Google Messages rows twice: store row, copy, copy again."""
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat(
+            "53",
+            _text("How are you?", T1),
+            _text("How are you?", T1B, "content://sms/48"),
+            _text("How are you?", T1B, "content://sms/48"),
+        ),
+    )
+    assert _bodies(conn) == [("Chat[1]/Messages[1]", "How are you?")]
+    assert p["ufdr"]["held_twice"] == {
+        "Chat[1]/Messages[2]": "Chat[1]/Messages[1]",
+        "Chat[1]/Messages[3]": "Chat[1]/Messages[1]",
+    }
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_dropped_copy_takes_its_attachment_flags_with_it(tmp_path):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000004"
+    att = model("Attachment", field("Filename", "a.jpg"), field("LocalPath", "files/a.jpg"))
+
+    def msg(ts: str) -> str:
+        return model(
+            "InstantMessage",
+            field("Source", "Native Messages"),
+            one("From", party(*JO)),
+            many("To", [party(*OWNER)]),
+            field("Body", "look"),
+            field("Identifier", guid),
+            ts_field("TimeStamp", ts),
+            field("Type", "IMessage"),
+            many("Attachments", [att], "Attachment"),
+            id=f"m{next(_ids)}",
+        )
+
+    _conn, _path, p = _import(tmp_path, _native_chat("a", msg(T1)), _native_chat("b", msg(T1B)))
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert p["counts"]["attachment_files_not_in_package"] == 1
+    assert _table(p, "Chat")["flag_counts"]["attachment_file_not_in_package"] == 1
+
+
+def test_an_account_only_a_dropped_copy_named_is_not_kept(tmp_path):
+    """The store writes '5550100002', Google Messages '+15550100002': once the copy is dropped,
+    nothing names the second account, so it is not stored."""
+    jo10 = ("5550100002", "Jo", False)
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "55",
+            _text("I know. Lol.", T1, frm=None, to=(jo10,), folder="Sent"),
+            _text("I know. Lol.", T1, "content://sms/52", frm=None, to=(JO,), folder="Sent"),
+        ),
+    )
+    idents = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert "5550100002" in idents and "+15550100002" not in idents
+    assert p["counts"]["accounts_only_on_messages_held_twice"] == 1
+    orphans = conn.execute(
+        "SELECT count(*) FROM accounts a WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE"
+        " m.sender_account_id = a.id) AND NOT EXISTS (SELECT 1 FROM message_recipients r"
+        " WHERE r.account_id = a.id)"
+    ).fetchone()[0]
+    assert orphans == 0
+
+
+@pytest.mark.parametrize(
+    ("values", "want"),
+    [
+        ({"direction": "Incoming", "status": "Blocked"}, None),
+        ({"direction": "Incoming", "status": "Voicemail"}, None),
+        ({"direction": "Incoming", "status": "Answered elsewhere"}, None),
+        ({"type": "Not Established", "status": "Incoming"}, CallDirection.MISSED),
+        ({"type": "Rejected", "status": "Incoming"}, CallDirection.MISSED),
+    ],
+)
+def test_an_incoming_call_not_put_through_has_no_direction(values, want):
+    """As LEAPP: blocked, voicemail or answered elsewhere is not an answered incoming call; a
+    not-answered word counts in any column order."""
+    direction, _unmapped = stated_call_direction(_row("Call[1]", values, {}))
+    assert direction == want

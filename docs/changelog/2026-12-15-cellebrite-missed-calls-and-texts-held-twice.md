@@ -4,15 +4,17 @@
   Direction Incoming with Status Missed, Rejected or NotEstablishedUnknownReason imported as an
   answered incoming call. It now imports as missed, as LEAPP already reads Android types 3 and 5
   (shared mapper, so Excel and AXIOM imports read it the same way; an outgoing call stays
-  outgoing; `Rejected` or `Declined` with no Incoming direction stays unmapped, since it could be
-  an outgoing call the other side declined). (2) A phone text held twice in one UFDR
+  outgoing; an incoming call marked Blocked, Voicemail or Answered elsewhere has no direction,
+  as in LEAPP; `Rejected` or `Declined` with no Incoming direction stays unmapped, since it
+  could be an outgoing call the other side declined). (2) A phone text held twice in one UFDR
   (Google Messages' copy of a message-store row; the same message GUID in two iOS chats) imported
   as two messages, and when the two copies' text differed (the store's MMS emoji written `????`)
   the count check did not see them as look-alikes. A copy that says the same (sender and
   recipients, direction, text, attachments, time within 2 s, deleted state; neither carved,
   low-confidence or forwarded) is now imported once, with every copy's locator listed
-  (`ufdr.held_twice`) and taken back out of the counters; a chat left with only copies is
-  flagged. One that may be the same message but says something else, or the same in another
+  (`ufdr.held_twice`) and taken back out of the counters, flag counts and accounts (an
+  account only a dropped copy named is not stored); a third copy is held twice too; a chat left
+  with only copies is flagged. One that may be the same message but says something else, or the same in another
   record state, is imported, flagged `may_be_held_twice` and listed in `numbered_copy_records`, so a count
   over it never passes. `mabillon ufdr-check` reads call Type and Status on its own and checks
   each listed copy against the message kept. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
@@ -28,7 +30,7 @@
   runs on records patched to the new import: verdicts unchanged, 0 false Supported, 0 false
   Contradicted; 9 claims cite fewer copy rows, same outcomes. `make eval` unchanged (case01
   model-free 1.00, unreviewed 0.70, hostile pass, case02 aggregate 0.90, 0 false supported).
-  tests/test_import_traps.py (37 tests; the trap tests fail on main), ingest suites pass.
+  tests/test_import_traps.py (45 tests; the trap tests fail on main), ingest suites pass.
   Call length: an absent length is stored NULL, never 0, in every importer (tests); Android
   12/13 Reader writes no Duration on Missed and Rejected rows (NULL), iOS 15 writes 00:00:00 (0).
 - Open: Not compared with Cellebrite Reader's own counts (gate 5a still waived). Google

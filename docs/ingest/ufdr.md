@@ -92,8 +92,9 @@ unknown one); neither may be forwarded, carry an embedded message, be carved or 
 less than high confidence, since the kept row would not show it. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
 uncapped, with the locator of the message kept (`ufdr.held_twice`). What reading it added to
-the counters (direction, deleted state, no text) and the flag lists is taken back out, so they
-describe the messages imported. A chat whose every message is such a copy stays, empty, and is
+the counters (direction, deleted state, no text, attachment files), the flag counts and lists,
+and any account only it named is taken back out, so they describe the messages imported. A
+further copy with the same id is a copy of the message kept. A chat whose every message is such a copy stays, empty, and is
 flagged (`thread_holds_only_messages_held_twice`, attention, listing its first copy). A store row and its Google
 Messages copy pair once each, so a text really sent twice stays two messages. Only SMS, MMS and
 messages with a GUID or content:// id are compared; apps number messages per chat, so an app's

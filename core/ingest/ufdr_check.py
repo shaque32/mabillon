@@ -799,18 +799,23 @@ _UNANSWERED_STATUS = (
 )
 
 
+_NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+
+
 def call_direction(x: CallRec) -> str | None:
     """The direction a call's own fields state: Direction (else Type) Incoming, Outgoing or
     Missed; an Incoming call whose Type or Status says it was missed, declined or never
-    connected is missed. Rejected or Declined alone states none. None when nothing states
-    one."""
+    connected is missed; one they say was blocked, sent to voicemail or answered elsewhere
+    states none. Rejected or Declined alone states none. None when nothing states one."""
     stated = (x.direction or "").lower().split(" ")[0]
     if stated not in ("incoming", "outgoing", "missed"):
         return None
     if stated == "incoming":
-        for v in x.answered:
-            if re.sub(r"[\s_\-]+", "", (v or "").lower()).startswith(_UNANSWERED_STATUS):
-                return "missed"
+        squeezed = [re.sub(r"[\s_\-]+", "", (v or "").lower()) for v in x.answered]
+        if any(v.startswith(_UNANSWERED_STATUS) for v in squeezed):
+            return "missed"
+        if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
+            return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
     return stated
 
 
@@ -1001,6 +1006,12 @@ def _same_message(x: MessageRec, k: MessageRec) -> bool:
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and x.body == k.body
         and _number(x.sender) == _number(k.sender)
+        # stated recipients, by number; one with none stated is matched on its chat
+        and (
+            not x.recipients
+            or not k.recipients
+            or sorted(map(_number, x.recipients)) == sorted(map(_number, k.recipients))
+        )
         and x.attachments == k.attachments
         and gap <= 2
         and (dx is None or dk is None or dx == dk)

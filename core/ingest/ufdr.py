@@ -1221,6 +1221,16 @@ class _Copy:
 
 
 @dataclass(slots=True)
+class _Added:
+    """What reading and mapping one message that may be a copy added, taken back if dropped."""
+
+    counters: Counter[str]
+    unmapped: Counter[str]
+    flags: list[tuple[str, str]]  # (record type, flag reason)
+    accounts: list[str]  # accounts first made for it
+
+
+@dataclass(slots=True)
 class _Ident:
     """What _note_ident reads from a message for the copy match."""
 
@@ -1228,6 +1238,11 @@ class _Ident:
     kind: str  # its Type, else the model type, lower case
     state: str | None  # deleted state as written
     marked: bool  # see _Copy.marked
+
+
+def _kind(m: _Model) -> str:
+    """A message's Type, else its model type for a standalone SMS or MMS, lower case."""
+    return (m.text("type") or (m.type if m.type in ("SMS", "MMS") else "")).strip().lower()
 
 
 def _indexed(ident: str | None, kind: str) -> bool:
@@ -1352,6 +1367,9 @@ class _RecordMapper:
         # a thread whose every message was held twice is flagged (finish_held_twice)
         self.threads_kept: set[str] = set()
         self.threads_of_copies: dict[str, str] = {}
+        # what reading each such message's row added (_begin_row): counters, then its flags
+        self.row_added: dict[str, tuple[Counter[str], list[tuple[str, str]]]] = {}
+        self.row_flags: list[tuple[str, str]] | None = None
 
     def _repeat(self, table: str, m: _Model, locator: str) -> bool:
         """True for a message or call whose model id an earlier record already had: the same
@@ -1379,6 +1397,8 @@ class _RecordMapper:
         """A record the expert should open: counted per record type, first locators listed."""
         self.flag_counts.setdefault(table, Counter())[reason] += 1
         _listed(self.tables[table].flagged_locators, reason, locator)
+        if self.row_flags is not None:
+            self.row_flags.append((table, reason))
 
     # bookkeeping ---------------------------------------------------------
 
@@ -1651,7 +1671,7 @@ class _RecordMapper:
         starts = (len(w.messages), len(w.recipients), len(w.attachments))
         # what mapping each message that may be a copy added to the counters, so a dropped
         # copy is taken back out of them (_held_twice)
-        added: dict[str, tuple[Counter[str], Counter[str]]] = {}
+        added: dict[str, _Added] = {}
         plain: list[_ModelRow] = []
         for r in rows:
             meta = self.msg_ident.get(r.locator)
@@ -1662,15 +1682,20 @@ class _RecordMapper:
                 _messages(w, kind, plain, self.tctx[table], None)
                 plain = []
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
+            n_accounts = len(w.new_accounts)
             _messages(w, kind, [r], self.tctx[table], None)
-            added[r.locator] = (cov.counters - c0, cov.unmapped_direction_values - u0)
+            read, flags = self.row_added.pop(r.locator, (Counter(), []))
+            added[r.locator] = _Added(
+                (cov.counters - c0) + read,
+                cov.unmapped_direction_values - u0,
+                flags,
+                w.new_accounts[n_accounts:],
+            )
         if plain:
             _messages(w, kind, plain, self.tctx[table], None)
         self._held_twice(*starts, added)
 
-    def _held_twice(
-        self, m0: int, r0: int, a0: int, added: dict[str, tuple[Counter[str], Counter[str]]]
-    ) -> None:
+    def _held_twice(self, m0: int, r0: int, a0: int, added: dict[str, _Added]) -> None:
         """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
         recipients and attachments, and take it back out of the counters and flag lists;
         flag each that may be one but says something else."""
@@ -1704,6 +1729,10 @@ class _RecordMapper:
                 self._unmap(loc, meta, added.get(loc))
                 self.held_twice[loc] = hit.locator
                 self.threads_of_copies.setdefault(tid, loc)
+                # a further copy with this one's id is a copy of the message kept
+                for k in keys:
+                    if k[0] == "id" and hit not in self.copy_index.setdefault(k, []):
+                        self.copy_index[k].append(hit)
                 continue
             self.threads_kept.add(tid)
             if possible is not None:
@@ -1727,10 +1756,19 @@ class _RecordMapper:
             self.cov.forwarded_records[reason] = [x for x in mids if x not in drop]
         for mid in drop:
             self.cov.forwarded_from.pop(mid, None)
+        # an account first made for a dropped copy, which no message kept names, goes too
+        made = {a for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop for a in x.accounts}
+        if made:
+            used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
+            gone = made - used
+            for aid in gone:
+                w.accounts.pop(aid, None)
+                w.account_names.pop(aid, None)
+                w.owner_accounts.discard(aid)
+            w.new_accounts[:] = [a for a in w.new_accounts if a not in gone]
+            self.cov.counters["accounts_only_on_messages_held_twice"] += len(gone)
 
-    def _unmap(
-        self, loc: str, meta: _Ident, added: tuple[Counter[str], Counter[str]] | None
-    ) -> None:
+    def _unmap(self, loc: str, meta: _Ident, added: _Added | None) -> None:
         """Count a dropped copy as skipped, held twice, and take back what reading and mapping
         it added: its deleted state, the mapper's counters and any flag list naming it (a copy
         that is forwarded, carved or the like is never dropped, so those flags never name
@@ -1743,6 +1781,11 @@ class _RecordMapper:
         for listed in tc.flagged_locators.values():
             if loc in listed:
                 listed.remove(loc)
+        for table_, reason in added.flags if added else ():
+            counts = self.flag_counts[table_]
+            counts[reason] -= 1
+            if counts[reason] <= 0:
+                del counts[reason]
         if meta.state is not None:
             self.deleted_states[meta.state] -= 1
             if self.deleted_states[meta.state] <= 0:
@@ -1750,7 +1793,7 @@ class _RecordMapper:
         cov = self.cov
         for have, minus in zip(
             (cov.counters, cov.unmapped_direction_values),
-            added or (Counter(), Counter()),
+            (added.counters, added.unmapped) if added else (Counter(), Counter()),
             strict=True,
         ):
             for k, n in minus.items():
@@ -1770,9 +1813,11 @@ class _RecordMapper:
         self.threads_of_copies.clear()
 
     def _copy_party(self, aid: object) -> str | None:
+        """A party as the copy match compares it: its identifier (else name), or, with
+        neither, the account itself, so two unnamed parties are never taken for one."""
         if not isinstance(aid, str) or aid not in self.w.accounts:
             return None
-        return _party_key_for_copy(self.w.accounts[aid][2])
+        return _party_key_for_copy(self.w.accounts[aid][2]) or aid
 
     def _find_copy(
         self, keys: list[tuple[str, tuple[object, ...]]], me: _Copy
@@ -1836,6 +1881,7 @@ class _RecordMapper:
         that message's app and, outside a chat, its parties as the thread's participants, so it
         lands in the same thread; never its sender or direction."""
         table = "Chat" if chat is not None else "InstantMessage"
+        snap = self._begin_row(m) if embedded_in is None else None
         self._fields(table, "message", m)
         state = self._flags(table, m, locator, embedded_in)
         senders = [p for p, _r in _parties(m.models("from"))]
@@ -1872,11 +1918,26 @@ class _RecordMapper:
         if embedded_in is None:
             self._record_key(locator, m)
             self._note_ident(locator, m)
-        return _row(locator, values, parties, self.attachments(table, locator, m))
+        row = _row(locator, values, parties, self.attachments(table, locator, m))
+        self._end_row(locator, snap)
+        return row
+
+    def _begin_row(self, m: _Model) -> Counter[str] | None:
+        """For a message that may be a copy (_indexed): the counters before its row is read,
+        and from now its flags, so a dropped copy is taken back out of both (_unmap)."""
+        if not _indexed(m.text("identifier"), _kind(m)):
+            return None
+        self.row_flags = []
+        return Counter(self.cov.counters)
+
+    def _end_row(self, locator: str, snap: Counter[str] | None) -> None:
+        if snap is not None:
+            self.row_added[locator] = (self.cov.counters - snap, self.row_flags or [])
+            self.row_flags = None
 
     def _note_ident(self, locator: str, m: _Model) -> None:
         """What the copy match (_held_twice) needs that the mapped row does not keep."""
-        kind = (m.text("type") or (m.type if m.type in ("SMS", "MMS") else "")).strip().lower()
+        kind = _kind(m)
         marked = (
             _forwarded(m)
             or bool(m.models("embeddedinstantmessage"))
@@ -1885,6 +1946,7 @@ class _RecordMapper:
         self.msg_ident[locator] = _Ident(m.text("identifier"), kind, _deleted_state(m), marked)
 
     def sms_row(self, table: str, locator: str, m: _Model) -> _ModelRow:
+        snap = self._begin_row(m)
         self._fields(table, "message", m)
         state = self._flags(table, m, locator)
         senders = [p for p, _r in _parties(m.models("from"))]
@@ -1910,7 +1972,9 @@ class _RecordMapper:
         self._record_key(locator, m)
         self._note_ident(locator, m)
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
-        return _row(locator, values, parties, self.attachments(table, locator, m))
+        row = _row(locator, values, parties, self.attachments(table, locator, m))
+        self._end_row(locator, snap)
+        return row
 
     def attachments(self, table: str, locator: str, m: _Model) -> list[str]:
         """File names for the shared mapper, in order; the MIME type and SHA-256 of each go to

@@ -596,38 +596,45 @@ _NOT_ANSWERED = (
 )
 
 
+# An incoming call the phone never put through to its owner: blocked, sent to voicemail or
+# answered on another device. LEAPP imports these with direction unknown (core/ingest/leapp.py),
+# and so does this mapper: the value is listed as unmapped.
+_NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+
+
+def _squeezed(value: str) -> str:
+    return re.sub(r"[\s_\-]+", "", value.lower())
+
+
 def _not_answered(value: str) -> bool:
-    squeezed = re.sub(r"[\s_\-]+", "", value.lower())
-    return squeezed.startswith(_NOT_ANSWERED)
+    return _squeezed(value).startswith(_NOT_ANSWERED)
 
 
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
-    """Direction from the Direction, Type or Status column, in that order. An incoming call
-    whose Type or Status says it was missed, declined or never connected is a missed call, as
-    LEAPP reads Android's types 3 and 5 and iOS's unanswered incoming calls (core/ingest/
-    leapp.py). An outgoing call stays outgoing whatever its status: the phone placed it.
-    'Rejected' or 'Declined' with no Incoming direction stays unmapped: an export could use it
-    for an outgoing call the other side declined.
+    """Direction from the Direction, Type or Status column: the first that states one. An
+    incoming call whose other columns (in any order) say it was missed, declined or never
+    connected is a missed call, as LEAPP reads Android's types 3 and 5 and iOS's unanswered
+    incoming calls (core/ingest/leapp.py); one they say was blocked, sent to voicemail or
+    answered elsewhere has no direction, as in LEAPP. An outgoing call stays outgoing whatever
+    its status: the phone placed it. 'Rejected' or 'Declined' with no Incoming direction stays
+    unmapped: an export could use it for an outgoing call the other side declined.
     Returns (direction, unmapped raw value)."""
+    values = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
     unmapped = None
-    found: CallDirection | None = None
-    for f in ("direction", "type", "status"):
-        v = row.text(f)
-        if v is None:
-            continue
-        if found is CallDirection.INCOMING:
-            if _not_answered(v):
-                return CallDirection.MISSED, None
-            continue
+    for i, v in enumerate(values):
         d = _CALL_DIR.get(_first_word(v))
-        if d is CallDirection.INCOMING:
-            found = d
+        if d is None:
+            unmapped = unmapped or v
             continue
-        if d is not None:
+        if d is not CallDirection.INCOMING:
             return d, None
-        unmapped = unmapped or v
-    if found is not None:
-        return found, None
+        others = [o for j, o in enumerate(values) if j != i]
+        if any(_not_answered(o) for o in others):
+            return CallDirection.MISSED, None
+        held = next((o for o in others if _squeezed(o).startswith(_NOT_PUT_THROUGH)), None)
+        if held is not None:
+            return None, held
+        return CallDirection.INCOMING, None
     return None, unmapped
 
 
