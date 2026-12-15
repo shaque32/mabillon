@@ -715,3 +715,201 @@ def test_a_call_naming_no_party_is_kept_and_counted_for_the_expert(tmp_path):
     shown = " ".join(i.plain for i in coverage.summary(conn, "u1").attention)
     assert "name no party at all" in shown
     assert "naming a party without saying whether it called" in shown
+
+
+# ---------------------------------------------------------------- 2e. CodeRabbit round 4 (#297)
+
+
+def _att(name: str | None = None, path: str | None = None, mime: str = "image/jpeg") -> str:
+    parts = [field("Filename", name) if name else "", field("ContentType", mime)]
+    if path:
+        parts.append(field("attachment_extracted_path", path))
+    return model("Attachment", *parts)
+
+
+def _guid_att_msg(
+    guid: str,
+    ts: str,
+    *atts: str,
+    frm=JO,
+    source: str | None = "Native Messages",
+    direction: str | None = None,
+):
+    return model(
+        "InstantMessage",
+        field("Source", source) if source else "",
+        one("From", party(*frm)),
+        many("To", [party(*OWNER)]),
+        field("Body", "look"),
+        field("Identifier", guid),
+        ts_field("TimeStamp", ts),
+        field("Type", "IMessage"),
+        field("Direction", direction) if direction else "",
+        many("Attachments", list(atts), "Attachment"),
+        id=f"m{next(_ids)}",
+    )
+
+
+def test_a_dropped_copy_never_marks_an_account_as_the_phone_owner(tmp_path):
+    """The copy says Jo is the phone's owner; it is dropped, so Jo stays a non-owner and a
+    later message from Jo with no stated direction is not read as sent by the phone."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000011"
+    jo_owner = (JO[0], JO[1], True)
+    later = model(
+        "InstantMessage",
+        field("Source", "Native Messages"),
+        one("From", party(*JO)),
+        field("Body", "later"),
+        ts_field("TimeStamp", "2022-11-08T20:00:00.000+00:00"),
+        id=f"m{next(_ids)}",
+    )
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat("a", _guid_att_msg(guid, T1, direction="Incoming")),
+        _native_chat("b", _guid_att_msg(guid, T1B, frm=jo_owner, direction="Incoming"), later),
+    )
+    assert p["ufdr"]["held_twice"] == {"Chat[2]/Messages[1]": "Chat[1]/Messages[1]"}
+    (dev,) = conn.execute(
+        "SELECT device_id FROM accounts WHERE identifier = ? AND app = 'Native Messages'",
+        (JO[0],),
+    ).fetchone()
+    assert dev is None
+    (direction,) = conn.execute("SELECT direction FROM messages WHERE body = 'later'").fetchone()
+    assert direction == "incoming"  # never outgoing, as if the phone had sent it
+
+
+def test_a_copy_with_an_attachment_that_names_nothing_is_kept_and_flagged(tmp_path):
+    guid = "FCC6E2AA-C913-4988-9A00-000000000012"
+    conn, path, p = _import(
+        tmp_path,
+        _native_chat("a", _guid_att_msg(guid, T1)),
+        _native_chat("b", _guid_att_msg(guid, T1B, _att())),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+    flagged = _table(p, "Chat")["flagged_locators"]
+    assert flagged["may_be_held_twice"] == ["Chat[2]/Messages[1]"]
+    assert flagged["attachment_without_name"] == ["Chat[2]/Messages[1]"]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_store_row_pairs_with_the_copy_that_says_the_same(tmp_path):
+    """content://mms/48 saying A, store row 48 saying B, then content://mms/48 saying B: the
+    first pair only may be one message, so the B pair is still matched."""
+    mms = "content://mms/48"
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "48",
+            _text("A", T1, mms, "MMS"),
+            _text("B", T1, "48", "MMS"),
+            _text("B", T1B, mms, "MMS"),
+        ),
+    )
+    assert p["ufdr"]["held_twice"] == {"Chat[1]/Messages[3]": "Chat[1]/Messages[2]"}
+    assert len(_bodies(conn)) == 2
+
+
+def test_a_dropped_copy_never_takes_a_listed_place(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    monkeypatch.setattr(cellebrite_common, "MAX_LISTED", 2)
+    gone = _att("a.jpg", "files/gone.jpg")  # names a file the package does not hold: flagged
+    g = "FCC6E2AA-C913-4988-9A00-00000000002"
+    _conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "a",
+            _guid_att_msg(f"{g}1", T1, gone),
+            _guid_att_msg(f"{g}1", T1B, gone),  # a copy, dropped
+            _guid_att_msg(f"{g}2", T1, gone),
+        ),
+    )
+    assert p["ufdr"]["held_twice"] == {"Chat[1]/Messages[2]": "Chat[1]/Messages[1]"}
+    assert _table(p, "Chat")["flagged_locators"]["attachment_file_not_in_package"] == [
+        "Chat[1]/Messages[1]",
+        "Chat[1]/Messages[3]",
+    ]
+
+
+def test_an_app_user_id_is_compared_exactly_as_written(tmp_path):
+    """In an app that is not the phone's own messaging, '9195550100' and '19195550100' are
+    two user ids, not one phone number."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000013"
+    conn, _path, p = _import(
+        tmp_path,
+        _native_chat(
+            "a",
+            _guid_att_msg(guid, T1, frm=("9195550100", "A", False), source=None),
+            _guid_att_msg(guid, T1B, frm=("19195550100", "B", False), source=None),
+            app="Signal",
+        ),
+    )
+    assert len(_bodies(conn)) == 2 and p["ufdr"]["held_twice"] == {}
+
+
+def test_ufdr_check_reads_a_message_app_from_its_chat(tmp_path):
+    """The kept message states its Source, the copy takes it from its chat: one app."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000014"
+    _conn, path, p = _import(
+        tmp_path,
+        _native_chat("a", _guid_att_msg(guid, T1)),
+        _native_chat("b", _guid_att_msg(guid, T1B, source=None)),
+    )
+    assert len(p["ufdr"]["held_twice"]) == 1
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_resolves_attachment_names_and_compares_file_bytes(tmp_path, monkeypatch):
+    from core.ingest import ufdr
+
+    guid = "FCC6E2AA-C913-4988-9A00-000000000015"
+    xml = report_xml(
+        {
+            "Chat": [
+                _native_chat("a", _guid_att_msg(guid, T1, _att(None, "files/a.jpg"))),
+                _native_chat("b", _guid_att_msg(guid, T1B, _att("a.jpg", "other/a.jpg"))),
+            ]
+        }
+    )
+    same = write_package(tmp_path / "s.ufdr", xml, {"files/a.jpg": b"x", "other/a.jpg": b"x"})
+    d = ufdr_check.run(same).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["compared"] == 1 and d["differences"] == 0
+    # planted fault: the import holds a copy whose file has other bytes
+    monkeypatch.setattr(ufdr._Copy, "same_as", lambda self, o: True)
+    other = write_package(tmp_path / "o.ufdr", xml, {"files/a.jpg": b"x", "other/a.jpg": b"y"})
+    d = ufdr_check.run(other).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1
+
+
+def test_ufdr_check_never_matches_an_app_message_number_across_chats(tmp_path, monkeypatch):
+    """Planted fault: Telegram's message 5 in two chats listed as one message."""
+    from core.ingest import ufdr
+
+    def wrong(self, keys, me):
+        others = [c for v in self.copy_index.values() for c in v]
+        return (others[0] if others else None), None
+
+    monkeypatch.setattr(ufdr, "_indexed", lambda ident, kind: True)
+    monkeypatch.setattr(ufdr._RecordMapper, "_find_copy", wrong)
+    tg = [
+        _native_chat(c, _text("ok", t, "5", "Text"), app="Telegram")
+        for c, t in (("a", T1), ("b", T1B))
+    ]
+    path = write_package(tmp_path / "w.ufdr", report_xml({"Chat": tg}))
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1
+
+
+def test_ufdr_check_counts_a_listed_copy_that_was_imported_as_a_difference(tmp_path, monkeypatch):
+    path = write_package(
+        tmp_path / "i.ufdr", report_xml({"Chat": [_native_chat("a", _text("ok", T1))]})
+    )
+    monkeypatch.setattr(
+        ufdr_check, "_held_twice", lambda conn, src: {"Chat[1]/Messages[1]": "Chat[1]/Messages[1]"}
+    )
+    d = ufdr_check.run(path).shareable
+    (held,) = [c for c in d["checks"] if c["check"] == "held_twice"]
+    assert held["differ"] == 1

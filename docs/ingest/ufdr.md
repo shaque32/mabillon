@@ -85,9 +85,12 @@ Google Messages rows twice; iOS 15 writes each iMessage and SMS in two chats wit
 A later message is not imported when it is the same message as one already imported (the same
 GUID or content:// id; the same app message id in the same thread; Google Messages' copy and the
 store row it names; or, for an SMS store row with no id, Google Messages' SMS copy in the same
-thread) and says the same: sender and recipients (a phone number by its last ten digits, since
-the two stores write `+19195550100` and `9195550100`), direction, text, number of attachments,
-time within two seconds, and the same deleted state as written (an unknown state matches only an
+thread) and says the same: sender and recipients (on the phone's own messaging, a phone number
+by all its digits, a leading country code 1 dropped from an 11-digit number, since the two
+stores write `+19195550100` and `9195550100`; `09195550100` and `9195550100` stay two numbers;
+an e-mail address in any case; any other app's user id exactly as written), direction, text,
+attachments (each by name, MIME type and the SHA-256 of its file; a message with an attachment
+that names no file and no name is never dropped), time within two seconds, and the same deleted state as written (an unknown state matches only an
 unknown one); neither may be forwarded, carry an embedded message, be carved or be decoded with
 less than high confidence, since the kept row would not show it. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,

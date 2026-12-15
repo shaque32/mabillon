@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO
 from xml.parsers import expat
 
@@ -160,6 +160,11 @@ class _Frame:
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
     # attachment names and MIME types as written
     att_written: list[tuple[str, str | None]] = field(default_factory=list)
+    # each attachment's (name, path, file id, MIME type) as read, to resolve its name and file
+    # as the importer does (held copies)
+    att_full: list[tuple[str | None, str | None, str | None, str | None]] = field(
+        default_factory=list
+    )
     entries: list[str] = field(default_factory=list)
     user_ids: list[str] = field(default_factory=list)  # UserID entries, for a UserAccount
     msg_seen: Counter[str] = field(default_factory=Counter)
@@ -225,6 +230,13 @@ class MessageRec:
     body_written: bool = False  # a body field is there, even an empty one
     # carved, and decoding confidence stated and not High: the marks the importer flags
     recovery: tuple[bool, bool] = (False, False)
+    att_full: list[tuple[str | None, str | None, str | None, str | None]] = field(
+        default_factory=list
+    )
+    # each attachment as (name, its file's path in the package or None, MIME type), the name
+    # read as the importer reads it: the stated name, else the file name of its path ("" when
+    # it has neither), set when the read ends
+    att_resolved: tuple[tuple[str, str | None, str | None], ...] = ()
 
 
 @dataclass
@@ -254,6 +266,9 @@ class Tally:
 
     def __init__(self, members: set[str]) -> None:
         self.members = members  # lowercased package member paths, for attachment files
+        # SHA-256 of each package file an attachment of a held copy or its kept message names,
+        # read by run() from the package itself (lowercased member path -> hex digest)
+        self.file_digests: dict[str, str] = {}
         self.path: list[str] = []
         self.attr_stack: list[dict[str, str]] = []
         self.frames: list[_Frame] = []
@@ -509,6 +524,9 @@ class Tally:
             # name and MIME type as written: the importer stores both for the record
             written = _first_raw(f.fields, ATT_NAME) or ""
             parent.att_written.append((written, _first_raw(f.fields, ufdr.ATT_MIME_FIELDS)))
+            parent.att_full.append(
+                (name, path, f.attrs.get("file_id"), _first_raw(f.fields, ufdr.ATT_MIME_FIELDS))
+            )
             return
         if parent is not None and holder == "messageextradata":
             # labels the importer reads to mark its message forwarded
@@ -632,6 +650,7 @@ class Tally:
             state=_state(f),
             att_refs=list(f.attachments),
             att_written=tuple(sorted(f.att_written, key=repr)),
+            att_full=list(f.att_full),
             ident=_text(f.fields.get("identifier")),
             body_written=body is not None,
             parties_written=(
@@ -659,6 +678,13 @@ class Tally:
                 1 for (named, _p, _f), p in zip(x.att_refs, paths, strict=True) if named or p
             )
             x.attachment_files = sum(1 for p in paths if p and _member(p) in self.members)
+            resolved = []
+            for name, path, fid, mime in x.att_full:
+                p = path or (self.tagged_paths.get(fid) if fid else None)
+                n = name or (PurePosixPath(p.strip().replace("\\", "/")).name if p else "")
+                member = _member(p) if p and _member(p) in self.members else None
+                resolved.append((" ".join(n.splitlines()).strip(), member, mime))
+            x.att_resolved = tuple(resolved)
 
     def _call(self, f: _Frame) -> None:
         if f.locator is None:
@@ -1009,21 +1035,66 @@ def _norm_state(state: str | None) -> str | None:
     return state.strip().lower() if state is not None else None
 
 
-def _same_message(x: MessageRec, k: MessageRec) -> bool:
+_GUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+
+
+def _chat_of(locator: str) -> str:
+    """The chat a message sits in ('Chat[3]' for 'Chat[3]/Messages[17]'), '' for a message
+    outside any chat."""
+    head, sep, _ = locator.rpartition("/Messages[")
+    return head if sep else ""
+
+
+def _thread_of(t: Tally, x: MessageRec) -> str:
+    """The conversation a message is filed in: its chat's stated Id (two chats with one Id are
+    one conversation, as Android 13 writes a store chat and its Google Messages twin), else the
+    chat itself."""
+    chat = _chat_of(x.locator)
+    cid = (t.chat_context.get(chat) or (None, None))[1]
+    return f"id:{cid.strip()}" if isinstance(cid, str) and cid.strip() else f"chat:{chat}"
+
+
+def _app_of(t: Tally, x: MessageRec) -> str | None:
+    """The app the importer files a message under: its own Source, else its chat's."""
+    own = (x.meta_written[:1] or (None,))[0]
+    if own is not None and own.strip():
+        return own.strip()
+    chat = (t.chat_context.get(_chat_of(x.locator)) or (None,))[0]
+    return chat.strip() if isinstance(chat, str) and chat.strip() else None
+
+
+def _att_signature(t: Tally, x: MessageRec) -> tuple[object, ...] | None:
+    """Each attachment as (name, MIME type, SHA-256 of its file or None), sorted; None when
+    one has no name and no file, which no copy match can compare."""
+    out = []
+    for name, member, mime in x.att_resolved:
+        if not name:
+            return None
+        out.append((name, mime, t.file_digests.get(member) if member else None))
+    return tuple(sorted(out, key=repr))
+
+
+def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
     """Whether two messages in report.xml say the same, as a copy must (see compare)."""
     tx, tk = iso_utc(x.ts_raw), iso_utc(k.ts_raw)
     if tx is None or tk is None:
         return False
     gap = abs((datetime.fromisoformat(tx[:-1]) - datetime.fromisoformat(tk[:-1])).total_seconds())
     dx, dk = message_direction(x), message_direction(k)
+    # a message number that is not a GUID or a content:// row is the app's own, per
+    # conversation: it names one message only within it (CodeRabbit on #297)
+    ids = (x.ident or "", k.ident or "")
+    scoped = not any(_GUID.fullmatch(i) or _STORE_ROW.fullmatch(i) for i in ids)
+    sig_x = _att_signature(t, x)
     return (
         # the record state and recovery marks are evidence: a copy that differs in them, or
         # was recovered by carving or decoded with less than high confidence, is kept
         _norm_state(x.state) == _norm_state(k.state)
         and x.recovery == k.recovery == (False, False)
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
-        and x.meta_written[:1] == k.meta_written[:1]  # the same app
+        and _app_of(t, x) == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x.ident, k.ident)
+        and (not scoped or x.ident is None or _thread_of(t, x) == _thread_of(t, k))
         and x.body == k.body
         and _number(x.sender) == _number(k.sender)
         # stated recipients, by number; one with none stated is matched by app and id
@@ -1032,9 +1103,9 @@ def _same_message(x: MessageRec, k: MessageRec) -> bool:
             or not k.recipients
             or sorted(map(_number, x.recipients)) == sorted(map(_number, k.recipients))
         )
-        and x.attachments == k.attachments
-        and x.att_written == k.att_written
-        and x.attachment_files == k.attachment_files
+        # attachments by name as the importer reads it, MIME type and the file's own bytes
+        and sig_x is not None
+        and sig_x == _att_signature(t, k)
         and gap <= 2
         and (dx is None or dk is None or dx == dk)
     )
@@ -1300,20 +1371,30 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         if (want := t.user_accounts.get(loc)) is not None:
             acct_ident.see(ident == want, loc)
     # A message the import lists as held twice (not imported; the same message as one it did
-    # import) must say what that message says here, read on its own: text, sender, time within
-    # two seconds, number of attachments, and the direction when both state one. Each that
-    # does counts as imported once; one that does not is missing.
+    # import) must say what that message says here, read on its own: app, id, text, sender and
+    # recipients, record state, time within two seconds, each attachment's name, MIME type and
+    # file bytes, and the direction when both state one. Each that does counts as imported
+    # once; one that does not, or that is not in the package or was imported after all, is a
+    # difference.
     held = check(
         "messages",
         "held_twice",
-        "a message the import lists as held twice says what the message it kept says (text,"
-        " sender, time within 2 s, attachments, stated direction)",
+        "a message the import lists as held twice is in the package, not imported, and says"
+        " what the message it kept says (app, id, text, sender, recipients, record state, time"
+        " within 2 s, attachment names, MIME types and file bytes, stated direction)",
     )
     for copy, kept in _held_twice(conn, src).items():
         x, k = t.messages.get(copy), t.messages.get(kept)
-        if x is None or copy in db_msgs:
-            continue  # not one of the package's messages, or imported after all: counted below
-        ok = k is not None and kept in db_msgs and _same_message(x, k)
+        # a listed copy that is not one of the package's messages, or that was imported after
+        # all, is a difference too: a zero-difference run then means every listed entry was
+        # checked (CodeRabbit on #297)
+        ok = (
+            x is not None
+            and copy not in db_msgs
+            and k is not None
+            and kept in db_msgs
+            and _same_message(t, x, k)
+        )
         held.see(ok, copy)
         if ok:
             t.repeats.add(copy)
@@ -1367,6 +1448,28 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
 # ---------------------------------------------------------------- running it
 
 
+def _hash_held_files(package: Path, t: Tally, held: dict[str, str]) -> None:
+    """SHA-256 of each package file an attachment of a listed held copy, or of the message it
+    kept, names: read here from the package, never from the import (CodeRabbit on #297)."""
+    want = {
+        member
+        for loc in {*held, *held.values()}
+        if (x := t.messages.get(loc)) is not None
+        for _n, member, _m in x.att_resolved
+        if member
+    }
+    if not want:
+        return
+    with open_input(package) as raw, zipfile.ZipFile(raw) as z:
+        for info in z.infolist():
+            if not info.is_dir() and (m := _member(info.filename)) in want:
+                h = hashlib.sha256()
+                with z.open(info) as f:
+                    for chunk in iter(lambda f=f: f.read(1 << 20), b""):
+                        h.update(chunk)
+                t.file_digests[m] = h.hexdigest()
+
+
 def run(package: Path, sample_size: int = 20, date_order: str | None = None) -> Result:
     """Check one UFDR package. Raises ValueError only when it is not a readable UFDR at all."""
     with open_input(package) as raw:
@@ -1393,6 +1496,7 @@ def run(package: Path, sample_size: int = 20, date_order: str | None = None) -> 
         coverage = json.loads(row[0]) if row else {}
     except ValueError as e:
         import_error = str(e)
+    _hash_held_files(package, tally, _held_twice(conn, SOURCE_ID))
     counts, checks = compare(tally, conn, SOURCE_ID)
     sample = _sample(tally, conn, SOURCE_ID, sample_size)
     conn.close()

@@ -1228,8 +1228,9 @@ class _Added:
 
     counters: Counter[str]
     unmapped: Counter[str]
-    flags: list[tuple[str, str]]  # (record type, flag reason)
+    flags: list[tuple[str, str, str]]  # (record type, flag reason, locator), listed if kept
     accounts: list[str]  # accounts first made for it
+    owners: list[str]  # accounts it first marked as the phone owner's
 
 
 @dataclass(slots=True)
@@ -1303,19 +1304,29 @@ def _lookup_keys(keys: list[_CopyKey]) -> list[_CopyKey]:
 _PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
 
 
-def _party_key_for_copy(ident: str | None) -> str | None:
-    """An account's identifier as the copy match compares it: a phone number by its digits, with
-    a leading country code 1 dropped from an 11-digit number ('+19195550100' and '9195550100'
-    are one number; the two stores of one Android phone write them both ways), anything else as
-    written, lower case."""
+# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail. Any
+# other app's identifiers are opaque ids, compared exactly as written (CodeRabbit on #297).
+_PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
+
+
+def _party_key_for_copy(ident: str | None, app: str | None = None) -> str | None:
+    """An account's identifier as the copy match compares it. On the phone's own messaging
+    (_PHONE_TEXT_APPS): a phone number by its digits, with a leading country code 1 dropped
+    from an 11-digit number ('+19195550100' and '9195550100' are one number; the two stores of
+    one Android phone write them both ways), an e-mail address in lower case. Anything else,
+    and any other app's identifier, exactly as written."""
     if ident is None:
         return None
+    if (app or "").strip().lower() not in _PHONE_TEXT_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
     if _PHONE_RE.fullmatch(ident.strip()):
         digits = re.sub(r"\D", "", ident)
         # only a North American number with and without its country code 1 is one number;
         # two numbers that merely end alike never are
         return digits[1:] if len(digits) == 11 and digits[0] == "1" else digits
-    return ident.strip().lower()
+    return ident
 
 
 def _utc(value: object) -> datetime | None:
@@ -1373,8 +1384,11 @@ class _RecordMapper:
         self.threads_kept: set[str] = set()
         self.threads_of_copies: dict[str, str] = {}
         # what reading each such message's row added (_begin_row): counters, then its flags
-        self.row_added: dict[str, tuple[Counter[str], list[tuple[str, str]]]] = {}
-        self.row_flags: list[tuple[str, str]] | None = None
+        self.row_added: dict[str, tuple[Counter[str], list[tuple[str, str, str]]]] = {}
+        self.row_flags: list[tuple[str, str, str]] | None = None
+        # messages with an attachment that names no file and no name: no copy match can
+        # compare it, so such a message is never dropped as a copy (CodeRabbit on #297)
+        self.att_unrepresented: set[str] = set()
 
     def _repeat(self, table: str, m: _Model, locator: str) -> bool:
         """True for a message or call whose model id an earlier record already had: the same
@@ -1399,11 +1413,15 @@ class _RecordMapper:
             self.cov.counters["picture_entries_not_identifiers"] += n
 
     def _flag(self, table: str, reason: str, locator: str) -> None:
-        """A record the expert should open: counted per record type, first locators listed."""
+        """A record the expert should open: counted per record type, first locators listed. A
+        message that may be dropped as a copy lists its locator only once it is kept
+        (_held_twice), so a dropped copy never takes one of the listed places (CodeRabbit on
+        #297)."""
         self.flag_counts.setdefault(table, Counter())[reason] += 1
-        _listed(self.tables[table].flagged_locators, reason, locator)
         if self.row_flags is not None:
-            self.row_flags.append((table, reason))
+            self.row_flags.append((table, reason, locator))
+        else:
+            _listed(self.tables[table].flagged_locators, reason, locator)
 
     # bookkeeping ---------------------------------------------------------
 
@@ -1673,32 +1691,39 @@ class _RecordMapper:
         tc.rows_imported += n
         w = self.w
         cov = self.cov
-        starts = (len(w.messages), len(w.recipients), len(w.attachments))
-        # what mapping each message that may be a copy added to the counters, so a dropped
-        # copy is taken back out of them (_held_twice)
-        added: dict[str, _Added] = {}
         plain: list[_ModelRow] = []
+
+        def map_plain() -> None:
+            if plain:
+                starts = (len(w.messages), len(w.recipients), len(w.attachments))
+                _messages(w, kind, plain, self.tctx[table], None)
+                self._held_twice(*starts, {})
+                plain.clear()
+
         for r in rows:
             meta = self.msg_ident.get(r.locator)
             if meta is None or not _indexed(meta.ident, meta.kind):
                 plain.append(r)
                 continue
-            if plain:
-                _messages(w, kind, plain, self.tctx[table], None)
-                plain = []
+            map_plain()
+            # A message that may be a copy is mapped and kept or dropped before the next row
+            # is mapped: what it added (counters, accounts, an account it marked as the phone
+            # owner's) is taken back before any later message reads it (CodeRabbit on #297).
+            starts = (len(w.messages), len(w.recipients), len(w.attachments))
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
+            owners0 = set(w.owner_accounts)
             _messages(w, kind, [r], self.tctx[table], None)
             read, flags = self.row_added.pop(r.locator, (Counter(), []))
-            added[r.locator] = _Added(
+            added = _Added(
                 (cov.counters - c0) + read,
                 cov.unmapped_direction_values - u0,
                 flags,
                 w.new_accounts[n_accounts:],
+                sorted(w.owner_accounts - owners0),
             )
-        if plain:
-            _messages(w, kind, plain, self.tctx[table], None)
-        self._held_twice(*starts, added)
+            self._held_twice(*starts, {r.locator: added})
+        map_plain()
 
     def _held_twice(self, m0: int, r0: int, a0: int, added: dict[str, _Added]) -> None:
         """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
@@ -1729,8 +1754,10 @@ class _RecordMapper:
                 tuple(sorted(atts.get(mid, ()), key=repr)),
                 frozenset(self._copy_party(a) for a in recips.get(mid, ())),
                 meta.state.strip().lower() if meta.state is not None else None,
-                meta.marked, bool(ident and ident.startswith("content://")), tid,
+                meta.marked or loc in self.att_unrepresented,
+                bool(ident and ident.startswith("content://")), tid,
             )  # fmt: skip
+            self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
             hit, possible = self._find_copy(keys, me)
             if hit is not None:
@@ -1748,6 +1775,8 @@ class _RecordMapper:
                         self.copy_index[k].append(hit)
                 continue
             self.threads_kept.add(tid)
+            for table_, reason, loc_ in added[loc].flags if loc in added else ():
+                _listed(self.tables[table_].flagged_locators, reason, loc_)
             if possible is not None:
                 self._flag(loc.split("[", 1)[0], "may_be_held_twice", loc)
                 self.cov.numbered_copy_records += [possible.mid, mid]
@@ -1768,7 +1797,15 @@ class _RecordMapper:
         # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
         # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
-        made = {a for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop for a in x.accounts}
+        dropped = [x for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop]
+        # an account a dropped copy alone marked as the phone owner's is not the owner's
+        for aid in {a for x in dropped for a in x.owners}:
+            w.owner_accounts.discard(aid)
+            if aid in w.accounts:
+                loc_, app_, ident_, _dev, name_ = w.accounts[aid]
+                w.accounts[aid] = (loc_, app_, ident_, None, name_)
+            self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+        made = {a for x in dropped for a in x.accounts}
         if made:
             used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
             gone = made - used
@@ -1792,7 +1829,7 @@ class _RecordMapper:
         for listed in tc.flagged_locators.values():
             if loc in listed:
                 listed.remove(loc)
-        for table_, reason in added.flags if added else ():
+        for table_, reason, _loc in added.flags if added else ():
             counts = self.flag_counts[table_]
             counts[reason] -= 1
             if counts[reason] <= 0:
@@ -1828,7 +1865,8 @@ class _RecordMapper:
         neither, the account itself, so two unnamed parties are never taken for one."""
         if not isinstance(aid, str) or aid not in self.w.accounts:
             return None
-        return _party_key_for_copy(self.w.accounts[aid][2]) or aid
+        acc = self.w.accounts[aid]
+        return _party_key_for_copy(acc[2], acc[1]) or aid
 
     def _find_copy(
         self, keys: list[tuple[str, tuple[object, ...]]], me: _Copy
@@ -1848,9 +1886,9 @@ class _RecordMapper:
                 if possible is None and (k[0] != "text" or c.same_words(me)):
                     # the same id or store row saying something else, or the same words in
                     # another record state
+                    # it does not use up the store row's one pairing: only a confirmed copy does
+                    # (CodeRabbit on #297)
                     possible = c
-                    if k[0] == "row":
-                        c.matched = me.matched = True
         return None, possible
 
     # chats ---------------------------------------------------------------
@@ -2007,6 +2045,7 @@ class _RecordMapper:
             if not name:
                 self.cov.counters["attachments_without_name_or_file"] += 1
                 self._flag(table, "attachment_without_name", locator)
+                self.att_unrepresented.add(locator)
                 continue
             name = " ".join(name.splitlines()).strip()
             sha = None

@@ -56,7 +56,8 @@ _SKIP_REASON_WORDS = {
     "held_twice": (
         "repeated a message already imported: the same message id, or Google Messages' copy of "
         "a row in the phone's message store, with the same sender, direction, text, recipients, "
-        "number of attachments and record state within two seconds. The first one was imported"
+        "attachments (each by name, MIME type and file hash) and record state within two "
+        "seconds. The first one was imported"
     ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
