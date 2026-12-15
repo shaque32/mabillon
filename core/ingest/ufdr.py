@@ -70,7 +70,9 @@ from core.ingest.source_file import require_sha256
 from core.review import audit_log
 
 IMPORTER_NAME = "ufdr"
-IMPORTER_VERSION = "0.3.2"  # 0.3.2: records the format check (core/ingest/tested.py)
+# 0.3.2: records the format check (core/ingest/tested.py). 0.3.3: logs import.rows, a digest of
+# the rows it wrote (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.3.3"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"

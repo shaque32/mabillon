@@ -225,3 +225,59 @@ def test_a_scope_cannot_leave_out_rows_it_ships_whole(everything, table, include
     edited = _rebuilt(files, name, files[name])
     found = [f for f in verify_data(edited) if f.level == FAIL]
     assert any(f.check == "scope" and "ships whole" in f.detail for f in found), found
+
+
+def test_a_forged_source_with_no_import_in_the_log_fails(everything):
+    """A tamperer adds a phone, its device, a thread and a message, with nothing in the audit
+    log: that is no legacy source, so verify fails it, not notes it (Grok on #299)."""
+    files = _files(everything)
+    manifest = json.loads(files[export.MANIFEST])
+    forged: dict[str, dict] = {}
+    for table in ("sources", "devices", "threads", "messages"):
+        name = f"{export.TABLES}{table}.jsonl"
+        lines = files[name].decode("utf-8").splitlines()
+        rows = [json.loads(x) for x in lines]
+        src = (
+            rows[0]
+            if table == "sources"
+            else next(r for r in rows if r.get("source_id") == forged["sources"]["was"])
+        )
+        row = dict(src)
+        row["id"] = f"{src['id']}-forged"
+        if table == "sources":
+            forged["sources"] = {"was": src["id"], "id": row["id"]}
+        else:
+            row["source_id"] = forged["sources"]["id"]
+        if table == "threads":
+            forged["threads"] = {"id": row["id"]}
+        if table == "messages":
+            row["thread_id"] = forged["threads"]["id"]
+            row["body"] = "FORGED MESSAGE"
+        lines.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
+        files[name] = ("\n".join(lines) + "\n").encode("utf-8")
+        manifest["files"][name]["sha256"] = hashlib.sha256(files[name]).hexdigest()
+    files[export.MANIFEST] = json.dumps(manifest).encode()
+    name = f"{export.TABLES}messages.jsonl"
+    found = [f for f in verify_data(_rebuilt(files, name, files[name])) if f.level == FAIL]
+    assert any(
+        f.check == "import rows" and "no import of it is in the log" in f.detail for f in found
+    ), found
+
+
+def test_a_line_separator_inside_a_text_exports_and_verifies(tmp_path):
+    """Phone text can hold U+2028: the bundle's JSONL is split only at "\\n", so a text holding
+    one exports and verifies clean (export raised JSONDecodeError; Grok on #299)."""
+    conn = _build(tmp_path / "case01.db", START)
+    add_exhibit(
+        conn,
+        "Government Exhibit 5",
+        'Telegram chat, Item 1\n3/12/2026 8:11 PM @northstar: "one two three\x85"\n',
+        ExcerptSplit.LINE,
+        EXPERT,
+        clock=lambda: LATER,
+    )
+    data = _export(conn, tmp_path).read_bytes()
+    conn.close()
+    assert " " in _files(data)[f"{export.TABLES}exhibits.jsonl"].decode("utf-8")
+    assert not [f for f in verify_data(data) if f.level == FAIL]
+    assert export.jsonl_lines('{"a": "x y"}\n{"b": 1}\n') == ['{"a": "x y"}', '{"b": 1}']

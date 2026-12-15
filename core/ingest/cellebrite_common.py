@@ -33,8 +33,9 @@ from core.review import audit_log
 
 # 0.3.1: devices.timezone holds only the summary's Device time zone, never the report's display
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
-# (core/ingest/tested.py).
-IMPORTER_VERSION = "0.3.2"
+# (core/ingest/tested.py). 0.3.3: logs import.rows, a digest of the rows it wrote
+# (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.3.3"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)

@@ -136,8 +136,9 @@ from core.review import audit_log
 # 0.2.0 (#104): the audit log records cloud.received per hosted answer, and pipeline.claim and
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
 # claim_sha256, run_sha256) and decision times; each run's row stores this version, so a case
-# says which log format its runs wrote (core/bundle/verify.py).
-PIPELINE_VERSION = "0.2.0"
+# says which log format its runs wrote (core/bundle/verify.py). 0.2.1: pipeline.claim also
+# carries progress_sha256, a hash of the claim's run_claims row.
+PIPELINE_VERSION = "0.2.1"
 RUN_ACTION = "pipeline.run"
 # The screen's labeled count is rewritten at most this often. Each write is a commit, and with a
 # fast labeler (model-free, rules-only, tests) per-item commits cost more than the labels did.

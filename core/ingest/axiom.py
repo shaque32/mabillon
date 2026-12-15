@@ -75,8 +75,9 @@ from core.review import audit_log
 
 IMPORTER_NAME = "axiom"
 # 0.2.0: forwarded and quoted messages marked, copies imported. 0.2.1: records the format
-# check (core/ingest/tested.py).
-IMPORTER_VERSION = "0.2.1"
+# check (core/ingest/tested.py). 0.2.2: logs import.rows, a digest of the rows it wrote
+# (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.2.2"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"

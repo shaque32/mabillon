@@ -803,6 +803,13 @@ def _jsonl(rows: list[dict[str, Any]]) -> bytes:
     return ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
 
 
+def jsonl_lines(text: str) -> list[str]:
+    """A JSONL file's lines, split only at "\n" as _jsonl writes them: a U+2028, U+2029 or
+    U+0085 a message holds stays inside its JSON string (str.splitlines splits there)."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def load(files: dict[str, bytes]) -> sqlite3.Connection:
     """A database in memory holding a bundle's tables (tables/<t>.jsonl), as core/bundle/
     verify.py loads them: foreign keys off while loading. Raises on a row that does not fit."""
@@ -810,7 +817,11 @@ def load(files: dict[str, bytes]) -> sqlite3.Connection:
     apply_schema(conn)
     conn.execute("PRAGMA foreign_keys = OFF")
     for table, cols in schema_tables():
-        rows = [json.loads(line) for line in files[f"{TABLES}{table}.jsonl"].decode().splitlines()]
+        name = f"{TABLES}{table}.jsonl"
+        try:
+            rows = [json.loads(line) for line in jsonl_lines(files[name].decode("utf-8"))]
+        except ValueError as err:  # UnicodeDecodeError included
+            raise ReviewError(f"the bundle's {name} cannot be read back ({err})") from err
         conn.executemany(
             f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",  # noqa: S608
             [tuple(r[c] for c in cols) for r in rows],

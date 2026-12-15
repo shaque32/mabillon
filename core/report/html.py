@@ -496,12 +496,14 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         # a lawyer's review is work product: it never reads as an expert's (the report raised
         # KeyError on it; fidelity validation 2026-12-15). `who` is "counsel:<name>", as an
         # expert's is "expert:<name>".
+        # the lawyer's reason quoted as theirs, as the screen's review_words does, so it never
+        # runs into Mabillon's words (Grok on #299)
+        words = f": \u201c{said(reason)}\u201d" if reason and str(reason).strip() else ""
         if status == "counsel_accepted":
             return (
-                f"Accepted by {e(who)}: {said(reason)} Counsel's work product, not "
-                "confirmed by an expert."
+                f"Accepted by {e(who)} (counsel's work product, not confirmed by an expert){words}"
             )
-        return f"Reopened by {e(who)}: {said(reason)}"
+        return f"Reopened by {e(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {e(reason)}{tail}"

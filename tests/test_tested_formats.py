@@ -100,7 +100,7 @@ def test_a_ufdr_import_records_its_report_version_and_gets_its_notice(tmp_path, 
     assert check is not None and check.notice == expected
     assert check.tested == (version == "7.48")
     cov = coverage.load(conn, "u1")
-    assert cov is not None and cov.importer_version == "0.3.2"
+    assert cov is not None and cov.importer_version == "0.3.3"
     recorded = cov.payload["format_check"]
     assert recorded["stated_version"] == version and recorded["tested"] == check.tested
     assert recorded["format"] == "Cellebrite UFDR" and recorded["notice"] == expected

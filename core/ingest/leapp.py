@@ -110,7 +110,8 @@ from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
 
 IMPORTER_NAME = "leapp"
-IMPORTER_VERSION = "0.3.0"
+# 0.3.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
+IMPORTER_VERSION = "0.3.1"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"

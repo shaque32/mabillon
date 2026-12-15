@@ -396,7 +396,7 @@ def _tables(zf: zipfile.ZipFile, manifest: dict[str, Any], out: _Out) -> sqlite3
                 out.add(FAIL, "tables", f"{name} is missing")
                 continue
             rows = []
-            for n, line in enumerate(zf.read(name).decode("utf-8").splitlines(), 1):
+            for n, line in enumerate(export.jsonl_lines(zf.read(name).decode("utf-8")), 1):
                 row = json.loads(line)
                 if not isinstance(row, dict) or sorted(row) != sorted(cols):
                     out.add(FAIL, "tables", f"{name} line {n} does not have the schema's columns")
@@ -466,7 +466,9 @@ def _withheld(
     """withheld.jsonl: what a scoped bundle left out that the audit log names. A full bundle's
     is empty; a scoped one's names nothing the bundle also holds."""
     try:
-        lines = [json.loads(x) for x in zf.read(export.WITHHELD).decode("utf-8").splitlines()]
+        lines = [
+            json.loads(x) for x in export.jsonl_lines(zf.read(export.WITHHELD).decode("utf-8"))
+        ]
     except (ValueError, UnicodeDecodeError) as e:
         out.add(FAIL, "scope", f"{export.WITHHELD} cannot be read ({e})")
         return None
@@ -813,7 +815,26 @@ def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, A
             f"{export.WITHHELD} lists {table} rows of source {sid}, which no import digest names",
         )
         bad += 1
-    unbound = [sid for sid in stored if sid not in logged]
+    # A source with no digest was imported before this release, so its import is logged
+    # ("import", or the screen's "case.import"). One with neither is made up after the fact,
+    # unless it is a government document read before documents were logged (Grok on #299).
+    imported: set[str] = set()
+    for _s, _a, _c, act, p in _log(conn):
+        sid = p.get("source_id")
+        if act in ("import", "case.import") and isinstance(sid, str):
+            imported.add(sid)
+        elif act == "case.remove_file" and isinstance(sid, str):
+            imported.discard(sid)
+    documents = {
+        sid
+        for (sid,) in conn.execute("SELECT DISTINCT source_id FROM govdocs")
+        if not conn.execute("SELECT 1 FROM devices WHERE source_id = ?", (sid,)).fetchone()
+    }
+    for sid in stored:
+        if sid not in logged and sid not in imported and sid not in documents:
+            out.add(FAIL, "import rows", f"source {sid}: no import of it is in the log")
+            bad += 1
+    unbound = [sid for sid in stored if sid not in logged and (sid in imported or sid in documents)]
     if unbound:
         out.add(
             NOTE,
