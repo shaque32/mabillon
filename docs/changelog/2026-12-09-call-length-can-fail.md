@@ -17,7 +17,7 @@
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. No verdict rule, prompt, contract
   or schema changed.
-- Where: local patch stacked on PR #287 (baker/plans/v5-accuracy-patches/), not yet a PR.
+- Where: local only (patch stacked on PR #287 (baker/plans/v5-accuracy-patches/), not yet a PR).
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
   call in the window has another length; one party fails only with one phone searched; no call
   in the window never fails; five kinds of row keep it open, three never do) and
@@ -39,7 +39,12 @@
   inconclusive to fail with the wording Arsh approved on 2026-12-09 (labeled_by kept), in the
   signed sheet and its draft generator (`eval/synthetic/case02_assumptions.py`).
 - Open: a curated report may omit the call the claim describes; the policy fails it anyway and
-  the detail says so.
+  the detail says so. Unverified: a call answered somewhere other than this handset (a paired
+  device, carrier voicemail pickup, forwarding) may be logged on the phone as missed or with no
+  length; an "answered" claim about it then comes out contradicted when the log holds a length
+  under 1 s (a row with no length stays open). v6 bar 3 and the pilot closed-case tally measure
+  this. The policy also needs every importer to store a duration the source does not give as
+  NULL, never 0.
   Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
