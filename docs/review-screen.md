@@ -120,7 +120,11 @@ eval or re-decided.
    states beside the phone records' own timestamps and lists the differences first; the Gaps tab
    lists stretches with no messages or calls on each phone, app and thread. Both are derived by
    code, change no verdict, and appear in the report. Their two case settings (time tolerance,
-   shortest quiet stretch) are logged with your name. See [timeline.md](timeline.md).
+   shortest quiet stretch) are logged with your name. On screen each record reads in the
+   phone's local time with its file and Excel row; that time as the report prints it, the UTC
+   value Mabillon stores, the time as the source printed it and the record id are in the row's
+   "Exported values" fold.
+   See [timeline.md](timeline.md).
 8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
    the browser; the print layout is built in. **Audit log** verifies the hash chain.
 9. **Activity.** Every case page you open is written to the audit log as a page view: the time
