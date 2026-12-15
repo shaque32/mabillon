@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -33,6 +34,7 @@ from core.audit._llm_json import (
     run_json_call,
 )
 from core.audit._local_model import LocalModel, open_job_run
+from core.claims import guard
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
 
 PROMPT_FILE = "claims.md"
@@ -76,11 +78,9 @@ def quotes_in(text: str, paragraph: str) -> bool:
 
 
 _HANDLE = re.compile(r"@[\w.]*\w|\b[\w.+-]+@[\w-]+(?:\.\w+)+")
-_FILE_NAME = re.compile(
-    r"\b[\w-]+\.(?:jpe?g|png|heic|heif|gif|mp4|mov|webp|pdf|docx?|txt|opus|m4a|mp3|aac|amr|wav|3gp)\b",
-    re.IGNORECASE,
-)
-_NAME = re.compile(r"\b[A-Z][\w-]*(?:[.'’][A-Za-z][\w-]*)*")
+# any word in any script, with inner hyphens, apostrophes and dots ("O'Neil", "St.Clair");
+# it is a name when it has an upper-case letter anywhere ("Émile", "Иван", "iMessage")
+_WORD = re.compile(r"(?<![\w])[^\W\d_][\w-]*(?:[.'’][^\W\d_][\w-]*)*")
 _SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|\(\s*)$")
 # words a claim may open a sentence with in capitals though its paragraph never writes them;
 # any other word opening a sentence is checked like a name ("REYES sent ...")
@@ -94,13 +94,16 @@ _OPENERS = frozenset(
 
 
 def names_not_in(text: str, paragraph: str) -> list[str]:
-    """The names a claim writes that its paragraph does not: handles and email addresses, file
-    names, and capitalized or all-capitals words (people, accounts, apps, phones, months), also
-    at the start of a sentence unless the word is a common opener ("On", "The", "After").
-    Compared case-insensitively with spacing folded; quoted words are left to quotes_in. A
+    """The names a claim writes that its paragraph does not: handles, email addresses,
+    underscore accounts and file names (every account or file anchor the Accept all guard
+    counts), and words with an upper-case letter in any script (people, accounts, apps, phones,
+    months: "REYES", "Émile", "Иван", "iMessage"), also at the start of a sentence unless the
+    word is a common opener ("On", "The", "After"). Both texts are NFKC-normalized, then
+    compared case-insensitively with spacing folded; quoted words are left to quotes_in. A
     claim never names a party, account, app or file the document did not write (Grok review
-    of #305: an invented name passed extraction and the Accept all guard)."""
-    para = _plain(paragraph).casefold()
+    of #305, rounds 1 and 2: an invented name passed extraction and the Accept all guard)."""
+    para = _plain(unicodedata.normalize("NFKC", paragraph)).casefold()
+    text = unicodedata.normalize("NFKC", text)
     rest = _SINGLE_QUOTE.sub(" ", _CLAIM_QUOTE.sub(" ", text))
 
     def written(word: str) -> bool:
@@ -108,13 +111,19 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
         return re.search(rf"(?<![\w@]){re.escape(w)}(?![\w])", para) is not None
 
     out: list[str] = []
-    for m in (*_HANDLE.finditer(rest), *_FILE_NAME.finditer(rest)):
-        if not written(m.group(0)):
-            out.append(m.group(0))
-    rest = _FILE_NAME.sub(" ", _HANDLE.sub(" ", rest))
-    for m in _NAME.finditer(rest):
+    # every token the Accept all guard counts as an account or file anchor (its own patterns,
+    # so the two cannot drift apart: "northstar_ops", "dave_92"), plus dotted handles; a
+    # document label with no lower-case letter ("TARGET_PHONE") is checked below as a name
+    # (each checked token is blanked before the next pattern runs, so a file name's stem is
+    # not read again as an account)
+    for pat in (_HANDLE, guard._FILE, guard._ACCOUNT):
+        for m in pat.finditer(rest):
+            if not guard._labels_only(m.group(0)) and not written(m.group(0)):
+                out.append(m.group(0))
+        rest = pat.sub(lambda m: m.group(0) if guard._labels_only(m.group(0)) else " ", rest)
+    for m in _WORD.finditer(rest):
         word = re.sub(r"['’]s$", "", m.group(0)).rstrip(".")
-        if len(word) < 2:
+        if len(word) < 2 or not any(ch.isupper() for ch in word):
             continue
         if word.casefold() in _OPENERS and _SENTENCE_START.search(rest[: m.start()]):
             continue

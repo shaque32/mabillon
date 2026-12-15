@@ -28,9 +28,15 @@
   same 1,026 proposals, (3) drops 4 (all "Items" opening a sentence whose paragraph says it
   otherwise; none counted toward a gold claim, and the check's coverage rescore finds the same
   gold claims without them, so the B1 cost is 0 on the code matcher) and (4) drops 0.
+  After Grok round 2: (3) also checks every token the Accept all guard counts as an account or
+  file anchor, with the guard's own patterns (an underscore account such as "northstar_ops"
+  written without "@"; a document label with no lower-case letter is checked as a name), and a
+  name is any word with an upper-case letter in any script ("Émile", "Иван", inner capitals as
+  in "iMessage"), with claim and paragraph NFKC-normalized before comparing. On the same 1,026
+  proposals it drops the same 4 and nothing more.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 79 passed,
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 88 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
   kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.

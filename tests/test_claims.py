@@ -239,3 +239,71 @@ def test_an_unclosed_or_single_quoted_invented_quote_is_dropped():
     kept = [c.text for c in ex.extract([NAMED])]
     assert kept == ["PETROV's message to REYES came from the Item 1 phone."]
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 2
+
+
+# ---------------------------------------------------------------- Grok review of #305, round 2
+
+
+def test_an_underscore_account_the_paragraph_never_wrote_is_dropped():
+    """Without an "@", an invented account ("northstar_ops", "dave_92") passed the name check
+    while the Accept all guard counted it as the claim's own anchor (Grok round 2 on #305)."""
+    from core.claims import guard
+
+    invented = "PETROV sent REYES a message from Item 1 using northstar_ops."
+    assert guard.names_no_record(invented, ClaimType.COMMUNICATION) is False  # an anchor
+    ex, _ = extractor(_claims(invented, "PETROV sent REYES a message using the account dave_92."))
+    assert ex.extract([NAMED]) == []
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['northstar_ops']",
+        "name not in paragraph: ['dave_92']",
+    ]
+
+
+def test_an_underscore_account_the_paragraph_wrote_is_kept():
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:9",
+            "text": "9. On March 5, 2026, PETROV sent REYES a message as northstar_ops.",
+        }
+    )
+    kept = "PETROV sent REYES a message as northstar_ops."
+    ex, _ = extractor(_claims(kept))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert ex.drops == []
+
+
+def test_names_in_any_script_and_inner_capitals_are_checked():
+    """A name that does not open with an ASCII capital ("Émile", "Иван") or has an inner
+    capital ("iMessage") was never checked (Grok round 2 on #305)."""
+    ex, _ = extractor(
+        _claims(
+            "Émile sent REYES a message from Item 1.",
+            "Иван sent REYES a message from Item 1.",
+            "PETROV sent REYES a message from Item 1 on iMessage.",
+            "Émile sent REYES a message at 9:05 p.m.",
+        )
+    )
+    assert ex.extract([NAMED]) == []
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['Émile']",
+        "name not in paragraph: ['Иван']",
+        "name not in paragraph: ['iMessage']",
+        "name not in paragraph: ['Émile']",
+    ]
+
+
+def test_names_written_in_the_paragraph_in_the_same_script_are_kept():
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:10",
+            "text": "10. On March 5, 2026, Émile sent Иван a message on iMessage"
+            " from ＰＥＴＲＯＶ's phone.",
+        }
+    )
+    kept = [
+        "Émile sent Иван a message on iMessage.",
+        "ÉMILE sent ИВАН a message from PETROV's phone.",  # case-folded; NFKC on both sides
+    ]
+    ex, _ = extractor(_claims(*kept, span="sent"))
+    assert [c.text for c in ex.extract([para])] == kept
+    assert ex.drops == []
