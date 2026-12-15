@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
+    channel_maybe,
     channel_ok,
     incomplete,
     involves_all,
@@ -36,8 +37,11 @@ _QUALIFIED = re.compile(
 class WeekdayCheck(TemplateCheck):
     name = "weekday"
     # 1.0.2: curly quotes and runs of spaces fold (TEXT_MATCH). 1.0.3: a message with the words
-    # that names no sender or no receiver keeps it from passing (Greptile on #264).
-    version = "1.0.3"
+    # that names no sender or no receiver keeps it from passing (Greptile on #264). 1.1.0: a
+    # message that may be on the service named (`channel_maybe`: no stored service, or one an
+    # iOS "SMS" gave) is read too, so one pointing to another day holds the check open, and a
+    # service channel is matched as `channel_ok` reads it from contracts 0.10.0 (Grok on #289).
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -79,7 +83,8 @@ class WeekdayCheck(TemplateCheck):
         rows = [
             r
             for r in messages_with_text(data, text)
-            if r.source_id in sources and channel_ok(r, p.channels)
+            if r.source_id in sources
+            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
         ]
         everyone = set().union(*party_ids) if party_ids else set()
         unplaced = [

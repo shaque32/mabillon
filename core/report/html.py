@@ -96,6 +96,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
+from core.enrich.records import side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
@@ -1049,13 +1050,26 @@ def record_line(
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
                 f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
-                f"as printed {q(r[1] or 'not given')}"
+                f"as printed {q(r[1] or 'not given')}{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
         r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
-        return f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+        return (
+            f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+            f"{_side_note(conn, record_id, 'kind')}"
+        )
     return q(text) if text is not None else "record not found"
+
+
+def _side_note(conn: sqlite3.Connection, record_id: str, what: str) -> str:
+    """The stored service of a message or kind of a call that the checks read (schema 0.10.0),
+    with the source's own word for it; nothing when the source gave none (Grok on #289)."""
+    side = side_row(conn, record_id)
+    if side is None:
+        return ""
+    raw = f", source wrote {q(side['raw'])}" if side["raw"] else ""
+    return f"; stored {what} {e(side['value'] or '')}{raw}"
 
 
 def appendix_anchor(claim_id: str) -> str:

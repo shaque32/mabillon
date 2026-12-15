@@ -168,6 +168,114 @@ def test_an_app_named_for_a_service_is_that_service_only_when_named_as_the_app()
     assert r.outcome is CheckOutcome.PASS, text(r)
 
 
+def _on_app(conn: sqlite3.Connection, app: str, mid: str, ts: str, body: str = "hi") -> None:
+    """A message between the phone and a:x on a thread of `app`, of no stored service."""
+    tid = f"t:{app}"
+    conn.execute("INSERT OR IGNORE INTO threads VALUES (?, 'p1', 'x', NULL, ?, NULL)", (tid, app))
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES (?, 'p1', 'x', ?, 'a:own', 'unknown', ?, ?)",
+        (mid, tid, ts, body),
+    )
+    conn.execute("INSERT INTO message_recipients (message_id, account_id) VALUES (?, 'a:x')",
+                 (mid,))  # fmt: skip
+
+
+@pytest.mark.parametrize("app", ["Messages", "Text Messages", "unknown", "com.apple.MobileSMS"])
+def test_a_message_of_no_stored_service_on_any_phone_like_app_holds_a_service_count_open(
+    app: str,
+) -> None:
+    # Two messages of no stored service on an app not known to be a third-party one may be
+    # iMessages: "at most 1" and "exactly 0" iMessages on March 22 never pass (Grok on #289).
+    conn = build()
+    _on_app(conn, app, "msg:p1:u1", "2026-03-22T15:00:00Z")
+    _on_app(conn, app, "msg:p1:u2", "2026-03-22T16:00:00Z")
+    for n, op in ((1, "le"), (0, "eq")):
+        r = count(conn, n, op, window=day(22), **msgs(channels=["imessage"]))
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    r = check(conn, "no_contact", window=day(22), **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+
+
+def test_a_message_on_a_known_third_party_app_is_never_on_a_phone_service() -> None:
+    conn = build()
+    _on_app(conn, "WhatsApp", "msg:p1:w1", "2026-03-22T15:00:00Z")
+    r = count(conn, 0, window=day(22), **msgs(channels=["imessage"]))
+    assert r.outcome is CheckOutcome.PASS, text(r)
+
+
+def _ios_sms(conn: sqlite3.Connection, raw: str | None) -> sqlite3.Connection:
+    """msg:p1:3 stored as SMS by the source's own word (iLEAPP's "SMS", which iOS writes for an
+    MMS too), or by a table that holds only SMS (raw NULL)."""
+    conn.execute("UPDATE message_services SET raw = ? WHERE message_id = 'msg:p1:3'", (raw,))
+    return conn
+
+
+def test_an_ios_sms_row_may_be_an_mms_so_it_never_counts_as_sms_for_certain() -> None:
+    # Grok review on #289: iOS writes "SMS" for an MMS too
+    for op in ("eq", "le"):
+        r = count(_ios_sms(build(), "SMS"), 1, op, window=MARCH, **msgs(channels=["sms"]))
+        assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:3" in r.record_ids, text(r)
+    r = count(_ios_sms(build(), "SMS"), 1, "ge", window=MARCH, **msgs(channels=["sms"]))
+    assert r.outcome is not CheckOutcome.PASS, text(r)
+    r = check(_ios_sms(build(), "SMS"), "no_contact", window=day(11), **msgs(channels=["sms"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    q = {"quoted_text": "ok then", "person_ids": [A], "device_ids": ["dev:p1"]}
+    r = check(_ios_sms(build(), "SMS"), "sender", channels=["sms"], **q)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    # and an MMS claim holds open on it as before
+    r = count(_ios_sms(build(), "SMS"), 0, window=MARCH, **msgs(channels=["mms"]))
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+
+
+def test_an_sms_row_from_a_table_of_sms_only_counts_as_sms() -> None:
+    # ALEAPP's SMS table holds only SMS: the service is stored with no source word (raw NULL)
+    r = count(_ios_sms(build(), None), 1, window=MARCH, **msgs(channels=["sms"]))
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    r = check(_ios_sms(build(), None), "no_contact", window=day(11), **msgs(channels=["sms"]))
+    assert r.outcome is CheckOutcome.FAIL, text(r)
+    # named as the app too, an iOS "SMS" row is that app's message (no service reading needed)
+    r = count(_ios_sms(build(), "SMS"), 2, window=MARCH, **msgs(channels=["sms", NM]))
+    assert r.outcome is CheckOutcome.PASS, text(r)
+
+
+def test_the_weekday_check_holds_open_beside_a_message_that_may_be_on_the_service() -> None:
+    # "see you tuesday" stored as iMessage on Friday March 6 points to Tuesday March 10; the
+    # same words of no stored service on Wednesday March 11 point to March 17 (Grok on #289)
+    conn = build()
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:d1', 'p1', 'x', 't1', 'a:own', 'unknown',"
+        " '2026-03-06T15:00:00Z', 'see you tuesday')"
+    )
+    conn.execute("INSERT INTO message_recipients VALUES ('msg:p1:d1', 'a:x', NULL)")
+    conn.execute("INSERT INTO message_services VALUES ('msg:p1:d1', 'imessage', 'iMessage')")
+    q = msgs(quoted_text="see you tuesday", channels=["imessage"], device_ids=["dev:p1"])
+    assert check(conn, "weekday_date", window=day(10), **q).outcome is CheckOutcome.PASS
+    _on_app(conn, NM, "msg:p1:d2", "2026-03-11T15:00:00Z", "see you tuesday")
+    r = check(conn, "weekday_date", window=day(10), **q)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:d2" in r.record_ids, text(r)
+
+
+def test_same_account_on_a_service_finds_the_account_on_native_messages() -> None:
+    # same_account 1.0.2 (Grok on #289): 'imessage' finds a handle's account on "Native
+    # Messages", where the phone keeps its iMessages
+    conn = build()
+    conn.execute("UPDATE accounts SET display_name = 'Nick N' WHERE id = 'a:x'")
+    conn.execute("UPDATE threads SET title = 'northstar' WHERE id = 't1'")
+    r = check(conn, "same_account", handles=["Nick N", "northstar"], channels=["imessage"])
+    assert r.outcome is CheckOutcome.PASS, text(r)
+    # the same number saved as a contact is in the phone-number space: one line on two apps
+    # is not two accounts, so the check holds open rather than failing
+    conn.execute("INSERT INTO contacts (id, source_id, locator, name, identifier) VALUES"
+                 " ('contact:p1:1', 'p1', 'x', 'Nick Z', '+15550000009')")  # fmt: skip
+    r = check(conn, "same_account", handles=["Nick N", "Nick Z"], channels=["imessage"])
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    # on an app of its own a name is looked for there only
+    r = check(conn, "same_account", handles=["Nick N", "northstar"], channels=["WhatsApp"])
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+
+
 def test_an_absence_on_a_service_passes_over_another_service_and_fails_on_its_own() -> None:
     r = check(build(), "no_contact", window=day(11), **msgs(channels=["imessage"]))
     assert r.outcome is CheckOutcome.PASS, text(r)

@@ -42,20 +42,40 @@
     services refused it before. A service's coverage counts its stored rows by source, copies
     left out (Claude review).
   - Case removal and the reproducibility bundle carry the side rows.
+  - Grok review on `00a81bf`: the rows digest (`pipeline._cited`) binds a cited message's
+    stored service and a cited call's stored kind, so a side row changed after a verdict is
+    caught by `changed_rows`, the export gate and `verify`; a record with none keeps the
+    digest it had (no case on main has side rows, so no re-run is needed). The report and the
+    review screen show the stored service or kind beside each cited record. An iOS "SMS" row
+    (iLEAPP's word, which iOS writes for an MMS too; raw kept) is never counted as SMS for
+    certain: under 'sms' it holds an exact or at-most count and an absence open, never fails
+    one, and blocks a sender pass; an SMS from ALEAPP's SMS table (raw NULL) still counts. A
+    message with no stored service holds a service count or absence open when its app reads
+    like a phone's own messages ("Messages", "Text Messages", "unknown", "...MobileSMS"), or
+    is any app but a known third-party one on a source that stores no services. Weekday
+    1.1.0 reads such a message too. same_account 1.0.2 records the service channel reading
+    ("Native Messages" accounts found under 'imessage'), and holds open, never fails, when the
+    handles resolve on two apps that may hold the service (one line can sit on both).
+    Service channels are matched as written: lower-case 'sms' is the service, "SMS" the app
+    (tested). ALEAPP voicemail (type 4) rows have no sides, so a call count that names a side
+    never counts them (fail closed).
 - Where: PR #289 (branch `claude/project-thread-p2sp0n`), which also holds #287 and
   #288 until they merge.
 - Verified: free replay of stored v5 filler answers and labels (no model call, $0, cloud
   container Linux x86_64, 2026-12-09) on a v5 case db with side rows filled from the public
   phones' LEAPP output: correct 61 -> 65 of 150 with labels and 63 -> 66 without, against main
   `39e3fa8`; this PR's own share over #285 + #287 + #288 is +1 (V096 UNPROVEN -> CONTRADICTED,
-  gold CONTRADICTED). 0 false Supported and 0 false Contradicted. Android 13 and iOS 15 dev
+  gold CONTRADICTED). 0 false Supported and 0 false Contradicted. Re-run 2026-12-15 after the
+  Grok fixes: unchanged (66 / 65, 0 false either way). Android 13 and iOS 15 dev
   phones (UFDR, no side rows) unchanged. New tests in `tests/test_leapp.py`,
   `tests/checks/test_services_and_call_kinds.py`, `tests/test_assumption_filler.py` and
   `tests/test_fill_absence.py`. Eval and CI: see the PR body.
 - Open: nothing fills `called_by` or `call_kinds` yet (v5's one-side and one-kind call counts
   have no party, which the count check does not make, and "missed" is no call kind); a
   follow-up pairs that fill with party-less call counts. UFDR and Cellebrite reports keep no
-  services or kinds yet. v5 is development data (its key shaped these fixes); v6 measures
+  services or kinds yet. Alternatives (`core/hypotheses/explain.py`) still list copies,
+  same-people rows and clock offsets by `channel_ok` only (explanation text, no verdict). v5 is
+  development data (its key shaped these fixes); v6 measures
   them. Synthetic and public data, not real-case validation.
 - Affects: capabilities (iMessage and SMS claims on iOS read the stored service; counts and
   absences can be held open by messages of unknown service); privacy no change; performance no
@@ -64,7 +84,7 @@
   source kind #264, 0.10.0 message services, call sides and kinds #289"). "Importers
   (main)" line: add "iLEAPP and ALEAPP `leapp` 0.4.0 (`core/ingest/leapp.py`; message
   services and call kinds since 0.4.0)". "Other versions (main)" line: count 1.5.0, absence
-  1.2.0, sender 1.3.0, time 1.3.0, assumption filler 19, retriever 0.3.0, alternatives
+  1.2.0, sender 1.3.0, time 1.3.0, weekday 1.1.0, same_account 1.0.2, assumption filler 19, retriever 0.3.0, alternatives
   (`core/hypotheses/explain.py`) 1.1.0. Pipeline table row 5: add "A claim
   writing only "iMessage" or only "SMS" reads that stored service on an app holding both
   (filler 19, schema 0.10.0)." These versions supersede the count 1.4.0, absence 1.1.0 and

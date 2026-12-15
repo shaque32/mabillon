@@ -47,6 +47,26 @@ _NEAR_SERVICES: dict[str, frozenset[str]] = {
     MessageService.SMS.value: frozenset({MessageService.MMS.value}),
     MessageService.MMS.value: frozenset({MessageService.SMS.value}),
 }
+# A stored service a source's own word gave, and that word may mean another service too: iOS
+# (iLEAPP's `Service`) writes "SMS" for an MMS as well. Such a row is never counted as that
+# service for certain; under it the row is `channel_maybe` (Grok review on #289). A service a
+# table gives for all its rows (raw NULL: ALEAPP's SMS or MMS table) is certain.
+_UNSURE_SERVICE_WORDS: frozenset[tuple[str, str]] = frozenset({(MessageService.SMS.value, "sms")})
+# Third-party apps whose messages are never a phone's own SMS, MMS, iMessage or RCS. A message
+# with no stored service on any other app may be of a service a claim names when the app's name
+# reads like a phone's own messages (a report's "Messages", "Text Messages", "unknown", an
+# "...MobileSMS" bundle id: `phone_like_app`), or its source stores no service for any message
+# (so it tells none apart), and a check that reads every record holds open on it (Grok review on
+# #289). A source that stores services keeps the phone's own messages on its named app ("Native
+# Messages"), so another app there ("Kik Messenger") holds none of them.
+_NEVER_PHONE_SERVICE_APPS = frozenset(
+    {
+        "whatsapp", "whatsapp business", "signal", "telegram", "instagram", "messenger",
+        "facebook messenger", "facebook", "snapchat", "wickr", "wickr me", "kik", "discord",
+        "viber", "line", "wechat", "skype", "threema", "slack", "microsoft teams", "teams",
+        "email", "gmail", "outlook",
+    }
+)  # fmt: skip
 
 type Key = tuple[str, str]
 
@@ -172,11 +192,30 @@ class CaseData:
         )
         # message id -> its service, call id -> its kind, where the source said (schema 0.10.0);
         # a case made before those tables reads as saying none
-        self.services: dict[str, str] = (
-            dict(conn.execute("SELECT message_id, service FROM message_services"))
+        stored = (
+            list(conn.execute("SELECT message_id, service, raw FROM message_services"))
             if "message_services" in tables
-            else {}
+            else []
         )
+        self.services: dict[str, str] = {mid: sv for mid, sv, _ in stored}
+        # sources that store a service for some message, so tell the phone's services apart
+        self.service_sources: set[str] = (
+            {
+                str(sid)
+                for (sid,) in conn.execute(
+                    "SELECT DISTINCT m.source_id FROM message_services s"
+                    " JOIN messages m ON m.id = s.message_id"
+                )
+            }
+            if stored
+            else set()
+        )
+        # messages whose stored service came from a source word that may mean another service
+        self.services_unsure: set[str] = {
+            mid
+            for mid, sv, raw in stored
+            if raw is not None and (sv, str(raw).strip().casefold()) in _UNSURE_SERVICE_WORDS
+        }
         self.call_kinds: dict[str, str] = (
             dict(conn.execute("SELECT call_id, kind FROM call_kinds"))
             if "call_kinds" in tables
@@ -400,6 +439,9 @@ class Row:
     deleted: bool | None = None
     direction: str | None = None  # messages: as the phone recorded it, else None
     service: str | None = None  # messages: the service the source stated (MessageService)
+    service_sure: bool = True  # False: the source's word for it may mean another service too
+    # messages: True when the row's source stores a service for some message (schema 0.10.0)
+    source_tells_services: bool = False
     call_kind: str | None = None  # calls: the kind the source stated (CallKind)
 
     @property
@@ -442,6 +484,8 @@ def _message_row(r: tuple, data: CaseData) -> Row:
         deleted=None if deleted is None else bool(deleted),
         direction=direction,
         service=data.services.get(mid),
+        service_sure=mid not in data.services_unsure,
+        source_tells_services=sid in data.service_sources,
     )
 
 
@@ -481,10 +525,11 @@ def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
 
 def read_apps_for(data: CaseData, source_id: str, channels: Iterable[str]) -> set[str]:
     """The apps (lowercase) whose full read a source needs for these channels: each app as
-    named, and for a phone message service ('imessage', SERVICE_CHANNELS) every app of a
-    phone's own messages among the source's threads ("Native Messages", "SMS"), any of which
-    may hold a message of that service. A service on a source with no such app needs none:
-    the source then holds no record of it, which the checks report on their own."""
+    named, and for a phone message service ('imessage', SERVICE_CHANNELS) every app among the
+    source's threads whose name reads like a phone's own messages ("Native Messages", "SMS",
+    "Google Messages", "unknown"), any of which may hold a message of that service. A service on
+    a source with no such app needs none: the source then holds no record of it, which the
+    checks report on their own."""
     out: set[str] = set()
     for c in channels:
         name = c.strip().lower()
@@ -498,7 +543,8 @@ def read_apps_for(data: CaseData, source_id: str, channels: Iterable[str]) -> se
                 " WHERE m.source_id = ? AND t.app IS NOT NULL",
                 (source_id,),
             )
-            if phone_message_app(str(app))
+            # an app whose name reads like a phone's own messages (`phone_like_app`, Grok on #289)
+            if phone_like_app(str(app)) and not never_phone_service_app(str(app))
         }
     return out
 
@@ -764,7 +810,8 @@ def involves_all(row: Row, party_accounts: list[set[str]]) -> bool:
 def channel_ok(row: Row, channels: Iterable[str]) -> bool:
     """Empty channels means every channel. 'call' admits every call; an app name admits that
     app's messages and calls; a phone message service ('imessage', 'sms', SERVICE_CHANNELS)
-    admits a message whose stored service is that one, never one whose service is unknown.
+    admits a message whose stored service is that one, never one whose service is unknown or
+    was stored by a word that may mean another service too (an iOS "SMS", `service_sure`).
     An app named for a service ("SMS", "iMessage": an AXIOM "SMS" app holds MMS too) admits
     its messages only when a channel names it as an app, as written, not as the service's own
     lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289)."""
@@ -774,7 +821,12 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
         return True
     if row.kind == "call" and CALL_CHANNEL in wanted:
         return True
-    if row.kind == "message" and row.service is not None and row.service in wanted:
+    if (
+        row.kind == "message"
+        and row.service is not None
+        and row.service in wanted
+        and row.service_sure  # one stored by a word that may mean another is `channel_maybe`
+    ):
         return True
     app = row.app.strip().lower()
     if row.kind == "message" and app in SERVICE_CHANNELS:
@@ -790,17 +842,41 @@ def phone_message_app(app: str) -> bool:
 
 def channel_maybe(row: Row, channels: Iterable[str]) -> bool:
     """True when a message `channel_ok` does not admit may still be on a channel named: the
-    channels name a phone message service, and the row is on an app of a phone's own messages
-    with no stored service, or its stored service is one the word may also mean (an iOS "SMS"
-    may be an MMS). A check that reads every record (a count, an absence) holds open on such a
-    row, and one that looks for a record never takes it as found (fail closed)."""
+    channels name a phone message service, and the row has no stored service and is on an app
+    that reads like a phone's own messages, or on any app but a known third-party one of a source
+    that stores no service; or its stored service was given by a word that may mean another (an
+    iOS "SMS" may be an MMS), or is one the claim's word may also mean. A check that reads every
+    record (a count, an absence) holds open on such a row, and one that looks for a record never
+    takes it as found (fail closed)."""
     wanted = {c.strip().lower() for c in channels}
     services = wanted & SERVICE_CHANNELS
     if not services or row.kind != "message" or channel_ok(row, channels):
         return False
     if row.service is None:
-        return phone_message_app(row.app)
+        # no stored service (Grok review on #289: "Messages", "unknown", a bundle id)
+        return not never_phone_service_app(row.app) and (
+            phone_like_app(row.app) or not row.source_tells_services
+        )
+    if row.service in services:
+        return True  # stored as it, by a word that may mean another service too
     return any(row.service in _NEAR_SERVICES.get(s, frozenset()) for s in services)
+
+
+_PHONE_LIKE_RE = re.compile(r"sms|mms|imessage|\brcs\b|messag(?:e|es|ing)\b|\btexts?\b")
+
+
+def phone_like_app(app: str) -> bool:
+    """True for an app whose name reads like a phone's own messages: one `phone_message_app`
+    names, "unknown" or no name, or a name with a messaging word ("Messages", "Text Messages",
+    "com.apple.MobileSMS", "Google Messages"). "Kik Messenger" or "TikTok" is not."""
+    a = app.strip().casefold()
+    return phone_message_app(app) or a in ("", "unknown") or bool(_PHONE_LIKE_RE.search(a))
+
+
+def never_phone_service_app(app: str) -> bool:
+    """True for a third-party app whose messages are never a phone's own SMS, MMS, iMessage or
+    RCS (`_NEVER_PHONE_SERVICE_APPS`)."""
+    return app.strip().casefold() in _NEVER_PHONE_SERVICE_APPS
 
 
 def kind_ok(row: Row, kinds: Iterable[CallKind | str]) -> bool:

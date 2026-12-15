@@ -386,12 +386,13 @@ EARLY_MARCH = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-
 
 @pytest.mark.parametrize(
     ("word", "service", "outcome"),
-    [("iMessages", "imessage", CheckOutcome.PASS), ("SMS", "sms", CheckOutcome.FAIL)],
+    [("iMessages", "imessage", CheckOutcome.PASS), ("SMS", "sms", CheckOutcome.INCONCLUSIVE)],
 )
 def test_an_absence_on_one_stored_service_reads_that_service(conn, word, service, outcome):
     # The phone texted (212) 555-0144 by SMS in early March, never by iMessage. With the
-    # service stored per message, "no iMessages" reads the iMessage rows alone and passes,
-    # and "no SMS" fails on the texts; the other service never counts.
+    # service stored per message, "no iMessages" reads the iMessage rows alone and passes; the
+    # texts iOS stored as "SMS" may be MMS, so "no SMS" is held open on them, never failed
+    # (Grok review on #289); the other service never counts.
     _native_with_services(conn)
     full_extraction(conn)
     claim = (

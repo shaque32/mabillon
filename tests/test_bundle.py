@@ -1514,3 +1514,33 @@ def test_page_views_ship_only_in_the_activity_part(tmp_path):
     report = zipfile.ZipFile(shipped).read(export.REPORT).decode()
     assert "1 page views in 1 screen session" in report
     conn.close()
+
+
+def test_a_stored_service_changed_after_a_verdict_is_caught_before_export(reviewed, tmp_path):
+    # A message's stored service is read by counts, absences and the sender and time checks,
+    # so the rows digest binds it for every cited message (Grok review on #289). A record with
+    # no stored service keeps the digest it had.
+    from core.db import connect
+    from core.pipeline import view_run
+    from core.report.html import record_line
+
+    conn, _path = reviewed
+    case = connect(tmp_path / "case.db")
+    conn.backup(case)
+    run = view_run(case)
+    assert export.changed_rows(case, run)[0] == []
+    cited = next(
+        rid
+        for (ids,) in case.execute("SELECT record_ids_json FROM check_results")
+        for rid in json.loads(ids)
+        if rid.startswith("msg:")
+    )
+    case.execute("INSERT INTO message_services VALUES (?, 'imessage', 'iMessage')", (cited,))
+    case.commit()
+    changed, _unbound = export.changed_rows(case, run)
+    assert changed, "a service added after the verdict must change the rows digest"
+    with pytest.raises(ReviewError, match="no longer the ones"):
+        _export(case, tmp_path)
+    # the report and the review screen show the stored service beside the cited record
+    assert "stored service imessage, source wrote" in record_line(case, cited)
+    case.close()

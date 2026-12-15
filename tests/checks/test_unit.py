@@ -531,7 +531,8 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
     assert r.id.endswith("|sender@1.3.0")
-    assert CHECKS["same_account"].version == "1.0.1"
+    # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
+    assert CHECKS["same_account"].version == "1.0.2"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
     # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
     # phone message service, and a call's side and kind (contracts 0.10.0)
@@ -539,7 +540,8 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
-    assert CHECKS["weekday"].version == "1.0.3"
+    # weekday 1.1.0: a message that may be on the service named holds it open (#289).
+    assert CHECKS["weekday"].version == "1.1.0"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
