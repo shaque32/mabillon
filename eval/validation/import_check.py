@@ -34,12 +34,13 @@ hand_read) straight from report.xml, every field, without import_rules.py
 A LEAPP package (the zip of iLEAPP or ALEAPP's LAVA output) gets I1 through
 eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against the records
 imported from it, each skipped Google Messages copy's pair confirmed) plus the row digest and,
-for the phone's own tables, which records by locator; I2 on the phone's own tables only (SMS,
-MMS, iMessage, Google Messages, the call log and contacts), with expected values from
-eval/validation/leapp_rules.py, read from the LAVA database with sqlite3 alone; and I6. Its
-verdict always reads LEAPP_SCOPE and lists every other table that stored records, with their
-counts, and its pass is never the plain one (`pass` stays None; `i2.phone_tables_pass` holds
-it). The app chat and call tables join in the next PR. Service and call kind join FIELDS when
+for every covered table, which records by locator; I2 on two samples, each with expected values
+from eval/validation/leapp_rules.py, read from the LAVA database with sqlite3 alone: the phone's
+own tables (SMS, MMS, iMessage, Google Messages, the call log and contacts;
+`i2.phone_tables_pass`) and the app chat and call tables the importer reads (their own seeded
+order; `i2.app_tables_pass`); and I6. Its verdict reads LEAPP_SCOPE and lists any other table
+that stored records, with their counts; while one is listed, I2's pass is None, never a plain
+pass. Service and call kind join FIELDS when
 contracts 0.10.0 (#289) is on main; the result names the importer and checker versions so a
 run says what it measured.
 
@@ -83,7 +84,7 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.2.0"  # 1.2.0: sweep, per-app hand read and number forms (UFDR and LEAPP)
+VERSION = "1.3.0"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -114,9 +115,10 @@ DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
 UFDR_TYPES = ("Chat", "InstantMessage", "SMS", "MMS", "Call", "Contact")
 EMBEDDED = "/Embedded["
-# A LEAPP run's I2 covers the phone's own tables only (leapp_rules.py); its verdict always says
-# so and lists the tables it does not cover, and it never reads as a plain I2 pass.
-LEAPP_SCOPE = "LEAPP I2: phone tables only"
+# A LEAPP run's I2 covers the phone's own tables and the app tables the importer reads
+# (leapp_rules.py); its verdict says so and lists any table it does not cover, and while one is
+# listed it never reads as a plain I2 pass.
+LEAPP_SCOPE = "LEAPP I2: phone and app tables"
 # what the LEAPP plain side may raise; any of them keeps I6 and says I1 and I2 were not run
 PLAIN_FAILURES = (
     SystemExit, OSError, ValueError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile,
@@ -447,13 +449,14 @@ def draw(rows: Plain, seed: int) -> dict[str, list[str]]:
     )
 
 
-def order(pools: dict[str, Iterable[str]], seed: int) -> dict[str, list[str]]:
-    """Per kind, the locators sorted, then in a seeded order."""
+def order(pools: dict[str, Iterable[str]], seed: int, name: str = "") -> dict[str, list[str]]:
+    """Per kind, the locators sorted, then in a seeded order (`name` keeps a second sample of one
+    package, the LEAPP app tables', from repeating the first one's draw)."""
     out = {}
     for kind in KINDS:
         pool = sorted(pools[kind])
         # a fixed, reproducible order (a str seed is hashed with SHA-512), not a secret
-        out[kind] = random.Random(f"{seed}:{kind}").sample(pool, len(pool))  # noqa: S311
+        out[kind] = random.Random(f"{seed}:{name}{kind}").sample(pool, len(pool))  # noqa: S311
     return out
 
 
@@ -773,8 +776,8 @@ def sweep(
     the same number or address written two ways on the phone's own messaging), and a call whose
     two sides are one party. A hit is explained only when the package itself writes it so
     (`written_so({kind: {locator: the stored identifier}})` gives those: imo writes one
-    identifier in From and To). `in_scope` (LEAPP: the phone's own tables) leaves hits on other
-    records counted apart, as `outside_scope`, never failing."""
+    identifier in From and To). `in_scope` (LEAPP: the tables leapp_rules.py covers) leaves hits
+    on other records counted apart, as `outside_scope`, never failing."""
     accounts = {a: (app, ident) for a, app, ident in conn.execute(
         "SELECT id, app, identifier FROM accounts WHERE source_id = ?", (SOURCE_ID,))}  # fmt: skip
 
@@ -1314,27 +1317,46 @@ def _stored_by_table(conn: sqlite3.Connection) -> dict[str, Counter[str]]:
     return out
 
 
+def leapp_wants(phone: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
+    """Every covered table's records, phone and app tables alike: kind -> locator -> want."""
+    return {k: {**phone["records"][k], **phone["app_records"][k]} for k in KINDS}
+
+
 def leapp_locators(
     conn: sqlite3.Connection, phone: dict[str, Any], copies: dict[str, str]
 ) -> dict[str, Any]:
-    """I1 by locator for the phone's own tables: every record leapp_rules.py works out from them
-    is stored under its own locator, but a confirmed copy, and nothing else from those tables
-    is. A table the importer does not read (lacking a column it needs) stores none."""
+    """I1 by locator and kind for every covered table (the phone's own and the app tables):
+    every record leapp_rules.py works out from them is stored under its own locator, as its own
+    kind (a Telegram call notice as a call), but a confirmed copy, and nothing else from those
+    tables is. A table the importer does not read (lacking a column it needs) stores none."""
     covered = set(phone["tables"])
-    want = {loc for kind in KINDS for loc in phone["records"][kind]} - set(copies)
-    got = {loc for loc in _stored_locators(conn) if leapp_rules.covered_table(loc) in covered}
-    missing, extra = sorted(want - got), sorted(got - want)
+    want = {(k, loc) for k, recs in leapp_wants(phone).items() for loc in recs
+            if loc not in copies}  # fmt: skip
+    got = set()
+    for kind in KINDS:
+        for (loc,) in conn.execute(
+            f"SELECT DISTINCT locator FROM {kind}s WHERE source_id = ?",  # noqa: S608
+            (SOURCE_ID,),
+        ):
+            if EMBEDDED not in loc and leapp_rules.covered_table(loc) in covered:
+                got.add((kind, loc))
+    other_kind = {loc for _k, loc in want - got} & {loc for _k, loc in got - want}
+    missing = sorted({loc for _k, loc in want - got} - other_kind)
+    extra = sorted({loc for _k, loc in got - want} - other_kind)
+    kinds = sorted(other_kind)
     return {
         "tables": phone["tables"],
         "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
         "records_stored_not_expected": {"count": len(extra), "first": extra[:LISTED]},
-        "pass": not missing and not extra,
+        "records_stored_as_another_kind": {"count": len(kinds), "first": kinds[:LISTED]},
+        "pass": not missing and not extra and not kinds,
     }
 
 
 def not_covered(conn: sqlite3.Connection, phone: dict[str, Any]) -> dict[str, dict[str, int]]:
-    """The records stored from tables the LEAPP field sample does not cover yet (the app chat
-    and call tables), per table and kind: the scope note every LEAPP verdict carries."""
+    """The records stored from tables leapp_rules.py does not cover, per table and kind: the
+    scope note a LEAPP verdict carries (none while the rules cover every table the importer
+    reads)."""
     covered = set(phone["tables"])
     return {t: dict(c) for t, c in sorted(_stored_by_table(conn).items()) if t not in covered}
 
@@ -1347,8 +1369,9 @@ def leapp_sample(
     sha: str,
     n: int = N_PER_KIND,
 ) -> dict[str, Any]:
+    """One walk of a LEAPP sample order (the phone tables' or the app tables')."""
     shas = _shas(conn, sha)
-    want = phone["records"]
+    want = leapp_wants(phone)
 
     def compare(kind: str, loc: str) -> dict[str, Any]:
         row = {"locator": loc}
@@ -1362,18 +1385,27 @@ def leapp_sample(
 
 
 def leapp_apps(phone: dict[str, Any]) -> dict[str, str]:
-    """Each phone-table record's app, for the hand read's one record per app and kind."""
-    return {loc: str(want.get("app") or "unknown") for recs in phone["records"].values()
+    """Each covered record's app, for the hand read's one record per app and kind."""
+    return {loc: str(want.get("app") or "unknown") for recs in leapp_wants(phone).values()
             for loc, want in recs.items()}  # fmt: skip
+
+
+def leapp_hand_read(phone_order: dict[str, list[str]], app_order: dict[str, list[str]],
+                    apps: dict[str, str]) -> list[str]:  # fmt: skip
+    """The hand read over both samples: HAND_READ from the phone tables' order (the app tables'
+    when a kind has too few), then one record per app and kind, the earliest in its order, so
+    every app table met is read by a person at least once per kind."""
+    return hand_read({k: phone_order[k] + app_order[k] for k in KINDS}, apps)
 
 
 def leapp_written_so(phone: dict[str, Any]) -> Callable[[dict[str, dict[str, str]]], set[str]]:
     """For a LEAPP zip: the sweep's hits the LAVA row itself writes so, as leapp_rules reads it
-    (a call whose number is the phone's own on both sides). A message never is: the rules drop
-    a receiver that is the sender."""
+    (a call whose number is the phone's own on both sides, or an app call whose other party is
+    the owner's own id). A message never is: the rules drop a receiver that is the sender, and
+    an app chat message names no receiver."""
 
     def twice(hits: dict[str, dict[str, str]]) -> set[str]:
-        calls = phone["records"].get("call", {})
+        calls = leapp_wants(phone)["call"]
         out = set()
         for loc in hits.get("call", {}):
             party = (calls.get(loc) or {}).get("party") or {}
@@ -1392,7 +1424,8 @@ def check_leapp(
     n: int = N_PER_KIND,
     after_import: Callable[[Path, dict[str, list[str]]], None] | None = None,
 ) -> dict[str, Any]:
-    """I1, I2 (the phone's own tables only: LEAPP_SCOPE) and I6 on one LEAPP zip."""
+    """I1, I2 (the phone's own tables and the app tables, two samples: LEAPP_SCOPE) and I6 on
+    one LEAPP zip."""
     from eval.validation import dump_lava, score_leapp
 
     if not package.is_file():
@@ -1413,21 +1446,23 @@ def check_leapp(
             SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
             kinds_sha,
         )  # fmt: skip
-        phone = leapp_rules.phone_records(folder)
+        phone = leapp_rules.package_records(folder)
     except PLAIN_FAILURES as e:
         why = {"pass": None, "not_run": f"the plain reader failed: {type(e).__name__}: {e}"}
         return {"format": "leapp", "package_sha256": sha, "importer_version": None, "i6": i6,
                 "i1": why, "i2": {**why, "scope": LEAPP_SCOPE}}  # fmt: skip
     sample_order = order(phone["records"], seed)
+    app_order = order(phone["app_records"], seed, "app:")
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "scope": LEAPP_SCOPE,
-                    "order": sample_order,
-                    "hand_read": hand_read(sample_order, leapp_apps(phone))}, indent=1)
+                    "order": sample_order, "app_order": app_order,
+                    "hand_read": leapp_hand_read(sample_order, app_order, leapp_apps(phone))},
+                   indent=1)
         + "\n",
         "utf-8",
     )  # fmt: skip
     if after_import is not None:
-        after_import(db, sample_order)
+        after_import(db, {k: sample_order[k] + app_order[k] for k in KINDS})
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
         confirmed = score_leapp.confirm_skipped(conn, lava_phone)
         bar8 = score_leapp.import_counts(conn, {SOURCE_ID: lava_phone}, {SOURCE_ID: confirmed})
@@ -1435,9 +1470,11 @@ def check_leapp(
         by_loc = leapp_locators(conn, phone, copies)
         digest = logged_rows(conn)
         i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
+        apps_i2 = leapp_sample(conn, phone, app_order, {}, sha, n)
         uncovered = not_covered(conn, phone)
-        swept = sweep(conn, leapp_written_so(phone), lambda loc: any(
-            loc in phone["records"][k] for k in phone["records"]))  # fmt: skip
+        wants = leapp_wants(phone)
+        swept = sweep(conn, leapp_written_so(phone),
+                      lambda loc: any(loc in wants[k] for k in KINDS))  # fmt: skip
         forms = number_forms(conn)
         (version,) = conn.execute(
             "SELECT importer_version FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
@@ -1448,32 +1485,46 @@ def check_leapp(
         "row_digest": digest,
         "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
     }
-    # never a plain I2 pass: the sample covers the phone's own tables only
+    # the sweep reads every covered table at once, so a hit it cannot explain fails both
     phone_pass = i2.pop("pass") and swept["pass"]
-    i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass, "pass": None,
+    app_pass = apps_i2["pass"] and swept["pass"]
+    # never a plain I2 pass while a table that stored records is not covered
+    both = bool(phone_pass and app_pass)
+    i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass,
+          "app_tables_pass": app_pass, "app_tables": apps_i2,
+          "pass": None if uncovered else both,
           "not_covered": uncovered, "sweep": swept, "number_forms": forms}  # fmt: skip
     return {"format": "leapp", "package_sha256": sha, "importer_version": version,
             "tool": phone["tool"], "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
 
 
 def leapp_verdict(result: dict[str, Any]) -> str:
-    """'LEAPP I2: phone tables only; ...', with every table it does not cover and its records."""
+    """'LEAPP I2: phone and app tables; pass (...)', naming how many app table records the
+    second sample compared and every table I2 does not cover, with its records; while one is
+    listed the words say the pass is on the covered tables only."""
     i1, i2 = result["i1"], result["i2"]
 
     def said(ok: object) -> str:
         return "pass" if ok else "fail"
 
-    words = said(i1["pass"] and i2["phone_tables_pass"])
+    app = i2["app_tables"]["per_kind"]
+    held = sum(v["records_in_package"] for v in app.values())
+    compared = sum(v["compared"] for v in app.values())
+    words = said(i1["pass"] and i2["phone_tables_pass"] and i2["app_tables_pass"])
+    if i2["not_covered"]:
+        words += " on the covered tables only"
     parts = [
         f"I1 {said(i1['pass'])}",
         f"I2 on the phone's own tables {said(i2['phone_tables_pass'])}",
+        f"I2 on the app tables {said(i2['app_tables_pass'])} ({compared} of {held} records"
+        " compared)",
     ]
     gaps = ", ".join(
         f"{t} ({', '.join(f'{c} {k}s' for k, c in sorted(kinds.items()))})"
         for t, kinds in i2["not_covered"].items()
     )
     return (f"{LEAPP_SCOPE}; {words} ({'; '.join(parts)}); not covered by I2: "
-            f"{gaps or 'no other table stored records'}")  # fmt: skip
+            f"{gaps or 'none (no other table stored records)'}")  # fmt: skip
 
 
 # ---------------------------------------------------------------- main
@@ -1517,8 +1568,12 @@ def main(argv: list[str] | None = None) -> int:
             "pass" if passed else "fail")  # fmt: skip
     else:
         result = check_leapp(package, out, a.kinds, seed_value)
-        # a LEAPP run checks the phone's own tables only: never reported as a pass of all three
-        passed = bool(result["i1"]["pass"]) and bool(result["i2"].get("phone_tables_pass"))
+        # a plain pass only when no table that stored records is left out of I2
+        passed = (
+            bool(result["i1"]["pass"])
+            and bool(result["i2"].get("phone_tables_pass"))
+            and bool(result["i2"].get("app_tables_pass"))
+        )
         not_run = result["i1"].get("not_run")
         verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else leapp_verdict(result)
     result = {
@@ -1531,8 +1586,9 @@ def main(argv: list[str] | None = None) -> int:
         "common_mode_limit": COMMON_MODE_LIMIT,
         "package_name": package.name,
         **result,
-        # a LEAPP run's I2 covers the phone's own tables only: its pass is never the plain one
-        "pass": None if not_run or a.format == "leapp" else passed,
+        # a LEAPP run's pass is None while a table that stored records is not covered by I2
+        "pass": None if not_run or (a.format == "leapp" and result["i2"]["pass"] is None)
+        else passed,
         "verdict": verdict,
     }  # fmt: skip
     # the checker's own peak (the plain rows are kept slim for the largest packages): not I6

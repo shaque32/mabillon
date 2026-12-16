@@ -288,11 +288,17 @@ def test_a_field_left_unchecked_is_not_met(tmp_path):
 
 def test_the_plain_side_imports_nothing_from_mabillon():
     here = Path(import_check.__file__).parent
-    for name in ("dump_ufdr.py", "import_rules.py"):
+    for name in ("dump_ufdr.py", "import_rules.py", "dump_lava.py", "leapp_rules.py"):
         tree = ast.parse((here / name).read_text("utf-8"))
         mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         mods |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        # leapp_rules.py reads the LAVA rows through dump_lava.py, the plain reader, only
+        mods -= {"eval.validation"} if name == "leapp_rules.py" else set()
         assert not {m for m in mods if m.split(".")[0] in ("core", "ui", "eval", "tests")}, name
+    tree = ast.parse((here / "leapp_rules.py").read_text("utf-8"))
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+             and n.module == "eval.validation" for a in n.names}  # fmt: skip
+    assert names == {"dump_lava"}
 
 
 # ---------------------------------------------------------------- planted faults are caught
@@ -471,14 +477,14 @@ def test_a_time_shifted_by_the_importer_is_caught(tmp_path, traps, monkeypatch):
     assert "time.ts_utc" in _wrong(r, MSG)
 
 
-# ---------------------------------------------------------------- LEAPP: I1, I2 (phone tables), I6
+# ---------------------------------------------------------------- LEAPP: I1, I2, I6
 
 A_OWNER, A_ALICE, A_BOB = "+19195550100", "+19195550111", "bob@example.com"
 
 
 def _android_edges() -> Lava:
     """_android() plus the rows the phone-table rules must read the way the importer should,
-    and an app's call table, which the LEAPP field sample does not cover yet."""
+    and one app call."""
     lv = _android()
     sms = {"Thread ID": "2", "Address": A_ALICE}
     lv.add("get_sms_mms", **sms, **{"Date": 1e300, "Type": "Received", "Body": "a",
@@ -540,36 +546,197 @@ def _leapp(tmp_path: Path, lv: Lava, n: int = import_check.N_PER_KIND,
             "lava_kinds.json"), import_check.TEST_SEED, n, after)  # fmt: skip
 
 
-@pytest.mark.parametrize("build", [_android_edges, _ios_edges])
-def test_a_clean_leapp_import_passes_on_the_phone_tables_only(tmp_path, build):
+TG = "get_telegrammessages/rowid="
+NOTICE = "[Phone call (call id {}, outcome {}, duration seconds {})]"
+
+
+def _android_apps() -> Lava:
+    """_android_edges() plus every shape of the ALEAPP app tables the importer reads differently:
+    Telegram's own view (live and recovered rows, call notices answered, missed, recovered and
+    not in the whole form), a chat read through LEAPP's view (a sender named only by name, a
+    sent row's own id), and app calls (outgoing with no id, a group call, end less start, an end
+    before the start, a Line call naming a To ID)."""
+    lv = _android_edges()
+    for t, d, sid, body, origin in (
+        ("2024-03-06T10:00:00Z", "Incoming", "777", "hi ", "Live"),  # the space is kept
+        ("2024-03-06T10:01:00Z", "Outgoing", "111", "on it", "Live"),
+        ("2024-03-06T10:00:00Z", "Incoming", "777", "hi ", "Recovered"),
+        ("2024-03-06T10:05:00Z", "Outgoing", "111", NOTICE.format(638, "hung up", 105), "Live"),
+        ("2024-03-06T10:06:00Z", "Incoming", "777", NOTICE.format(586, "missed", 0), "Live"),
+        ("2024-03-06T10:07:00Z", "Incoming", "777", NOTICE.format(587, "hung up", 9),
+         "Recovered"),
+        ("2024-03-06T10:08:00Z", "Incoming", "777", "[Phone call (call id 9, outcome ringing)]",
+         "Live"),  # opens like a notice: a message
+        ("2024-03-06T10:09:00Z", "Pending", "777", "queued", "Live"),
+        ("2024-03-06T10:10:00Z", "Incoming", None, NOTICE.format(590, "hung up", 4), "Live"),
+    ):  # fmt: skip
+        lv.add("get_telegramMessages", **{"Timestamp": t, "Direction": d, "Sender ID": sid,
+               "Sender": "Al", "Message": body, "Dialog ID": "42", "Chat": "Al",
+               "Record Origin": origin})  # fmt: skip
+    lv.add("instagramDirectMessages", **{"Timestamp": "2024-03-04T10:00:00Z",
+           "Direction": "Incoming", "Sender Username": "Instagram User", "Message": "hey",
+           "Thread": "t1"})  # fmt: skip
+    lv.add("instagramDirectMessages", **{"Timestamp": "2024-03-04T10:01:00Z",
+           "Direction": "Outgoing", "Sender Username": "me", "Message": "hi", "Thread": "t1",
+           "Sender ID": "555"})  # fmt: skip
+    jid = f"{A_ALICE[1:]}@s.whatsapp.net"
+    for t, d, caller, group in (
+        ("2024-03-05T10:05:00Z", "Outgoing", None, None),  # ALEAPP leaves Caller JID empty
+        ("2024-03-05T10:10:00Z", "Incoming", jid, "Family"),  # a group call
+    ):
+        lv.add("get_whatsapp_call_logs", **{"Call Start Timestamp": t, "Call Direction": d,
+               "Caller JID": caller, "Call Duration": "65", "Group Name": group})  # fmt: skip
+    end = "Call End Time (computed: start + duration)"
+    lv.add("get_Viber", **{"Call Start Time": "2024-03-05T11:00:00Z", "Phone Number": A_ALICE,
+           "Call Direction": "Outgoing", end: "2024-03-05T11:02:00Z"})  # fmt: skip
+    lv.add("get_Viber", **{"Call Start Time": "2024-03-05T11:10:00Z", "Phone Number": A_ALICE,
+           "Call Direction": "Incoming", end: "2024-03-05T11:09:00Z"})  # fmt: skip
+    lv.add("get_line_calls", **{"Start Time": "2024-03-05T12:00:00Z", "From ID": "u123",
+           "End Time": "2024-03-05T12:00:30Z", "Direction": "Incoming"})  # fmt: skip
+    lv.add("get_line_calls", **{"Start Time": "2024-03-05T12:10:00Z", "From ID": "u123",
+           "To ID": "u456", "Direction": "Outgoing"})  # fmt: skip
+    return lv
+
+
+def _ios_apps() -> Lava:
+    """_ios_edges() plus the iLEAPP app tables' shapes: WhatsApp through LEAPP's view (a group's
+    id as sender, a sent row with no own id, a direction not stated), Snapchat's recovered rows,
+    WhatsApp calls (Missed Yes, No and a value not checked; a group call) and Line calls (the
+    owner's id; a Result other than NORMAL)."""
+    lv = _ios_edges()
+    for t, d, frm, body, chat in (
+        ("2024-02-03T10:00:00Z", "Incoming", f"{A_ALICE[1:]}@s.whatsapp.net", "on my way", "7"),
+        ("2024-02-03T10:01:00Z", "Outgoing", None, "see you", "7"),
+        ("2024-02-03T10:02:00Z", "Incoming", "120363000000000000@g.us", "group hello", "8"),
+        ("2024-02-03T10:03:00Z", "Pending", None, "queued", "7"),
+    ):
+        lv.add("whatsAppMessages", **{"Timestamp": t, "Direction": d, "From ID": frm,
+               "Message": body, "Chat ID": chat, "Chat Name": "Alice"})  # fmt: skip
+    for t, d, user, origin in (
+        ("2024-02-06T10:00:00Z", "Incoming", "al", "Live"),
+        ("2024-02-06T10:01:00Z", "Outgoing", "me", "Live"),
+        ("2024-02-06T10:00:00Z", "Incoming", "al", "Recovered"),
+    ):
+        lv.add("snapchatMessages", **{"Creation Timestamp": t, "Message Direction": d,
+               "Sender Username": user, "Message Text": "yo", "Conversation ID": "c1",
+               "Record Origin": origin})  # fmt: skip
+    for t, d, missed, group in (
+        ("2024-02-05T10:00:00Z", "Incoming", "No", None),
+        ("2024-02-05T10:05:00Z", "Incoming", "Yes", None),
+        ("2024-02-05T10:10:00Z", "Incoming", "Maybe", None),  # a value that was not checked
+        ("2024-02-05T10:15:00Z", "Outgoing", "No", None),
+        ("2024-02-05T10:20:00Z", "Outgoing", "No", "g1@g.us"),  # a group call
+    ):
+        lv.add("whatsAppCallHistory", **{"Starting Timestamp": t, "Direction": d,
+               "Missed": missed, "Contact ID": "c1", "Duration H:M:S": "00:01:05",
+               "Group JID": group})  # fmt: skip
+    for t, result in (("2024-02-05T11:00:00Z", "NORMAL"), ("2024-02-05T11:05:00Z", "CANCELED")):
+        lv.add("lineCalls", **{"Call Started": t, "Direction": "Outgoing", "Account ID": "u1",
+               "Contact MID": "u9", "Duration (seconds)": "12",
+               "Result (as stored)": result})  # fmt: skip
+    return lv
+
+
+@pytest.mark.parametrize("build", [_android_edges, _ios_edges, _android_apps, _ios_apps])
+def test_a_clean_leapp_import_passes_on_phone_and_app_tables(tmp_path, build):
     r = _leapp(tmp_path, build())
     assert r["i1"]["pass"], r["i1"]
     i2 = r["i2"]
-    assert i2["scope"] == import_check.LEAPP_SCOPE and i2["pass"] is None
-    assert i2["phone_tables_pass"], [x for x in i2["records"] if x["wrong"] or x["not_checked"]]
-    # every record of the phone's own tables compared, every field checked
-    assert all(not x["not_checked"] for x in i2["records"])
-    assert all(t["read"] for t in r["i1"]["phone_tables_by_locator"]["tables"].values())
+    assert i2["scope"] == import_check.LEAPP_SCOPE and i2["not_covered"] == {}
+    bad = [x for x in i2["records"] + i2["app_tables"]["records"] if x["wrong"]]
+    assert i2["phone_tables_pass"] and i2["app_tables_pass"] and i2["pass"] is True, bad
+    # every record of every covered table compared, every field checked
+    apps = i2["app_tables"]["records"]
+    assert all(not x["not_checked"] for x in i2["records"] + apps)
+    tables = r["i1"]["phone_tables_by_locator"]["tables"]
+    assert all(t["read"] for t in tables.values())
+    stored = {loc for kind in ("message", "call") for loc in [x["locator"] for x in apps
+              if x["kind"] == kind]}  # fmt: skip
+    assert len(stored) == sum(t["records"] for t in tables.values() if t["group"] == "app")
 
 
-def test_the_leapp_verdict_names_its_scope_and_what_it_does_not_cover(tmp_path):
-    zipped = _android_edges().write_zip(tmp_path / "and.zip")
+def test_the_app_tables_are_read_as_the_docs_say(tmp_path):
+    """What the plain rules expect for the shapes that matter, written out, so the rules are
+    checked against the docs and not only against the importer."""
+    zipped = _android_apps().write_zip(tmp_path / "a.zip")
+    folder = tmp_path / "lava"
+    folder.mkdir()
+    import zipfile
+
+    with zipfile.ZipFile(zipped) as z:
+        for m in z.namelist():
+            if m.endswith(("_lava_data.lava", "_lava_artifacts.db")):
+                (folder / Path(m).name).write_bytes(z.read(m))
+    got = import_check.leapp_rules.package_records(folder)
+    msg, call = got["app_records"]["message"], got["app_records"]["call"]
+
+    def side(want: dict) -> tuple:
+        p = want["party"]
+        return (want["direction"], p.get("sender", p.get("caller")), p.get("callee"),
+                want.get("duration"), want.get("text"))  # fmt: skip
+
+    assert side(msg[f"{TG}1"]) == ("incoming", "777", None, None, "hi ")
+    assert side(msg[f"{TG}2"]) == ("outgoing", "111", None, None, "on it")
+    assert side(call[f"{TG}4"]) == ("outgoing", "111", None, 105, None)
+    assert side(call[f"{TG}5"]) == ("unknown", None, None, None, None)  # missed: not checked
+    assert side(call[f"{TG}6"]) == ("unknown", None, None, 9, None)  # recovered: no side
+    assert f"{TG}7" in msg and side(msg[f"{TG}8"])[:2] == ("unknown", None)
+    assert side(call[f"{TG}9"]) == ("unknown", None, None, 4, None)  # no sender: no side
+    ig = "instagramdirectmessages/rowid="
+    assert side(msg[f"{ig}1"])[:2] == ("incoming", None)  # a display name is no account
+    assert side(msg[f"{ig}2"])[:2] == ("outgoing", "555")
+    wa = "get_whatsapp_call_logs/rowid="
+    assert side(call[f"{wa}1"])[:4] == ("incoming", "19195550111@s.whatsapp.net", None, 65)
+    assert side(call[f"{wa}2"])[:4] == ("outgoing", None, None, 65)
+    assert side(call[f"{wa}3"])[:4] == ("unknown", None, None, 65)
+    assert side(call["get_viber/rowid=1"])[:4] == ("outgoing", None, A_ALICE, 120)
+    assert side(call["get_viber/rowid=2"])[:4] == ("incoming", A_ALICE, None, None)
+    assert side(call["get_line_calls/rowid=2"])[:4] == ("unknown", None, None, None)
+    assert {w["app"] for w in call.values()} == {"Telegram", "WhatsApp", "Viber", "Line"}
+
+
+def test_the_rules_restate_every_app_table_the_importer_reads():
+    """A chat or call table added to the importer without a restatement would only show up as
+    "not covered" in a run; this names it first."""
+    from core.ingest import leapp
+
+    rules = import_check.leapp_rules
+    assert set(rules.CHATS) == set(leapp.CHAT_SPECS)
+    assert set(rules.APP_CALLS) == set(leapp.CALL_SPECS)
+    assert {(t, k) for t, k in rules.TABLES} | set(rules.CHATS) | set(rules.APP_CALLS) == {
+        k for k in (*leapp.SPECS, *leapp.CHAT_SPECS, *leapp.CALL_SPECS)
+    }
+
+
+def test_the_leapp_verdict_names_its_scope_and_what_it_does_not_cover(tmp_path, monkeypatch):
+    zipped = _android_apps().write_zip(tmp_path / "and.zip")
     out = tmp_path / "out"
     assert import_check.main(["leapp", str(zipped), str(out), "--seed", "7"]) == 0
     r = json.loads((out / "result.json").read_text("utf-8"))
-    assert r["pass"] is None and r["i2"]["pass"] is None and r["seed"] == 7
-    assert r["verdict"].startswith("LEAPP I2: phone tables only; pass")
-    assert "get_whatsapp_call_logs (1 calls)" in r["verdict"]
-    assert r["i2"]["not_covered"] == {"get_whatsapp_call_logs": {"call": 1}}
+    assert r["pass"] is True and r["i2"]["pass"] is True and r["seed"] == 7
+    assert r["verdict"].startswith("LEAPP I2: phone and app tables; pass (")
+    assert "I2 on the app tables pass (18 of 18 records compared)" in r["verdict"]
+    assert r["verdict"].endswith("not covered by I2: none (no other table stored records)")
     # the Google Messages copy of SMS 5 is met as a skipped copy, never compared
     copies = [x for x in r["i2"]["records"] if x["outcome"] == "copy_skipped"]
     assert [x["locator"] for x in copies] == ["get_googlemessages/rowid=1"]
     sample = json.loads((out / "sample.json").read_text("utf-8"))
     assert sample["scope"] == import_check.LEAPP_SCOPE and sample["hand_read"]
+    assert sample["app_order"]["call"] and sample["app_order"]["contact"] == []
     with pytest.raises(SystemExit, match="seed"):
         import_check.main(["leapp", str(zipped), str(tmp_path / "out2")])
     with pytest.raises(SystemExit, match="zip"):
         import_check.main(["leapp", str(tmp_path), str(tmp_path / "out3"), "--seed", "7"])
+    # a table the importer reads but the rules do not: listed, and never a plain pass
+    monkeypatch.delitem(import_check.leapp_rules.APP_CALLS, ("ALEAPP", "get_Viber"))
+    out4 = tmp_path / "out4"
+    assert import_check.main(["leapp", str(zipped), str(out4), "--seed", "7"]) == 0
+    r = json.loads((out4 / "result.json").read_text("utf-8"))
+    assert r["pass"] is None and r["i2"]["pass"] is None
+    assert r["i2"]["not_covered"] == {"get_viber": {"call": 2}}
+    assert r["verdict"].startswith("LEAPP I2: phone and app tables; pass on the covered tables"
+                                   " only (")  # fmt: skip
+    assert r["verdict"].endswith("not covered by I2: get_viber (2 calls)")
 
 
 PLANTED = {
@@ -628,6 +795,78 @@ def test_each_planted_fault_in_an_ios_phone_table_is_caught(tmp_path, fault):
     assert field_ in [w["field"] for w in rec["wrong"]], rec
 
 
+PLANTED_APPS = {
+    # Telegram text one byte off (its trailing space dropped)
+    "chat_text": (_android_apps, f"UPDATE messages SET body = 'hi' WHERE locator = '{TG}1'",
+                  f"{TG}1", "text"),
+    # a sent Instagram message stored as received
+    "chat_direction": (_android_apps, "UPDATE messages SET direction = 'incoming'"
+                       " WHERE locator = 'instagramdirectmessages/rowid=2'",
+                       "instagramdirectmessages/rowid=2", "direction"),
+    # a WhatsApp group's id given as the sender
+    "chat_party": (_ios_apps, "UPDATE messages SET sender_account_id = (SELECT id FROM accounts"
+                   " LIMIT 1) WHERE locator = 'whatsappmessages/rowid=3'",
+                   "whatsappmessages/rowid=3", "party"),
+    # a missed call notice's length taken as 0: an unchecked notice's length is unknown
+    "notice_duration": (_android_apps, f"UPDATE calls SET duration_s = 0 WHERE locator = '{TG}5'",
+                        f"{TG}5", "duration"),
+    # a recovered notice given its sender's side
+    "notice_side": (_android_apps, "UPDATE calls SET from_account_id = (SELECT id FROM accounts"
+                    f" WHERE identifier = '777') WHERE locator = '{TG}6'", f"{TG}6", "party"),
+    # an iLEAPP WhatsApp missed call stored as answered
+    "missed": (_ios_apps, "UPDATE calls SET direction = 'incoming'"
+               " WHERE locator = 'whatsappcallhistory/rowid=2'",
+               "whatsappcallhistory/rowid=2", "direction"),
+    # Viber's length one second off its end less start
+    "end_less_start": (_android_apps, "UPDATE calls SET duration_s = 119"
+                       " WHERE locator = 'get_viber/rowid=1'", "get_viber/rowid=1", "duration"),
+    # a Line call that names a To ID given a direction
+    "unchecked_shape": (_android_apps, "UPDATE calls SET direction = 'outgoing'"
+                        " WHERE locator = 'get_line_calls/rowid=2'", "get_line_calls/rowid=2",
+                        "direction"),
+    "app": (_ios_apps, "UPDATE calls SET app = 'unknown' WHERE locator = 'linecalls/rowid=1'",
+            "linecalls/rowid=1", "app"),
+    "time": (_ios_apps, "UPDATE messages SET ts_utc = '2024-02-06T10:00:01+00:00'"
+             " WHERE locator = 'snapchatmessages/rowid=1'", "snapchatmessages/rowid=1",
+             "time.ts_utc"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("fault", sorted(PLANTED_APPS))
+def test_each_planted_fault_in_an_app_table_is_caught(tmp_path, fault):
+    build, sql, loc, field_ = PLANTED_APPS[fault]
+    r = _leapp(tmp_path, build(), after=lambda db, _o: _sql(db, (sql, ())))
+    i2 = r["i2"]
+    assert not i2["app_tables_pass"] and i2["pass"] is False and i2["phone_tables_pass"]
+    rec = next(x for x in i2["app_tables"]["records"] if x["locator"] == loc)
+    assert field_ in [w["field"] for w in rec["wrong"]], rec
+
+
+def test_a_call_notice_stored_as_a_message_fails_i1(tmp_path):
+    """The kind is part of what I1 checks: a notice is a call, never a message."""
+
+    def plant(db: Path, _order: dict) -> None:
+        loc = (f"{TG}4",)
+        with closing(sqlite3.connect(db)) as conn:
+            (thread,) = conn.execute("SELECT thread_id FROM messages WHERE locator = ?",
+                                     (f"{TG}1",)).fetchone()  # fmt: skip
+            conn.execute("DELETE FROM calls WHERE locator = ?", loc)
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, direction, body)"
+                " VALUES ('msg:checked:notice', 'checked', ?, ?, 'outgoing', 'x')",
+                (loc[0], thread),
+            )
+            conn.commit()
+
+    r = _leapp(tmp_path, _android_apps(), after=plant)
+    by_loc = r["i1"]["phone_tables_by_locator"]
+    assert not r["i1"]["pass"] and not r["i2"]["app_tables_pass"]
+    rec = next(x for x in r["i2"]["app_tables"]["records"] if x["locator"] == f"{TG}4")
+    assert rec["kind"] == "call" and rec["wrong"][0]["field"] == "source_ref"
+    assert by_loc["records_stored_as_another_kind"]["first"] == [f"{TG}4"]
+    assert by_loc["records_not_stored"]["count"] == 0 and not by_loc["pass"]
+
+
 def test_a_missing_record_or_a_stored_copy_fails_i1_and_i2(tmp_path):
     def plant(db: Path, _order: dict) -> None:
         loc = ("get_sms_mms/msg_id=6",)
@@ -674,20 +913,24 @@ def test_a_table_lacking_a_column_it_needs_stores_nothing(tmp_path, monkeypatch)
     assert r["i2"]["per_kind"]["call"]["records_in_package"] == 0
 
 
-def test_the_sweep_runs_on_leapp_phone_tables_and_counts_other_tables_apart(tmp_path):
-    """A call in the phone's call log given one party on both sides fails the phone tables; the
-    same shape on a table the sample does not cover is counted as outside_scope, never failed."""
-    for d in ("clean", "phone", "app"):
+def test_the_sweep_runs_on_leapp_covered_tables_and_counts_other_tables_apart(
+    tmp_path, monkeypatch
+):
+    """A call given one party on both sides fails I2, in the phone's call log and in an app's;
+    the same shape on a table the rules do not cover is counted as outside_scope, never failed."""
+    for d in ("clean", "phone", "app", "other"):
         (tmp_path / d).mkdir()
     clean = _leapp(tmp_path / "clean", _android_edges())
     assert clean["i2"]["sweep"]["pass"] and clean["i2"]["sweep"]["outside_scope"] == 0
     assert set(clean["i2"]["number_forms"]) == {"count", "first"}
     sample = json.loads((tmp_path / "clean" / "out" / "sample.json").read_text("utf-8"))
-    phone = import_check.leapp_rules.phone_records(tmp_path / "clean" / "out" / "lava")
+    phone = import_check.leapp_rules.package_records(tmp_path / "clean" / "out" / "lava")
     apps = import_check.leapp_apps(phone)
-    want = {(k, apps[loc]) for k, locs in sample["order"].items() for loc in locs}
-    got = {(k, apps[loc]) for k, locs in sample["order"].items() for loc in locs
-           if loc in sample["hand_read"]}  # fmt: skip
+    both = [(k, loc) for key in ("order", "app_order") for k, locs in sample[key].items()
+            for loc in locs]  # fmt: skip
+    want = {(k, apps[loc]) for k, loc in both}
+    got = {(k, apps[loc]) for k, loc in both if loc in sample["hand_read"]}
+    assert ("call", "WhatsApp") in want
     assert got == want and len(set(sample["hand_read"])) == len(sample["hand_read"])
 
     def one_party(where: str) -> Callable[[Path, dict], None]:
@@ -705,7 +948,12 @@ def test_the_sweep_runs_on_leapp_phone_tables_and_counts_other_tables_apart(tmp_
             "SELECT locator FROM calls WHERE locator LIKE 'get_whatsapp_call_logs/%'"
         ).fetchone()
     app = _leapp(tmp_path / "app", _android_edges(), after=one_party(other))
-    assert app["i2"]["sweep"]["outside_scope"] == 1 and app["i2"]["sweep"]["pass"]
+    assert app["i2"]["sweep"]["calls_both_sides_one_party"]["first"] == [other]
+    assert not app["i2"]["app_tables_pass"] and app["i2"]["pass"] is False
+    monkeypatch.delitem(import_check.leapp_rules.APP_CALLS, ("ALEAPP", "get_whatsapp_call_logs"))
+    out = _leapp(tmp_path / "other", _android_edges(), after=one_party(other))
+    assert out["i2"]["sweep"]["outside_scope"] == 1 and out["i2"]["sweep"]["pass"]
+    assert out["i2"]["pass"] is None
 
 
 def test_the_leapp_walk_stops_at_n_per_kind(tmp_path):

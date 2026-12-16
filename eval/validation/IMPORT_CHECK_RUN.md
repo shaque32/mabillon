@@ -35,9 +35,9 @@ Check each hash first (`sha256sum`); a package that differs is not run.
 
 `--seed-commit <merge commit>`: the seed is the first 8 hex digits of that commit read as a
 number, so nobody could compute the sample before the merge. UFDRs: #319's merge commit
-(2d77f71f). LEAPP: the merge commit of the LEAPP field-sample PR; the next LEAPP PR (app chat
-and call tables) gets its own run with its own merge commit, and that run samples the phone's
-own tables again. After any importer fix, the next scored run uses the fix's merge commit.
+(2d77f71f). LEAPP: the merge commit of the LEAPP app-tables PR (import_check 1.3.0), which
+samples the phone's own tables again and the app tables in an order of their own. After any
+importer fix, the next scored run uses the fix's merge commit.
 Record the commit in the results.
 
 ## Python
@@ -79,13 +79,19 @@ and callee), direction, time (raw, UTC, offset), text, app, source_ref; calls al
 twice must be absent from the database. Write `hand_read.md`: locator, each field right or
 wrong, and what the XML says where wrong.
 
-For each LEAPP zip, read every locator in `sample.json`'s `hand_read` (30 drawn, then one per
-app and kind they miss, drawn by the same seed, as for a UFDR) straight from the
+For each LEAPP zip, read every locator in `sample.json`'s `hand_read` (30 drawn from the phone
+tables' order, then one per app and kind they miss, the earliest in the phone tables' order or
+else in the app tables' order, `app_order`: every app chat and call table met is read by hand
+at least once per kind) straight from the
 LAVA database in `<out>/<pkg>/lava/` with any SQLite reader, without `leapp_rules.py` or
 `dump_lava.py`. A locator is `<table>/<column>=<value>` or `<table>/rowid=<n>`
 (docs/ingest/leapp.md); the manifest's `column_map` gives each column's header. An SMS or iOS
 message is every row with that Message Row ID or MSG ID; a Google Messages message is the rows
-sharing its conversation, time, direction and sender. Compare every field with its row in
+sharing its conversation, time, direction and sender. An app chat or call record is one row
+(`<table>/rowid=<n>`); its columns are the ones docs/ingest/leapp.md "Other chat apps" and "App
+calls" name (a chat's through the manifest's `data_views.conversation`, ALEAPP Telegram's through
+the columns the docs list), and a Telegram row whose text is a call notice is a call, never a
+message. Compare every field with its row in
 `<out>/<pkg>/case.db`, as for a UFDR: times are LEAPP's UTC epoch seconds, stored with offset 0
 and the raw value followed by " (LEAPP UTC epoch)". A record met as `copy_skipped` must be
 absent from the database.
@@ -98,11 +104,15 @@ absent from the database.
   message has its sender among its recipients, and no call has one party on both sides, unless
   the package writes the record so; every hit is counted); and the hand read finds every
   listed record right on every field. A field "not met" is a fail, even with 0 wrong.
-- LEAPP I2: `i2.phone_tables_pass` true (the sample and the sweep over the phone's own tables;
-  sweep hits on other tables are counted as `i2.sweep.outside_scope`, not failed) and the hand
-  read every listed record right. Report it as written in `verdict`: "LEAPP I2: phone tables
-  only", with every table it lists as not covered and its record counts. Never report it as a
-  plain I2 pass: the app chat and call tables are not sampled until the next LEAPP PR's own run.
+- LEAPP I1 also needs `i1.phone_tables_by_locator.pass` (every covered table's records stored
+  under their own locator and kind, the phone's own and the app tables alike).
+- LEAPP I2: `i2.phone_tables_pass` and `i2.app_tables_pass` true (each sample, and the sweep
+  over every covered table; sweep hits on a table the rules do not cover are counted as
+  `i2.sweep.outside_scope`, not failed) and the hand read every listed record right. Report it
+  as written in `verdict`: "LEAPP I2: phone and app tables", with the app records compared. If
+  the verdict lists any table as not covered, `i2.pass` is None and the verdict says "pass on
+  the covered tables only": report it so, with those tables and their counts, never as a plain
+  pass.
 - Also report, as a fact and not part of any pass: `i2.number_forms.count`, the phone numbers
   stored under more than one written form (such as `+19195550111` and `9195550111`), with the
   first 20 listed. A party looked up by one form misses rows stored under the other; storing
