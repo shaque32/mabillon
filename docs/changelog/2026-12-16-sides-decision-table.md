@@ -91,7 +91,9 @@
   (synthetic rebuilds of both shapes go unknown; counts on the public packages not run). With
   several Froms, a name-only sender takes only its own From's mark; held-twice SMS copies
   compare role-less parties without the owner's own, and parties that only add to one copy
-  list the pair as may be held twice. Not run on any public package:
+  list the pair as may be held twice. Round 8 (1): "the owner known for the app" reads only a
+  UserAccount, never an owner mark on another record's chat member (that had settled such a
+  message incoming where ufdr-check and the import check say unknown). Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among

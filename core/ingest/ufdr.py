@@ -2336,6 +2336,7 @@ class _RecordMapper:
         app = m.text("source") or "unknown"
         aid = self.w.account(app, Party(ident, m.text("name"), True, None), el.locator, "")
         self.w.owner_idents.add((_slug(app), ident))
+        self.w.account_apps.add(_slug(app))
         self.w.mark_owner(aid)
 
 

@@ -963,12 +963,13 @@ def test_a_sender_marked_not_the_owner_that_an_account_makes_the_owner_has_no_si
 @pytest.mark.parametrize(
     ("how", "want"),
     [("none", "unknown"), ("member", "incoming"), ("account", "incoming"),
-     ("other_app_account", "unknown")],
+     ("other_app_account", "unknown"), ("other_chat_mark", "unknown")],
 )  # fmt: skip
 def test_a_not_the_owner_mark_sets_incoming_only_where_the_owner_is_known(tmp_path, how, want):
     """Overseer on #325: a tool may write IsPhoneOwner false on every party it has not
     identified, so M12 needs the owner known for the app (a member marked the owner's, or a
-    UserAccount for the app); else M14, unknown, counted and listed."""
+    UserAccount for the app); else M14, unknown, counted and listed. An owner mark in another
+    chat is not enough (Claude review round 8)."""
     members = [_p("wa-x", False), _p("wa-me", True)] if how == "member" else [_p("wa-x", False)]
     msg = model("InstantMessage", one("From", _p("wa-x", False)), field("Body", "m12"),
                 ts_field("TimeStamp", T), id="m12")  # fmt: skip
@@ -976,6 +977,13 @@ def test_a_not_the_owner_mark_sets_incoming_only_where_the_owner_is_known(tmp_pa
                  many("Participants", members), many("Messages", [msg], "InstantMessage"),
                  id="cw")  # fmt: skip
     records: dict[str, list[str]] = {"Chat": [chat]}
+    if how == "other_chat_mark":  # round 8: an owner mark in another chat names no one here
+        other = model("InstantMessage", one("From", _p("wa-y")), one("To", _p(None, True)),
+                      field("Body", "elsewhere"), ts_field("TimeStamp", T), id="m2")  # fmt: skip
+        records["Chat"].append(model(
+            "Chat", field("Source", "WhatsApp"), field("Id", "w2"),
+            many("Participants", [_p("wa-me", True), _p("wa-y")]),
+            many("Messages", [other], "InstantMessage"), id="cw2"))  # fmt: skip
     if how in ("account", "other_app_account"):
         app = "WhatsApp" if how == "account" else "Telegram"
         records["UserAccount"] = [model("UserAccount", field("Source", app),

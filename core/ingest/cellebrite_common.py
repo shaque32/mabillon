@@ -1419,6 +1419,7 @@ class _Writer:
         self.account_names: dict[str, list[str]] = defaultdict(list)
         self.owner_accounts: set[str] = set()
         self.owner_idents: set[tuple[str, str]] = set()  # (app slug, identifier)
+        self.account_apps: set[str] = set()  # apps a UserAccount names the owner on (row M12)
         self.threads: dict[str, tuple[str, str, str | None]] = {}
         self.messages: list[tuple[object, ...]] = []
         self.recipients: list[tuple[str, str]] = []
@@ -1774,8 +1775,10 @@ _SETTLED_LISTED = {
 
 
 def _owner_known_for(w: _Writer, app_slug: str | None) -> bool:
-    """A UserAccount (or an owner-account party) names the phone's owner on this app."""
-    return app_slug is not None and any(s == app_slug for s, _i in w.owner_idents)
+    """A UserAccount names the phone's owner on this app. Only a UserAccount: an owner mark on
+    another record's party says nothing about this record (row M12 of docs/ingest/sides.md;
+    Claude review on #325)."""
+    return app_slug is not None and app_slug in w.account_apps
 
 
 def _owner_direction(
@@ -2308,6 +2311,7 @@ def _accounts(w: _Writer, rows: list[Row], tc: TableCoverage, app_hint: str | No
             continue
         aid = w.account(app, Party(idents[0], r.text("name"), True, None), r.locator, "")
         w.owner_idents.add((_slug(app), idents[0]))
+        w.account_apps.add(_slug(app))
         w.mark_owner(aid)
 
 
