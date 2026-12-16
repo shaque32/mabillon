@@ -645,3 +645,10 @@ def test_a_call_bubble_whose_row_cannot_be_told_apart_is_reported(tracer):
     )
     rep = _check(tracer, f"<html><body>{bubble}</body></html>")
     assert any("cannot be told" in f.detail for f in rep.findings), rep.findings
+
+
+def test_a_timeline_line_in_a_lead_form_no_pattern_knows_is_reported(tracer):
+    # the unread-line count only counted lines its own lead pattern matched (Grok round 2)
+    odd = TL_MSG.replace("EST</span>: ", "EST</span> (a new note): ")
+    rep = _check(tracer, _timeline(odd))
+    assert any("no check reads" in f.detail for f in rep.findings), rep.findings

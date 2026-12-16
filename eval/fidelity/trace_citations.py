@@ -537,6 +537,7 @@ _TL_LEAD = (
     r"(?:<span class='d-(?:ok|flag)'>|not compared: )"
 )
 _TL_START = re.compile(r"<li>" + _TL_LEAD)
+_TL_MARKS = ("<span class='lt'", "<span class='d-ok'>", "<span class='d-flag'>", "Printed <")
 _TL_ROW = re.compile(
     r"<li>(?P<lead>" + _TL_LEAD + r"(?:(?!</li>|<li>|<br>).)*)<br>"
     r"(?P<what>(?:(?!</li>|<li>).)*?) <span class='meta'>"
@@ -1211,7 +1212,16 @@ class Tracer:
         lines = sum(
             1
             for li in _INNER_LI.finditer(text)
-            if "<span class='meta'>" in li.group(0) and _TL_START.match(li.group(0))
+            if "<span class='meta'>" in li.group(0)
+            and (
+                _TL_START.match(li.group(0))
+                # a lead form no pattern knows yet still shows a time or a compare mark; the
+                # report's own Timeline lines are read as record mentions (blocks)
+                or (
+                    any(k in li.group(0) for k in _TL_MARKS)
+                    and not any(p.match(text, li.start()) for p in _MENTIONS)
+                )
+            )
         )
         if lines > read:
             rep.add(
