@@ -734,7 +734,10 @@ def test_the_report_is_picked_as_the_importer_picks_it(tmp_path):
         with zipfile.ZipFile(p) as z:
             return import_check._report_member(z).filename
 
-    assert pick("Report\\report.xml", "a/b/report.xml") == "Report\\report.xml"
+    # zipfile itself turns \\ into / on Windows, so compare the names as normalised
+    assert import_check._member_name(pick("Report\\report.xml", "a/b/report.xml")) == (
+        "Report/report.xml"
+    )
     assert pick("/report.xml", "x/report.xml") == "/report.xml"
     assert pick("report.xml/", "a/REPORT.XML") == "a/REPORT.XML"
     with pytest.raises(import_check.PlainReaderFailed):
