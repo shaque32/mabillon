@@ -207,7 +207,8 @@ def connect(lava_dir: Path) -> sqlite3.Connection:
 def artifacts(lava_dir: Path, conn: sqlite3.Connection) -> tuple[str, list[dict]]:
     """(the tool as the manifest names it, each artifact entry with a table: its category, its
     key (artifact_key, else its table name), its table as the database spells it (None when the
-    database does not hold it) and its column_map), for the import check's field sample."""
+    database does not hold it), its column_map and its data_views), for the import check's field
+    sample."""
     manifest = json.loads((lava_dir / MANIFEST).read_text("utf-8"))
     in_db = {
         fold(r[0]): r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -225,6 +226,8 @@ def artifacts(lava_dir: Path, conn: sqlite3.Connection) -> tuple[str, list[dict]
                 "table": in_db.get(fold(str(art["tablename"]))),
                 "column_map": {str(k): str(v) for k, v in (art.get("column_map") or {}).items()},
                 "record_count": art.get("record_count"),
+                # LEAPP's own conversation view of a chat artifact, when the manifest gives one
+                "data_views": art["data_views"] if isinstance(art.get("data_views"), dict) else {},
             })  # fmt: skip
     tool = str((manifest.get("parser_info") or {}).get("leapp_name") or "")
     return tool, out
