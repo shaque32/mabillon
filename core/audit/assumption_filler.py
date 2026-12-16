@@ -4730,7 +4730,9 @@ _CALL_DIRECTION_WORDS = frozenset(
 # up to five words of any kind between, none of them "call") or a call "by" a side says who
 # placed it as well; "their call" (both sides') and the phone's call log do not.
 # A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
-# one that ends its clause ("the call was REYES's"). A call verb after a helper ("PETROV did
+# one that ends its clause ("the call was REYES's"), or any possessive a punctuation mark or
+# the end follows, wherever it stands ("A 9:05 p.m. call, ORLOV's, with DIAZ"; overseer probe
+# on 8ba3c38). A call verb after a helper ("PETROV did
 # call REYES") or right after a blanked side ("PETROV phones REYES") says who called too
 # (Claude review on #312).
 _CALL_DIRECTION_PHRASE_RE = re.compile(
@@ -4739,6 +4741,8 @@ _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
     r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)['\u2019]s?(?=\s*[)\]]*\s*(?:[.,;:!?)\]\-\u2013\u2014]|$))|"
     r"\bcalls?\s+(?:(?!by\b)\S+\s+){0,5}?by\b"
     r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
     r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"

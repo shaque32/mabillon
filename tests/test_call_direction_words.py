@@ -105,6 +105,10 @@ PROBE = {
     "WROTE": f"ORLOV wrote DIAZ a call {_AT}.",
     "MESSAGED": f"ORLOV messaged DIAZ a call {_AT}.",
     "SENDS": f"ORLOV sends DIAZ a call {_AT}.",
+    # re-probe on 8ba3c38: a side's possessive standing alone, closed by punctuation
+    "OWN_ALONE": f"A call {_AT}, ORLOV's, was with DIAZ.",
+    "OWN_BRACKETED": f"A call with DIAZ (ORLOV's) {_AT}.",
+    "OWN_AT_END": f"A call with DIAZ {_AT}, ORLOV's.",
 }
 # direction-free forms that still stand beside the time row
 FREE = {

@@ -103,6 +103,12 @@
     kind (none of them "call") between. Free replay (663 claims) against 5eb8860: no verdict,
     tier or assumption change; `make eval` the same (case01 1.00, case02 0.90, case03 0.71
     with the same 3, case04 0.69, case05 0.67, case06 0.62).
+  - Overseer re-probe on 8ba3c38 (39 of 40 held): "A 9:05 p.m. call, ORLOV's, with DIAZ", a
+    side's possessive standing alone and closed by punctuation, passed. Any possessive that a
+    punctuation mark, a closing bracket or the end follows is now unread beside a call row
+    with no caller row, wherever it stands (contractions such as "it's" excepted). Three
+    tests (alone, bracketed, at the end), failing on 8ba3c38. Free replay (663 claims) and
+    `make eval`: no change.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only
