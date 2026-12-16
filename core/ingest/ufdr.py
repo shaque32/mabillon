@@ -1346,12 +1346,16 @@ class _Copy:
         """Whether `o` says exactly what this message says, record state included (an unknown
         state matches only an unknown one): only then is it dropped as a copy."""
         mixed = (self.written is None) != (o.written is None)
+        both = self.written is not None and o.written is not None
         return (
             self.others == o.others  # role-less parties differ: listed at most, never dropped
             and not (self.marked or o.marked)
             and self.state == o.state
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
+            # both wait on the owner or contradict themselves: dropped only when they state the
+            # same; else listed (they may settle alike: Claude review on #325)
+            and (not both or self.written == o.written)
         )
 
     def _same_stored(self, o: _Copy) -> bool:
@@ -1368,18 +1372,20 @@ class _Copy:
         a, b = self.others, o.others
         if not (a <= b or b <= a):
             return False  # role-less parties to different people: two messages
-        if self.written is not None and o.written is not None:
-            sides = self.written == o.written
-        elif self.written is not None or o.written is not None:
+        if self.written is not None or o.written is not None:
             # one copy waits on the owner's accounts or contradicts itself and the other does
             # not: dropped only when both hold the same sides when read (same_as), else listed
             # as one that may be held twice, so a count over it holds open (Claude review, #325);
             # the direction stays open, but the parties one names (wherever they are placed) must
-            # all be among the other's (rounds 3 and 11)
+            # all be among the other's, as written where both wait (rounds 3, 11 and 13)
             waits, read = (self, o) if self.written is not None else (o, self)
             said = waits.written or (None, ())
             named = {said[0], *said[1]} | waits.others  # type: ignore[misc]
-            stored = {read.sender, *read.recipients} | read.others
+            if read.written is not None:
+                rsaid = read.written
+                stored = {rsaid[0], *rsaid[1]} | read.others  # type: ignore[misc]
+            else:
+                stored = {read.sender, *read.recipients} | read.others
             named.discard(None)
             stored.discard(None)
             sides = named <= stored or stored <= named

@@ -1323,3 +1323,28 @@ def test_a_chat_messages_own_participants_do_not_name_the_owner_in_ufdr_check(tm
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
     assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
+
+
+# ------------------------------------------------------------ Claude review round 13 on #325
+
+
+def test_copies_waiting_on_the_owner_that_differ_only_in_marks_are_listed(tmp_path):
+    """A store SMS whose To carries the owner's mark and its Google Messages copy whose To does
+    not: both wait on the owner and settle alike (incoming), but state different marks. Listed
+    as possibly held twice, never imported twice silently."""
+
+    def sms(ident: str | None, mark: bool | None) -> str:
+        return model("SMS", field("Source", "SMS"), one("From", _p("+15550100002")),
+                     many("To", [_p("+15550100001", mark)]), field("Body", "same"),
+                     field("Identifier", ident), ts_field("TimeStamp", "2022-11-08T19:13:49Z"),
+                     id=f"s{ident or 'x'}")  # fmt: skip
+
+    path = write_package(
+        tmp_path / "q.ufdr", report_xml({"SMS": [sms(None, True), sms("content://sms/48", None)]})
+    )
+    conn, payload = _import(path)
+    assert {v[0] for v in _messages(conn).values()} == {"incoming"}
+    dropped = len(payload["ufdr"]["held_twice"])
+    flagged = payload["counts"].get("messages_that_may_be_held_twice", 0)
+    assert dropped + flagged == 1
+    _check(path)
