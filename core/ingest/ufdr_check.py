@@ -1291,14 +1291,17 @@ def _owner_marks_disagree(t: Tally, x: MessageRec) -> bool:
     identifier on the phone's own messaging (ufdr.party_key). Its direction is then unknown."""
     if x.sender_ident is None:
         return False
-    top = "/" not in x.locator
-    chat = None if top else x.locator.split("/", 1)[0]
-    app = x.meta_written[0] if x.meta_written else None
+    chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
+    # as the importer reads it: a top-level SMS or MMS (sms_row) also its Participants, its app
+    # its Source or SMS; any other message (message_row) its own Source, else its chat's, else
+    # unknown, an empty Source being none
+    sms = chat is None and x.type in ("SMS", "MMS")
+    app = (x.meta_written[0] if x.meta_written else None) or None
     if app is None and chat is not None:
         said_app = (t.chat_context.get(chat) or (None,))[0]
-        app = said_app if isinstance(said_app, str) else None
-    app = app or ("SMS" if top else "unknown")
-    own = {"from", "to", "parties"} | ({"participants"} if top else set())
+        app = said_app if isinstance(said_app, str) and said_app else None
+    app = app or ("SMS" if sms else "unknown")
+    own = {"from", "to", "parties"} | ({"participants"} if sms else set())
     key = ufdr.party_key(x.sender_ident, app)
     marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
     said = {o for i, o in marks if ufdr.party_key(i, app) == key}

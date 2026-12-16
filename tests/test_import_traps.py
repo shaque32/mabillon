@@ -1492,3 +1492,45 @@ def test_ufdr_check_expects_no_direction_where_owner_marks_disagree(tmp_path):
     d = ufdr_check.run(path).shareable
     (check,) = [c for c in d["checks"] if c["record"] == "messages" and c["check"] == "direction"]
     assert check["differ"] == 0 and check["compared"] == 1, check
+
+
+def test_a_dropped_copy_never_names_an_owner_through_its_chats_members(tmp_path):
+    """The copy's To names no one readable and its chat marks X as the owner's; the copy is
+    dropped, so X stays a non-owner and a later unmarked message from X has no direction."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000041"
+    x = "+15550100077"
+
+    def msg(ts):
+        return model("InstantMessage", field("Source", "Native Messages"), one("From", party(*JO)),
+                     many("To", [party(*OWNER_MARK_ONLY)]), field("Body", "look"),
+                     field("Identifier", guid), ts_field("TimeStamp", ts),
+                     field("Type", "IMessage"), id=f"m{next(_ids)}")  # fmt: skip
+
+    later = model("InstantMessage", field("Source", "Native Messages"),
+                  one("From", model("Party", field("Identifier", x))), field("Body", "later"),
+                  ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
+    chats = [
+        _chat("a", "Native Messages", [JO], msg(T1)),
+        _chat("b", "Native Messages", [JO, (x, "X", True)], msg(T1B)),
+        _chat("c", "Native Messages", [SAM], later),
+    ]
+    conn, _path, p = _import(tmp_path, *chats)
+    assert len(p["ufdr"]["held_twice"]) == 1
+    got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got["Chat[3]/Messages[1]"] == "unknown"
+
+
+def test_ufdr_check_reads_a_top_level_chat_message_as_the_importer_does(tmp_path):
+    """A top-level InstantMessage is not an SMS: its Participants are not its own parties, so
+    marks there do not make its owner marks disagree."""
+    frm = ("+19195550100", None, False)
+    msg = model("InstantMessage", one("From", party(*frm)), many("To", [party(*OWNER)]),
+                many("Participants", [party("9195550100", None, True)]), field("Body", "z"),
+                ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
+    path = write_package(tmp_path / "t.ufdr", report_xml({"InstantMessage": [msg]}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("incoming",)
+    d = ufdr_check.run(path).shareable
+    (check,) = [c for c in d["checks"] if c["record"] == "messages" and c["check"] == "direction"]
+    assert check["differ"] == 0 and check["compared"] == 1, check

@@ -66,7 +66,9 @@
   only the owner's mark still lets the chat's owner-marked members name the phone's own
   accounts (as when they were read as receivers); the sweep explains a name-only party the
   record writes as both From and To; the per-message scope of the owner ruling is stated here.
-  Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
+  Fourth Claude review (2): an owner mark a dropped held-twice copy alone gave through its chat's
+  members is taken back; ufdr-check reads a top-level message other than SMS/MMS, and its app,
+  as the importer does. Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
   session's, seeded from this fix's merge commit.
 - Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
   members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.

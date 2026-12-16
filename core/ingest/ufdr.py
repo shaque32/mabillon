@@ -1297,6 +1297,9 @@ class _Added:
     accounts: list[str]  # accounts first made for it
     owners: list[str]  # accounts it first marked as the phone owner's
     names: list[tuple[str, str]]  # (account, display name) it first gave an account
+    # (app slug, identifier) it first named as the phone owner's (a chat member's mark beside a
+    # To that names no one readable)
+    owner_idents: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -1754,6 +1757,7 @@ class _RecordMapper:
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
             owners0 = set(w.owner_accounts)
+            idents0 = set(w.owner_idents)
             w.names_journal = []
             _messages(w, kind, [r], self.tctx[table], None)
             names, w.names_journal = w.names_journal, None
@@ -1765,6 +1769,7 @@ class _RecordMapper:
                 w.new_accounts[n_accounts:],
                 sorted(w.owner_accounts - owners0),
                 names,
+                sorted(w.owner_idents - idents0),
             )
             self._held_twice(*starts, {r.locator: added})
         map_plain()
@@ -1856,6 +1861,9 @@ class _RecordMapper:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)
             self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+        # an identifier a dropped copy alone named as the owner's is not the owner's either
+        for key in {k for x in dropped for k in x.owner_idents}:
+            w.owner_idents.discard(key)
         # a display name only a dropped copy gave an account that stays is taken back, so it
         # never makes an account look as if it had several names (Claude review on #297)
         for aid, name in (n for x in dropped for n in x.names):
