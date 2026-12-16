@@ -15,7 +15,12 @@
   stored as a message is `records_stored_as_another_kind`). The verdict reads "LEAPP I2: phone
   and app tables" with the app records compared; `i2.pass` and the run's `pass` are a plain
   pass or fail when no stored table is left uncovered, and None ("pass on the covered tables
-  only", tables listed) when one is.
+  only", tables listed) when one is. The sweep is also run per group (`i2.sweep_by_group`), so
+  a hit in an app table fails only the app tables (Claude review on #324). A hand read that does
+  not reach every app and kind the covered tables hold fails I2 (`i2.hand_read`: it is the only
+  guard against the rules sharing the importer's reading). The LEAPP tables the importer does
+  not import are listed beside the verdict from its coverage (`i2.not_imported_by_importer`), a
+  coverage fact and never part of I2 (both asked by the overseer).
 - Where: branch claude/project-thread-jc9qvd (PR to be opened)
 - Verified: tests/test_import_check.py on synthetic LAVA only: clean ALEAPP and iLEAPP packages
   with Telegram (live and recovered rows, notices answered, missed, recovered, with no sender
@@ -27,8 +32,8 @@
   direction, a group id as sender, a missed notice's length as 0, a recovered notice given a
   side, a missed call as answered, end less start off by 1 s, an unchecked Line shape given a
   direction, app, time) are each caught, as are a notice stored as a message (I1 kind), an app
-  call with one party on both sides (sweep), and a table the rules leave out (pass None). 92
-  tests pass. Not run on any public, held-out or sealed package: the scored run is a fresh
+  call with one party on both sides (sweep, app tables only), a table the rules leave out (pass
+  None), a hand read that misses an app (fail) and an unread table (listed). 95 tests pass. Not run on any public, held-out or sealed package: the scored run is a fresh
   session's, on the merged commit.
 - Open: deliberate differences from the importer's code, none met on synthetic data: a view
   with no sent value makes no row outgoing, and a notice must be the whole text (no trailing

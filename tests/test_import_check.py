@@ -716,7 +716,10 @@ def test_the_leapp_verdict_names_its_scope_and_what_it_does_not_cover(tmp_path, 
     assert r["pass"] is True and r["i2"]["pass"] is True and r["seed"] == 7
     assert r["verdict"].startswith("LEAPP I2: phone and app tables; pass (")
     assert "I2 on the app tables pass (18 of 18 records compared)" in r["verdict"]
-    assert r["verdict"].endswith("not covered by I2: none (no other table stored records)")
+    assert r["verdict"].endswith("not covered by I2: none (no other table stored records); beside"
+                                 " I2, LEAPP tables the importer does not import: 0 (0 may hold"
+                                 " records)")  # fmt: skip
+    assert r["i2"]["hand_read"]["every_app_and_kind"]
     # the Google Messages copy of SMS 5 is met as a skipped copy, never compared
     copies = [x for x in r["i2"]["records"] if x["outcome"] == "copy_skipped"]
     assert [x["locator"] for x in copies] == ["get_googlemessages/rowid=1"]
@@ -736,7 +739,31 @@ def test_the_leapp_verdict_names_its_scope_and_what_it_does_not_cover(tmp_path, 
     assert r["i2"]["not_covered"] == {"get_viber": {"call": 2}}
     assert r["verdict"].startswith("LEAPP I2: phone and app tables; pass on the covered tables"
                                    " only (")  # fmt: skip
-    assert r["verdict"].endswith("not covered by I2: get_viber (2 calls)")
+    assert "not covered by I2: get_viber (2 calls); beside I2" in r["verdict"]
+
+
+def test_a_table_the_importer_does_not_import_is_listed_beside_i2(tmp_path):
+    lv = _android_apps()
+    lv.add("wifiNetworks", **{"Last Joined": "2024-03-01T10:00:00Z", "SSID": "home"})
+    r = _leapp(tmp_path, lv)
+    unread = r["i2"]["not_imported_by_importer"]
+    assert unread["count"] == 1 and unread["may_hold_records"] == 1
+    assert unread["first"][0]["table"] == "wifinetworks" and r["i2"]["pass"] is True
+
+
+def test_a_hand_read_that_misses_an_app_fails_i2(tmp_path, monkeypatch):
+    """The hand read is the only guard against the rules sharing the importer's reading: one
+    that never reaches an app and kind the package holds fails the run."""
+    monkeypatch.setattr(import_check, "leapp_hand_read",
+                        lambda phone, _app, apps: import_check.hand_read(phone, apps))  # fmt: skip
+    r = _leapp(tmp_path, _android_apps())
+    reach = r["i2"]["hand_read"]
+    assert (
+        not reach["every_app_and_kind"] and "Telegram messages" in reach["apps_and_kinds_not_read"]
+    )
+    assert r["i2"]["phone_tables_pass"] and r["i2"]["app_tables_pass"]
+    assert r["i2"]["pass"] is False
+    assert "hand read misses" in import_check.leapp_verdict(r)
 
 
 PLANTED = {
@@ -950,6 +977,9 @@ def test_the_sweep_runs_on_leapp_covered_tables_and_counts_other_tables_apart(
     app = _leapp(tmp_path / "app", _android_edges(), after=one_party(other))
     assert app["i2"]["sweep"]["calls_both_sides_one_party"]["first"] == [other]
     assert not app["i2"]["app_tables_pass"] and app["i2"]["pass"] is False
+    # an app table's hit never fails the phone tables, and the reverse
+    assert app["i2"]["phone_tables_pass"] and not app["i2"]["sweep_by_group"]["app"]["pass"]
+    assert phone["i2"]["app_tables_pass"] is not False or not phone["i2"]["app_tables"]["pass"]
     monkeypatch.delitem(import_check.leapp_rules.APP_CALLS, ("ALEAPP", "get_whatsapp_call_logs"))
     out = _leapp(tmp_path / "other", _android_edges(), after=one_party(other))
     assert out["i2"]["sweep"]["outside_scope"] == 1 and out["i2"]["sweep"]["pass"]

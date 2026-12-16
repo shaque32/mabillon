@@ -108,8 +108,12 @@ absent from the database.
   under their own locator and kind, the phone's own and the app tables alike).
 - LEAPP I2: `i2.phone_tables_pass` and `i2.app_tables_pass` true (each sample, and the sweep
   over every covered table; sweep hits on a table the rules do not cover are counted as
-  `i2.sweep.outside_scope`, not failed) and the hand read every listed record right. Report it
-  as written in `verdict`: "LEAPP I2: phone and app tables", with the app records compared. If
+  `i2.sweep.outside_scope`, not failed; `i2.sweep_by_group` says which group a hit fails),
+  `i2.hand_read.every_app_and_kind` true, and the hand read every listed record right: an app
+  that holds records but has none read by hand fails the run. Report it as written in
+  `verdict`: "LEAPP I2: phone and app tables", with the app records compared, and the tables
+  the importer does not import (`i2.not_imported_by_importer`) beside it as a coverage fact,
+  not part of I2. If
   the verdict lists any table as not covered, `i2.pass` is None and the verdict says "pass on
   the covered tables only": report it so, with those tables and their counts, never as a plain
   pass.

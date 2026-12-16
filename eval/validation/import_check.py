@@ -1390,6 +1390,35 @@ def leapp_apps(phone: dict[str, Any]) -> dict[str, str]:
             for loc, want in recs.items()}  # fmt: skip
 
 
+GROUPS = {"phone": "records", "app": "app_records"}  # a LEAPP package's two samples
+
+
+def hand_read_reach(to_read: list[str], phone: dict[str, Any]) -> dict[str, Any]:
+    """Whether the hand read reaches every app and kind the covered tables hold: it is the only
+    guard against leapp_rules.py sharing the importer's reading of a table."""
+    chosen = set(to_read)
+    held, read = set(), set()
+    for kind, recs in leapp_wants(phone).items():
+        for loc, want in recs.items():
+            pair = (kind, str(want.get("app") or "unknown"))
+            held.add(pair)
+            if loc in chosen:
+                read.add(pair)
+    missed = sorted(f"{app} {kind}s" for kind, app in held - read)
+    return {"records": len(chosen), "apps_and_kinds": len(held),
+            "apps_and_kinds_not_read": missed, "every_app_and_kind": not missed}  # fmt: skip
+
+
+def leapp_not_imported(payload: dict[str, Any]) -> dict[str, Any]:
+    """The LEAPP tables the importer does not import, from its own coverage: a coverage fact
+    listed beside the verdict, never part of I2 (I2 checks the records that were imported)."""
+    rows = [t for t in payload.get("not_imported") or [] if isinstance(t, dict)]
+    holding = [t for t in rows if t.get("may_hold_records")]
+    return {"count": len(rows), "may_hold_records": len(holding),
+            "first": [{"table": t.get("table") or t.get("name"), "records": t.get("records"),
+                       "reason": t.get("reason")} for t in holding[:LISTED]]}  # fmt: skip
+
+
 def leapp_hand_read(phone_order: dict[str, list[str]], app_order: dict[str, list[str]],
                     apps: dict[str, str]) -> list[str]:  # fmt: skip
     """The hand read over both samples: HAND_READ from the phone tables' order (the app tables'
@@ -1453,10 +1482,11 @@ def check_leapp(
                 "i1": why, "i2": {**why, "scope": LEAPP_SCOPE}}  # fmt: skip
     sample_order = order(phone["records"], seed)
     app_order = order(phone["app_records"], seed, "app:")
+    apps = leapp_apps(phone)
+    to_read = leapp_hand_read(sample_order, app_order, apps)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "scope": LEAPP_SCOPE,
-                    "order": sample_order, "app_order": app_order,
-                    "hand_read": leapp_hand_read(sample_order, app_order, leapp_apps(phone))},
+                    "order": sample_order, "app_order": app_order, "hand_read": to_read},
                    indent=1)
         + "\n",
         "utf-8",
@@ -1473,8 +1503,12 @@ def check_leapp(
         apps_i2 = leapp_sample(conn, phone, app_order, {}, sha, n)
         uncovered = not_covered(conn, phone)
         wants = leapp_wants(phone)
-        swept = sweep(conn, leapp_written_so(phone),
-                      lambda loc: any(loc in wants[k] for k in KINDS))  # fmt: skip
+        written_so = leapp_written_so(phone)
+        swept = sweep(conn, written_so, lambda loc: any(loc in wants[k] for k in KINDS))
+        # each group's own hits, so a hit in an app table never fails the phone tables
+        by_group = {g: sweep(conn, written_so, lambda loc, r=phone[recs]: any(
+            loc in r[k] for k in KINDS)) for g, recs in GROUPS.items()}  # fmt: skip
+        unread = leapp_not_imported(_coverage(conn))
         forms = number_forms(conn)
         (version,) = conn.execute(
             "SELECT importer_version FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
@@ -1485,15 +1519,20 @@ def check_leapp(
         "row_digest": digest,
         "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
     }
-    # the sweep reads every covered table at once, so a hit it cannot explain fails both
-    phone_pass = i2.pop("pass") and swept["pass"]
-    app_pass = apps_i2["pass"] and swept["pass"]
-    # never a plain I2 pass while a table that stored records is not covered
-    both = bool(phone_pass and app_pass)
+    phone_pass = i2.pop("pass") and by_group["phone"]["pass"]
+    app_pass = apps_i2["pass"] and by_group["app"]["pass"]
+    read = hand_read_reach(to_read, phone)
+    # never a plain I2 pass while a table that stored records is not covered; and a hand read
+    # that misses an app and kind the package holds fails, since it is the only guard against
+    # leapp_rules.py sharing the importer's reading
+    both = bool(phone_pass and app_pass and read["every_app_and_kind"])
     i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass,
           "app_tables_pass": app_pass, "app_tables": apps_i2,
-          "pass": None if uncovered else both,
-          "not_covered": uncovered, "sweep": swept, "number_forms": forms}  # fmt: skip
+          "pass": None if uncovered else both, "hand_read": read,
+          "not_covered": uncovered, "sweep": swept,
+          "sweep_by_group": {g: {k: v for k, v in r.items() if k != "outside_scope"}
+                             for g, r in by_group.items()},
+          "number_forms": forms, "not_imported_by_importer": unread}  # fmt: skip
     return {"format": "leapp", "package_sha256": sha, "importer_version": version,
             "tool": phone["tool"], "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
 
@@ -1510,7 +1549,12 @@ def leapp_verdict(result: dict[str, Any]) -> str:
     app = i2["app_tables"]["per_kind"]
     held = sum(v["records_in_package"] for v in app.values())
     compared = sum(v["compared"] for v in app.values())
-    words = said(i1["pass"] and i2["phone_tables_pass"] and i2["app_tables_pass"])
+    words = said(
+        i1["pass"]
+        and i2["phone_tables_pass"]
+        and i2["app_tables_pass"]
+        and i2["hand_read"]["every_app_and_kind"]
+    )
     if i2["not_covered"]:
         words += " on the covered tables only"
     parts = [
@@ -1523,8 +1567,14 @@ def leapp_verdict(result: dict[str, Any]) -> str:
         f"{t} ({', '.join(f'{c} {k}s' for k, c in sorted(kinds.items()))})"
         for t, kinds in i2["not_covered"].items()
     )
+    reach = i2["hand_read"]
+    if not reach["every_app_and_kind"]:
+        parts.append(f"hand read misses {', '.join(reach['apps_and_kinds_not_read'])}")
+    unread = i2["not_imported_by_importer"]
     return (f"{LEAPP_SCOPE}; {words} ({'; '.join(parts)}); not covered by I2: "
-            f"{gaps or 'none (no other table stored records)'}")  # fmt: skip
+            f"{gaps or 'none (no other table stored records)'}; beside I2, LEAPP tables the"
+            f" importer does not import: {unread['count']} ({unread['may_hold_records']} may"
+            " hold records)")  # fmt: skip
 
 
 # ---------------------------------------------------------------- main
@@ -1568,11 +1618,12 @@ def main(argv: list[str] | None = None) -> int:
             "pass" if passed else "fail")  # fmt: skip
     else:
         result = check_leapp(package, out, a.kinds, seed_value)
-        # a plain pass only when no table that stored records is left out of I2
-        passed = (
-            bool(result["i1"]["pass"])
-            and bool(result["i2"].get("phone_tables_pass"))
-            and bool(result["i2"].get("app_tables_pass"))
+        # on the covered tables: the result's pass is None while any stored table is not
+        i2 = result["i2"]
+        passed = bool(result["i1"]["pass"]) and bool(
+            i2.get("phone_tables_pass")
+            and i2.get("app_tables_pass")
+            and (i2.get("hand_read") or {}).get("every_app_and_kind")
         )
         not_run = result["i1"].get("not_run")
         verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else leapp_verdict(result)
