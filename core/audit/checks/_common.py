@@ -258,7 +258,7 @@ def account_party(data: CaseData, account_ids: Iterable[str]) -> Party:
 _NUMBER_APPS = {"native messages", "unknown"}
 # One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
 # "9198887386" (area code and exchange start 2-9). Nothing else folds.
-_NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})")
+_NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})", re.ASCII)
 _LOCAL_DIGITS = 7  # a number written without its area code
 
 
@@ -266,16 +266,25 @@ def number_of(acc: Account) -> str | None:
     """The North American number a phone app's account writes, as its ten digits, or None.
     "+19198887386", "19198887386" and "9198887386" on SMS, a phone's messages app or its call
     log are one number. Never folded: another country's number, a seven-digit or short code,
-    eleven bare digits not starting with 1, or digits on a chat app (a user id there)."""
+    eleven bare digits not starting with 1, digits on a chat app (a user id there), or digits
+    in another script ("\u0669\u0661\u0669...": `other_forms` holds those open instead)."""
     if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
         return None
     return _nanp(acc.identifier)
 
 
 def _visible(text: str) -> str:
-    """The text without Unicode format characters (category Cf), such as the direction marks
-    a phone wraps a contact's number in ("\u202a+1 (919) 555-0102\u202c")."""
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    """The text as a number is read: without Unicode format characters (category Cf), such as
+    the direction marks a phone wraps a contact's number in ("\u202a+1 (919) 555-0102\u202c"),
+    then NFKC-normalized, so full-width "\uff0b\uff11\uff19..." reads as "+19...". Only the
+    number reading uses it: account keys stay on NFC (`key`, `norm_identifier`)."""
+    shown = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return unicodedata.normalize("NFKC", shown)
+
+
+def _ascii_digits(text: str) -> str:
+    """Every decimal digit in the text, in any script, as an ASCII digit ("\u0669" -> "9")."""
+    return "".join(str(unicodedata.decimal(ch)) for ch in text if unicodedata.category(ch) == "Nd")
 
 
 def _nanp(identifier: str) -> str | None:
@@ -343,11 +352,12 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
 
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     """Accounts, on any app, that may write one of these accounts' phone numbers in a form
-    `number_of` does not fold: once everything but digits is dropped, the identifier holds the
-    number's ten digits as a run, or ends in its last seven ("tel:+19198887386",
-    "+19198887386;ext=4", "sip:+19198887386@carrier.example", "+44 919 888 7386", "8887386",
-    or the number on a chat app). They may be the same line or not; an absence or an "at most"
-    count never passes over their rows. The fold stays strict; this hold is loose on purpose."""
+    `number_of` does not fold: once everything but digits (in any script) is dropped, the
+    identifier holds the number's ten digits as a run, or ends in its last seven
+    ("tel:+19198887386", "+19198887386;ext=4", "sip:+19198887386@carrier.example",
+    "+44 919 888 7386", "8887386", or the number on a chat app). They may be the same line or
+    not; an absence or an "at most" count never passes over their rows. The fold stays strict;
+    this hold is loose on purpose."""
     numbers = {
         n
         for a in data.accounts.values()
@@ -359,7 +369,7 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     for a in data.accounts.values():
         if a.key in keys:
             continue
-        d = re.sub(r"\D", "", _visible(a.identifier))
+        d = _ascii_digits(_visible(a.identifier))
         if any(n in d or d.endswith(n[-_LOCAL_DIGITS:]) for n in numbers):
             out.add(a.id)
     return out

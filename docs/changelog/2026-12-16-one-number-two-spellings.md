@@ -48,14 +48,19 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; last in the accuracy chain, after #311;
   on the v6 freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (37 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (40 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
     #323 (4 findings) added 6 more tests. 4 of them fail before its fixes: the received own
-    number, the time hold, the weekday hold, and a spelling confirmed as another person's. Controls: an email
-    and a user id with other digits, and a different number, still pass. The sender test fails with the fold
-    but without the sender's own-accounts rule. The rest check that nothing is written,
+    number, the time hold, the weekday hold, and a spelling confirmed as another person's.
+    Overseer re-probe on 4edaf24 (37 shapes): 36 held or passed as required; the number in
+    full-width digits passed. Number reading is now NFKC after dropping format characters
+    (account keys stay NFC), so full-width digits fold; digits in another script hold open
+    and never fold. 3 tests, 2 fail before the fix. No account in the replay databases reads
+    differently under the new reading, so the replay below is unchanged. Controls: an email and a user id with
+    other digits, a different number, and a different full-width number still pass. The
+    sender test fails with the fold but without the sender's own-accounts rule. The rest check that nothing is written,
     nothing else folds, and a short code still passes.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).

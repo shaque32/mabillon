@@ -321,3 +321,33 @@ def test_a_spelling_confirmed_as_another_persons_never_folds() -> None:
     assert "a confirmed fact ties it to person:z" in r.detail
     s = check(conn, "sender", quoted_text="meet at the dock", person_ids=[Y])
     assert s.outcome is not CheckOutcome.PASS, s.detail
+
+
+# ---------------------------------------------------------------- overseer re-probe on 4edaf24
+
+FULL_WIDTH = "＋１９１９５５５０１０２"  # +19195550102
+
+
+def test_a_full_width_number_reads_as_the_same_number() -> None:
+    # Overseer re-probe 2026-12-16: the number in full-width digits passed over the row.
+    acc = Account("x", "p1", None, "Native Messages", FULL_WIDTH, None)
+    assert number_of(acc) == "9195550102"
+    conn = build("Native Messages", FULL_WIDTH)
+    assert absence(conn).outcome is not CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is not CheckOutcome.PASS
+
+
+def test_a_full_width_different_number_holds_nothing_open() -> None:
+    other = FULL_WIDTH[:-2] + "９９"  # +19195550199: NFKC-equal form, another number
+    conn = build("Native Messages", other)
+    assert absence(conn).outcome is CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is CheckOutcome.PASS
+
+
+def test_digits_in_another_script_hold_open_but_never_fold() -> None:
+    arabic_indic = "+" + "".join(chr(0x0660 + int(c)) for c in "19195550102")
+    acc = Account("x", "p1", None, "Native Messages", arabic_indic, None)
+    assert number_of(acc) is None
+    conn = build("Native Messages", arabic_indic)
+    assert absence(conn).outcome is not CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is not CheckOutcome.PASS
