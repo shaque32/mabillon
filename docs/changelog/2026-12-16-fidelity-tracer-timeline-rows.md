@@ -1,0 +1,28 @@
+## 2026-12-16: Citation tracer 0.2.0 reads the screen's Timeline rows and call rows
+- Changed: the fidelity tracer (eval/fidelity/trace_citations.py, 0.1.0 -> 0.2.0) missed
+  displays added by the screen's Timeline rows (#291): each row's record line (its local time
+  read out, the time as printed, a call's length in reading words such as "1 min 36 s", its
+  parties, a message's words, and the place in its file) and the "Exported values" fold (local
+  time, stored UTC, printed raw, record id) were read by no check, so about 200 local times per
+  case went unchecked, and call lines with a length over a minute showed as untraced. Found by
+  the tracer re-run after #300. New: tl_rows() checks each Timeline row against the original
+  row of the record its place names (and that the place shown is the record's own); a pattern
+  for the Exported values fold; a call row in a claim page's record table is checked by its
+  locator (it opens no conversation, so it was skipped); a call's length must be its record's;
+  a time column holding epoch seconds before 2000 reads as such (v5 GroupMe row 146 holds
+  64092211, shown faithfully as 1972-01-12 19:23:31 UTC, which the tracer had called wrong).
+  The fault planter (eval/fidelity/plant_faults.py) now runs the tracer's own page-check list
+  (Tracer.check_page), so a new check is planted against too; before, it missed the Timeline.
+  Test and validation code only: no product code, display or verdict changes.
+- Where: branch claude/project-thread-burnig (PR pending)
+- Verified: tests/test_fidelity_tracer.py (30). Free replays on main 80548fd (has #300) of
+  v5 two-phone LEAPP, Hickman Android 13 UFDR and iOS 15 UFDR ($0, no model calls, cloud
+  container, 2026-12-16): 0 wrong times, 0 wrong values, 0 records without their row, 0 cut
+  spans; Timeline rows checked 290 / 175 / 207; planted faults 175 of 175 caught on v5 and
+  Android 13 (with 0.1.0 the planter missed 1 and 3, all Timeline or call-table times).
+- Open: Mabillon's own words still sit inside cited spans (composed); a markup change that
+  cites only the source's words is a later PR. LEAPP MMS bodies trimmed at their ends (96 on
+  v5) belong to the ingestion validation.
+- Affects: no capability, privacy, performance or customer-facing claim; the fidelity
+  validation's measure only.
+- Status doc: no change

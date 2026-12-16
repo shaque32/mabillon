@@ -97,11 +97,7 @@ def tracer(tmp_path: Path):
 
 def _check(t: tc.Tracer, text: str) -> tc.Report:
     rep = tc.Report()
-    t.spans("p.html", text, rep)
-    t.bubbles("p.html", text, rep)
-    t.blocks("p.html", text, rep)
-    t.ev_recs("p.html", text, rep)
-    t.rec_tables("p.html", text, rep)
+    t.check_page("p.html", text, rep)
     return rep
 
 
@@ -188,6 +184,96 @@ def test_every_planted_fault_kind_is_caught_on_the_fixture(tracer):
         assert after - base, name
 
 
+# The screen's Timeline row (ui/timeline_rows.py, since #291) and its "Exported values" fold
+TL_MSG = (
+    "<li><span class='lt' title='2024-01-15 14:14:03 EST (UTC-05:00)'>Jan 15, 2024, 2:14:03 PM "
+    "EST</span>: <span class='d-ok'>inside the stated time</span><br>&ldquo;<span class=\"q\">"
+    "Hello there.</span>&rdquo; <span class='meta'><a href='/selection/context?id=msg%3Ap1%3A"
+    "sms%2Fmessage_row_id%3D7' title='Open this message in its conversation'><span class=\"q\">"
+    "p1.zip</span>, at <span class='mono'>sms/message_row_id=7</span></a></span></li>"
+)
+EXPORTED = (
+    '<li>2024-01-15 14:14:03 EST (stored as 2024-01-15 19:14:03 UTC), printed <span class="q">'
+    "1705346043 (LEAPP UTC epoch)</span> <span class='mono'><span class=\"q\">p1.zip</span> "
+    "sms/message_row_id=7 · msg:p1:sms/message_row_id=7</span></li>"
+)
+TL_CALL = (
+    "<li><span class='lt' title='2024-01-15 14:14:03 EST (UTC-05:00)'>Jan 15, 2024, 2:14:03 PM "
+    "EST</span>: <span class='d-ok'>inside the stated time</span><br><span class=\"q\">Incoming "
+    "call from +15550001111 to unknown, 1 min 36 s</span> <span class='meta'><span class=\"q\">"
+    "p1.zip</span>, at <span class='mono'>sms/message_row_id=7</span></span></li>"
+)
+
+
+def _timeline(rows: str) -> str:
+    return f"<html><body><ul>{rows}</ul></body></html>"
+
+
+def _as_call(tracer, duration_s: int) -> None:
+    # a call record on the fixture's row (its time and number), as the case would hold one
+    rec = tc.Rec(
+        "call:p1:sms/message_row_id=7", "p1", "sms/message_row_id=7", "call", None,
+        "2024-01-15T19:14:03Z", None, duration_s, ["+15550001111", ""],
+    )  # fmt: skip
+    tracer.recs[rec.id] = rec
+    tracer.by_locator[("p1", rec.locator)] = rec
+
+
+def test_a_timeline_row_and_its_exported_values_trace_clean(tracer):
+    # the screen's Timeline rows were read by no check after #291 (tracer re-run after #300)
+    rep = _check(tracer, _timeline(TL_MSG + EXPORTED))
+    assert not _kinds(rep), rep.findings
+    assert rep.counts["timeline rows"] == 1
+    assert rep.counts["UTC times shown"] == 1
+    assert rep.counts["raw times shown"] == 1
+
+
+@pytest.mark.parametrize(
+    ("page", "before", "after", "kind"),
+    [
+        (TL_MSG, "title='2024-01-15 14:14:03", "title='2024-01-15 14:15:03", tc.WRONG_TIME),
+        (TL_MSG, "2:14:03 PM", "2:15:03 PM", tc.WRONG_TIME),
+        (TL_MSG, "Hello there.</span>&rdquo;", "Hello thera.</span>&rdquo;", tc.WRONG_VALUE),
+        (TL_MSG, "row_id=7</span></a>", "row_id=9</span></a>", tc.WRONG_VALUE),
+        (TL_MSG, "%3D7'", "%3D9'", tc.NO_ROW),
+        (EXPORTED, "19:14:03 UTC", "19:15:03 UTC", tc.WRONG_TIME),
+        (EXPORTED, "2024-01-15 14:14:03 EST", "2024-01-15 14:15:03 EST", tc.WRONG_TIME),
+        (EXPORTED, "1705346043 (", "1705346044 (", tc.WRONG_VALUE),
+    ],
+)
+def test_a_changed_timeline_value_is_caught(tracer, page, before, after, kind):
+    assert before in page
+    assert kind in _kinds(_check(tracer, _timeline(page.replace(before, after))))
+
+
+def test_a_timeline_call_line_gives_its_records_length_and_parties(tracer):
+    _as_call(tracer, 96)
+    tracer.u.add("source", "96")
+    tracer.u.freeze()
+    rep = _check(tracer, _timeline(TL_CALL))
+    assert not _kinds(rep), rep.findings
+    # the length in reading words is the record's seconds; the line is Mabillon's words
+    # around source values
+    (f,) = [f for f in rep.findings if f.shown.startswith("Incoming call")]
+    assert f.kind == tc.COMPOSED
+    for before, after in (("1 min 36 s", "1 min 37 s"), ("+15550001111", "+15550009999")):
+        rep = _check(tracer, _timeline(TL_CALL.replace(before, after)))
+        assert tc.WRONG_VALUE in _kinds(rep), before
+    _as_call(tracer, None)
+    rep = _check(tracer, _timeline(TL_CALL.replace("1 min 36 s", "duration not given")))
+    assert tc.WRONG_VALUE not in _kinds(rep)
+
+
+@pytest.mark.parametrize(
+    ("words", "seconds"),
+    [(", 96 s", 96), (", 1 min 36 s", 96), (", 2 min", 120), (", 1 h 4 min", 3840),
+     (", 1 h 0 min 5 s", 3605), (", 1 h 5 s", 3605)],
+)  # fmt: skip
+def test_a_length_in_reading_words_reads_as_seconds(words, seconds):
+    m = tc._READ_LENGTH.search(f"Outgoing call from A to B{words}")
+    assert m is not None and tc.reading_seconds(m.group(0)) == seconds
+
+
 UFDR = """<?xml version="1.0" encoding="utf-8"?>
 <project xmlns="http://pa.cellebrite.com/report/2.0"><decodedData>
 <modelType type="Chat"><model type="Chat" id="c1">
@@ -236,3 +322,36 @@ def test_a_ufdr_chat_message_is_a_row_of_its_own_with_its_chats_parties(tmp_path
     assert tc._direction(rows["Chat[1]/Messages[1]"]) == "outgoing"
     (row,) = u.rows("Chat[1]/Messages[2]")
     assert row.cells == second.cells
+
+
+def test_a_time_column_before_2000_reads_as_epoch_seconds_and_no_other_column_does():
+    # v5's GroupMe row 146 holds timestamp 64092211, shown faithfully as 1972-01-12 19:23:31 UTC;
+    # the tracer read no time from it and called the shown time wrong
+    row = tc.Row("groupmemessages rowid 146", {"timestamp": "64092211", "chat_id": "64092211"})
+    assert [(k, t.isoformat()) for k, t in row.times()] == [
+        ("timestamp", "1972-01-12T19:23:31+00:00")
+    ]
+
+
+REC_CALL = (
+    "<table class='recs'><tr><td class='d'>Jan 15, 2024</td><td class='t'><span class='lt' "
+    "title='2024-01-15 14:14:03 EST (UTC-05:00)'>2:14:03 PM EST</span></td><td class='what'>"
+    '<span class="q">incoming unknown call from +15550001111 to unknown, duration 96 s</span>'
+    "</td><td class='src'><span class='mono'>sms/message_row_id=7</span></td></tr></table>"
+)
+
+
+def test_a_call_row_in_a_claims_record_table_is_checked_by_its_locator(tracer):
+    # a call's row opens no conversation, so the table check skipped it (re-run after #300)
+    _as_call(tracer, 96)
+    tracer.u.add("source", "96")
+    tracer.u.freeze()
+    rep = _check(tracer, _timeline(REC_CALL))
+    assert not _kinds(rep), rep.findings
+    assert rep.counts["record table rows"] == 1
+    for before, after, kind in (
+        ("14:14:03 EST", "14:15:03 EST", tc.WRONG_TIME),
+        ("duration 96 s", "duration 97 s", tc.WRONG_VALUE),
+        ("from +15550001111", "from +15550009999", tc.WRONG_VALUE),
+    ):
+        assert kind in _kinds(_check(tracer, _timeline(REC_CALL.replace(before, after)))), before

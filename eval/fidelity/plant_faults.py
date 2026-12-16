@@ -166,11 +166,7 @@ PLANTERS: dict[str, Planter] = {
 
 def mismatches(tracer: tc.Tracer, name: str, text: str, with_apps: bool) -> Counter:
     rep = tc.Report()
-    tracer.spans(name, text, rep)
-    tracer.bubbles(name, text, rep)
-    tracer.blocks(name, text, rep)
-    tracer.ev_recs(name, text, rep)
-    tracer.rec_tables(name, text, rep)
+    tracer.check_page(name, text, rep)
     if with_apps:
         tracer.labels.clear()
         for p, t in tracer._pages.items():

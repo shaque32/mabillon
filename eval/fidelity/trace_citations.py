@@ -64,7 +64,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -132,6 +132,10 @@ def parse_ts(value: object) -> datetime | None:
     )
 
 
+# a cell whose column names a time ("timestamp", "date_sent", "message_time")
+_TIME_COLUMN = re.compile(r"time|date", re.IGNORECASE)
+
+
 @dataclass
 class Row:
     """One original row: every cell, as text."""
@@ -149,6 +153,11 @@ class Row:
         out = []
         for k, v in self.cells.items():
             t = parse_ts(v)
+            if t is None and _TIME_COLUMN.search(k) and re.fullmatch(r"\d{1,10}", v.strip()):
+                # a time column's whole seconds before the plausible range: the source's own
+                # value as epoch seconds (a GroupMe row in v5 holds 64092211, which Mabillon
+                # shows as 1972-01-12 19:23:31 UTC), never read at another scale
+                t = datetime.fromtimestamp(int(v), UTC)
             if t is not None:
                 out.append((k, t))
         return out
@@ -505,6 +514,29 @@ def _join_cited(m: re.Match[str]) -> str:
     return "" if gap.startswith("<") else gap
 
 
+# A Timeline row's record line on the screen (ui/timeline_rows.compared_line): the local time
+# read out, the time as printed when the row needs it, how far off, then the record's words
+# and its place in its file
+_TL_ROW = re.compile(
+    r"<li><span class='lt' title='(?P<local>[^']+)'>(?P<reading>[^<]+)</span>"
+    r"(?:, printed <span class=\"q\">(?P<raw>[^<]+)</span>)?: (?:(?!</li>|<br>).)*<br>"
+    r"(?P<what>(?:(?!</li>).)*?) <span class='meta'>(?P<place>(?:(?!</li>).)*)</span></li>",
+    re.S,
+)
+# A call's length at the end of its line, in the screen's reading words ("2 min 3 s",
+# "1 h 4 min") or in seconds ("123 s", "duration 123 s")
+_READ_LENGTH = re.compile(
+    r", (?:duration not given|(?:duration )?"
+    r"(?:\d+ h(?: \d+ min)?(?: \d+ s)?|\d+ min(?: \d+ s)?|\d+ s))$"
+)
+
+
+def reading_seconds(length: str) -> int:
+    """'2 min 3 s' -> 123; '1 h 4 min' -> 3840; '96 s' -> 96."""
+    unit = {"h": 3600, "min": 60, "s": 1}
+    return sum(int(n) * unit[u] for n, u in re.findall(r"(\d+) (h|min|s)\b", length))
+
+
 _MSG_RE = re.compile(r"<div class='msg[^']*'>(.*?)</div></div>(?=<div class='msg|</div>)", re.S)
 _LT_RE = re.compile(r"<span class='lt' title='([^']+)'>([^<]+)</span>")
 _LOCAL_RE = re.compile(
@@ -542,6 +574,19 @@ _MENTIONS = (
         + r"), printed "
         + _RAW
         + r":(?:(?!</li>).)*?· (?P<id>"
+        + _RECID
+        + r")</span></li>",
+        re.S,
+    ),
+    # Timeline "Exported values" fold (the screen's rows, since #291): local time, the stored
+    # UTC value, printed raw, then the file, locator and record id
+    re.compile(
+        r"<li>(?P<local>"
+        + _LOCAL
+        + r")(?: \(stored as (?P<utcs>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\))?"
+        + r"(?:, printed "
+        + _RAW
+        + r")? <span class='mono'>(?:(?!</li>).)*?· (?P<id>"
         + _RECID
         + r")</span></li>",
         re.S,
@@ -698,6 +743,16 @@ class Tracer:
             )
         return self._rows[rec_id]
 
+    def check_page(self, page: str, text: str, rep: Report) -> None:
+        """Every check one page gets. The fault planter runs these same checks, so a check
+        added here is tested by it too."""
+        self.spans(page, text, rep)
+        self.bubbles(page, text, rep)
+        self.blocks(page, text, rep)
+        self.ev_recs(page, text, rep)
+        self.rec_tables(page, text, rep)
+        self.tl_rows(page, text, rep)
+
     # ---- 1. cited spans
 
     def spans(self, page: str, text: str, rep: Report) -> None:
@@ -760,6 +815,10 @@ class Tracer:
         return m is not None and all(self._piece(y) for y in m.groups())
 
     def _traces_in_pieces(self, span: str) -> bool:
+        # a call's length in reading words ("1 min 36 s") is its stored seconds ("96 s")
+        length = _READ_LENGTH.search(span)
+        if length is not None and re.search(r" (?:h|min)\b", length.group(0)):
+            span = f"{span[: length.start()]}, {reading_seconds(length.group(0))} s"
         pieces = [x.strip() for x in self.vocab.split(span) if re.search(r"\w", x)]
         return pieces != [span] and all(self._piece(x) or self._party(x) for x in pieces)
 
@@ -923,16 +982,16 @@ class Tracer:
                     continue
                 times = {t.replace(microsecond=0) for row in rows for _k, t in row.times()}
                 g = m.groupdict()
-                if g.get("utc"):
+                utc = g.get("utc") or g.get("utcs")
+                if utc:
                     rep.counts["UTC times shown"] += 1
-                    t = datetime.fromisoformat(g["utc"].replace("Z", "+00:00")).replace(
-                        microsecond=0
-                    )
+                    t = datetime.fromisoformat(utc.replace("Z", "+00:00"))
+                    t = (t if t.tzinfo else t.replace(tzinfo=UTC)).replace(microsecond=0)
                     if t not in times:
                         rep.add(
                             WRONG_TIME,
                             page,
-                            f"UTC {g['utc']} for {rid}",
+                            f"UTC {utc} for {rid}",
                             "not a timestamp of its original row",
                         )
                 if g.get("local"):
@@ -1015,7 +1074,108 @@ class Tracer:
                         "a party shown is not in its original row",
                     )
 
+    def tl_rows(self, page: str, text: str, rep: Report) -> None:
+        """A Timeline row's record line (the screen's rows, since #291): its local time read
+        out, the time as printed when shown, a call's length in reading words and its parties,
+        or a message's words, against the original row of the record its place names."""
+        for m in _TL_ROW.finditer(text):
+            place = m.group("place")
+            ctx = self._RECS_ID.search(place)
+            loc = re.search(r"<span class='mono'>([^<]+)</span>", place)
+            files = [html.unescape(x) for x in re.findall(r'<span class="q">([^<]+)</span>', place)]
+            sid = next((self.by_file[f] for f in files if f in self.by_file), None)
+            shown = (sid, html.unescape(loc.group(1))) if loc is not None and sid else None
+            rec: Rec | None
+            if ctx is not None:
+                # a message's place opens it in its conversation: the place shown must be the
+                # place of the record the link opens
+                rid = urllib.parse.unquote(html.unescape(ctx.group(1)))
+                rec = self.recs.get(rid)
+                if rec is not None and shown is not None and shown != (rec.source, rec.locator):
+                    rep.add(
+                        WRONG_VALUE,
+                        page,
+                        f"{shown[1]} for {rec.id}",
+                        "the place shown is not the place of the record it opens",
+                    )
+            elif shown is None:
+                rep.counts["timeline rows whose place names no locator"] += 1
+                continue
+            else:
+                rid = f"{shown[0]} {shown[1]}"
+                rec = self.by_locator.get(shown)
+            if rec is None:
+                rep.add(NO_ROW, page, rid, "a record the case does not hold")
+                continue
+            rows = self.rows_of(rec.id)
+            if not rows:
+                rep.add(NO_ROW, page, rec.id, f"no original row at {rec.locator}")
+                continue
+            rep.counts["timeline rows"] += 1
+            times = {t.replace(microsecond=0) for row in rows for _k, t in row.times()}
+            t = self.local_to_utc(m.group("local"))
+            if (
+                t is None
+                or t not in times
+                or not self.reading_agrees(m.group("local"), m.group("reading"))
+            ):
+                rep.add(
+                    WRONG_TIME,
+                    page,
+                    f"{m.group('local')} for {rec.id}",
+                    "not a timestamp of its original row, in its phone's zone",
+                )
+            if m.group("raw"):
+                value = html.unescape(m.group("raw")).split(" (")[0].strip()
+                if not any(value == v for row in rows for v in row.texts()):
+                    rep.add(
+                        WRONG_VALUE,
+                        page,
+                        f"printed {value} for {rec.id}",
+                        "not a cell of its original row",
+                    )
+            what = _text(m.group("what")).strip()
+            if rec.kind == "call":
+                self._call_line(page, what, rec, rows, rep)
+            elif rec.kind == "message":
+                quoted = re.search(r"\u201c(.*)\u201d", what, re.S)
+                body = quoted.group(1) if quoted else what
+                if body and not any(body in row.texts() for row in rows):
+                    trimmed = any(v.strip() == body.strip() for row in rows for v in row.texts())
+                    rep.add(
+                        WHITESPACE if trimmed else WRONG_VALUE,
+                        page,
+                        f"{body[:60]!r} for {rec.id}",
+                        "not a cell of its original row",
+                    )
+
+    def _call_line(self, page: str, what: str, rec: Rec, rows: list[Row], rep: Report) -> None:
+        """A call's line Mabillon wrote: its length is its record's, and each number or handle
+        it shows is in its original row."""
+        length = _READ_LENGTH.search(what)
+        shown = (
+            None
+            if length is None or length.group(0) == ", duration not given"
+            else reading_seconds(length.group(0))
+        )
+        if length is None or shown != rec.duration_s:
+            rep.add(
+                WRONG_VALUE,
+                page,
+                f"{what[-40:]} for {rec.id}",
+                f"a call length that is not its record's ({rec.duration_s} s)",
+            )
+        for x in _ids_in(what):
+            if not any(self._row_has(row, x) for row in rows):
+                rep.add(
+                    WRONG_VALUE,
+                    page,
+                    f"{x} for {rec.id}",
+                    "a party shown is not in its original row",
+                )
+
     _RECS_ROW = re.compile(r"<tr><td class='d'>.*?</tr>", re.S)
+    _RECS_SRC = re.compile(r"<td class='src'><span class='mono'>([^<]+)</span></td>")
     _RECS_ID = re.compile(r"/selection/context\?id=([^'&]+)")
 
     def rec_tables(self, page: str, text: str, rep: Report) -> None:
@@ -1031,9 +1191,20 @@ class Tracer:
             if got is not None and got.group(1).strip():
                 last_day = html.unescape(got.group(1))
             rid = self._RECS_ID.search(row_html)
-            if rid is None:
+            src = self._RECS_SRC.search(row_html)
+            if rid is not None:
+                rec_id = urllib.parse.unquote(html.unescape(rid.group(1)))
+            elif src is not None:
+                # a call's row opens no conversation: its locator names it, when only one
+                # phone of the case has a record there
+                loc = html.unescape(src.group(1))
+                named = [r.id for (_sid, lc), r in self.by_locator.items() if lc == loc]
+                if len(named) != 1:
+                    rep.counts["record table rows whose locator names no one record"] += 1
+                    continue
+                rec_id = named[0]
+            else:
                 continue
-            rec_id = urllib.parse.unquote(html.unescape(rid.group(1)))
             rec = self.recs.get(rec_id)
             if rec is None:
                 rep.add(NO_ROW, page, rec_id, "a record the case does not hold")
@@ -1066,7 +1237,9 @@ class Tracer:
                             "a party shown is not in its original row",
                         )
             what = re.search(r"<td class='what'><span class=\"q\">([^<]*)</span>", row_html)
-            if what is not None and what.group(1):
+            if what is not None and rec.kind == "call":
+                self._call_line(page, html.unescape(what.group(1)), rec, rows, rep)
+            elif what is not None and what.group(1):
                 body = html.unescape(what.group(1))
                 if not any(body in row.texts() for row in rows):
                     trimmed = any(v.strip() == body.strip() for row in rows for v in row.texts())
@@ -1234,11 +1407,7 @@ def run(tracer: Tracer, pages: list[Path], cited: set[str]) -> Report:
     rep = Report()
     for p in pages:
         text = p.read_text(encoding="utf-8")
-        tracer.spans(p.name, text, rep)
-        tracer.bubbles(p.name, text, rep)
-        tracer.blocks(p.name, text, rep)
-        tracer.ev_recs(p.name, text, rep)
-        tracer.rec_tables(p.name, text, rep)
+        tracer.check_page(p.name, text, rep)
         tracer.app_labels(p.name, text)
     tracer.app_report(rep)
     tracer.fields(cited, rep)
