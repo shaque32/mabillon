@@ -67,6 +67,9 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_time,
     party_key,
+    settle_owner_directions,
+    stash_owner_pending,
+    status_alone_unsettled,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -859,6 +862,7 @@ class _StreamWriter(_Writer):
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
             self.messages,
         )
+        stash_owner_pending(self)  # memory follows one batch (settled in flush)
         before = c.total_changes
         c.executemany(
             "INSERT OR IGNORE INTO message_recipients (message_id, account_id) VALUES (?, ?)",
@@ -901,6 +905,8 @@ class _StreamWriter(_Writer):
 
     def flush(self) -> None:
         self.write_pending()
+        # every record read: messages the phone's own accounts settle are decided again
+        self.totals["message_recipients"] += settle_owner_directions(self)
         multi = [a for a, names in self.account_names.items() if len(names) > 1]
         if multi:
             self.cov.counters["accounts_with_multiple_display_names"] = len(multi)
@@ -1099,6 +1105,8 @@ class UfdrImporter:
         w = _StreamWriter(conn, src, dev, cov)
         pkg = _Package(z, report)
         rd = _RecordMapper(w, pkg, tables, tctx, scan.tagged_paths, scan.tagged_conflicts)
+        w.flag_hook = rd._flag  # the shared mapper's listings, as the reader's own
+        w.lists_message_sides = True
         if scan.tagged_conflicts:
             cov.counters["tagged_file_ids_repeated"] = len(scan.tagged_conflicts)
         with conn:
@@ -2066,6 +2074,8 @@ class _RecordMapper:
         why = message_sides_disagree(row)
         if why is not None:
             self._flag(table, why, row.locator)
+        elif status_alone_unsettled(row):
+            self._flag(table, "direction_only_in_status", row.locator)  # row M8
 
     def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
         """A record that names no app but gives a service id (ServiceIdentifier, such as
@@ -2468,8 +2478,6 @@ def _table_dict(tc: TableCoverage, rd: _RecordMapper) -> dict[str, object]:
     d["unknown_columns"] = rd.unknown_fields.get(tc.name, [])
     d["record_type"] = tc.name
     d["flag_counts"] = dict(rd.flag_counts.get(tc.name, {}))
-    if tc.flag_counts["call_sides_disagree"]:  # kept by the shared mapper, not the reader
-        d["flag_counts"]["call_sides_disagree"] = tc.flag_counts["call_sides_disagree"]
     return d
 
 

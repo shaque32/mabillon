@@ -20,7 +20,13 @@
   else unknown (`messages_direction_only_in_status`). A sender marked not the owner's makes an
   unstated direction incoming, and a From marked the owner's with no id makes it outgoing (both
   were lost). Parties with no From or To role are placed by the owner's mark and the direction
-  (G1). Importers: cellebrite 0.4.4, ufdr 0.4.4, axiom 0.3.4 (shared mapper
+  (G1). Directions the phone's own accounts settle (rows M7, M11-M14) are decided again once
+  every record is read, so where a record sits in the file never changes what is stored (a UFDR
+  keeps those records in a temporary table of the import's connection while it reads, so memory
+  still follows one batch). Every counter shows on the coverage with its count and every
+  disagreeing or Status-alone record is listed to open, in each format (flags
+  `direction_only_in_status`, `call_sides_disagree` now also for disagreeing call columns,
+  `call_party_unattributed`). Importers: cellebrite 0.4.4, ufdr 0.4.4, axiom 0.3.4 (shared mapper
   `core/ingest/cellebrite_common.py`). ufdr-check 0.5.0 and the import check's
   eval/validation/import_rules.py (import_check 1.2.1; the second of this PR and #324 to merge
   renumbers) are restated from the table, not from the importer.
@@ -34,7 +40,9 @@
   absences and counts hold open (`incomplete_beside`); call absences and "at most" counts need
   a full extraction, which a UFDR, Excel or AXIOM report is not; "exactly N" never carries a
   claim to supported by code alone (rule 3c'); "at least N" can only lose rows. No path found
-  moves a verdict toward supported or contradicted.
+  moves a verdict toward supported or contradicted. Cost (overseer, 2026-12-16): G2 under M4
+  loses the written sender as well as the direction, so a13 D097 (gold contradicted) stays
+  unproven; the accuracy thread had assumed "incoming".
 - Where: branch claude/project-thread-xzej2k (draft PR #325)
 - Verified: tests/test_sides_table.py imports all 120 message combinations (direction columns
   x sender marks x To mark x sender in To) and 135 call combinations (direction columns x
@@ -44,16 +52,22 @@
   Wickr From marked not the owner's, a From of only the owner's mark, Wickr and Discord calls,
   Instagram Status Unknown) rebuilt with synthetic ids store what the table says;
   tests/test_import_check.py plants G1 and G2 back into a clean import and the check reports
-  party and direction wrong on each. Existing import tests updated where they assumed the old
+  party and direction wrong on each. The same records in file order and reversed (every
+  message combination, owner marks on one record only, an SMS counterpart) store identical
+  sides, directions and counts (fails without the settling step). One test per counter: each
+  shows on the coverage with its count and its record listed; Excel rows too. Existing import tests updated where they assumed the old
   behavior (a `To` naming the sender kept as written; Type Outgoing beside Incoming call
   owner marks; a fixture placing an Outgoing PA row in Inbox). Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
-- Open: `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
+- Open: whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
+  examiner or the image's public documentation settles it, row M4 can change, with that
+  evidence. `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
   package that writes false on the owner's own party would now make those records unknown
   (none on the three public packages, per the shapes baseline). Excel and AXIOM give only an
-  owner mark, never a "not the owner" one. A sender already known as the owner's (from earlier
-  records) still makes a message outgoing even when this record marks it false (M11 before
-  M12). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
+  owner mark, never a "not the owner" one. A sender known as the owner's (from another record)
+  still makes a message outgoing even when this record marks it false (M11 before M12). A top-
+  level SMS whose direction is settled only after the last record keeps the thread its
+  direction gave when it was read (its sides and direction are settled; its grouping is not). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
 - Affects: capabilities (sides and directions stored for some UFDR, Excel and AXIOM records
   change; more records carry direction unknown and are listed); no privacy or performance
   change; no customer-facing claim.

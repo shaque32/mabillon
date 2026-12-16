@@ -416,9 +416,21 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "call_sides_disagree": (
         "attention",
-        "{n} {have} statements that disagree on who called whom (owner marks against the "
-        "stated direction, the owner on both sides, or one party on both sides), so {them} "
-        "{have} no direction and no caller or callee; open each in {tool}.",
+        "{n} {have} statements that disagree on who called whom (direction columns that "
+        "disagree, owner marks against the stated direction, the owner on both sides, or one "
+        "party on both sides), so {them} {have} no direction and no caller or callee; open "
+        "each in {tool}.",
+    ),
+    "call_party_unattributed": (
+        "attention",
+        "{n} {have} parties with no caller or callee role and no stated direction, so {them} "
+        "{have} no caller or callee; open each in {tool}.",
+    ),
+    "direction_only_in_status": (
+        "attention",
+        "{n} {have} a direction only the Status column states, with no owner mark saying the "
+        "same, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
     ),
     "app_given_only_as_service_id": (
         "attention",

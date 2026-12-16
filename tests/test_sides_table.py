@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from core.db import apply_schema
-from core.ingest import ufdr_check
+from core.ingest import coverage, ufdr_check
 from core.ingest.ufdr import UfdrImporter
 from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
 from eval.validation import import_check, import_rules
@@ -303,8 +303,9 @@ def test_every_call_combination_is_stored_as_the_table_says(tmp_path):
         assert counts.get(counter, 0) == sum(x in named for x in rows), counter
     (table,) = [t for t in payload["tables"] if t["record_type"] == "Call"]
     assert table["flag_counts"]["call_sides_disagree"] == sum(
-        x in {"C2", "C3", "C4", "C5", "C6"} for x in rows
+        x in {"C1", "C2", "C3", "C4", "C5", "C6"} for x in rows
     )
+    assert table["flag_counts"]["call_party_unattributed"] == rows.count("C12")
 
 
 # ---------------------------------------------------------------- the shapes the scored check found
@@ -398,3 +399,152 @@ def test_the_shapes_the_scored_check_found_store_what_the_table_says(tmp_path):
     for loc, (d, *_rest) in {**msgs, **calls}.items():
         want = plain[loc]
         assert want["direction"] == d or d in (want.get("alternatives") or {}), loc
+
+
+# ---------------------------------------------------------------- where a record sits
+
+
+def _order_chats() -> list[str]:
+    """Records whose direction only the phone's own accounts settle (rows M7, M11-M14), with
+    the owner's mark on one record only: each must be stored the same wherever it sits."""
+    me, jo = "me-9", "jo-9"
+
+    def chat(key: str, body: str, frm: str | None, frm_mark: bool | None, to: str,
+             *cols: str) -> str:  # fmt: skip
+        msg = model("InstantMessage", one("From", _p(frm, frm_mark)) if frm else "",
+                    many("To", [_p(to)]), field("Body", body), ts_field("TimeStamp", T),
+                    *cols, id=f"o-{key}")  # fmt: skip
+        return model("Chat", field("Source", APP), field("Id", key),
+                     many("Messages", [msg], "InstantMessage"), id=f"oc-{key}")  # fmt: skip
+
+    return [
+        chat("mark", "the owner's mark", me, True, jo),  # M11 by its own mark: names me-9
+        chat("m11", "from me, no mark", me, None, jo),  # M11 by the known owner
+        chat("m12", "from me, marked not", me, False, jo),  # M11 before M12
+        chat("m13", "to me, no mark", jo, None, me),  # M13 by the known owner
+        chat("m7", "status sent, from me", me, None, jo, field("Status", "Sent")),  # M7 settled
+        chat("m14", "nobody known", "zed-9", None, "amy-9"),  # M14
+    ]
+
+
+def _order_sms() -> list[str]:
+    """A top-level SMS whose role-less counterpart is placed by a direction the owner settles."""
+    return [
+        model("SMS", field("Source", "SMS"), one("From", _p("+15550109999")),
+              many("Parties", [_p("+15550108888")]), field("Body", "sms from me"),
+              ts_field("TimeStamp", T), id="o-sms"),
+        model("SMS", field("Source", "SMS"), one("From", _p("+15550109999", True)),
+              many("Parties", [_p("+15550107777")]), field("Body", "sms marked"),
+              ts_field("TimeStamp", T), field("Folder", "Sent"), id="o-sms-mark"),
+    ]  # fmt: skip
+
+
+def _by_body(conn: sqlite3.Connection) -> dict[str, tuple]:
+    out = {}
+    for mid, body, direction, sender in conn.execute(
+        "SELECT m.id, m.body, m.direction, a.identifier FROM messages m"
+        " LEFT JOIN accounts a ON a.id = m.sender_account_id"
+    ):
+        recips = sorted(i for (i,) in conn.execute(
+            "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+            " WHERE r.message_id = ?", (mid,)))  # fmt: skip
+        out[body] = (direction, sender, recips)
+    return out
+
+
+def test_where_a_record_sits_never_changes_what_is_stored(tmp_path):
+    """Overseer on #325: the owner's accounts settle rows M7 and M11-M14, so the importer
+    decides those once every record is read. The same records in file order and reversed store
+    the same sides and directions, every message combination of the table included."""
+    combos = [_message_chat(i, *case) for i, case in enumerate(MESSAGE_CASES)]
+    chats = _order_chats() + combos
+    got = []
+    for name, cs, sms in (("forward", chats, _order_sms()),
+                          ("reversed", chats[::-1], _order_sms()[::-1])):  # fmt: skip
+        path = write_package(tmp_path / f"{name}.ufdr", report_xml({"Chat": cs, "SMS": sms}))
+        conn, payload = _import(path)
+        got.append((_by_body(conn), {k: v for k, v in payload["counts"].items()
+                                     if k.startswith(("direction", "messages_"))}))  # fmt: skip
+    (forward, counts_f), (backward, counts_b) = got
+    assert forward == backward and counts_f == counts_b
+    assert forward["from me, no mark"] == ("outgoing", "me-9", ["jo-9"])
+    assert forward["from me, marked not"][0] == "outgoing"
+    assert forward["to me, no mark"] == ("incoming", "jo-9", ["me-9"])
+    assert forward["status sent, from me"][0] == "outgoing"
+    assert forward["nobody known"][0] == "unknown"
+    # the counterpart goes to the receivers once the owner's later mark settles it as sent
+    assert forward["sms from me"] == ("outgoing", "+15550109999", ["+15550108888"])
+
+
+# ------------------------------------------------------- every counter on the attention line
+
+
+def _one_message(*parts: str, members: tuple[str, ...] = ()) -> dict[str, list[str]]:
+    msg = model("InstantMessage", *parts, field("Body", "one"), ts_field("TimeStamp", T),
+                id="one")  # fmt: skip
+    chat = model("Chat", field("Source", APP), field("Id", "one"),
+                 many("Participants", list(members)), many("Messages", [msg], "InstantMessage"),
+                 id="c-one")  # fmt: skip
+    return {"Chat": [chat]}
+
+
+def _one_call(*parts: str) -> dict[str, list[str]]:
+    return {"Call": [model("Call", field("Source", APP), ts_field("TimeStamp", T), *parts,
+                           id="k-one")]}  # fmt: skip
+
+
+_FROM_TO = (one("From", _p("a1")), many("To", [_p("b1")]))
+COUNTERS = [
+    # (counter, the flag that lists it, one record of its row)
+    ("messages_direction_columns_disagree", "direction_columns_disagree",
+     _one_message(*_FROM_TO, field("Direction", "Outgoing"), field("Folder", "Inbox"))),
+    ("messages_owner_marks_disagree", "owner_marks_disagree",
+     _one_message(one("From", _p("a1", True)), many("To", [_p("b1")]),
+                  members=(_p("a1", False),))),
+    ("messages_sender_also_receiver", "sender_also_receiver",
+     _one_message(one("From", _p("a1")), many("To", [_p("a1")]))),
+    ("messages_direction_disagrees_with_owner_marks", "direction_disagrees_with_owner_marks",
+     _one_message(one("From", _p("a1", False)), many("To", [_p("b1")]),
+                  field("Direction", "Outgoing"))),
+    ("messages_direction_only_in_status", "direction_only_in_status",
+     _one_message(*_FROM_TO, field("Status", "Sent"))),
+    ("messages_direction_only_in_status", "direction_only_in_status",
+     _one_message(*_FROM_TO, field("Status", "Received"))),
+    ("calls_direction_columns_disagree", "call_sides_disagree",
+     _one_call(field("Direction", "Outgoing"), field("Type", "Incoming"),
+               many("Parties", [_p("a1", None, "From"), _p("b1", None, "To")]))),
+    ("calls_owner_marks_disagree", "call_sides_disagree",
+     _one_call(field("Direction", "Outgoing"),
+               many("Parties", [_p("a1", True, "From"), _p("b1", True, "To")]))),
+    ("calls_one_party_both_sides", "call_sides_disagree",
+     _one_call(field("Direction", "Incoming"),
+               many("Parties", [_p("a1", None, "From"), _p("a1", None, "To")]))),
+    ("calls_direction_disagrees_with_owner_marks", "call_sides_disagree",
+     _one_call(field("Direction", "Incoming"),
+               many("Parties", [_p("a1", True, "From"), _p("b1", None, "To")]))),
+    ("calls_party_unattributed", "call_party_unattributed",
+     _one_call(many("Parties", [_p("a1", None, "General"), _p("b1", None, "General")]))),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("counter", "flag", "models"), COUNTERS,
+                         ids=[f"{c}-{i}" for i, (c, _f, _m) in enumerate(COUNTERS)])  # fmt: skip
+def test_each_counter_shows_on_the_attention_line_and_lists_its_record(
+    tmp_path, counter, flag, models
+):
+    """Overseer on #325: a record held with no side that nobody can find is a silent loss.
+    Each counter of the tables shows with its count, and the record is listed to open."""
+    conn, payload = _import(write_package(tmp_path / "one.ufdr", report_xml(models)))
+    assert payload["counts"][counter] == 1
+    summary = coverage.summary(conn, "u1")
+    assert summary is not None
+    lines = {i.code: i for i in summary.items}
+    line = lines[counter]
+    assert line.plain.endswith(": 1.") and line.level in ("attention", "info")
+    if counter == "calls_direction_columns_disagree":
+        assert line.level == "info"  # its values are listed with the direction values not read
+    else:
+        assert line.level == "attention"
+    listed = lines[flag]
+    assert listed.level == "attention" and len(listed.locators) == 1
+    assert " 1 record " in listed.plain  # "In Chat, 1 record has ..."

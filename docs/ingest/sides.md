@@ -45,8 +45,13 @@ decides.
   mark, even one that names no one.
 - **Sender also receiver:** the sender's identifier is the identifier of a written To party
   (compared as for O).
-- **Known owner:** an account the importer already holds as the phone's own when it reaches the
-  record (a UserAccount, or an owner mark on a side of an earlier record).
+- **Known owner:** an account the importer holds as the phone's own once every record is read:
+  a UserAccount, or an owner mark on a side of any record whose statements agree (a copy
+  dropped as held twice gives none). The rows that use it (M7, M11-M14) are decided again after
+  the last record (`settle_owner_directions`), so where a record sits in the file never changes
+  what is stored (tests/test_sides_table.py imports the same records in reverse order). While
+  a UFDR is read, those records wait in a temporary table of the import's connection, never in
+  the case database.
 
 ## Messages
 
@@ -58,8 +63,8 @@ decides.
 | M4 | Sent | No | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
 | M5 | Sent | None | R yes | unknown | none | same as M4 |
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
-| M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status` |
-| M8 | Received, by Status alone | not No | R no | unknown | as written | `messages_direction_only_in_status` |
+| M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
+| M8 | Received, by Status alone | not No | R no | unknown | as written | same as M7 |
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
@@ -81,7 +86,9 @@ and the row that now decides each:
 - **G2** (a12 Line `Chat[28]`-`[30]`, Telegram `Chat[24]/Messages[1]`; a13 Line `Chat[163]`,
   `Chat[164]`; ios Facebook Messenger `Chat[3]`, 32 messages): received messages whose Status
   says Sent, while the chat marks another member as the owner's. M4: unknown, no side (they were
-  stored outgoing).
+  stored outgoing). The written sender is not stored either. Open question: whether Line and
+  Telegram write Status Sent on received messages as a rule; if an examiner or the image's
+  public documentation settles it, this row can change, with that evidence.
 - **Status alone** (ios Threema `Chat[99]`, 12, no From, To or members; a12 Telegram
   `Chat[23]/Messages[1]`): M7, unknown (they were stored outgoing).
 - **imo `Chat[40]`** (ios, 8; the sender is also in To): M3 (the sender was also stored as a
@@ -102,7 +109,7 @@ IsPhoneOwner false.
 
 | Row | Direction columns | Parties | Stored direction | Stored caller, callee | Counter, flag |
 |---|---|---|---|---|---|
-| C1 | disagree (Outgoing and Incoming, or missed and connected) | any | unknown | none | `calls_direction_columns_disagree` |
+| C1 | disagree (Outgoing and Incoming, or missed and connected) | any | unknown | none | `calls_direction_columns_disagree` (info line, with the values), flag `call_sides_disagree` |
 | C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
 | C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
 | C4 | any | the first caller and first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
@@ -113,7 +120,11 @@ IsPhoneOwner false.
 | C9 | incoming or missed | no role; one marked the owner's | as read | the first other party, the owner | |
 | C10 | outgoing | no role; none marked the owner's | outgoing | none, the first party | |
 | C11 | incoming or missed | no role; none marked the owner's | as read | the first party, none | |
-| C12 | unknown or none | no role | unknown | none | `calls_party_unattributed` |
+| C12 | unknown or none | no role | unknown | none | `calls_party_unattributed`, flag `call_party_unattributed` |
+
+Every counter shows on the import's coverage with its count (attention, except C1's, an info
+line listing the values), and every flag lists the records to open, in each format (one test
+per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call
 lists other callees marked not, beside the owner.

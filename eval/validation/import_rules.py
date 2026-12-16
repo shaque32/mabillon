@@ -44,9 +44,9 @@ Rules, field by field:
     case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
     party of no role (the counterpart): the first such party not marked IsPhoneOwner is a
     recipient of an outgoing message and the sender of an incoming one that names none.
-  - The owner as the importer has met it by a record (Owners): a UserAccount's app and
-    identifier (its Username, else its first UserID entry, else its first other entry), or a
-    party an earlier record, not one whose statements disagree, marks IsPhoneOwner on a sender,
+  - The owner's accounts (Owners), wherever in the file they are named: a UserAccount's app
+    and identifier (its Username, else its first UserID entry, else its first other entry), or
+    a party a record, not one whose statements disagree, marks IsPhoneOwner on a sender,
     recipient, caller or callee side. When the direction is left to the owner's marks (M7,
     M12-M14) and a mark elsewhere in the file could make a side the owner, each direction such a
     mark allows is accepted, and the record counted as weakly checked. Without `owners`, a
@@ -356,8 +356,10 @@ class Owners:
       mapped.
     - `first`: (app, identifier) of each party the file marks IsPhoneOwner on a side the
       importer makes an account from (a message's sender or recipients, a call's caller or
-      callee), with the place (`order`) of the first record, not a repeat or a listed copy,
-      that does so: from there on the importer knows it.
+      callee), with the place (`order`) of the first record, not a repeat, a listed copy or a
+      record whose statements disagree, that does so. The importer decides the directions the
+      owner settles once every record is read (docs/ingest/sides.md), so such a mark counts
+      wherever it sits in the file.
     - `anywhere`: every identifier, and name ("name:" + name) of a party with none, the file
       marks IsPhoneOwner anywhere, copies, embedded messages and chat participants included,
       in any app: who could be the owner by a mark the importer meets in a way not restated
@@ -373,12 +375,10 @@ class Owners:
         self.first = first
         self.anywhere = anywhere
 
-    def known_before(self, item: tuple[str, str], order: tuple) -> bool:
-        """Whether the importer has met this owner before the record at `order`."""
-        if item in self.accounts:
-            return True
-        at = self.first.get(item)
-        return at is not None and at < order
+    def known(self, item: tuple[str, str]) -> bool:
+        """Whether the importer holds this account as the phone's own once every record is
+        read (where the marking record sits does not matter)."""
+        return item in self.accounts or item in self.first
 
     def possible(self, p: dict[str, Any]) -> bool:
         """Whether some mark in the file could make this party the owner."""
@@ -681,12 +681,11 @@ def _message(
     owner mark elsewhere allows, for `message`'s alternatives)."""
     f = row.get("fields") or {}
     app = message_app(row, chat)
-    order = tuple(row.get("order") or ())
 
     def is_owner(p: dict[str, Any]) -> bool:
         if p["owner"]:
             return True
-        return own is not None and own.known_before((slug(app), p["ident"]), order)
+        return own is not None and own.known((slug(app), p["ident"]))
 
     body = raw(f, *BODY)
     common = {"app": app, "text": body if body is not None else "", **time(f, TS)}

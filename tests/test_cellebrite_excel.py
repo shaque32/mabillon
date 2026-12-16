@@ -427,3 +427,31 @@ def test_the_date_check_uses_the_local_date_written_in_time(make_xlsx, case_db):
     run(case_db, make_xlsx(_pa_sheet(rows)))
     got = dict(case_db.execute("SELECT body, ts_utc FROM messages"))
     assert got == {"local": "2020-01-30T02:30:00Z", "utc": None}
+
+
+def test_excel_rows_whose_sides_disagree_are_counted_and_listed(make_xlsx, case_db):
+    """docs/ingest/sides.md through the Cellebrite Excel reader (shared mapper): Direction
+    Incoming on a row whose sender carries the owner's mark (M6), and a Status alone (M7), are
+    counted and listed to open; the agreeing row keeps its direction."""
+    chats = [
+        ["#", "Chat #", "Source", "From", "To", "Body", "Timestamp", "Direction", "Status"],
+        [1, "c1", "WhatsApp", "+15550000001 Dana (owner)", "+15550000002 Alex", "SYNTHETIC m6",
+         "3/5/2026 9:31:00 PM(UTC-5)", "Incoming", ""],
+        [2, "c1", "WhatsApp", "+15550000003 Sam", "+15550000002 Alex", "SYNTHETIC m7",
+         "3/5/2026 9:32:00 PM(UTC-5)", "", "Sent"],
+        [3, "c1", "WhatsApp", "+15550000002 Alex", "+15550000001 Dana (owner)", "SYNTHETIC ok",
+         "3/5/2026 9:33:00 PM(UTC-5)", "Incoming", ""],
+    ]  # fmt: skip
+    run(case_db, make_xlsx({"Chats": chats}))
+    got = dict(case_db.execute("SELECT body, direction FROM messages"))
+    assert got == {"SYNTHETIC m6": "unknown", "SYNTHETIC m7": "unknown", "SYNTHETIC ok": "incoming"}
+    sender = case_db.execute(
+        "SELECT sender_account_id FROM messages WHERE body = 'SYNTHETIC m6'"
+    ).fetchone()
+    assert sender == (None,)
+    cov = coverage(case_db)
+    assert cov["counts"]["messages_direction_disagrees_with_owner_marks"] == 1
+    assert cov["counts"]["messages_direction_only_in_status"] == 1
+    (chat,) = [t for t in cov["tables"] if t["name"] == "Chats"]
+    assert chat["flagged_locators"]["direction_disagrees_with_owner_marks"] == ["Chats!2"]
+    assert chat["flagged_locators"]["direction_only_in_status"] == ["Chats!3"]

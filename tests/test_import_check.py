@@ -754,8 +754,11 @@ def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"] or x["not_checked"]]
     locs = {x["locator"] for x in r["i2"]["records"]}
     assert {"Chat[1]/messages[1]", "Chat[1]/Extra[1]", "Call[2]"} <= locs
-    # stored as unknown: the owner was named only after it, which is accepted and counted
-    assert r["i2"]["per_kind"]["message"]["notes"] == {"direction_owner_only_named_elsewhere": 1}
+    # the owner is named only in a later record: the importer settles such directions once
+    # every record is read (docs/ingest/sides.md), so it is stored outgoing, as the rules say
+    assert r["i2"]["per_kind"]["message"]["notes"] == {}
+    (rec,) = [x for x in r["i2"]["records"] if x["locator"] == "Chat[1]/messages[1]"]
+    assert "direction" in rec["right"]
 
 
 def test_a_model_without_a_type_takes_its_model_types(tmp_path):
