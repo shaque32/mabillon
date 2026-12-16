@@ -1606,6 +1606,14 @@ def _messages(
             # it, for the direction below.
             recips = []
             cov.counters["recipients_written_without_identifier"] += 1
+            # the chat's members are not its receivers, but their owner marks still name the
+            # phone's own accounts, as when they were read as receivers
+            for p in participants:
+                if p.owner and p.identifier and not (senders and same_party(p, senders[0], app)):
+                    w.owner_idents.add((_slug(app), p.identifier))
+                    aid = f"acct:{w.src}:{_slug(app)}:{p.identifier}"
+                    if aid in w.accounts:
+                        w.mark_owner(aid)
         elif participants and senders:
             s = senders[0]
             recips = []

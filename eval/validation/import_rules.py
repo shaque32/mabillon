@@ -418,7 +418,9 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
             continue
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
         sender, recips, _counterpart = _sides(r, chat)
-        saw(message_app(r, chat), ([sender] if sender else []) + recips, tuple(r["order"]))
+        app = message_app(r, chat)
+        saw(app, ([sender] if sender else []) + recips + unread_to_owner_members(r, chat),
+            tuple(r["order"]))  # fmt: skip
     for r in rows.get("calls", []):
         mark(_all_parties(r))
         if r["locator"] in skip:
@@ -525,6 +527,30 @@ def _sides(
     else:
         recips = []
     return sender, recips, counterpart
+
+
+def unread_to_owner_members(
+    row: dict[str, Any], chat: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """For a record whose written To names no one readable (so its chat's members are not its
+    receivers): the members other than the sender marked as the owner's. The importer still
+    takes their marks as naming the phone's own accounts."""
+    if chat is None or parties(row, "to"):
+        return []
+    sender, _recips, _c = _sides(row, chat)
+    sms = is_top_sms(row)
+    roled_in = ("parties", "participants") if sms else ("parties",)
+    if any(p["role"] in _RECEIVER_ROLES for p in parties(row, *roled_in)):
+        return []
+    written = model_list(row, "to") + [
+        m for m in model_list(row, *roled_in)
+        if (text(m.get("fields") or {}, "role") or "").lower() in _RECEIVER_ROLES
+    ]  # fmt: skip
+    if not written:
+        return []
+    app = message_app(row, chat)
+    return [p for p in parties(chat, "participants") if p["owner"] and p["ident"] is not None
+            and not (sender and is_sender(p, sender, app))]  # fmt: skip
 
 
 def to_marked_owner(row: dict[str, Any]) -> bool:

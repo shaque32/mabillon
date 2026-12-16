@@ -1296,3 +1296,31 @@ def test_the_sweep_never_reads_a_name_only_account_as_the_sender():
     got = import_check.sweep(conn, lambda hits: set())
     assert got["messages_sender_among_recipients"]["count"] == 0 and got["pass"]
     assert import_check.number_forms(conn)["count"] == 0
+
+
+def test_a_name_only_party_written_as_both_from_and_to_is_explained(tmp_path):
+    bob = (None, "Bob", False)
+    chat = _chat("nb", "Signal", [bob, ("2000", "Al", False)], _msg("hi", T2, frm=bob, to=(bob,)))
+    package = write_package(tmp_path / "nb.ufdr", report_xml({"Chat": [chat]}))
+    r = _run(tmp_path, package)
+    sw = r["i2"]["sweep"]["messages_sender_among_recipients"]
+    assert sw["count"] == 1 and sw["written_so"] == 1 and r["i2"]["sweep"]["pass"]
+
+
+def test_an_unread_to_still_lets_the_chats_owner_member_name_the_owner(tmp_path):
+    """A To of only the owner's mark: the chat's members are not receivers, but the member
+    marked as the owner's still names the phone's own account; a later unmarked message from
+    that number is then sent. The checker reads the owner the same way."""
+    me = ("9195550100", "Me", True)
+    later = model("InstantMessage", one("From", model("Party", field("Identifier", "9195550100"))),
+                  field("Body", "later"), ts_field("TimeStamp", T2), id="ur-later")  # fmt: skip
+    chats = [
+        _chat("u1", "Native Messages", [me, JO], _msg("in", T1, frm=JO, to=((None, None, True),))),
+        _chat("u2", "Native Messages", [SAM], later),
+    ]
+    package = write_package(tmp_path / "ur.ufdr", report_xml({"Chat": chats}))
+    r = _run(tmp_path, package)
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+    with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
+        got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got == {"Chat[1]/Messages[1]": "incoming", "Chat[2]/Messages[1]": "outgoing"}

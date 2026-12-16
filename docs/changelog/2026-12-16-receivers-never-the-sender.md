@@ -19,8 +19,9 @@
   run: a message whose record and chat mark the sender's identifier `IsPhoneOwner` both true and
   false (a13 TikTok Chat[151]; a top-level SMS or MMS across its own parties; one number written
   two ways counts as one identifier there) has no direction, counted on the attention line
-  (`messages_owner_marks_disagree`), and the contradicted member's mark never makes the account
-  the owner's for later messages; a message or call with no `Source` but a
+  (`messages_owner_marks_disagree`; ufdr-check 0.4.2 expects the same), and that message gives
+  the sender's account no owner mark from its member (the chat's other messages still read
+  their members' marks as written: the contradiction is ruled per message); a message or call with no `Source` but a
   `ServiceIdentifier` keeps app unknown and is counted on the attention line
   (`records_app_given_only_as_service_id`), the id not mapped (a top-level SMS or MMS is stored
   under SMS, so is not counted); a chat with no `Id` and no
@@ -61,7 +62,11 @@
   marks the owner; marks compared across two spellings of one number; every disagreeing message
   counted past the 50 listed; the chat-record counter worded per message; the sweep never reads
   a name-only account as the sender; an SMS with only a service id is not counted as app
-  unknown. Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
+  unknown. Third Claude review (4): ufdr-check now applies the same owner ruling; a To naming
+  only the owner's mark still lets the chat's owner-marked members name the phone's own
+  accounts (as when they were read as receivers); the sweep explains a name-only party the
+  record writes as both From and To; the per-message scope of the owner ruling is stated here.
+  Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
   session's, seeded from this fix's merge commit.
 - Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
   members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.

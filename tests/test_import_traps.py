@@ -1480,3 +1480,15 @@ def test_the_excel_and_axiom_mapper_reads_receivers_the_same_way(tmp_path):
     # row 2's To is only '(owner)': it still says the phone received it
     got = dict(conn.execute("SELECT locator, direction FROM messages"))
     assert got[locs[1]] == "incoming"
+
+
+def test_ufdr_check_expects_no_direction_where_owner_marks_disagree(tmp_path):
+    """Its From says the owner, its chat's member says not: stored with no direction, and
+    ufdr-check expects that instead of outgoing."""
+    chat = _chat("t", "TikTok", [("6789", "Me", False), ("1234", "Al", False)],
+                 _app_msg("x", ("6789", "Me", True), source="TikTok"))  # fmt: skip
+    conn, path, _p = _import(tmp_path, chat)
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("unknown",)
+    d = ufdr_check.run(path).shareable
+    (check,) = [c for c in d["checks"] if c["record"] == "messages" and c["check"] == "direction"]
+    assert check["differ"] == 0 and check["compared"] == 1, check

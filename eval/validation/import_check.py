@@ -887,11 +887,11 @@ def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[st
     chats = {r["locator"]: r for r in rows["chats"]}
 
     def twice(a: dict[str, Any] | None, b: dict[str, Any] | None, stored: str, app: str) -> bool:
-        return (
-            a is not None and b is not None and rules.is_sender(b, a, app)
-            and a["ident"] is not None and rules.member_key(a["ident"], app)
-            == rules.member_key(stored, app)
-        )  # fmt: skip
+        if a is None or b is None or not rules.is_sender(b, a, app):
+            return False
+        if a["ident"] is None:  # a name-only party: its account holds the name
+            return a["name"] == stored
+        return rules.member_key(a["ident"], app) == rules.member_key(stored, app)
 
     def so(hits: dict[str, dict[str, str]]) -> set[str]:
         # an embedded message is read from the message holding it
