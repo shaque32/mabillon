@@ -28,9 +28,14 @@ Rules, field by field:
 - party: a party is a model with an Identifier or a Name (stripped); an account is stored under
   its Identifier, else its Name. Its role is its Role field, lower case.
   - Message sender: the first party of From, then of Parties with role From (a top-level SMS or
-    MMS also reads Participants). Recipients: To and Parties with role To, Cc or Bcc; when none,
-    a chat message's recipients are the chat's Participants other than the sender (same
-    identifier and name). A top-level SMS or MMS with a party of no role (the counterpart):
+    MMS also reads Participants). Recipients: To and Parties with role To, Cc or Bcc. When the
+    record has such a model but none is a party (a To that is only IsPhoneOwner, with no
+    Identifier or Name), it has no recipients. When it has none at all, a chat message's
+    recipients are the chat's Participants other than the sender: a member is the sender when
+    both have an Identifier and the two are the same (on the phone's own messaging, PHONE_APPS,
+    a number by its digits with the 1 of a +1 eleven-digit number dropped, an e-mail in lower
+    case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
+    party of no role (the counterpart):
     the first such party not marked IsPhoneOwner is a recipient of an outgoing message and the
     sender of an incoming one that names none.
   - Call: caller = first party of From, then Parties with role From; callee = first of To, then
@@ -41,7 +46,9 @@ Rules, field by field:
   states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status only
   received, incoming / sent, outgoing). A message's Type is not read for its direction (its
   Type is the kind of message, Sms or Mms). Else outgoing when the sender is the phone's owner,
-  incoming when there is a sender and a recipient is the owner, else unknown, with the owner
+  incoming when there is a sender and a recipient is the owner, else unknown (also unknown,
+  with no alternative, when the record's parties and its chat's Participants mark the sender's
+  Identifier IsPhoneOwner both true and false), with the owner
   as the importer has met it by this record (Owners): a UserAccount's app and identifier (its
   Username, else its first UserID entry, else its first other entry), a party this record marks
   IsPhoneOwner, or one an earlier record marks on a sender, recipient, caller or callee side.
@@ -422,6 +429,55 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
     return Owners(accounts, first, anywhere)
 
 
+# the phone's own messaging: numbers and e-mail addresses are compared as one party written two
+# ways there; any other app's identifiers exactly as written
+PHONE_APPS = {"native messages", "sms", "mms", "imessage", "messages"}
+_RECEIVER_ROLES = {"to", "cc", "bcc"}
+
+
+def member_key(ident: str, app: str) -> str:
+    if app.strip().lower() not in PHONE_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
+    if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
+    return ident
+
+
+def is_sender(member: dict[str, Any], sender: dict[str, Any], app: str) -> bool:
+    """Whether a chat member is the message's sender (so not a recipient)."""
+    if member["ident"] is not None and sender["ident"] is not None:
+        return member_key(member["ident"], app) == member_key(sender["ident"], app)
+    if member["ident"] is None and sender["ident"] is None:
+        return member["name"] == sender["name"]
+    return False
+
+
+def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
+    """The sender's Identifier marked IsPhoneOwner true and false across the record's From, To
+    and Parties and its chat's Participants."""
+    senders = parties(row, "from") + [p for p in parties(row, "parties") if p["role"] == "from"]
+    if not senders or senders[0]["ident"] is None:
+        return False
+    ident = senders[0]["ident"]
+    said = set()
+    models = model_list(row, "from", "to", "parties")
+    models += model_list(chat, "participants") if chat else []
+    for m in models:
+        f = m.get("fields") or {}
+        if text(f, "identifier") != ident:
+            continue
+        mark = (text(f, "isphoneowner") or "").lower()
+        if mark in _TRUE:
+            said.add(True)
+        elif mark in {"false", "0", "no"}:
+            said.add(False)
+    return said == {True, False}
+
+
 def _sides(
     row: dict[str, Any], chat: dict[str, Any] | None
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -429,8 +485,13 @@ def _sides(
     sms = is_top_sms(row)
     senders = parties(row, "from")
     to = parties(row, "to")
+    roled_in = ("parties", "participants") if sms else ("parties",)
+    to_written = bool(model_list(row, "to")) or any(
+        (text(m.get("fields") or {}, "role") or "").lower() in _RECEIVER_ROLES
+        for m in model_list(row, *roled_in)
+    )
     counterpart: list[dict[str, Any]] = []
-    for p in parties(row, "parties", "participants") if sms else parties(row, "parties"):
+    for p in parties(row, *roled_in):
         if p["role"] == "from":
             senders.append(p)
         elif p["role"] in ("to", "cc", "bcc"):
@@ -441,10 +502,11 @@ def _sides(
     sender = senders[0] if senders else None
     if to:
         recips = list(to)
+    elif to_written:
+        recips = []  # a To that names no one readable: receivers stated, not known
     elif participants and sender:
-        recips = [
-            p for p in participants if (p["ident"], p["name"]) != (sender["ident"], sender["name"])
-        ]
+        app = message_app(row, chat)
+        recips = [p for p in participants if not is_sender(p, sender, app)]
     else:
         recips = []
     return sender, recips, counterpart
@@ -465,7 +527,7 @@ def message(
     incoming as such a mark allows) to the parties the message should have with it: the check
     accepts any of them and counts the record as weakly checked."""
     m = _message(row, chat, own)
-    if own is None or m["direction"] != "unknown":
+    if own is None or m["direction"] != "unknown" or owner_marks_disagree(row, chat):
         return m
     sender, recips, _counterpart = _sides(row, chat)
     alts = {"unknown": m["party"]}
@@ -496,6 +558,8 @@ def _message(
     sender, recips, counterpart = _sides(row, chat)
 
     direction: str = force or message_direction(f) or ""
+    if not direction and owner_marks_disagree(row, chat):
+        direction = "unknown"  # the package contradicts itself: no side is guessed
     if not direction:
         if sender and is_owner(sender):
             direction = "outgoing"

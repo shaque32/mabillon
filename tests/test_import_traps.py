@@ -1228,3 +1228,156 @@ def test_ufdr_check_agrees_with_the_import_on_every_mix_of_call_columns(tmp_path
     d = ufdr_check.run(path).shareable
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
     assert check["differ"] == 0 and check["compared"] > 100
+
+
+# ---------------------------------------------------------------- 3. scored import check (12-16)
+# Found by the first scored run of eval/validation/import_check.py on the public packages
+# (baker/validation/ingestion/import-check-2026-12-16/RESULTS.md, "Failures, as found"), rebuilt
+# here from the shapes it names. Each test failed before its fix.
+
+OWNER_MARK_ONLY = (None, None, True)  # To: only IsPhoneOwner, no Identifier and no Name
+
+
+def _recipients(conn: sqlite3.Connection, locator: str) -> list[str]:
+    return sorted(
+        ident
+        for (ident,) in conn.execute(
+            "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+            " JOIN messages m ON m.id = r.message_id WHERE m.locator = ?",
+            (locator,),
+        )
+    )
+
+
+def _chat(key: str, app: str, people, *messages: str, **fields: str) -> str:
+    return model(
+        "Chat",
+        field("Source", app),
+        field("Id", key),
+        *(field(k, v) for k, v in fields.items()),
+        many("Participants", [party(*p) for p in people]),
+        many("Messages", messages, "InstantMessage"),
+        id=f"c{next(_ids)}",
+    )
+
+
+def _app_msg(body: str, frm, to=(), source: str | None = None, **fields: str) -> str:
+    return model(
+        "InstantMessage",
+        field("Source", source),
+        one("From", party(*frm)) if frm else "",
+        many("To", [party(*p) for p in to]) if to else "",
+        field("Body", body),
+        ts_field("TimeStamp", T1),
+        *(field(k, v) for k, v in fields.items()),
+        id=f"m{next(_ids)}",
+    )
+
+
+def test_f1_a_to_naming_only_the_owner_never_falls_back_to_the_sender(tmp_path):
+    """a12 Chat[49]: an incoming SMS whose To is only the owner's mark, in a chat that writes the
+    sender's number without +1. It stored the sender's own number as the receiver."""
+    sender = ("+19198887386", "This Is DFIR Two", False)
+    chat = _chat("17", "Native Messages", [OWNER_MARK_ONLY, ("9198887386", "This Is DFIR Two",
+                 False)], _text("Agreed. ", T1, frm=sender, to=(OWNER_MARK_ONLY,)))  # fmt: skip
+    conn, _path, p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == []
+    assert p["counts"]["recipients_written_without_identifier"] == 1
+    (d,) = conn.execute("SELECT direction FROM messages").fetchone()
+    assert d == "incoming"  # Folder Inbox, as before
+
+
+def test_f1_a_member_with_the_senders_number_without_plus_one_is_not_a_receiver(tmp_path):
+    """The same chat with no To at all: the members other than the sender receive it, and
+    '9198887386' is the sender '+19198887386' (one North American number, two spellings)."""
+    sender = ("+19198887386", "Two", False)
+    chat = _chat("17", "Native Messages", [OWNER, ("9198887386", "Two", False)],
+                 _text("hi", T1, frm=sender, to=()))  # fmt: skip
+    conn, _path, _p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == [OWNER[0]]
+
+
+def test_f2_a_member_with_the_senders_id_and_a_name_is_not_a_receiver(tmp_path):
+    """ios Clubhouse Chat[112]: From is the owner's id with no name; the chat's member with that
+    id carries a name. The sender was stored among its own receivers."""
+    me = ("981982138", "ThisIs Deefer", True)
+    chat = _chat("103601a9", "Clubhouse", [("660948054", None, False), me],
+                 _app_msg("Have you watched any of the World Cup?", ("981982138", None, False),
+                          source="Clubhouse"), Account="981982138")  # fmt: skip
+    conn, _path, _p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == ["660948054"]
+
+
+def test_other_apps_ids_stay_exact_and_a_stated_to_is_kept_as_written(tmp_path):
+    """Only the phone's own messaging reads +1 numbers as one; a WhatsApp member '19195550111'
+    is not the sender '+19195550111'. A To that names the sender (imo writes From = To) is kept
+    as the package writes it."""
+    chat = _chat("w", "WhatsApp", [OWNER, ("19195550111", None, False)],
+                 _app_msg("a", ("+19195550111", None, False), source="WhatsApp"),
+                 _app_msg("b", ("(919) 888-7386", "Two", False), to=(("(919) 888-7386", "Two",
+                          False),), source="WhatsApp"))  # fmt: skip
+    conn, _path, _p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == ["+15550100001", "19195550111"]
+    assert _recipients(conn, "Chat[1]/Messages[2]") == ["(919) 888-7386"]
+
+
+def test_a_sender_marked_owner_and_not_owner_has_no_direction(tmp_path):
+    """a13 TikTok Chat[151]: the message's From says IsPhoneOwner False, its chat marks the same
+    id as the owner. Ruled: no direction, counted, never a guessed side."""
+    me = ("6789", "Me", True)
+    chat = _chat("t", "TikTok", [me, ("1234", "Al", False)],
+                 _app_msg("x", ("6789", "Me", False), source="TikTok"),
+                 _app_msg("y", ("6789", "Me", True), source="TikTok"))  # fmt: skip
+    conn, _path, p = _import(tmp_path, chat)
+    got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got == {"Chat[1]/Messages[1]": "unknown", "Chat[1]/Messages[2]": "outgoing"}
+    assert p["counts"]["messages_owner_marks_disagree"] == 1
+
+
+def test_a_service_id_with_no_source_is_counted_never_silent(tmp_path):
+    chat = model("Chat", field("ServiceIdentifier", "net.whatsapp.WhatsApp"), field("Id", "s"),
+                 many("Participants", [party(*OWNER), party(*JO)]),
+                 many("Messages", [_app_msg("hi", JO)], "InstantMessage"))  # fmt: skip
+    call = model("Call", field("ServiceIdentifier", "com.apple.InCallService"),
+                 field("Direction", "Incoming"), ts_field("TimeStamp", T1),
+                 many("Parties", [party(*JO, role="From")]))  # fmt: skip
+    path = write_package(tmp_path / "s.ufdr", report_xml({"Chat": [chat], "Call": [call]}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert p["counts"]["records_app_given_only_as_service_id"] == 2
+    assert conn.execute("SELECT app FROM calls").fetchone() == ("unknown",)
+
+
+def test_a_chat_with_no_id_and_no_members_is_one_thread(tmp_path):
+    """ios Threema Chat[99]: no Id and no participants; each message had a thread of its own."""
+    chat = model("Chat", field("Source", "Threema"),
+                 many("Messages", [_app_msg("a", JO), _app_msg("b", OWNER),
+                                   _app_msg("c", SAM)], "InstantMessage"))  # fmt: skip
+    conn, _path, p = _import(tmp_path, chat)
+    assert conn.execute("SELECT COUNT(DISTINCT thread_id) FROM messages").fetchone() == (1,)
+    assert p["counts"]["threads_keyed_by_chat_record"] == 3
+
+
+def test_the_excel_and_axiom_mapper_reads_receivers_the_same_way(tmp_path):
+    """The shared mapper (cellebrite_common._messages) is what PA Excel and AXIOM use too."""
+    from core.ingest.cellebrite_excel import CellebriteExcelImporter
+    from eval.synthetic.variants import excel as xl
+
+    head = ["#", "Chat #", "Source", "Participants", "From", "To", "Body", "Timestamp"]
+    t = "3/5/2026 9:31:00 PM(UTC+0)"
+    rows = [
+        head,
+        [1, 1, "Native Messages", "+15550100001 (owner)\n9198887386 Two", "+19198887386 Two",
+         None, "a", t],
+        [2, 1, "Native Messages", "+15550100001 (owner)\n9198887386 Two", "+19198887386 Two",
+         "(owner)", "b", t],
+        [3, 2, "Clubhouse", "660948054\n981982138 Deefer (owner)", "981982138", None, "c", t],
+    ]  # fmt: skip
+    path = tmp_path / "r.xlsx"
+    xl.write(path, [xl.summary("UTC"), xl.SheetSpec("Chats", rows)])
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(path, conn)
+    locs = [loc for (loc,) in conn.execute("SELECT locator FROM messages ORDER BY rowid")]
+    assert [_recipients(conn, loc) for loc in locs] == [["+15550100001"], [], ["660948054"]]

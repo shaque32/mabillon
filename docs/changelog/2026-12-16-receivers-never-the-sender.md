@@ -1,0 +1,53 @@
+## 2026-12-16: A message's sender is never stored among its receivers (F1, F2 of the scored import check)
+- Changed: The first scored import check (eval/validation/import_check.py at #319's merge, on
+  the public Reader 7.48 packages) found two importer defects, both in the shared message
+  mapper (core/ingest/cellebrite_common.py `_messages`, used by the UFDR, Cellebrite Excel and
+  PDF, and AXIOM importers). F1 (a12 Chat[49], 11 messages; a13 Chat[68], 1): an incoming SMS
+  whose `To` is only the owner's `IsPhoneOwner` mark, with no identifier or name, read as having
+  no `To`, so its receivers came from the chat's members; the sender was removed from them only
+  on an exact identifier-and-name match, so the member `9198887386` (the sender `+19198887386`
+  written without +1) was stored as the receiver. F2 (iOS Clubhouse Chat[112], 7): the owner's
+  message names its sender by id alone, the chat's member with that id carries a name, so the
+  sender was stored among its own receivers. Now: a record that writes a `To` (or a party with a
+  receiver's role) naming no one readable stores no receivers (`recipients_written_without_
+  identifier`), never the members; a member is the sender when the two identifiers are the same
+  (`party_key`: on the phone's own messaging a +1 eleven-digit number and its ten digits are one,
+  an e-mail in any case; other apps exactly), whatever names they carry. Rulings from the same
+  run: a message whose record and chat mark the sender's identifier `IsPhoneOwner` both true and
+  false (a13 TikTok Chat[151]) has no direction, counted on the attention line
+  (`messages_owner_marks_disagree`); a message or call with no `Source` but a
+  `ServiceIdentifier` keeps app unknown and is counted on the attention line
+  (`records_app_given_only_as_service_id`), the id not mapped; a chat with no `Id` and no
+  members (iOS Threema Chat[99]) is one thread (`threads_keyed_by_chat_record`). Importers:
+  cellebrite 0.4.3, ufdr 0.4.3, axiom 0.3.3. The checker (import_check 1.1.0, import_rules)
+  restates the receiver rule and the owner ruling; I2 gains a sweep over every stored row for
+  shapes no mapping allows (a message's sender among its receivers, a call with one party on
+  both sides, each by account or by the same number written two ways), every hit counted and
+  any the package does not itself write so failing I2; the hand read grows to the 30 drawn plus
+  the first record of each app and kind they miss.
+- What a wrong row could do to a verdict (unverified; the accuracy thread is tracing it): F1
+  stored a received text as sent to someone other than the owner, so a check that reads
+  receivers could fail to see the owner received it (a count of texts to the owner too low, or
+  an absence of texts to the owner passing); F2 stored the owner as a receiver of the owner's own
+  message, which could add it to counts of messages the owner received if a check reads
+  receivers without direction.
+- Where: branch of the helper thread "Fix import recipient bug" (PR to be opened)
+- Verified: tests/test_import_traps.py rebuilds each shape from the locators the run named
+  (synthetic only): F1 with the owner-only `To` and with no `To`, F2, the TikTok marks, a
+  service id with no Source on a message and a call, the Threema chat, and the same rows through
+  the Cellebrite Excel importer; each failed on main and passes. Other apps' ids stay exact, and
+  a `To` that names the sender (imo) is kept as written. tests/test_import_check.py: a package
+  of these shapes passes with the package-written ones explained; F1 and F2 planted in stored
+  rows and a call given one party on both sides are each caught by the field check and the
+  sweep; the old importer (both old steps run in process) fails the check on F1 and F2. All
+  existing import tests pass. Not run on any public package: the next scored run is a fresh
+  session's, seeded from this fix's merge commit.
+- Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
+  members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.
+  Role-less voicemail parties stay unattributed and counted (`calls_party_unattributed`), as
+  designed; LEAPP's voicemail side is PR L.
+- Affects: capabilities (receivers stored for some messages change; direction unknown on a
+  self-contradicting owner mark); no privacy or performance change; no customer-facing claim.
+- Status doc: pending: under the UFDR / Cellebrite / AXIOM import rows, add "a message's sender
+  is never stored among its receivers; a To naming no one readable stores none (cellebrite
+  0.4.3, ufdr 0.4.3, axiom 0.3.3)".

@@ -134,6 +134,14 @@ _ATTENTION_COUNTERS = {
     "attachments_without_file_reference": (
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
+    "messages_owner_marks_disagree": (
+        "Messages whose record and chat mark the sender both as the phone owner and as not, "
+        "imported with no direction (the package contradicts itself, so no side is guessed)"
+    ),
+    "records_app_given_only_as_service_id": (
+        "Messages and calls that name no app but give a service id (such as "
+        "net.whatsapp.WhatsApp), imported under app unknown, so no check reads them as that app"
+    ),
     "owner_marks_only_on_messages_held_twice": (
         "Accounts the package marks as the phone owner's only on a message held twice and not "
         "imported, so they are stored as not the owner's (the message kept does not say so)"
@@ -189,6 +197,13 @@ _INFO_COUNTERS = {
         "Times read with the offset in their column name, having no offset of their own"
     ),
     "direction_unknown": "Messages with no stated or derivable direction",
+    "recipients_written_without_identifier": (
+        "Messages whose To names no one Mabillon can read (only the phone owner's mark, with no "
+        "number or name), stored with no receivers, so checks hold them open as to anyone"
+    ),
+    "threads_keyed_by_chat_record": (
+        "Chats with no id and no members, whose messages were kept together as one thread"
+    ),
     "parties_name_only": "Parties shown by name only, with no number or handle",
     "pdf_tables_kind_from_columns": "Tables under no heading, classified by their columns",
     "pdf_tables_continued_from_previous_page": (

@@ -251,10 +251,16 @@ def test_the_sample_is_fixed_by_seed_and_drawn_before_anything_is_compared(tmp_p
     assert len(first["order"]["message"]) == 1031  # every message, in the seeded order
     assert r["i2"]["per_kind"]["message"]["compared"] == 300  # walked until 300 compared
     assert r["i2"]["per_kind"]["call"]["compared"] == 18  # fewer: all
-    assert (
-        len(first["hand_read"]) == 30 and first["hand_read"][:10] == first["order"]["message"][:10]
-    )
+    assert first["hand_read"][:10] == first["order"]["message"][:10]
     rows = import_check.plain_dump(package, tmp_path / "again")
+    # 30 drawn, then one more for each app and kind the 30 do not reach
+    apps = import_check.record_apps(rows)
+    want = {(k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]}
+    got = {(k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]
+           if loc in first["hand_read"]}  # fmt: skip
+    assert got == want and len(first["hand_read"]) == 30 + len(want - {
+        (k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]
+        if loc in first["hand_read"][:30]})  # fmt: skip
     assert import_check.draw(rows, import_check.TEST_SEED) == first["order"]
     assert import_check.draw(rows, import_check.TEST_SEED + 1) != first["order"]
 
@@ -857,3 +863,117 @@ def test_the_default_dump_keeps_the_rows_the_keys_cite(tmp_path):
     assert [m["body"] for m in new["messages"]] == ["in Messages", "in messages", "pinned"]
     assert sorted(c["locator"] for c in new["calls"]) == ["Call[1]", "Call[2]"]
     assert "k-outside" not in {c["id"] for c in new["calls"]}
+
+
+# ---------------------------------------------------------------- scored run 2026-12-16: F1, F2
+
+
+def receivers_package(path: Path) -> Path:
+    """The shapes behind F1 and F2 of the first scored run, and the two it ruled on: an incoming
+    SMS whose To is only the owner's mark, in a chat writing the sender's number without +1
+    (F1); a chat message with no To from the owner's id, whose chat member carries a name (F2);
+    a sender marked owner and not owner (TikTok); a From written again as the To (imo)."""
+    mark_only = (None, None, True)
+    dfir = ("+19198887386", "Two", False)
+    me_ch = ("981982138", "Deefer", True)
+    tik_me = ("6789", "Me", True)
+    imo = ("(919) 888-7386", "Two", False)
+    chats = [
+        _chat("17", "Native Messages", [mark_only, ("9198887386", "Two", False)],
+              _msg("Agreed. ", T1, frm=dfir, to=(mark_only,), Folder="Inbox"),
+              _msg("no to", T1B, frm=dfir, to=None)),
+        _chat("ch", "Clubhouse", [("660948054", None, False), me_ch],
+              _msg("World Cup?", T2, frm=("981982138", None, False), to=None)),
+        _chat("tt", "TikTok", [tik_me, ("1234", "Al", False)],
+              _msg("x", T2, frm=("6789", "Me", False), to=None)),
+        _chat("im", "imo", [("2000", "Two", False), imo], _msg("", T2, frm=imo, to=(imo,))),
+    ]  # fmt: skip
+    call = _call(field("Direction", "Outgoing"), _roled(OWNER, OWNER))
+    return write_package(path, report_xml({"Chat": chats, "Call": [call]}))
+
+
+@pytest.fixture(scope="module")
+def receivers(tmp_path_factory) -> Path:
+    return receivers_package(tmp_path_factory.mktemp("receivers") / "receivers.ufdr")
+
+
+F1, F1B, F2, TIK, IMO = (f"Chat[{c}]/Messages[{m}]" for c, m in
+                         ((1, 1), (1, 2), (2, 1), (3, 1), (4, 1)))  # fmt: skip
+
+
+def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp_path, receivers):
+    r = _run(tmp_path, receivers)
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+    sw = r["i2"]["sweep"]
+    # imo writes its From again as its To, and the call names the owner on both sides
+    assert sw["messages_sender_among_recipients"] == {
+        "count": 1, "written_so": 1, "not_written_so": 0, "first": []}  # fmt: skip
+    assert sw["calls_both_sides_one_party"]["written_so"] == 1 and sw["pass"]
+    with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
+        got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got[TIK] == "unknown"
+
+
+def _add_recipient(ident: str, app: str, locator: str) -> Callable[[Path, dict], None]:
+    def plant(db: Path, _order: dict) -> None:
+        aid = f"acct:{import_check.SOURCE_ID}:{app}:{ident}"
+        _sql(db, ("INSERT OR IGNORE INTO accounts (id, source_id, locator, app, identifier)"
+                  " VALUES (?, ?, ?, ?, ?)", (aid, import_check.SOURCE_ID, locator, app, ident)),
+             ("INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+              (f"msg:{import_check.SOURCE_ID}:{locator}", aid)))  # fmt: skip
+
+    return plant
+
+
+@pytest.mark.parametrize(
+    ("plant", "locator"),
+    [
+        # F1 as stored by the old importer: the sender's own number, as the chat writes it
+        (_add_recipient("9198887386", "Native Messages", F1B), F1B),
+        # F2: the sender's own account among its recipients
+        (_add_recipient("981982138", "Clubhouse", F2), F2),
+    ],
+)
+def test_each_receiver_defect_planted_is_caught_by_the_field_check_and_the_sweep(
+    tmp_path, receivers, plant, locator
+):
+    r = _run(tmp_path, receivers, plant)
+    assert "party" in _wrong(r, locator)
+    sw = r["i2"]["sweep"]["messages_sender_among_recipients"]
+    assert sw["first"] == [locator] and not r["i2"]["sweep"]["pass"] and not r["i2"]["pass"]
+
+
+def test_a_call_given_one_party_on_both_sides_is_caught_by_the_sweep(tmp_path, receivers):
+    def plant(db: Path, _order: dict) -> None:
+        _sql(db, ("UPDATE calls SET to_account_id = (SELECT id FROM accounts WHERE identifier ="
+                  " '660948054'), from_account_id = (SELECT id FROM accounts WHERE identifier ="
+                  " '660948054')", ()))  # fmt: skip
+
+    r = _run(tmp_path, receivers, plant)
+    assert r["i2"]["sweep"]["calls_both_sides_one_party"]["first"] == ["Call[1]"]
+    assert not r["i2"]["pass"]
+
+
+def _exact(a, b, app) -> bool:
+    return (a.identifier, a.name) == (b.identifier, b.name)
+
+
+@pytest.mark.parametrize(("defects", "wrong"), [(("exact",), F2), (("exact", "to"), F1)])
+def test_the_old_importer_fails_the_check(tmp_path, receivers, monkeypatch, defects, wrong):
+    """The importer as it was before the fix, run in this process: the check fails it. (F1 needs
+    both old steps: the dropped To, then the sender's number kept among the members.)"""
+    from core.ingest import cellebrite_common, ufdr
+
+    monkeypatch.setattr(cellebrite_common, "same_party", _exact)
+    if "to" in defects:
+        monkeypatch.setattr(ufdr._ModelRow, "written", lambda self, f: bool(self.parties(f)))
+    monkeypatch.setattr(
+        import_check,
+        "run_import",
+        lambda fmt, package, db: {"import_seconds": import_check.import_into(fmt, package, db),
+                                  "process_seconds": 0, "peak_memory_bytes": None},
+    )  # fmt: skip
+    r = _run(tmp_path, receivers)
+    assert "party" in _wrong(r, wrong) and not r["i2"]["pass"]
+    assert wrong in r["i2"]["sweep"]["messages_sender_among_recipients"]["first"]

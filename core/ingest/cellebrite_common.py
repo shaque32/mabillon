@@ -38,8 +38,12 @@ from core.review import audit_log
 # not read as connected has no direction (stated_call_direction, `_CONNECTED`). 0.4.1: logs
 # import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2: a call kind
 # in Type (Voice, Video) is skipped, and direction columns that disagree (Outgoing with
-# Incoming, Missed with Established) leave the call with no direction.
-IMPORTER_VERSION = "0.4.2"
+# Incoming, Missed with Established) leave the call with no direction. 0.4.3: a To that names
+# no readable party stores no receivers (never the chat's other members), and a chat member
+# with the sender's identifier (party_key) is never a receiver; a message whose record and chat
+# mark its sender both as the owner and as not has no direction; a chat record with no id and no
+# members is one thread.
+IMPORTER_VERSION = "0.4.3"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -1109,6 +1113,11 @@ class Row:
     def parties(self, f: str) -> list[Party]:
         return parse_parties(self.get(f), self.reflowed)
 
+    def written(self, f: str) -> bool:
+        """True when the record writes something under this party field, even something that
+        names no party Mabillon can read (a To that is only the phone owner's mark)."""
+        return text(self.get(f)) is not None
+
     def empty(self) -> bool:
         return all(text(c) is None for c in self.cells)
 
@@ -1501,6 +1510,47 @@ def _app(row: Row, default: str) -> str:
     return row.text("app") or default
 
 
+_PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
+# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail. Any
+# other app's identifiers are opaque ids, compared exactly as written (CodeRabbit on #297).
+PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
+
+
+def party_key(ident: str | None, app: str | None = None) -> str | None:
+    """An identifier as two parties of one record are compared. On the phone's own messaging
+    (PHONE_TEXT_APPS): a phone number by its digits, with the country code dropped from a
+    number written +1 and ten digits ('+19195550100' and '9195550100' are one number; the two
+    stores of one Android phone write them both ways), an e-mail address in lower case.
+    Anything else, and any other app's identifier, exactly as written. Only parties are
+    compared this way: the two accounts stay apart, and no identity link is made."""
+    if ident is None:
+        return None
+    if (app or "").strip().lower() not in PHONE_TEXT_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
+    if _PHONE_RE.fullmatch(ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        # only a North American number written with its country code (+1) and without it is
+        # one number; an 11-digit number written with no + (a Chinese mobile number, say) keeps
+        # every digit, and two numbers that merely end alike never match (Claude review on #297)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
+    return ident
+
+
+def same_party(a: Party, b: Party, app: str | None) -> bool:
+    """Whether a chat member is the message's sender, so not one of its receivers: the same
+    identifier (party_key), whatever names the two carry; with no identifier on either, the
+    same name. A member named only by a name the sender also carries is not taken as the
+    sender (that would be an identity link by name)."""
+    if a.identifier is not None and b.identifier is not None:
+        return party_key(a.identifier, app) == party_key(b.identifier, app)
+    if a.identifier is None and b.identifier is None:
+        return a.name == b.name
+    return False
+
+
 def _messages(
     w: _Writer, kind: RecordKind, rows: list[Row], tctx: TimeContext, app_hint: str | None
 ) -> None:
@@ -1517,6 +1567,11 @@ def _messages(
         # thread key
         if kind is RecordKind.CHATS:
             chat_key = r.text("chat_id")
+            if chat_key is None and not participants and r.text("chat_record"):
+                # one chat record with no id and no members (a UFDR's iOS Threema chat): its
+                # messages are one thread, keyed by the chat record's place in the package
+                chat_key = f"chat_record:{r.text('chat_record')}"
+                cov.counters["threads_keyed_by_chat_record"] += 1
             if chat_key is None:
                 ids = sorted(
                     p.identifier or f"name:{p.name}" for p in (participants or senders + to_parties)
@@ -1536,9 +1591,17 @@ def _messages(
 
         if to_parties:
             recips = to_parties
+        elif r.written("to"):
+            # The record writes a To that names no one Mabillon can read (the phone owner's mark
+            # with no identifier): its receivers are stated but not known, so none are stored
+            # and the checks hold the message open as possibly to anyone. Never the chat's
+            # other members instead: in a two-person chat that is the sender again (F1 of the
+            # scored import check, 2026-12-16).
+            recips = []
+            cov.counters["recipients_written_without_identifier"] += 1
         elif participants and senders:
             s = senders[0]
-            recips = [p for p in participants if (p.identifier, p.name) != (s.identifier, s.name)]
+            recips = [p for p in participants if not same_party(p, s, app)]
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
@@ -1547,7 +1610,13 @@ def _messages(
         direction, unmapped = stated_message_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
-        if direction is None:
+        if direction is None and r.text("owner_marks_disagree"):
+            # the record and its chat mark the sender both as the phone's owner and as not: the
+            # package contradicts itself, so no side is guessed (overseer's ruling, 2026-12-16)
+            direction = MessageDirection.UNKNOWN
+            cov.counters["messages_owner_marks_disagree"] += 1
+            _listed(tc.flagged_locators, "owner_marks_disagree", r.locator)
+        elif direction is None:
             if w.is_owner(sender_id):
                 direction = MessageDirection.OUTGOING
                 cov.counters["direction_derived_from_owner"] += 1

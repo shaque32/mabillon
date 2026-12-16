@@ -76,7 +76,7 @@ from typing import Any
 
 from eval.validation import import_rules as rules
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -98,7 +98,9 @@ FIELDS = {
 SOURCE_ID = "checked"
 HELD_TWICE_SECONDS = 2
 LISTED = 20  # locators listed per problem in the result
-HAND_READ = 30  # records per package a person reads from report.xml, without import_rules.py
+# records per package a person reads from report.xml, without import_rules.py: HAND_READ drawn
+# from the seeded order, then one more for each app and kind the package holds (hand_read)
+HAND_READ = 30
 REPO = Path(__file__).resolve().parents[2]
 DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
@@ -434,13 +436,38 @@ def draw(rows: Plain, seed: int) -> dict[str, list[str]]:
     return out
 
 
-def hand_read(order: dict[str, list[str]], n: int = HAND_READ) -> list[str]:
-    """The records a person reads straight from report.xml: the first of each kind's order,
-    a third each, the rest from messages when a kind has fewer."""
+def hand_read(
+    order: dict[str, list[str]], apps: dict[str, str] | None = None, n: int = HAND_READ
+) -> list[str]:
+    """The records a person reads straight from the package: the first of each kind's order,
+    a third each, the rest from messages when a kind has fewer; then, for each app and kind the
+    package holds (`apps`: locator -> app) that those do not reach, the first record of that
+    app in the kind's order. Every defect found so far was one app's or one chat shape's, and
+    one in 50 records has about even odds of escaping 30 drawn at random."""
     per = n // len(KINDS)
     picked = [loc for kind in KINDS for loc in order[kind][:per]]
     extra = [loc for loc in order["message"][per:] if loc not in picked]
-    return picked + extra[: n - len(picked)]
+    picked += extra[: n - len(picked)]
+    seen = {(kind, (apps or {}).get(loc)) for kind in KINDS for loc in order[kind]
+            if loc in picked}  # fmt: skip
+    for kind in KINDS:
+        for loc in order[kind]:
+            key = (kind, (apps or {}).get(loc))
+            if key not in seen:
+                seen.add(key)
+                picked.append(loc)
+    return picked
+
+
+def record_apps(rows: Plain) -> dict[str, str]:
+    """Each message's and call's app as import_rules.py reads it (contacts have none)."""
+    chats = {r["locator"]: r for r in rows["chats"]}
+    out: dict[str, str] = {}
+    for r in rows.full["messages"]:
+        out[r["locator"]] = rules.message_app(r, _chat_of(r, chats))
+    for r in rows.full["calls"]:
+        out[r["locator"]] = rules.text(r.get("fields") or {}, "source") or "unknown"
+    return out
 
 
 # ---------------------------------------------------------------- UFDR I1
@@ -702,6 +729,101 @@ def ufdr_counts(
         "row_digest": digest,
         "pass": every and not problems and emb["pass"] and acc["pass"] and digest["pass"],
     }
+
+
+# ---------------------------------------------------------------- shapes no mapping allows
+
+
+def _hits(found: list[str], explained: set[str]) -> dict[str, Any]:
+    """Locators found, counted; those the package writes so counted apart; the rest listed."""
+    bad = sorted(loc for loc in found if loc not in explained)
+    return {"count": len(found), "written_so": len(found) - len(bad), "not_written_so": len(bad),
+            "first": bad[:LISTED]}  # fmt: skip
+
+
+def sweep(
+    conn: sqlite3.Connection, written_so: Callable[[dict[str, dict[str, str]]], set[str]]
+) -> dict[str, Any]:
+    """Stored rows of a shape no mapping can make right, found from the case database alone,
+    every one counted: a message whose sender is among its own recipients (the same account, or
+    the same number or address written two ways on the phone's own messaging), and a call whose
+    two sides are one party. A hit is explained only when the package itself writes it so
+    (`written_so({kind: {locator: the stored identifier}})` gives those: imo writes one
+    identifier in From and To)."""
+    accounts = {a: (app, ident) for a, app, ident in conn.execute(
+        "SELECT id, app, identifier FROM accounts WHERE source_id = ?", (SOURCE_ID,))}  # fmt: skip
+
+    def same(a: str | None, b: str | None) -> bool:
+        if a is None or b is None:
+            return False
+        if a == b:
+            return True
+        (app_a, id_a), (app_b, id_b) = accounts.get(a, ("", a)), accounts.get(b, ("", b))
+        return app_a == app_b and rules.member_key(id_a, app_a) == rules.member_key(id_b, app_b)
+
+    def ident(a: str) -> str:
+        return accounts.get(a, ("", a))[1]
+
+    msgs = {
+        loc: ident(sender) for loc, sender, recip in conn.execute(
+            "SELECT m.locator, m.sender_account_id, r.account_id FROM messages m"
+            " JOIN message_recipients r ON r.message_id = m.id WHERE m.source_id = ?",
+            (SOURCE_ID,))
+        if same(sender, recip)
+    }  # fmt: skip
+    calls = {
+        loc: ident(frm) for loc, frm, to in conn.execute(
+            "SELECT locator, from_account_id, to_account_id FROM calls WHERE source_id = ?",
+            (SOURCE_ID,))
+        if same(frm, to)
+    }  # fmt: skip
+    explained = written_so({"message": msgs, "call": calls}) if msgs or calls else set()
+    out: dict[str, Any] = {
+        "messages_sender_among_recipients": _hits(sorted(msgs), explained),
+        "calls_both_sides_one_party": _hits(sorted(calls), explained),
+    }
+    out["pass"] = all(v["not_written_so"] == 0 for v in out.values())
+    return out
+
+
+def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[str]]:
+    """For a UFDR: the hits whose record itself names the stored party twice (a message's own
+    To names its sender; a call's own From and To are one party), read from the plain rows of
+    those records only."""
+    chats = {r["locator"]: r for r in rows["chats"]}
+
+    def twice(a: dict[str, Any] | None, b: dict[str, Any] | None, stored: str, app: str) -> bool:
+        return (
+            a is not None and b is not None and rules.is_sender(b, a, app)
+            and a["ident"] is not None and rules.member_key(a["ident"], app)
+            == rules.member_key(stored, app)
+        )  # fmt: skip
+
+    def so(hits: dict[str, dict[str, str]]) -> set[str]:
+        by_loc = rows.at({loc for locs in hits.values() for loc in locs})
+        out: set[str] = set()
+        for loc, stored in hits.get("message", {}).items():
+            row = by_loc.get(loc)
+            if row is None:
+                continue
+            chat = _chat_of(row, chats)
+            sender, recips, _c = rules._sides(row, chat)
+            app = rules.message_app(row, chat)
+            # recipients from the chat's members never include the sender, so any here is one
+            # the record's own To names
+            if any(twice(sender, p, stored, app) for p in recips):
+                out.add(loc)
+        for loc, stored in hits.get("call", {}).items():
+            row = by_loc.get(loc)
+            if row is None:
+                continue
+            f = row.get("fields") or {}
+            caller, callee = rules._call_sides(row, rules.call_direction(f))
+            if twice(caller, callee, stored, rules.text(f, "source") or "unknown"):
+                out.add(loc)
+        return out
+
+    return so
 
 
 # ---------------------------------------------------------------- UFDR I2
@@ -1009,7 +1131,7 @@ def check_ufdr(
     order = draw(rows, seed)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
-                    "hand_read": hand_read(order)}, indent=1) + "\n",
+                    "hand_read": hand_read(order, record_apps(rows))}, indent=1) + "\n",
         "utf-8",
     )  # fmt: skip
     if after_import is not None:
@@ -1020,6 +1142,10 @@ def check_ufdr(
         own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
         i1 = ufdr_counts(conn, rows, rep, own)
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
+        # shapes no mapping can make right, over every stored row: part of I2, so a sampled
+        # field check can never pass with one of them in the case
+        i2["sweep"] = sweep(conn, ufdr_written_so(rows))
+        i2["pass"] = i2["pass"] and i2["sweep"]["pass"]
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
             "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,
