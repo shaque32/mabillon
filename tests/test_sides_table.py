@@ -874,12 +874,37 @@ def test_a_related_copy_differing_only_in_a_not_the_owner_mark_is_listed(tmp_pat
                      many("Messages", [msg], "InstantMessage"), *extra, id=f"rc{cid}")  # fmt: skip
 
     xml = report_xml({"Chat": [chat("a", None, related(chat("b", False)))]})
-    conn, _payload = _import(write_package(tmp_path / "rel.ufdr", xml))
+    path = write_package(tmp_path / "rel.ufdr", xml)
+    conn, _payload = _import(path)
     summary = coverage.summary(conn, "u1")
     assert summary is not None
     assert [i.locators for i in summary.items if i.code == "related_copy_unmatched"] == [
         ("Chat[1]/Related[1]/Messages[1]",)
     ]
+    _check(path)  # ufdr-check compares the false mark too (Claude review round 10)
+
+
+@pytest.mark.parametrize(
+    "copy_from", [_p("rx", False), _p(None, True)], ids=["marked_not", "mark_only"]
+)
+def test_a_related_call_copy_differing_only_in_a_mark_is_listed_and_checked(tmp_path, copy_from):
+    """A call's RelatedModels copy whose From adds IsPhoneOwner false, or is only the owner's
+    mark: listed by the importer, and ufdr-check reads it the same way (no difference)."""
+
+    def call(cid: str, frm: str, *extra: str) -> str:
+        return model("Call", field("Source", "Phone"), ts_field("TimeStamp", T),
+                     field("Direction", "Incoming"), one("From", frm), many("To", [_p("ry")]),
+                     *extra, id=f"rk{cid}")  # fmt: skip
+
+    xml = report_xml({"Call": [call("a", _p("rx"), related(call("b", copy_from)))]})
+    path = write_package(tmp_path / "relc.ufdr", xml)
+    conn, _payload = _import(path)
+    summary = coverage.summary(conn, "u1")
+    assert summary is not None
+    assert [i.locators for i in summary.items if i.code == "related_copy_unmatched"] == [
+        ("Call[1]/Related[1]",)
+    ]
+    _check(path)
 
 
 def test_a_quoted_copy_moves_with_its_settled_sms(tmp_path):
@@ -1143,3 +1168,56 @@ def test_copies_one_naming_the_owner_and_one_not_are_never_dropped_as_one(tmp_pa
         assert not payload["ufdr"]["held_twice"]
         assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
         _check(path)
+
+
+# ------------------------------------------------------------ Claude review round 10 on #325
+
+
+def test_two_records_naming_each_others_sender_the_owner_give_no_owner_mark(tmp_path):
+    """Each message marks its sender not the owner's and the other's sender the owner's. Judged
+    together: each is contradicted by the other's waiting mark (M2), so neither gives a mark,
+    and no account is stored as the owner's."""
+
+    def chat(key: str, me: str, them: str) -> str:
+        msg = model("InstantMessage", one("From", _p(me, False)), field("Body", key),
+                    ts_field("TimeStamp", T), id=f"mm{key}")  # fmt: skip
+        return model("Chat", field("Source", APP), field("Id", key),
+                     many("Participants", [_p(me, False), _p(them, True)]),
+                     many("Messages", [msg], "InstantMessage"), id=f"cm{key}")  # fmt: skip
+
+    path = write_package(
+        tmp_path / "mutual.ufdr",
+        report_xml({"Chat": [chat("a", "x-1", "y-1"), chat("b", "y-1", "x-1")]}),
+    )
+    conn, payload = _import(path)
+    got = _by_body(conn)
+    assert got["a"] == ("unknown", None, []) and got["b"] == ("unknown", None, [])
+    assert payload["counts"]["messages_owner_marks_disagree"] == 2
+    assert conn.execute("SELECT COUNT(*) FROM accounts WHERE device_id IS NOT NULL").fetchone() == (
+        0,
+    )
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
+    assert plain["Chat[2]/Messages[1]"]["direction"] == "unknown"
+
+
+@pytest.mark.parametrize("account", [False, True])
+def test_an_incoming_call_from_the_owner_stays_c5_with_no_side(tmp_path, account):
+    """Overseer on #325: a True mark is a statement, so an Incoming call whose From is marked
+    the owner's (the public a13 Wickr rows) is C5, no side, with or without a UserAccount,
+    while a False mark alone needs the owner known for the app."""
+    records: dict[str, list[str]] = {"Call": [model(
+        "Call", field("Source", "Wickr"), ts_field("TimeStamp", T), field("Direction", "Incoming"),
+        one("From", _p("wk-me", True)), many("To", [_p("wk-jo")]), id="wk1")]}  # fmt: skip
+    if account:
+        records["UserAccount"] = [model("UserAccount", field("Source", "Wickr"),
+                                        field("Username", "wk-me"))]  # fmt: skip
+    path = write_package(tmp_path / "wickr.ufdr", report_xml(records))
+    conn, payload = _import(path)
+    assert _calls(conn)["Call[1]"] == ("unknown", None, None)
+    assert payload["counts"]["calls_direction_disagrees_with_owner_marks"] == 1
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Call[1]"]["direction"] == "unknown"
+    assert plain["Call[1]"]["party"] == {"caller": None, "callee": None}

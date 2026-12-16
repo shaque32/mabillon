@@ -1453,6 +1453,9 @@ class _Writer:
             tuple[str, str | None, bool], Counter[tuple[str, str | None]]
         ] = {}
         # a UFDR takes back what a copy dropped as held twice gave: (key, marks) per message
+        # the keys of owner_deferred whose messages the phone contradicts (row M2): set by
+        # apply_deferred_owner_marks, read by settle_owner_directions
+        self.owner_withheld: set[tuple[str, str | None, bool]] = set()
         self.deferred_journal: list[tuple[tuple[str, str | None, bool], tuple]] | None = None
 
     def flag(self, tc: TableCoverage, reason: str, locator: str) -> None:
@@ -1900,16 +1903,28 @@ def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
 def apply_deferred_owner_marks(w: _Writer) -> None:
     """Give the owner marks of each message that marks its sender not the owner's, unless the
     phone's accounts hold that sender as the owner's (row M2 of docs/ingest/sides.md: the
-    record and the phone disagree, so it names no owner). Judged against the owners every other
-    mark and UserAccount names, once every record is read, so where a record sits never
-    changes it (Claude review on #325). Call before the accounts are written."""
-    keep = [
-        (slug, marks)
-        for (slug, sender, named), marks in w.owner_deferred.items()
-        if not ((named or slug in w.account_apps) and w.is_owner(sender))
-    ]
-    for slug, marks in keep:
-        for aid, ident in +marks:  # given by a message still stored
+    record and the phone disagree, so it names no owner). Judged once every record is read,
+    against the owners every other mark and UserAccount names and every other such message's
+    waiting marks, all at once: no mark given can then make a kept message's sender an owner,
+    and where a record sits never changes it (Claude review on #325). Those withheld are
+    settled as row M2 (`owner_withheld`). Call before the accounts are written."""
+    groups = {key: +marks for key, marks in w.owner_deferred.items()}  # messages still stored
+    # how many groups' waiting marks name each account
+    giving: Counter[str] = Counter(a for marks in groups.values() for a in {x for x, _i in marks})
+    w.owner_withheld = {
+        (slug, sender, named)
+        for (slug, sender, named), marks in groups.items()
+        if (named or slug in w.account_apps)
+        and (
+            w.is_owner(sender)
+            or giving[sender or ""] > any(a == sender for a, _i in marks)  # another group's
+        )
+    }
+    for key, marks in groups.items():
+        if key in w.owner_withheld:
+            continue
+        slug = key[0]
+        for aid, ident in marks:
             if ident is not None:
                 w.owner_idents.add((slug, ident))
             if aid in w.accounts:
@@ -1927,6 +1942,8 @@ def settle_owner_directions(w: _Writer) -> int:
             w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients,
             p.owner_named, p.app_slug,
         )  # fmt: skip
+        if p.owner_said == "no" and (p.app_slug, p.sender, p.owner_named) in w.owner_withheld:
+            direction, counter = MessageDirection.UNKNOWN, _OWNER_CLASH  # row M2
         same = direction is p.direction and counter == p.counter
         if same and counter not in _SETTLED_LISTED:
             continue
@@ -2194,7 +2211,7 @@ def _messages(
                                status_only(r), owner_said, to_owner, disagree, others,
                                owner_named, _slug(app))  # fmt: skip
         if deferred:
-            dkey = (_slug(app), sender_id, owner_named)
+            dkey = (_slug(app), base_sender, owner_named)
             w.owner_deferred.setdefault(dkey, Counter()).update(deferred)
             if w.deferred_journal is not None:
                 w.deferred_journal.append((dkey, tuple(deferred)))

@@ -100,7 +100,12 @@
   call's app (a party of the call marked true, or a UserAccount), as M12 (an incoming call whose
   callee alone is marked false, no UserAccount: kept as read, C7); the import check gives no
   outgoing alternative to a sender marked not the owner's; held-twice copies also compare
-  whether the owner is named and the app. Not run on any public package:
+  whether the owner is named and the app. Round 10 (2): the M2 judgment counts every other
+  record's waiting marks at once (two records naming each other's sender the owner's both stay
+  M2 and mark no owner); ufdr-check compares a RelatedModels copy's IsPhoneOwner false and its
+  mark-only parties, as the importer's copy key does. The overseer accepted the C5/C6 change
+  (round 9) and its cost; a True mark stays a statement: an Incoming call from a party marked
+  the owner's (a13 Wickr) is C5 with no side, pinned by a test. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among

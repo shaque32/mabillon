@@ -197,6 +197,9 @@ class _Frame:
     to_owner_mark: bool = False
     # each party's (identifier, says not the owner): IsPhoneOwner written false, by field
     not_owner: dict[str, list[tuple[str | None, str, bool]]] = field(default_factory=dict)
+    # (holder, Role, IsPhoneOwner) as written of each party naming no one: a From or To of only
+    # a mark changes what the sides table stores, so a copy must match it too (ufdr's key)
+    unnamed_marks: list[tuple[str, str | None, str | None]] = field(default_factory=list)
 
 
 @dataclass
@@ -595,10 +598,16 @@ class Tally:
                 parent.to_owner_mark = True  # R of docs/ingest/sides.md (Claude review, #325)
             if said in _TRUE and ident is not None:
                 self.owner_marked.add(ident)
+            if ident is None and name is None and holder in _MARK_HOLDERS:
+                raw_role, raw_mark = f.fields.get("role"), f.fields.get("isphoneowner")
+                parent.unnamed_marks.append((holder, raw_role, raw_mark))
             if ident is not None or name is not None:
                 parent.not_owner.setdefault(holder, []).append((ident, role, said in _FALSE))
                 owner = said in _TRUE
-                parent.parties.setdefault(holder, []).append((ident, name, role, owner))
+                # (identifier, name, role, marked true, marked false)
+                parent.parties.setdefault(holder, []).append(
+                    (ident, name, role, owner, said in _FALSE)
+                )
                 if ident is not None and (owner or said in _FALSE):
                     parent.marks.append((holder, ident, owner))
             return
@@ -709,11 +718,14 @@ class Tally:
             .strip()
             .lower(),
             body_written=body is not None,
+            # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
+            # copy key holds both (Claude review on #325)
             parties_written=(
-                tuple((p[0], p[1], p[3]) for p in senders),
-                tuple(sorted(((p[0], p[1], p[3]) for p in recips), key=repr)),
+                tuple((p[0], p[1], p[3], p[4]) for p in senders),
+                tuple(sorted(((p[0], p[1], p[3], p[4]) for p in recips), key=repr)),
                 # in the order written: the mapper takes the first one not the phone's owner
-                tuple((p[2], (p[0], p[1], p[3])) for p in others),
+                tuple((p[2], (p[0], p[1], p[3], p[4])) for p in others),
+                tuple(f.unnamed_marks),
             ),
             embedded_written=tuple(f.embedded_said),
             forwarded=any(is_forwarded_label(v) for v in f.labels),
@@ -810,6 +822,9 @@ def _state(f: _Frame) -> str | None:
     )
 
 
+_MARK_HOLDERS = ("from", "to", "parties", "participants")  # as ufdr._unnamed_marks reads
+
+
 def _record_said(f: _Frame) -> tuple[object, ...]:
     """What a call, contact or account says, field by field as written: the fields the
     importer maps for it."""
@@ -823,9 +838,10 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             _first_raw(f.fields, ("duration",)),
             tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status")),
             # each side in the order written: the mapper takes the first party on each
-            tuple((p[0], p[1], p[3]) for p in ps.get("from", [])),
-            tuple((p[0], p[1], p[3]) for p in ps.get("to", [])),
-            tuple((p[2], (p[0], p[1], p[3])) for p in ps.get("parties", [])),
+            tuple((p[0], p[1], p[3], p[4]) for p in ps.get("from", [])),
+            tuple((p[0], p[1], p[3], p[4]) for p in ps.get("to", [])),
+            tuple((p[2], (p[0], p[1], p[3], p[4])) for p in ps.get("parties", [])),
+            tuple(f.unnamed_marks),
             _state(f),
             recovery,
         )

@@ -370,10 +370,14 @@ class Owners:
         accounts: set[tuple[str, str]],
         first: dict[tuple[str, str], tuple],
         anywhere: set[str],
+        withheld: set[tuple] | None = None,
     ) -> None:
         self.accounts = accounts
         self.first = first
         self.anywhere = anywhere
+        # (app slug, sender identifier, owner named) of messages marking their sender not the
+        # owner's that the phone contradicts (row M2): their marks are never given
+        self.withheld = withheld or set()
 
     def known(self, item: tuple[str, str]) -> bool:
         """Whether the importer holds this account as the phone's own once every record is
@@ -454,18 +458,34 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
         )
         app = text(r.get("fields") or {}, "source") or "unknown"
         saw(app, [p for p in (caller, callee) if p], tuple(r["order"]))
+    # judged at once against every other mark and every waiting one of another group (app,
+    # sender, owner named), as apply_deferred_owner_marks: the order never matters
     account_apps = {a for a, _i in accounts}
-    held = [  # before any waiting mark is given: the order never matters
-        sender is not None
+
+    def key(app: str, sender: dict[str, Any] | None, named: bool) -> tuple:
+        return (slug(app), sender["ident"] if sender else None, named)
+
+    giving: dict[tuple[str, str], set[tuple]] = {}
+    for app, sender, named, marked, _o in deferred:
+        for p in marked:
+            if p["owner"] and p["ident"] is not None:
+                giving.setdefault((slug(app), p["ident"]), set()).add(key(app, sender, named))
+    withheld = {
+        key(app, sender, named)
+        for app, sender, named, _m, _o in deferred
+        if sender is not None
         and sender["ident"] is not None
         and (named or slug(app) in account_apps)
-        and ((slug(app), sender["ident"]) in accounts or (slug(app), sender["ident"]) in first)
-        for app, sender, named, _m, _o in deferred
-    ]
-    for (app, _s, _n, marked, order), clash in zip(deferred, held, strict=True):
-        if not clash:
+        and (
+            (slug(app), sender["ident"]) in accounts
+            or (slug(app), sender["ident"]) in first
+            or bool(giving.get((slug(app), sender["ident"]), set()) - {key(app, sender, named)})
+        )
+    }
+    for app, sender, named, marked, order in deferred:
+        if key(app, sender, named) not in withheld:
             saw(app, marked, order)
-    return Owners(accounts, first, anywhere)
+    return Owners(accounts, first, anywhere, withheld)
 
 
 # the phone's own messaging: numbers and e-mail addresses are compared as one party written two
@@ -765,7 +785,17 @@ def _message(
         # M12 needs the owner known for the app: a tool may mark every party it has not
         # identified false (overseer on #325), so otherwise unknown (M14), sides as written
         direction = "unknown" if own is not None else NOT_CHECKED
-    elif o == "no" and sender and is_owner(sender):
+    elif (
+        o == "no"
+        and sender
+        and (
+            is_owner(sender)
+            or (
+                own is not None
+                and (slug(app), sender["ident"], owner_named(row, chat)) in own.withheld
+            )
+        )
+    ):
         # marked not the owner's here, held as the owner's by the phone's accounts: the two
         # disagree, so no direction and no side (Claude review on #325)
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}

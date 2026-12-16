@@ -61,8 +61,9 @@ decides.
 - **Known owner:** an account the importer holds as the phone's own once every record is read:
   a UserAccount, or an owner mark on a side of any record whose statements agree (a copy
   dropped as held twice gives none). A record marking its sender No gives its marks only if,
-  once every record is read, the owners every other mark and UserAccount name do not include
-  that sender (row M2: the record and the phone disagree, so it names no owner). The rows that use it (M7, M11-M14) are decided again after
+  once every record is read, neither the owners every other mark and UserAccount name nor the
+  waiting marks of any other such record include that sender (row M2: the record and the
+  phone disagree, so it names no owner, and it is stored as M2). The rows that use it (M7, M11-M14) are decided again after
   the last record (`settle_owner_directions`), so where a record sits in the file never changes
   what is stored (tests/test_sides_table.py imports the same records in reverse order). While
   a UFDR is read, those records wait in a temporary table of the import's connection, never in
