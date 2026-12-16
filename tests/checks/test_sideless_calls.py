@@ -321,3 +321,76 @@ def test_a_call_naming_neither_side_holds_the_caller_open() -> None:
     # and a fail: B placed every visible call, yet the voicemail row may be A's
     r = check(conn, "caller", **{**common, "sent_by": [B]})
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+# ------------------------------------------- a call naming only the phone's own side (G1)
+
+
+_OWN_ONLY = (
+    "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+    " direction, ts_utc, duration_s) VALUES ('call:p1:own', 'p1', 'x', 'dev:p1', 'SMS', NULL,"
+    " 'a:p1:own', 'outgoing', ?, 60)"
+)
+NOON = window(D(2026, 3, 10, 10, 45), D(2026, 3, 10, 11, 15), "about 11 a.m. on March 10")
+
+
+def _b_called_a(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """B's plain incoming call to A's phone at 11 a.m. on March 10."""
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p1:in', 'p1', 'x',"
+        " 'dev:p1', 'SMS', 'a:p1:b', 'a:p1:own', 'incoming', '2026-03-10T15:00:00Z', 60)"
+    )
+    return conn
+
+
+def _a_called_b(conn: sqlite3.Connection):
+    a = instantiate("X", "caller", dict(person_ids=[A, B], device_ids=["dev:p1"], window=NOON,
+                    channels=["call"], sent_by=[A]))  # fmt: skip
+    checks = run_checks(a, conn)
+    claim = Claim(id="X", paragraph_id="p", text="A called B at about 11 a.m. on March 10.",
+                  claim_type=ClaimType.COMMUNICATION, status=ClaimStatus.ACCEPTED)  # fmt: skip
+    return checks, decide_verdict(claim, [a], [], checks, load_stipulations(conn), "run")
+
+
+def test_a_call_naming_only_the_phones_own_side_keeps_a_caller_fail_open() -> None:
+    # Import check run 2 (G1): a UFDR stored an outgoing call with no caller and the owner as
+    # callee; the other side is not on the row. Beside B's incoming call, "A called B" read
+    # Contradicted while the row the check skipped may be A's call to B.
+    conn = _b_called_a(build())
+    checks, v = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+    assert v.verdict is Verdict.CONTRADICTED, v.reasons  # the control: the fail stands
+    conn.execute(_OWN_ONLY, ("2026-03-10T15:05:00Z",))
+    checks, v = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], [c.detail for c in checks]
+    assert "call:p1:own" in checks[0].record_ids
+    assert "name only the phone's own side" in checks[0].detail
+    assert v.verdict is Verdict.UNPROVEN, v.reasons
+
+
+def test_a_call_naming_only_the_phones_own_side_outside_the_window_changes_nothing() -> None:
+    conn = _b_called_a(build())
+    conn.execute(_OWN_ONLY, ("2026-03-12T15:00:00Z",))
+    checks, v = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+    assert "call:p1:own" not in checks[0].record_ids
+
+
+def test_a_call_naming_both_sides_is_read_as_before_and_the_hold_covers_a_pass() -> None:
+    # A's outgoing call to B beside the own-side-only row still passes "A called B" only
+    # without that row; with it the pass is held, and B's incoming call alone still fails.
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    checks, _ = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.PASS], [c.detail for c in checks]
+    conn.execute(_OWN_ONLY, ("2026-03-10T15:05:00Z",))
+    checks, _ = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], [c.detail for c in checks]
+
+
+def test_only_a_call_naming_the_phones_own_side_is_no_call_between_them() -> None:
+    conn = build()
+    conn.execute(_OWN_ONLY, ("2026-03-10T15:05:00Z",))
+    checks, _ = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE]
+    assert "No call between them in the window names both sides" in checks[0].detail

@@ -41,14 +41,17 @@ class CallerCheck(TemplateCheck):
     logged plainly as 'incoming' or 'outgoing': calls are picked by their parties and time, not
     their content, so a call the log does not hold is not seen, and the detail says so. A
     direction 'unknown', a row whose parties sit on the wrong side for its direction, a call
-    with no usable time, a phone with no one confirmed owner among the parties, or calls both
-    ways in the window leave it inconclusive. A 'missed' row agrees with a claim that the other
+    with no usable time, a phone with no one confirmed owner among the parties, calls both
+    ways in the window, or a call on the phone in the window that names neither side or only
+    the phone's own side (it may be this call with its other side left off) leave it
+    inconclusive. A 'missed' row agrees with a claim that the other
     side called and is never a fail on its own. The check speaks about the phone and its
     accounts; whether a person placed the call by hand is a separate question.
     """
 
     name = "caller"
-    # 1.0.1: a call that names neither side in the window holds it open (overseer, 2026-12-15).
+    # 1.0.1: a call that names neither side in the window holds it open (overseer, 2026-12-15),
+    # and so does a call that names only the phone's own side (import check, 2026-12-16).
     version = "1.0.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -98,6 +101,7 @@ class CallerCheck(TemplateCheck):
         unread: list[str] = []
         lines: list[str] = []
         times: list[tuple[datetime, str]] = []
+        own_only: list[str] = []
         for r in rows:
             if r["source_id"] not in sources:
                 continue
@@ -111,14 +115,19 @@ class CallerCheck(TemplateCheck):
                 if not lo <= r["duration_s"] <= hi:
                     continue
             phone_at = phone_side(data, r["device_id"], pids)
+            ts = r["ts"]
             # the other side's accounts must sit on the row for it to be a call between them
             if phone_at is not None:
                 other_ids = ids[1 - phone_at]
                 if not ({r["from"], r["to"]} & other_ids):
+                    # A row that names only the phone's own side (a UFDR outgoing call with no
+                    # caller and the owner as callee) may be this call with its other side
+                    # left off, or one placed the other way (import check, 2026-12-16).
+                    if _own_side_only(data, r) and (ts is None or in_window(ts, p.window)):
+                        own_only.append(r["id"])
                     continue
             elif not ({r["from"], r["to"]} & ids[0] and {r["from"], r["to"]} & ids[1]):
                 continue  # with neither side the phone's, only a row both sides are on
-            ts = r["ts"]
             when = local_str(data, r["row"])
             if ts is not None and not in_window(ts, p.window):
                 continue
@@ -189,9 +198,25 @@ class CallerCheck(TemplateCheck):
                 f"(they record no number), so any of them may be this call or one placed the "
                 f"other way: {shown}{more}"
             )
-        # only calls naming neither side: no call between them was found (Claude review on #308)
+        if own_only:
+            unread += own_only[:SIDELESS_SHOWN]
+            more = (
+                f" and {len(own_only) - SIDELESS_SHOWN} more"
+                if len(own_only) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(own_only)} calls in the window or with no usable time name only the "
+                f"phone's own side, so any of them may be this call or one placed the other way:"
+                f" {', '.join(own_only[:SIDELESS_SHOWN])}{more}"
+            )
+        # only calls naming neither side, or only the phone's own side: no call between them
+        # was found (Claude review on #308)
         only_sideless = (
-            bool(sideless) and not agree and not against and set(unread) <= set(sideless)
+            bool(sideless or own_only)
+            and not agree
+            and not against
+            and set(unread) <= set(sideless) | set(own_only)
         )
         record_ids = [*agree, *against, *unread]
         if not record_ids:
@@ -243,6 +268,14 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
                     "to": to, "direction": direction, "ts": t, "duration_s": dur,
                     "row": row})  # fmt: skip
     return out
+
+
+def _own_side_only(data: CaseData, r: dict[str, Any]) -> bool:
+    """True when every account the call row names is an own account of the phone it is on."""
+    named = {r["from"], r["to"]} - {None}
+    return bool(named) and all(
+        (acc := data.accounts.get(a)) is not None and acc.device_id == r["device_id"] for a in named
+    )
 
 
 def _placed_by(data: CaseData, r: dict[str, Any], phone_at: int, other_ids: set[str]) -> int | None:

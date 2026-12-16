@@ -22,6 +22,14 @@
     between them was placed by X" could stand beside a row that is the same call placed by Y.
   - All three: a row on a phone whose one confirmed owner is neither party, when both parties
     are people, does not count; only the first ten rows are cited (Claude review on #308).
+  - Caller, also: a row on the claim's phone that names only that phone's own side holds a
+    pass and a fail open under the same fit (first ten cited). Source: the import check's
+    scored run 2 (2026-12-16, finding G1), where a UFDR stored an outgoing call with no caller
+    and the owner as callee. The caller check skipped the row, because the other side is not on
+    it, so "OWNER called X" could read Contradicted beside X's incoming calls in the window while
+    the skipped row may be the owner's call to X. The shape is on LEAPP output too: 1 row on the
+    v5 Android 14 phone, 1 on the Android 13 UFDR and 6 on iOS 15, all outgoing with the owner
+    as caller and no callee.
 
   Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
   read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a
@@ -43,6 +51,14 @@
   - Through the LEAPP importer: the voicemail row is named and cited.
   - Claude review on #308: a third person's phone, twelve rows (ten cited), a caller with only
     a voicemail row in the window, and an "at least" finding that names no row.
+  - Import check G1: "A called B" with an own-side-only row beside B's incoming call is open, and
+    the claim is unproven through `decide_verdict`. The controls: without the row the fail and
+    the Contradicted verdict stand; outside the window the row changes nothing; a row naming
+    both sides is read as before; and with only that row the finding says no call between them
+    names both sides. 3 of the 4 tests fail without the change.
+  - G1 replay (no model call, cloud container, 2026-12-16) on the Android 13 and iOS 15
+    development runs, v5 and the X6 claim-extraction runs: 0 outcomes move, and 0 false
+    supported or contradicted. Only the detail lines of iOS 15 B06 and B07 name the rows.
 
   Free replay of stored filler answers (no model call, cloud container, 2026-12-15) on v5 and the
   Android 13 and iOS 15 development runs: no check outcome, tier or verdict changes, and 0 false
@@ -58,7 +74,8 @@
   - The sender, weekday and message count checks read messages, where `incomplete_beside` covers
     rows that name no side.
   - The identity check reads contacts and never treats "none found" as a pass.
-  - A call that names one side only was already held open (`incomplete`).
+  - A call that names one side only was already held open by absence and count (`incomplete`),
+    and by PR D's length rule; the caller check now holds a row naming only the phone's own side.
   - The ingestion thread plans to store the partner number a voicemail row states, which will
     shrink these rows.
 - Affects: capabilities (more call checks stay open on phones with voicemail rows; no new pass
@@ -66,4 +83,5 @@
 - Status doc: pending: in "Other versions (main)", set the absence check to 1.1.1, the count
   check to 1.4.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
   add "a call row that names neither side holds an absence, an exact or at-most call count and
-  a caller open, and is cited".
+  a caller open, and is cited; a call row that names only the phone's own side holds a caller
+  open".
