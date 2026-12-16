@@ -189,8 +189,16 @@ def account(p: dict[str, Any]) -> str:
     return p["ident"] if p["ident"] is not None else (p["name"] or "")
 
 
+# marks a word can carry that are never part of it (zero-width space, non-joiner, joiner, word
+# joiner, byte-order mark), removed before a direction word is read, as the importer does
+_INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+
 def first_word(value: str) -> str:
-    return value.strip().lower().split()[0] if value.strip() else ""
+    if not value.strip():
+        return ""
+    words = _INVISIBLE.sub("", value).replace("\u00a0", " ").lower().split()
+    return words[0] if words else ""
 
 
 def squeezed(value: str) -> str:

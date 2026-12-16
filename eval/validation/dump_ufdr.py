@@ -4,14 +4,14 @@ The validation keys cite records by this dump's source_index (eval/validation/PR
 it made the iOS 15 dump in project files, and the scorer's test runs it on synthetic packages.
 It imports nothing from core/ on purpose.
 
-Usage: python3 -I -m eval.validation.dump_ufdr <report.xml> <out_dir>
+Usage: python3 -I -m eval.validation.dump_ufdr <report.xml> <out_dir> [--import-check]
 Writes messages.jsonl (chat messages, and standalone instant messages, SMS and MMS; a standalone
 SMS or MMS row says which in "model"), calls.jsonl, contacts.jsonl, chats.jsonl and
 accounts.jsonl (the phone's own UserAccount records).
 Every row keeps the model id and source_index so a key can cite the record.
 Only top-level records are written; a model nested in another is read as part of its holder.
 
-Each row also carries, for the import check (eval/validation/import_check.py):
+With --import-check (eval/validation/import_check.py passes it), each row also carries:
 - "order": [n, j], its place in the file: the n-th top-level model, and j the message's place
   in its chat (0 for a top-level record);
 - "locator": its place in report.xml, 1-based in document order per model type across the
@@ -155,6 +155,9 @@ def message(m, chat=None, related=False):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     src, out = Path(argv[0]), Path(argv[1])
+    # the import check's keys (locator, order, attrs, fields, models, embedded) only when it
+    # asks: they make every row several times larger, and the Hickman scorer holds every row
+    keys = plain if "--import-check" in argv[2:] else (lambda *_a, **_k: {})
     out.mkdir(parents=True, exist_ok=True)
     files = {
         k: open(out / f"{k}.jsonl", "w", encoding="utf-8")
@@ -195,7 +198,7 @@ def main(argv=None):
                         "app": field(el, "Source"),
                         "participants": ps,
                         "deleted_state": el.get("deleted_state"),
-                        **plain(el, loc, [top, 0], skip=("messages",)),
+                        **keys(el, loc, [top, 0], skip=("messages",)),
                     }
                 )
                 + "\n"
@@ -214,13 +217,13 @@ def main(argv=None):
                     k += 1
                     row = message(m, el)
                     row["participants"] = ps
-                    row.update(plain(m, f"{loc}/{fname}[{per_field[fname]}]", [top, k]))
+                    row.update(keys(m, f"{loc}/{fname}[{per_field[fname]}]", [top, k]))
                     files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "InstantMessage":
-            row = {**message(el), **plain(el, loc, [top, 0])}
+            row = {**message(el), **keys(el, loc, [top, 0])}
             files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind in ("SMS", "MMS"):
-            row = {**message(el), "model": kind, **plain(el, loc, [top, 0])}
+            row = {**message(el), "model": kind, **keys(el, loc, [top, 0])}
             files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "Call":
             ps = parties(el, "Parties")
@@ -244,14 +247,14 @@ def main(argv=None):
                             for k, v in (("from", parties(el, "From")), ("to", parties(el, "To")))
                             if v
                         },
-                        **plain(el, loc, [top, 0]),
+                        **keys(el, loc, [top, 0]),
                     },
                     ensure_ascii=False,
                 )
                 + "\n"
             )
         elif kind == "UserAccount":
-            row = {"kind": "account", "id": el.get("id"), **plain(el, loc, [top, 0])}
+            row = {"kind": "account", "id": el.get("id"), **keys(el, loc, [top, 0])}
             files["accounts"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "Contact":
             entries = []
@@ -270,7 +273,7 @@ def main(argv=None):
                         "app": field(el, "Source"),
                         "name": field(el, "Name"),
                         "entries": entries,
-                        **plain(el, loc, [top, 0]),
+                        **keys(el, loc, [top, 0]),
                     },
                     ensure_ascii=False,
                 )

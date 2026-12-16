@@ -329,7 +329,7 @@ def plain_dump(
             with z.open(member) as src, xml.open("wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)
         done = subprocess.run(  # noqa: S603 - this interpreter, the reader by path, isolated
-            [python, "-I", str(DUMP), str(xml), str(out)],
+            [python, "-I", str(DUMP), str(xml), str(out), "--import-check"],
             capture_output=True, text=True, check=False,
         )  # fmt: skip
         if done.returncode != 0:
@@ -506,16 +506,21 @@ def _copy_sides(want: dict[str, Any]) -> tuple:
     )
 
 
+def _allowed(want: dict[str, Any]) -> set[str]:
+    return {want["direction"], *want.get("alternatives", {})}
+
+
 def held_twice_problems(
     held: dict[str, str],
     by_loc: dict[str, dict[str, Any]],
     chats: dict[str, dict[str, Any]],
     own: rules.Owners,
-    stored: set[str],
+    stored: dict[str, str],
 ) -> list[dict[str, str]]:
     """Each copy the importer lists as held twice, checked from the plain rows: it must say
     what the message kept says (text byte for byte, app, sender, recipients, direction,
-    attachment names, record state as written, times within HELD_TWICE_SECONDS)."""
+    attachment names, record state as written, times within HELD_TWICE_SECONDS). `stored`: each
+    stored message's locator and direction."""
     out = []
     for copy, kept in sorted(held.items()):
         c, k = by_loc.get(copy), by_loc.get(kept)
@@ -535,10 +540,10 @@ def held_twice_problems(
             why = "a sender, recipient or direction cannot be worked out"
         elif _copy_sides(wc) != _copy_sides(wk):
             why = "the senders or recipients differ"
-        elif (wc["direction"], sorted(wc.get("alternatives", {}))) != (
-            wk["direction"],
-            sorted(wk.get("alternatives", {})),
-        ):
+        elif stored[kept] not in _allowed(wc) & _allowed(wk):
+            # each side's direction, or any it allows when only a mark elsewhere names the
+            # owner (file order can let the rules name it for one side only): the one stored
+            # for the message kept must suit both
             why = "the two directions differ"
         elif _attachment_names(c) != _attachment_names(k):
             why = "the attachments differ"
@@ -671,10 +676,8 @@ def ufdr_counts(
         per_type[t] = row
     extra = sorted(set(plain) - set(UFDR_TYPES))  # read here, not a type the importer reads
     by_loc = rows.at(set(held) | set(held.values()))
-    stored_locs = {
-        loc for (loc,) in conn.execute(
-            "SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,))
-    }  # fmt: skip
+    stored_locs = dict(conn.execute(
+        "SELECT locator, direction FROM messages WHERE source_id = ?", (SOURCE_ID,)))  # fmt: skip
     chats = {r["locator"]: r for r in rows["chats"]}
     problems = held_twice_problems(held, by_loc, chats, own, stored_locs)
     want_emb, got_emb = expected_embedded(rows, want_locs), _stored_embedded(conn)

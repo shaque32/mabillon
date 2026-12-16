@@ -763,3 +763,49 @@ def test_a_leapp_plain_failure_keeps_the_timing(tmp_path, monkeypatch):
     r = json.loads((out / "result.json").read_text("utf-8"))
     assert r["verdict"].startswith("I6 only") and "no manifest" in r["verdict"]
     assert r["i6"]["import_seconds"] >= 0 and r["pass"] is None
+
+
+# ---------------------------------------------------------------- review round 7
+
+
+def test_direction_words_are_read_past_invisible_marks():
+    assert import_rules.first_word("​Sent") == "sent"
+    assert import_rules.first_word("﻿Incoming call") == "incoming"
+    assert import_rules.first_word("​") == ""
+    assert import_rules.message_direction({"Folder": "​Sent"}) == "outgoing"
+
+
+def test_a_copy_the_rules_can_name_the_owner_for_on_one_side_only_is_accepted(tmp_path):
+    """The owner is flagged only on an embedded original first (the importer marks it then),
+    and on a sender only between the message kept and its copy: the rules allow outgoing for
+    the kept one and give it for the copy, and the importer stored outgoing."""
+    flagged, unflagged = (OWNER[0], None, True), (OWNER[0], None, False)
+    original = model("InstantMessage", one("From", party(*flagged)), field("Body", "orig"),
+                     id="e-own")  # fmt: skip
+    holder = model("InstantMessage", one("From", party(*JO)), many("To", [party(*unflagged)]),
+                   field("Body", "fwd"), ts_field("TimeStamp", T2),
+                   one("EmbeddedInstantMessage", original, "InstantMessage"),
+                   id="h-own")  # fmt: skip
+    r = _owner_case(
+        tmp_path,
+        _chat("x", "Native Messages", [JO], holder),
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=unflagged, to=(JO,), Identifier="content://sms/9", Type="Sms")),
+        _chat("y", "Native Messages", [JO], _msg("mark", T2, frm=flagged, to=(JO,))),
+        _chat("53", "Native Messages", [JO], _msg("hi", T1B, frm=unflagged, to=(JO,), Type="Sms")),
+    )  # fmt: skip
+    assert r["i1"]["types"]["Chat"]["skipped"] == {"held_twice": 1}, r["i1"]["types"]["Chat"]
+    assert r["i1"]["held_twice_problems"] == [] and r["i1"]["pass"], r["i1"]
+
+
+def test_the_plain_keys_are_written_only_for_the_import_check(tmp_path, traps):
+    import zipfile
+
+    from eval.validation import dump_ufdr
+
+    xml = tmp_path / "report.xml"
+    with zipfile.ZipFile(traps) as z:
+        xml.write_bytes(z.read(import_check._report_member(z)))
+    dump_ufdr.main([str(xml), str(tmp_path / "d")])
+    row = json.loads((tmp_path / "d" / "calls.jsonl").read_text("utf-8").splitlines()[0])
+    assert not {"locator", "fields", "models", "embedded"} & set(row)
