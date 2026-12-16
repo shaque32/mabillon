@@ -37,7 +37,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.1.0: a call on the phone that names only the other side is a call with the phone's
     # owner when the phone's one confirmed device_owner stipulation makes one party its owner,
     # as the time and caller checks read it (`owners_calls`): found, not left unplaced.
-    version = "1.1.0"
+    # 1.1.1: a recipient that writes the sender's own phone number is no receiver
+    # (`_receivers`, import check 2026-12-16 F1).
+    version = "1.1.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

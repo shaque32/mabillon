@@ -201,7 +201,9 @@ class CountCheck(TemplateCheck):
     # never counted (CodeRabbit on #265).
     # 1.4.0: a call on the phone that names only the other side is counted as a call with the
     # phone's owner (`owners_calls`), not left unplaced.
-    version = "1.4.0"
+    # 1.4.1: a recipient that writes the sender's own phone number is no receiver
+    # (`_receivers`, import check 2026-12-16 F1).
+    version = "1.4.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

@@ -24,6 +24,7 @@ from core.contracts import (
     TimeWindow,
     check_id,
 )
+from core.enrich.text import digits
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
 from core.zones import device_zones, resolve_zone
@@ -394,7 +395,43 @@ _MSG_SQL = (
 )
 
 
-def _message_row(r: tuple) -> Row:
+# An identifier written as a phone number and nothing else ("+1 919-888-7386", "9198887386")
+_NUMBER_ONLY_RE = re.compile(r"\+?[\d\s().-]+")
+_MIN_NUMBER_DIGITS = 8  # the shortest phone number read, as count.py's `_MIN_DIGITS`
+
+
+def _number_of(identifier: str) -> str | None:
+    """The phone number an identifier is written as, its digits with the "1" of an 11-digit
+    North American number dropped ("+19198887386" and "9198887386" are one number), or None
+    when it is not written as a number alone."""
+    w = identifier.strip()
+    if not _NUMBER_ONLY_RE.fullmatch(w):
+        return None
+    d = digits(w)
+    if len(d) < _MIN_NUMBER_DIGITS:
+        return None
+    return d[1:] if len(d) == 11 and d.startswith("1") else d
+
+
+def _receivers(data: CaseData, sender: str | None, recipients: list[str]) -> tuple[str, ...]:
+    """The recipients a check may read as receivers. Another account that writes the sender's
+    own phone number is no receiver: a UFDR import stored an incoming SMS to the phone with
+    its sender, written without "+1", as the recipient (import check 2026-12-16, F1), so the
+    phone's own side is missing. With no other receiver left the row is `incomplete`: absence
+    and count hold it open, and the time check cannot fail on it. The same account listed as
+    both sides is left as written (a note to self)."""
+    sent = data.accounts.get(sender or "")
+    own = _number_of(sent.identifier) if sent is not None else None
+    if own is None:
+        return tuple(recipients)
+    return tuple(
+        r
+        for r in recipients
+        if r == sender or (acc := data.accounts.get(r)) is None or _number_of(acc.identifier) != own
+    )
+
+
+def _message_row(r: tuple, data: CaseData) -> Row:
     mid, sid, app, sender, ts, raw, body, deleted, recips, direction = r
     return Row(
         id=mid,
@@ -402,7 +439,7 @@ def _message_row(r: tuple) -> Row:
         source_id=sid,
         app=app,
         sender=sender,
-        recipients=tuple(json.loads(recips or "[]")),
+        recipients=_receivers(data, sender, json.loads(recips or "[]")),
         ts_utc=_ts(ts),
         ts_raw=raw,
         text=body,
@@ -424,7 +461,7 @@ def messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
         f" AND {NOT_COPY} ORDER BY m.id",
         (ids, ids),
     )
-    return [_message_row(r) for r in rows]
+    return [_message_row(r, data) for r in rows]
 
 
 def incomplete(row: Row) -> bool:
@@ -489,7 +526,7 @@ def incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
         f" AND {NOT_COPY} ORDER BY m.id",
         (ids, ids),
     )
-    return [_message_row(r) for r in rows]
+    return [_message_row(r, data) for r in rows]
 
 
 # A claim types I'm where the phone stored I’m, and one space where the export kept two. The
@@ -602,7 +639,11 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
         rows = data.conn.execute(_MSG_SQL + " WHERE instr(m.body, ?) > 0 ORDER BY m.id", (piece,))
     else:
         rows = data.conn.execute(_MSG_SQL + " ORDER BY m.id")
-    return [row for row in map(_message_row, rows) if find_quote(want, fold_text(row.text or ""))]
+    return [
+        row
+        for row in (_message_row(r, data) for r in rows)
+        if find_quote(want, fold_text(row.text or ""))
+    ]
 
 
 def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:

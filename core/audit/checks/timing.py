@@ -49,7 +49,9 @@ class TimeCheck(TemplateCheck):
     # 1.1.1: a message with the words that names no sender or no receiver keeps it from failing
     # (Greptile on #264).
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
-    version = "1.2.1"
+    # 1.2.2: a recipient that writes the sender's own phone number is no receiver
+    # (`_receivers`, import check 2026-12-16 F1).
+    version = "1.2.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
