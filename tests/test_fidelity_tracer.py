@@ -522,3 +522,24 @@ def test_a_call_length_is_read_against_its_original_row_not_only_its_stored_valu
     assert any("original row does not hold" in f.detail for f in rep.findings), rep.findings
     _as_call(tracer, 96)
     assert not _kinds(_check(tracer, _timeline(TL_CALL)))
+
+
+def test_a_call_bubble_is_read_against_its_call_row_not_a_message_row_at_its_second(tracer):
+    # a chat app keeps a message row for a call at the call's second, with the other
+    # direction (A13 Wickr, claim D013): a flipped call direction must not pass on that row
+    t = datetime.fromtimestamp(TS + 3600, UTC)
+    tracer.at_time[t] += [
+        ("p1", tc.Row("Chat[1]/Messages[15]", {"Direction": "Outgoing", "From": "+15550003333"})),
+        ("p1", tc.Row("Call[6]", {"Direction": "Incoming", "Parties": "+15550003333",
+                                  "Duration": "00:01:53"})),
+    ]  # fmt: skip
+    bubble = (
+        "<div class='msg'><div class='who2' title='incoming'>+15550003333</div>"
+        "<div class='body'><span class=\"q\">[call] incoming call from +15550003333, duration"
+        " 113 s</span></div><div class='t'><span class='lt' title='2024-01-15 15:14:03 EST"
+        " (UTC-05:00)'>Jan 15, 2024, 3:14:03 PM EST</span></div></div>"
+    )
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, f"<html><body>{bubble}</body></html>"))
+    flipped = bubble.replace("title='incoming'", "title='outgoing'")
+    rep = _check(tracer, f"<html><body>{flipped}</body></html>")
+    assert any("other direction" in f.detail for f in rep.findings), rep.findings

@@ -888,6 +888,8 @@ class Tracer:
                     COMPOSED, page, body[:80], "a record line Mabillon wrote, shown as cited text"
                 )
                 rows = [row for row in self._at(t, only) if self._has_ids(row, body)]
+                if body.startswith("[call] "):
+                    rows = _call_rows(rows, body)
             elif body:
                 rows = [row for row in self._at(t, only) if body in row.texts()]
                 if not rows:
@@ -1421,6 +1423,20 @@ class Tracer:
 
 
 _ID_RE = re.compile(r"\+?\d[\d ()\-]{6,}\d|[\w.+-]+@[\w.-]+")
+
+
+def _call_rows(rows: list[Row], line: str) -> list[Row]:
+    """The rows a call line is read against: of the rows at its second that hold its parties,
+    those that hold its length, else those of a call table. A chat app keeps a message row for
+    a call at the same second (A13 Wickr: an outgoing Chat row beside the incoming Call row),
+    and that row's direction must not stand in for the call's."""
+    m = re.search(r"\bduration (\d+) s\b", line)
+    if m and int(m.group(1)) > 0:
+        held = [r for r in rows if _row_holds_length([r], int(m.group(1))) == "cell"]
+        if held:
+            return held
+    calls = [r for r in rows if "call" in r.where.lower()]
+    return calls or rows
 
 
 def _row_holds_length(rows: list[Row], seconds: int) -> str:
