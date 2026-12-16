@@ -64,7 +64,10 @@
   mark on another record settles; another owner id is no "no" on the phone's own messaging (an
   iMessage from the owner's Apple ID e-mail); copies held twice are compared on what each
   states when the direction waits on the owner; a top-level SMS naming no app is read as SMS;
-  AXIOM counts every flagged row past the 50 listed. Not run on any public package:
+  AXIOM counts every flagged row past the 50 listed. Round 2 (3 findings, each with a test
+  that fails before): a second From's owner mark is another identifier's, not the sender's (it
+  made the first From's message outgoing); ufdr-check reads every direction word the table
+  names; a Status-only SMS with no From is grouped with its written To. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
   examiner or the image's public documentation settles it, row M4 can change, with that

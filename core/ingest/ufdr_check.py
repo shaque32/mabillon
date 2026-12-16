@@ -190,8 +190,9 @@ class _Frame:
     # true or false (not empty), for the owner-marks ruling
     marks: list[tuple[str, str, bool]] = field(default_factory=list)
     # IsPhoneOwner true/false on each From party (or party with Role From), even one naming no
-    # one: what the sender's own entries say
-    from_marks: list[bool] = field(default_factory=list)
+    # one, with its identifier: what the sender's own entries say; and how many From parties
+    from_marks: list[tuple[str | None, bool]] = field(default_factory=list)
+    from_count: int = 0
     # a To (or party with a receiver's role) marked IsPhoneOwner true, even one naming no one
     to_owner_mark: bool = False
     # each party's (identifier, says not the owner): IsPhoneOwner written false, by field
@@ -244,7 +245,8 @@ class MessageRec:
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
     marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
-    from_marks: tuple[bool, ...] = ()  # _Frame.from_marks
+    from_marks: tuple[tuple[str | None, bool], ...] = ()  # _Frame.from_marks
+    from_count: int = 0  # _Frame.from_count
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
@@ -582,8 +584,10 @@ class Tally:
             name = _text(f.fields.get("name"))
             role = (_text(f.fields.get("role")) or "").lower()
             said = (_text(f.fields.get("isphoneowner")) or "").lower()
-            if (holder == "from" or role == "from") and (said in _TRUE or said in _FALSE):
-                parent.from_marks.append(said in _TRUE)
+            if holder == "from" or role == "from":
+                parent.from_count += 1
+                if said in _TRUE or said in _FALSE:
+                    parent.from_marks.append((ident, said in _TRUE))
             if (holder == "to" or role in ("to", "cc", "bcc")) and said in _TRUE:
                 parent.to_owner_mark = True  # R of docs/ingest/sides.md (Claude review, #325)
             if said in _TRUE and ident is not None:
@@ -716,6 +720,7 @@ class Tally:
             ),
             marks=tuple(f.marks),
             from_marks=tuple(f.from_marks),
+            from_count=f.from_count,
         )
 
     def _finish(self) -> None:
@@ -1019,11 +1024,16 @@ def call_sides(x: CallRec) -> tuple[str, str | None, str | None] | None:
     return None
 
 
-# Stated message directions, read separately from the importer: Direction, then Folder, then
-# Status, the first word of each.
-_DIRECTION_WORDS = {"incoming": "incoming", "outgoing": "outgoing"}
-_FOLDER_WORDS = {"inbox": "incoming", "sent": "outgoing", "outbox": "outgoing"}
-_STATUS_WORDS = {"received": "incoming", "sent": "outgoing"}
+# Stated message directions, read separately from the importer: Direction, Folder and Status,
+# the first word of each, with the words docs/ingest/sides.md names (Claude review on #325:
+# narrower sets missed a disagreement the importer reads). A message's Type is not read here:
+# on a UFDR it names the kind, Sms or Mms.
+_IN = dict.fromkeys(("incoming", "received", "inbox", "in"), "incoming")
+_OUT = dict.fromkeys(("outgoing", "sent", "outbox", "out"), "outgoing")
+_DIRECTION_WORDS = {**_IN, **_OUT}
+_FOLDER_WORDS = _DIRECTION_WORDS
+_STATUS_WORDS = {"received": "incoming", "incoming": "incoming", "sent": "outgoing",
+                 "outgoing": "outgoing"}  # fmt: skip
 
 
 def status_alone(x: MessageRec) -> bool:
@@ -1410,8 +1420,8 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
     also its Participants) and its chat's members, one number written two ways being one
     identifier on the phone's own messaging (ufdr.party_key); with none on the sender, "no" when
     another identifier there is marked as the owner's; else None."""
-    own_said = set(x.from_marks)
     if x.sender_ident is None:
+        own_said = {o for _i, o in x.from_marks}
         if own_said == {True, False}:
             return "both"
         return ("yes" if True in own_said else "no") if own_said else None
@@ -1427,6 +1437,12 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
     app = app or ("SMS" if sms else "unknown")
     own = {"from", "to", "parties"} | ({"participants"} if sms else set())
     key = ufdr.party_key(x.sender_ident, app)
+    # a From naming another identifier, or naming none beside other Froms, is not the sender's
+    own_said = {
+        o
+        for i, o in x.from_marks
+        if (ufdr.party_key(i, app) == key if i is not None else x.from_count == 1)
+    }
     marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
     said = {o for i, o in marks if ufdr.party_key(i, app) == key} | own_said
     if said == {True, False}:

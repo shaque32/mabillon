@@ -1981,6 +1981,11 @@ def _messages(
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
             other = [p for p in other if not p.owner]
+            if not other and not counterpart and direction is not MessageDirection.INCOMING:
+                # a direction not known when read (row M7 waiting on the owner's accounts, or
+                # no side): grouped by the written To when no sender is written (Claude review
+                # on #325: a Status-only SMS with no From went to a thread of its own)
+                other = [p for p in to_parties if not p.owner]
             if other:
                 p = other[0]
                 chat_key = "sms:" + (p.identifier or f"name:{p.name}")

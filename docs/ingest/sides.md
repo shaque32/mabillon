@@ -36,7 +36,9 @@ decides.
   - **Status alone:** S comes only from Status (Direction, Type and Folder state nothing).
 - **Sender owner (O):** what the record says about whether its sender is the phone's owner.
   - The marks read: the IsPhoneOwner of every From model (and every Parties model with role
-    From; a top-level SMS or MMS also its Participants), even one that names no one; and the
+    From; a top-level SMS or MMS also its Participants), even one that names no one; when the
+    sender (the first From) is named by an identifier, only a From naming that identifier, or
+    a lone From naming none, counts (a second From's mark is another identifier's); and the
     marks on the sender's identifier across the record's own From, To and Parties and its
     chat's members. On the phone's own messaging apps (Native Messages, SMS, MMS, iMessage,
     Messages) one number written two ways is one identifier (+1 and ten digits are the ten

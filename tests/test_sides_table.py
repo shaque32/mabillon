@@ -678,3 +678,48 @@ def test_a_top_level_sms_naming_no_app_compares_numbers_as_sms(tmp_path):
     (table,) = [t for t in payload["tables"] if t["record_type"] == "SMS"]
     assert table["flag_counts"]["sender_also_receiver"] == 1
     _check(path)
+
+
+# ------------------------------------------------------------ Claude review round 2 on #325
+
+
+def test_a_second_from_marked_the_owners_does_not_make_the_first_froms_message_outgoing(
+    tmp_path,
+):
+    """O reads the sender's own From: another From's mark is another identifier's."""
+    models = _one_message(many("From", [_p("sam-id"), _p("me-id", True)]),
+                          members=(_p("sam-id"), _p("me-id", True)))  # fmt: skip
+    path = write_package(tmp_path / "two-from.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got[:2] == ("incoming", "sam-id")  # O "no": another id is marked the owner's
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"
+
+
+@pytest.mark.parametrize(("direction", "status"), [("Incoming", "Outgoing"), ("In", "Sent")])
+def test_ufdr_check_reads_every_direction_word_the_table_names(tmp_path, direction, status):
+    """Row M1 with words ufdr-check once did not read: no difference reported."""
+    models = _one_message(*_FROM_TO, field("Direction", direction), field("Status", status))
+    path = write_package(tmp_path / "m1.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    assert list(_messages(conn).values()) == [("unknown", None, [])]
+    _check(path)
+
+
+def test_a_status_only_sms_with_no_from_is_grouped_with_its_to(tmp_path):
+    """Row M7 on a top-level SMS naming no sender: grouped by its written To, as an outgoing
+    text to that number is, not in a thread of its own."""
+
+    def sms(i: int, *extra: str) -> str:
+        return model("SMS", field("Source", "SMS"),
+                     many("Parties", [_p("+15550100003", None, "To")]), field("Body", f"s{i}"),
+                     ts_field("TimeStamp", T), *extra, id=f"st{i}")  # fmt: skip
+
+    path = write_package(tmp_path / "st.ufdr", report_xml({"SMS": [
+        sms(1, field("Status", "Sent")), sms(2, field("Status", "Sent")),
+        sms(3, field("Folder", "Sent"))]}))  # fmt: skip
+    conn, _payload = _import(path)
+    threads = {t for (t,) in conn.execute("SELECT thread_id FROM messages")}
+    assert len(threads) == 1 and next(iter(threads)).endswith("sms:+15550100003")

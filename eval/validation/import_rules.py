@@ -494,18 +494,25 @@ def _roled(row: dict[str, Any], roles: set[str]) -> list[dict[str, Any]]:
 
 def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None:
     """O of docs/ingest/sides.md: "yes", "no", "both" or None. The marks of every From model
-    (and Parties with role From), even one naming no one; then those on the sender's identifier
+    (and Parties with role From), even one naming no one (with a sender named by an identifier,
+    only a From naming it, or the one From naming none); then those on the sender's identifier
     across the record's own From, To and Parties (a top-level SMS or MMS also Participants) and
     its chat's members. With no mark on the sender, "no" when another identifier there is
     marked as the owner's (a sender with an identifier only), except on PHONE_APPS."""
     said: set[bool] = set()
-    for m in model_list(row, "from") + _roled(row, {"from"}):
+    sender = _sides(row, chat, marks=False)[0]
+    app = message_app(row, chat)
+    k = member_key(sender["ident"], app) if sender is not None and sender["ident"] else None
+    froms = list({id(m): m for m in model_list(row, "from") + _roled(row, {"from"})}.values())
+    for m in froms:
+        ident = text(m.get("fields") or {}, "identifier")
+        # with a sender named by an identifier, a From naming another identifier, or naming
+        # none beside other Froms, is not the sender's
+        if k is not None and (member_key(ident, app) != k if ident else len(froms) > 1):
+            continue
         if (v := _mark(m)) is not None:
             said.add(v)
-    sender = _sides(row, chat, marks=False)[0]
-    if sender is not None and sender["ident"] is not None:
-        app = message_app(row, chat)
-        k = member_key(sender["ident"], app)
+    if k is not None:
         own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
             "from", "to", "parties")  # fmt: skip
         other_owner = False

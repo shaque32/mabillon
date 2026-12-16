@@ -718,9 +718,21 @@ def _sender_owner(
     from two ids; else None."""
     said: set[bool] = set()
     # the sender's own entries say it even when they name no one by an identifier (a From of
-    # only the owner's mark, or a name)
-    for x in m.models("from") + [y for y in m.models(*own)
-                                 if (y.text("role") or "").lower() == "from"]:  # fmt: skip
+    # only the owner's mark, or a name); with a sender named by an identifier, a From naming
+    # another identifier is not the sender's (its mark is another id's, below), nor is a From
+    # naming none beside other Froms (Claude review on #325: a second From marked the owner's
+    # made the first From's message outgoing)
+    roled = [y for y in m.models(*own) if (y.text("role") or "").lower() == "from"]
+    froms = list({id(y): y for y in m.models("from") + roled}.values())
+    sender_key = (
+        party_key(senders[0].identifier, app) if senders and senders[0].identifier else None
+    )
+    for x in froms:
+        ident = x.text("identifier")
+        if sender_key is not None and (
+            party_key(ident, app) != sender_key if ident is not None else len(froms) > 1
+        ):
+            continue
         mark = (x.text("isphoneowner") or "").lower()
         if mark in _TRUE:
             said.add(True)
