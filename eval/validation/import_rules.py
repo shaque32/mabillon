@@ -713,7 +713,18 @@ def message(
     if stated and not status_alone(f):
         return m  # M9, M10: stated
     if stated == "incoming":
-        return m  # M8: only R or O settle it, both read from this record
+        # M8: also a receiver a mark elsewhere may make a known owner account
+        sender, recips, _counterpart = _sides(row, chat)
+        if (
+            m["direction"] == "unknown"
+            and sender_owner(row, chat) not in ("no", "yes")
+            and any(own.possible(p) for p in recips)
+        ):
+            m["alternatives"] = {
+                "unknown": m["party"],
+                "incoming": _message(row, chat, own, force="incoming")["party"],
+            }
+        return m
     # M7, M12-M14: an owner the importer met another way (a mark elsewhere) may make it the
     # sender's (M11) or, with nothing stated, a receiver's (M13)
     sender, recips, _counterpart = _sides(row, chat)
@@ -738,6 +749,22 @@ def message(
     if len(alts) > 1:
         m["alternatives"] = alts
     return m
+
+
+def _withheld(
+    own: Owners | None,
+    app: str,
+    sender: dict[str, Any],
+    row: dict[str, Any],
+    chat: dict[str, Any] | None,
+    is_owner: Any,
+) -> bool:
+    """Row M2: a sender this record marks not the owner's that the phone holds as the owner's
+    (an owner account, or one of the records whose waiting marks were withheld)."""
+    if is_owner(sender):
+        return True
+    key = (slug(app), sender["ident"], owner_named(row, chat))
+    return own is not None and key in own.withheld
 
 
 def _message(
@@ -774,8 +801,21 @@ def _message(
         if stated == "outgoing":  # M7 unless the owner is said or known to have sent it
             known = o == "yes" or bool(sender and is_owner(sender))
             direction = "outgoing" if known else unsettled
-        else:  # M8 unless marked not the owner's, or the To carries the owner's mark
-            direction = "incoming" if o == "no" or r else "unknown"
+        elif o == "no":  # M8 unless marked not the owner's where the owner is known (M12)
+            known_for_app = owner_named(row, chat) or (
+                own is not None and any(a == slug(app) for a, _i in own.accounts)
+            )
+            if known_for_app and sender and _withheld(own, app, sender, row, chat, is_owner):
+                # the phone holds the sender as the owner's: the two disagree (M2)
+                return {**common, "direction": "unknown",
+                        "party": {"sender": None, "recipients": []}}  # fmt: skip
+            direction = "incoming" if known_for_app else "unknown"
+        elif r:  # the To carries the owner's mark
+            direction = "incoming"
+        elif not (o == "yes" or (sender and is_owner(sender))) and any(is_owner(p) for p in recips):
+            direction = "incoming"  # a known owner account receives it (Claude review, #325)
+        else:
+            direction = "unknown"
     elif stated:
         direction = stated  # M9, M10
     elif o == "no" and not (
@@ -785,17 +825,7 @@ def _message(
         # M12 needs the owner known for the app: a tool may mark every party it has not
         # identified false (overseer on #325), so otherwise unknown (M14), sides as written
         direction = "unknown" if own is not None else NOT_CHECKED
-    elif (
-        o == "no"
-        and sender
-        and (
-            is_owner(sender)
-            or (
-                own is not None
-                and (slug(app), sender["ident"], owner_named(row, chat)) in own.withheld
-            )
-        )
-    ):
+    elif o == "no" and sender and _withheld(own, app, sender, row, chat, is_owner):
         # marked not the owner's here, held as the owner's by the phone's accounts: the two
         # disagree, so no direction and no side (Claude review on #325)
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}

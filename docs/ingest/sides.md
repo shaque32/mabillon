@@ -80,7 +80,7 @@ decides.
 | M5 | Sent | None | R yes | unknown | none | same as M4 |
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
-| M8 | Received, by Status alone | not No | R no | unknown | as written | same as M7 |
+| M8 | Received, by Status alone | not No with the owner known for the app | R no, and no receiver a known owner (with the sender none) | unknown | as written | same as M7 |
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |

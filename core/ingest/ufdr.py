@@ -71,7 +71,6 @@ from core.ingest.cellebrite_common import (
     party_key,
     settle_owner_directions,
     stash_owner_pending,
-    status_alone_unsettled,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -2181,9 +2180,7 @@ class _RecordMapper:
         app = row.text("app") or ("SMS" if TABLE_KIND.get(table) is RecordKind.SMS else "unknown")
         why = message_sides_disagree(row, app)
         if why is not None:
-            self._flag(table, why, row.locator)
-        elif status_alone_unsettled(row, app):
-            self._flag(table, "direction_only_in_status", row.locator)  # row M8
+            self._flag(table, why, row.locator)  # rows M7 and M8: listed once settled
 
     def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
         """A record that names no app but gives a service id (ServiceIdentifier, such as

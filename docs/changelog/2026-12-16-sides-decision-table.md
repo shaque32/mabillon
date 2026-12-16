@@ -113,8 +113,11 @@
   left unchecked, as one with an identifier; a chat message's own Participants never name the
   owner for it (the importer reads its chat's). Round 13 (1): two copies that both wait on the
   owner are dropped only when they state the same; differing only in marks (they may settle
-  alike), they are listed as possibly held twice, never imported twice silently. Not run on any
-  public package:
+  alike), they are listed as possibly held twice, never imported twice silently. Round 14
+  (3): M8 (Status Received alone) is settled once every record is read, like M7: a receiver that is a known owner account (the sender none) corroborates it,
+  as M13 does without a Status; a sender marked not the owner's corroborates it only where the
+  owner is known for the app (M12's ruling), else unknown, counted and listed; ufdr-check reads
+  a name-only chat member's owner mark. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among

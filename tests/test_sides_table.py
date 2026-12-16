@@ -137,7 +137,8 @@ def want_message(s: str | None, o: str | None, r: bool, also: bool) -> tuple[str
         return "unknown", False, "M6"
     if alone and stated == "out" and o != "yes":
         return "unknown", True, "M7"
-    if alone and stated == "in" and not (o == "no" or r):
+    if alone and stated == "in" and not r:
+        # O No counts only where the owner is known for the app: here only the To's mark
         return "unknown", True, "M8"
     if stated == "out":
         return "outgoing", True, "M9"
@@ -1347,4 +1348,52 @@ def test_copies_waiting_on_the_owner_that_differ_only_in_marks_are_listed(tmp_pa
     dropped = len(payload["ufdr"]["held_twice"])
     flagged = payload["counts"].get("messages_that_may_be_held_twice", 0)
     assert dropped + flagged == 1
+    _check(path)
+
+
+# ------------------------------------------------------------ Claude review round 14 on #325
+
+
+@pytest.mark.parametrize("status", [None, "Received"])
+def test_a_known_owner_receiver_settles_a_received_status_as_without_one(tmp_path, status):
+    """M8: Status Received alone, From b1 To a UserAccount's id: the receiver is a known owner
+    account, so it is incoming, as the same record with no Status is (M13)."""
+    parts = [one("From", _p("b1")), many("To", [_p("me-acct")])]
+    if status:
+        parts.append(field("Status", status))
+    records = _one_message(*parts)
+    records["UserAccount"] = [model("UserAccount", field("Source", APP),
+                                    field("Username", "me-acct"))]  # fmt: skip
+    path = write_package(tmp_path / "m8.ufdr", report_xml(records))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["one"] == ("incoming", "b1", ["me-acct"])
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"
+
+
+def test_a_received_status_and_a_not_the_owner_mark_with_no_owner_known_stay_unknown(tmp_path):
+    """M8 with M12's ruling: Status Received alone and a sender marked false, with no owner
+    known for the app, corroborate nothing: unknown, counted and listed."""
+    path = write_package(tmp_path / "m8n.ufdr", report_xml(_one_message(
+        one("From", _p("b1", False)), many("To", [_p("c1", False)]),
+        field("Status", "Received"))))  # fmt: skip
+    conn, payload = _import(path)
+    assert _by_body(conn)["one"][0] == "unknown"
+    assert payload["counts"]["messages_direction_only_in_status"] == 1
+    (table,) = [t for t in payload["tables"] if t["record_type"] == "Chat"]
+    assert table["flagged_locators"]["direction_only_in_status"] == ["Chat[1]/Messages[1]"]
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
+
+
+def test_a_name_only_chat_member_marked_the_owner_names_the_owner_in_ufdr_check(tmp_path):
+    """M12: a chat member with a name and no identifier marked the owner's names the owner, in
+    ufdr-check as in the importer."""
+    models = _one_message(one("From", _p("x1", False)),
+                          members=(_p(None, True, name="Me"), _p("x1", False)))  # fmt: skip
+    path = write_package(tmp_path / "nm.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["one"][0] == "incoming"
     _check(path)

@@ -641,6 +641,8 @@ class Tally:
                 # IsPhoneOwner false too, and members of only a mark, as the importer's key
                 tuple((p[0], p[1], p[3], p[4]) for p in f.parties.get("participants", [])),
                 tuple(x for x in f.unnamed_marks if x[0] == "participants"),
+                # any member marked the owner's, named, unnamed or name-only (row M12)
+                "participants" in f.true_holders,
             )
         if f.related:
             if f.is_message or f.record_copy:
@@ -1523,8 +1525,7 @@ def _owner_named(t: Tally, x: MessageRec) -> bool:
     own = {"from", "to", "parties"} | ({"participants"} if sms else set())
     return (
         bool(x.true_holders & own)
-        or any((m or "").strip().lower() in _TRUE for _h, _r, m in (ctx[4] if ctx else ()))
-        or any(o for _i, o in t.chat_marks.get(chat or "", ()))
+        or bool(ctx and ctx[5])  # a chat member marked the owner's (Claude review, #325)
         or any(s == slug for s, _i in t.owner_keys)
     )
 
@@ -1629,6 +1630,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             ts_utc.not_checked += 1
         disagree = sides_disagree(t, x)
         stated = message_direction(x)
+        alone = stated is not None and status_alone(x)
         owner = _sender_owner(t, x)
         slug = ufdr._slug(_message_app(t, x))
         known = x.sender_ident is not None and (slug, x.sender_ident) in t.owner_keys
@@ -1650,7 +1652,10 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         # a sender this record marks not the owner's that a UserAccount makes the owner's: the
         # record and the phone's accounts disagree, no side (Claude review on #325); marked so
         # only on another record, the importer may find the same: not checked
-        unstated_no = not disagree and stated is None and owner == "no"
+        # no direction stated, or only Status says received (M8 reads the same marks)
+        unstated_no = (
+            not disagree and (stated is None or (alone and stated == "incoming")) and owner == "no"
+        )
         unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
         clash = unstated_no and known and not unnamed
         if disagree or clash:
@@ -1670,13 +1675,20 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                 to.see(all(r in got for r in x.recipients), loc)
             else:
                 to.not_checked += 1
-        alone = stated is not None and status_alone(x)
         if alone:
-            # a Status alone counts only beside an owner mark saying the same
+            # a Status alone counts only beside an owner mark saying the same: for received, a
+            # To marked the owner's, or a known owner account receiving it from no known owner
+            # (M8; the sender marked not the owner's is read above with M12)
             agrees = (
                 owner == "yes" or known
                 if stated == "outgoing"
-                else owner == "no" or x.recipient_owner
+                else owner == "no"
+                or x.recipient_owner
+                or (
+                    owner != "yes"
+                    and not known
+                    and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                )
             )
             stated = stated if agrees else "unknown"
         if disagree or clash or unnamed:
