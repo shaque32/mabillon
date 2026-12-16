@@ -31,11 +31,17 @@ scored run therefore also has a person read HAND_READ records per package (sampl
 hand_read) straight from report.xml, every field, without import_rules.py
 (eval/validation/IMPORT_CHECK_RUN.md).
 
-UFDR only for I2 today. A LEAPP package (the zip of iLEAPP or ALEAPP's LAVA output) gets I1
-through eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against the
-records imported from it) plus the row digest, and I6; its verdict says I2 was not run. Service
-and call kind join FIELDS when contracts 0.10.0 (#289) is on main; the result names the
-importer and checker versions so a run says what it measured.
+A LEAPP package (the zip of iLEAPP or ALEAPP's LAVA output) gets I1 through
+eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against the records
+imported from it, each skipped Google Messages copy's pair confirmed) plus the row digest and,
+for the phone's own tables, which records by locator; I2 on the phone's own tables only (SMS,
+MMS, iMessage, Google Messages, the call log and contacts), with expected values from
+eval/validation/leapp_rules.py, read from the LAVA database with sqlite3 alone; and I6. Its
+verdict always reads LEAPP_SCOPE and lists every other table that stored records, with their
+counts, and its pass is never the plain one (`pass` stays None; `i2.phone_tables_pass` holds
+it). The app chat and call tables join in the next PR. Service and call kind join FIELDS when
+contracts 0.10.0 (#289) is on main; the result names the importer and checker versions so a
+run says what it measured.
 
 The plain side: report.xml is copied out of the package with zipfile and read by
 eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path (any
@@ -45,7 +51,7 @@ Mabillon's code.
 
 Usage (a public package only; never a held-out or sealed one):
     python -m eval.validation.import_check ufdr <package.ufdr> <out_dir> --seed-commit <sha>
-    python -m eval.validation.import_check leapp <lava.zip> <out_dir>
+    python -m eval.validation.import_check leapp <lava.zip> <out_dir> --seed-commit <sha>
 out_dir must be new or empty. It gets result.json (the verdicts), sample.json (the order and
 the hand-read records, written before any stored row is read), the plain dump and the case
 database. The seed is SEED_RULE: nobody can know it before the checker merges. TEST_SEED is for
@@ -75,8 +81,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from eval.validation import import_rules as rules
+from eval.validation import leapp_rules
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -89,7 +96,8 @@ COMMON_MODE_LIMIT = (
     "(sample.json hand_read) are read by a person straight from report.xml, without it"
 )
 KINDS = ("message", "call", "contact")
-# What I2 compares, per kind (main d3acf22; service and call kind join after #289).
+# What I2 compares, per kind, for either format (main d3acf22; service and call kind join after
+# #289).
 FIELDS = {
     "message": ("party", "direction", "time", "text", "app", "source_ref"),
     "call": ("party", "direction", "time", "duration", "app", "source_ref"),
@@ -104,7 +112,13 @@ DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
 UFDR_TYPES = ("Chat", "InstantMessage", "SMS", "MMS", "Call", "Contact")
 EMBEDDED = "/Embedded["
-LEAPP_I2 = {"pass": None, "note": "UFDR only: the LEAPP field sample is not built yet"}
+# A LEAPP run's I2 covers the phone's own tables only (leapp_rules.py); its verdict always says
+# so and lists the tables it does not cover, and it never reads as a plain I2 pass.
+LEAPP_SCOPE = "LEAPP I2: phone tables only"
+# what the LEAPP plain side may raise; any of them keeps I6 and says I1 and I2 were not run
+PLAIN_FAILURES = (
+    SystemExit, OSError, ValueError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile,
+)  # fmt: skip
 
 
 # ---------------------------------------------------------------- shared
@@ -421,14 +435,21 @@ def draw(rows: Plain, seed: int) -> dict[str, list[str]]:
     """The sample order: per kind, every record's locator in a seeded order, from the plain rows
     alone. The check walks it until N_PER_KIND records are compared field by field (a repeat or
     a listed copy met on the way is checked as not stored and does not count toward them)."""
-    pools = {
-        "message": sorted(r["locator"] for r in rows["messages"]),
-        "call": sorted(r["locator"] for r in rows["calls"]),
-        "contact": sorted(r["locator"] for r in rows["contacts"]),
-    }
+    return order(
+        {
+            "message": [r["locator"] for r in rows["messages"]],
+            "call": [r["locator"] for r in rows["calls"]],
+            "contact": [r["locator"] for r in rows["contacts"]],
+        },
+        seed,
+    )
+
+
+def order(pools: dict[str, Iterable[str]], seed: int) -> dict[str, list[str]]:
+    """Per kind, the locators sorted, then in a seeded order."""
     out = {}
     for kind in KINDS:
-        pool = pools[kind]
+        pool = sorted(pools[kind])
         # a fixed, reproducible order (a str seed is hashed with SHA-512), not a secret
         out[kind] = random.Random(f"{seed}:{kind}").sample(pool, len(pool))  # noqa: S311
     return out
@@ -783,9 +804,12 @@ def check_message(
     conn: sqlite3.Connection,
     row: dict[str, Any],
     chat: dict[str, Any] | None,
-    own: rules.Owners,
+    own: rules.Owners | None,
     sha: tuple,
+    want: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """One stored message against what the plain row says (import_rules.py), or against `want`
+    when the plain side worked it out already (a LEAPP package, leapp_rules.py)."""
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": [], "notes": []}
     loc = row["locator"]
     got = conn.execute(
@@ -798,7 +822,10 @@ def check_message(
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
     mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
-    want = rules.message(row, chat, own)
+    if want is None:
+        if own is None:
+            raise ValueError("check_message: a plain row needs the owners (rules.owners)")
+        want = rules.message(row, chat, own)
     alts = want.get("alternatives")
     if alts and direction in alts:
         # the owner only a mark elsewhere could name: any direction it allows is accepted
@@ -823,7 +850,9 @@ def check_message(
     return out
 
 
-def check_call(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> dict[str, Any]:
+def check_call(
+    conn: sqlite3.Connection, row: dict[str, Any], sha: tuple, want: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
     got = conn.execute(
@@ -835,7 +864,7 @@ def check_call(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> dic
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
     cid, sid, app, frm, to, direction, ts_utc, off, ts_raw, dur = got[0]
-    want = rules.call(row)
+    want = rules.call(row) if want is None else want
     _compare("source_ref", (f"call:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (cid, sid, sha[1]), out)
     _compare("party", want["party"], {"caller": _ident(conn, frm), "callee": _ident(conn, to)},
              out)  # fmt: skip
@@ -847,14 +876,16 @@ def check_call(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> dic
     return out
 
 
-def check_contact(conn: sqlite3.Connection, row: dict[str, Any], sha: tuple) -> dict[str, Any]:
+def check_contact(
+    conn: sqlite3.Connection, row: dict[str, Any], sha: tuple, want: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
     got = conn.execute(
         "SELECT id, source_id, name, identifier FROM contacts WHERE source_id = ? AND locator = ?",
         (SOURCE_ID, loc),
     ).fetchall()
-    want = rules.contact(row)
+    want = rules.contact(row) if want is None else want
 
     def entry(r: tuple) -> tuple[int, str]:
         n = r[0].rsplit("#", 1)[1] if "#" in r[0] else ""
@@ -897,21 +928,8 @@ def _field_counts(records: list[dict[str, Any]], kind: str) -> dict[str, Any]:
     return out
 
 
-def ufdr_sample(
-    conn: sqlite3.Connection,
-    rows: Plain,
-    order: dict[str, list[str]],
-    rep: set[str],
-    own: rules.Owners,
-    sha: str,
-    n: int = N_PER_KIND,
-) -> dict[str, Any]:
-    cov = _coverage(conn)
-    held: dict[str, str] = (cov.get("ufdr") or {}).get("held_twice") or {}
-    # source_ref: the stored row's id, its source, and the source's SHA-256 against the file's
-    (stored_sha,) = conn.execute("SELECT sha256 FROM sources WHERE id = ?", (SOURCE_ID,)).fetchone()
-    shas = (sha, stored_sha)
-    # the whole rows of the records the walk reaches, read in one pass (rows.at)
+def _walked(order: dict[str, list[str]], skip: dict[str, str], n: int) -> set[str]:
+    """The locators the walk reaches: per kind, until n records not in `skip` are met."""
     walked: set[str] = set()
     for kind in KINDS:
         compared = 0
@@ -919,9 +937,20 @@ def ufdr_sample(
             if compared >= n:
                 break
             walked.add(loc)
-            compared += loc not in rep and loc not in held
-    by_loc = rows.at(walked)
-    chats = {r["locator"]: r for r in rows["chats"]}
+            compared += loc not in skip
+    return walked
+
+
+def walk(
+    conn: sqlite3.Connection,
+    order: dict[str, list[str]],
+    skip: dict[str, str],
+    compare: Callable[[str, str], dict[str, Any]],
+    n: int,
+) -> dict[str, Any]:
+    """I2's walk, for either format: per kind, the sample order until n records are compared
+    field by field by `compare(kind, locator)`. A record in `skip` (a repeat or a listed copy,
+    with its outcome) is checked as not stored and does not count toward n."""
     records: list[dict[str, Any]] = []
     per_kind: dict[str, Any] = {}
     for kind in KINDS:
@@ -930,24 +959,18 @@ def ufdr_sample(
         for loc in order[kind]:
             if compared >= n:
                 break
-            row = by_loc[loc]
             rec: dict[str, Any] = {"kind": kind, "locator": loc}
-            if loc in rep or loc in held:
+            if loc in skip:
                 # imported once, under the earlier record or the message kept: never stored here
                 stored = conn.execute(
                     f"SELECT COUNT(*) FROM {kind}s WHERE source_id = ? AND locator = ?",  # noqa: S608
                     (SOURCE_ID, loc),
                 ).fetchone()[0]
-                rec["outcome"] = "repeat" if loc in rep else "held_twice"
+                rec["outcome"] = skip[loc]
                 rec.update(right=[], wrong=[], not_checked=[])
                 _compare("source_ref", "not stored", "stored" if stored else "not stored", rec)
             else:
-                if kind == "message":
-                    rec.update(check_message(conn, row, _chat_of(row, chats), own, shas))
-                elif kind == "call":
-                    rec.update(check_call(conn, row, shas))
-                else:
-                    rec.update(check_contact(conn, row, shas))
+                rec.update(compare(kind, loc))
                 rec["outcome"] = "compared"
                 compared += 1
             mine.append(rec)
@@ -977,6 +1000,40 @@ def ufdr_sample(
         "records": records,
         "pass": all(v["met"] for v in per_kind.values()),
     }
+
+
+def _shas(conn: sqlite3.Connection, sha: str) -> tuple[str, str]:
+    """source_ref's last part: the file's SHA-256 and the one the source row stored."""
+    (stored_sha,) = conn.execute("SELECT sha256 FROM sources WHERE id = ?", (SOURCE_ID,)).fetchone()
+    return sha, stored_sha
+
+
+def ufdr_sample(
+    conn: sqlite3.Connection,
+    rows: Plain,
+    order: dict[str, list[str]],
+    rep: set[str],
+    own: rules.Owners,
+    sha: str,
+    n: int = N_PER_KIND,
+) -> dict[str, Any]:
+    cov = _coverage(conn)
+    held: dict[str, str] = (cov.get("ufdr") or {}).get("held_twice") or {}
+    skip = {loc: "held_twice" for loc in held} | {loc: "repeat" for loc in rep}
+    shas = _shas(conn, sha)
+    # the whole rows of the records the walk reaches, read in one pass (rows.at)
+    by_loc = rows.at(_walked(order, skip, n))
+    chats = {r["locator"]: r for r in rows["chats"]}
+
+    def compare(kind: str, loc: str) -> dict[str, Any]:
+        row = by_loc[loc]
+        if kind == "message":
+            return check_message(conn, row, _chat_of(row, chats), own, shas)
+        if kind == "call":
+            return check_call(conn, row, shas)
+        return check_contact(conn, row, shas)
+
+    return walk(conn, order, skip, compare, n)
 
 
 def check_ufdr(
@@ -1029,7 +1086,88 @@ def check_ufdr(
 # ---------------------------------------------------------------- LEAPP
 
 
-def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
+def leapp_copies(conn: sqlite3.Connection, confirmed: dict[str, Any]) -> dict[str, str]:
+    """The Google Messages messages the importer skipped as copies of an SMS or MMS and whose
+    pair the plain rows confirm (score_leapp.confirm_skipped): locator -> the one kept. A
+    skipped one not confirmed fails I1 there, and is compared here like any other record."""
+    from eval.validation import score_leapp
+
+    bad = {p.get("locator") for p in confirmed["not_confirmed"]}
+    return {
+        s["locator"]: str(s.get("same_as"))
+        for s in score_leapp.skipped_rows(conn, SOURCE_ID)
+        if isinstance(s.get("locator"), str) and s["locator"] not in bad
+    }
+
+
+def _stored_by_table(conn: sqlite3.Connection) -> dict[str, Counter[str]]:
+    """Stored records per LEAPP table (a locator's part before its first '/'), per kind."""
+    out: dict[str, Counter[str]] = {}
+    for kind in KINDS:
+        for (loc,) in conn.execute(
+            f"SELECT DISTINCT locator FROM {kind}s WHERE source_id = ?",  # noqa: S608
+            (SOURCE_ID,),
+        ):
+            out.setdefault(leapp_rules.covered_table(loc), Counter())[kind] += 1
+    return out
+
+
+def leapp_locators(
+    conn: sqlite3.Connection, phone: dict[str, Any], copies: dict[str, str]
+) -> dict[str, Any]:
+    """I1 by locator for the phone's own tables: every record leapp_rules.py works out from them
+    is stored under its own locator, but a confirmed copy, and nothing else from those tables
+    is. A table the importer does not read (lacking a column it needs) stores none."""
+    covered = set(phone["tables"])
+    want = {loc for kind in KINDS for loc in phone["records"][kind]} - set(copies)
+    got = {loc for loc in _stored_locators(conn) if leapp_rules.covered_table(loc) in covered}
+    missing, extra = sorted(want - got), sorted(got - want)
+    return {
+        "tables": phone["tables"],
+        "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
+        "records_stored_not_expected": {"count": len(extra), "first": extra[:LISTED]},
+        "pass": not missing and not extra,
+    }
+
+
+def not_covered(conn: sqlite3.Connection, phone: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """The records stored from tables the LEAPP field sample does not cover yet (the app chat
+    and call tables), per table and kind: the scope note every LEAPP verdict carries."""
+    covered = set(phone["tables"])
+    return {t: dict(c) for t, c in sorted(_stored_by_table(conn).items()) if t not in covered}
+
+
+def leapp_sample(
+    conn: sqlite3.Connection,
+    phone: dict[str, Any],
+    order: dict[str, list[str]],
+    copies: dict[str, str],
+    sha: str,
+    n: int = N_PER_KIND,
+) -> dict[str, Any]:
+    shas = _shas(conn, sha)
+    want = phone["records"]
+
+    def compare(kind: str, loc: str) -> dict[str, Any]:
+        row = {"locator": loc}
+        if kind == "message":
+            return check_message(conn, row, None, None, shas, want=want[kind][loc])
+        if kind == "call":
+            return check_call(conn, row, shas, want=want[kind][loc])
+        return check_contact(conn, row, shas, want=want[kind][loc])
+
+    return walk(conn, order, {loc: "copy_skipped" for loc in copies}, compare, n)
+
+
+def check_leapp(
+    package: Path,
+    out: Path,
+    kinds_path: Path,
+    seed: int,
+    n: int = N_PER_KIND,
+    after_import: Callable[[Path, dict[str, list[str]]], None] | None = None,
+) -> dict[str, Any]:
+    """I1, I2 (the phone's own tables only: LEAPP_SCOPE) and I6 on one LEAPP zip."""
     from eval.validation import dump_lava, score_leapp
 
     if not package.is_file():
@@ -1041,30 +1179,72 @@ def check_leapp(package: Path, out: Path, kinds_path: Path) -> dict[str, Any]:
     i6 = run_import("leapp", package, db)  # first, as for a UFDR
     folder = out / "lava"
     try:
-        # the plain side: any failure keeps the timing and says I1 was not run (as for a UFDR)
+        # the plain side: any failure keeps the timing and says I1 and I2 were not run
         folder.mkdir()
         score_leapp._extract(package, folder)
         kinds, kinds_sha = score_leapp.load_kinds(kinds_path)
         reader = dump_lava.read(folder, kinds)
-        phone = score_leapp.LavaPhone(
+        lava_phone = score_leapp.LavaPhone(
             SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
             kinds_sha,
         )  # fmt: skip
-    except (SystemExit, OSError, ValueError, KeyError, sqlite3.Error, zipfile.BadZipFile) as e:
-        why = f"the plain reader failed: {type(e).__name__}: {e}"
-        return {"format": "leapp", "package_sha256": sha, "i6": i6,
-                "i1": {"pass": None, "not_run": why}, "i2": LEAPP_I2}  # fmt: skip
+        phone = leapp_rules.phone_records(folder)
+    except PLAIN_FAILURES as e:
+        why = {"pass": None, "not_run": f"the plain reader failed: {type(e).__name__}: {e}"}
+        return {"format": "leapp", "package_sha256": sha, "importer_version": None, "i6": i6,
+                "i1": why, "i2": {**why, "scope": LEAPP_SCOPE}}  # fmt: skip
+    sample_order = order(phone["records"], seed)
+    (out / "sample.json").write_text(
+        json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "scope": LEAPP_SCOPE,
+                    "order": sample_order, "hand_read": hand_read(sample_order)}, indent=1)
+        + "\n",
+        "utf-8",
+    )  # fmt: skip
+    if after_import is not None:
+        after_import(db, sample_order)
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
-        skipped = {SOURCE_ID: score_leapp.confirm_skipped(conn, phone)}
-        bar8 = score_leapp.import_counts(conn, {SOURCE_ID: phone}, skipped)
+        confirmed = score_leapp.confirm_skipped(conn, lava_phone)
+        bar8 = score_leapp.import_counts(conn, {SOURCE_ID: lava_phone}, {SOURCE_ID: confirmed})
+        copies = leapp_copies(conn, confirmed)
+        by_loc = leapp_locators(conn, phone, copies)
         digest = logged_rows(conn)
+        i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
+        uncovered = not_covered(conn, phone)
         (version,) = conn.execute(
             "SELECT importer_version FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
         ).fetchone()
-    i1 = {"tables": bar8["phones"][SOURCE_ID], "row_digest": digest,
-          "pass": bar8["pass"] and digest["pass"]}  # fmt: skip
-    return {"format": "leapp", "package_sha256": sha, "importer_version": version, "i1": i1,
-            "i2": LEAPP_I2, "i6": i6}  # fmt: skip
+    i1 = {
+        "tables": bar8["phones"][SOURCE_ID],
+        "phone_tables_by_locator": by_loc,
+        "row_digest": digest,
+        "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
+    }
+    # never a plain I2 pass: the sample covers the phone's own tables only
+    phone_pass = i2.pop("pass")
+    i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass, "pass": None,
+          "not_covered": uncovered}  # fmt: skip
+    return {"format": "leapp", "package_sha256": sha, "importer_version": version,
+            "tool": phone["tool"], "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
+
+
+def leapp_verdict(result: dict[str, Any]) -> str:
+    """'LEAPP I2: phone tables only; ...', with every table it does not cover and its records."""
+    i1, i2 = result["i1"], result["i2"]
+
+    def said(ok: object) -> str:
+        return "pass" if ok else "fail"
+
+    words = said(i1["pass"] and i2["phone_tables_pass"])
+    parts = [
+        f"I1 {said(i1['pass'])}",
+        f"I2 on the phone's own tables {said(i2['phone_tables_pass'])}",
+    ]
+    gaps = ", ".join(
+        f"{t} ({', '.join(f'{c} {k}s' for k, c in sorted(kinds.items()))})"
+        for t, kinds in i2["not_covered"].items()
+    )
+    return (f"{LEAPP_SCOPE}; {words} ({'; '.join(parts)}); not covered by I2: "
+            f"{gaps or 'no other table stored records'}")  # fmt: skip
 
 
 # ---------------------------------------------------------------- main
@@ -1090,40 +1270,41 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"import_check: {out} must be new or empty")
     package = a.package.resolve()
-    if a.format == "ufdr":
-        if a.seed_commit is None and a.seed is None:
-            raise SystemExit("import_check: a UFDR check needs --seed-commit (or --seed)")
-        if a.seed_commit is not None:
-            if not re.fullmatch(r"[0-9a-f]{8,40}", a.seed_commit):
-                raise SystemExit("import_check: --seed-commit takes a commit's hex id")
-            seed_value = seed_from_commit(a.seed_commit)
-        else:
-            seed_value = a.seed
+    if a.seed_commit is None and a.seed is None:
+        raise SystemExit("import_check: a check needs --seed-commit (or --seed)")
+    if a.seed_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{8,40}", a.seed_commit):
+            raise SystemExit("import_check: --seed-commit takes a commit's hex id")
+        seed_value = seed_from_commit(a.seed_commit)
+    else:
+        seed_value = a.seed
     out.mkdir(parents=True, exist_ok=True)
+    not_run: str | None
     if a.format == "ufdr":
         result = check_ufdr(package, out, seed_value, python=a.plain_python)
-        i2_run = True
+        passed = bool(result["i1"]["pass"]) and bool(result["i2"]["pass"])
+        not_run = result["i1"].get("not_run")
+        verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else (
+            "pass" if passed else "fail")  # fmt: skip
     else:
-        result = check_leapp(package, out, a.kinds)
-        seed_value, i2_run = None, False
-    passed = bool(result["i1"]["pass"]) and bool(result["i2"]["pass"])
-    not_run = result["i1"].get("not_run")
+        result = check_leapp(package, out, a.kinds, seed_value)
+        # a LEAPP run checks the phone's own tables only: never reported as a pass of all three
+        passed = bool(result["i1"]["pass"]) and bool(result["i2"].get("phone_tables_pass"))
+        not_run = result["i1"].get("not_run")
+        verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else leapp_verdict(result)
     result = {
         "import_check_version": VERSION,
         "seed": seed_value,
-        "seed_commit": a.seed_commit if a.format == "ufdr" else None,
+        "seed_commit": a.seed_commit,
         "seed_rule": SEED_RULE,
         "n_per_kind": N_PER_KIND,
         "fields": FIELDS,
         "common_mode_limit": COMMON_MODE_LIMIT,
         "package_name": package.name,
         **result,
-        # a LEAPP run checks I1 and I6 only: never reported as a pass of all three bars
-        "pass": None if not_run else passed if i2_run else None,
-        "verdict": f"I6 only; I1 and I2 not run: {not_run}" if not_run else (
-            "pass" if passed else "fail") if i2_run else (
-            "I1 and I6 only; I2 not run (UFDR only)" + ("" if result["i1"]["pass"]
-                                                         else ", and I1 failed")),
+        # a LEAPP run's I2 covers the phone's own tables only: its pass is never the plain one
+        "pass": None if not_run or a.format == "leapp" else passed,
+        "verdict": verdict,
     }  # fmt: skip
     # the checker's own peak (the plain rows are kept slim for the largest packages): not I6
     result["checker_peak_memory_bytes"] = peak_memory_bytes()
@@ -1132,8 +1313,6 @@ def main(argv: list[str] | None = None) -> int:
         "i1": result["i1"]["pass"], "i2": result["i2"]["pass"],
         "import_seconds": result["i6"]["import_seconds"],
         "peak_memory_bytes": result["i6"]["peak_memory_bytes"]}))  # fmt: skip
-    if not i2_run:
-        return 0 if result["i1"]["pass"] else 1
     return 0 if passed else 1
 
 
