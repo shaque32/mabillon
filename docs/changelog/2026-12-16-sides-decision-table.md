@@ -1,4 +1,4 @@
-## 2026-12-16: One decision table for message and call sides; a record that contradicts itself stores no side (PR pending)
+## 2026-12-16: One decision table for message and call sides; a record that contradicts itself stores no side (PR #325)
 - Changed: Scored import check run 2 (main 404aa89) and its shapes baseline found two
   failure families (G2: 32 received messages on the three public Reader 7.48 packages stored
   outgoing because their `Status` says Sent while the chat marks another member as the owner's;
@@ -35,7 +35,7 @@
   a full extraction, which a UFDR, Excel or AXIOM report is not; "exactly N" never carries a
   claim to supported by code alone (rule 3c'); "at least N" can only lose rows. No path found
   moves a verdict toward supported or contradicted.
-- Where: branch claude/project-thread-xzej2k (draft PR to follow)
+- Where: branch claude/project-thread-xzej2k (draft PR #325)
 - Verified: tests/test_sides_table.py imports all 120 message combinations (direction columns
   x sender marks x To mark x sender in To) and 135 call combinations (direction columns x
   roled, one id, or role-less parties x both sides' marks), each row M1-M14 and C1-C12 met;
