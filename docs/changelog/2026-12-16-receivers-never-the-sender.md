@@ -31,7 +31,7 @@
   an absence of texts to the owner passing); F2 stored the owner as a receiver of the owner's own
   message, which could add it to counts of messages the owner received if a check reads
   receivers without direction.
-- Where: branch of the helper thread "Fix import recipient bug" (PR to be opened)
+- Where: PR #322 (branch claude/project-thread-4h12hj)
 - Verified: tests/test_import_traps.py rebuilds each shape from the locators the run named
   (synthetic only): F1 with the owner-only `To` and with no `To`, F2, the TikTok marks, a
   service id with no Source on a message and a call, the Threema chat, and the same rows through
