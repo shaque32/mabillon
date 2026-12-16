@@ -1281,3 +1281,45 @@ def test_an_owner_mark_on_a_party_naming_no_one_names_the_owner_in_every_reader(
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
     assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"
+
+
+# ------------------------------------------------------------ Claude review round 12 on #325
+
+
+@pytest.mark.parametrize("mutual", [False, True])
+def test_a_name_only_sender_the_owner_by_another_record_is_no_difference(tmp_path, mutual):
+    """A name-only sender marked not the owner's here and the owner's on another record (or
+    each of two such records naming the other's sender): the importer may settle it as M2;
+    ufdr-check leaves its sides and direction unchecked rather than report a difference."""
+    msgs = [model("InstantMessage", one("From", _p(None, False, name="Bob")),
+                  many("To", [_p("me-9", True)]), field("Body", "n1"), ts_field("TimeStamp", T),
+                  id="n1")]  # fmt: skip
+    if mutual:
+        msgs.append(model("InstantMessage", one("From", _p(None, False, name="Al")),
+                          many("To", [_p(None, True, name="Bob")]), field("Body", "n2"),
+                          ts_field("TimeStamp", T), id="n2"))  # fmt: skip
+        msgs[0] = model("InstantMessage", one("From", _p(None, False, name="Bob")),
+                        many("To", [_p(None, True, name="Al")]), field("Body", "n1"),
+                        ts_field("TimeStamp", T), id="n1")  # fmt: skip
+    else:
+        msgs.append(model("InstantMessage", one("From", _p(None, True, name="Bob")),
+                          many("To", [_p("jo-9")]), field("Direction", "Outgoing"),
+                          field("Body", "n2"), ts_field("TimeStamp", T), id="n2"))  # fmt: skip
+    chat = model("Chat", field("Source", APP), field("Id", "nm"),
+                 many("Messages", msgs, "InstantMessage"), id="cnm")  # fmt: skip
+    path = write_package(tmp_path / "nm.ufdr", report_xml({"Chat": [chat]}))
+    _import(path)
+    _check(path)
+
+
+def test_a_chat_messages_own_participants_do_not_name_the_owner_in_ufdr_check(tmp_path):
+    """A chat message's own Participants are not read for it (its chat's are): an owner mark
+    there leaves a sender marked false at M12' in every reader."""
+    models = _one_message(one("From", _p("y1", False)), many("Participants", [_p("x1", True)]),
+                          members=(_p("y1"), _p("z1")))  # fmt: skip
+    path = write_package(tmp_path / "own.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["one"][0] == "unknown"
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"

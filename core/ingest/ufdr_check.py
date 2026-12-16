@@ -200,6 +200,9 @@ class _Frame:
     # (holder, Role, IsPhoneOwner) as written of each party naming no one: a From or To of only
     # a mark changes what the sides table stores, so a copy must match it too (ufdr's key)
     unnamed_marks: list[tuple[str, str | None, str | None]] = field(default_factory=list)
+    # the holders (from, to, parties, participants, ...) of every party marked IsPhoneOwner
+    # true, named or not: which of them name the owner depends on the record (_owner_named)
+    true_holders: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -252,6 +255,7 @@ class MessageRec:
     from_count: int = 0  # _Frame.from_count
     # _Frame.unnamed_marks: (holder, Role, IsPhoneOwner) of its parties naming no one
     unnamed_marks: tuple[tuple[str, str | None, str | None], ...] = ()
+    true_holders: frozenset[str] = frozenset()  # _Frame.true_holders
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
@@ -337,6 +341,7 @@ class Tally:
         # every identifier any party marks IsPhoneOwner true: the importer may hold it as the
         # owner's once every record is read (rows M7, M11-M14 of docs/ingest/sides.md)
         self.owner_marked: set[str] = set()
+        self.owner_marked_names: set[str] = set()  # names of parties with no identifier
         # a UserAccount naming the same app and identifier as an earlier one: Mabillon keeps one
         # account for both, at the earlier locator
         self.account_repeats: set[str] = set()
@@ -598,8 +603,12 @@ class Tally:
                     parent.from_marks.append((ident, name, said in _TRUE))
             if (holder == "to" or role in ("to", "cc", "bcc")) and said in _TRUE:
                 parent.to_owner_mark = True  # R of docs/ingest/sides.md (Claude review, #325)
+            if said in _TRUE:
+                parent.true_holders.add(holder)
             if said in _TRUE and ident is not None:
                 self.owner_marked.add(ident)
+            elif said in _TRUE and name is not None:
+                self.owner_marked_names.add(name)  # a name-only party's account holds the name
             if ident is None and name is None and holder in _MARK_HOLDERS:
                 raw_role, raw_mark = f.fields.get("role"), f.fields.get("isphoneowner")
                 parent.unnamed_marks.append((holder, raw_role, raw_mark))
@@ -733,6 +742,7 @@ class Tally:
             ),
             embedded_written=tuple(f.embedded_said),
             unnamed_marks=tuple(f.unnamed_marks),
+            true_holders=frozenset(f.true_holders),
             forwarded=any(is_forwarded_label(v) for v in f.labels),
             recovery=ufdr._recovery(f.attrs, _first(f.fields, ("carved", "iscarved"))),
             meta_written=tuple(
@@ -1507,15 +1517,13 @@ def _owner_named(t: Tally, x: MessageRec) -> bool:
     chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
     slug = ufdr._slug(_message_app(t, x))
     ctx = t.chat_context.get(chat or "")
-    # a party naming no one counts too, as the importer reads every model (Claude review)
-    sms = chat is None and x.type in ("SMS", "MMS")  # its own Participants are its parties
-    own = [u for u in x.unnamed_marks if sms or u[0] != "participants"]
-    unnamed = own + list(ctx[4] if ctx else ())
+    # the holders the importer reads (a party naming no one counts too): a chat message's own
+    # From, To and Parties, a top-level SMS or MMS also its Participants (Claude review, #325)
+    sms = chat is None and x.type in ("SMS", "MMS")
+    own = {"from", "to", "parties"} | ({"participants"} if sms else set())
     return (
-        any((m or "").strip().lower() in _TRUE for _h, _r, m in unnamed)
-        or any(o for _h, _i, o in x.marks)
-        or any(o for _i, _n, o in x.from_marks)
-        or x.recipient_owner
+        bool(x.true_holders & own)
+        or any((m or "").strip().lower() in _TRUE for _h, _r, m in (ctx[4] if ctx else ()))
         or any(o for _i, o in t.chat_marks.get(chat or "", ()))
         or any(s == slug for s, _i in t.owner_keys)
     )
@@ -1627,11 +1635,11 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         # the importer decides rows M7 and M11-M14 once every record is read, also from an owner
         # mark on another record (docs/ingest/sides.md): when such a mark names this record's
         # sender or a receiver, those rows are not checked here (Claude review, #325)
-        sender_marked_elsewhere = (
-            x.sender_ident is not None
-            and x.sender_ident in t.owner_marked
-            and not known
-            and owner != "yes"
+        sender_marked_elsewhere = owner != "yes" and (
+            (x.sender_ident is not None and x.sender_ident in t.owner_marked and not known)
+            # a sender named only by name: its account (scoped to the chat) can take the
+            # owner's mark from another record under that name (Claude review on #325)
+            or (x.sender_ident is None and x.sender in t.owner_marked_names)
         )
         marked_elsewhere = sender_marked_elsewhere or (
             not x.recipient_owner

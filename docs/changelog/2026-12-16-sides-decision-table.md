@@ -109,7 +109,9 @@
   the owner and one read with sides are listed as possibly held twice only if the parties one
   names are all among the other's; ufdr-check reads a copied chat's member marks (false, and
   members of only a mark) and an owner mark on a party naming no one, as the importer does.
-  Not run on any public package:
+  Round 12 (2, ufdr-check only): a name-only sender marked the owner's on another record is
+  left unchecked, as one with an identifier; a chat message's own Participants never name the
+  owner for it (the importer reads its chat's). Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among
