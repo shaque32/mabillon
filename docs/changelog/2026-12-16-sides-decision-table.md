@@ -35,7 +35,7 @@
   a full extraction, which a UFDR, Excel or AXIOM report is not; "exactly N" never carries a
   claim to supported by code alone (rule 3c'); "at least N" can only lose rows. No path found
   moves a verdict toward supported or contradicted.
-- Where: branch claude/project-thread-4h12hj (draft PR to follow)
+- Where: branch claude/project-thread-xzej2k (draft PR to follow)
 - Verified: tests/test_sides_table.py imports all 120 message combinations (direction columns
   x sender marks x To mark x sender in To) and 135 call combinations (direction columns x
   roled, one id, or role-less parties x both sides' marks), each row M1-M14 and C1-C12 met;
