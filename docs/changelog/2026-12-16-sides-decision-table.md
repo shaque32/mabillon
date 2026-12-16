@@ -82,17 +82,26 @@
   Round 6 (2): every top-level SMS copy is compared on its role-less parties (a received SMS
   stored with no side was matched to one sent to another number); a sender this record marks
   not the owner's that the phone's accounts hold as the owner's now disagrees (no side,
-  `messages_owner_marks_disagree`, listed) instead of being stored outgoing. Not run on any public package:
+  `messages_owner_marks_disagree`, listed) instead of being stored outgoing. Round 7 (3; the
+  overseer ruled on the first): IsPhoneOwner false sets incoming (M12) only where the owner is
+  known for the app (a party of the record or its chat marked true, or a UserAccount for the
+  app); else unknown, counted (`messages_not_owner_mark_without_known_owner`) and listed (M12').
+  Cost: the shapes baseline's group D rows a13 WhatsApp `Chat[165]/Messages[1-4]` (4) and Wickr
+  `Chat[135]/Messages[1]` (1) go unknown unless the package names the owner for that app
+  (synthetic rebuilds of both shapes go unknown; counts on the public packages not run). With
+  several Froms, a name-only sender takes only its own From's mark; held-twice SMS copies
+  compare role-less parties without the owner's own, and parties that only add to one copy
+  list the pair as may be held twice. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among
   receivers) stays a fault signal; a later table change can keep its sides when the owner's
   mark says it is the owner's. Whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
   examiner or the image's public documentation settles it, row M4 can change, with that
-  evidence. `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
-  package that writes false on the owner's own party would now make those records unknown
-  (none on the three public packages, per the shapes baseline). Excel and AXIOM give only an
-  owner mark, never a "not the owner" one. 
+  evidence. Whether Cellebrite Reader 7.48 writes `IsPhoneOwner` false on every party it has
+  not identified as the owner (an examiner or Cellebrite's documentation can settle it): until
+  then false sets incoming only where the owner is known for the app (M12'). Excel and AXIOM
+  give only an owner mark, never a "not the owner" one.
   Two copies of one message held twice are compared on what each states when both wait on the
   owner's accounts or both contradict themselves; when only one does, one is dropped only when
   both hold the same sides and direction when read, else both are kept and listed as

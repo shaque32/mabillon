@@ -507,10 +507,14 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
     froms = list({id(m): m for m in model_list(row, "from") + _roled(row, {"from"})}.values())
     for m in froms:
         ident = text(m.get("fields") or {}, "identifier")
-        # with a sender named by an identifier, a From naming another identifier, or naming
-        # none beside other Froms, is not the sender's
-        if k is not None and (member_key(ident, app) != k if ident else len(froms) > 1):
-            continue
+        # several Froms: only the sender's own (by identifier, or by name when the sender has
+        # none) says it
+        if len(froms) > 1 and sender is not None:
+            if k is not None and (not ident or member_key(ident, app) != k):
+                continue
+            name = text(m.get("fields") or {}, "name")
+            if k is None and (ident or name != sender.get("name")):
+                continue
         if (v := _mark(m)) is not None:
             said.add(v)
     if k is not None:
@@ -531,6 +535,15 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
     if said == {True, False}:
         return "both"
     return ("yes" if True in said else "no") if said else None
+
+
+def owner_named(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
+    """A party of the record (a top-level SMS or MMS also its Participants) or a member of its
+    chat is marked as the phone's owner (docs/ingest/sides.md, row M12)."""
+    own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
+        "from", "to", "parties")  # fmt: skip
+    models = model_list(row, *own) + (model_list(chat, "participants") if chat else [])
+    return any(_mark(m) is True for m in models)
 
 
 def sender_also_receiver(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
@@ -668,7 +681,7 @@ def message(
     sender, recips, _counterpart = _sides(row, chat)
     alts = {m["direction"]: m["party"]}
     if sender and own.possible(sender):
-        if stated is None and sender_owner(row, chat) == "no":
+        if stated is None and sender_owner(row, chat) == "no" and m["direction"] != "unknown":
             # marked not the owner's here: an owner mark elsewhere makes the two disagree
             alts["unknown"] = {"sender": None, "recipients": []}
         else:
@@ -723,6 +736,13 @@ def _message(
             direction = "incoming" if o == "no" or r else "unknown"
     elif stated:
         direction = stated  # M9, M10
+    elif o == "no" and not (
+        owner_named(row, chat)
+        or (own is not None and any(a == slug(app) for a, _i in own.accounts))
+    ):
+        # M12 needs the owner known for the app: a tool may mark every party it has not
+        # identified false (overseer on #325), so otherwise unknown (M14), sides as written
+        direction = "unknown" if own is not None else NOT_CHECKED
     elif o == "no" and sender and is_owner(sender):
         # marked not the owner's here, held as the owner's by the phone's accounts: the two
         # disagree, so no direction and no side (Claude review on #325)

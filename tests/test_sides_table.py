@@ -146,7 +146,8 @@ def want_message(s: str | None, o: str | None, r: bool, also: bool) -> tuple[str
     if o == "yes":
         return "outgoing", True, "M11"
     if o == "no":
-        return "incoming", True, "M12"
+        # M12 needs the owner known for the app: here only the To's mark names one
+        return ("incoming", True, "M12") if r else ("unknown", True, "M14")
     if r:
         return "incoming", True, "M13"
     return "unknown", True, "M14"
@@ -392,8 +393,9 @@ def test_the_shapes_the_scored_check_found_store_what_the_table_says(tmp_path):
     assert msgs["Chat[1]/Messages[1]"] == ("unknown", None, [])  # G2: M4, was outgoing
     assert msgs["Chat[2]/Messages[1]"][0] == "unknown"  # C: M7, was outgoing
     assert msgs["Chat[3]/Messages[1]"] == ("unknown", None, [])  # B imo: M3
-    assert msgs["Chat[4]/Messages[1]"][:2] == ("incoming", "0@s.whatsapp.net")  # D: M12
-    assert msgs["Chat[5]/Messages[1]"][:2] == ("incoming", "Cy")  # D: M12, name-only
+    # D: marked not the owner where the package names no owner for the app: M14 (overseer)
+    assert msgs["Chat[4]/Messages[1]"][:2] == ("unknown", "0@s.whatsapp.net")
+    assert msgs["Chat[5]/Messages[1]"][:2] == ("unknown", "Cy")  # name-only
     assert msgs["InstantMessage[1]"][0] == "outgoing"  # D: M11, the owner's mark alone
     assert calls["Call[1]"] == ("outgoing", "ig-me", "ig-other")  # G1: C8, was callee = owner
     assert calls["Call[2]"] == ("unknown", None, None)  # B Wickr: C5, was incoming
@@ -484,7 +486,8 @@ def test_where_a_record_sits_never_changes_what_is_stored(tmp_path):
     assert threads_f == threads_b  # the thread too (Claude review on #325)
     assert threads_f["sms from me"].endswith(":sms:+15550108888")
     assert forward["from me, no mark"] == ("outgoing", "me-9", ["jo-9"])
-    assert forward["from me, marked not"] == ("unknown", None, [])  # no side
+    # marked not the owner's where no owner is named for its chat or app: M14, sides kept
+    assert forward["from me, marked not"] == ("unknown", "me-9", ["jo-9"])
     assert forward["to me, no mark"] == ("incoming", "jo-9", ["me-9"])
     assert forward["status sent, from me"][0] == "outgoing"
     assert forward["nobody known"][0] == "unknown"
@@ -524,6 +527,8 @@ COUNTERS = [
                   field("Direction", "Outgoing"))),
     ("messages_direction_only_in_status", "direction_only_in_status",
      _one_message(*_FROM_TO, field("Status", "Sent"))),
+    ("messages_not_owner_mark_without_known_owner", "not_owner_mark_without_known_owner",
+     _one_message(one("From", _p("a1", False)), many("To", [_p("b1")]))),
     ("messages_direction_only_in_status", "direction_only_in_status",
      _one_message(*_FROM_TO, field("Status", "Received"))),
     ("calls_direction_columns_disagree", "call_sides_disagree",
@@ -950,3 +955,66 @@ def test_a_sender_marked_not_the_owner_that_an_account_makes_the_owner_has_no_si
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
     assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
+
+
+# ------------------------------------------------------------ Claude review round 7 on #325
+
+
+@pytest.mark.parametrize(
+    ("how", "want"),
+    [("none", "unknown"), ("member", "incoming"), ("account", "incoming"),
+     ("other_app_account", "unknown")],
+)  # fmt: skip
+def test_a_not_the_owner_mark_sets_incoming_only_where_the_owner_is_known(tmp_path, how, want):
+    """Overseer on #325: a tool may write IsPhoneOwner false on every party it has not
+    identified, so M12 needs the owner known for the app (a member marked the owner's, or a
+    UserAccount for the app); else M14, unknown, counted and listed."""
+    members = [_p("wa-x", False), _p("wa-me", True)] if how == "member" else [_p("wa-x", False)]
+    msg = model("InstantMessage", one("From", _p("wa-x", False)), field("Body", "m12"),
+                ts_field("TimeStamp", T), id="m12")  # fmt: skip
+    chat = model("Chat", field("Source", "WhatsApp"), field("Id", "w"),
+                 many("Participants", members), many("Messages", [msg], "InstantMessage"),
+                 id="cw")  # fmt: skip
+    records: dict[str, list[str]] = {"Chat": [chat]}
+    if how in ("account", "other_app_account"):
+        app = "WhatsApp" if how == "account" else "Telegram"
+        records["UserAccount"] = [model("UserAccount", field("Source", app),
+                                        field("Username", "wa-me"))]  # fmt: skip
+    path = write_package(tmp_path / f"{how}.ufdr", report_xml(records))
+    conn, payload = _import(path)
+    assert _by_body(conn)["m12"][:2] == (want, "wa-x")
+    unnamed = payload["counts"].get("messages_not_owner_mark_without_known_owner", 0)
+    assert unnamed == (1 if want == "unknown" else 0)
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == want
+
+
+def test_a_name_only_sender_takes_no_mark_from_a_second_from(tmp_path):
+    """Several Froms and a sender named only by name: only that name's From says whether it is
+    the owner's, so a second From marked the owner's does not make the message outgoing."""
+    froms = [_p(None, None, name="Alice"), _p("+15550001", True)]
+    models = _one_message(many("From", froms), many("To", [_p("b1")]))
+    path = write_package(tmp_path / "name.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got[0] != "outgoing"
+    _check(path)
+
+
+def test_a_copy_listing_the_owner_as_a_party_is_still_compared(tmp_path):
+    """A store SMS listing the owner's number as a role-less party and its copy that does not:
+    the owner is no counterpart, so the two are still compared as copies."""
+
+    def sms(ident: str | None, *parties: str) -> str:
+        return model("SMS", field("Source", "SMS"), many("Parties", list(parties)),
+                     field("Body", "own"), field("Identifier", ident), field("Folder", "Inbox"),
+                     ts_field("TimeStamp", "2022-11-08T19:13:49Z"),
+                     id=f"o{ident or 's'}")  # fmt: skip
+
+    records = [sms(None, _p("+15550100001", True), _p("+15550100002")),
+               sms("content://sms/48", _p("+15550100002"))]  # fmt: skip
+    conn, payload = _import(write_package(tmp_path / "own.ufdr", report_xml({"SMS": records})))
+    dropped = len(payload["ufdr"]["held_twice"])
+    flagged = payload["counts"].get("messages_that_may_be_held_twice", 0)
+    assert dropped + flagged == 1

@@ -191,7 +191,7 @@ class _Frame:
     marks: list[tuple[str, str, bool]] = field(default_factory=list)
     # IsPhoneOwner true/false on each From party (or party with Role From), even one naming no
     # one, with its identifier: what the sender's own entries say; and how many From parties
-    from_marks: list[tuple[str | None, bool]] = field(default_factory=list)
+    from_marks: list[tuple[str | None, str | None, bool]] = field(default_factory=list)
     from_count: int = 0
     # a To (or party with a receiver's role) marked IsPhoneOwner true, even one naming no one
     to_owner_mark: bool = False
@@ -245,7 +245,7 @@ class MessageRec:
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
     marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
-    from_marks: tuple[tuple[str | None, bool], ...] = ()  # _Frame.from_marks
+    from_marks: tuple[tuple[str | None, str | None, bool], ...] = ()  # _Frame.from_marks
     from_count: int = 0  # _Frame.from_count
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
@@ -589,7 +589,7 @@ class Tally:
             if holder == "from" or role == "from":
                 parent.from_count += 1
                 if said in _TRUE or said in _FALSE:
-                    parent.from_marks.append((ident, said in _TRUE))
+                    parent.from_marks.append((ident, name, said in _TRUE))
             if (holder == "to" or role in ("to", "cc", "bcc")) and said in _TRUE:
                 parent.to_owner_mark = True  # R of docs/ingest/sides.md (Claude review, #325)
             if said in _TRUE and ident is not None:
@@ -1423,7 +1423,12 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
     identifier on the phone's own messaging (ufdr.party_key); with none on the sender, "other" when
     another identifier there is marked as the owner's; else None."""
     if x.sender_ident is None:
-        own_said = {o for _i, o in x.from_marks}
+        # several Froms and a sender named only by name: only that name's own From says it
+        own_said = {
+            o
+            for i, n, o in x.from_marks
+            if x.from_count == 1 or x.sender is None or (i is None and n == x.sender)
+        }
         if own_said == {True, False}:
             return "both"
         return ("yes" if True in own_said else "no") if own_said else None
@@ -1442,7 +1447,7 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
     # a From naming another identifier, or naming none beside other Froms, is not the sender's
     own_said = {
         o
-        for i, o in x.from_marks
+        for i, _n, o in x.from_marks
         if (ufdr.party_key(i, app) == key if i is not None else x.from_count == 1)
     }
     marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
@@ -1454,6 +1459,21 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
     if app.strip().lower() in ufdr.PHONE_TEXT_APPS:
         return None  # the owner writes from a number and an Apple ID e-mail alike
     return "other" if any(o for i, o in marks if ufdr.party_key(i, app) != key) else None
+
+
+def _owner_named(t: Tally, x: MessageRec) -> bool:
+    """The record's own parties or its chat's members mark someone as the phone's owner, or a
+    UserAccount names the owner on the message's app: only then does a party marked false say
+    "not the owner" (row M12 of docs/ingest/sides.md; overseer on #325)."""
+    chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
+    slug = ufdr._slug(_message_app(t, x))
+    return (
+        any(o for _h, _i, o in x.marks)
+        or any(o for _i, _n, o in x.from_marks)
+        or x.recipient_owner
+        or any(o for _i, o in t.chat_marks.get(chat or "", ()))
+        or any(s == slug for s, _i in t.owner_keys)
+    )
 
 
 def _message_app(t: Tally, x: MessageRec) -> str:
@@ -1578,7 +1598,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         # record and the phone's accounts disagree, no side (Claude review on #325); marked so
         # only on another record, the importer may find the same: not checked
         unstated_no = not disagree and stated is None and owner == "no"
-        clash = unstated_no and known
+        unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
+        clash = unstated_no and known and not unnamed
         if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
             sender.see(ident is None, loc)
@@ -1605,7 +1626,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                 else owner == "no" or x.recipient_owner
             )
             stated = stated if agrees else "unknown"
-        if disagree or clash:
+        if disagree or clash or unnamed:
             direction.see(dirn == "unknown", loc)
         elif marked_elsewhere and (alone or stated is None):
             direction.not_checked += 1

@@ -1029,7 +1029,7 @@ def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
         model("Call", field("TimeStamp", None, "TimeStamp"), ts_field("StartTime", T2),
               field("Direction", "Incoming"), _roled(JO, OWNER), id="k-start"),
     ]  # fmt: skip
-    me_late = ("+15550100009", None, False)  # flagged as the owner only in the second chat
+    me_late = ("+15550100009", None, None)  # flagged as the owner only in the second chat
     chats = [
         model("Chat", field("Source", "Signal"), field("Id", "x"),
               many("Participants", [party(*me_late), party(*JO)]),

@@ -43,7 +43,12 @@ decides.
     chat's members. On the phone's own messaging apps (Native Messages, SMS, MMS, iMessage,
     Messages) one number written two ways is one identifier (+1 and ten digits are the ten
     digits; an e-mail in any case); on any other app identifiers are compared as written.
-  - **Yes:** marked true only. **No:** marked false only. **Other:** not marked, while another
+  - **Yes:** marked true only. **No:** marked false only. **The owner known for the app:** a
+    party of the record or a member of its chat is marked true, or a UserAccount names the
+    owner on the message's app; without it, No says only "not identified as the owner" (M12'),
+    and a known-owner sender marked No is no clash (M2 needs the owner known for the app).
+    When several Froms are written, only the sender's own From (by identifier, or by name
+    when the sender has none) gives its mark. **Other:** not marked, while another
     identifier there is marked as the owner's (not on the phone's own messaging apps, where
     the owner writes from a number and an Apple ID e-mail alike). Other is an inference, not a
     statement: it makes a stated Sent disagree (M4) and nothing else; for every other row it
@@ -76,7 +81,8 @@ decides.
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
-| M12 | None | No | | incoming | as written | `direction_derived_from_owner` |
+| M12 | None | No, the owner known for the app | | incoming | as written | `direction_derived_from_owner` |
+| M12' | None | No, no owner known for the app | | unknown | as written | `messages_not_owner_mark_without_known_owner`, flag `not_owner_mark_without_known_owner` |
 | M13 | None | None | a sender, and R yes or a receiver a known owner | incoming | as written | `direction_derived_from_owner` |
 | M14 | None | None | otherwise | unknown | as written | `direction_unknown` |
 
@@ -106,8 +112,9 @@ and the row that now decides each:
   stay unknown, as before.
 - **Direction lost although stated:** a13 WhatsApp `Chat[165]/Messages[1-4]` (From
   `0@s.whatsapp.net` marked not the owner) and Wickr `Chat[135]/Messages[1]` (name-only From
-  marked not the owner): M12, incoming. ios `InstantMessage[1]` (From marked the owner, no id):
-  M11, outgoing.
+  marked not the owner, no owner named for the app): M12', unknown and listed (overseer,
+  2026-12-16: a tool may write false on every party it has not identified). ios
+  `InstantMessage[1]` (From marked the owner, no id): M11, outgoing.
 
 ## Calls
 

@@ -135,9 +135,15 @@ _ATTENTION_COUNTERS = {
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
     "messages_owner_marks_disagree": (
-        "Messages whose record and chat mark the sender both as the phone owner and as not, "
-        "imported with no direction and no sender or receiver (the package contradicts itself, "
-        "so no side is guessed)"
+        "Messages whose sender the package marks both as the phone owner and as not (in the "
+        "record and its chat, or in the record and the phone's own accounts), imported with no "
+        "direction and no sender or receiver (the package contradicts itself, so no side is "
+        "guessed)"
+    ),
+    "messages_not_owner_mark_without_known_owner": (
+        "Messages whose sender is marked not the phone owner on an app where the package names "
+        "no owner (no account of the phone's and no party marked as the owner's), imported with "
+        "no direction: a tool may mark every party it has not identified that way"
     ),
     "messages_direction_columns_disagree": (
         "Messages whose direction columns disagree (one says sent, another received), imported "
@@ -392,11 +398,18 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "not_owner_mark_without_known_owner": (
+        "attention",
+        "{n} {be} marked as not sent by the phone's owner on an app where the package names no "
+        "owner, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
+    ),
     "owner_marks_disagree": (
         "attention",
         "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
-        "own entry and its chat disagree), so {them} {have} no direction and no sender or "
-        "receiver; open each in {tool} before reading who sent {them}.",
+        "own entry disagrees with its chat or the phone's own accounts), so {them} {have} no "
+        "direction and no sender or receiver; open each in {tool} before reading who sent "
+        "{them}.",
     ),
     "direction_columns_disagree": (
         "attention",

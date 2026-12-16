@@ -1748,6 +1748,8 @@ class _OwnerPending:
     sms_title: str | None = None
     sms_out: str | None = None
     sms_in: str | None = None
+    owner_named: bool = True  # a party of the record or its chat is marked the owner's
+    app_slug: str | None = None
 
 
 def _sms_key(parties: list[Party], locator: str) -> str:
@@ -1762,18 +1764,37 @@ def _sms_key(parties: list[Party], locator: str) -> str:
 
 
 _OWNER_CLASH = "messages_owner_marks_disagree"
+_OWNER_UNNAMED = "messages_not_owner_mark_without_known_owner"
+# counters of rows settled after the last record whose records are listed, with their flag
+_SETTLED_LISTED = {
+    "messages_direction_only_in_status": "direction_only_in_status",
+    _OWNER_CLASH: "owner_marks_disagree",
+    _OWNER_UNNAMED: "not_owner_mark_without_known_owner",
+}
+
+
+def _owner_known_for(w: _Writer, app_slug: str | None) -> bool:
+    """A UserAccount (or an owner-account party) names the phone's owner on this app."""
+    return app_slug is not None and any(s == app_slug for s, _i in w.owner_idents)
 
 
 def _owner_direction(
     w: _Writer, owner_said: str | None, to_owner: bool, status_out: bool,
     sender: str | None, recipients: tuple[str, ...] | list[str],
+    owner_named: bool = True, app_slug: str | None = None,
 ) -> tuple[MessageDirection, str]:  # fmt: skip
     """Rows M7 and M11-M14 of docs/ingest/sides.md, with the owner's accounts as `w` holds
-    them: (direction, the counter it is counted under). A sender this record marks not the
-    owner's that the phone's accounts hold as the owner's is a disagreement (row M2's counter):
+    them: (direction, the counter it is counted under). A sender marked not the owner's counts
+    only where the owner is known for the app (`owner_named`: a party of the record or its chat
+    marked the owner's; or a UserAccount for the app): a tool may write false on every party it
+    has not identified, so otherwise it is unknown, counted and listed (overseer on #325). Such
+    a sender the phone's accounts hold as the owner's is a disagreement (row M2's counter):
     stored with no side (Claude review on #325)."""
-    if owner_said == "no" and w.is_owner(sender):
-        return MessageDirection.UNKNOWN, _OWNER_CLASH
+    if owner_said == "no":
+        if not (owner_named or _owner_known_for(w, app_slug)):
+            return MessageDirection.UNKNOWN, _OWNER_UNNAMED
+        if w.is_owner(sender):
+            return MessageDirection.UNKNOWN, _OWNER_CLASH
     if owner_said == "yes" or w.is_owner(sender):
         return MessageDirection.OUTGOING, (
             "direction_stated" if status_out else "direction_derived_from_owner")  # fmt: skip
@@ -1812,10 +1833,10 @@ def stash_owner_pending(w: _Writer) -> None:
         f"CREATE TABLE IF NOT EXISTS {_PENDING_TABLE} (mid TEXT, tbl TEXT, locator TEXT,"
         " sender TEXT, recipients TEXT, counterpart TEXT, owner_said TEXT, to_owner INTEGER,"
         " status_out INTEGER, direction TEXT, counter TEXT, sms_app TEXT, sms_title TEXT,"
-        " sms_out TEXT, sms_in TEXT)"
+        " sms_out TEXT, sms_in TEXT, owner_named INTEGER, app_slug TEXT)"
     )
     w.conn.executemany(
-        f"INSERT INTO {_PENDING_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
+        f"INSERT INTO {_PENDING_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608
         [
             (
                 p.mid,
@@ -1833,6 +1854,8 @@ def stash_owner_pending(w: _Writer) -> None:
                 p.sms_title,
                 p.sms_out,
                 p.sms_in,
+                p.owner_named,
+                p.app_slug,
             )
             for p in w.owner_pending
         ],  # fmt: skip
@@ -1850,10 +1873,10 @@ def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
     # read as a stream (the updates below touch other tables only)
     for row in w.conn.execute(f"SELECT * FROM {_PENDING_TABLE}"):  # noqa: S608
         (mid, tbl, loc, sender, recips, counterpart, said, to_owner, status_out, way, counter,
-         *sms) = row  # fmt: skip
+         *sms, named, slug) = row  # fmt: skip
         yield _OwnerPending(mid, tbl, loc, sender, tuple(r for r in recips.split(_SEP) if r),
                             counterpart, said, bool(to_owner), bool(status_out),
-                            MessageDirection(way), counter, *sms)  # fmt: skip
+                            MessageDirection(way), counter, *sms, bool(named), slug)  # fmt: skip
 
 
 def settle_owner_directions(w: _Writer) -> int:
@@ -1863,20 +1886,17 @@ def settle_owner_directions(w: _Writer) -> int:
     net = 0
     for p in _all_pending(w):
         direction, counter = _owner_direction(
-            w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients
-        )
-        if direction is p.direction and counter not in (
-            "messages_direction_only_in_status",
-            _OWNER_CLASH,
-        ):
+            w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients,
+            p.owner_named, p.app_slug,
+        )  # fmt: skip
+        same = direction is p.direction and counter == p.counter
+        if same and counter not in _SETTLED_LISTED:
             continue
         if w.conn.execute("SELECT 1 FROM messages WHERE id = ?", (p.mid,)).fetchone() is None:
             continue  # a copy dropped as held twice: never stored
-        if counter == "messages_direction_only_in_status":
-            w.flag(w.table_cov[p.table], "direction_only_in_status", p.locator)  # row M7
-        if counter == _OWNER_CLASH:
-            w.flag(w.table_cov[p.table], "owner_marks_disagree", p.locator)
-        if direction is p.direction and counter != _OWNER_CLASH:
+        if counter in _SETTLED_LISTED:
+            w.flag(w.table_cov[p.table], _SETTLED_LISTED[counter], p.locator)  # rows M7, M2, M12
+        if same and counter != _OWNER_CLASH:
             continue
         if counter != p.counter:
             w.cov.counters[p.counter] -= 1
@@ -2030,6 +2050,9 @@ def _messages(
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
         owner_said = sender_owner(r, app)
+        # a UFDR says whether the record or its chat marks anyone as the owner; another format
+        # gives no "not the owner" mark, so it never needs it
+        owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
         alone = not disagree and direction is not None and status_only(r)
         status_out = alone and direction is MessageDirection.OUTGOING
@@ -2055,8 +2078,9 @@ def _messages(
             # rows M7, M11-M14: the phone's own accounts settle it, decided again once every
             # record is read (settle_owner_directions)
             direction, counter = _owner_direction(
-                w, owner_said, to_owner, status_out, sender_id, recip_ids
-            )
+                w, owner_said, to_owner, status_out, sender_id, recip_ids,
+                owner_named, _slug(app),
+            )  # fmt: skip
             cov.counters[counter] += 1
             pending = (direction, counter)
         else:
@@ -2095,7 +2119,9 @@ def _messages(
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
-        others = frozenset(party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart)
+        others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
+            party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
+        )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
@@ -2109,7 +2135,7 @@ def _messages(
             w.owner_pending.append(_OwnerPending(
                 mid, tc.name, r.locator, base_sender, tuple(base_recips), counterpart_id,
                 owner_said, to_owner, status_out, *pending,
-                *(sms_keys or (None, None, None, None))))  # fmt: skip
+                *(sms_keys or (None, None, None, None)), owner_named, _slug(app)))  # fmt: skip
         if r.locator in tc.numbered_copies:
             cov.numbered_copy_records.append(mid)
         if is_forwarded_label(r.text("label")):

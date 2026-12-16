@@ -724,15 +724,17 @@ def _sender_owner(
     # made the first From's message outgoing)
     roled = [y for y in m.models(*own) if (y.text("role") or "").lower() == "from"]
     froms = list({id(y): y for y in m.models("from") + roled}.values())
-    sender_key = (
-        party_key(senders[0].identifier, app) if senders and senders[0].identifier else None
-    )
+    first = senders[0] if senders else None
     for x in froms:
         ident = x.text("identifier")
-        if sender_key is not None and (
-            party_key(ident, app) != sender_key if ident is not None else len(froms) > 1
-        ):
-            continue
+        if len(froms) > 1 and first is not None:
+            # several Froms: only the sender's own (by identifier, or by name when the sender
+            # has none) says it (Claude review on #325, rounds 2 and 7)
+            if first.identifier is not None:
+                if ident is None or party_key(ident, app) != party_key(first.identifier, app):
+                    continue
+            elif ident is not None or x.text("name") != first.name:
+                continue
         mark = (x.text("isphoneowner") or "").lower()
         if mark in _TRUE:
             said.add(True)
@@ -764,6 +766,15 @@ def _sender_owner(
     if other_owner and (app or "").strip().lower() not in PHONE_TEXT_APPS:
         return "other"
     return None
+
+
+def _owner_named(m: _Model, chat: _Model | None, *own: str) -> bool:
+    """Whether the record's own parties or its chat's members mark anyone as the phone's owner:
+    the owner is then identified for this record, so a party marked false is not the owner's
+    (row M12 of docs/ingest/sides.md). A tool may write false on every party it has not
+    identified (overseer on #325)."""
+    models = m.models(*own) + (chat.models("participants") if chat else [])
+    return any((x.text("isphoneowner") or "").lower() in _TRUE for x in models)
 
 
 def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
@@ -1327,7 +1338,8 @@ class _Copy:
         state matches only an unknown one): only then is it dropped as a copy."""
         mixed = (self.written is None) != (o.written is None)
         return (
-            not (self.marked or o.marked)
+            self.others == o.others  # role-less parties differ: listed at most, never dropped
+            and not (self.marked or o.marked)
             and self.state == o.state
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
@@ -1342,8 +1354,11 @@ class _Copy:
 
     def same_words(self, o: _Copy) -> bool:
         """Whether `o` says what this message says, apart from its record state and marks."""
-        if self.ts is None or o.ts is None or self.others != o.others:
+        if self.ts is None or o.ts is None:
             return False
+        a, b = self.others, o.others
+        if not (a <= b or b <= a):
+            return False  # role-less parties to different people: two messages
         if self.written is not None and o.written is not None:
             sides = self.written == o.written
         elif self.written is not None or o.written is not None:
@@ -2100,6 +2115,7 @@ class _RecordMapper:
             # read only for a chat with no id and no members: its messages are one thread
             "chat_record": locator.split("/", 1)[0] if chat is not None else None,
             "sender_owner": owner,
+            "owner_named": "yes" if _owner_named(m, chat, *own) else None,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -2185,6 +2201,7 @@ class _RecordMapper:
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "sender_owner": owner,
+            "owner_named": "yes" if _owner_named(m, None, *own) else None,
             "body": m.raw(*BODY_FIELDS),
             "ts": self._time(table, m, locator, TS_FIELDS),
             "direction": m.text("direction"),
