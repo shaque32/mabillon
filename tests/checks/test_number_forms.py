@@ -187,3 +187,41 @@ def test_the_owners_number_in_another_spelling_never_turns_a_received_message_in
     r = check(conn, "sender", quoted_text="meet at the dock", person_ids=[OWNER])
     assert r.outcome is CheckOutcome.FAIL, r.detail
     assert "recorded it as received" in r.detail
+
+
+DECORATED = [
+    "tel:+19195550102",
+    "‪+1 (919) 555-0102‬",  # direction marks, as phones wrap contact numbers
+    "+19195550102;ext=4",
+    "9195550102,,1",
+    "919/555/0102",
+    "sip:+19195550102@carrier.example",
+]
+
+
+@pytest.mark.parametrize("ident", DECORATED)
+def test_a_decorated_spelling_never_lets_an_absence_or_at_most_pass(ident: str) -> None:
+    # Overseer probe 2026-12-16: these passed over the April 5 row. The fold stays strict; the
+    # hold reads any identifier whose digits hold the number.
+    conn = build("Native Messages", ident)
+    assert absence(conn).outcome is not CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is not CheckOutcome.PASS
+
+
+def test_direction_marks_fold() -> None:
+    acc = Account("x", "p1", None, "Native Messages", "‪+1 (919) 555-0102‬", None)
+    assert number_of(acc) == "9195550102"
+
+
+@pytest.mark.parametrize(
+    ("app", "ident"),
+    [
+        ("Email", "kay.2026@example.org"),  # an email with other digits
+        ("Clubhouse", "981982138"),  # a user id with other digits
+        ("Native Messages", "+19195550199"),  # a different number
+    ],
+)
+def test_other_digits_hold_nothing_open(app: str, ident: str) -> None:
+    conn = build(app, ident)
+    assert absence(conn).outcome is CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is CheckOutcome.PASS

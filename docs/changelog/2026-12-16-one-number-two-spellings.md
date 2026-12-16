@@ -2,8 +2,9 @@
 - Changed: two fixes to how the checks read who is on a record, in core/audit/checks/_common.py.
   - **Number spellings fold.** One North American number, written two ways on a phone app, now
     counts as one party's (`number_of`, `_fold_numbers`, applied in `parties`).
-    - The forms that fold: "+19198887386", "19198887386" and "9198887386", with spaces or
-      brackets or not.
+    - The forms that fold: "+19198887386", "19198887386" and "9198887386", with spaces,
+      brackets or Unicode format characters (the direction marks phones wrap numbers in) or
+      not.
     - The apps they fold on: SMS and call apps (the tel namespace), a phone's "Native Messages"
       and its call log ("unknown").
     - Why: parties were matched by app and identifier as written. A person tied by a confirmed
@@ -26,8 +27,11 @@
       spelling never stops a message the phone recorded as received from failing.
   - **Forms not folded hold open.** Absence and "at most"/"exactly" counts do not pass over
     rows that may hold a party's number in a form not folded, and say so (`other_forms`,
-    `other_form_rows`). Those forms are its last seven digits, its ten digits inside another
-    number, or on a chat app.
+    `other_form_rows`). The hold is loose on purpose: once everything but digits is dropped,
+    any identifier on any app that holds the number's ten digits as a run, or ends in its last
+    seven. Examples: "tel:+1...", "sip:+1...@carrier", "+1...;ext=4", "919/555/0102",
+    "+44 ...", the number on a chat app or in a WhatsApp id. Rows the check already reads as
+    between the two are not held again.
   - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
     sender's own number is no receiver (`_receivers`). A UFDR import stored an incoming SMS
     with its sender, written without "+1", as the recipient (a12 11 messages, a13 1), so the
@@ -39,21 +43,30 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; last in the accuracy chain, after #311;
   on the v6 freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (21 tests). 11 fail without the change: each folding
-    spelling, each held form and the one-way count hold. The sender test fails with the fold
+  - tests/checks/test_number_forms.py (31 tests). 11 fail without the change: each folding
+    spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
+    shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
+    They are tests now, and fail on it, as does direction-mark folding. Controls: an email
+    and a user id with other digits, and a different number, still pass. The sender test fails with the fold
     but without the sender's own-accounts rule. The rest check that nothing is written,
     nothing else folds, and a short code still passes.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
-    663 claims, no model): 10 claims change, all v5, 0 false Supported and 0 false
-    Contradicted:
+    663 claims, no model): 11 claims change, 0 false Supported and 0 false Contradicted:
     - V015 goes Supported (gold supported). It names the stipulated owner, so rules 0.8.0
       (#316) hold it at Unproven.
     - V161 goes Contradicted (gold contradicted).
     - V017, V046, V047, V049, V057, V060, V160 and V162 settle checks (time or sender passes)
       with no verdict change. V049's call is real; its direction is the event row's, untested.
+    - ios15 B39 (gold supported, verdict unproven before and after): the "exactly 4 Viber
+      calls" count goes pass -> held open. The Viber log also holds 4 deleted calls with the
+      same number written "19198887386", a key the claim's accounts do not hold. They may be
+      the same calls.
     - X6: nothing moves.
+  - Decorated spellings in the stored DBs (v5 a14 and ios17, a13, ios15; 2,075 + accounts):
+    none written with tel:, sip:, an extension or pause, slashes, 7 digits or a 00/011
+    prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.70 report only, case02
     0.90 aggregate, false supported 0.
 - Open: three limits remain.

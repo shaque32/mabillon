@@ -125,9 +125,9 @@ class AbsenceCheck(TemplateCheck):
             p.channels,
             p.window,
             messages=not calls_only,
+            skip=[r.id for r in unplaced + found],  # already found, or already held
         )
-        seen_unplaced = {r.id for r in unplaced + found}
-        unplaced += [r for r in forms if r.id not in seen_unplaced]
+        unplaced += forms
         if forms_line:
             notes = [*notes, forms_line]
         if found:

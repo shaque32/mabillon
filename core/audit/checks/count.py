@@ -264,7 +264,14 @@ class CountCheck(TemplateCheck):
         # A party's number written in a form the checks do not fold: its rows may be among
         # them, so "at most" and "exactly" do not pass over them.
         forms, forms_line = other_form_rows(
-            data, (a.keys, b.keys), (a_ids, b_ids), [source_id], p.channels, p.window, calls=False
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            p.channels,
+            p.window,
+            calls=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
         )
         unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
         form_ids = {r.id for r in forms}
@@ -544,11 +551,11 @@ class CountCheck(TemplateCheck):
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            [CALL_CHANNEL, *apps],
+            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
             p.window,
             messages=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
         )
-        forms = [r for r in forms if not apps or r.app.strip().lower() in apps]
         unplaced += [r for r in forms if r.id not in {x.id for x in unplaced} | owner_rows]
         if forms_line:
             notes = [*notes, forms_line]

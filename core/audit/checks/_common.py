@@ -259,8 +259,6 @@ _NUMBER_APPS = {"native messages", "unknown"}
 # One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
 # "9198887386" (area code and exchange start 2-9). Nothing else folds.
 _NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})")
-# digits alone, or a WhatsApp id built on them ("19198887386@s.whatsapp.net")
-_DIGITS_ONLY_RE = re.compile(r"\+?[\d\s().-]+(?:@s\.whatsapp\.net)?")
 _LOCAL_DIGITS = 7  # a number written without its area code
 
 
@@ -271,7 +269,19 @@ def number_of(acc: Account) -> str | None:
     eleven bare digits not starting with 1, or digits on a chat app (a user id there)."""
     if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
         return None
-    m = _NANP_RE.fullmatch(re.sub(r"[\s().\-]", "", acc.identifier.strip()))
+    return _nanp(acc.identifier)
+
+
+def _visible(text: str) -> str:
+    """The text without Unicode format characters (category Cf), such as the direction marks
+    a phone wraps a contact's number in ("\u202a+1 (919) 555-0102\u202c")."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def _nanp(identifier: str) -> str | None:
+    """The ten digits of a North American number written alone ("+1 (919) 555-0102",
+    "19195550102", "9195550102"), or None."""
+    m = _NANP_RE.fullmatch(re.sub(r"[\s().\-]", "", _visible(identifier).strip()))
     return m.group(1) if m else None
 
 
@@ -301,20 +311,25 @@ def _fold_numbers(data: CaseData, party: Party) -> None:
 
 
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
-    """Accounts that may write one of these accounts' phone numbers in a form `number_of` does
-    not fold: its last seven digits alone, or its ten digits inside another number ("+44 919
-    888 7386") or on a chat app. They may be the same line or not; an absence or an "at most"
-    count never passes over their rows."""
-    numbers = {n for a in data.accounts.values() if a.key in keys and (n := number_of(a))}
+    """Accounts, on any app, that may write one of these accounts' phone numbers in a form
+    `number_of` does not fold: once everything but digits is dropped, the identifier holds the
+    number's ten digits as a run, or ends in its last seven ("tel:+19198887386",
+    "+19198887386;ext=4", "sip:+19198887386@carrier.example", "+44 919 888 7386", "8887386",
+    or the number on a chat app). They may be the same line or not; an absence or an "at most"
+    count never passes over their rows. The fold stays strict; this hold is loose on purpose."""
+    numbers = {
+        n
+        for a in data.accounts.values()
+        if a.key in keys and (n := number_of(a) or _nanp(a.identifier.split("@")[0]))
+    }
     if not numbers:
         return set()
     out: set[str] = set()
     for a in data.accounts.values():
-        w = a.identifier.strip()
-        if a.key in keys or not _DIGITS_ONLY_RE.fullmatch(w):
+        if a.key in keys:
             continue
-        d = re.sub(r"\D", "", w.split("@")[0])
-        if any(d == n[-_LOCAL_DIGITS:] or (len(d) >= 10 and d[-10:] == n) for n in numbers):
+        d = re.sub(r"\D", "", _visible(a.identifier))
+        if any(n in d or d.endswith(n[-_LOCAL_DIGITS:]) for n in numbers):
             out.add(a.id)
     return out
 
@@ -329,12 +344,13 @@ def other_form_rows(
     *,
     messages: bool = True,
     calls: bool = True,
+    skip: Iterable[str] = (),
 ) -> tuple[list[Row], str]:
     """Rows on the sources and channels, in the window or undated, that hold an account
     `other_forms` finds for one side beside the other side, or beside nothing either side
     names: they may be contact between the two in a form of a number the checks do not fold,
     so an absence or an "at most" count does not pass over them. Returns them and the line
-    that says so ("" when none)."""
+    that says so ("" when none). Rows in `skip` are left out."""
     forms = (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
     every = forms[0] | forms[1]
     if not every:
@@ -343,10 +359,12 @@ def other_form_rows(
     pool = (messages_for_accounts(data, every) if messages else []) + (
         calls_for_accounts(data, every) if calls else []
     )
+    skipped = set(skip)  # rows the check already reads as between the two
     found = [
         r
         for r in pool
-        if r.source_id in wanted
+        if r.id not in skipped
+        and r.source_id in wanted
         and channel_ok(r, channels)
         and (r.ts_utc is None or in_window(r.ts_utc, window))
         and any(
