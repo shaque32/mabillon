@@ -105,7 +105,11 @@
   M2 and mark no owner); ufdr-check compares a RelatedModels copy's IsPhoneOwner false and its
   mark-only parties, as the importer's copy key does. The overseer accepted the C5/C6 change
   (round 9) and its cost; a True mark stays a statement: an Incoming call from a party marked
-  the owner's (a13 Wickr) is C5 with no side, pinned by a test. Not run on any public package:
+  the owner's (a13 Wickr) is C5 with no side, pinned by a test. Round 11 (3): a copy waiting on
+  the owner and one read with sides are listed as possibly held twice only if the parties one
+  names are all among the other's; ufdr-check reads a copied chat's member marks (false, and
+  members of only a mark) and an owner mark on a party naming no one, as the importer does.
+  Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among

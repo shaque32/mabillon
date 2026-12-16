@@ -1221,3 +1221,63 @@ def test_an_incoming_call_from_the_owner_stays_c5_with_no_side(tmp_path, account
     plain = _plain_expectations(path, tmp_path / "plain")
     assert plain["Call[1]"]["direction"] == "unknown"
     assert plain["Call[1]"]["party"] == {"caller": None, "callee": None}
+
+
+# ------------------------------------------------------------ Claude review round 11 on #325
+
+
+def test_a_waiting_sms_and_one_from_another_number_are_never_listed_as_copies(tmp_path):
+    """Same body and second, one SMS stating Inbox from one number, one Google Messages row
+    with no direction from another: the parties differ, so neither is listed as possibly held
+    twice (a count over them holds nothing open)."""
+    records = [
+        model("SMS", field("Source", "SMS"), one("From", _p("+15550100002")),
+              field("Body", "ok"), field("Folder", "Inbox"),
+              ts_field("TimeStamp", "2022-11-08T19:13:49Z"), id="w1"),
+        model("SMS", field("Source", "SMS"), one("From", _p("+15550100003")),
+              field("Body", "ok"), field("Identifier", "content://sms/48"),
+              ts_field("TimeStamp", "2022-11-08T19:13:49Z"), id="w2"),
+    ]  # fmt: skip
+    path = write_package(tmp_path / "two.ufdr", report_xml({"SMS": records}))
+    conn, payload = _import(path)
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+    assert "messages_that_may_be_held_twice" not in payload["counts"]
+    assert not payload["ufdr"]["held_twice"]
+    _check(path)
+
+
+def test_a_related_chat_copy_differing_only_in_a_members_mark_is_listed_and_checked(tmp_path):
+    """A chat's RelatedModels copy whose member adds IsPhoneOwner false: the importer lists it,
+    and ufdr-check reads the chat the same way (no difference)."""
+
+    def chat(cid: str, mark: bool | None, *extra: str) -> str:
+        msg = model("InstantMessage", one("From", _p("rx")), many("To", [_p("ry")]),
+                    field("Body", "relm"), ts_field("TimeStamp", T), id=f"rq{cid}")  # fmt: skip
+        return model("Chat", field("Source", APP), field("Id", "relm"),
+                     many("Participants", [_p("rx", mark), _p("ry")]),
+                     many("Messages", [msg], "InstantMessage"), *extra, id=f"rd{cid}")  # fmt: skip
+
+    path = write_package(
+        tmp_path / "relm.ufdr", report_xml({"Chat": [chat("a", None, related(chat("b", False)))]})
+    )
+    conn, _payload = _import(path)
+    summary = coverage.summary(conn, "u1")
+    assert summary is not None
+    assert [i.locators for i in summary.items if i.code == "related_copy_unmatched"] == [
+        ("Chat[1]/Related[1]/Messages[1]",)
+    ]
+    _check(path)
+
+
+def test_an_owner_mark_on_a_party_naming_no_one_names_the_owner_in_every_reader(tmp_path):
+    """M12: a Parties model of only IsPhoneOwner true names the owner for the record, so the
+    sender marked false is not the owner's: incoming, in the importer, ufdr-check and the
+    import check alike."""
+    models = _one_message(one("From", _p("rx", False)), many("To", [_p("ry")]),
+                          many("Parties", [_p(None, True)]))  # fmt: skip
+    path = write_package(tmp_path / "mark.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["one"] == ("incoming", "rx", ["ry"])
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"

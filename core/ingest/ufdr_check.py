@@ -250,6 +250,8 @@ class MessageRec:
     marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
     from_marks: tuple[tuple[str | None, str | None, bool], ...] = ()  # _Frame.from_marks
     from_count: int = 0  # _Frame.from_count
+    # _Frame.unnamed_marks: (holder, Role, IsPhoneOwner) of its parties naming no one
+    unnamed_marks: tuple[tuple[str, str | None, str | None], ...] = ()
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
@@ -627,7 +629,9 @@ class Tally:
                 _first_raw(f.fields, ("source",)),
                 _first_raw(f.fields, ufdr.CHAT_ID_FIELDS),
                 _first_raw(f.fields, ufdr.CHAT_NAME_FIELDS),
-                tuple((p[0], p[1], p[3]) for p in f.parties.get("participants", [])),
+                # IsPhoneOwner false too, and members of only a mark, as the importer's key
+                tuple((p[0], p[1], p[3], p[4]) for p in f.parties.get("participants", [])),
+                tuple(x for x in f.unnamed_marks if x[0] == "participants"),
             )
         if f.related:
             if f.is_message or f.record_copy:
@@ -728,6 +732,7 @@ class Tally:
                 tuple(f.unnamed_marks),
             ),
             embedded_written=tuple(f.embedded_said),
+            unnamed_marks=tuple(f.unnamed_marks),
             forwarded=any(is_forwarded_label(v) for v in f.labels),
             recovery=ufdr._recovery(f.attrs, _first(f.fields, ("carved", "iscarved"))),
             meta_written=tuple(
@@ -1501,8 +1506,14 @@ def _owner_named(t: Tally, x: MessageRec) -> bool:
     "not the owner" (row M12 of docs/ingest/sides.md; overseer on #325)."""
     chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
     slug = ufdr._slug(_message_app(t, x))
+    ctx = t.chat_context.get(chat or "")
+    # a party naming no one counts too, as the importer reads every model (Claude review)
+    sms = chat is None and x.type in ("SMS", "MMS")  # its own Participants are its parties
+    own = [u for u in x.unnamed_marks if sms or u[0] != "participants"]
+    unnamed = own + list(ctx[4] if ctx else ())
     return (
-        any(o for _h, _i, o in x.marks)
+        any((m or "").strip().lower() in _TRUE for _h, _r, m in unnamed)
+        or any(o for _h, _i, o in x.marks)
         or any(o for _i, _n, o in x.from_marks)
         or x.recipient_owner
         or any(o for _i, o in t.chat_marks.get(chat or "", ()))

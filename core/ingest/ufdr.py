@@ -1373,8 +1373,16 @@ class _Copy:
         elif self.written is not None or o.written is not None:
             # one copy waits on the owner's accounts or contradicts itself and the other does
             # not: dropped only when both hold the same sides when read (same_as), else listed
-            # as one that may be held twice, so a count over it holds open (Claude review, #325)
-            sides = True
+            # as one that may be held twice, so a count over it holds open (Claude review, #325);
+            # the direction stays open, but the parties one names (wherever they are placed) must
+            # all be among the other's (rounds 3 and 11)
+            waits, read = (self, o) if self.written is not None else (o, self)
+            said = waits.written or (None, ())
+            named = {said[0], *said[1]} | waits.others  # type: ignore[misc]
+            stored = {read.sender, *read.recipients} | read.others
+            named.discard(None)
+            stored.discard(None)
+            sides = named <= stored or stored <= named
         else:
             sides = self._same_stored(o)
         return (
@@ -2492,7 +2500,10 @@ def _chat_context(chat: _Model) -> bytes:
     """What a chat says around its messages, as written: the message mapper reads its app,
     id, name and participants."""
     parts = [_party_key(p) for p, _r in _parties(chat.models("participants"))]
-    ctx = (chat.raw("source"), chat.raw(*CHAT_ID_FIELDS), chat.raw(*CHAT_NAME_FIELDS), parts)
+    # a member of only the owner's mark names the owner for its messages (row M12)
+    unnamed = [x for x in _unnamed_marks(chat) if x[0] == "participants"]
+    ctx = (chat.raw("source"), chat.raw(*CHAT_ID_FIELDS), chat.raw(*CHAT_NAME_FIELDS), parts,
+           unnamed)  # fmt: skip
     return repr(ctx).encode("utf-8", "surrogatepass")
 
 
