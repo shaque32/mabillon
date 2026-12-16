@@ -299,8 +299,9 @@ def test_scanned_document_falls_back_to_ocr(fixtures):
 
 
 def test_scan_without_tesseract_fails_loudly(fixtures):
-    with pytest.raises(OcrUnavailableError, match="page 1"):
+    with pytest.raises(OcrUnavailableError, match="page 1 of this PDF is a scan") as e:
         ingester(tesseract_cmd="no-such-tesseract").parse(fixtures["scanned_affidavit.pdf"])
+    assert "Ask for a text PDF" in str(e.value)
 
 
 @needs_ocr
