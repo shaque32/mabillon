@@ -440,20 +440,37 @@ def _second_phone_call(tracer, tmp_path: Path, duration_s: int) -> None:
     tracer.u.add("file name", "p2.zip")
 
 
-def test_a_call_row_whose_locator_two_phones_share_must_match_one_of_them(tracer, tmp_path):
+def test_a_call_row_whose_locator_two_phones_share_is_read_on_the_phone_the_page_names(
+    tracer, tmp_path
+):
+    # round 1: a shared locator was skipped; round 2: matching either phone let the other
+    # phone's values pass. A cell names no file when the table's rows are all from one file,
+    # and the note above the table names that file (ui/records.py Shared.words)
     _as_call(tracer, 96)
     _second_phone_call(tracer, tmp_path, 30)
     tracer.u.add("source", "96")
     tracer.u.add("source", "30")
     tracer.u.freeze()
+    note = "<p class='muted cited-note'>Observed records in <span class=\"q\">{f}</span>.</p>"
+    p1 = note.format(f="p1.zip")
+    assert not _kinds(_check(tracer, _timeline(p1 + REC_CALL)))
+    # p2's length on p1's row: caught once the page names p1, not matched to p2
+    assert tc.WRONG_VALUE in _kinds(
+        _check(tracer, _timeline(p1 + REC_CALL.replace("duration 96 s", "duration 30 s")))
+    )
+    # p2's own row under a note naming p2 reads clean against p2
+    assert not _kinds(
+        _check(
+            tracer,
+            _timeline(note.format(f="p2.zip") + REC_CALL.replace("duration 96 s", "duration 30 s")),
+        )
+    )
+    # no file in the cell or above the table: the row cannot be tied to one phone
     rep = _check(tracer, _timeline(REC_CALL))
-    assert not _kinds(rep), rep.findings
-    assert rep.counts["record table rows read against more than one phone's record"] == 1
-    for before, after, kind in (
-        ("14:14:03 EST", "14:15:03 EST", tc.WRONG_TIME),
-        ("duration 96 s", "duration 97 s", tc.WRONG_VALUE),
-    ):
-        assert kind in _kinds(_check(tracer, _timeline(REC_CALL.replace(before, after)))), before
+    assert any("two phones share" in f.detail for f in rep.findings), rep.findings
+    # a note above an earlier table does not name this one's phone
+    rep = _check(tracer, _timeline(p1 + "<table class='recs'></table>" + REC_CALL))
+    assert any("two phones share" in f.detail for f in rep.findings), rep.findings
 
 
 def test_a_call_row_whose_place_names_its_file_is_read_in_that_file(tracer, tmp_path):
@@ -570,3 +587,61 @@ def test_an_app_shown_on_one_card_only_is_read_against_its_stored_app(tracer):
         rep = tc.Report()
         tracer.app_report(rep)
         assert any("is stored as" in f.detail for f in rep.findings) is wrong, rep.findings
+
+
+def test_a_record_table_row_with_an_empty_place_and_a_time_is_reported(tracer):
+    # an empty place cell is a cited id the case does not hold; a time on such a row is one no
+    # check reads (Grok round 2 note)
+    row = REC_CALL.replace("<span class='mono'>sms/message_row_id=7</span>", "")
+    rep = _check(tracer, _timeline(row))
+    assert any("no check reads" in f.detail for f in rep.findings), rep.findings
+    assert rep.counts["record table rows with no place"] == 1
+
+
+def test_an_app_card_is_read_against_its_own_phones_stored_app(tracer, tmp_path):
+    # two phones at one locator pooled their stored apps (Grok round 2)
+    _second_phone_call(tracer, tmp_path, 30)
+    tracer.recs["msg:p1:sms/message_row_id=7"].app = "Native Messages"
+    tracer.recs["call:p2:sms/message_row_id=7"].app = "Telegram"
+    card = (
+        '<p class=\'ev-rec\'><span class="q">+15550001111</span> in <span class="q">{app}'
+        "</span> · <span class=\"q\">{f}</span>, at <span class='mono'>sms/message_row_id=7"
+        "</span></p>"
+    )
+
+    def details(app: str, f: str) -> list[str]:
+        tracer.labels.clear()
+        tracer.app_cards.clear()
+        tracer.app_labels("p.html", card.format(app=app, f=f))
+        rep = tc.Report()
+        tracer.app_report(rep)
+        return [x.detail for x in rep.findings]
+
+    assert not any("stored as" in d for d in details("Native Messages", "p1.zip"))
+    assert any("stored as" in d for d in details("Telegram", "p1.zip"))
+    assert not any("stored as" in d for d in details("Telegram", "p2.zip"))
+    assert any("two phones share" in d for d in details("Telegram", "unnamed.zip"))
+
+
+def test_a_printed_value_for_a_record_that_stores_none_is_reported(tracer):
+    tracer.recs["msg:p1:sms/message_row_id=7"].ts_raw = None
+    rep = _check(tracer, _timeline(EXPORTED))
+    assert any("stores none" in f.detail for f in rep.findings), rep.findings
+
+
+def test_a_call_bubble_whose_row_cannot_be_told_apart_is_reported(tracer):
+    # no row holds the length as a cell and no locator names a call table: the direction could
+    # be any row's, so the bubble fails closed (Grok round 2)
+    t = datetime.fromtimestamp(TS + 7200, UTC)
+    tracer.at_time[t] += [
+        ("p1", tc.Row("Chat[1]/Messages[15]", {"Direction": "Outgoing", "From": "+15550004444"})),
+        ("p1", tc.Row("Phone/6", {"Direction": "Incoming", "Parties": "+15550004444"})),
+    ]  # fmt: skip
+    bubble = (
+        "<div class='msg'><div class='who2' title='incoming'>+15550004444</div>"
+        "<div class='body'><span class=\"q\">[call] incoming call from +15550004444, duration"
+        " 113 s</span></div><div class='t'><span class='lt' title='2024-01-15 16:14:03 EST"
+        " (UTC-05:00)'>Jan 15, 2024, 4:14:03 PM EST</span></div></div>"
+    )
+    rep = _check(tracer, f"<html><body>{bubble}</body></html>")
+    assert any("cannot be told" in f.detail for f in rep.findings), rep.findings

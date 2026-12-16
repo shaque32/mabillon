@@ -672,8 +672,8 @@ class Tracer:
         self.files = {p.name for p in packages.values()} | {case_db.stem}
         self._rows: dict[str, list[Row]] = {}
         self.labels: dict[tuple[str, str], list[str]] = defaultdict(list)
-        # (page, locator, app) of each evidence card, read against the stored app
-        self.app_cards: list[tuple[str, str, str]] = []
+        # (page, phone or None, locator, app) of each evidence card, read against the stored app
+        self.app_cards: list[tuple[str, str | None, str, str]] = []
         self.u = Universe()
         # every original row behind a record of the case: its cells may be cited
         by_table: dict[tuple[str, str], None] = {}
@@ -901,7 +901,14 @@ class Tracer:
                 )
                 rows = [row for row in self._at(t, only) if self._has_ids(row, body)]
                 if body.startswith("[call] "):
-                    rows = _call_rows(rows, body)
+                    rows, told = _call_rows(rows, body)
+                    if not told and len({_direction(r) for r in rows} - {None}) > 1:
+                        rep.add(
+                            UNTRACED,
+                            page,
+                            f"{body[:80]!r} at {lt.group(1)}",
+                            "a call whose row cannot be told from the other rows at its second",
+                        )
             elif body:
                 rows = [row for row in self._at(t, only) if body in row.texts()]
                 if not rows:
@@ -1057,7 +1064,16 @@ class Tracer:
             rep.add(
                 WRONG_VALUE, page, f"printed {value} for {rec.id}", "not a cell of its original row"
             )
-        elif rec.ts_raw and value != rec.ts_raw.split(" (")[0].strip():
+        elif not rec.ts_raw:
+            # Mabillon prints the raw value it stored; one shown for a record that stores none
+            # cannot be tied to the cell its time came from
+            rep.add(
+                WRONG_VALUE,
+                page,
+                f"printed {value} for {rec.id}",
+                "a printed value for a record that stores none",
+            )
+        elif value != rec.ts_raw.split(" (")[0].strip():
             rep.add(
                 WRONG_VALUE,
                 page,
@@ -1249,6 +1265,20 @@ class Tracer:
         phones have a record at that locator and the cell names no file, the row must match one
         of them. A row with a place no check reads is a mismatch."""
         last_day = ""
+        # the phone each table is from when its cells name no file: the note above it names the
+        # one file every row is in (ui/records.py Shared.words, ui/pages.py)
+        tables = []
+        for t in re.finditer(r"<table class='recs'>", text):
+            note = text[max(0, t.start() - 1500) : t.start()].rsplit("</table>", 1)[-1]
+            note = (
+                note[note.rfind("<p class='muted cited-note'>") :] if "cited-note" in note else ""
+            )
+            files = {
+                self.by_file[f]
+                for f in map(html.unescape, re.findall(r"<span class=\"q\">([^<]+)</span>", note))
+                if f in self.by_file
+            }
+            tables.append((t.start(), next(iter(files)) if len(files) == 1 else None))
         for m in self._RECS_ROW.finditer(text):
             row_html = m.group(0)
             # an empty date cell repeats the date above it (same day); a new table starts over
@@ -1277,6 +1307,9 @@ class Tracer:
                 locator = html.unescape(loc.group(1))
                 file = re.match(r"(?:<a [^>]*>)?<span class=\"q\">([^<]+)</span>, ", cell)
                 sid = self.by_file.get(html.unescape(file.group(1))) if file else None
+                if file is None:
+                    above = [s_ for pos, s_ in tables if pos < m.start()]
+                    sid = above[-1] if above else None
                 if file is not None and sid is None:
                     rep.add(
                         NO_ROW, page, html.unescape(file.group(1)), "a file the case does not hold"
@@ -1291,18 +1324,25 @@ class Tracer:
                     rep.add(NO_ROW, page, locator, "a locator the case does not hold")
                     continue
                 if len(named) > 1:
-                    rep.counts["record table rows read against more than one phone's record"] += 1
+                    # no file named in the cell or above the table: the row cannot be tied to
+                    # one phone, and a match to either would let the other phone's values pass
+                    rep.add(
+                        UNTRACED,
+                        page,
+                        _text(row_html)[:120],
+                        "a record table row at a locator two phones share, with no file named",
+                    )
+                    continue
             else:
+                # an empty place: a cited id the case does not hold (ui/records.py); its row
+                # must then show no time, which no check could read
+                rep.counts["record table rows with no place"] += 1
+                if _LT_RE.search(row_html):
+                    rep.add(
+                        UNTRACED, page, _text(row_html)[:120], "a record table row no check reads"
+                    )
                 continue
-            # the row must be one of its candidate records, whole: the fewest mismatches wins
-            tries = []
-            for rec in named:
-                sub = Report()
-                self._table_row(page, row_html, last_day, rec, sub)
-                tries.append(sub)
-            best = min(tries, key=lambda r: sum(f.kind in MISMATCH for f in r.findings))
-            rep.findings += best.findings
-            rep.counts.update(best.counts)
+            self._table_row(page, row_html, last_day, named[0], rep)
 
     def _table_row(self, page: str, row_html: str, last_day: str, rec: Rec, rep: Report) -> None:
         rows = self.rows_of(rec.id)
@@ -1360,7 +1400,11 @@ class Tracer:
         for m in self._EV_REC.finditer(text):
             table = m.group(2).split("/", 1)[0]
             self.labels[(table, html.unescape(m.group(1)))].append(page)
-            self.app_cards.append((page, html.unescape(m.group(2)), html.unescape(m.group(1))))
+            files = re.findall(
+                r"<span class=\"q\">([^<]+)</span>, at <span class='mono'>", m.group(0)
+            )
+            sid = self.by_file.get(html.unescape(files[-1])) if files else None
+            self.app_cards.append((page, sid, html.unescape(m.group(2)), html.unescape(m.group(1))))
 
     def app_report(self, rep: Report) -> None:
         by_table: dict[str, Counter] = defaultdict(Counter)
@@ -1381,17 +1425,29 @@ class Tracer:
                         )
         # a table shown on one card only has no other card to agree with (v5 V136): its app
         # must also be the one stored for a record at its place
-        stored: dict[str, set[str]] = defaultdict(set)
-        for r in self.recs.values():
-            if r.app:
-                stored[r.locator].add(r.app)
-        for page, loc, app in self.app_cards:
-            if stored.get(loc) and app not in stored[loc]:
+        # of its own phone, the one the card's file names; two phones at one locator never pool
+        stored: dict[tuple[str, str], str] = {
+            (r.source, r.locator): r.app for r in self.recs.values() if r.app
+        }
+        for page, sid, loc, app in self.app_cards:
+            if sid is not None:
+                want = {stored[(sid, loc)]} if (sid, loc) in stored else set()
+            else:
+                want = {a for (s_, lc), a in stored.items() if lc == loc}
+                if len(want) > 1:
+                    rep.add(
+                        UNTRACED,
+                        page,
+                        f"{loc} shown as {app!r}",
+                        "an app at a locator two phones share, on a card that names no file",
+                    )
+                    continue
+            if want and app not in want:
                 rep.add(
                     WRONG_VALUE,
                     page,
                     f"{loc} shown as {app!r}",
-                    f"its record is stored as {' or '.join(sorted(stored[loc]))!r}",
+                    f"its record is stored as {' or '.join(sorted(want))!r}",
                 )
 
     # ---- 4. stored fields of cited records
@@ -1457,18 +1513,19 @@ class Tracer:
 _ID_RE = re.compile(r"\+?\d[\d ()\-]{6,}\d|[\w.+-]+@[\w.-]+")
 
 
-def _call_rows(rows: list[Row], line: str) -> list[Row]:
+def _call_rows(rows: list[Row], line: str) -> tuple[list[Row], bool]:
     """The rows a call line is read against: of the rows at its second that hold its parties,
     those that hold its length, else those of a call table. A chat app keeps a message row for
     a call at the same second (A13 Wickr: an outgoing Chat row beside the incoming Call row),
-    and that row's direction must not stand in for the call's."""
+    and that row's direction must not stand in for the call's. False when neither picks any
+    row out (all rows are returned)."""
     m = re.search(r"\bduration (\d+) s\b", line)
     if m and int(m.group(1)) > 0:
         held = [r for r in rows if _row_holds_length([r], int(m.group(1))) == "cell"]
         if held:
-            return held
+            return held, True
     calls = [r for r in rows if "call" in r.where.lower()]
-    return calls or rows
+    return (calls, True) if calls else (rows, False)
 
 
 def _row_holds_length(rows: list[Row], seconds: int) -> str:
