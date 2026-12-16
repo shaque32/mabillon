@@ -543,3 +543,30 @@ def test_a_call_bubble_is_read_against_its_call_row_not_a_message_row_at_its_sec
     flipped = bubble.replace("title='incoming'", "title='outgoing'")
     rep = _check(tracer, f"<html><body>{flipped}</body></html>")
     assert any("other direction" in f.detail for f in rep.findings), rep.findings
+
+
+def test_a_printed_value_must_be_the_cell_its_time_was_read_from(tracer):
+    # another cell of the same row (a read time a second later, v5 V121) passed as the record's
+    # printed value; row 7's length cell stands in for it here
+    assert not _kinds(_check(tracer, _timeline(EXPORTED)))
+    other = EXPORTED.replace("1705346043 (LEAPP UTC epoch)", "96")
+    rep = _check(tracer, _timeline(other))
+    assert any("not the one its time was read from" in f.detail for f in rep.findings), rep.findings
+
+
+def test_an_app_shown_on_one_card_only_is_read_against_its_stored_app(tracer):
+    # the app check compared cards with each other only: a table shown on one card had none to
+    # disagree with (v5 V136)
+    tracer.recs["msg:p1:sms/message_row_id=7"].app = "Native Messages"
+    card = (
+        '<p class=\'ev-rec\'><span class="q">+15550001111</span> in <span class="q">{app}'
+        "</span> · <span class=\"q\">p1.zip</span>, at <span class='mono'>sms/message_row_id=7"
+        "</span></p>"
+    )
+    for app, wrong in (("Native Messages", False), ("Telegram", True)):
+        tracer.labels.clear()
+        tracer.app_cards.clear()
+        tracer.app_labels("p.html", card.format(app=app))
+        rep = tc.Report()
+        tracer.app_report(rep)
+        assert any("is stored as" in f.detail for f in rep.findings) is wrong, rep.findings

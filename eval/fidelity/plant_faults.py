@@ -247,6 +247,7 @@ def mismatches(tracer: tc.Tracer, name: str, text: str, with_apps: bool) -> Coun
     tracer.check_page(name, text, rep)
     if with_apps:
         tracer.labels.clear()
+        tracer.app_cards.clear()
         for p, t in tracer._pages.items():
             tracer.app_labels(p, text if p == name else t)
         tracer.app_report(rep)

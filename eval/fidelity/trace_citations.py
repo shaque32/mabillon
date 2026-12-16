@@ -382,6 +382,8 @@ class Rec:
     ts_raw: str | None
     duration_s: int | None
     parties: list[str]
+    # the app Mabillon stored for it (a message's thread's, a call's own), when the case has it
+    app: str | None = None
 
 
 def case_records(case_db: Path) -> dict[str, Rec]:
@@ -391,19 +393,27 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     rcpt = defaultdict(list)
     for mid, aid in c.execute("SELECT message_id, account_id FROM message_recipients"):
         rcpt[mid].append(acct.get(aid) or "")
+    try:
+        thread_app = dict(
+            c.execute("SELECT m.id, t.app FROM messages m JOIN threads t ON t.id = m.thread_id")
+        )
+    except sqlite3.OperationalError:  # a case database without threads (the unit tests')
+        thread_app = {}
     for rid, sid, loc, body, ts, raw, snd in c.execute(
         "SELECT id, source_id, locator, body, ts_utc, ts_raw, sender_account_id FROM messages"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "message", body, ts, raw, None, [acct.get(snd) or ""] + rcpt[rid]
-        )
-    for rid, sid, loc, ts, raw, dur, a, b in c.execute(
+            rid, sid, loc, "message", body, ts, raw, None, [acct.get(snd) or ""] + rcpt[rid],
+            thread_app.get(rid),
+        )  # fmt: skip
+    for rid, sid, loc, ts, raw, dur, a, b, app in c.execute(
         "SELECT id, source_id, locator, ts_utc, ts_raw, duration_s, from_account_id,"
-        " to_account_id FROM calls"
+        " to_account_id, app FROM calls"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "call", None, ts, raw, dur, [acct.get(a) or "", acct.get(b) or ""]
-        )
+            rid, sid, loc, "call", None, ts, raw, dur, [acct.get(a) or "", acct.get(b) or ""],
+            app,
+        )  # fmt: skip
     for rid, sid, loc, name, ident in c.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts"
     ):
@@ -662,6 +672,8 @@ class Tracer:
         self.files = {p.name for p in packages.values()} | {case_db.stem}
         self._rows: dict[str, list[Row]] = {}
         self.labels: dict[tuple[str, str], list[str]] = defaultdict(list)
+        # (page, locator, app) of each evidence card, read against the stored app
+        self.app_cards: list[tuple[str, str, str]] = []
         self.u = Universe()
         # every original row behind a record of the case: its cells may be cited
         by_table: dict[tuple[str, str], None] = {}
@@ -1034,13 +1046,24 @@ class Tracer:
                 if raw:
                     rep.counts["raw times shown"] += 1
                     value = html.unescape(raw).split(" (")[0].strip()
-                    if not any(value == v for row in rows for v in row.texts()):
-                        rep.add(
-                            WRONG_VALUE,
-                            page,
-                            f"printed {value} for {rid}",
-                            "not a cell of its original row",
-                        )
+                    self._printed(page, value, rec, rows, rep)
+
+    @staticmethod
+    def _printed(page: str, value: str, rec: Rec, rows: list[Row], rep: Report) -> None:
+        """A printed raw value must be a cell of the record's row, and the one its time was
+        read from: another time cell of the same row (a read or delivered time a second
+        later, v5 V121) is not the record's printed value."""
+        if not any(value == v for row in rows for v in row.texts()):
+            rep.add(
+                WRONG_VALUE, page, f"printed {value} for {rec.id}", "not a cell of its original row"
+            )
+        elif rec.ts_raw and value != rec.ts_raw.split(" (")[0].strip():
+            rep.add(
+                WRONG_VALUE,
+                page,
+                f"printed {value} for {rec.id}",
+                "another cell of its row, not the one its time was read from",
+            )
 
     def abbrev_local(self, local: str, abbr: str, source: str) -> datetime | None:
         zone = self.zones.get(source)
@@ -1154,13 +1177,7 @@ class Tracer:
             raw = _TL_PRINTED.search(lead)
             if raw is not None:
                 value = html.unescape(raw.group(1)).split(" (")[0].strip()
-                if not any(value == v for row in rows for v in row.texts()):
-                    rep.add(
-                        WRONG_VALUE,
-                        page,
-                        f"printed {value} for {rec.id}",
-                        "not a cell of its original row",
-                    )
+                self._printed(page, value, rec, rows, rep)
             what = _text(m.group("what")).strip()
             if rec.kind == "call":
                 self._call_line(page, what, rec, rows, rep)
@@ -1343,6 +1360,7 @@ class Tracer:
         for m in self._EV_REC.finditer(text):
             table = m.group(2).split("/", 1)[0]
             self.labels[(table, html.unescape(m.group(1)))].append(page)
+            self.app_cards.append((page, html.unescape(m.group(2)), html.unescape(m.group(1))))
 
     def app_report(self, rep: Report) -> None:
         by_table: dict[str, Counter] = defaultdict(Counter)
@@ -1361,6 +1379,20 @@ class Tracer:
                             f"{table} shown as {app!r}",
                             f"the same table shows as {main!r} elsewhere",
                         )
+        # a table shown on one card only has no other card to agree with (v5 V136): its app
+        # must also be the one stored for a record at its place
+        stored: dict[str, set[str]] = defaultdict(set)
+        for r in self.recs.values():
+            if r.app:
+                stored[r.locator].add(r.app)
+        for page, loc, app in self.app_cards:
+            if stored.get(loc) and app not in stored[loc]:
+                rep.add(
+                    WRONG_VALUE,
+                    page,
+                    f"{loc} shown as {app!r}",
+                    f"its record is stored as {' or '.join(sorted(stored[loc]))!r}",
+                )
 
     # ---- 4. stored fields of cited records
 

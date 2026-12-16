@@ -21,13 +21,16 @@
   never read as epoch seconds. A call bubble is read against the rows at its second that hold
   its length (else a call table's): a chat app's message row for the same call, with the
   other direction, no longer lets a flipped call direction pass (A13 claim D013, found by
-  the new planted faults).
+  the new planted faults). A printed raw value must be the cell its record's time was read
+  from, not any cell of the row (a read time a second later passed, v5 V121), and an app
+  name on an evidence card is read against the app stored for its record, not only against
+  other cards (a table shown on one card had none to disagree with, v5 V136).
   The fault planter (eval/fidelity/plant_faults.py) now runs the tracer's own page-check list
   (Tracer.check_page), so a new check is planted against too; before, it missed the Timeline.
   New planted faults: a Timeline call's length, place, number and printed time.
   Test and validation code only: no product code, display or verdict changes.
 - Where: branch claude/project-thread-burnig (PR pending)
-- Verified: tests/test_fidelity_tracer.py (49; the 19 new ones, 13 of which fail on the
+- Verified: tests/test_fidelity_tracer.py (51; the 21 new ones, 15 of which fail on the
   round-0 tracer, build Timeline rows with ui.timeline_rows.compared_line). Free replays on main 80548fd (has #300) of
   v5 two-phone LEAPP, Hickman Android 13 UFDR and iOS 15 UFDR ($0, no model calls, cloud
   container, 2026-12-16): 0 wrong times, 0 wrong values, 0 records without their row, 0 cut
