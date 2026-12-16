@@ -1,0 +1,859 @@
+"""The import check (eval/validation/import_check.py, bars I1, I2, I6) on synthetic packages only:
+a clean import passes, and each fault planted in the stored rows or in the importer is caught.
+It is never run here on a public or held-out package."""
+
+from __future__ import annotations
+
+import ast
+import itertools
+import json
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from eval.synthetic.leapp import Lava
+from eval.synthetic.ufdr import (
+    field,
+    many,
+    model,
+    one,
+    party,
+    related_package,
+    report_xml,
+    ts_field,
+    write_case01,
+    write_package,
+)
+from eval.validation import import_check, import_rules
+from tests.test_leapp import _android
+
+OWNER = ("+15550100001", None, True)
+ME_TG = ("tg-owner", "Me", False)  # the owner only by the UserAccount record
+JO_TG = ("tg-jo", "Jo", False)
+JO = ("+15550100002", "Jo", False)
+SAM = ("+15550100003", "Sam", False)
+T1 = "2022-11-08T19:13:49.316+00:00"
+T1B = "2022-11-08T19:13:49.317+00:00"
+T2 = "2026-03-05T21:31:00.000-05:00"
+_ids = itertools.count(1)
+
+
+def _msg(body: str | None, ts: str | None, frm=JO, to=(OWNER,), mid: str | None = None,
+         **fields: str | None) -> str:  # fmt: skip
+    parts = [
+        one("From", party(*frm)) if frm else "",
+        many("To", [party(*p) for p in to]) if to else "",
+        field("Body", body),
+        ts_field("TimeStamp", ts),
+        *(field(k, v) for k, v in fields.items()),
+    ]
+    return model("InstantMessage", *parts, id=mid or f"m{next(_ids)}")
+
+
+def _chat(key: str, app: str | None, people, *messages: str) -> str:
+    return model(
+        "Chat",
+        field("Source", app),
+        field("Id", key),
+        many("Participants", [party(*p) for p in people]),
+        many("Messages", messages, "InstantMessage"),
+        id=f"c{next(_ids)}",
+    )
+
+
+def _call(*parts: str, cid: str | None = None) -> str:
+    return model("Call", field("Source", "Phone"), ts_field("TimeStamp", T2), *parts,
+                 id=cid or f"k{next(_ids)}")  # fmt: skip
+
+
+def _roled(caller, callee) -> str:
+    return many("Parties", [party(*caller, role="From"), party(*callee, role="To")])
+
+
+def _entry(kind: str, value: str) -> str:
+    return model(kind, field("Category", "Mobile"), field("Value", value))
+
+
+def trap_package(path: Path) -> Path:
+    """Every trap the checker must read the way the importer should: a message held twice, a
+    repeated model id, Source only on the chat, recipients from the chat's participants, a
+    direction from the owner flag, SMS and MMS counterparts, a time without an offset, no time,
+    a carriage return and characters past ASCII, call columns read together, no Duration
+    against 00:00:00, and a contact's picture entry and repeated number."""
+    chats = [
+        _chat("53", "Native Messages", [OWNER, JO],
+              _msg("How are you?", T1B, Identifier="content://sms/48", Type="Sms", Folder="Inbox"),
+              _msg("café \U0001f4a4  ", T1, frm=OWNER, to=(JO,), Folder="Sent"),
+              _msg("line one\r\nline two", "2026-03-05T21:31:00", Folder="Inbox"),
+              _msg("", None, Folder="Inbox", mid="repeated-id")),
+        _chat("53", "Native Messages", [OWNER, JO], _msg("How are you?", T1B, Type="Sms",
+                                                      Folder="Inbox")),
+        _chat("g1", "WhatsApp", [OWNER, JO, SAM], _msg("hi all", T2, to=None),
+              _msg("from me", T2, frm=OWNER, to=None)),
+        _chat("j", "Signal", [OWNER, JO], _msg("ok", T2, Type="Sent", Folder="Inbox")),
+        _chat("s", "Signal", [OWNER, SAM], _msg("ok", T2, frm=SAM)),
+        _chat("u", "Telegram", [ME_TG, JO_TG], _msg("by account", T2, frm=ME_TG, to=(JO_TG,))),
+    ]  # fmt: skip
+    standalone = [_msg("again", T2, mid="repeated-id")]
+    sms = [
+        model("SMS", field("Body", "sms in"), ts_field("TimeStamp", T2), field("Folder", "Inbox"),
+              many("Parties", [party(*OWNER), party(*SAM)]), id="s1"),
+    ]  # fmt: skip
+    mms = [
+        model("MMS", field("Body", "mms out"), ts_field("TimeStamp", T2),
+              field("Direction", "Outgoing"), one("From", party(*OWNER)),
+              many("Parties", [party(*SAM)]), id="s2"),
+    ]  # fmt: skip
+    calls = [
+        _call(field("Direction", "Incoming"), field("Status", "Missed"), _roled(SAM, OWNER)),
+        _call(field("Direction", "Outgoing"), field("Status", "Established"),
+              field("Duration", "00:00:00", "TimeSpan"), _roled(OWNER, SAM)),
+        _call(field("Direction", "Incoming"), field("Status", "Rejected"),
+              field("Duration", "1.02:03:04.5", "TimeSpan"), _roled(JO, OWNER)),
+        _call(field("Type", "Voice"), field("Direction", "Incoming"),
+              field("Status", "Established"), field("Duration", "65"),
+              many("Parties", [party(*SAM)])),
+        _call(field("Status", "Unknown"), many("Parties", [party(*SAM), party(*OWNER)])),
+        _call(field("Direction", "Outgoing"), _roled(OWNER, JO), cid="call-twice"),
+        _call(field("Direction", "Outgoing"), _roled(OWNER, JO), cid="call-twice"),
+    ]  # fmt: skip
+    contacts = [
+        model("Contact", field("Name", " Jo "),
+              many("Entries", [_entry("ProfilePicture", "file://pic.jpg"),
+                               _entry("PhoneNumber", "+15550100002"),
+                               _entry("PhoneNumber", "+15550100002"),
+                               _entry("EmailAddress", "jo@example.com")], "ContactEntry"),
+              id="p1"),
+        model("Contact", field("Name", "No Number"), id="p2"),
+    ]  # fmt: skip
+    xml = report_xml(
+        {"UserAccount": [model("UserAccount", field("Source", "Telegram"),
+                               field("Username", "tg-owner"), id="ua1")],
+         "Chat": chats, "InstantMessage": standalone, "SMS": sms, "MMS": mms, "Call": calls,
+         "Contact": contacts},
+        project={"reportVersion": "7.48"},
+    )  # fmt: skip
+    return write_package(path, xml)
+
+
+def _run(
+    tmp_path: Path,
+    package: Path,
+    after: Callable[[Path, dict[str, list[str]]], None] | None = None,
+    n: int = import_check.N_PER_KIND,
+) -> dict:
+    return import_check.check_ufdr(
+        package, tmp_path / "out", import_check.TEST_SEED, n=n, after_import=after
+    )
+
+
+@pytest.fixture(scope="module")
+def traps(tmp_path_factory) -> Path:
+    return trap_package(tmp_path_factory.mktemp("traps") / "traps.ufdr")
+
+
+# ---------------------------------------------------------------- clean imports pass
+
+
+def test_the_trap_package_passes_and_each_trap_is_read_as_the_rules_say(tmp_path, traps):
+    r = _run(tmp_path, traps)
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+    chat = r["i1"]["types"]["Chat"]
+    assert chat["skipped"] == {"held_twice": 1}
+    assert r["i1"]["types"]["InstantMessage"]["repeats_found_here"] == 1
+    assert r["i1"]["types"]["Call"]["repeats_found_here"] == 1
+    by = {x["locator"]: x for x in r["i2"]["records"]}
+    assert by["InstantMessage[1]"]["outcome"] == "repeat"
+    assert by["Call[7]"]["outcome"] == "repeat"
+    held = [x for x in by.values() if x["outcome"] == "held_twice"]
+    assert len(held) == 1 and held[0]["right"] == ["source_ref"]
+    # the time without an offset is checked (no UTC); nothing here is left unchecked
+    per = r["i2"]["per_kind"]
+    assert r["i2"]["not_met"] == [], per
+    assert all(f["not_checked"] == 0 for v in per.values() for f in v["fields"].values())
+    assert per["call"]["compared"] == 6 and per["call"]["repeats_and_copies_met"] == 1
+    assert per["contact"]["compared"] == 2 and per["message"]["compared"] == 11
+    assert per["message"]["repeats_and_copies_met"] == 2  # the repeated id and the copy
+
+
+def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
+    plain = import_check.plain_dump(traps, tmp_path / "plain")
+    rows = {k: list(plain.full[k]) for k in ("messages", "calls", "contacts", "chats", "accounts")}
+    by = {r["locator"]: r for r in rows["messages"] + rows["calls"] + rows["contacts"]}
+    assert by == plain.at(set(by))  # the one-pass read gives the same whole rows
+    # only what the counts need is held for every record
+    assert all(set(r) <= {"locator", "order", "id", "embedded"} for r in plain["messages"])
+    assert [r["locator"] for r in plain["calls"]] == [r["locator"] for r in rows["calls"]]
+    chats = {r["locator"]: r for r in rows["chats"]}
+    calls = {loc: import_rules.call(by[loc]) for loc in by if loc.startswith("Call[")}
+    assert [calls[f"Call[{i}]"]["direction"] for i in range(1, 6)] == [
+        "missed", "outgoing", "missed", "incoming", "unknown",
+    ]  # fmt: skip
+    assert [calls[f"Call[{i}]"]["duration"] for i in range(1, 5)] == [None, 0, 93784, 65]
+    assert calls["Call[5]"]["party"] == {"caller": None, "callee": None}
+    assert calls["Call[4]"]["party"] == {"caller": SAM[0], "callee": None}
+    own = import_rules.owners(rows)
+    assert ("Telegram", "tg-owner") in own.accounts and ("Native Messages", OWNER[0]) in own.first
+    tg = import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"], own)
+    assert tg["direction"] == "outgoing"  # the owner only by its UserAccount
+    assert import_rules.message(by["Chat[6]/Messages[1]"], chats["Chat[6]"])["direction"] == (
+        import_rules.NOT_CHECKED
+    )
+    # a message's Type is never read for its direction: Type Sent, Folder Inbox is incoming
+    assert (
+        import_rules.message(by["Chat[4]/Messages[1]"], chats["Chat[4]"], own)["direction"]
+        == "incoming"
+    )
+    g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"])
+    assert g["app"] == "WhatsApp" and g["direction"] == "incoming"
+    assert g["party"] == {"sender": JO[0], "recipients": sorted([OWNER[0], SAM[0]])}
+    sms = import_rules.message(by["SMS[1]"], None)
+    assert (sms["app"], sms["direction"]) == ("SMS", "incoming")
+    assert sms["party"] == {"sender": SAM[0], "recipients": []}
+    mms = import_rules.message(by["MMS[1]"], None)
+    assert mms["party"] == {"sender": OWNER[0], "recipients": [SAM[0]]}
+    cr = import_rules.message(by["Chat[1]/Messages[3]"], chats["Chat[1]"])
+    assert cr["text"] == "line one\r\nline two"
+    assert (cr["ts_utc"], cr["ts_offset_min"], cr["ts_raw"]) == (None, None, "2026-03-05T21:31:00")
+    assert import_rules.contact(by["Contact[1]"]) == {
+        "name": "Jo", "identifiers": ["+15550100002", "jo@example.com"],
+    }  # fmt: skip
+    assert import_rules.contact(by["Contact[2]"]) == {"name": "No Number", "identifiers": [""]}
+
+
+@pytest.mark.parametrize("make", ["case01", "related", "related_unmatched"])
+def test_synthetic_packages_pass(tmp_path, make):
+    if make == "case01":
+        package = write_case01(tmp_path / "pkgs")[0]
+    else:
+        package = related_package(tmp_path / "r.ufdr", unmatched=make == "related_unmatched")
+    r = _run(tmp_path, package)
+    assert r["i1"]["pass"] and r["i2"]["pass"], r["i1"]
+    assert r["i6"]["import_seconds"] >= 0 and r["i6"]["process_seconds"] >= 0
+    assert r["i6"]["peak_memory_measured"] and r["i6"]["peak_memory_bytes"] > 0
+    assert r["i6"]["machine_memory_bytes"]
+
+
+def test_the_sample_is_fixed_by_seed_and_drawn_before_anything_is_compared(tmp_path):
+    package = write_case01(tmp_path / "pkgs")[0]
+    seen: list[dict] = []
+
+    def look(db: Path, order: dict[str, list[str]]) -> None:
+        seen.append(json.loads((tmp_path / "out" / "sample.json").read_text("utf-8")))
+
+    r = _run(tmp_path, package, look)
+    (first,) = seen
+    assert first["seed"] == import_check.TEST_SEED and first["n_per_kind"] == 300
+    assert len(first["order"]["message"]) == 1031  # every message, in the seeded order
+    assert r["i2"]["per_kind"]["message"]["compared"] == 300  # walked until 300 compared
+    assert r["i2"]["per_kind"]["call"]["compared"] == 18  # fewer: all
+    assert (
+        len(first["hand_read"]) == 30 and first["hand_read"][:10] == first["order"]["message"][:10]
+    )
+    rows = import_check.plain_dump(package, tmp_path / "again")
+    assert import_check.draw(rows, import_check.TEST_SEED) == first["order"]
+    assert import_check.draw(rows, import_check.TEST_SEED + 1) != first["order"]
+
+
+def test_the_scored_seed_comes_from_a_merge_commit_nobody_knows_early(tmp_path, traps):
+    assert import_check.seed_from_commit("d3acf22aa") == int("d3acf22a", 16)
+    with pytest.raises(SystemExit):  # no seed given
+        import_check.main(["ufdr", str(traps), str(tmp_path / "a")])
+    with pytest.raises(SystemExit):  # not a commit id
+        import_check.main(["ufdr", str(traps), str(tmp_path / "b"), "--seed-commit", "main"])
+
+
+def test_a_field_left_unchecked_is_not_met(tmp_path):
+    """A time the rules cannot read (not ISO 8601) is not checked, so time is not met."""
+    xml = report_xml({"Call": [model("Call", ts_field("TimeStamp", "05/03/2026 21:31"),
+                                     field("Direction", "Incoming"), id="k")]})  # fmt: skip
+    r = _run(tmp_path, write_package(tmp_path / "odd.ufdr", xml))
+    call = r["i2"]["per_kind"]["call"]
+    assert call["fields"]["time"] == {"checked": 0, "right": 0, "wrong": 0, "not_checked": 1,
+                                      "met": False}  # fmt: skip
+    assert r["i2"]["not_met"] == ["call.time"] and not r["i2"]["pass"]
+    assert r["i2"]["wrong_records"] == 0
+
+
+def test_the_plain_side_imports_nothing_from_mabillon():
+    here = Path(import_check.__file__).parent
+    for name in ("dump_ufdr.py", "import_rules.py"):
+        tree = ast.parse((here / name).read_text("utf-8"))
+        mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        mods |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert not {m for m in mods if m.split(".")[0] in ("core", "ui", "eval", "tests")}, name
+
+
+# ---------------------------------------------------------------- planted faults are caught
+
+
+def _sql(db: Path, *statements: tuple[str, tuple]) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        for sql, args in statements:
+            conn.execute(sql, args)
+        conn.commit()
+
+
+def _wrong(r: dict, locator: str) -> list[str]:
+    (rec,) = [x for x in r["i2"]["records"] if x["locator"] == locator]
+    return [w["field"] for w in rec["wrong"]]
+
+
+MSG = "Chat[1]/Messages[2]"
+OTHER = "Chat[3]/Messages[1]"
+CALL = "Call[1]"
+
+
+@pytest.mark.parametrize(
+    ("sql", "locator", "field_"),
+    [
+        ("UPDATE messages SET body = rtrim(body) WHERE locator = ?", MSG, "text"),
+        ("UPDATE messages SET direction = 'incoming' WHERE locator = ?", MSG, "direction"),
+        (
+            "UPDATE messages SET ts_raw = '2022-11-08 19:13:49' WHERE locator = ?",
+            MSG,
+            "time.ts_raw",
+        ),
+        (
+            "UPDATE messages SET ts_utc = '2022-11-08T19:13:50.316000Z' WHERE locator = ?",
+            MSG,
+            "time.ts_utc",
+        ),
+        ("UPDATE messages SET ts_offset_min = 60 WHERE locator = ?", MSG, "time.ts_offset_min"),
+        ("UPDATE messages SET sender_account_id = NULL WHERE locator = ?", MSG, "party"),
+        (
+            "DELETE FROM message_recipients WHERE message_id IN"
+            " (SELECT id FROM messages WHERE locator = ?)",
+            OTHER,
+            "party",
+        ),
+        ("UPDATE messages SET locator = locator || 'x' WHERE locator = ?", MSG, "source_ref"),
+        ("UPDATE calls SET direction = 'incoming' WHERE locator = ?", CALL, "direction"),
+        ("UPDATE calls SET duration_s = 0 WHERE locator = ?", CALL, "duration"),
+        ("UPDATE calls SET app = 'Phone ' WHERE locator = ?", CALL, "app"),
+        ("UPDATE calls SET from_account_id = to_account_id WHERE locator = ?", CALL, "party"),
+        ("UPDATE contacts SET identifier = '15550100002' WHERE id LIKE ?", "Contact[1]", "party"),
+    ],
+)
+def test_a_value_planted_in_a_stored_row_is_caught(tmp_path, traps, sql, locator, field_):
+    arg = f"contact:%:{locator}#1" if locator.startswith("Contact") else locator
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, (arg,))))
+    assert not r["i2"]["pass"]
+    assert field_ in _wrong(r, locator)
+    assert r["i2"]["wrong_records"] == 1
+    text = json.dumps(r)  # the result is written as JSON, and never holds a message's words
+    assert "caf\u00e9" not in text and "café" not in text
+    # the stored rows no longer hash to the digest the import logged
+    assert not r["i1"]["row_digest"]["pass"]
+
+
+def test_an_app_planted_on_a_thread_is_caught(tmp_path, traps):
+    sql = (
+        "UPDATE threads SET app = 'Signal'"
+        " WHERE id = (SELECT thread_id FROM messages WHERE locator = ?)"
+    )
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, (OTHER,))))
+    assert "app" in _wrong(r, OTHER)
+
+
+def test_a_dropped_record_fails_the_counts(tmp_path, traps):
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, ("DELETE FROM calls WHERE locator = ?",
+                                                      (CALL,))))  # fmt: skip
+    assert not r["i1"]["pass"] and not r["i1"]["types"]["Call"]["pass"]
+    assert _wrong(r, CALL) == ["source_ref"]
+
+
+def test_a_copy_listed_as_held_twice_that_is_stored_anyway_is_caught(tmp_path, traps):
+    def keep_copy(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            ((copy, kept),) = p["ufdr"]["held_twice"].items()
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, direction, body)"
+                " SELECT id || 'copy', source_id, ?, thread_id, direction, body FROM messages"
+                " WHERE locator = ?",
+                (copy, kept),
+            )
+            conn.commit()
+
+    r = _run(tmp_path, traps, keep_copy)
+    assert not r["i1"]["pass"]
+    assert [p["why"] for p in r["i1"]["held_twice_problems"]] == ["the copy is stored too"]
+    assert any(x["outcome"] == "held_twice" and x["wrong"] for x in r["i2"]["records"])
+
+
+def test_a_copy_dropped_with_another_sender_is_caught(tmp_path, traps):
+    """Jo's "ok" and Sam's "ok" in the same second: an importer that dropped Sam's as a copy
+    of Jo's would keep its counts consistent; the plain rows show the senders differ."""
+
+    def drop_sams(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            p["ufdr"]["held_twice"]["Chat[5]/Messages[1]"] = "Chat[4]/Messages[1]"
+            for t in p["tables"]:
+                if t["name"] == "Chat":
+                    t["rows_imported"] -= 1
+                    t["rows_skipped"]["held_twice"] += 1
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(p),))
+            conn.execute("DELETE FROM messages WHERE locator = 'Chat[5]/Messages[1]'")
+            conn.commit()
+
+    r = _run(tmp_path, traps, drop_sams)
+    why = {x["copy"]: x["why"] for x in r["i1"]["held_twice_problems"]}
+    assert why["Chat[5]/Messages[1]"] == "the senders or recipients differ"
+    assert not r["i1"]["pass"]
+
+
+def test_a_count_the_importer_misstates_is_caught(tmp_path, traps):
+    def misstate(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            for t in p["tables"]:
+                if t["name"] == "Call":
+                    t["rows_read"] -= 1
+                    t["rows_skipped"]["same_id_as_an_earlier_record"] = 0
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(p),))
+            conn.commit()
+
+    r = _run(tmp_path, traps, misstate)
+    assert not r["i1"]["types"]["Call"]["pass"] and not r["i1"]["pass"]
+
+
+def test_an_importer_fault_its_own_digest_agrees_with_is_still_caught(tmp_path, traps, monkeypatch):
+    """A body the importer itself stripped: its logged digest matches its rows, so only the
+    field sample can catch it."""
+    from core.ingest import cellebrite_common
+
+    real = cellebrite_common.body_text
+    monkeypatch.setattr(cellebrite_common, "body_text", lambda cell: real(cell).rstrip())
+    monkeypatch.setattr(
+        import_check,
+        "run_import",
+        lambda fmt, package, db: {"import_seconds": import_check.import_into(fmt, package, db),
+                                  "process_seconds": 0, "peak_memory_bytes": None},
+    )  # fmt: skip
+    r = _run(tmp_path, traps)
+    assert r["i1"]["row_digest"]["pass"]
+    assert _wrong(r, MSG) == ["text"] and r["i2"]["wrong_records"] == 1
+
+
+def test_a_time_shifted_by_the_importer_is_caught(tmp_path, traps, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    real = cellebrite_common._ts_cols
+
+    def shifted(ts):
+        utc, off, raw = real(ts)
+        return (utc.replace("19:13", "18:13") if utc else utc), off, raw
+
+    monkeypatch.setattr(cellebrite_common, "_ts_cols", shifted)
+    monkeypatch.setattr(
+        import_check,
+        "run_import",
+        lambda fmt, package, db: {"import_seconds": import_check.import_into(fmt, package, db),
+                                  "process_seconds": 0, "peak_memory_bytes": None},
+    )  # fmt: skip
+    r = _run(tmp_path, traps)
+    assert "time.ts_utc" in _wrong(r, MSG)
+
+
+# ---------------------------------------------------------------- LEAPP: I1 and I6
+
+
+def test_a_leapp_package_gets_counts_and_timing_and_never_a_full_pass(tmp_path):
+    lv: Lava = _android()
+    zipped = lv.write_zip(tmp_path / "and.zip")
+    out = tmp_path / "out"
+    assert import_check.main(["leapp", str(zipped), str(out)]) == 0
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"] is None and r["pass"] is None and r["seed"] is None
+    assert r["verdict"] == "I1 and I6 only; I2 not run (UFDR only)"
+    assert r["i6"]["import_seconds"] >= 0
+    with pytest.raises(SystemExit, match="zip"):
+        import_check.main(["leapp", str(tmp_path), str(tmp_path / "out2")])
+
+
+def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # a relative out folder, outside the repository
+    assert import_check.main(["ufdr", str(traps), "cli", "--seed", "7"]) == 0
+    result = json.loads((tmp_path / "cli" / "result.json").read_text("utf-8"))
+    assert result["pass"] and result["verdict"] == "pass" and result["seed"] == 7
+    assert result["fields"]["message"] == list(import_check.FIELDS["message"])
+    assert result["common_mode_limit"] and result["plain_python"]
+    assert result["plain_report_member"].endswith("report.xml")
+    assert result["checker_peak_memory_bytes"] > 0
+    with pytest.raises(SystemExit):
+        import_check.main(["ufdr", str(traps), "cli", "--seed", "7"])
+
+
+def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
+    """A chat's messages under a lower-case "messages" field and under another field holding
+    message models; a TimeStamp field with no value before a StartTime; and an owner the file
+    names only in a later record."""
+    calls = [
+        _call(field("Direction", "Incoming"), _roled(SAM, OWNER)),
+        model("Call", field("TimeStamp", None, "TimeStamp"), ts_field("StartTime", T2),
+              field("Direction", "Incoming"), _roled(JO, OWNER), id="k-start"),
+    ]  # fmt: skip
+    me_late = ("+15550100009", None, False)  # flagged as the owner only in the second chat
+    chats = [
+        model("Chat", field("Source", "Signal"), field("Id", "x"),
+              many("Participants", [party(*me_late), party(*JO)]),
+              many("messages", [_msg("lower case field", T2, frm=me_late, to=(JO,))],
+                   "InstantMessage"),
+              many("Extra", [_msg("in another field", T2)], "InstantMessage"), id="cx"),
+        model("Chat", field("Source", "Signal"), field("Id", "y"),
+              many("Messages", [_msg("flagged here", T2, frm=("+15550100009", None, True),
+                                     to=(JO,))], "InstantMessage"), id="cy"),
+    ]  # fmt: skip
+    package = write_package(tmp_path / "edge.ufdr", report_xml({"Chat": chats, "Call": calls}))
+    r = _run(tmp_path, package)
+    assert r["i1"]["pass"], r["i1"]["types"]
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"] or x["not_checked"]]
+    locs = {x["locator"] for x in r["i2"]["records"]}
+    assert {"Chat[1]/messages[1]", "Chat[1]/Extra[1]", "Call[2]"} <= locs
+    # stored as unknown: the owner was named only after it, which is accepted and counted
+    assert r["i2"]["per_kind"]["message"]["notes"] == {"direction_owner_only_named_elsewhere": 1}
+
+
+def test_a_model_without_a_type_takes_its_model_types(tmp_path):
+    """Numbered as the importer counts it (its modelType's type), so later locators line up.
+    (The importer itself refuses such a package today: its two reads count it differently.)"""
+    untyped = '<model deleted_state="Intact">' + field("Direction", "Outgoing") + "</model>"
+    xml = report_xml({"Call": [untyped, _call(field("Direction", "Incoming"))]})
+    rows = import_check.plain_dump(write_package(tmp_path / "u.ufdr", xml), tmp_path / "plain")
+    assert [r["locator"] for r in rows["calls"]] == ["Call[1]", "Call[2]"]
+
+
+def test_a_stored_record_under_another_locator_fails_the_counts(tmp_path, traps):
+    """Counts alone would agree: the call is stored, under a locator the file does not have."""
+    sql = "UPDATE calls SET locator = 'Call[99]' WHERE locator = ?"
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, (CALL,))))
+    assert r["i1"]["records_not_stored"]["first"] == [CALL]
+    assert r["i1"]["records_stored_not_expected"]["first"] == ["Call[99]"]
+    assert not r["i1"]["pass"]
+
+
+def test_a_contact_fault_is_written_to_the_result(tmp_path, traps, monkeypatch):
+    sql = "DELETE FROM contacts WHERE id LIKE 'contact:%:Contact[1]#2'"
+    r = _run(tmp_path, traps, lambda db, _s: _sql(db, (sql, ())))
+    assert "source_ref" in _wrong(r, "Contact[1]")
+    json.dumps(r)  # a set or tuple never reaches the JSON writer
+
+
+def test_an_unknown_direction_is_wrong_when_an_earlier_record_named_the_owner(tmp_path):
+    flagged = ("+15550100009", None, True)
+    plain_me = ("+15550100009", None, False)
+    chats = [
+        _chat("a", "Signal", [flagged, JO], _msg("first, flagged", T2, frm=flagged, to=(JO,))),
+        _chat("b", "Signal", [plain_me, JO], _msg("later, not flagged", T2, frm=plain_me,
+                                                   to=(JO,))),
+    ]  # fmt: skip
+    package = write_package(tmp_path / "o.ufdr", report_xml({"Chat": chats}))
+    sql = "UPDATE messages SET direction = 'unknown' WHERE locator = 'Chat[2]/Messages[1]'"
+    r = _run(tmp_path, package, lambda db, _s: _sql(db, (sql, ())))
+    assert _wrong(r, "Chat[2]/Messages[1]") == ["direction"]
+
+
+def test_a_date_that_cannot_be_is_not_checked_and_never_stops_the_run(tmp_path):
+    calls = [_call(field("Direction", "Incoming"), _roled(SAM, OWNER))]
+    calls.append(model("Call", ts_field("TimeStamp", "2022-02-30T10:00:00+00:00"),
+                       field("Direction", "Outgoing"), _roled(OWNER, SAM), id="k-bad"))  # fmt: skip
+    r = _run(tmp_path, write_package(tmp_path / "d.ufdr", report_xml({"Call": calls})))
+    assert r["i2"]["per_kind"]["call"]["fields"]["time"]["not_checked"] == 1
+    assert r["i2"]["not_met"] == ["call.time"]
+
+
+def test_a_plain_reader_failure_keeps_the_timing_and_runs_nothing_else(tmp_path, traps,
+                                                                       monkeypatch):  # fmt: skip
+    monkeypatch.setattr(import_check, "DUMP", tmp_path / "no_such_reader.py")
+    out = tmp_path / "out"
+    assert import_check.main(["ufdr", str(traps), str(out), "--seed", "1"]) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["pass"] is None and r["verdict"].startswith("I6 only; I1 and I2 not run")
+    assert r["i6"]["import_seconds"] >= 0 and r["i1"]["pass"] is None
+
+
+def _owner_case(tmp_path: Path, *chats: str) -> dict:
+    return _run(tmp_path, write_package(tmp_path / "w.ufdr", report_xml({"Chat": list(chats)})))
+
+
+def test_owner_marks_the_importer_meets_another_way_are_accepted(tmp_path):
+    """A name-only party flagged once, and an owner flagged only on an embedded original: the
+    importer may store the later unflagged messages as outgoing; accepted, counted as weak."""
+    me_named, me_plain = (None, "Me", True), (None, "Me", False)
+    embedded = model("InstantMessage", one("From", party("tg-me", None, True)),
+                     field("Body", "original"), id="e1")  # fmt: skip
+    holder = model("InstantMessage", one("From", party(*JO_TG)), field("Body", "fwd"),
+                   ts_field("TimeStamp", T2),
+                   one("EmbeddedInstantMessage", embedded, "InstantMessage"), id="h1")  # fmt: skip
+    r = _owner_case(
+        tmp_path,
+        _chat("n", "Telegram", [JO_TG], _msg("named", T2, frm=me_named, to=(JO_TG,)),
+              _msg("again", T2, frm=me_plain, to=(JO_TG,))),
+        _chat("e", "Telegram", [JO_TG], holder,
+              _msg("from me", T2, frm=("tg-me", None, False), to=(JO_TG,))),
+    )  # fmt: skip
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+
+
+def test_a_copy_written_with_and_without_plus_one_is_one_message(tmp_path):
+    """The Android stores write one number both ways; the importer drops the copy, and the
+    check agrees it says what the message kept says. Record states compare in any case."""
+    jo_plain = ("5550100002", "Jo", False)
+    r = _owner_case(
+        tmp_path,
+        _chat("53", "Native Messages", [OWNER, JO],
+              _msg("same", T1B, Identifier="content://sms/48", Type="Sms", Folder="Inbox")),
+        _chat("53", "Native Messages", [OWNER, jo_plain],
+              model("InstantMessage", one("From", party(*jo_plain)),
+                    many("To", [party(*OWNER)]), field("Body", "same"),
+                    ts_field("TimeStamp", T1B), field("Type", "Sms"), field("Folder", "Inbox"),
+                    id="m-copy", deleted_state="intact ")),
+    )  # fmt: skip
+    assert r["i1"]["types"]["Chat"]["skipped"] == {"held_twice": 1}, r["i1"]["types"]["Chat"]
+    assert r["i1"]["held_twice_problems"] == [] and r["i1"]["pass"]
+
+
+def test_a_mark_on_a_dropped_copy_never_makes_unknown_wrong(tmp_path):
+    flagged = (OWNER[0], None, True)
+    unflagged = (OWNER[0], None, False)
+    r = _owner_case(
+        tmp_path,
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=unflagged, to=(JO,), Identifier="content://sms/9", Type="Sms",
+                   Folder="Sent")),
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=flagged, to=(JO,), Type="Sms", Folder="Sent")),
+        _chat("x", "Native Messages", [JO], _msg("later", T2, frm=unflagged, to=(JO,))),
+    )  # fmt: skip
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+
+
+# ---------------------------------------------------------------- review round 5
+
+
+def _embedded_package(path: Path) -> Path:
+    """A forward carrying three originals in two fields: one whose id an earlier message has
+    (not imported again), one whose id only a later chat's message has (imported here, and the
+    later message still is), and one with no id."""
+
+    def orig(body: str, mid: str | None) -> str:
+        attrs = {"id": mid} if mid else {}
+        return model("InstantMessage", one("From", party(*SAM)), field("Body", body), **attrs)
+
+    holder = model(
+        "InstantMessage", one("From", party(*JO_TG)), field("Body", "fwd"),
+        ts_field("TimeStamp", T2),
+        one("EmbeddedInstantMessage", orig("seen before", "early"), "InstantMessage"),
+        many("embeddedInstantMessage", [orig("seen later", "late"), orig("no id", None)],
+             "InstantMessage"),
+        id="h1",
+    )  # fmt: skip
+    chats = [
+        _chat("a", "Telegram", [JO_TG], _msg("early one", T2, frm=JO_TG, to=None, mid="early")),
+        _chat("b", "Telegram", [JO_TG], holder),
+        _chat("c", "Telegram", [JO_TG], _msg("late one", T2, frm=JO_TG, to=None, mid="late")),
+    ]  # fmt: skip
+    return write_package(path, report_xml({"Chat": chats}))
+
+
+def test_embedded_rows_are_checked_by_locator(tmp_path):
+    package = _embedded_package(tmp_path / "e.ufdr")
+    r = _run(tmp_path, package)
+    emb = r["i1"]["embedded_messages"]
+    assert emb == {"expected": 2, "stored": 2, "not_stored": [], "stored_not_expected": [],
+                   "pass": True}, emb  # fmt: skip
+    assert r["i1"]["pass"], r["i1"]
+    # the importer drops one it should keep, or keeps one it should not
+    for sql, key in (
+        ("DELETE FROM messages WHERE locator = 'Chat[2]/Messages[1]/Embedded[3]'", "not_stored"),
+        ("UPDATE messages SET locator = 'Chat[2]/Messages[1]/Embedded[1]' "
+         "WHERE locator = 'Chat[2]/Messages[1]/Embedded[2]'", "stored_not_expected"),
+    ):  # fmt: skip
+        bad = _run(tmp_path / key, package, lambda db, _s, q=sql: _sql(db, (q, ())))
+        assert bad["i1"]["embedded_messages"][key], bad["i1"]["embedded_messages"]
+        assert not bad["i1"]["pass"]
+
+
+def test_the_phones_own_accounts_are_counted(tmp_path, traps):
+    ok = _run(tmp_path, traps)
+    assert ok["i1"]["accounts"]["plain"] == 1 and ok["i1"]["accounts"]["pass"]
+
+    def misfile(db: Path, _s) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+            p = json.loads(payload)
+            for t in p["tables"]:
+                if t["name"] == "UserAccount":
+                    t["rows_imported"] -= 1
+                    t["rows_skipped"] = {"account_without_identifier": 1}
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(p),))
+            conn.commit()
+
+    bad = _run(tmp_path / "bad", traps, misfile)
+    assert not bad["i1"]["accounts"]["pass"] and not bad["i1"]["pass"]
+    # an account with no identifier is skipped, and the check agrees
+    xml = report_xml(
+        {
+            "UserAccount": [model("UserAccount", field("Source", "Signal"), id="u0")],
+            "Call": [_call(field("Direction", "Incoming"), _roled(SAM, OWNER))],
+        }
+    )
+    r = _run(tmp_path / "none", write_package(tmp_path / "none.ufdr", xml))
+    acc = r["i1"]["accounts"]
+    assert acc["skipped"] == {"account_without_identifier": 1} and acc["pass"], acc
+
+
+def test_a_malformed_stored_value_is_wrong_and_never_stops_the_run(tmp_path, traps):
+    r = _run(tmp_path, traps, lambda db, _s: _sql(
+        db, ("UPDATE messages SET ts_utc = 'garbage' WHERE locator = ?", (OTHER,)),
+        ("UPDATE contacts SET id = 'contact:checked:Contact[1]#x' WHERE id LIKE ?",
+         ("contact:%:Contact[1]#2",))))  # fmt: skip
+    assert "time.ts_utc" in _wrong(r, OTHER)
+    assert "source_ref" in _wrong(r, "Contact[1]")
+    json.dumps(r)
+
+
+def test_the_report_is_picked_as_the_importer_picks_it(tmp_path):
+    import zipfile
+
+    def pick(*names: str) -> str:
+        p = tmp_path / f"z{next(_ids)}.zip"
+        with zipfile.ZipFile(p, "w") as z:
+            for n in names:
+                z.writestr(n, "" if n.endswith("/") else "<x/>")
+        with zipfile.ZipFile(p) as z:
+            return import_check._report_member(z).filename
+
+    # zipfile itself turns \\ into / on Windows, so compare the names as normalised
+    assert import_check._member_name(pick("Report\\report.xml", "a/b/report.xml")) == (
+        "Report/report.xml"
+    )
+    assert pick("/report.xml", "x/report.xml") == "/report.xml"
+    assert pick("report.xml/", "a/REPORT.XML") == "a/REPORT.XML"
+    with pytest.raises(import_check.PlainReaderFailed):
+        pick("a/report.xml", "./b/report.xml")
+
+
+def test_a_missing_plain_interpreter_keeps_the_timing(tmp_path, traps):
+    out = tmp_path / "out"
+    argv = ["ufdr", str(traps), str(out), "--seed", "1", "--plain-python", "/no/such/python"]
+    assert import_check.main(argv) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["verdict"].startswith("I6 only") and r["i6"]["import_seconds"] >= 0
+    assert r["plain_python"] is None
+
+
+def test_a_leapp_plain_failure_keeps_the_timing(tmp_path, monkeypatch):
+    from eval.validation import score_leapp
+
+    def broken(_zip: Path, _folder: Path) -> None:
+        raise SystemExit("score: no manifest")
+
+    monkeypatch.setattr(score_leapp, "_extract", broken)
+    zipped = _android().write_zip(tmp_path / "and.zip")
+    out = tmp_path / "out"
+    assert import_check.main(["leapp", str(zipped), str(out)]) == 1
+    r = json.loads((out / "result.json").read_text("utf-8"))
+    assert r["verdict"].startswith("I6 only") and "no manifest" in r["verdict"]
+    assert r["i6"]["import_seconds"] >= 0 and r["pass"] is None
+
+
+# ---------------------------------------------------------------- review round 7
+
+
+def test_direction_words_are_read_past_invisible_marks():
+    assert import_rules.first_word("​Sent") == "sent"
+    assert import_rules.first_word("﻿Incoming call") == "incoming"
+    assert import_rules.first_word("​") == ""
+    assert import_rules.message_direction({"Folder": "​Sent"}) == "outgoing"
+
+
+def test_a_copy_the_rules_can_name_the_owner_for_on_one_side_only_is_accepted(tmp_path):
+    """The owner is flagged only on an embedded original first (the importer marks it then),
+    and on a sender only between the message kept and its copy: the rules allow outgoing for
+    the kept one and give it for the copy, and the importer stored outgoing."""
+    flagged, unflagged = (OWNER[0], None, True), (OWNER[0], None, False)
+    original = model("InstantMessage", one("From", party(*flagged)), field("Body", "orig"),
+                     id="e-own")  # fmt: skip
+    holder = model("InstantMessage", one("From", party(*JO)), many("To", [party(*unflagged)]),
+                   field("Body", "fwd"), ts_field("TimeStamp", T2),
+                   one("EmbeddedInstantMessage", original, "InstantMessage"),
+                   id="h-own")  # fmt: skip
+    r = _owner_case(
+        tmp_path,
+        _chat("x", "Native Messages", [JO], holder),
+        _chat("53", "Native Messages", [JO],
+              _msg("hi", T1B, frm=unflagged, to=(JO,), Identifier="content://sms/9", Type="Sms")),
+        _chat("y", "Native Messages", [JO], _msg("mark", T2, frm=flagged, to=(JO,))),
+        _chat("53", "Native Messages", [JO], _msg("hi", T1B, frm=unflagged, to=(JO,), Type="Sms")),
+    )  # fmt: skip
+    assert r["i1"]["types"]["Chat"]["skipped"] == {"held_twice": 1}, r["i1"]["types"]["Chat"]
+    assert r["i1"]["held_twice_problems"] == [] and r["i1"]["pass"], r["i1"]
+
+
+def test_the_plain_keys_are_written_only_for_the_import_check(tmp_path, traps):
+    import zipfile
+
+    from eval.validation import dump_ufdr
+
+    xml = tmp_path / "report.xml"
+    with zipfile.ZipFile(traps) as z:
+        xml.write_bytes(z.read(import_check._report_member(z)))
+    dump_ufdr.main([str(xml), str(tmp_path / "d")])
+    row = json.loads((tmp_path / "d" / "calls.jsonl").read_text("utf-8").splitlines()[0])
+    assert not {"locator", "fields", "models", "embedded"} & set(row)
+
+
+# ---------------------------------------------------------------- Grok round 1
+
+
+def _selection_edge_xml() -> str:
+    """A chat with a lower-case messages field and a message model in another field, a call
+    outside decodedData, and a call model without a type attribute."""
+    chat = model(
+        "Chat", field("Source", "Signal"), field("Id", "z"),
+        many("Messages", [_msg("in Messages", T2)], "InstantMessage"),
+        many("messages", [_msg("in messages", T2)], "InstantMessage"),
+        many("PinnedMessages", [_msg("pinned", T2)], "InstantMessage"),
+        id="cz",
+    )  # fmt: skip
+    untyped = '<model deleted_state="Intact" id="k-untyped">' + field("Direction", "Outgoing")
+    xml = report_xml({"Chat": [chat], "Call": [_call(field("Direction", "Incoming")),
+                                               untyped + "</model>"]})  # fmt: skip
+    outside = '<model type="Call" deleted_state="Intact" id="k-outside"></model>'
+    return xml.replace("<decodedData>", f"<sections2>{outside}</sections2><decodedData>")
+
+
+def test_the_default_dump_keeps_the_rows_the_keys_cite(tmp_path):
+    """Without --import-check the dump selects records as it did before this checker (the
+    validation keys cite those rows); with it, as the importer does. accounts.jsonl is a new
+    file either way."""
+    from eval.validation import dump_ufdr
+
+    xml = tmp_path / "report.xml"
+    xml.write_text(_selection_edge_xml(), "utf-8")
+
+    def rows(out: str, *flag: str) -> dict[str, list[dict]]:
+        dump_ufdr.main([str(xml), str(tmp_path / out), *flag])
+        return {k: [json.loads(x) for x in (tmp_path / out / f"{k}.jsonl").read_text(
+            "utf-8").splitlines()] for k in ("messages", "calls")}  # fmt: skip
+
+    old = rows("default")
+    assert [m["body"] for m in old["messages"]] == ["in Messages"]
+    # the typed call in decodedData and the one outside it; the untyped one is not read
+    assert len(old["calls"]) == 2 and "k-outside" in {c["id"] for c in old["calls"]}
+    assert "k-untyped" not in {c["id"] for c in old["calls"]}
+    new = rows("check", "--import-check")
+    assert [m["body"] for m in new["messages"]] == ["in Messages", "in messages", "pinned"]
+    assert sorted(c["locator"] for c in new["calls"]) == ["Call[1]", "Call[2]"]
+    assert "k-outside" not in {c["id"] for c in new["calls"]}
