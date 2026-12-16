@@ -17,10 +17,13 @@
   outgoing), and a receiver written with the owner's mark, even one naming no one, still makes
   an unstated direction incoming. Rulings from the same
   run: a message whose record and chat mark the sender's identifier `IsPhoneOwner` both true and
-  false (a13 TikTok Chat[151]; a top-level SMS or MMS across its own parties) has no direction,
-  counted on the attention line (`messages_owner_marks_disagree`); a message or call with no `Source` but a
+  false (a13 TikTok Chat[151]; a top-level SMS or MMS across its own parties; one number written
+  two ways counts as one identifier there) has no direction, counted on the attention line
+  (`messages_owner_marks_disagree`), and the contradicted member's mark never makes the account
+  the owner's for later messages; a message or call with no `Source` but a
   `ServiceIdentifier` keeps app unknown and is counted on the attention line
-  (`records_app_given_only_as_service_id`), the id not mapped; a chat with no `Id` and no
+  (`records_app_given_only_as_service_id`), the id not mapped (a top-level SMS or MMS is stored
+  under SMS, so is not counted); a chat with no `Id` and no
   members (iOS Threema Chat[99]) is one thread (`threads_keyed_by_chat_record`). Both attention
   lines list the records to open. Importers:
   cellebrite 0.4.3, ufdr 0.4.3, axiom 0.3.3. The checker (import_check 1.1.0, import_rules)
@@ -52,7 +55,11 @@
   only the owner's mark gives incoming (UFDR and Excel `(owner)`); the owner ruling on a
   top-level SMS; the coverage text lists both new attention reasons; the sweep explains an
   embedded imo From = To and an SMS whose counterpart is its sender. Each of these failed before
-  its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
+  its fix. Second Claude review (6 findings, all fixed): a contradicted member mark no longer
+  marks the owner; marks compared across two spellings of one number; every disagreeing message
+  counted past the 50 listed; the chat-record counter worded per message; the sweep never reads
+  a name-only account as the sender; an SMS with only a service id is not counted as app
+  unknown. Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
   session's, seeded from this fix's merge commit.
 - Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
   members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.

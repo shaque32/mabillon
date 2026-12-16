@@ -169,7 +169,8 @@ chat mark the sender's identifier `IsPhoneOwner` both true and false); recipient
 else the chat's participants other than the sender (a member with the sender's identifier,
 whatever names the two carry; on the phone's own messaging `+19195550100` and `9195550100` are
 one number); a chat with no `Id` and no participants is one thread; a record with no `Source`
-but a `ServiceIdentifier` keeps app `unknown` and is counted; an SMS thread per counterpart; a
+but a `ServiceIdentifier` keeps app `unknown` and is counted (a top-level SMS or MMS is stored
+under `SMS`, so is not); an SMS thread per counterpart; a
 name-only party is
 scoped to its chat; first display name seen is kept; the phone's own accounts come from
 `UserAccount` and `IsPhoneOwner`. A `UserAccount` without a `Username` takes its first `UserID`

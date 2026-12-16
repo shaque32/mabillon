@@ -1609,13 +1609,16 @@ def _messages(
         elif participants and senders:
             s = senders[0]
             recips = []
+            # a record that contradicts its chat on whether the sender is the owner gives no
+            # owner mark from the member (overseer's ruling, 2026-12-16)
+            disagree = bool(r.text("owner_marks_disagree"))
             for p in participants:
                 if not same_party(p, s, app):
                     recips.append(p)
                 elif p.identifier == s.identifier:
-                    # the sender's own account: its owner mark and name are kept, as before
-                    w.account(app, p, r.locator, scope)
-                elif p.owner and sender_id is not None:
+                    # the sender's own account: its name and owner mark are kept, as before
+                    w.account(app, replace(p, owner=False) if disagree else p, r.locator, scope)
+                elif p.owner and sender_id is not None and not disagree:
                     # the same number written another way, marked as the owner's
                     w.mark_owner(sender_id)
             cov.counters["recipients_from_participants"] += 1
@@ -1632,9 +1635,7 @@ def _messages(
             # the record and its chat mark the sender both as the phone's owner and as not: the
             # package contradicts itself, so no side is guessed (overseer's ruling, 2026-12-16)
             direction = MessageDirection.UNKNOWN
-            cov.counters["messages_owner_marks_disagree"] += 1
-            tc.flag_counts["owner_marks_disagree"] += 1
-            _listed(tc.flagged_locators, "owner_marks_disagree", r.locator)
+            cov.counters["messages_owner_marks_disagree"] += 1  # listed by the UFDR mapper
         elif direction is None:
             if w.is_owner(sender_id):
                 direction = MessageDirection.OUTGOING

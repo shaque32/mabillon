@@ -202,7 +202,7 @@ _INFO_COUNTERS = {
         "number or name), stored with no receivers, so checks hold them open as to anyone"
     ),
     "threads_keyed_by_chat_record": (
-        "Chats with no id and no members, whose messages were kept together as one thread"
+        "Messages in chats with no id and no members, kept together as one thread per chat"
     ),
     "parties_name_only": "Parties shown by name only, with no number or handle",
     "pdf_tables_kind_from_columns": "Tables under no heading, classified by their columns",

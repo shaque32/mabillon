@@ -1315,9 +1315,10 @@ def test_f2_a_member_with_the_senders_id_and_a_name_is_not_a_receiver(tmp_path):
 
 def test_f2_a_member_with_the_senders_number_another_way_still_marks_the_owner(tmp_path):
     me = ("9198887386", "Me", True)
-    chat = _chat("17", "Native Messages", [me, JO],
-                 _text("hi", T1, frm=("+19198887386", None, False), to=(),
-                       folder=None))  # fmt: skip
+    frm = model("Party", field("Identifier", "+19198887386"))  # no owner mark either way
+    msg = model("InstantMessage", field("Source", "Native Messages"), one("From", frm),
+                field("Body", "hi"), ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
+    chat = _chat("17", "Native Messages", [me, JO], msg)
     conn, _path, _p = _import(tmp_path, chat)
     assert _recipients(conn, "Chat[1]/Messages[1]") == [JO[0]]
     assert conn.execute("SELECT direction FROM messages").fetchone() == ("outgoing",)
@@ -1386,16 +1387,22 @@ def test_a_service_id_with_no_source_is_counted_never_silent(tmp_path):
     chat = model("Chat", field("ServiceIdentifier", "net.whatsapp.WhatsApp"), field("Id", "s"),
                  many("Participants", [party(*OWNER), party(*JO)]),
                  many("Messages", [_app_msg("hi", JO)], "InstantMessage"))  # fmt: skip
+    sms = model("SMS", field("ServiceIdentifier", "com.apple.MobileSMS"), one("From", party(*JO)),
+                field("Body", "s"), ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
     call = model("Call", field("ServiceIdentifier", "com.apple.InCallService"),
                  field("Direction", "Incoming"), ts_field("TimeStamp", T1),
                  many("Parties", [party(*JO, role="From")]))  # fmt: skip
-    path = write_package(tmp_path / "s.ufdr", report_xml({"Chat": [chat], "Call": [call]}))
+    path = write_package(
+        tmp_path / "s.ufdr", report_xml({"Chat": [chat], "SMS": [sms], "Call": [call]})
+    )
     conn = _db()
     UfdrImporter(source_id="u1").import_source(path, conn)
     (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
     p = json.loads(payload)
-    assert p["counts"]["records_app_given_only_as_service_id"] == 2
+    assert p["counts"]["records_app_given_only_as_service_id"] == 2  # the SMS below is not one
     assert conn.execute("SELECT app FROM calls").fetchone() == ("unknown",)
+    sql = "SELECT t.app FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.locator = ?"
+    assert conn.execute(sql, ("SMS[1]",)).fetchone() == ("SMS",)
     from core.ingest import coverage
 
     words = coverage.format_text(coverage.summary(conn, "u1"))
@@ -1409,7 +1416,44 @@ def test_a_chat_with_no_id_and_no_members_is_one_thread(tmp_path):
                                    _app_msg("c", SAM)], "InstantMessage"))  # fmt: skip
     conn, _path, p = _import(tmp_path, chat)
     assert conn.execute("SELECT COUNT(DISTINCT thread_id) FROM messages").fetchone() == (1,)
-    assert p["counts"]["threads_keyed_by_chat_record"] == 3
+    assert p["counts"]["threads_keyed_by_chat_record"] == 3  # counted per message, worded so
+
+
+def test_a_contradicted_owner_mark_never_makes_the_sender_the_owner_for_later_messages(tmp_path):
+    """The member's mark is the side the record contradicts: it must not mark the account as the
+    owner's, or a later message from it with nothing stated would be guessed as sent."""
+    unmarked = model("Party", field("Identifier", "6789"))
+    later = model("InstantMessage", field("Source", "TikTok"), one("From", unmarked),
+                  field("Body", "y"), ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
+    chat1 = _chat("t", "TikTok", [("6789", "Me", True), ("1234", "Al", False)],
+                  _app_msg("x", ("6789", "Me", False), source="TikTok"))  # fmt: skip
+    chat2 = _chat("u", "TikTok", [("1234", "Al", False)], later)
+    conn, _path, p = _import(tmp_path, chat1, chat2)
+    got = [d for (d,) in conn.execute("SELECT direction FROM messages ORDER BY locator")]
+    assert got == ["unknown", "unknown"]
+    assert conn.execute("SELECT device_id FROM accounts WHERE identifier = '6789'").fetchone() == (
+        None,
+    )
+
+
+def test_owner_marks_disagree_across_two_spellings_of_one_number(tmp_path):
+    chat = _chat("n", "Native Messages", [("9195550100", "Me", True), JO],
+                 _text("x", T1, frm=("+19195550100", None, False), to=(), folder=None))  # fmt: skip
+    conn, _path, p = _import(tmp_path, chat)
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("unknown",)
+    assert p["counts"]["messages_owner_marks_disagree"] == 1
+
+
+def test_every_disagreeing_message_is_counted_past_the_listed_cap(tmp_path):
+    from core.ingest.cellebrite_common import MAX_LISTED
+
+    n = MAX_LISTED + 10
+    msgs = [_app_msg(f"x{i}", ("6789", "Me", False), source="TikTok") for i in range(n)]
+    chat = _chat("t", "TikTok", [("6789", "Me", True), ("1234", "Al", False)], *msgs)
+    conn, _path, p = _import(tmp_path, chat)
+    assert _table(p, "Chat")["flag_counts"]["owner_marks_disagree"] == n
+    assert len(_table(p, "Chat")["flagged_locators"]["owner_marks_disagree"]) == MAX_LISTED
+    assert p["counts"]["messages_owner_marks_disagree"] == n
 
 
 def test_the_excel_and_axiom_mapper_reads_receivers_the_same_way(tmp_path):

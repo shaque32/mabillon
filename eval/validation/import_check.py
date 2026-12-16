@@ -759,6 +759,8 @@ def sweep(
             return False
         if a == b:
             return True
+        if _name_only(a) or _name_only(b):
+            return False  # its identifier column holds a display name: one party only by id
         (app_a, id_a), (app_b, id_b) = accounts.get(a, ("", a)), accounts.get(b, ("", b))
         return app_a == app_b and rules.member_key(id_a, app_a) == rules.member_key(id_b, app_b)
 
@@ -787,6 +789,12 @@ def sweep(
     return out
 
 
+def _name_only(account_id: str) -> bool:
+    """An account the importer made for a party shown by name only (acct:<source>:<app>:name:
+    <scope>:<name>): its identifier column holds the display name, not an identifier."""
+    return account_id.split(":", 3)[-1].startswith("name:")
+
+
 _NUMBER_PUNCT = re.compile(r"[\s().\-]")
 _NUMBER = re.compile(r"\+?\d{10,15}")
 
@@ -798,10 +806,12 @@ def number_forms(conn: sqlite3.Connection, first: int = 20) -> dict[str, Any]:
     dots and dashes removed, 10 to 15 digits after an optional '+', compared without the '+' and
     without the leading 1 of an 11-digit number."""
     forms: dict[str, dict[str, set[str]]] = {}
-    for app, ident in conn.execute(
-        "SELECT app, identifier FROM accounts WHERE source_id = ? AND identifier IS NOT NULL",
+    for aid, app, ident in conn.execute(
+        "SELECT id, app, identifier FROM accounts WHERE source_id = ? AND identifier IS NOT NULL",
         (SOURCE_ID,),
     ):
+        if _name_only(aid):
+            continue
         bare = _NUMBER_PUNCT.sub("", ident)
         if not _NUMBER.fullmatch(bare):
             continue

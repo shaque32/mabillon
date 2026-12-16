@@ -66,6 +66,7 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_time,
     party_key,
+    stated_message_direction,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -697,17 +698,20 @@ def _row(
 _RECEIVER_ROLES = ("to", "cc", "bcc")
 
 
-def _owner_marks_disagree(m: _Model, chat: _Model | None, senders: list[Party], *own: str) -> bool:
-    """True when the message's sender is marked IsPhoneOwner true and false for the same
-    identifier, across the message's own parties (`own` party fields) and its chat's members (a
-    TikTok message on the public Android 13 phone: its From says false, its chat says true)."""
+def _owner_marks_disagree(
+    m: _Model, chat: _Model | None, senders: list[Party], app: str, *own: str
+) -> bool:
+    """True when the message's sender is marked IsPhoneOwner true and false for one identifier
+    (compared as party_key compares two parties of one record in `app`), across the message's
+    own parties (`own` party fields) and its chat's members (a TikTok message on the public
+    Android 13 phone: its From says false, its chat says true)."""
     if not senders or senders[0].identifier is None:
         return False
-    ident = senders[0].identifier
+    key = party_key(senders[0].identifier, app)
     said: set[bool] = set()
     models = m.models(*own) + (chat.models("participants") if chat else [])
     for x in models:
-        if x.text("identifier") != ident:
+        if party_key(x.text("identifier"), app) != key:
             continue
         mark = (x.text("isphoneowner") or "").lower()
         if mark in _TRUE:
@@ -1997,14 +2001,14 @@ class _RecordMapper:
         app = next((x.text("source") for x in holders if x.text("source")), None)
         if app is None:
             self._app_not_stated(table, locator, holders)
+        own = ("from", "to", "parties")
+        disagree = _owner_marks_disagree(m, chat, senders, app or "unknown", *own)
         values: dict[str, Cell] = {
             "app": app,
             "chat_id": chat.text(*CHAT_ID_FIELDS) if chat else None,
             # read only for a chat with no id and no members: its messages are one thread
             "chat_record": locator.split("/", 1)[0] if chat is not None else None,
-            "owner_marks_disagree": (
-                "1" if _owner_marks_disagree(m, chat, senders, "from", "to", "parties") else None
-            ),
+            "owner_marks_disagree": "1" if disagree else None,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -2023,8 +2027,16 @@ class _RecordMapper:
             self._note_ident(locator, m)
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties"))  # fmt: skip
+        self._flag_owner_marks(table, row)
         self._end_row(locator, snap)
         return row
+
+    def _flag_owner_marks(self, table: str, row: _ModelRow) -> None:
+        """List a message the mapper leaves with no direction because its owner marks disagree
+        (one with a stated direction keeps it and is not listed); through _flag, so a copy
+        dropped as held twice is taken back out of the count."""
+        if row.text("owner_marks_disagree") and stated_message_direction(row)[0] is None:
+            self._flag(table, "owner_marks_disagree", row.locator)
 
     def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
         """A record that names no app but gives a service id (ServiceIdentifier, such as
@@ -2071,9 +2083,9 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
-        if m.text("source") is None:
-            self._app_not_stated(table, locator, [m])
-        disagree = _owner_marks_disagree(m, None, senders, "from", "to", "parties", "participants")
+        # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
+        own = ("from", "to", "parties", "participants")
+        disagree = _owner_marks_disagree(m, None, senders, m.text("source") or "SMS", *own)
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "owner_marks_disagree": "1" if disagree else None,
@@ -2090,6 +2102,7 @@ class _RecordMapper:
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties", "participants"))  # fmt: skip
+        self._flag_owner_marks(table, row)
         self._end_row(locator, snap)
         return row
 

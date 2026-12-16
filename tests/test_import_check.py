@@ -897,6 +897,13 @@ def receivers_package(path: Path) -> Path:
               model("InstantMessage", one("From", party(*imo)), field("Body", "see"),
                     ts_field("TimeStamp", T2), many("EmbeddedInstantMessage",
                     [_msg("fwd", T2, frm=imo, to=(imo,))], "InstantMessage"), id="emb-holder")),
+        # after TikTok's contradicted mark: the account is not the owner's, so unknown
+        _chat("tt2", "TikTok", [("1234", "Al", False)],
+              model("InstantMessage", one("From", model("Party", field("Identifier", "6789"))),
+                    field("Body", "later"), ts_field("TimeStamp", T2), id="tik-later")),
+        # marks that disagree across two spellings of one number
+        _chat("nm", "Native Messages", [("9195550100", "Me", True), JO],
+              _msg("spell", T2, frm=("+19195550100", None, False), to=None)),
     ]  # fmt: skip
     x = ("+15550100009", "X", False)
     sms = [
@@ -939,6 +946,7 @@ def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp
     assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
                                                             "outgoing")  # fmt: skip
     assert {IMO, EMB, SMS_TWICE} <= set(got)
+    assert (got["Chat[7]/Messages[1]"], got["Chat[8]/Messages[1]"]) == ("unknown", "unknown")
     assert set(r["i2"]["number_forms"]) == {"count", "first"}  # listed, never part of the pass
 
 
@@ -1036,3 +1044,28 @@ def test_numbers_stored_in_two_written_forms_are_listed_as_a_fact():
     assert got == {"count": 1, "first": [{"number": "9198887386", "forms": {
         "(919) 888-7386": ["Phone"], "+19198887386": ["Native Messages", "WhatsApp"],
         "9198887386": ["Native Messages"]}}]}  # fmt: skip
+
+
+def test_the_sweep_never_reads_a_name_only_account_as_the_sender():
+    """A name-only account keeps its display name in accounts.identifier: a recipient named
+    'Mike' is not the sender whose id is 'Mike'."""
+    conn = sqlite3.connect(":memory:")
+    apply_schema(conn)
+    conn.execute("PRAGMA foreign_keys = OFF")  # the rows the sweep reads, nothing else
+    src = import_check.SOURCE_ID
+    ids = (f"acct:{src}:x:Mike", f"acct:{src}:x:name:thr:Mike")
+    conn.executemany(
+        "INSERT INTO accounts (id, source_id, locator, app, identifier) VALUES (?, ?, 'l', 'x', ?)",
+        [(a, src, "Mike") for a in ids],
+    )
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " body) VALUES ('m1', ?, 'Chat[1]/Messages[1]', 't', ?, 'unknown', '')",
+        (src, ids[0]),
+    )
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('m1', ?)", (ids[1],)
+    )
+    got = import_check.sweep(conn, lambda hits: set())
+    assert got["messages_sender_among_recipients"]["count"] == 0 and got["pass"]
+    assert import_check.number_forms(conn)["count"] == 0

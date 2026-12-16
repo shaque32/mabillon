@@ -459,10 +459,11 @@ def is_sender(member: dict[str, Any], sender: dict[str, Any], app: str) -> bool:
 def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
     """The sender's Identifier marked IsPhoneOwner true and false across the record's From, To
     and Parties (a top-level SMS or MMS also its Participants) and its chat's Participants."""
-    sender = _sides(row, chat)[0]
+    sender = _sides(row, chat, marks=False)[0]
     if sender is None or sender["ident"] is None:
         return False
-    ident = sender["ident"]
+    app = message_app(row, chat)
+    key = member_key(sender["ident"], app)
     said = set()
     own = (
         ("from", "to", "parties", "participants") if is_top_sms(row) else ("from", "to", "parties")
@@ -471,7 +472,8 @@ def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bo
     models += model_list(chat, "participants") if chat else []
     for m in models:
         f = m.get("fields") or {}
-        if text(f, "identifier") != ident:
+        ident = text(f, "identifier")
+        if ident is None or member_key(ident, app) != key:
             continue
         mark = (text(f, "isphoneowner") or "").lower()
         if mark in _TRUE:
@@ -482,9 +484,11 @@ def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bo
 
 
 def _sides(
-    row: dict[str, Any], chat: dict[str, Any] | None
+    row: dict[str, Any], chat: dict[str, Any] | None, marks: bool = True
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
-    """A message's sender, recipients (before an SMS counterpart is added) and counterparts."""
+    """A message's sender, recipients (before an SMS counterpart is added) and counterparts.
+    `marks`: a member that is the sender gives it the owner's mark, unless the record's owner
+    marks disagree."""
     sms = is_top_sms(row)
     senders = parties(row, "from")
     to = parties(row, "to")
@@ -511,7 +515,11 @@ def _sides(
     elif participants and sender:
         app = message_app(row, chat)
         recips = [p for p in participants if not is_sender(p, sender, app)]
-        if any(p["owner"] for p in participants if is_sender(p, sender, app)):
+        if (
+            marks
+            and any(p["owner"] for p in participants if is_sender(p, sender, app))
+            and not owner_marks_disagree(row, chat)
+        ):
             # a member that is the sender and marked as the owner's makes the sender the owner
             sender = {**sender, "owner": True}
     else:
