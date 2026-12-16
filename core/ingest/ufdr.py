@@ -62,6 +62,7 @@ from core.ingest.cellebrite_common import (
     _messages,
     _slug,
     _Writer,
+    apply_deferred_owner_marks,
     coverage_payload,
     is_forwarded_label,
     message_sides_disagree,
@@ -740,12 +741,19 @@ def _sender_owner(
             said.add(True)
         elif mark in _FALSE:
             said.add(False)
+    models = m.models(*own) + (chat.models("participants") if chat else [])
     if not senders or senders[0].identifier is None:
-        return "both" if said == {True, False} else ("yes" if True in said else
-                                                      "no" if said else None)  # fmt: skip
+        if said:
+            return "both" if said == {True, False} else ("yes" if True in said else "no")
+        # a sender named only by name, with no mark, beside an identifier marked the owner's:
+        # "other" as for a sender with an identifier (Claude review on #325)
+        other = senders and any(
+            x.text("identifier") is not None and (x.text("isphoneowner") or "").lower() in _TRUE
+            for x in models
+        )
+        return "other" if other and (app or "").strip().lower() not in PHONE_TEXT_APPS else None
     key = party_key(senders[0].identifier, app)
     other_owner = False
-    models = m.models(*own) + (chat.models("participants") if chat else [])
     for x in models:
         mark = (x.text("isphoneowner") or "").lower()
         ident = x.text("identifier")
@@ -934,6 +942,7 @@ class _StreamWriter(_Writer):
         return loc, self.dev, app, title
 
     def flush(self) -> None:
+        apply_deferred_owner_marks(self)  # row M2: before the accounts' owner marks are written
         self.write_pending()
         # every record read: messages the phone's own accounts settle are decided again
         self.totals["message_recipients"] += settle_owner_directions(self)
@@ -1389,6 +1398,8 @@ class _Added:
     # (app slug, identifier) it first named as the phone owner's (a chat member's mark beside a
     # To that names no one readable)
     owner_idents: list[tuple[str, str]] = field(default_factory=list)
+    # the owner marks it holds back until every record is read (row M2; deferred_journal)
+    deferred: list[tuple[tuple[str, str | None, bool], tuple]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -1851,8 +1862,10 @@ class _RecordMapper:
             owners0 = set(w.owner_accounts)
             idents0 = set(w.owner_idents)
             w.names_journal = []
+            w.deferred_journal = []
             _messages(w, kind, [r], self.tctx[table], None)
             names, w.names_journal = w.names_journal, None
+            waiting, w.deferred_journal = w.deferred_journal, None
             read, flags = self.row_added.pop(r.locator, (Counter(), []))
             added = _Added(
                 (cov.counters - c0) + read,
@@ -1862,6 +1875,7 @@ class _RecordMapper:
                 sorted(w.owner_accounts - owners0),
                 names,
                 sorted(w.owner_idents - idents0),
+                waiting,
             )
             self._held_twice(*starts, {r.locator: added})
         map_plain()
@@ -1948,8 +1962,14 @@ class _RecordMapper:
         made = {a for x in dropped for a in x.accounts}
         used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
         gone = made - used
+        # a dropped copy's waiting mark (row M2) never counts
+        for key, marks in (d for x in dropped for d in x.deferred):
+            w.owner_deferred[key].subtract(marks)
         # an account a dropped copy alone marked as the phone owner's is not the owner's; one
-        # that is not stored at all is counted only as such, below (Claude review on #297)
+        # that is not stored at all is counted only as such, below (Claude review on #297). One
+        # a kept message's waiting mark (row M2) names is given back once every record is read:
+        # taken back here, but not counted
+        waiting = {aid for c in w.owner_deferred.values() for (aid, _i), n in c.items() if n > 0}
         for aid in {a for x in dropped for a in x.owners} - gone:
             w.owner_accounts.discard(aid)
             # not owner before this row, so the row alone made it dirty: the next batch must
@@ -1958,7 +1978,8 @@ class _RecordMapper:
             if aid in w.accounts:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)
-            self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+            if aid not in waiting:
+                self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
         # an identifier a dropped copy alone named as the owner's is not the owner's either
         for key in {k for x in dropped for k in x.owner_idents}:
             w.owner_idents.discard(key)

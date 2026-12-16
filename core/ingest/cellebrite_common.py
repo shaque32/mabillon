@@ -802,12 +802,16 @@ def call_sides_disagree(
     to: list[Party],
     unroled: list[Party],
     columns_disagree: bool,
+    account_known: bool = False,
 ) -> str | None:
     """Why a call's statements about its sides and direction disagree, or None
     (docs/ingest/sides.md, the call table): its direction columns disagree; the owner's mark is
     on both sides, or on more than one party with no role; one identifier is both caller and
     callee; or the owner's marks contradict the direction (the caller marked the owner's, or the
-    every callee marked not, on an incoming or missed call; the reverse on an outgoing one)."""
+    every callee marked not, on an incoming or missed call; the reverse on an outgoing one). A
+    party marked not the owner's says so only where the owner is known for the call's app: a
+    party of the call marked the owner's, or a UserAccount for the app (`account_known`), as
+    for messages (row M12; a tool may mark every party it has not identified false)."""
     if columns_disagree:
         return "direction_columns_disagree"
     from_owner = any(p.owner for p in frm)
@@ -816,11 +820,12 @@ def call_sides_disagree(
         return "owner_marks_disagree"
     if frm and to and frm[0].identifier is not None and frm[0].identifier == to[0].identifier:
         return "one_party_both_sides"
+    known = account_known or any(p.owner for p in frm + to + unroled)
     received = direction in (CallDirection.INCOMING, CallDirection.MISSED)
-    if received and (from_owner or (to and all(p.not_owner for p in to))):
+    if received and (from_owner or (known and to and all(p.not_owner for p in to))):
         return "direction_disagrees_with_owner_marks"
     placed = direction is CallDirection.OUTGOING
-    if placed and (to_owner or (frm and all(p.not_owner for p in frm))):
+    if placed and (to_owner or (known and frm and all(p.not_owner for p in frm))):
         return "direction_disagrees_with_owner_marks"
     return None
 
@@ -1440,6 +1445,15 @@ class _Writer:
         # a top-level SMS's role-less parties (party_key), for matching a copy (UFDR): two SMS
         # to different numbers are two messages, whatever else they hold (Claude review, #325)
         self.copy_others: dict[str, frozenset[str]] = {}
+        # row M2: the owner marks a message gives while marking its sender not the owner's, held
+        # until every record is read (apply_deferred_owner_marks): (app slug, sender account,
+        # owner named) -> how many messages gave each (account, identifier); grouped, so memory
+        # follows the parties, not the messages
+        self.owner_deferred: dict[
+            tuple[str, str | None, bool], Counter[tuple[str, str | None]]
+        ] = {}
+        # a UFDR takes back what a copy dropped as held twice gave: (key, marks) per message
+        self.deferred_journal: list[tuple[tuple[str, str | None, bool], tuple]] | None = None
 
     def flag(self, tc: TableCoverage, reason: str, locator: str) -> None:
         """List a record the examiner should open, counted per table (coverage attention)."""
@@ -1510,6 +1524,7 @@ class _Writer:
                 "Some accounts appear with more than one display name; the first one seen is "
                 "stored. Ids: " + ", ".join(sorted(multi)[:MAX_LISTED])
             )
+        apply_deferred_owner_marks(self)
         c = self.conn
         c.executemany(
             "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier,"
@@ -1882,6 +1897,26 @@ def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
                             MessageDirection(way), counter, *sms, bool(named), slug)  # fmt: skip
 
 
+def apply_deferred_owner_marks(w: _Writer) -> None:
+    """Give the owner marks of each message that marks its sender not the owner's, unless the
+    phone's accounts hold that sender as the owner's (row M2 of docs/ingest/sides.md: the
+    record and the phone disagree, so it names no owner). Judged against the owners every other
+    mark and UserAccount names, once every record is read, so where a record sits never
+    changes it (Claude review on #325). Call before the accounts are written."""
+    keep = [
+        (slug, marks)
+        for (slug, sender, named), marks in w.owner_deferred.items()
+        if not ((named or slug in w.account_apps) and w.is_owner(sender))
+    ]
+    for slug, marks in keep:
+        for aid, ident in +marks:  # given by a message still stored
+            if ident is not None:
+                w.owner_idents.add((slug, ident))
+            if aid in w.accounts:
+                w.mark_owner(aid)
+    w.owner_deferred.clear()
+
+
 def settle_owner_directions(w: _Writer) -> int:
     """Decide again, with the phone's own accounts every record has named, each message whose
     direction they settle (_OwnerPending), and update the stored rows that change. Call after
@@ -1959,6 +1994,21 @@ def _rethread(w: _Writer, p: _OwnerPending, direction: MessageDirection) -> None
         w.threads.pop(old, None)
 
 
+def _side_account(
+    w: _Writer, app: str, p: Party, locator: str, scope: str,
+    disagree: bool, defer: bool, deferred: list[tuple[str, str | None]],
+) -> str:  # fmt: skip
+    """The account of a message's side: with no owner mark when the record contradicts itself,
+    its owner mark held back (`deferred`) when the record marks its sender not the owner's
+    (row M2, apply_deferred_owner_marks)."""
+    if disagree or (defer and p.owner):
+        aid = w.account(app, replace(p, owner=False), locator, scope)
+        if defer and p.owner:
+            deferred.append((aid, p.identifier))
+        return aid
+    return w.account(app, p, locator, scope)
+
+
 def _messages(
     w: _Writer, kind: RecordKind, rows: list[Row], tctx: TimeContext, app_hint: str | None
 ) -> None:
@@ -1997,6 +2047,13 @@ def _messages(
         # no side, each party's account still recorded (docs/ingest/sides.md)
         why = message_sides_disagree(r, app)
         disagree = why is not None
+        owner_said = sender_owner(r, app)
+        # a record marking its sender not the owner's gives its other owner marks only if the
+        # phone's accounts do not hold that sender as the owner's (row M2), known once every
+        # record is read: they wait (apply_deferred_owner_marks; Claude review on #325)
+        defer = not disagree and owner_said == "no"
+        deferred: list[tuple[str, str | None]] = []
+        held = (disagree, defer, deferred)
         if senders:
             # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
             first = replace(senders[0], owner=False) if disagree else senders[0]
@@ -2021,8 +2078,11 @@ def _messages(
             # phone's own accounts, as when they were read as receivers
             for p in participants if not disagree else ():
                 if p.owner and p.identifier and not (senders and same_party(p, senders[0], app)):
-                    w.owner_idents.add((_slug(app), p.identifier))
                     aid = f"acct:{w.src}:{_slug(app)}:{p.identifier}"
+                    if defer:
+                        deferred.append((aid, p.identifier))
+                        continue
+                    w.owner_idents.add((_slug(app), p.identifier))
                     if aid in w.accounts:
                         w.mark_owner(aid)
         elif participants and senders:
@@ -2035,24 +2095,23 @@ def _messages(
                     recips.append(p)
                 elif p.identifier == s.identifier:
                     # the sender's own account: its name and owner mark are kept, as before
-                    w.account(app, replace(p, owner=False) if disagree else p, r.locator, scope)
+                    _side_account(w, app, p, r.locator, scope, *held)
                 elif p.owner and sender_id is not None and not disagree:
                     # the same number written another way, marked as the owner's
-                    w.mark_owner(sender_id)
+                    if defer:
+                        deferred.append((sender_id, None))
+                    else:
+                        w.mark_owner(sender_id)
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
         # the phone received it when a receiver it writes carries the owner's mark, stored or not
         to_owner = r.marked_owner("to")
-        recip_ids = [
-            w.account(app, replace(p, owner=False) if disagree else p, r.locator, scope)
-            for p in recips
-        ]
+        recip_ids = [_side_account(w, app, p, r.locator, scope, *held) for p in recips]
 
         direction, unmapped = stated_message_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
-        owner_said = sender_owner(r, app)
         # a UFDR says whether the record or its chat marks anyone as the owner; another format
         # gives no "not the owner" mark, so it never needs it
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
@@ -2132,7 +2191,13 @@ def _messages(
             # before every record is read, or left out because the record contradicts itself
             # (with its role-less parties: two SMS to different numbers are two messages)
             w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
-                               status_only(r), owner_said, to_owner, disagree, others)  # fmt: skip
+                               status_only(r), owner_said, to_owner, disagree, others,
+                               owner_named, _slug(app))  # fmt: skip
+        if deferred:
+            dkey = (_slug(app), sender_id, owner_named)
+            w.owner_deferred.setdefault(dkey, Counter()).update(deferred)
+            if w.deferred_journal is not None:
+                w.deferred_journal.append((dkey, tuple(deferred)))
         if pending is not None:
             w.table_cov.setdefault(tc.name, tc)
             w.owner_pending.append(_OwnerPending(
@@ -2210,7 +2275,11 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             elif p.role == "to":
                 to.append(p)
         unroled = [p for p in parties if p.role is None]
-        why = call_sides_disagree(direction, frm, to, unroled, columns_disagree)
+        # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
+        # write no "not the owner" mark), so this is the same wherever the call sits
+        why = call_sides_disagree(
+            direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps
+        )
         unattributed = False
         if why is not None:
             # the record contradicts itself on who called whom: direction unknown, no side

@@ -426,6 +426,7 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
                 anywhere.add(p["ident"] if p["ident"] is not None else f"name:{p['name']}")
 
     chats = {c["locator"]: c for c in rows.get("chats", [])}
+    deferred: list[tuple[str, dict[str, Any] | None, bool, list[dict[str, Any]], tuple]] = []
     for c in chats.values():
         mark(_all_parties(c))
     for r in rows.get("messages", []):
@@ -437,15 +438,33 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
             continue  # a record that contradicts itself gives no owner mark
         sender, recips, _counterpart = _sides(r, chat)
         app = message_app(r, chat)
-        saw(app, ([sender] if sender else []) + recips + unread_to_owner_members(r, chat),
-            tuple(r["order"]))  # fmt: skip
+        marked = ([sender] if sender else []) + recips + unread_to_owner_members(r, chat)
+        if sender_owner(r, chat) == "no":
+            # row M2: its marks count only if the sender is no owner the phone's accounts hold,
+            # judged once every other mark is read (apply_deferred_owner_marks)
+            deferred.append((app, sender, owner_named(r, chat), marked, tuple(r["order"])))
+            continue
+        saw(app, marked, tuple(r["order"]))
     for r in rows.get("calls", []):
         mark(_all_parties(r))
         if r["locator"] in skip:
             continue
-        caller, callee = _call_sides(r, call_direction(r.get("fields") or {}))
+        caller, callee = _call_sides(
+            r, call_direction(r.get("fields") or {}), frozenset(a for a, _i in accounts)
+        )
         app = text(r.get("fields") or {}, "source") or "unknown"
         saw(app, [p for p in (caller, callee) if p], tuple(r["order"]))
+    account_apps = {a for a, _i in accounts}
+    held = [  # before any waiting mark is given: the order never matters
+        sender is not None
+        and sender["ident"] is not None
+        and (named or slug(app) in account_apps)
+        and ((slug(app), sender["ident"]) in accounts or (slug(app), sender["ident"]) in first)
+        for app, sender, named, _m, _o in deferred
+    ]
+    for (app, _s, _n, marked, order), clash in zip(deferred, held, strict=True):
+        if not clash:
+            saw(app, marked, order)
     return Owners(accounts, first, anywhere)
 
 
@@ -497,8 +516,8 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
     From model (and Parties with role From), even one naming no one (with a sender named by an
     identifier, only a From naming it, or the one From naming none); then those on the sender's
     identifier across the record's own From, To and Parties (a top-level SMS or MMS also
-    Participants) and its chat's members. With no mark on the sender, "other" when another
-    identifier there is marked as the owner's (a sender with an identifier only), except on
+    Participants) and its chat's members. With no mark on the sender (one named only by name
+    too), "other" when another identifier there is marked as the owner's, except on
     PHONE_APPS."""
     said: set[bool] = set()
     sender = _sides(row, chat, marks=False)[0]
@@ -517,21 +536,20 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
                 continue
         if (v := _mark(m)) is not None:
             said.add(v)
-    if k is not None:
-        own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
-            "from", "to", "parties")  # fmt: skip
-        other_owner = False
-        for m in model_list(row, *own) + (model_list(chat, "participants") if chat else []):
-            ident = text(m.get("fields") or {}, "identifier")
-            if ident is None or member_key(ident, app) != k:
-                other_owner = other_owner or (ident is not None and _mark(m) is True)
-                continue
-            if (v := _mark(m)) is not None:
-                said.add(v)
-        # not on the phone's own messaging (PHONE_APPS), where one owner writes from a
-        # number and an Apple ID e-mail alike (docs/ingest/sides.md, O)
-        if not said and other_owner and app.strip().lower() not in PHONE_APPS:
-            return "other"  # an inference: only makes a stated Sent disagree (M4)
+    own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
+        "from", "to", "parties")  # fmt: skip
+    other_owner = False
+    for m in model_list(row, *own) + (model_list(chat, "participants") if chat else []):
+        ident = text(m.get("fields") or {}, "identifier")
+        if ident is None or k is None or member_key(ident, app) != k:
+            other_owner = other_owner or (ident is not None and _mark(m) is True)
+            continue
+        if (v := _mark(m)) is not None:
+            said.add(v)
+    # not on the phone's own messaging (PHONE_APPS), where one owner writes from a number and
+    # an Apple ID e-mail alike (docs/ingest/sides.md, O)
+    if sender is not None and not said and other_owner and app.strip().lower() not in PHONE_APPS:
+        return "other"  # an inference: only makes a stated Sent disagree (M4)
     if said == {True, False}:
         return "both"
     return ("yes" if True in said else "no") if said else None
@@ -680,14 +698,18 @@ def message(
     # sender's (M11) or, with nothing stated, a receiver's (M13)
     sender, recips, _counterpart = _sides(row, chat)
     alts = {m["direction"]: m["party"]}
+    marked_not = stated is None and sender_owner(row, chat) == "no"
     if sender and own.possible(sender):
-        if stated is None and sender_owner(row, chat) == "no" and m["direction"] != "unknown":
-            # marked not the owner's here: an owner mark elsewhere makes the two disagree
-            alts["unknown"] = {"sender": None, "recipients": []}
+        if marked_not:
+            # marked not the owner's here: never sent by the owner (rows M2, M12, M12'); an
+            # owner mark elsewhere can make the two disagree (Claude review on #325)
+            if m["direction"] != "unknown":
+                alts["unknown"] = {"sender": None, "recipients": []}
         else:
             alts["outgoing"] = _message(row, chat, own, force="outgoing")["party"]
     if (
         stated is None
+        and not marked_not  # M12' or M2: unknown whatever else the importer meets
         and m["direction"] == "unknown"
         and sender
         and any(own.possible(p) for p in recips)
@@ -818,12 +840,21 @@ def _call_parties(
     return frm, to, unroled
 
 
-def call_sides_disagree(row: dict[str, Any]) -> str | None:
-    """Rows C1-C6 of docs/ingest/sides.md: why the call's statements disagree, or None."""
-    direction, columns = call_reading(row.get("fields") or {})
+def call_sides_disagree(
+    row: dict[str, Any], account_apps: frozenset[str] = frozenset()
+) -> str | None:
+    """Rows C1-C6 of docs/ingest/sides.md: why the call's statements disagree, or None.
+    `account_apps`: the apps a UserAccount names the owner on. A party marked not the owner's
+    says so only where the owner is known for the call's app (a party of the call marked the
+    owner's, or such an account), as for messages (row M12)."""
+    f = row.get("fields") or {}
+    direction, columns = call_reading(f)
     if columns:
         return "direction_columns_disagree"  # C1
     frm, to, unroled = _call_parties(row)
+    known = any(p["owner"] for p in frm + to + unroled) or (
+        slug(text(f, "source") or "unknown") in account_apps
+    )
     if any(p["owner"] for p in frm) and any(p["owner"] for p in to):
         return "owner_marks_disagree"  # C2
     if not frm and not to and sum(p["owner"] for p in unroled) > 1:
@@ -831,21 +862,21 @@ def call_sides_disagree(row: dict[str, Any]) -> str | None:
     if frm and to and frm[0]["ident"] is not None and frm[0]["ident"] == to[0]["ident"]:
         return "one_party_both_sides"  # C4
     if direction in ("incoming", "missed") and (
-        any(p["owner"] for p in frm) or (to and all(p["not_owner"] for p in to))
+        any(p["owner"] for p in frm) or (known and to and all(p["not_owner"] for p in to))
     ):
         return "direction_disagrees_with_owner_marks"  # C5
     if direction == "outgoing" and (
-        any(p["owner"] for p in to) or (frm and all(p["not_owner"] for p in frm))
+        any(p["owner"] for p in to) or (known and frm and all(p["not_owner"] for p in frm))
     ):
         return "direction_disagrees_with_owner_marks"  # C6
     return None
 
 
 def _call_sides(
-    row: dict[str, Any], direction: str
+    row: dict[str, Any], direction: str, account_apps: frozenset[str] = frozenset()
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Caller and callee by rows C7-C12 (none on a call rows C1-C6 decide)."""
-    if call_sides_disagree(row):
+    if call_sides_disagree(row, account_apps):
         return None, None
     frm, to, unroled = _call_parties(row)
     if frm or to or not unroled:
@@ -859,10 +890,11 @@ def _call_sides(
     return None, None  # C12
 
 
-def call(row: dict[str, Any]) -> dict[str, Any]:
+def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
     f = row.get("fields") or {}
-    direction = "unknown" if call_sides_disagree(row) else call_direction(f)
-    caller, callee = _call_sides(row, direction)
+    apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
+    direction = "unknown" if call_sides_disagree(row, apps) else call_direction(f)
+    caller, callee = _call_sides(row, direction, apps)
     return {
         "app": text(f, "source") or "unknown",
         "direction": direction,

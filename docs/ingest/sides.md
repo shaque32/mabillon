@@ -48,8 +48,8 @@ decides.
     owner on the message's app; without it, No says only "not identified as the owner" (M12'),
     and a known-owner sender marked No is no clash (M2 needs the owner known for the app).
     When several Froms are written, only the sender's own From (by identifier, or by name
-    when the sender has none) gives its mark. **Other:** not marked, while another
-    identifier there is marked as the owner's (not on the phone's own messaging apps, where
+    when the sender has none) gives its mark. **Other:** not marked (a sender named only by
+    name too), while another identifier there is marked as the owner's (not on the phone's own messaging apps, where
     the owner writes from a number and an Apple ID e-mail alike). Other is an inference, not a
     statement: it makes a stated Sent disagree (M4) and nothing else; for every other row it
     counts as None. **Both:** marked true and false. **None:** nothing said.
@@ -60,7 +60,9 @@ decides.
   (compared as for O).
 - **Known owner:** an account the importer holds as the phone's own once every record is read:
   a UserAccount, or an owner mark on a side of any record whose statements agree (a copy
-  dropped as held twice gives none). The rows that use it (M7, M11-M14) are decided again after
+  dropped as held twice gives none). A record marking its sender No gives its marks only if,
+  once every record is read, the owners every other mark and UserAccount name do not include
+  that sender (row M2: the record and the phone disagree, so it names no owner). The rows that use it (M7, M11-M14) are decided again after
   the last record (`settle_owner_directions`), so where a record sits in the file never changes
   what is stored (tests/test_sides_table.py imports the same records in reverse order). While
   a UFDR is read, those records wait in a temporary table of the import's connection, never in
@@ -120,7 +122,9 @@ and the row that now decides each:
 
 The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
 a call kind such as Voice is skipped). "Owner's mark" is IsPhoneOwner true; "marked not" is
-IsPhoneOwner false.
+IsPhoneOwner false. "Owner known": a party of the call carries the owner's mark, or a
+UserAccount names the owner on the call's app (read before any call); without it, "marked not"
+says only "not identified as the owner", as for messages (M12').
 
 | Row | Direction columns | Parties | Stored direction | Stored caller, callee | Counter, flag |
 |---|---|---|---|---|---|
@@ -128,8 +132,8 @@ IsPhoneOwner false.
 | C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
 | C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
 | C4 | any | the first caller and first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
-| C5 | incoming or missed | the owner's mark on a caller, or every callee marked not | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
-| C6 | outgoing | the owner's mark on a callee, or every caller marked not | unknown | none | same as C5 |
+| C5 | incoming or missed | the owner's mark on a caller, or every callee marked not (owner known) | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
+| C6 | outgoing | the owner's mark on a callee, or every caller marked not (owner known) | unknown | none | same as C5 |
 | C7 | as read | From or To roles written | as read | the first of each, as written | |
 | C8 | outgoing | no role; one marked the owner's | outgoing | the owner, the first other party | |
 | C9 | incoming or missed | no role; one marked the owner's | as read | the first other party, the owner | |

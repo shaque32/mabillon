@@ -96,7 +96,7 @@ def _plain_expectations(path: Path, tmp: Path) -> dict[str, dict]:
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
         out[r["locator"]] = import_rules.message(r, chat, own)
     for r in rows["calls"]:
-        out[r["locator"]] = import_rules.call(r)
+        out[r["locator"]] = import_rules.call(r, own)
     return out
 
 
@@ -240,11 +240,14 @@ MARKS = (None, True, False)
 
 
 def want_call(
-    d: str, layout: str, a: bool | None, b: bool | None
+    d: str, layout: str, a: bool | None, b: bool | None, account: bool = False
 ) -> tuple[str, str | None, str | None, str]:
     """(direction, caller, callee, the deciding row) by docs/ingest/sides.md. `layout`:
     "roled" (Parties with Role From then To, marks a and b), "same" (one identifier on both
-    sides), or "unroled" (two parties with Role General, marks a and b)."""
+    sides), or "unroled" (two parties with Role General, marks a and b). `account`: a
+    UserAccount names the owner on the call's app; a mark false counts only where the owner is
+    known for the app (that, or a party of the call marked true)."""
+    known = account or a is True or b is True
     stated = {"in": "incoming", "out": "outgoing", "missed": "missed", "none": "unknown",
               "clash": "unknown"}[d]  # fmt: skip
     if d == "clash":
@@ -263,9 +266,9 @@ def want_call(
         return "unknown", None, None, "C2"
     if layout == "same":
         return "unknown", None, None, "C4"
-    if stated in ("incoming", "missed") and (a is True or b is False):
+    if stated in ("incoming", "missed") and (a is True or (known and b is False)):
         return "unknown", None, None, "C5"
-    if stated == "outgoing" and (b is True or a is False):
+    if stated == "outgoing" and (b is True or (known and a is False)):
         return "unknown", None, None, "C6"
     return stated, "p", "q", "C7"
 
@@ -286,25 +289,27 @@ def _call_model(i: int, d: str, layout: str, a: bool | None, b: bool | None) -> 
     )
 
 
-def test_every_call_combination_is_stored_as_the_table_says(tmp_path):
-    path = write_package(
-        tmp_path / "calls.ufdr",
-        report_xml({"Call": [_call_model(i, *c) for i, c in enumerate(CALL_CASES)]}),
-    )
+@pytest.mark.parametrize("account", [False, True])
+def test_every_call_combination_is_stored_as_the_table_says(tmp_path, account):
+    records = {"Call": [_call_model(i, *c) for i, c in enumerate(CALL_CASES)]}
+    if account:  # the owner known for the app: a mark false on a side counts (C5, C6)
+        records["UserAccount"] = [model("UserAccount", field("Source", APP),
+                                        field("Username", "me-acct"))]  # fmt: skip
+    path = write_package(tmp_path / "calls.ufdr", report_xml(records))
     conn, payload = _import(path)
     got = _calls(conn)
     plain = _plain_expectations(path, tmp_path / "plain")
     assert len(got) == len(CALL_CASES) == 135
     for i, case in enumerate(CALL_CASES):
         loc = f"Call[{i + 1}]"
-        d, caller, callee, _row = want_call(*case)
+        d, caller, callee, _row = want_call(*case, account)
         ids = {"p": f"p{i}", "q": f"q{i}", None: None}
         want = (d, ids[caller], ids[callee])
         assert got[loc] == want, case
         assert plain[loc]["direction"] == d, case
         assert plain[loc]["party"] == {"caller": want[1], "callee": want[2]}, case
     assert ufdr_check.run(path).shareable["differences"] == 0
-    rows = [want_call(*c)[3] for c in CALL_CASES]
+    rows = [want_call(*c, account)[3] for c in CALL_CASES]
     assert set(rows) == {f"C{n}" for n in range(1, 13)}
     counts = payload["counts"]
     for counter, named in (
@@ -1026,3 +1031,115 @@ def test_a_copy_listing_the_owner_as_a_party_is_still_compared(tmp_path):
     dropped = len(payload["ufdr"]["held_twice"])
     flagged = payload["counts"].get("messages_that_may_be_held_twice", 0)
     assert dropped + flagged == 1
+
+
+# ------------------------------------------------------------ Claude review round 9 on #325
+
+
+@pytest.mark.parametrize("account", [True, False])
+@pytest.mark.parametrize("clash_first", [True, False])
+def test_a_record_the_phone_contradicts_gives_no_owner_mark(tmp_path, account, clash_first):
+    """Row M2: a record marks its sender not the owner's while a UserAccount holds that sender
+    as the owner's. Its To marked the owner's must not make that party the owner, so another
+    chat's unmarked message from it stays unknown (M14), wherever the two sit. With no such
+    account the record agrees with the phone, and its mark counts (M11 there)."""
+    clash = model("InstantMessage", one("From", _p("me-x", False)), many("To", [_p("jo-y", True)]),
+                  field("Body", "clash"), ts_field("TimeStamp", T), id="m1")  # fmt: skip
+    later = model("InstantMessage", one("From", _p("jo-y")), many("To", [_p("ann-z")]),
+                  field("Body", "from jo"), ts_field("TimeStamp", T), id="m2")  # fmt: skip
+    chats = [
+        model(
+            "Chat",
+            field("Source", APP),
+            field("Id", key),
+            many("Messages", [m], "InstantMessage"),
+            id=f"c{key}",
+        )  # fmt: skip
+        for key, m in (("a", clash), ("b", later))
+    ]
+    records: dict[str, list[str]] = {"Chat": chats if clash_first else chats[::-1]}
+    if account:
+        records["UserAccount"] = [model("UserAccount", field("Source", APP),
+                                        field("Username", "me-x"))]  # fmt: skip
+    path = write_package(tmp_path / "m2.ufdr", report_xml(records))
+    conn, _payload = _import(path)
+    got = _by_body(conn)
+    if account:
+        assert got["clash"] == ("unknown", None, [])
+        assert got["from jo"][:2] == ("unknown", "jo-y")
+        (dev,) = conn.execute("SELECT device_id FROM accounts WHERE identifier = 'jo-y'").fetchone()
+        assert dev is None
+    else:
+        assert got["clash"][:2] == ("incoming", "me-x")
+        assert got["from jo"][:2] == ("outgoing", "jo-y")
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    at = {"clash": "Chat[1]/Messages[1]", "from jo": "Chat[2]/Messages[1]"}
+    if not clash_first:
+        at = {"clash": "Chat[2]/Messages[1]", "from jo": "Chat[1]/Messages[1]"}
+    assert plain[at["from jo"]]["direction"] == got["from jo"][0]
+    assert plain[at["clash"]]["direction"] == got["clash"][0]
+
+
+def test_a_name_only_sender_beside_a_marked_owner_disagrees_with_a_stated_sent(tmp_path):
+    """O Other for a sender named only by name: Direction Outgoing while the chat marks another
+    member as the owner's is row M4 (unknown, no side), as for a sender with an identifier."""
+    models = _one_message(one("From", _p(None, name="Alice")), field("Direction", "Outgoing"),
+                          members=(_p("me-1", True), _p(None, name="Alice")))  # fmt: skip
+    path = write_package(tmp_path / "other.ufdr", report_xml(models))
+    conn, payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got == ("unknown", None, [])
+    assert payload["counts"]["messages_direction_disagrees_with_owner_marks"] == 1
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
+
+
+def test_the_import_check_never_accepts_outgoing_for_a_sender_marked_not_the_owner(tmp_path):
+    """M12': unknown, with no outgoing alternative even where the sender is marked the owner's
+    in another chat: the importer never stores a sender marked not the owner's as sending."""
+    msg = model("InstantMessage", one("From", _p("wa-x", False)), many("To", [_p("b-1")]),
+                field("Body", "m12x"), ts_field("TimeStamp", T), id="x1")  # fmt: skip
+    other = model("InstantMessage", one("From", _p("z-1")), field("Body", "z"),
+                  ts_field("TimeStamp", T), id="x2")  # fmt: skip
+    chats = [
+        model("Chat", field("Source", APP), field("Id", "x"),
+              many("Messages", [msg], "InstantMessage"), id="cx"),
+        model("Chat", field("Source", APP), field("Id", "y"),
+              many("Participants", [_p("wa-x", True), _p("z-1")]),
+              many("Messages", [other], "InstantMessage"), id="cy"),
+    ]  # fmt: skip
+    path = write_package(tmp_path / "alt.ufdr", report_xml({"Chat": chats}))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["m12x"][0] == "unknown"
+    _check(path)
+    want = _plain_expectations(path, tmp_path / "plain")["Chat[1]/Messages[1]"]
+    assert want["direction"] == "unknown"
+    assert "outgoing" not in want.get("alternatives", {})
+
+
+def test_copies_one_naming_the_owner_and_one_not_are_never_dropped_as_one(tmp_path):
+    """One GUID in two chats, its sender marked not the owner's: the chat marking a member the
+    owner's makes it incoming (M12), the other leaves it unknown (M12'). The two say different
+    things, so neither is dropped, whichever comes first."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000326"
+
+    def copy(key: str, ts: str, members: list[str]) -> str:
+        msg = model("InstantMessage", field("Source", "WhatsApp"),
+                    one("From", _p("wa-s", False)), many("To", [_p("wa-r")]),
+                    field("Body", "held"), field("Identifier", guid),
+                    ts_field("TimeStamp", ts), id=f"g{key}")  # fmt: skip
+        return model("Chat", field("Source", "WhatsApp"), field("Id", key),
+                     many("Participants", members),
+                     many("Messages", [msg], "InstantMessage"), id=f"cg{key}")  # fmt: skip
+
+    for first in (True, False):
+        named = copy("a", "2022-11-08T19:13:49.316+00:00", [_p("wa-me", True), _p("wa-s")])
+        bare = copy("b", "2022-11-08T19:13:49.416+00:00", [_p("wa-s")])
+        chats = [named, bare] if first else [bare, named]
+        path = write_package(tmp_path / f"g{first}.ufdr", report_xml({"Chat": chats}))
+        conn, payload = _import(path)
+        assert not payload["ufdr"]["held_twice"]
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+        _check(path)

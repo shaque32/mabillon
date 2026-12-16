@@ -93,7 +93,14 @@
   compare role-less parties without the owner's own, and parties that only add to one copy
   list the pair as may be held twice. Round 8 (1): "the owner known for the app" reads only a
   UserAccount, never an owner mark on another record's chat member (that had settled such a
-  message incoming where ufdr-check and the import check say unknown). Not run on any public package:
+  message incoming where ufdr-check and the import check say unknown). Round 9 (5): a record
+  marking its sender not the owner's gives its other owner marks only once every record is read
+  and only if the phone does not hold that sender as the owner's (M2; order-free); O Other for a
+  sender named only by name; C5 and C6 read "marked not" only where the owner is known for the
+  call's app (a party of the call marked true, or a UserAccount), as M12 (an incoming call whose
+  callee alone is marked false, no UserAccount: kept as read, C7); the import check gives no
+  outgoing alternative to a sender marked not the owner's; held-twice copies also compare
+  whether the owner is named and the app. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among
