@@ -1560,7 +1560,9 @@ def sides_disagree(t: Tally, x: MessageRec) -> bool:
             return True  # the sender also written as a receiver (imo), one number two ways too
 
     if stated == "outgoing":
-        return owner in ("no", "other") or (x.recipient_owner and owner != "yes")
+        # marked not the owner's: only where the owner is known for the app (M4, as M12)
+        no = owner == "no" and _owner_named(t, x)
+        return no or owner == "other" or (x.recipient_owner and owner != "yes")
     return stated == "incoming" and owner == "yes" and not x.recipient_owner
 
 

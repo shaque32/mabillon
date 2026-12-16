@@ -129,7 +129,8 @@ def want_message(s: str | None, o: str | None, r: bool, also: bool) -> tuple[str
         return "unknown", False, "M2"
     if also:
         return "unknown", False, "M3"
-    if stated == "out" and o in ("no", "no_other"):
+    if stated == "out" and (o == "no_other" or (o == "no" and r)):
+        # O No counts only where the owner is known for the app: here only the To's mark
         return "unknown", False, "M4"
     if stated == "out" and o is None and r:
         return "unknown", False, "M5"
@@ -530,7 +531,7 @@ COUNTERS = [
      _one_message(one("From", _p("a1")), many("To", [_p("a1")]))),
     ("messages_direction_disagrees_with_owner_marks", "direction_disagrees_with_owner_marks",
      _one_message(one("From", _p("a1", False)), many("To", [_p("b1")]),
-                  field("Direction", "Outgoing"))),
+                  field("Direction", "Outgoing"), members=(_p("me-1", True),))),
     ("messages_direction_only_in_status", "direction_only_in_status",
      _one_message(*_FROM_TO, field("Status", "Sent"))),
     ("messages_not_owner_mark_without_known_owner", "not_owner_mark_without_known_owner",
@@ -1397,3 +1398,29 @@ def test_a_name_only_chat_member_marked_the_owner_names_the_owner_in_ufdr_check(
     conn, _payload = _import(path)
     assert _by_body(conn)["one"][0] == "incoming"
     _check(path)
+
+
+# ------------------------------------------------------------ Claude review round 15 on #325
+
+
+@pytest.mark.parametrize("account", [False, True])
+def test_a_stated_sent_from_a_sender_marked_false_disagrees_only_where_the_owner_is_known(
+    tmp_path, account
+):
+    """M4 with M12's ruling: Direction Outgoing and a From marked false. With no owner known for
+    the app the false mark says only "not identified": stored as written (M9). With a
+    UserAccount for the app it is a statement: the two disagree, no side (M4)."""
+    records = _one_message(one("From", _p("a1", False)), many("To", [_p("b1")]),
+                           field("Direction", "Outgoing"))  # fmt: skip
+    if account:
+        records["UserAccount"] = [model("UserAccount", field("Source", APP),
+                                        field("Username", "me-acct"))]  # fmt: skip
+    path = write_package(tmp_path / "m4.ufdr", report_xml(records))
+    conn, payload = _import(path)
+    want = ("unknown", None, []) if account else ("outgoing", "a1", ["b1"])
+    assert _by_body(conn)["one"] == want
+    counted = payload["counts"].get("messages_direction_disagrees_with_owner_marks", 0)
+    assert counted == (1 if account else 0)
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == want[0]

@@ -76,7 +76,7 @@ decides.
 | M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
 | M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
-| M4 | Sent | No or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
+| M4 | Sent | No with the owner known for the app, or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
 | M5 | Sent | None | R yes | unknown | none | same as M4 |
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |

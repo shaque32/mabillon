@@ -2178,7 +2178,7 @@ class _RecordMapper:
         copy dropped as held twice is taken back out of the count."""
         # the app the shared mapper reads the record under (a top-level SMS or MMS: SMS)
         app = row.text("app") or ("SMS" if TABLE_KIND.get(table) is RecordKind.SMS else "unknown")
-        why = message_sides_disagree(row, app)
+        why = message_sides_disagree(row, app, _slug(app) in self.w.account_apps)
         if why is not None:
             self._flag(table, why, row.locator)  # rows M7 and M8: listed once settled
 

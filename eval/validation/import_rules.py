@@ -438,7 +438,7 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
         if r["locator"] in skip:
             continue
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
-        if sides_disagree(r, chat):
+        if sides_disagree(r, chat, frozenset(a for a, _i in accounts)):
             continue  # a record that contradicts itself gives no owner mark
         sender, recips, _counterpart = _sides(r, chat)
         app = message_app(r, chat)
@@ -594,8 +594,12 @@ def sender_also_receiver(row: dict[str, Any], chat: dict[str, Any] | None) -> bo
     return any(p["ident"] is not None and is_sender(p, sender, app) for p in to)
 
 
-def sides_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None:
-    """Rows M1-M6 of docs/ingest/sides.md: why the message's statements disagree, or None."""
+def sides_disagree(
+    row: dict[str, Any], chat: dict[str, Any] | None, account_apps: frozenset[str] = frozenset()
+) -> str | None:
+    """Rows M1-M6 of docs/ingest/sides.md: why the message's statements disagree, or None.
+    `account_apps`: the apps a UserAccount names the owner on (O No counts in M4 only where
+    the owner is known for the app, as in M12)."""
     stated = message_direction(row.get("fields") or {})
     if stated == "unknown":
         return "direction_columns_disagree"  # M1
@@ -605,7 +609,8 @@ def sides_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> str | No
     if sender_also_receiver(row, chat):
         return "sender_also_receiver"  # M3
     r = to_marked_owner(row)
-    if stated == "outgoing" and (o in ("no", "other") or (o is None and r)):
+    no = o == "no" and (owner_named(row, chat) or slug(message_app(row, chat)) in account_apps)
+    if stated == "outgoing" and (no or o == "other" or (o is None and r)):
         return "direction_disagrees_with_owner_marks"  # M4, M5
     if stated == "incoming" and o == "yes" and not r:
         return "direction_disagrees_with_owner_marks"  # M6
@@ -706,7 +711,8 @@ def message(
     incoming as such a mark allows) to the parties the message should have with it: the check
     accepts any of them and counts the record as weakly checked."""
     m = _message(row, chat, own)
-    if own is None or m["direction"] == "outgoing" or sides_disagree(row, chat):
+    apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
+    if own is None or m["direction"] == "outgoing" or sides_disagree(row, chat, apps):
         return m  # M1-M6, or the owner said or known to have sent it
     f = row.get("fields") or {}
     stated = message_direction(f)
@@ -785,7 +791,8 @@ def _message(
 
     body = raw(f, *BODY)
     common = {"app": app, "text": body if body is not None else "", **time(f, TS)}
-    if force is None and sides_disagree(row, chat):
+    apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
+    if force is None and sides_disagree(row, chat, apps):
         # M1-M6: the record contradicts itself, so no direction and no side
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
 

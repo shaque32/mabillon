@@ -647,10 +647,15 @@ def _sender_among_receivers(row: Row, app: str) -> bool:
     return any(p.identifier is not None and same_party(p, s, app) for p in row.parties("to"))
 
 
-def message_sides_disagree(row: Row, app: str | None = None) -> str | None:
+def message_sides_disagree(
+    row: Row, app: str | None = None, account_known: bool = False
+) -> str | None:
     """Why a message's statements about its sides and direction disagree, or None
     (docs/ingest/sides.md, the message table). When they disagree the message is stored with
-    direction unknown and neither its sender nor its receivers: no side is guessed."""
+    direction unknown and neither its sender nor its receivers: no side is guessed. A sender
+    marked not the owner's disagrees with a stated Sent only where the owner is known for the
+    app (a party of the record or its chat marked true, or a UserAccount: `account_known`), as
+    in M12: a tool may mark every party it has not identified false (Claude review, #325)."""
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
         return "direction_columns_disagree"
@@ -660,8 +665,9 @@ def message_sides_disagree(row: Row, app: str | None = None) -> str | None:
     if _sender_among_receivers(row, app or row.text("app") or "unknown"):
         return "sender_also_receiver"
     to_owner = row.marked_owner("to")
+    named = account_known or row.text("owner_named") == "yes"
     if stated is MessageDirection.OUTGOING and (
-        owner in ("no", "other") or (to_owner and owner != "yes")
+        (owner == "no" and named) or owner == "other" or (to_owner and owner != "yes")
     ):
         return "direction_disagrees_with_owner_marks"
     if stated is MessageDirection.INCOMING and owner == "yes" and not to_owner:
@@ -1820,7 +1826,10 @@ def _owner_direction(
         return alone
     if owner_said == "no":
         if not (owner_named or _owner_known_for(w, app_slug)):
-            return MessageDirection.UNKNOWN, _OWNER_UNNAMED
+            # with only Status saying sent, that is row M7's (M4 needs the owner known)
+            return MessageDirection.UNKNOWN, (
+                "messages_direction_only_in_status" if status_out else _OWNER_UNNAMED
+            )
         if w.is_owner(sender):
             return MessageDirection.UNKNOWN, _OWNER_CLASH
     if owner_said == "yes" or w.is_owner(sender):
@@ -2072,7 +2081,7 @@ def _messages(
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
-        why = message_sides_disagree(r, app)
+        why = message_sides_disagree(r, app, _slug(app) in w.account_apps)
         disagree = why is not None
         owner_said = sender_owner(r, app)
         # a record marking its sender not the owner's gives its other owner marks only if the

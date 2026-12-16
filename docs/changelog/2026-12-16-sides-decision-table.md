@@ -117,7 +117,10 @@
   (3): M8 (Status Received alone) is settled once every record is read, like M7: a receiver that is a known owner account (the sender none) corroborates it,
   as M13 does without a Status; a sender marked not the owner's corroborates it only where the
   owner is known for the app (M12's ruling), else unknown, counted and listed; ufdr-check reads
-  a name-only chat member's owner mark. Not run on any public package:
+  a name-only chat member's owner mark. Round 15 (1, the last review round: the overseer moves
+  the rest to run 3): M4 reads a sender marked false only where the owner is known for the app,
+  as M12 and C6 do; with none known a stated Sent keeps its sides (M9), and Status Sent alone
+  stays M7. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among
