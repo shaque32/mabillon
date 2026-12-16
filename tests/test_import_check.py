@@ -812,3 +812,48 @@ def test_the_plain_keys_are_written_only_for_the_import_check(tmp_path, traps):
     dump_ufdr.main([str(xml), str(tmp_path / "d")])
     row = json.loads((tmp_path / "d" / "calls.jsonl").read_text("utf-8").splitlines()[0])
     assert not {"locator", "fields", "models", "embedded"} & set(row)
+
+
+# ---------------------------------------------------------------- Grok round 1
+
+
+def _selection_edge_xml() -> str:
+    """A chat with a lower-case messages field and a message model in another field, a call
+    outside decodedData, and a call model without a type attribute."""
+    chat = model(
+        "Chat", field("Source", "Signal"), field("Id", "z"),
+        many("Messages", [_msg("in Messages", T2)], "InstantMessage"),
+        many("messages", [_msg("in messages", T2)], "InstantMessage"),
+        many("PinnedMessages", [_msg("pinned", T2)], "InstantMessage"),
+        id="cz",
+    )  # fmt: skip
+    untyped = '<model deleted_state="Intact" id="k-untyped">' + field("Direction", "Outgoing")
+    xml = report_xml({"Chat": [chat], "Call": [_call(field("Direction", "Incoming")),
+                                               untyped + "</model>"]})  # fmt: skip
+    outside = '<model type="Call" deleted_state="Intact" id="k-outside"></model>'
+    return xml.replace("<decodedData>", f"<sections2>{outside}</sections2><decodedData>")
+
+
+def test_the_default_dump_keeps_the_rows_the_keys_cite(tmp_path):
+    """Without --import-check the dump selects records as it did before this checker (the
+    validation keys cite those rows); with it, as the importer does. accounts.jsonl is a new
+    file either way."""
+    from eval.validation import dump_ufdr
+
+    xml = tmp_path / "report.xml"
+    xml.write_text(_selection_edge_xml(), "utf-8")
+
+    def rows(out: str, *flag: str) -> dict[str, list[dict]]:
+        dump_ufdr.main([str(xml), str(tmp_path / out), *flag])
+        return {k: [json.loads(x) for x in (tmp_path / out / f"{k}.jsonl").read_text(
+            "utf-8").splitlines()] for k in ("messages", "calls")}  # fmt: skip
+
+    old = rows("default")
+    assert [m["body"] for m in old["messages"]] == ["in Messages"]
+    # the typed call in decodedData and the one outside it; the untyped one is not read
+    assert len(old["calls"]) == 2 and "k-outside" in {c["id"] for c in old["calls"]}
+    assert "k-untyped" not in {c["id"] for c in old["calls"]}
+    new = rows("check", "--import-check")
+    assert [m["body"] for m in new["messages"]] == ["in Messages", "in messages", "pinned"]
+    assert sorted(c["locator"] for c in new["calls"]) == ["Call[1]", "Call[2]"]
+    assert "k-outside" not in {c["id"] for c in new["calls"]}

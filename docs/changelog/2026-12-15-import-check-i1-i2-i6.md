@@ -25,9 +25,13 @@
   from report.xml. I6: the import runs first in its own process, timed, with its peak memory
   from the operating system and the machine's memory recorded. LEAPP zips get I1 (score_leapp's
   bar 8 per LAVA table plus the row digest) and I6, with the verdict "I2 not run (UFDR only)";
-  the LEAPP field sample is the next PR. With `--import-check`, `dump_ufdr.py` rows gain
-  `locator`, `order`, `fields`, `models` and `embedded` (without it rows are as before, so the
-  Hickman scorer's in-memory load is unchanged); it writes `accounts.jsonl`. Direction words
+  the LEAPP field sample is the next PR. With `--import-check`, `dump_ufdr.py` chooses records as
+  the importer does (a model right under decodedData's modelType, typed by it when it has none;
+  a chat's messages from any messages field or any field holding message models) and its rows
+  gain `locator`, `order`, `fields`, `models` and `embedded`. Without the flag it writes exactly
+  the rows it wrote before (checked byte for byte against d3acf22 on synthetic packages), so the
+  validation keys and the Hickman scorer read what they read before; it also writes a new
+  `accounts.jsonl` either way. Direction words
   are read past zero-width marks, as the importer reads them. Service and call kind join FIELDS after contracts 0.10.0 (#289) lands; the result names importer and
   checker versions.
 - Where: PR #319

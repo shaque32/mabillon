@@ -11,7 +11,10 @@ accounts.jsonl (the phone's own UserAccount records).
 Every row keeps the model id and source_index so a key can cite the record.
 Only top-level records are written; a model nested in another is read as part of its holder.
 
-With --import-check (eval/validation/import_check.py passes it), each row also carries:
+With --import-check (eval/validation/import_check.py passes it), records are chosen as the
+importer chooses them (a model right under decodedData's modelType, typed by it when it has no
+type of its own; a chat's messages from any field named messages in any case or holding message
+models), and each row also carries:
 - "order": [n, j], its place in the file: the n-th top-level model, and j the message's place
   in its chat (0 for a top-level record);
 - "locator": its place in report.xml, 1-based in document order per model type across the
@@ -157,7 +160,11 @@ def main(argv=None):
     src, out = Path(argv[0]), Path(argv[1])
     # the import check's keys (locator, order, attrs, fields, models, embedded) only when it
     # asks: they make every row several times larger, and the Hickman scorer holds every row
-    keys = plain if "--import-check" in argv[2:] else (lambda *_a, **_k: {})
+    # and its record selection, which follows the importer; without the flag the rows are
+    # exactly those the validation keys cite (a model at depth 0 by its own type; a chat's
+    # messages from its field named exactly Messages)
+    full = "--import-check" in argv[2:]
+    keys = plain if full else (lambda *_a, **_k: {})
     out.mkdir(parents=True, exist_ok=True)
     files = {
         k: open(out / f"{k}.jsonl", "w", encoding="utf-8")
@@ -181,11 +188,12 @@ def main(argv=None):
         if depth != 0:
             continue
         # a record is a model right under decodedData's modelType; a model without a type
-        # takes its modelType's
-        if len(path) < 2 or path[-1][0] != "modelType" or path[-2][0] != "decodedData":
+        # takes its modelType's (with --import-check, as the importer reads them)
+        under = len(path) >= 2 and path[-1][0] == "modelType" and path[-2][0] == "decodedData"
+        if full and not under:
             el.clear()
             continue
-        kind = el.get("type") or path[-1][1]
+        kind = (el.get("type") or path[-1][1]) if full else el.get("type")
         seen[kind] = seen.get(kind, 0) + 1
         loc = f"{kind}[{seen[kind]}]"
         top += 1
@@ -211,6 +219,8 @@ def main(argv=None):
                     continue
                 fname = c.get("name") or ""
                 for m in c.findall(NS + "model"):
+                    if not full and fname != "Messages":
+                        continue
                     if fname.lower() != "messages" and m.get("type") not in MESSAGE_TYPES:
                         continue
                     per_field[fname] = per_field.get(fname, 0) + 1
