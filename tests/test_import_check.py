@@ -209,7 +209,7 @@ def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
         import_rules.message(by["Chat[4]/Messages[1]"], chats["Chat[4]"], own)["direction"]
         == "incoming"
     )
-    g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"])
+    g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"], own)
     assert g["app"] == "WhatsApp" and g["direction"] == "incoming"
     assert g["party"] == {"sender": JO[0], "recipients": sorted([OWNER[0], SAM[0]])}
     sms = import_rules.message(by["SMS[1]"], None)
@@ -1163,13 +1163,20 @@ def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp
     assert r["i1"]["pass"], r["i1"]
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
     sw = r["i2"]["sweep"]
-    # imo writes its From again as its To (also inside another message), an SMS names its
-    # sender again as its counterpart, and the call names the owner on both sides
+    # an SMS names its sender again as its counterpart; imo's From written again as its To
+    # (also inside another message) and the call naming the owner on both sides now store no
+    # side at all (docs/ingest/sides.md, rows M3 and C2), so the sweep never meets them
     assert sw["messages_sender_among_recipients"] == {
-        "count": 3, "written_so": 3, "not_written_so": 0, "first": []}  # fmt: skip
-    assert sw["calls_both_sides_one_party"]["written_so"] == 1 and sw["pass"]
+        "count": 1, "written_so": 1, "not_written_so": 0, "first": []}  # fmt: skip
+    assert sw["calls_both_sides_one_party"]["count"] == 0 and sw["pass"]
     with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
         got = dict(conn.execute("SELECT locator, direction FROM messages"))
+        sides = conn.execute(
+            "SELECT sender_account_id, (SELECT COUNT(*) FROM message_recipients r"
+            " WHERE r.message_id = m.id) FROM messages m WHERE locator = ?",
+            (IMO,),
+        ).fetchone()
+    assert got[IMO] == "unknown" and sides == (None, 0)
     assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
                                                             "outgoing")  # fmt: skip
     assert {IMO, EMB, SMS_TWICE} <= set(got)
@@ -1324,3 +1331,29 @@ def test_an_unread_to_still_lets_the_chats_owner_member_name_the_owner(tmp_path)
     with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
         got = dict(conn.execute("SELECT locator, direction FROM messages"))
     assert got == {"Chat[1]/Messages[1]": "incoming", "Chat[2]/Messages[1]": "outgoing"}
+
+
+# ---------------------------------------------------------------- side and direction table
+
+
+def test_planted_g1_and_g2_rows_are_caught(tmp_path):
+    """The two failure families of scored run 2 (docs/ingest/sides.md), planted back into a
+    clean import of their synthetic shapes: G2, a received Line message stored outgoing with its
+    sender (the package's Status says Sent, its chat marks the owner's own id); G1, an Instagram
+    call with Role General parties stored with the owner as callee and no caller."""
+    from tests.test_sides_table import _shapes_package
+
+    package = _shapes_package(tmp_path / "shapes.ufdr")
+    acct = "(SELECT id FROM accounts WHERE identifier = ?)"
+    plant = [
+        (f"UPDATE messages SET direction = 'outgoing', sender_account_id = {acct}"  # noqa: S608
+         " WHERE locator = 'Chat[1]/Messages[1]'", ("line-ann",)),
+        (f"UPDATE calls SET from_account_id = NULL, to_account_id = {acct}"  # noqa: S608
+         " WHERE locator = 'Call[1]'", ("ig-me",)),
+    ]  # fmt: skip
+    clean = _run(tmp_path / "clean", package)
+    assert clean["i2"]["pass"], [x for x in clean["i2"]["records"] if x["wrong"]]
+    r = _run(tmp_path / "planted", package, lambda db, _o: _sql(db, *plant))
+    assert sorted(_wrong(r, "Chat[1]/Messages[1]")) == ["direction", "party"]
+    assert _wrong(r, "Call[1]") == ["party"]
+    assert not r["i2"]["pass"]

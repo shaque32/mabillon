@@ -1,0 +1,400 @@
+"""Every combination in the side and direction tables of docs/ingest/sides.md, imported from
+synthetic UFDR packages: what the importer stores, what ufdr-check reads, and what the import
+check's rules (eval/validation/import_rules.py) expect must all be the table's row. The expected
+values here are restated from the table itself (`want_message`, `want_call`), not from any of
+the three. Then the shapes the scored import check of 2026-12-16 found (G1, G2, groups B to D),
+rebuilt with synthetic identifiers."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from core.db import apply_schema
+from core.ingest import ufdr_check
+from core.ingest.ufdr import UfdrImporter
+from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
+from eval.validation import import_check, import_rules
+
+T = "2026-03-05T21:31:00.000-05:00"
+APP = "Signal"  # an app whose identifiers are compared as written
+
+
+def _p(ident: str | None, mark: bool | None = None, role: str | None = None,
+       name: str | None = None) -> str:  # fmt: skip
+    """A party; IsPhoneOwner written only when `mark` is not None (None: nothing said)."""
+    parts = [field("Identifier", ident), field("Name", name)]
+    if role is not None:
+        parts.append(field("Role", role, "PartyRole"))
+    if mark is not None:
+        parts.append(field("IsPhoneOwner", "True" if mark else "False", "Boolean"))
+    return model("Party", *parts)
+
+
+def _db() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA foreign_keys = ON")
+    apply_schema(conn)
+    return conn
+
+
+def _import(path: Path) -> tuple[sqlite3.Connection, dict]:
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    return conn, json.loads(payload)
+
+
+def _messages(conn: sqlite3.Connection) -> dict[str, tuple[str, str | None, list[str]]]:
+    out = {}
+    for mid, loc, direction, sender in conn.execute(
+        "SELECT m.id, m.locator, m.direction, a.identifier FROM messages m"
+        " LEFT JOIN accounts a ON a.id = m.sender_account_id"
+    ):
+        recips = sorted(i for (i,) in conn.execute(
+            "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+            " WHERE r.message_id = ?", (mid,)))  # fmt: skip
+        out[loc] = (direction, sender, recips)
+    return out
+
+
+def _calls(conn: sqlite3.Connection) -> dict[str, tuple[str, str | None, str | None]]:
+    return {
+        loc: (d, f, t)
+        for loc, d, f, t in conn.execute(
+            "SELECT c.locator, c.direction, a.identifier, b.identifier FROM calls c"
+            " LEFT JOIN accounts a ON a.id = c.from_account_id"
+            " LEFT JOIN accounts b ON b.id = c.to_account_id"
+        )
+    }
+
+
+def _plain_expectations(path: Path, tmp: Path) -> dict[str, dict]:
+    """What the import check's rules expect for every message and call, from the plain rows."""
+    plain = import_check.plain_dump(path, tmp)
+    rows = {k: list(plain.full[k]) for k in ("messages", "calls", "contacts", "chats", "accounts")}
+    chats = {c["locator"]: c for c in rows["chats"]}
+    own = import_rules.owners(rows)
+    out: dict[str, dict] = {}
+    for r in rows["messages"]:
+        chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
+        out[r["locator"]] = import_rules.message(r, chat, own)
+    for r in rows["calls"]:
+        out[r["locator"]] = import_rules.call(r)
+    return out
+
+
+# ---------------------------------------------------------------- the message table
+
+# S: what the direction columns say; "alone" = Status only
+S_COLUMNS = {
+    None: [],
+    "out": [field("Direction", "Outgoing")],
+    "in": [field("Direction", "Incoming")],
+    "both": [field("Direction", "Outgoing"), field("Folder", "Inbox")],
+    "out_alone": [field("Status", "Sent")],
+    "in_alone": [field("Status", "Received")],
+}
+# O: the sender's marks. "no_other": the sender carries none, another member is the owner's
+O_MARKS = (None, "yes", "no", "both", "no_other")
+R_MARKS = (False, True)  # whether the written To carries the owner's mark
+ALSO = (False, True)  # whether the To also names the sender
+
+
+def want_message(s: str | None, o: str | None, r: bool, also: bool) -> tuple[str, bool, str]:
+    """(stored direction, whether the sides are stored as written, the deciding row) by
+    docs/ingest/sides.md."""
+    stated = {"out_alone": "out", "in_alone": "in"}.get(s or "", s)
+    alone = s in ("out_alone", "in_alone")
+    o = "no" if o == "no_other" else o
+    if stated == "both":
+        return "unknown", False, "M1"
+    if o == "both":
+        return "unknown", False, "M2"
+    if also:
+        return "unknown", False, "M3"
+    if stated == "out" and o == "no":
+        return "unknown", False, "M4"
+    if stated == "out" and o is None and r:
+        return "unknown", False, "M5"
+    if stated == "in" and o == "yes" and not r:
+        return "unknown", False, "M6"
+    if alone and stated == "out" and o != "yes":
+        return "unknown", True, "M7"
+    if alone and stated == "in" and not (o == "no" or r):
+        return "unknown", True, "M8"
+    if stated == "out":
+        return "outgoing", True, "M9"
+    if stated == "in":
+        return "incoming", True, "M10"
+    if o == "yes":
+        return "outgoing", True, "M11"
+    if o == "no":
+        return "incoming", True, "M12"
+    if r:
+        return "incoming", True, "M13"
+    return "unknown", True, "M14"
+
+
+MESSAGE_CASES = list(itertools.product(S_COLUMNS, O_MARKS, R_MARKS, ALSO))
+
+
+def _message_chat(i: int, s: str | None, o: str | None, r: bool, also: bool) -> str:
+    """One chat per combination, with identifiers of its own, so no record's owner mark makes
+    another's sender a known owner."""
+    snd, rcv, other = f"s{i}", f"r{i}", f"x{i}"
+    from_mark = {"yes": True, "no": False, "both": True}.get(o or "")
+    to = [_p(rcv, True if r else None)] + ([_p(snd)] if also else [])
+    members = [_p(rcv)]
+    if o == "both":
+        members.append(_p(snd, False))  # the chat says not the owner, the From says it is
+    if o == "no_other":
+        members.append(_p(other, True))
+    msg = model(
+        "InstantMessage",
+        one("From", _p(snd, from_mark)),
+        many("To", to),
+        field("Body", f"case {i}"),
+        ts_field("TimeStamp", T),
+        *S_COLUMNS[s],
+        id=f"m{i}",
+    )
+    return model(
+        "Chat",
+        field("Source", APP),
+        field("Id", f"chat{i}"),
+        many("Participants", members),
+        many("Messages", [msg], "InstantMessage"),
+        id=f"c{i}",
+    )
+
+
+@pytest.fixture(scope="module")
+def message_package(tmp_path_factory) -> Path:
+    chats = [_message_chat(i, *case) for i, case in enumerate(MESSAGE_CASES)]
+    path = tmp_path_factory.mktemp("sides") / "messages.ufdr"
+    return write_package(path, report_xml({"Chat": chats}))
+
+
+def test_every_message_combination_is_stored_as_the_table_says(message_package, tmp_path):
+    conn, payload = _import(message_package)
+    got = _messages(conn)
+    plain = _plain_expectations(message_package, tmp_path / "plain")
+    assert len(got) == len(MESSAGE_CASES) == 120
+    for i, case in enumerate(MESSAGE_CASES):
+        loc = f"Chat[{i + 1}]/Messages[1]"
+        direction, as_written, _row = want_message(*case)
+        sides = (f"s{i}", [f"r{i}", f"s{i}"] if case[3] else [f"r{i}"])
+        want = (direction, *sides) if as_written else (direction, None, [])
+        stored = got[loc]
+        assert (stored[0], stored[1], sorted(stored[2])) == (want[0], want[1], sorted(want[2])), (
+            case
+        )
+        # the import check's rules, restated from the same table, expect the same
+        p = plain[loc]
+        assert p["direction"] == direction, case
+        assert p["party"] == {"sender": want[1], "recipients": sorted(set(want[2]))}, case
+    # ufdr-check reads the package apart from the importer and finds no difference
+    assert ufdr_check.run(message_package).shareable["differences"] == 0
+    # every row of the table is met, and each disagreement is counted on the attention line
+    rows = [want_message(*c)[2] for c in MESSAGE_CASES]
+    assert set(rows) == {f"M{n}" for n in range(1, 15)}
+    counts = payload["counts"]
+    for counter, named in (
+        ("messages_direction_columns_disagree", {"M1"}),
+        ("messages_owner_marks_disagree", {"M2"}),
+        ("messages_sender_also_receiver", {"M3"}),
+        ("messages_direction_disagrees_with_owner_marks", {"M4", "M5", "M6"}),
+        ("messages_direction_only_in_status", {"M7", "M8"}),
+    ):
+        assert counts.get(counter, 0) == sum(x in named for x in rows), counter
+
+
+# ---------------------------------------------------------------- the call table
+
+D_COLUMNS = {
+    "in": [field("Direction", "Incoming")],
+    "out": [field("Direction", "Outgoing")],
+    "missed": [field("Direction", "Incoming"), field("Status", "Missed")],
+    "none": [],
+    "clash": [field("Direction", "Outgoing"), field("Type", "Incoming")],
+}
+MARKS = (None, True, False)
+
+
+def want_call(
+    d: str, layout: str, a: bool | None, b: bool | None
+) -> tuple[str, str | None, str | None, str]:
+    """(direction, caller, callee, the deciding row) by docs/ingest/sides.md. `layout`:
+    "roled" (Parties with Role From then To, marks a and b), "same" (one identifier on both
+    sides), or "unroled" (two parties with Role General, marks a and b)."""
+    stated = {"in": "incoming", "out": "outgoing", "missed": "missed", "none": "unknown",
+              "clash": "unknown"}[d]  # fmt: skip
+    if d == "clash":
+        return "unknown", None, None, "C1"
+    if layout == "unroled":
+        if a is True and b is True:
+            return "unknown", None, None, "C3"
+        owner = "p" if a is True else "q" if b is True else None
+        other = "q" if owner == "p" else "p"
+        if stated == "outgoing":
+            return ("outgoing", owner, other, "C8") if owner else ("outgoing", None, "p", "C10")
+        if stated in ("incoming", "missed"):
+            return (stated, other, owner, "C9") if owner else (stated, "p", None, "C11")
+        return "unknown", None, None, "C12"
+    if a is True and b is True:
+        return "unknown", None, None, "C2"
+    if layout == "same":
+        return "unknown", None, None, "C4"
+    if stated in ("incoming", "missed") and (a is True or b is False):
+        return "unknown", None, None, "C5"
+    if stated == "outgoing" and (b is True or a is False):
+        return "unknown", None, None, "C6"
+    return stated, "p", "q", "C7"
+
+
+CALL_CASES = list(itertools.product(D_COLUMNS, ("roled", "same", "unroled"), MARKS, MARKS))
+
+
+def _call_model(i: int, d: str, layout: str, a: bool | None, b: bool | None) -> str:
+    p, q = f"p{i}", (f"p{i}" if layout == "same" else f"q{i}")
+    roles = ("General", "General") if layout == "unroled" else ("From", "To")
+    return model(
+        "Call",
+        field("Source", APP),
+        ts_field("TimeStamp", T),
+        *D_COLUMNS[d],
+        many("Parties", [_p(p, a, roles[0]), _p(q, b, roles[1])]),
+        id=f"k{i}",
+    )
+
+
+def test_every_call_combination_is_stored_as_the_table_says(tmp_path):
+    path = write_package(
+        tmp_path / "calls.ufdr",
+        report_xml({"Call": [_call_model(i, *c) for i, c in enumerate(CALL_CASES)]}),
+    )
+    conn, payload = _import(path)
+    got = _calls(conn)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert len(got) == len(CALL_CASES) == 135
+    for i, case in enumerate(CALL_CASES):
+        loc = f"Call[{i + 1}]"
+        d, caller, callee, _row = want_call(*case)
+        ids = {"p": f"p{i}", "q": f"q{i}", None: None}
+        want = (d, ids[caller], ids[callee])
+        assert got[loc] == want, case
+        assert plain[loc]["direction"] == d, case
+        assert plain[loc]["party"] == {"caller": want[1], "callee": want[2]}, case
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    rows = [want_call(*c)[3] for c in CALL_CASES]
+    assert set(rows) == {f"C{n}" for n in range(1, 13)}
+    counts = payload["counts"]
+    for counter, named in (
+        ("calls_direction_columns_disagree", {"C1"}),
+        ("calls_owner_marks_disagree", {"C2", "C3"}),
+        ("calls_one_party_both_sides", {"C4"}),
+        ("calls_direction_disagrees_with_owner_marks", {"C5", "C6"}),
+    ):
+        assert counts.get(counter, 0) == sum(x in named for x in rows), counter
+    (table,) = [t for t in payload["tables"] if t["record_type"] == "Call"]
+    assert table["flag_counts"]["call_sides_disagree"] == sum(
+        x in {"C2", "C3", "C4", "C5", "C6"} for x in rows
+    )
+
+
+# ---------------------------------------------------------------- the shapes the scored check found
+
+
+def _shapes_package(path: Path) -> Path:
+    """Each shape of SHAPES_BASELINE.md (project files, run 2), with synthetic identifiers."""
+    me = "own-1"
+    chats = [
+        # G2: Line, Status Sent on a received message; the chat marks the owner's id
+        model("Chat", field("Source", "Line"), field("Id", "g2"),
+              many("Participants", [_p(me, True), _p("line-ann", False)]),
+              many("Messages", [model("InstantMessage", one("From", _p("line-ann")),
+                                      field("Body", "g2"), ts_field("TimeStamp", T),
+                                      field("Status", "Sent"), id="g2m")], "InstantMessage"),
+              id="cg2"),
+        # C: Threema, Status Sent alone, no From, To or members
+        model("Chat", field("Source", "Threema"),
+              many("Messages", [model("InstantMessage", field("Body", "c"),
+                                      ts_field("TimeStamp", T), field("Status", "Sent"),
+                                      id="cm")], "InstantMessage"), id="cc"),
+        # B: imo, the sender also in To
+        model("Chat", field("Source", "imo"), field("Id", "imo"),
+              many("Messages", [model("InstantMessage", one("From", _p("imo-bo", False)),
+                                      many("To", [_p("imo-bo", False)]), field("Body", "b"),
+                                      ts_field("TimeStamp", T), id="bm")], "InstantMessage"),
+              id="cb"),
+        # D: WhatsApp From marked not the owner, nothing else said
+        model("Chat", field("Source", "WhatsApp"), field("Id", "wa"),
+              many("Messages", [model("InstantMessage",
+                                      one("From", _p("0@s.whatsapp.net", False)),
+                                      field("Body", "d1"), ts_field("TimeStamp", T),
+                                      id="dm1")], "InstantMessage"), id="cd1"),
+        # D: Wickr, name-only From marked not the owner
+        model("Chat", field("Source", "Wickr Pro"), field("Id", "wk"),
+              many("Messages", [model("InstantMessage",
+                                      one("From", _p(None, False, name="Cy")),
+                                      field("Body", "d2"), ts_field("TimeStamp", T),
+                                      id="dm2")], "InstantMessage"), id="cd2"),
+    ]  # fmt: skip
+    # D: a top-level message whose From is marked the owner's and names no one
+    instant = [model("InstantMessage", field("Source", "Native Messages"),
+                     one("From", model("Party", field("IsPhoneOwner", "True", "Boolean"))),
+                     field("Body", "d3"), ts_field("TimeStamp", T), id="dm3")]  # fmt: skip
+    calls = [
+        # G1: Instagram, Role General, Outgoing, one party marked the owner's
+        model("Call", field("Source", "Instagram"), ts_field("TimeStamp", T),
+              field("Direction", "Outgoing"),
+              many("Parties", [_p("ig-other", False, "General"), _p("ig-me", True, "General")]),
+              id="g1"),
+        # B: Wickr, Incoming with the owner as From
+        model("Call", field("Source", "Wickr Pro"), ts_field("TimeStamp", T),
+              field("Direction", "Incoming"),
+              many("Parties", [_p("wk-me", True, "From"), _p("wk-di", False, "To")]), id="b1"),
+        # B: Discord, Incoming, one id on both sides, To marked not the owner's
+        model("Call", field("Source", "Discord"), ts_field("TimeStamp", T),
+              field("Direction", "Incoming"),
+              many("Parties", [_p("dc-1", False, "From"), _p("dc-1", False, "To")]), id="b2"),
+        # D: Instagram, Direction Incoming with Status Unknown (#297's call rule)
+        model("Call", field("Source", "Instagram"), ts_field("TimeStamp", T),
+              field("Direction", "Incoming"), field("Status", "Unknown"),
+              many("Parties", [_p("ig-x", False, "From"), _p("ig-me", True, "To")]), id="d4"),
+    ]  # fmt: skip
+    return write_package(path, report_xml({"Chat": chats, "InstantMessage": instant,
+                                           "Call": calls}))  # fmt: skip
+
+
+def test_the_shapes_the_scored_check_found_store_what_the_table_says(tmp_path):
+    path = _shapes_package(tmp_path / "shapes.ufdr")
+    conn, payload = _import(path)
+    msgs, calls = _messages(conn), _calls(conn)
+    assert msgs["Chat[1]/Messages[1]"] == ("unknown", None, [])  # G2: M4, was outgoing
+    assert msgs["Chat[2]/Messages[1]"][0] == "unknown"  # C: M7, was outgoing
+    assert msgs["Chat[3]/Messages[1]"] == ("unknown", None, [])  # B imo: M3
+    assert msgs["Chat[4]/Messages[1]"][:2] == ("incoming", "0@s.whatsapp.net")  # D: M12
+    assert msgs["Chat[5]/Messages[1]"][:2] == ("incoming", "Cy")  # D: M12, name-only
+    assert msgs["InstantMessage[1]"][0] == "outgoing"  # D: M11, the owner's mark alone
+    assert calls["Call[1]"] == ("outgoing", "ig-me", "ig-other")  # G1: C8, was callee = owner
+    assert calls["Call[2]"] == ("unknown", None, None)  # B Wickr: C5, was incoming
+    assert calls["Call[3]"] == ("unknown", None, None)  # B Discord: C4, was incoming
+    assert calls["Call[4]"][0] == "unknown"  # D: #297, Status Unknown is not "connected"
+    counts = payload["counts"]
+    assert counts["messages_direction_disagrees_with_owner_marks"] == 1
+    assert counts["messages_direction_only_in_status"] == 1
+    assert counts["messages_sender_also_receiver"] == 1
+    assert counts["calls_direction_disagrees_with_owner_marks"] == 1
+    assert counts["calls_one_party_both_sides"] == 1
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    # the import check's rules expect the same
+    plain = _plain_expectations(path, tmp_path / "plain")
+    for loc, (d, *_rest) in {**msgs, **calls}.items():
+        want = plain[loc]
+        assert want["direction"] == d or d in (want.get("alternatives") or {}), loc

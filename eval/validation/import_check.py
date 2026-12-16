@@ -83,7 +83,8 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.2.0"  # 1.2.0: sweep, per-app hand read and number forms (UFDR and LEAPP)
+VERSION = "1.2.1"  # 1.2.0: sweep, per-app hand read and number forms (UFDR and LEAPP)
+# 1.2.1: import_rules restated from the sides table (docs/ingest/sides.md)
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (

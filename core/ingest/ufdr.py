@@ -63,10 +63,10 @@ from core.ingest.cellebrite_common import (
     _Writer,
     coverage_payload,
     is_forwarded_label,
+    message_sides_disagree,
     norm,
     parse_time,
     party_key,
-    stated_message_direction,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -79,8 +79,10 @@ IMPORTER_NAME = "ufdr"
 # call kinds skipped and disagreeing direction columns read as no direction (shared mapper).
 # 0.4.3: a To naming only the owner, with no identifier, stores no receivers instead of the chat's
 # other members, and a chat member with the sender's identifier is never a receiver (shared
-# mapper; F1 and F2 of the scored import check).
-IMPORTER_VERSION = "0.4.3"
+# mapper; F1 and F2 of the scored import check). 0.4.4: shared mapper (cellebrite 0.4.4): the
+# sides table, docs/ingest/sides.md; the record's own and its chat's owner marks on the sender
+# are read together (sender_owner).
+IMPORTER_VERSION = "0.4.4"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -698,27 +700,48 @@ def _row(
 _RECEIVER_ROLES = ("to", "cc", "bcc")
 
 
-def _owner_marks_disagree(
+def _sender_owner(
     m: _Model, chat: _Model | None, senders: list[Party], app: str, *own: str
-) -> bool:
-    """True when the message's sender is marked IsPhoneOwner true and false for one identifier
-    (compared as party_key compares two parties of one record in `app`), across the message's
-    own parties (`own` party fields) and its chat's members (a TikTok message on the public
-    Android 13 phone: its From says false, its chat says true)."""
-    if not senders or senders[0].identifier is None:
-        return False
-    key = party_key(senders[0].identifier, app)
+) -> str | None:
+    """What the record says about whether its sender is the phone's owner
+    (docs/ingest/sides.md): the IsPhoneOwner marks on the sender's identifier (compared as
+    party_key compares two parties of one record in `app`) across the message's own parties
+    (`own` party fields) and its chat's members: "both" when marked true and false (a TikTok
+    message on the public Android 13 phone: its From says false, its chat says true), "yes" or
+    "no" when marked one way; with no mark on the sender, "no" when another identifier there is
+    marked as the owner's (a received Line message on the public Android 12 phone whose Status
+    says Sent); else None."""
     said: set[bool] = set()
-    models = m.models(*own) + (chat.models("participants") if chat else [])
-    for x in models:
-        if party_key(x.text("identifier"), app) != key:
-            continue
+    # the sender's own entries say it even when they name no one by an identifier (a From of
+    # only the owner's mark, or a name)
+    for x in m.models("from") + [y for y in m.models(*own)
+                                 if (y.text("role") or "").lower() == "from"]:  # fmt: skip
         mark = (x.text("isphoneowner") or "").lower()
         if mark in _TRUE:
             said.add(True)
         elif mark in _FALSE:
             said.add(False)
-    return said == {True, False}
+    if not senders or senders[0].identifier is None:
+        return "both" if said == {True, False} else ("yes" if True in said else
+                                                      "no" if said else None)  # fmt: skip
+    key = party_key(senders[0].identifier, app)
+    other_owner = False
+    models = m.models(*own) + (chat.models("participants") if chat else [])
+    for x in models:
+        mark = (x.text("isphoneowner") or "").lower()
+        ident = x.text("identifier")
+        if ident is None or party_key(ident, app) != key:
+            other_owner = other_owner or (ident is not None and mark in _TRUE)
+            continue
+        if mark in _TRUE:
+            said.add(True)
+        elif mark in _FALSE:
+            said.add(False)
+    if said == {True, False}:
+        return "both"
+    if said:
+        return "yes" if True in said else "no"
+    return "no" if other_owner else None
 
 
 def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
@@ -739,12 +762,9 @@ def _party(m: _Model) -> Party | None:
     if ident is None and name is None:
         return None
     role = (m.text("role") or "").lower()
-    return Party(
-        ident,
-        name,
-        (m.text("isphoneowner") or "").lower() in _TRUE,
-        role if role in ("from", "to") else None,
-    )
+    mark = (m.text("isphoneowner") or "").lower()
+    return Party(ident, name, mark in _TRUE, role if role in ("from", "to") else None,
+                 not_owner=mark in _FALSE)  # fmt: skip
 
 
 def _parties(models: list[_Model]) -> Iterator[tuple[Party, str]]:
@@ -2010,13 +2030,13 @@ class _RecordMapper:
         if app is None:
             self._app_not_stated(table, locator, holders)
         own = ("from", "to", "parties")
-        disagree = _owner_marks_disagree(m, chat, senders, app or "unknown", *own)
+        owner = _sender_owner(m, chat, senders, app or "unknown", *own)
         values: dict[str, Cell] = {
             "app": app,
             "chat_id": chat.text(*CHAT_ID_FIELDS) if chat else None,
             # read only for a chat with no id and no members: its messages are one thread
             "chat_record": locator.split("/", 1)[0] if chat is not None else None,
-            "owner_marks_disagree": "1" if disagree else None,
+            "sender_owner": owner,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -2035,16 +2055,17 @@ class _RecordMapper:
             self._note_ident(locator, m)
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties"))  # fmt: skip
-        self._flag_owner_marks(table, row)
+        self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
 
-    def _flag_owner_marks(self, table: str, row: _ModelRow) -> None:
-        """List a message the mapper leaves with no direction because its owner marks disagree
-        (one with a stated direction keeps it and is not listed); through _flag, so a copy
-        dropped as held twice is taken back out of the count."""
-        if row.text("owner_marks_disagree") and stated_message_direction(row)[0] is None:
-            self._flag(table, "owner_marks_disagree", row.locator)
+    def _flag_sides(self, table: str, row: _ModelRow) -> None:
+        """List a message the mapper stores with no side and direction unknown because its
+        statements disagree (message_sides_disagree), under the reason; through _flag, so a
+        copy dropped as held twice is taken back out of the count."""
+        why = message_sides_disagree(row)
+        if why is not None:
+            self._flag(table, why, row.locator)
 
     def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
         """A record that names no app but gives a service id (ServiceIdentifier, such as
@@ -2093,10 +2114,10 @@ class _RecordMapper:
                 counterpart.append(p)
         # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
         own = ("from", "to", "parties", "participants")
-        disagree = _owner_marks_disagree(m, None, senders, m.text("source") or "SMS", *own)
+        owner = _sender_owner(m, None, senders, m.text("source") or "SMS", *own)
         values: dict[str, Cell] = {
             "app": m.text("source"),
-            "owner_marks_disagree": "1" if disagree else None,
+            "sender_owner": owner,
             "body": m.raw(*BODY_FIELDS),
             "ts": self._time(table, m, locator, TS_FIELDS),
             "direction": m.text("direction"),
@@ -2110,7 +2131,7 @@ class _RecordMapper:
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties", "participants"))  # fmt: skip
-        self._flag_owner_marks(table, row)
+        self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
 
@@ -2447,6 +2468,8 @@ def _table_dict(tc: TableCoverage, rd: _RecordMapper) -> dict[str, object]:
     d["unknown_columns"] = rd.unknown_fields.get(tc.name, [])
     d["record_type"] = tc.name
     d["flag_counts"] = dict(rd.flag_counts.get(tc.name, {}))
+    if tc.flag_counts["call_sides_disagree"]:  # kept by the shared mapper, not the reader
+        d["flag_counts"]["call_sides_disagree"] = tc.flag_counts["call_sides_disagree"]
     return d
 
 

@@ -27,6 +27,13 @@ Rules, field by field:
   Any other form is not checked (the importer may read a day/month order the package states).
 - party: a party is a model with an Identifier or a Name (stripped); an account is stored under
   its Identifier, else its Name. Its role is its Role field, lower case.
+  - Sides and direction of messages and calls: the tables of docs/ingest/sides.md, restated
+    here from that page (rows M1-M14 and C1-C12, named in the code below), not from the
+    importer. In short: a record whose statements disagree (direction columns, owner marks,
+    the sender also a receiver, one call party on both sides, a stated direction against the
+    owner's marks) has direction unknown and no side; a direction only Status states counts
+    only beside an owner mark saying the same; else the stated direction, else the one the
+    owner's marks give.
   - Message sender: the first party of From, then of Parties with role From (a top-level SMS or
     MMS also reads Participants). Recipients: To and Parties with role To, Cc or Bcc. When the
     record has such a model but none is a party (a To that is only IsPhoneOwner, with no
@@ -35,36 +42,25 @@ Rules, field by field:
     both have an Identifier and the two are the same (on the phone's own messaging, PHONE_APPS,
     a number by its digits with the 1 of a +1 eleven-digit number dropped, an e-mail in lower
     case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
-    party of no role (the counterpart):
-    the first such party not marked IsPhoneOwner is a recipient of an outgoing message and the
-    sender of an incoming one that names none.
-  - Call: caller = first party of From, then Parties with role From; callee = first of To, then
-    Parties with role To. A call with neither, but with parties of any other role, gives them to
-    the caller side when the call is incoming or missed and to the callee side when outgoing;
-    with no direction, to neither.
-- direction (message): the first of Direction, Folder, Status whose first word (lower case)
-  states one: incoming, received, inbox, in / outgoing, sent, outbox, out (for Status only
-  received, incoming / sent, outgoing). A message's Type is not read for its direction (its
-  Type is the kind of message, Sms or Mms). Else outgoing when the sender is the phone's owner,
-  incoming when there is a sender and a recipient is the owner, else unknown (also unknown,
-  with no alternative, when the record's parties and its chat's Participants mark the sender's
-  Identifier IsPhoneOwner both true and false), with the owner
-  as the importer has met it by this record (Owners): a UserAccount's app and identifier (its
-  Username, else its first UserID entry, else its first other entry), a party this record marks
-  IsPhoneOwner, or one an earlier record marks on a sender, recipient, caller or callee side.
-  When that leaves it unknown but a mark elsewhere in the file could make a side the owner, each
-  direction such a mark allows is accepted, and the record counted as weakly checked. Without
-  `owners`, a direction only other records could settle is not checked.
-- direction (call): Direction, Type and Status read together; a call kind (Voice, Video,
-  FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states incoming,
-  outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming: unknown.
-  Outgoing: outgoing. Missed, or incoming beside a value starting (spaces, dashes and
-  underscores removed) missed, rejected, declined, notestablished, unanswered, notanswered or
-  noanswer: missed, unless a value starts established, answered, connected or accepted (and not
-  answeredelsewhere or answeredexternally): unknown. Incoming beside blocked, voicemail,
-  answeredelsewhere or answeredexternally: unknown. Incoming beside any value other than
-  incoming, received, established, answered, connected or accepted: unknown. Incoming: incoming.
-  Nothing stated: unknown.
+    party of no role (the counterpart): the first such party not marked IsPhoneOwner is a
+    recipient of an outgoing message and the sender of an incoming one that names none.
+  - The owner as the importer has met it by a record (Owners): a UserAccount's app and
+    identifier (its Username, else its first UserID entry, else its first other entry), or a
+    party an earlier record, not one whose statements disagree, marks IsPhoneOwner on a sender,
+    recipient, caller or callee side. When the direction is left to the owner's marks (M7,
+    M12-M14) and a mark elsewhere in the file could make a side the owner, each direction such a
+    mark allows is accepted, and the record counted as weakly checked. Without `owners`, a
+    direction only other records could settle is not checked.
+  - Call direction columns: Direction, Type and Status read together; a call kind (Voice,
+    Video, FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states
+    incoming, outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming:
+    the columns disagree (C1). Outgoing: outgoing. Missed, or incoming beside a value starting
+    (spaces, dashes and underscores removed) missed, rejected, declined, notestablished,
+    unanswered, notanswered or noanswer: missed, unless a value starts established, answered,
+    connected or accepted (and not answeredelsewhere or answeredexternally): the columns
+    disagree (C1). Incoming beside blocked, voicemail, answeredelsewhere or answeredexternally:
+    unknown. Incoming beside any value other than incoming, received, established, answered,
+    connected or accepted: unknown. Incoming: incoming. Nothing stated: unknown.
 - duration (call): Duration stripped; blank or absent is None (never 0); whole seconds; or
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
@@ -183,6 +179,7 @@ def party(m: dict[str, Any]) -> dict[str, Any] | None:
         "ident": ident,
         "name": name,
         "owner": (text(f, "isphoneowner") or "").lower() in _TRUE,
+        "not_owner": (text(f, "isphoneowner") or "").lower() in {"false", "0", "no"},
         "role": (text(f, "role") or "").lower(),
     }
 
@@ -255,7 +252,9 @@ def duration(fields: dict[str, Any]) -> int | None:
 
 
 def message_direction(fields: dict[str, Any]) -> str | None:
-    """The direction the record states, or None."""
+    """The direction Direction, Folder and Status state read together (docs/ingest/sides.md,
+    S): "unknown" when one says sent and another received, else the one stated, else None."""
+    said = set()
     for name in ("direction", "folder", "status"):
         v = text(fields, name)
         if v is None:
@@ -263,10 +262,22 @@ def message_direction(fields: dict[str, Any]) -> str | None:
         w = first_word(v)
         ins, outs = (STATUS_IN, STATUS_OUT) if name == "status" else (MSG_IN, MSG_OUT)
         if w in ins:
-            return "incoming"
-        if w in outs:
-            return "outgoing"
-    return None
+            said.add("incoming")
+        elif w in outs:
+            said.add("outgoing")
+    if len(said) > 1:
+        return "unknown"
+    return next(iter(said), None)
+
+
+def status_alone(fields: dict[str, Any]) -> bool:
+    """Only the Status states the message's direction (docs/ingest/sides.md, rows M7 and M8)."""
+    for name in ("direction", "folder"):
+        v = text(fields, name)
+        if v is not None and first_word(v) in MSG_IN | MSG_OUT:
+            return False
+    v = text(fields, "status")
+    return v is not None and first_word(v) in STATUS_IN | STATUS_OUT
 
 
 def _connected(v: str) -> bool:
@@ -274,29 +285,34 @@ def _connected(v: str) -> bool:
     return s.startswith(CONNECTED_STATUS) and not s.startswith(NOT_PUT_THROUGH)
 
 
-def call_direction(fields: dict[str, Any]) -> str:
+def call_reading(fields: dict[str, Any]) -> tuple[str, bool]:
+    """(direction, whether the columns disagree: row C1 of docs/ingest/sides.md)."""
     values = [v for n in ("direction", "type", "status") if (v := text(fields, n)) is not None]
     values = [v for v in values if squeezed(v) not in CALL_KINDS]
     said = {v: CALL_WORDS.get(first_word(v)) for v in values}
     ins = [v for v in values if said[v] == "incoming"]
     outs = [v for v in values if said[v] == "outgoing"]
     if ins and outs:
-        return "unknown"
+        return "unknown", True
     if outs:
-        return "outgoing"
+        return "outgoing", False
     missed = [
         v for v in values if said[v] == "missed" or (ins and squeezed(v).startswith(NOT_ANSWERED))
     ]
     if missed:
-        return "unknown" if any(_connected(v) for v in values) else "missed"
+        return ("unknown", True) if any(_connected(v) for v in values) else ("missed", False)
     if ins:
         others = [v for v in values if said[v] != "incoming"]
         if any(squeezed(o).startswith(NOT_PUT_THROUGH) for o in others):
-            return "unknown"
+            return "unknown", False
         if any(squeezed(o) not in CONNECTED for o in others):
-            return "unknown"
-        return "incoming"
-    return "unknown"
+            return "unknown", False
+        return "incoming", False
+    return "unknown", False
+
+
+def call_direction(fields: dict[str, Any]) -> str:
+    return call_reading(fields)[0]
 
 
 # ---------------------------------------------------------------- records
@@ -417,6 +433,8 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
         if r["locator"] in skip:
             continue
         chat = chats.get(r["locator"].split("/", 1)[0]) if "/" in r["locator"] else None
+        if sides_disagree(r, chat):
+            continue  # a record that contradicts itself gives no owner mark
         sender, recips, _counterpart = _sides(r, chat)
         app = message_app(r, chat)
         saw(app, ([sender] if sender else []) + recips + unread_to_owner_members(r, chat),
@@ -458,31 +476,79 @@ def is_sender(member: dict[str, Any], sender: dict[str, Any], app: str) -> bool:
     return False
 
 
-def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
-    """The sender's Identifier marked IsPhoneOwner true and false across the record's From, To
-    and Parties (a top-level SMS or MMS also its Participants) and its chat's Participants."""
+_FALSE = {"false", "0", "no"}
+
+
+def _mark(m: dict[str, Any]) -> bool | None:
+    """A model's IsPhoneOwner: True, False, or None when not said."""
+    v = (text(m.get("fields") or {}, "isphoneowner") or "").lower()
+    return True if v in _TRUE else False if v in _FALSE else None
+
+
+def _roled(row: dict[str, Any], roles: set[str]) -> list[dict[str, Any]]:
+    """Models of the record's Parties (a top-level SMS or MMS also Participants) with a role."""
+    roled_in = ("parties", "participants") if is_top_sms(row) else ("parties",)
+    return [m for m in model_list(row, *roled_in)
+            if (text(m.get("fields") or {}, "role") or "").lower() in roles]  # fmt: skip
+
+
+def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None:
+    """O of docs/ingest/sides.md: "yes", "no", "both" or None. The marks of every From model
+    (and Parties with role From), even one naming no one; then those on the sender's identifier
+    across the record's own From, To and Parties (a top-level SMS or MMS also Participants) and
+    its chat's members. With no mark on the sender, "no" when another identifier there is
+    marked as the owner's (a sender with an identifier only)."""
+    said: set[bool] = set()
+    for m in model_list(row, "from") + _roled(row, {"from"}):
+        if (v := _mark(m)) is not None:
+            said.add(v)
+    sender = _sides(row, chat, marks=False)[0]
+    if sender is not None and sender["ident"] is not None:
+        app = message_app(row, chat)
+        k = member_key(sender["ident"], app)
+        own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
+            "from", "to", "parties")  # fmt: skip
+        other_owner = False
+        for m in model_list(row, *own) + (model_list(chat, "participants") if chat else []):
+            ident = text(m.get("fields") or {}, "identifier")
+            if ident is None or member_key(ident, app) != k:
+                other_owner = other_owner or (ident is not None and _mark(m) is True)
+                continue
+            if (v := _mark(m)) is not None:
+                said.add(v)
+        if not said and other_owner:
+            return "no"
+    if said == {True, False}:
+        return "both"
+    return ("yes" if True in said else "no") if said else None
+
+
+def sender_also_receiver(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
+    """The sender's identifier is a written To party's (docs/ingest/sides.md, row M3)."""
     sender = _sides(row, chat, marks=False)[0]
     if sender is None or sender["ident"] is None:
         return False
     app = message_app(row, chat)
-    key = member_key(sender["ident"], app)
-    said = set()
-    own = (
-        ("from", "to", "parties", "participants") if is_top_sms(row) else ("from", "to", "parties")
-    )
-    models = model_list(row, *own)
-    models += model_list(chat, "participants") if chat else []
-    for m in models:
-        f = m.get("fields") or {}
-        ident = text(f, "identifier")
-        if ident is None or member_key(ident, app) != key:
-            continue
-        mark = (text(f, "isphoneowner") or "").lower()
-        if mark in _TRUE:
-            said.add(True)
-        elif mark in {"false", "0", "no"}:
-            said.add(False)
-    return said == {True, False}
+    to = parties(row, "to") + [p for m in _roled(row, _RECEIVER_ROLES) if (p := party(m))]
+    return any(p["ident"] is not None and is_sender(p, sender, app) for p in to)
+
+
+def sides_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None:
+    """Rows M1-M6 of docs/ingest/sides.md: why the message's statements disagree, or None."""
+    stated = message_direction(row.get("fields") or {})
+    if stated == "unknown":
+        return "direction_columns_disagree"  # M1
+    o = sender_owner(row, chat)
+    if o == "both":
+        return "owner_marks_disagree"  # M2
+    if sender_also_receiver(row, chat):
+        return "sender_also_receiver"  # M3
+    r = to_marked_owner(row)
+    if stated == "outgoing" and (o == "no" or (o is None and r)):
+        return "direction_disagrees_with_owner_marks"  # M4, M5
+    if stated == "incoming" and o == "yes" and not r:
+        return "direction_disagrees_with_owner_marks"  # M6
+    return None
 
 
 def _sides(
@@ -517,12 +583,9 @@ def _sides(
     elif participants and sender:
         app = message_app(row, chat)
         recips = [p for p in participants if not is_sender(p, sender, app)]
-        if (
-            marks
-            and any(p["owner"] for p in participants if is_sender(p, sender, app))
-            and not owner_marks_disagree(row, chat)
-        ):
+        if marks and any(p["owner"] for p in participants if is_sender(p, sender, app)):
             # a member that is the sender and marked as the owner's makes the sender the owner
+            # (a record whose marks disagree is decided before this is read: sides_disagree)
             sender = {**sender, "owner": True}
     else:
         recips = []
@@ -582,13 +645,26 @@ def message(
     incoming as such a mark allows) to the parties the message should have with it: the check
     accepts any of them and counts the record as weakly checked."""
     m = _message(row, chat, own)
-    if own is None or m["direction"] != "unknown" or owner_marks_disagree(row, chat):
-        return m
+    if own is None or m["direction"] == "outgoing" or sides_disagree(row, chat):
+        return m  # M1-M6, or the owner said or known to have sent it
+    f = row.get("fields") or {}
+    stated = message_direction(f)
+    if stated and not status_alone(f):
+        return m  # M9, M10: stated
+    if stated == "incoming":
+        return m  # M8: only R or O settle it, both read from this record
+    # M7, M12-M14: an owner the importer met another way (a mark elsewhere) may make it the
+    # sender's (M11) or, with nothing stated, a receiver's (M13)
     sender, recips, _counterpart = _sides(row, chat)
-    alts = {"unknown": m["party"]}
+    alts = {m["direction"]: m["party"]}
     if sender and own.possible(sender):
         alts["outgoing"] = _message(row, chat, own, force="outgoing")["party"]
-    if sender and any(own.possible(p) for p in recips):
+    if (
+        stated is None
+        and m["direction"] == "unknown"
+        and sender
+        and any(own.possible(p) for p in recips)
+    ):
         alts["incoming"] = _message(row, chat, own, force="incoming")["party"]
     if len(alts) > 1:
         m["alternatives"] = alts
@@ -601,6 +677,8 @@ def _message(
     own: Owners | None,
     force: str | None = None,
 ) -> dict[str, Any]:
+    """The message table of docs/ingest/sides.md, rows in order (`force`: a direction an
+    owner mark elsewhere allows, for `message`'s alternatives)."""
     f = row.get("fields") or {}
     app = message_app(row, chat)
     order = tuple(row.get("order") or ())
@@ -610,19 +688,37 @@ def _message(
             return True
         return own is not None and own.known_before((slug(app), p["ident"]), order)
 
-    sender, recips, counterpart = _sides(row, chat)
+    body = raw(f, *BODY)
+    common = {"app": app, "text": body if body is not None else "", **time(f, TS)}
+    if force is None and sides_disagree(row, chat):
+        # M1-M6: the record contradicts itself, so no direction and no side
+        return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
 
-    direction: str = force or message_direction(f) or ""
-    if not direction and owner_marks_disagree(row, chat):
-        direction = "unknown"  # the package contradicts itself: no side is guessed
-    if not direction:
-        if sender and is_owner(sender):
-            direction = "outgoing"
-        elif sender and (to_marked_owner(row) or any(is_owner(p) for p in recips)):
-            direction = "incoming"
-        else:
-            # with the phone's own accounts known, no owner on either side reads as unknown
-            direction = "unknown" if own is not None else NOT_CHECKED
+    sender, recips, counterpart = _sides(row, chat)
+    stated = message_direction(f)
+    o = sender_owner(row, chat)
+    r = to_marked_owner(row)
+    unsettled = "unknown" if own is not None else NOT_CHECKED
+    direction: str
+    if force:
+        direction = force
+    elif stated and status_alone(f):
+        if stated == "outgoing":  # M7 unless the owner is said or known to have sent it
+            known = o == "yes" or bool(sender and is_owner(sender))
+            direction = "outgoing" if known else unsettled
+        else:  # M8 unless marked not the owner's, or the To carries the owner's mark
+            direction = "incoming" if o == "no" or r else "unknown"
+    elif stated:
+        direction = stated  # M9, M10
+    elif o == "yes" or (sender and is_owner(sender)):
+        direction = "outgoing"  # M11
+    elif o == "no":
+        # M12; without the owner's accounts, a sender that may be a known owner is M11's
+        direction = "incoming" if own is not None or not sender else NOT_CHECKED
+    elif sender and (r or any(is_owner(p) for p in recips)):
+        direction = "incoming"  # M13
+    else:
+        direction = unsettled  # M14: with the owner's accounts known, unknown
 
     party_value: Any
     sender_id = account(sender) if sender else None
@@ -637,14 +733,7 @@ def _message(
             elif direction == "incoming" and sender_id is None:
                 sender_id = account(other[0])
         party_value = {"sender": sender_id, "recipients": sorted(set(recip_ids))}
-    body = raw(f, *BODY)
-    return {
-        "app": app,
-        "text": body if body is not None else "",
-        "direction": direction,
-        "party": party_value,
-        **time(f, TS),
-    }
+    return {**common, "direction": direction, "party": party_value}
 
 
 def copy_key(ident: str | None) -> str | None:
@@ -674,9 +763,11 @@ def record_state(row: dict[str, Any]) -> str | None:
     return None if state is None else state.strip().lower()
 
 
-def _call_sides(
-    row: dict[str, Any], direction: str
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _call_parties(
+    row: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """A call's callers (From, Parties with role From), callees (To, Parties with role To) and
+    parties with no From or To role."""
     frm = parties(row, "from")
     to = parties(row, "to")
     unroled = []
@@ -687,17 +778,53 @@ def _call_sides(
             to.append(p)
         else:
             unroled.append(p)
-    if unroled and not frm and not to:
-        if direction in ("incoming", "missed"):
-            frm = unroled
-        elif direction == "outgoing":
-            to = unroled
-    return (frm[0] if frm else None), (to[0] if to else None)
+    return frm, to, unroled
+
+
+def call_sides_disagree(row: dict[str, Any]) -> str | None:
+    """Rows C1-C6 of docs/ingest/sides.md: why the call's statements disagree, or None."""
+    direction, columns = call_reading(row.get("fields") or {})
+    if columns:
+        return "direction_columns_disagree"  # C1
+    frm, to, unroled = _call_parties(row)
+    if any(p["owner"] for p in frm) and any(p["owner"] for p in to):
+        return "owner_marks_disagree"  # C2
+    if not frm and not to and sum(p["owner"] for p in unroled) > 1:
+        return "owner_marks_disagree"  # C3
+    if frm and to and frm[0]["ident"] is not None and frm[0]["ident"] == to[0]["ident"]:
+        return "one_party_both_sides"  # C4
+    if direction in ("incoming", "missed") and (
+        any(p["owner"] for p in frm) or (to and all(p["not_owner"] for p in to))
+    ):
+        return "direction_disagrees_with_owner_marks"  # C5
+    if direction == "outgoing" and (
+        any(p["owner"] for p in to) or (frm and all(p["not_owner"] for p in frm))
+    ):
+        return "direction_disagrees_with_owner_marks"  # C6
+    return None
+
+
+def _call_sides(
+    row: dict[str, Any], direction: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Caller and callee by rows C7-C12 (none on a call rows C1-C6 decide)."""
+    if call_sides_disagree(row):
+        return None, None
+    frm, to, unroled = _call_parties(row)
+    if frm or to or not unroled:
+        return (frm[0] if frm else None), (to[0] if to else None)  # C7
+    owners = [p for p in unroled if p["owner"]]
+    others = [p for p in unroled if not p["owner"]]
+    if direction == "outgoing":
+        return (owners[0], next(iter(others), None)) if owners else (None, unroled[0])  # C8, C10
+    if direction in ("incoming", "missed"):
+        return (next(iter(others), None), owners[0]) if owners else (unroled[0], None)  # C9, C11
+    return None, None  # C12
 
 
 def call(row: dict[str, Any]) -> dict[str, Any]:
     f = row.get("fields") or {}
-    direction = call_direction(f)
+    direction = "unknown" if call_sides_disagree(row) else call_direction(f)
     caller, callee = _call_sides(row, direction)
     return {
         "app": text(f, "source") or "unknown",

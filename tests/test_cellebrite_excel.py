@@ -348,8 +348,9 @@ PA_SMS_HEADER = [
 
 
 def _pa_row(number, party, serial, time, direction, body, path):
+    folder = "Sent" if direction == "Outgoing" else "Inbox"  # a sent message is never in Inbox
     return [
-        number, party, serial, time, "", direction, "", "", "", "", "Inbox", "Read", "", "",
+        number, party, serial, time, "", direction, "", "", "", "", folder, "Read", "", "",
         body, "", "", f"Phone.zip/{path}/mmssms.db : 0x1F00 (Table: sms, Size: 4096 bytes)",
         "", "",
     ]  # fmt: skip

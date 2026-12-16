@@ -49,7 +49,10 @@ from core.ingest.cellebrite_common import is_forwarded_label
 
 # 0.4.0: an incoming call whose Type or Status says it was not answered is checked as missed.
 # 0.4.2: a message whose owner marks disagree for its sender is checked as direction unknown.
-CHECK_VERSION = "0.4.2"
+# 0.5.0: the sides table (docs/ingest/sides.md): a message or call whose statements about its
+# sides disagree is checked as direction unknown with no side; parties with no role are placed
+# by the owner's mark.
+CHECK_VERSION = "0.5.0"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -186,6 +189,11 @@ class _Frame:
     # (holder, identifier, says owner) of each party with an identifier and IsPhoneOwner written
     # true or false (not empty), for the owner-marks ruling
     marks: list[tuple[str, str, bool]] = field(default_factory=list)
+    # IsPhoneOwner true/false on each From party (or party with Role From), even one naming no
+    # one: what the sender's own entries say
+    from_marks: list[bool] = field(default_factory=list)
+    # each party's (identifier, says not the owner): IsPhoneOwner written false, by field
+    not_owner: dict[str, list[tuple[str | None, str, bool]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -234,6 +242,7 @@ class MessageRec:
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
     marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
+    from_marks: tuple[bool, ...] = ()  # _Frame.from_marks
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
@@ -260,6 +269,16 @@ class CallRec:
     sender: str | None
     recipient: str | None
     state: str | None
+    # the owner's mark on the stated caller and callee, and the parties with no role, as
+    # (identifier, else name; says IsPhoneOwner), in the order written
+    sender_owner: bool = False
+    recipient_owner: bool = False
+    unroled: tuple[tuple[str, bool], ...] = ()
+    # the stated caller and callee written IsPhoneOwner false
+    sender_not_owner: bool = False
+    recipient_not_owner: bool = False
+    sender_ident: str | None = None
+    recipient_ident: str | None = None
 
 
 @dataclass
@@ -556,9 +575,12 @@ class Tally:
         if parent is not None and (f.type == "Party" or holder in PARTY_HOLDERS):
             ident = _text(f.fields.get("identifier"))
             name = _text(f.fields.get("name"))
+            role = (_text(f.fields.get("role")) or "").lower()
+            said = (_text(f.fields.get("isphoneowner")) or "").lower()
+            if (holder == "from" or role == "from") and (said in _TRUE or said in _FALSE):
+                parent.from_marks.append(said in _TRUE)
             if ident is not None or name is not None:
-                role = (_text(f.fields.get("role")) or "").lower()
-                said = (_text(f.fields.get("isphoneowner")) or "").lower()
+                parent.not_owner.setdefault(holder, []).append((ident, role, said in _FALSE))
                 owner = said in _TRUE
                 parent.parties.setdefault(holder, []).append((ident, name, role, owner))
                 if ident is not None and (owner or said in _FALSE):
@@ -684,6 +706,7 @@ class Tally:
                 _first_raw(f.fields, (n,)) for n in ("source", "direction", "folder", "status")
             ),
             marks=tuple(f.marks),
+            from_marks=tuple(f.from_marks),
         )
 
     def _finish(self) -> None:
@@ -711,11 +734,14 @@ class Tally:
         self._repeat(f)
         frm = list(f.parties.get("from", []))
         to = list(f.parties.get("to", []))
+        unroled = []
         for p in f.parties.get("parties", []):
             if p[2] == "from":
                 frm.append(p)
             elif p[2] == "to":
                 to.append(p)
+            else:
+                unroled.append(((p[0] or p[1] or ""), p[3]))
         self.calls[f.locator] = CallRec(
             locator=f.locator,
             model_id=f.attrs.get("id"),
@@ -726,6 +752,13 @@ class Tally:
             sender=(frm[0][0] or frm[0][1]) if frm else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
+            sender_owner=any(p[3] for p in frm),
+            recipient_owner=any(p[3] for p in to),
+            unroled=tuple(unroled),
+            sender_not_owner=_every_marked_not_owner(f, "from"),
+            recipient_not_owner=_every_marked_not_owner(f, "to"),
+            sender_ident=frm[0][0] if frm else None,
+            recipient_ident=to[0][0] if to else None,
         )
 
     # driving -------------------------------------------------------------
@@ -915,6 +948,68 @@ def call_direction(x: CallRec) -> str | None:
     return "incoming"
 
 
+def _every_marked_not_owner(f: _Frame, side: str) -> bool:
+    """Every party on one side of a call (its From or To, or Parties with that role) is marked
+    IsPhoneOwner false, and there is at least one (docs/ingest/sides.md, row C5/C6: a group
+    call's other callees carry the mark; only a side with none left for the owner disagrees)."""
+    marks = [
+        no
+        for h in (side, "parties")
+        for _i, r, no in f.not_owner.get(h, [])
+        if h == side or r == side
+    ]
+    return bool(marks) and all(marks)
+
+
+def call_columns_disagree(x: CallRec) -> bool:
+    """A call's Direction, Type and Status state two directions: Outgoing beside Incoming or
+    Received, or missed (or an Incoming call not answered) beside a status saying it connected
+    (docs/ingest/sides.md)."""
+    written = [x.direction, *x.answered]
+    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
+    squeezed = [_squeeze(v) for v in values]
+    if "outgoing" in said:
+        return "incoming" in said
+    connected = any(
+        v.startswith(_CONNECTED_PREFIXES) and not v.startswith(_NOT_PUT_THROUGH) for v in squeezed
+    )
+    missed = "missed" in said or (
+        "incoming" in said and any(v.startswith(_UNANSWERED_STATUS) for v in squeezed)
+    )
+    return missed and connected
+
+
+def call_sides(x: CallRec) -> tuple[str, str | None, str | None] | None:
+    """The call table of docs/ingest/sides.md, read apart from the importer: (direction,
+    caller, callee) when the call's statements disagree (no side, direction unknown) or its
+    parties have no role (each placed by the owner's mark and the direction); None when the
+    stated caller and callee are compared as written."""
+    stated = call_direction(x)
+    disagree = call_columns_disagree(x) or (x.sender_owner and x.recipient_owner)
+    roled = x.sender is not None or x.recipient is not None
+    if not roled and sum(o for _p, o in x.unroled) > 1:
+        disagree = True
+    if x.sender_ident is not None and x.sender_ident == x.recipient_ident:
+        disagree = True  # one identifier on both sides
+    if (x.sender_owner or x.recipient_not_owner) and stated in ("incoming", "missed"):
+        disagree = True
+    if (x.recipient_owner or x.sender_not_owner) and stated == "outgoing":
+        disagree = True
+    if disagree:
+        return "unknown", None, None
+    if roled or not x.unroled:
+        return None
+    owners = [p for p, o in x.unroled if o]
+    others = [p for p, o in x.unroled if not o]
+    first = next(iter(others), None)
+    if stated == "outgoing":
+        return stated, (owners[0] if owners else None), (first if owners else x.unroled[0][0])
+    if stated in ("incoming", "missed"):
+        return stated, (first if owners else x.unroled[0][0]), (owners[0] if owners else None)
+    return None
+
+
 # Stated message directions, read separately from the importer: Direction, then Folder, then
 # Status, the first word of each.
 _DIRECTION_WORDS = {"incoming": "incoming", "outgoing": "outgoing"}
@@ -922,7 +1017,20 @@ _FOLDER_WORDS = {"inbox": "incoming", "sent": "outgoing", "outbox": "outgoing"}
 _STATUS_WORDS = {"received": "incoming", "sent": "outgoing"}
 
 
+def status_alone(x: MessageRec) -> bool:
+    """Only the Status states the message's direction: it then sets one only beside an owner
+    mark saying the same (docs/ingest/sides.md)."""
+    for value, words in ((x.direction, _DIRECTION_WORDS), (x.folder, _FOLDER_WORDS)):
+        if (value or "").strip().lower().split(" ")[0] in words:
+            return False
+    return (x.status or "").strip().lower().split(" ")[0] in _STATUS_WORDS
+
+
 def message_direction(x: MessageRec) -> str | None:
+    """The direction a message's Direction, Folder and Status state together: "unknown" when
+    one says sent and another received (docs/ingest/sides.md), else the one stated, else
+    None."""
+    said = set()
     for value, words in (
         (x.direction, _DIRECTION_WORDS),
         (x.folder, _FOLDER_WORDS),
@@ -930,8 +1038,10 @@ def message_direction(x: MessageRec) -> str | None:
     ):
         first = (value or "").strip().lower().split(" ")[0]
         if first in words:
-            return words[first]
-    return None
+            said.add(words[first])
+    if len(said) > 1:
+        return "unknown"
+    return next(iter(said), None)
 
 
 def seconds(raw: str | None) -> int | None:
@@ -1284,13 +1394,18 @@ def _loc_key(loc: str) -> tuple[object, ...]:
     return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", loc))
 
 
-def _owner_marks_disagree(t: Tally, x: MessageRec) -> bool:
-    """The importer's ruling, read apart from it: the sender's identifier is written
-    IsPhoneOwner true and false across the message's own From, To and Parties (a top-level SMS
-    or MMS also its Participants) and its chat's members, one number written two ways being one
-    identifier on the phone's own messaging (ufdr.party_key). Its direction is then unknown."""
+def _sender_owner(t: Tally, x: MessageRec) -> str | None:
+    """What the message says about whether its sender is the phone's owner, read apart from the
+    importer (docs/ingest/sides.md): "both", "yes" or "no" from the IsPhoneOwner marks on the
+    sender's identifier across the message's own From, To and Parties (a top-level SMS or MMS
+    also its Participants) and its chat's members, one number written two ways being one
+    identifier on the phone's own messaging (ufdr.party_key); with none on the sender, "no" when
+    another identifier there is marked as the owner's; else None."""
+    own_said = set(x.from_marks)
     if x.sender_ident is None:
-        return False
+        if own_said == {True, False}:
+            return "both"
+        return ("yes" if True in own_said else "no") if own_said else None
     chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
     # as the importer reads it: a top-level SMS or MMS (sms_row) also its Participants, its app
     # its Source or SMS; any other message (message_row) its own Source, else its chat's, else
@@ -1304,8 +1419,30 @@ def _owner_marks_disagree(t: Tally, x: MessageRec) -> bool:
     own = {"from", "to", "parties"} | ({"participants"} if sms else set())
     key = ufdr.party_key(x.sender_ident, app)
     marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
-    said = {o for i, o in marks if ufdr.party_key(i, app) == key}
-    return said == {True, False}
+    said = {o for i, o in marks if ufdr.party_key(i, app) == key} | own_said
+    if said == {True, False}:
+        return "both"
+    if said:
+        return "yes" if True in said else "no"
+    return "no" if any(o for i, o in marks if ufdr.party_key(i, app) != key) else None
+
+
+def sides_disagree(t: Tally, x: MessageRec) -> bool:
+    """The message table of docs/ingest/sides.md, read apart from the importer: its direction
+    columns disagree, its sender is marked both as the owner and as not, it says sent but its
+    sender is not the owner (or a receiver is and its sender is not marked so), or it says
+    received from a sender marked as the owner to no receiver marked so."""
+    stated = message_direction(x)
+    if stated == "unknown":
+        return True
+    owner = _sender_owner(t, x)
+    if owner == "both":
+        return True
+    if x.sender_ident is not None and x.sender_ident in x.recipient_idents:
+        return True  # the sender also written as a receiver (imo)
+    if stated == "outgoing":
+        return owner == "no" or (x.recipient_owner and owner != "yes")
+    return stated == "incoming" and owner == "yes" and not x.recipient_owner
 
 
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
@@ -1372,24 +1509,41 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             ts_utc.see(_same_utc(want, utc), loc)
         else:
             ts_utc.not_checked += 1
-        if x.sender is not None:
-            sender.see(ident == x.sender, loc)
+        disagree = sides_disagree(t, x)
+        if disagree:
+            # the package contradicts itself: no side stored, direction unknown
+            sender.see(ident is None, loc)
+            to.see(not recips.get(mid), loc)
         else:
-            sender.not_checked += 1
-        if x.recipients:
-            got = set(recips.get(mid, []))
-            to.see(all(r in got for r in x.recipients), loc)
-        else:
-            to.not_checked += 1
+            if x.sender is not None:
+                sender.see(ident == x.sender, loc)
+            else:
+                sender.not_checked += 1
+            if x.recipients:
+                got = set(recips.get(mid, []))
+                to.see(all(r in got for r in x.recipients), loc)
+            else:
+                to.not_checked += 1
         stated = message_direction(x)
-        if stated is not None:
+        owner = _sender_owner(t, x)
+        known = x.sender_ident is not None and x.sender_ident in t.owner_ids
+        if stated is not None and status_alone(x):
+            # a Status alone counts only beside an owner mark saying the same
+            agrees = (
+                owner == "yes" or known
+                if stated == "outgoing"
+                else owner == "no" or x.recipient_owner
+            )
+            stated = stated if agrees else "unknown"
+        if disagree:
+            direction.see(dirn == "unknown", loc)
+        elif stated is not None:
             direction.see(dirn == stated, loc)
-        elif _owner_marks_disagree(t, x):
-            direction.see(dirn == "unknown", loc)  # the package contradicts itself
-        elif x.sender is not None and (x.sender_owner or x.sender_ident in t.owner_ids):
+        elif owner == "yes" or (x.sender is not None and known):
             direction.see(dirn == "outgoing", loc)
-        elif x.sender is not None and (
-            x.recipient_owner or any(r in t.owner_ids for r in x.recipient_idents)
+        elif owner == "no" or (
+            x.sender is not None
+            and (x.recipient_owner or any(r in t.owner_ids for r in x.recipient_idents))
         ):
             direction.see(dirn == "incoming", loc)
         else:
@@ -1444,16 +1598,22 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             c_dur.see(dur == secs, loc)
         else:
             c_dur.not_checked += 1
-        stated = call_direction(x)
+        placed = call_sides(x)
+        stated = call_direction(x) if placed is None else placed[0]
         if stated is not None:
             c_dir.see(dirn == stated, loc)
         else:
             c_dir.not_checked += 1
-        for chk, want_id, got in ((c_from, x.sender, fid), (c_to, x.recipient, tid)):
-            if want_id is not None:
-                chk.see(got == want_id, loc)
-            else:
-                chk.not_checked += 1
+        if placed is not None:
+            # a disagreement (no side) or parties with no role, placed by the owner's mark
+            c_from.see(fid == placed[1], loc)
+            c_to.see(tid == placed[2], loc)
+        else:
+            for chk, want_id, got in ((c_from, x.sender, fid), (c_to, x.recipient, tid)):
+                if want_id is not None:
+                    chk.see(got == want_id, loc)
+                else:
+                    chk.not_checked += 1
         f = state_flag(x.state)
         if f is not None:
             c_state.see(flag == f, loc)

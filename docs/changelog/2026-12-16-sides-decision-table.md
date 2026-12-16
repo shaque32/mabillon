@@ -1,0 +1,64 @@
+## 2026-12-16: One decision table for message and call sides; a record that contradicts itself stores no side (PR pending)
+- Changed: Scored import check run 2 (main 404aa89) and its shapes baseline found two
+  failure families (G2: 32 received messages on the three public Reader 7.48 packages stored
+  outgoing because their `Status` says Sent while the chat marks another member as the owner's;
+  G1: 2 a12 Instagram calls with Role General parties stored with the owner as callee) and
+  further rows where the package contradicts itself but a definite side was stored (Wickr calls
+  Incoming with the owner as From; Discord calls naming one id on both sides; imo messages whose
+  sender is also in `To`). The overseer asked for one decision table instead of per-app fixes.
+  New docs/ingest/sides.md holds it: every input that bears on sender, receivers, caller,
+  callee and direction (direction columns read together, `Status` alone, the sender's owner
+  marks across the record and its chat, a `To` with the owner's mark, the sender also a
+  receiver; for calls the columns, owner marks on each side, one id on both sides, parties with
+  no role) and the stored result for each, rows M1-M14 and C1-C12. When any two statements
+  disagree the record is stored with direction unknown and no side, its accounts still recorded
+  with no owner mark taken from it, and counted on the attention line (new counters
+  `messages_direction_columns_disagree`, `messages_sender_also_receiver`,
+  `messages_direction_disagrees_with_owner_marks`, `calls_owner_marks_disagree`,
+  `calls_one_party_both_sides`, `calls_direction_disagrees_with_owner_marks`; flags listing the
+  records). A direction only `Status` states counts only beside an owner mark saying the same,
+  else unknown (`messages_direction_only_in_status`). A sender marked not the owner's makes an
+  unstated direction incoming, and a From marked the owner's with no id makes it outgoing (both
+  were lost). Parties with no From or To role are placed by the owner's mark and the direction
+  (G1). Importers: cellebrite 0.4.4, ufdr 0.4.4, axiom 0.3.4 (shared mapper
+  `core/ingest/cellebrite_common.py`). ufdr-check 0.5.0 and the import check's
+  eval/validation/import_rules.py (import_check 1.2.1; the second of this PR and #324 to merge
+  renumbers) are restated from the table, not from the importer.
+- What G1 and G2 rows could do to a verdict (read in code on main 404aa89; the accuracy thread
+  is tracing the three phones' claims, so unverified): a G2 row put a received message on the
+  outgoing side with its true sender, so a check reading direction could count it among
+  messages the phone sent; a G1 row put the owner as callee of a call the owner placed and
+  dropped the other party, so a caller or count check over that call found no other side
+  (count holds open on "calls with a party that name no other side"). After the change both
+  hold no side: the sender check reports "no recorded sender" and stays inconclusive; message
+  absences and counts hold open (`incomplete_beside`); call absences and "at most" counts need
+  a full extraction, which a UFDR, Excel or AXIOM report is not; "exactly N" never carries a
+  claim to supported by code alone (rule 3c'); "at least N" can only lose rows. No path found
+  moves a verdict toward supported or contradicted.
+- Where: branch claude/project-thread-4h12hj (draft PR to follow)
+- Verified: tests/test_sides_table.py imports all 120 message combinations (direction columns
+  x sender marks x To mark x sender in To) and 135 call combinations (direction columns x
+  roled, one id, or role-less parties x both sides' marks), each row M1-M14 and C1-C12 met;
+  the stored values, ufdr-check (0 differences) and import_rules all equal the table, and each
+  counter equals its rows. The run-2 shapes (G1, G2, Threema Status alone, imo, WhatsApp and
+  Wickr From marked not the owner's, a From of only the owner's mark, Wickr and Discord calls,
+  Instagram Status Unknown) rebuilt with synthetic ids store what the table says;
+  tests/test_import_check.py plants G1 and G2 back into a clean import and the check reports
+  party and direction wrong on each. Existing import tests updated where they assumed the old
+  behavior (a `To` naming the sender kept as written; Type Outgoing beside Incoming call
+  owner marks; a fixture placing an Outgoing PA row in Inbox). Not run on any public package:
+  the next scored run is a fresh session's, seeded from this PR's merge commit.
+- Open: `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
+  package that writes false on the owner's own party would now make those records unknown
+  (none on the three public packages, per the shapes baseline). Excel and AXIOM give only an
+  owner mark, never a "not the owner" one. A sender already known as the owner's (from earlier
+  records) still makes a message outgoing even when this record marks it false (M11 before
+  M12). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
+- Affects: capabilities (sides and directions stored for some UFDR, Excel and AXIOM records
+  change; more records carry direction unknown and are listed); no privacy or performance
+  change; no customer-facing claim.
+- Status doc: pending: in "Importers (main)", add after the AXIOM entry: "Since 2026-12-16
+  (this PR) the UFDR, Cellebrite Excel and AXIOM importers (ufdr 0.4.4, cellebrite 0.4.4,
+  axiom 0.3.4) follow one side and direction table (docs/ingest/sides.md): a record whose
+  statements disagree is stored with direction unknown and no side, and listed; `mabillon
+  ufdr-check` 0.5.0 checks the same table."
