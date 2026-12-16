@@ -11,11 +11,21 @@
   locator (it opens no conversation, so it was skipped); a call's length must be its record's;
   a time column holding epoch seconds before 2000 reads as such (v5 GroupMe row 146 holds
   64092211, shown faithfully as 1972-01-12 19:23:31 UTC, which the tracer had called wrong).
+  Grok round 1 (2 blocking, fixed): Timeline rows of a record with no usable time ("Printed
+  <raw>") or of a phone with no known zone (UTC, "(phone zone unknown)") are read too, and a
+  screen Timeline record line no pattern reads is now a mismatch; a record-table call row whose
+  locator two phones share must match one of their records, and a row whose place names its
+  file is read in that file (a place no check reads is a mismatch). A call's shown length is
+  also read against its original row, not only its stored value (the independent re-run: a
+  call no claim cites gets no field check). A time column named for a zone or a length is
+  never read as epoch seconds.
   The fault planter (eval/fidelity/plant_faults.py) now runs the tracer's own page-check list
   (Tracer.check_page), so a new check is planted against too; before, it missed the Timeline.
+  New planted faults: a Timeline call's length, place, number and printed time.
   Test and validation code only: no product code, display or verdict changes.
 - Where: branch claude/project-thread-burnig (PR pending)
-- Verified: tests/test_fidelity_tracer.py (30). Free replays on main 80548fd (has #300) of
+- Verified: tests/test_fidelity_tracer.py (48; the 18 new ones, 12 of which fail on the
+  round-0 tracer, build Timeline rows with ui.timeline_rows.compared_line). Free replays on main 80548fd (has #300) of
   v5 two-phone LEAPP, Hickman Android 13 UFDR and iOS 15 UFDR ($0, no model calls, cloud
   container, 2026-12-16): 0 wrong times, 0 wrong values, 0 records without their row, 0 cut
   spans; Timeline rows checked 290 / 175 / 207; planted faults 175 of 175 caught on v5 and

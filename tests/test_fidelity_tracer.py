@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,16 +23,20 @@ ZONE = "America/New_York"
 TS = 1705346043
 
 
-def _lava(path: Path) -> Path:
+def _lava(path: Path, duration: int = 96) -> Path:
+    # row 7 also gives a length: the tests below read it as a call's row too
     db = path.parent / "_lava_artifacts.db"
     c = sqlite3.connect(db)
     c.execute(
         "CREATE TABLE sms (message_timestamp INTEGER, message_direction TEXT, sender TEXT,"
-        " message TEXT, message_row_id TEXT)"
+        " message TEXT, message_row_id TEXT, duration TEXT)"
     )
-    c.execute("INSERT INTO sms VALUES (?, 'Incoming', '+15550001111', 'Hello there.', '7')", (TS,))
     c.execute(
-        "INSERT INTO sms VALUES (?, 'Outgoing', '+15550002222', 'On my way (soon).', '8')",
+        "INSERT INTO sms VALUES (?, 'Incoming', '+15550001111', 'Hello there.', '7', ?)",
+        (TS, str(duration)),
+    )
+    c.execute(
+        "INSERT INTO sms VALUES (?, 'Outgoing', '+15550002222', 'On my way (soon).', '8', '')",
         (TS + 60,),
     )
     c.commit()
@@ -355,3 +360,165 @@ def test_a_call_row_in_a_claims_record_table_is_checked_by_its_locator(tracer):
         ("from +15550001111", "from +15550009999", tc.WRONG_VALUE),
     ):
         assert kind in _kinds(_check(tracer, _timeline(REC_CALL.replace(before, after)))), before
+
+
+# ---- Grok round 1 on #320: rows the screen writes for a record with no usable time or a phone
+# with no known zone, and call rows in record tables the locator alone does not name. The
+# Timeline rows are the product's own markup (ui.timeline_rows.compared_line).
+
+
+def _screen_line(
+    what: str = "Hello there.",
+    ts: datetime | None = datetime(2024, 1, 15, 19, 14, 3, tzinfo=UTC),
+    raw: str | None = "1705346043 (LEAPP UTC epoch)",
+    tz: str | None = ZONE,
+    noted: bool = False,
+) -> str:
+    from core.timeline.check import Compared
+    from core.timeline.records import Record
+    from ui import records as screen_records
+    from ui.timeline_rows import compared_line
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT)")
+    conn.execute("INSERT INTO sources VALUES ('p1', 'p1.zip', 'leapp')")
+    r = Record(
+        "msg:p1:sms/message_row_id=7", "message", "p1", "sms/message_row_id=7",
+        "Native Messages", None, None, what, ts, raw, 0, tz,
+    )  # fmt: skip
+    status = "no_time" if ts is None else "no_zone" if tz is None else "inside"
+    c = Compared(r, status, 0 if status == "inside" else None, tz)  # type: ignore[arg-type]
+    return compared_line(c, screen_records.Sources(conn), noted)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{}, {"tz": None}, {"ts": None}, {"noted": True}],
+    ids=["zone", "no zone", "no usable time", "printed shown"],
+)
+def test_every_kind_of_screen_timeline_row_is_read(tracer, kw):
+    line = _screen_line(**kw)
+    rep = _check(tracer, _timeline(line))
+    assert not _kinds(rep), (line, rep.findings)
+    assert rep.counts["timeline rows"] == 1, line
+    # another message's real words in the row: caught on every kind of row
+    swapped = _screen_line(what="On my way (soon).", **kw)
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, _timeline(swapped))), swapped
+
+
+@pytest.mark.parametrize(
+    ("kw", "kind"),
+    [
+        ({"ts": datetime(2024, 1, 15, 19, 15, 3, tzinfo=UTC)}, tc.WRONG_TIME),
+        ({"ts": datetime(2024, 1, 15, 19, 15, 3, tzinfo=UTC), "tz": None}, tc.WRONG_TIME),
+        ({"ts": None, "raw": "1705346044 (LEAPP UTC epoch)"}, tc.WRONG_VALUE),
+        ({"noted": True, "raw": "1705346044 (LEAPP UTC epoch)"}, tc.WRONG_VALUE),
+    ],
+    ids=["moved time", "moved time, no zone", "printed, no usable time", "printed shown"],
+)
+def test_a_wrong_value_on_any_kind_of_screen_timeline_row_is_caught(tracer, kw, kind):
+    assert kind in _kinds(_check(tracer, _timeline(_screen_line(**kw))))
+
+
+def test_a_timeline_record_line_no_pattern_reads_fails(tracer):
+    line = _screen_line().replace("<br>", "<br/>")  # a markup change the tracer does not know
+    rep = _check(tracer, _timeline(line))
+    assert any("no check reads" in f.detail for f in rep.findings if f.kind == tc.UNTRACED)
+
+
+def _second_phone_call(tracer, tmp_path: Path, duration_s: int) -> None:
+    # a second phone with a record at the same locator (its own call, another length)
+    (tmp_path / "p2").mkdir()
+    tracer.pk["p2"] = tc.Lava(_lava(tmp_path / "p2" / "p2.zip", duration_s), tracer.work)
+    tracer.by_file["p2.zip"] = "p2"
+    rec = tc.Rec(
+        "call:p2:sms/message_row_id=7", "p2", "sms/message_row_id=7", "call", None,
+        "2024-01-15T19:14:03Z", None, duration_s, ["+15550001111", ""],
+    )  # fmt: skip
+    tracer.recs[rec.id] = rec
+    tracer.by_locator[("p2", rec.locator)] = rec
+    tracer.u.add("file name", "p2.zip")
+
+
+def test_a_call_row_whose_locator_two_phones_share_must_match_one_of_them(tracer, tmp_path):
+    _as_call(tracer, 96)
+    _second_phone_call(tracer, tmp_path, 30)
+    tracer.u.add("source", "96")
+    tracer.u.add("source", "30")
+    tracer.u.freeze()
+    rep = _check(tracer, _timeline(REC_CALL))
+    assert not _kinds(rep), rep.findings
+    assert rep.counts["record table rows read against more than one phone's record"] == 1
+    for before, after, kind in (
+        ("14:14:03 EST", "14:15:03 EST", tc.WRONG_TIME),
+        ("duration 96 s", "duration 97 s", tc.WRONG_VALUE),
+    ):
+        assert kind in _kinds(_check(tracer, _timeline(REC_CALL.replace(before, after)))), before
+
+
+def test_a_call_row_whose_place_names_its_file_is_read_in_that_file(tracer, tmp_path):
+    _as_call(tracer, 96)
+    _second_phone_call(tracer, tmp_path, 30)
+    tracer.u.add("source", "96")
+    tracer.u.add("source", "30")
+    tracer.u.freeze()
+    cell = "<td class='src'><span class='mono'>sms/message_row_id=7</span></td>"
+    multi = REC_CALL.replace(
+        cell,
+        "<td class='src'><span class=\"q\">p2.zip</span>, at <span class='mono'>"
+        "sms/message_row_id=7</span></td>",
+    )
+    # the row names p2's file, so p1's call (96 s) does not count for it
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, _timeline(multi)))
+    rep = _check(tracer, _timeline(multi.replace("duration 96 s", "duration 30 s")))
+    assert not _kinds(rep), rep.findings
+    moved = multi.replace("duration 96 s", "duration 30 s").replace("14:14:03 EST", "14:15:03 EST")
+    assert tc.WRONG_TIME in _kinds(_check(tracer, _timeline(moved)))
+
+
+def test_a_record_table_row_whose_place_no_check_reads_fails(tracer):
+    excel = REC_CALL.replace(
+        "<span class='mono'>sms/message_row_id=7</span>", "Calls sheet, Excel row 12"
+    )
+    assert tc.UNTRACED in _kinds(_check(tracer, _timeline(excel)))
+
+
+@pytest.mark.parametrize(
+    ("column", "read"),
+    [("timestamp", True), ("date_sent", True), ("timezone", False), ("duration_time", False)],
+)
+def test_only_a_time_column_reads_early_epoch_seconds(column, read):
+    assert bool(tc.Row("t rowid 1", {column: "64092211"}).times()) is read
+
+
+def test_the_planter_has_faults_for_timeline_rows(tracer):
+    import random
+
+    _as_call(tracer, 96)
+    page = _timeline(TL_CALL + TL_MSG)
+    tracer._pages = {"p.html": page}
+    tracer.u.add("source", "96")
+    tracer.u.freeze()
+    base = plant_faults.mismatches(tracer, "p.html", page, False)
+    for name in ("tl_length", "tl_place", "tl_party"):
+        planted = getattr(plant_faults, name)(page, random.Random(1))  # noqa: S311
+        assert planted is not None, name
+        assert plant_faults.mismatches(tracer, "p.html", planted[0], False) - base, name
+    noted = _timeline(_screen_line(noted=True))
+    planted = plant_faults.tl_printed(noted, random.Random(1))  # noqa: S311
+    assert planted is not None
+    assert plant_faults.mismatches(tracer, "p.html", planted[0], False) - plant_faults.mismatches(
+        tracer, "p.html", noted, False
+    )
+
+
+def test_a_call_length_is_read_against_its_original_row_not_only_its_stored_value(tracer):
+    # a call no claim cites gets no field check: a stored length its row does not hold, shown
+    # as stored, passed (independent re-run after #300)
+    _as_call(tracer, 97)
+    tracer.u.add("source", "97")
+    tracer.u.freeze()
+    rep = _check(tracer, _timeline(TL_CALL.replace("1 min 36 s", "1 min 37 s")))
+    assert any("original row does not hold" in f.detail for f in rep.findings), rep.findings
+    _as_call(tracer, 96)
+    assert not _kinds(_check(tracer, _timeline(TL_CALL)))
