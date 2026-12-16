@@ -441,9 +441,10 @@ def hand_read(
 ) -> list[str]:
     """The records a person reads straight from the package: the first of each kind's order,
     a third each, the rest from messages when a kind has fewer; then, for each app and kind the
-    package holds (`apps`: locator -> app) that those do not reach, the first record of that
-    app in the kind's order. Every defect found so far was one app's or one chat shape's, and
-    one in 50 records has about even odds of escaping 30 drawn at random."""
+    package holds (`apps`: locator -> app) that those do not reach, one record of that app drawn
+    by the same seed (the earliest in the kind's seeded order, never a chat's first message as
+    such: first messages are often system rows). Every defect found so far was one app's or one
+    chat shape's, and one in 50 records has about even odds of escaping 30 drawn at random."""
     per = n // len(KINDS)
     picked = [loc for kind in KINDS for loc in order[kind][:per]]
     extra = [loc for loc in order["message"][per:] if loc not in picked]
@@ -784,6 +785,38 @@ def sweep(
     }
     out["pass"] = all(v["not_written_so"] == 0 for v in out.values())
     return out
+
+
+_NUMBER_PUNCT = re.compile(r"[\s().\-]")
+_NUMBER = re.compile(r"\+?\d{10,15}")
+
+
+def number_forms(conn: sqlite3.Connection, first: int = 20) -> dict[str, Any]:
+    """A listed fact, never a failure: the phone numbers the import stored under more than one
+    written form ('+19195550111' and '9195550111', on any apps), since a party looked up by one
+    form misses rows stored under the other. A number is the identifier with spaces, brackets,
+    dots and dashes removed, 10 to 15 digits after an optional '+', compared without the '+' and
+    without the leading 1 of an 11-digit number."""
+    forms: dict[str, dict[str, set[str]]] = {}
+    for app, ident in conn.execute(
+        "SELECT app, identifier FROM accounts WHERE source_id = ? AND identifier IS NOT NULL",
+        (SOURCE_ID,),
+    ):
+        bare = _NUMBER_PUNCT.sub("", ident)
+        if not _NUMBER.fullmatch(bare):
+            continue
+        digits = bare.lstrip("+")
+        if len(digits) == 11 and digits.startswith("1"):
+            digits = digits[1:]
+        forms.setdefault(digits, {}).setdefault(ident, set()).add(app or "unknown")
+    split = {n: f for n, f in sorted(forms.items()) if len(f) > 1}
+    return {
+        "count": len(split),
+        "first": [
+            {"number": n, "forms": {w: sorted(apps) for w, apps in sorted(f.items())}}
+            for n, f in list(split.items())[:first]
+        ],
+    }
 
 
 def _message_at(by_loc: dict[str, dict[str, Any]], loc: str) -> dict[str, Any] | None:
@@ -1168,6 +1201,7 @@ def check_ufdr(
         # field check can never pass with one of them in the case
         i2["sweep"] = sweep(conn, ufdr_written_so(rows))
         i2["pass"] = i2["pass"] and i2["sweep"]["pass"]
+        i2["number_forms"] = number_forms(conn)  # a fact for the reader, not part of the pass
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
             "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,

@@ -52,8 +52,9 @@ python -m eval.validation.import_check leapp <the v5 LEAPP zip> <out>/leapp
 
 `import_rules.py` was written by the importer's author, so a misreading can sit on both sides.
 For each UFDR, read every locator in `sample.json`'s `hand_read` (30 drawn from the seeded
-order, then the first record of each app and kind those 30 miss, since every defect so far was
-one app's or one chat shape's) straight from
+order, then one record of each app and kind those 30 miss, drawn by the same seed: the earliest
+in that kind's seeded order, never a chat's first message as such; every defect so far was one
+app's or one chat shape's) straight from
 `<out>/<pkg>/plain/report.xml` (the locator is an XML path, docs/ingest/ufdr.md "Ids and
 locators") and compare each with its row in `<out>/<pkg>/case.db` by SQL, without
 `import_rules.py` or `dump_ufdr.py`. Check every field: party (sender and recipients, or caller
@@ -70,6 +71,10 @@ wrong, and what the XML says where wrong.
   message has its sender among its recipients, and no call has one party on both sides, unless
   the package writes the record so; every hit is counted); and the hand read finds every
   listed record right on every field. A field "not met" is a fail, even with 0 wrong.
+- Also report, as a fact and not part of any pass: `i2.number_forms.count`, the phone numbers
+  stored under more than one written form (such as `+19195550111` and `9195550111`), with the
+  first 20 listed. A party looked up by one form misses rows stored under the other; storing
+  one account per number is a later importer change.
 - I6: record `import_seconds`, `peak_memory_bytes` and `machine_memory_bytes` for each package.
   Met when the largest package imports with a peak under 16 GB; say which machine it ran on.
   Also record `checker_peak_memory_bytes` (the checker's own, not part of I6). If the checker

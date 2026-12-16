@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from core.db import apply_schema
 from eval.synthetic.leapp import Lava
 from eval.synthetic.ufdr import (
     field,
@@ -938,6 +939,7 @@ def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp
     assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
                                                             "outgoing")  # fmt: skip
     assert {IMO, EMB, SMS_TWICE} <= set(got)
+    assert set(r["i2"]["number_forms"]) == {"count", "first"}  # listed, never part of the pass
 
 
 def _add_recipient(ident: str, app: str, locator: str) -> Callable[[Path, dict], None]:
@@ -1002,3 +1004,35 @@ def test_the_old_importer_fails_the_check(tmp_path, receivers, monkeypatch, defe
     r = _run(tmp_path, receivers)
     assert "party" in _wrong(r, wrong) and not r["i2"]["pass"]
     assert wrong in r["i2"]["sweep"]["messages_sender_among_recipients"]["first"]
+
+
+def test_each_apps_extra_hand_read_record_is_drawn_by_the_seed_not_the_chats_first():
+    """The record added for an app the 30 miss is the earliest in the seeded order, so a chat's
+    first message (often a system row) is never a fixed, knowable target."""
+    drawn = [f"Chat[1]/Messages[{i}]" for i in range(1, 31)]
+    apps = {loc: "WhatsApp" for loc in drawn}
+    late = ["Chat[2]/Messages[5]", "Chat[2]/Messages[1]"]
+    apps |= {loc: "Signal" for loc in late}
+    for tail in (late, late[::-1]):
+        order = {"message": drawn + tail, "call": [], "contact": []}
+        assert import_check.hand_read(order, apps) == [*drawn, tail[0]]
+
+
+def test_numbers_stored_in_two_written_forms_are_listed_as_a_fact():
+    conn = sqlite3.connect(":memory:")
+    apply_schema(conn)
+    conn.execute("PRAGMA foreign_keys = OFF")  # accounts only: no source row needed
+    rows = [
+        ("Native Messages", "+19198887386"), ("Native Messages", "9198887386"),
+        ("Phone", "(919) 888-7386"), ("WhatsApp", "+19198887386"),
+        ("Native Messages", "+15550100002"), ("WhatsApp", "15550100002@s.whatsapp.net"),
+        ("Clubhouse", "981982138"), ("Phone", "22000"),
+    ]  # fmt: skip
+    conn.executemany(
+        "INSERT INTO accounts (id, source_id, locator, app, identifier) VALUES (?, ?, 'x', ?, ?)",
+        [(f"a{i}", import_check.SOURCE_ID, app, ident) for i, (app, ident) in enumerate(rows)],
+    )
+    got = import_check.number_forms(conn)
+    assert got == {"count": 1, "first": [{"number": "9198887386", "forms": {
+        "(919) 888-7386": ["Phone"], "+19198887386": ["Native Messages", "WhatsApp"],
+        "9198887386": ["Native Messages"]}}]}  # fmt: skip

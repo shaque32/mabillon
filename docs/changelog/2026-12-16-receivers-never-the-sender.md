@@ -28,7 +28,10 @@
   shapes no mapping allows (a message's sender among its receivers, a call with one party on
   both sides, each by account or by the same number written two ways), every hit counted and
   any the package does not itself write so failing I2; the hand read grows to the 30 drawn plus
-  the first record of each app and kind they miss.
+  one record of each app and kind they miss, drawn by the same seed; and I2 lists, as a fact and
+  not a pass condition, the phone numbers stored under more than one written form
+  (`i2.number_forms`; the importer still stores `+1` and bare ten digits as two accounts, a
+  later importer change).
 - What a wrong row could do to a verdict (unverified; the accuracy thread is tracing it): F1
   stored a received text as sent to someone other than the owner, so a check that reads
   receivers could fail to see the owner received it (a count of texts to the owner too low, or
