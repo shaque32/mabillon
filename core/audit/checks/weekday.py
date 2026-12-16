@@ -37,9 +37,10 @@ class WeekdayCheck(TemplateCheck):
     name = "weekday"
     # 1.0.2: curly quotes and runs of spaces fold (TEXT_MATCH). 1.0.3: a message with the words
     # that names no sender or no receiver keeps it from passing (Greptile on #264).
-    # 1.0.4: a recipient that writes the sender's own phone number is no receiver
-    # (`_receivers`, import check 2026-12-16 F1).
-    version = "1.0.4"
+    # 1.1.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`); a recipient that writes the sender's own number is
+    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:

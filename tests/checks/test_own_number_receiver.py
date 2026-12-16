@@ -1,7 +1,7 @@
 """A recipient that writes the sender's own phone number is no receiver (`_receivers`).
 
 Import check 2026-12-16, finding F1: a UFDR import stored an incoming SMS to the phone with its
-sender, written without "+1", as the recipient ("+15550000002" -> "5550000002"), so the
+sender, written without "+1", as the recipient ("+19195550102" -> "9195550102"), so the
 phone's own side was missing from the row. Every value here is invented.
 """
 
@@ -36,9 +36,9 @@ def build(bad_copy_only: bool = True) -> sqlite3.Connection:
     conn.executemany(
         "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Native Messages', ?, ?)",
         [
-            (OWN, "dev:p1", "+15550000001", None),
-            (PLUS, None, "+15550000002", "Ex"),
-            (BARE, None, "5550000002", "Ex"),
+            (OWN, "dev:p1", "+19195550101", None),
+            (PLUS, None, "+19195550102", "Ex"),
+            (BARE, None, "9195550102", "Ex"),
         ],
     )
     conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, 'Native Messages', NULL)")
@@ -113,8 +113,8 @@ def test_count_holds_exactly_open_on_such_a_row() -> None:
 
 
 def test_a_person_tied_to_the_plus_one_form_texting_the_bare_form_stays_unproven() -> None:
-    # The one false pass the trace found: X, tied by a confirmed link to "+15550000002", is
-    # claimed to have texted "5550000002". The F1 row read as exactly that.
+    # The one false pass the trace found: X, tied by a confirmed link to "+19195550102", is
+    # claimed to have texted "9195550102". The F1 row read as exactly that.
     conn = build()
     conn.execute("INSERT INTO persons VALUES (?, 'Ex', 'expert:test')", (X,))
     conn.execute(
@@ -122,7 +122,7 @@ def test_a_person_tied_to_the_plus_one_form_texting_the_bare_form_stays_unproven
         " 'expert:test', '2026-10-07T00:00:00Z')",
         (PLUS, X),
     )
-    text = 'On April 5, 2026, X texted 5550000002: "meet at the dock".'
+    text = 'On April 5, 2026, X texted 9195550102: "meet at the dock".'
     a = instantiate(
         "C1",
         "record_time",

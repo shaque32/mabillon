@@ -24,7 +24,6 @@ from core.contracts import (
     TimeWindow,
     check_id,
 )
-from core.enrich.text import digits
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
 from core.zones import device_zones, resolve_zone
@@ -204,6 +203,8 @@ class Party:
     keys: set[Key] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)  # how each key was found
     record_ids: list[str] = field(default_factory=list)  # rows a handle resolution relied on
+    # keys `_fold_numbers` added: another spelling of one of the party's own numbers
+    folded: set[Key] = field(default_factory=set)
 
     def describe(self) -> str:
         ids = ", ".join(sorted(fmt_key(k) for k in self.keys)) or "no accounts"
@@ -252,6 +253,119 @@ def account_party(data: CaseData, account_ids: Iterable[str]) -> Party:
     return out
 
 
+# Apps whose identifiers are phone numbers: SMS and call apps (the tel namespace), a phone's
+# messages app and its call log. On any other app a run of digits may be a user id.
+_NUMBER_APPS = {"native messages", "unknown"}
+# One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
+# "9198887386" (area code and exchange start 2-9). Nothing else folds.
+_NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})")
+# digits alone, or a WhatsApp id built on them ("19198887386@s.whatsapp.net")
+_DIGITS_ONLY_RE = re.compile(r"\+?[\d\s().-]+(?:@s\.whatsapp\.net)?")
+_LOCAL_DIGITS = 7  # a number written without its area code
+
+
+def number_of(acc: Account) -> str | None:
+    """The North American number a phone app's account writes, as its ten digits, or None.
+    "+19198887386", "19198887386" and "9198887386" on SMS, a phone's messages app or its call
+    log are one number. Never folded: another country's number, a seven-digit or short code,
+    eleven bare digits not starting with 1, or digits on a chat app (a user id there)."""
+    if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
+        return None
+    m = _NANP_RE.fullmatch(re.sub(r"[\s().\-]", "", acc.identifier.strip()))
+    return m.group(1) if m else None
+
+
+def _fold_numbers(data: CaseData, party: Party) -> None:
+    """Every account that writes one of the party's phone numbers in another spelling joins
+    the party (`number_of`), and the party's notes name each one: one number, written two
+    ways, shown as such. Nothing in the case changes: no account, person or link is merged."""
+    numbers = {n for a in data.accounts.values() if a.key in party.keys and (n := number_of(a))}
+    if not numbers:
+        return
+    extra = sorted(
+        {
+            a.key
+            for a in data.accounts.values()
+            if a.key not in party.keys and number_of(a) in numbers
+        }
+    )
+    if extra:
+        party.notes.append(
+            f"{', '.join(fmt_key(k) for k in extra)} "
+            f"{'writes' if len(extra) == 1 else 'write'} the same phone number as an account of "
+            f"{party.label}, so the checks read {'it' if len(extra) == 1 else 'them'} as "
+            f"{party.label}'s too (one number in another spelling; no account or link is changed)"
+        )
+    party.keys |= set(extra)
+    party.folded |= set(extra)
+
+
+def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
+    """Accounts that may write one of these accounts' phone numbers in a form `number_of` does
+    not fold: its last seven digits alone, or its ten digits inside another number ("+44 919
+    888 7386") or on a chat app. They may be the same line or not; an absence or an "at most"
+    count never passes over their rows."""
+    numbers = {n for a in data.accounts.values() if a.key in keys and (n := number_of(a))}
+    if not numbers:
+        return set()
+    out: set[str] = set()
+    for a in data.accounts.values():
+        w = a.identifier.strip()
+        if a.key in keys or not _DIGITS_ONLY_RE.fullmatch(w):
+            continue
+        d = re.sub(r"\D", "", w.split("@")[0])
+        if any(d == n[-_LOCAL_DIGITS:] or (len(d) >= 10 and d[-10:] == n) for n in numbers):
+            out.add(a.id)
+    return out
+
+
+def other_form_rows(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    sources: Iterable[str],
+    channels: Iterable[str],
+    window: TimeWindow,
+    *,
+    messages: bool = True,
+    calls: bool = True,
+) -> tuple[list[Row], str]:
+    """Rows on the sources and channels, in the window or undated, that hold an account
+    `other_forms` finds for one side beside the other side, or beside nothing either side
+    names: they may be contact between the two in a form of a number the checks do not fold,
+    so an absence or an "at most" count does not pass over them. Returns them and the line
+    that says so ("" when none)."""
+    forms = (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+    every = forms[0] | forms[1]
+    if not every:
+        return [], ""
+    wanted = set(sources)
+    pool = (messages_for_accounts(data, every) if messages else []) + (
+        calls_for_accounts(data, every) if calls else []
+    )
+    found = [
+        r
+        for r in pool
+        if r.source_id in wanted
+        and channel_ok(r, channels)
+        and (r.ts_utc is None or in_window(r.ts_utc, window))
+        and any(
+            r.accounts & forms[i]
+            and (r.accounts & side_ids[1 - i] or r.accounts & forms[1 - i] or incomplete(r))
+            for i in (0, 1)
+        )
+    ]
+    if not found:
+        return [], ""
+    named = sorted(fmt_key(data.accounts[x].key) for x in every if x in data.accounts)
+    return found, (
+        f"{len(found)} rows name {', '.join(named)}, which may write a party's phone number in "
+        "a form the checks do not read as the same number (seven digits, another country's "
+        "prefix, or a chat app), so they may be contact between the two: "
+        + ", ".join(r.id for r in found)
+    )
+
+
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
     """Each person is one party; all account ids and handles together are one more.
 
@@ -278,6 +392,8 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
             party.keys.clear()
         party.label = "/".join((*p.account_ids, *p.handles))
         out.append(party)
+    for party in out:
+        _fold_numbers(data, party)
     return out
 
 
@@ -395,39 +511,21 @@ _MSG_SQL = (
 )
 
 
-# An identifier written as a phone number and nothing else ("+1 919-888-7386", "9198887386")
-_NUMBER_ONLY_RE = re.compile(r"\+?[\d\s().-]+")
-_MIN_NUMBER_DIGITS = 8  # the shortest phone number read, as count.py's `_MIN_DIGITS`
-
-
-def _number_of(identifier: str) -> str | None:
-    """The phone number an identifier is written as, its digits with the "1" of an 11-digit
-    North American number dropped ("+19198887386" and "9198887386" are one number), or None
-    when it is not written as a number alone."""
-    w = identifier.strip()
-    if not _NUMBER_ONLY_RE.fullmatch(w):
-        return None
-    d = digits(w)
-    if len(d) < _MIN_NUMBER_DIGITS:
-        return None
-    return d[1:] if len(d) == 11 and d.startswith("1") else d
-
-
 def _receivers(data: CaseData, sender: str | None, recipients: list[str]) -> tuple[str, ...]:
     """The recipients a check may read as receivers. Another account that writes the sender's
-    own phone number is no receiver: a UFDR import stored an incoming SMS to the phone with
-    its sender, written without "+1", as the recipient (import check 2026-12-16, F1), so the
-    phone's own side is missing. With no other receiver left the row is `incomplete`: absence
-    and count hold it open, and the time check cannot fail on it. The same account listed as
-    both sides is left as written (a note to self)."""
+    own phone number (`number_of`) is no receiver: a UFDR import stored an incoming SMS to the
+    phone with its sender, written without "+1", as the recipient (import check 2026-12-16,
+    F1), so the phone's own side is missing. With no other receiver left the row is
+    `incomplete`: absence and count hold it open, and the time check cannot fail on it. The
+    same account listed as both sides (a note to self) is left as written."""
     sent = data.accounts.get(sender or "")
-    own = _number_of(sent.identifier) if sent is not None else None
+    own = number_of(sent) if sent is not None else None
     if own is None:
         return tuple(recipients)
     return tuple(
         r
         for r in recipients
-        if r == sender or (acc := data.accounts.get(r)) is None or _number_of(acc.identifier) != own
+        if r == sender or (acc := data.accounts.get(r)) is None or number_of(acc) != own
     )
 
 

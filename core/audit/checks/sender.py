@@ -81,7 +81,9 @@ class SenderCheck(TemplateCheck):
     # else's (_someone_else); otherwise it is unknown.
     # 1.2.0: a copy that holds the words only inside a longer sentence (sentence_aligned) is
     # unknown.
-    version = "1.2.0"
+    # 1.3.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`).
+    version = "1.3.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -146,7 +148,9 @@ class SenderCheck(TemplateCheck):
             )
             if row.sender in sender_ids:
                 good.append(row.id)
-            elif why := _someone_else(data, row, party.keys, tied):
+            # judged on the party's own accounts: a spelling `_fold_numbers` added is no
+            # account of the phone's own, so it never changes whose a record says it is
+            elif why := _someone_else(data, row, party.keys - party.folded, tied):
                 bad.append(row.id)
                 lines.append(why)
             else:
