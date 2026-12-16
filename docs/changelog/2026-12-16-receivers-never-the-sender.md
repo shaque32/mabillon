@@ -26,8 +26,10 @@
   under SMS, so is not counted); a chat with no `Id` and no
   members (iOS Threema Chat[99]) is one thread (`threads_keyed_by_chat_record`). Both attention
   lines list the records to open. Importers:
-  cellebrite 0.4.3, ufdr 0.4.3, axiom 0.3.3. The checker (import_check 1.1.0, import_rules)
-  restates the receiver rule and the owner ruling; I2 gains a sweep over every stored row for
+  cellebrite 0.4.3, ufdr 0.4.3, axiom 0.3.3. The checker (import_check 1.2.0, import_rules)
+  restates the receiver rule and the owner ruling (merged after #321: the sweep, the per-app
+  hand read and the number forms also run on LEAPP's phone tables, sweep hits on its other
+  tables counted apart as `outside_scope`); I2 gains a sweep over every stored row for
   shapes no mapping allows (a message's sender among its receivers, a call with one party on
   both sides, each by account or by the same number written two ways), every hit counted and
   any the package does not itself write so failing I2; the hand read grows to the 30 drawn plus
