@@ -2080,8 +2080,12 @@ def _messages(
         if w.keeps_copy_sig and (disagree or pending is not None):
             # a copy is matched on what the record states, not on a side or direction stored
             # before every record is read, or left out because the record contradicts itself
+            # (with its role-less parties: two SMS to different numbers are two messages)
+            others = frozenset(
+                party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart
+            )
             w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
-                               status_only(r), owner_said, to_owner, disagree)  # fmt: skip
+                               status_only(r), owner_said, to_owner, disagree, others)  # fmt: skip
         if pending is not None:
             w.table_cov.setdefault(tc.name, tc)
             w.owner_pending.append(_OwnerPending(

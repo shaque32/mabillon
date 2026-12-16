@@ -892,3 +892,18 @@ def test_a_quoted_copy_moves_with_its_settled_sms(tmp_path):
     assert rows["SYNTHETIC Jo's words"] == rows["quoting"]
     used = {t for (t,) in conn.execute("SELECT DISTINCT thread_id FROM messages")}
     assert {t for (t,) in conn.execute("SELECT id FROM threads")} == used
+
+
+def test_two_sms_to_different_numbers_are_never_dropped_as_one_copy(tmp_path):
+    """Claude review round 5 on #325: two SMS waiting on the owner's accounts, the same words
+    and time, each with a different role-less party, are two messages."""
+
+    def sms(ident: str | None, other: str) -> str:
+        return model("SMS", field("Source", "SMS"), many("Parties", [_p(other)]),
+                     field("Body", "ok"), field("Identifier", ident),
+                     ts_field("TimeStamp", "2022-11-08T19:13:49Z"), id=f"d{other}")  # fmt: skip
+
+    records = [sms(None, "+15550100002"), sms("content://sms/48", "+15550100003")]
+    conn, payload = _import(write_package(tmp_path / "two.ufdr", report_xml({"SMS": records})))
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+    assert not payload["ufdr"]["held_twice"]
