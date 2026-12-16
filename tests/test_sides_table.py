@@ -548,3 +548,133 @@ def test_each_counter_shows_on_the_attention_line_and_lists_its_record(
     listed = lines[flag]
     assert listed.level == "attention" and len(listed.locators) == 1
     assert " 1 record " in listed.plain  # "In Chat, 1 record has ..."
+
+
+# ------------------------------------------------------------ Claude review round 1 on #325
+
+
+def _check(path: Path) -> None:
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_an_incoming_call_with_a_status_not_read_keeps_its_sides(tmp_path):
+    """Row C1 needs two columns that disagree: 'Established (Wi-Fi)' beside Incoming is a
+    status the mapper does not read, so the call keeps its sides."""
+    parties = many("Parties", [_p("b1", False, "From"), _p("me", True, "To")])
+    status = field("Status", "Established (Wi-Fi)")
+    models = _one_call(field("Direction", "Incoming"), status, parties)
+    path = write_package(tmp_path / "c.ufdr", report_xml(models))
+    conn, payload = _import(path)
+    (got,) = _calls(conn).values()
+    assert got[1:] == ("b1", "me")
+    assert "calls_direction_columns_disagree" not in payload["counts"]
+    _check(path)
+
+
+def test_a_to_of_only_the_owners_mark_is_r_in_every_reader(tmp_path):
+    """Row M5: Sent by Status with no mark on the sender and a To that is only the owner's
+    mark. The importer stores no side; ufdr-check reads the same R."""
+    models = _one_message(one("From", _p("a1")), many("To", [_p(None, True)]),
+                          field("Status", "Sent"))  # fmt: skip
+    path = write_package(tmp_path / "m5.ufdr", report_xml(models))
+    conn, _payload = _import(path)
+    assert list(_messages(conn).values()) == [("unknown", None, [])]
+    _check(path)
+
+
+def test_a_status_sent_from_an_owner_marked_elsewhere_is_settled_and_not_a_difference(tmp_path):
+    """Row M7 settled by a mark on another record: ufdr-check, which reads only the owner's
+    UserAccounts, does not call it a difference."""
+    me = "me-7"
+    msgs = [
+        model("Chat", field("Source", APP), field("Id", "a"),
+              many("Messages", [model("InstantMessage", one("From", _p(me, True)),
+                                      many("To", [_p("jo")]), field("Body", "marked"),
+                                      ts_field("TimeStamp", T), id="ma")], "InstantMessage"),
+              id="ca"),
+        model("Chat", field("Source", APP), field("Id", "b"),
+              many("Messages", [model("InstantMessage", one("From", _p(me)),
+                                      many("To", [_p("jo")]), field("Body", "status"),
+                                      field("Status", "Sent"), ts_field("TimeStamp", T),
+                                      id="mb")], "InstantMessage"),
+              id="cb"),
+    ]  # fmt: skip
+    path = write_package(tmp_path / "m7.ufdr", report_xml({"Chat": msgs}))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["status"] == ("outgoing", me, ["jo"])
+    _check(path)
+
+
+def test_one_number_written_two_ways_is_one_party_in_ufdr_check(tmp_path):
+    """Row M3 on the phone's own messaging: '+19195550100' and '9195550100' are one number,
+    for the importer and for ufdr-check alike."""
+    sms = [model("SMS", field("Source", "SMS"), one("From", _p("+19195550100")),
+                 many("To", [_p("9195550100")]), field("Body", "self"),
+                 ts_field("TimeStamp", T), id="s3")]  # fmt: skip
+    path = write_package(tmp_path / "m3.ufdr", report_xml({"SMS": sms}))
+    conn, payload = _import(path)
+    assert list(_messages(conn).values()) == [("unknown", None, [])]
+    assert payload["counts"]["messages_sender_also_receiver"] == 1
+    _check(path)
+
+
+def test_the_owners_unmarked_email_on_imessage_is_not_marked_not_the_owner(tmp_path):
+    """The owner writes iMessages from an Apple ID e-mail and from the number marked as theirs:
+    another owner id is no "no" on the phone's own messaging, so a stated Outgoing stays."""
+    msg = model("InstantMessage", one("From", _p("me@example.com")),
+                many("To", [_p("+15550100002")]), field("Body", "from my e-mail"),
+                field("Folder", "Sent"), ts_field("TimeStamp", T), id="ie")  # fmt: skip
+    chat = model("Chat", field("Source", "iMessage"), field("Id", "ie"),
+                 many("Participants", [_p("+15550100001", True), _p("+15550100002")]),
+                 many("Messages", [msg], "InstantMessage"), id="cie")  # fmt: skip
+    path = write_package(tmp_path / "ie.ufdr", report_xml({"Chat": [chat]}))
+    conn, payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got[:2] == ("outgoing", "me@example.com")
+    assert "messages_direction_disagrees_with_owner_marks" not in payload["counts"]
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "outgoing"
+    _check(path)
+
+
+def test_a_message_held_twice_is_dropped_when_its_direction_waits_on_the_owner(tmp_path):
+    """iOS shape (one GUID in two chats) with a direction settled only once every record is
+    read (row M7): the copies are compared on what each states, so one is dropped."""
+    guid = "FCC6E2AA-C913-4988-9A00-000000000325"
+
+    def copy(key: str, ts: str) -> str:
+        msg = model("InstantMessage", field("Source", "Native Messages"),
+                    one("From", _p("+15550100001")), many("To", [_p("+15550100002")]),
+                    field("Body", "twice"), field("Identifier", guid),
+                    ts_field("TimeStamp", ts), field("Type", "IMessage"),
+                    field("Status", "Sent"), id=f"h{key}")  # fmt: skip
+        return model("Chat", field("Source", "Native Messages"), field("Id", key),
+                     many("Messages", [msg], "InstantMessage"), id=f"ch{key}")  # fmt: skip
+
+    marked = model("Chat", field("Source", "Native Messages"), field("Id", "own"),
+                   many("Messages", [model("InstantMessage", field("Source", "Native Messages"),
+                                           one("From", _p("+15550100001", True)),
+                                           many("To", [_p("+15550100003")]),
+                                           field("Body", "marked"), field("Folder", "Sent"),
+                                           ts_field("TimeStamp", T), id="hm")],
+                        "InstantMessage"), id="chm")  # fmt: skip
+    path = write_package(tmp_path / "h.ufdr", report_xml({"Chat": [
+        copy("+15550100002", "2022-11-08T19:13:49.316+00:00"),
+        copy("x", "2022-11-08T19:13:49.416+00:00"), marked]}))  # fmt: skip
+    conn, payload = _import(path)
+    assert payload["ufdr"]["held_twice"] == {"Chat[2]/Messages[1]": "Chat[1]/Messages[1]"}
+    assert _by_body(conn)["twice"][0] == "outgoing"
+    _check(path)
+
+
+def test_a_top_level_sms_naming_no_app_compares_numbers_as_sms(tmp_path):
+    """A top-level SMS with no Source is read as SMS: one number written two ways is M3, and
+    it is listed under sender_also_receiver."""
+    sms = [model("SMS", one("From", _p("+19195550100")), many("To", [_p("9195550100")]),
+                 field("Body", "self"), ts_field("TimeStamp", T), id="s7")]  # fmt: skip
+    path = write_package(tmp_path / "m3b.ufdr", report_xml({"SMS": sms}))
+    conn, payload = _import(path)
+    assert list(_messages(conn).values()) == [("unknown", None, [])]
+    (table,) = [t for t in payload["tables"] if t["record_type"] == "SMS"]
+    assert table["flag_counts"]["sender_also_receiver"] == 1
+    _check(path)

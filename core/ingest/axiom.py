@@ -1296,7 +1296,12 @@ def _attach_copies(w: _Writer, mp: _Mapper) -> None:
 
 def _table_dict(tc: TableCoverage, mp: _Mapper) -> dict[str, object]:
     d = tc.as_dict()
-    d["flag_counts"] = dict(mp.flag_counts.get(tc.name, {}))
+    counts = dict(mp.flag_counts.get(tc.name, {}))
+    # the shared mapper's own listings (a record whose sides disagree, a forwarded label):
+    # counted past the listed locators (Claude review on #325)
+    for reason, n in tc.flag_counts.items():
+        counts[reason] = max(counts.get(reason, 0), n)
+    d["flag_counts"] = counts
     return d
 
 

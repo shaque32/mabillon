@@ -48,6 +48,7 @@ from core.encryption import open_input
 from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
+    PHONE_TEXT_APPS,
     Cell,
     Coverage,
     DateOrder,
@@ -713,7 +714,8 @@ def _sender_owner(
     message on the public Android 13 phone: its From says false, its chat says true), "yes" or
     "no" when marked one way; with no mark on the sender, "no" when another identifier there is
     marked as the owner's (a received Line message on the public Android 12 phone whose Status
-    says Sent); else None."""
+    says Sent), but not on the phone's own messaging (PHONE_TEXT_APPS), where one owner writes
+    from two ids; else None."""
     said: set[bool] = set()
     # the sender's own entries say it even when they name no one by an identifier (a From of
     # only the owner's mark, or a name)
@@ -744,7 +746,12 @@ def _sender_owner(
         return "both"
     if said:
         return "yes" if True in said else "no"
-    return "no" if other_owner else None
+    # another id marked as the owner's says this sender is not, except on the phone's own
+    # messaging, where the owner writes from a number and an Apple ID e-mail alike (Claude
+    # review on #325: an outgoing iMessage from the owner's unmarked e-mail is not "no")
+    if other_owner and (app or "").strip().lower() not in PHONE_TEXT_APPS:
+        return "no"
+    return None
 
 
 def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
@@ -1107,6 +1114,7 @@ class UfdrImporter:
         rd = _RecordMapper(w, pkg, tables, tctx, scan.tagged_paths, scan.tagged_conflicts)
         w.flag_hook = rd._flag  # the shared mapper's listings, as the reader's own
         w.lists_message_sides = True
+        w.keeps_copy_sig = True
         if scan.tagged_conflicts:
             cov.counters["tagged_file_ids_repeated"] = len(scan.tagged_conflicts)
         with conn:
@@ -1295,6 +1303,10 @@ class _Copy:
     mirror: bool  # Google Messages' copy (content:// id), not the message store's row
     thread: str = ""
     matched: bool = False  # a store row and its Google Messages copy pair once
+    # what the record states about its sides (sender, receivers, direction columns and owner
+    # marks), for a message stored with no side or waiting on the owner's accounts: compared
+    # instead of the stored sender, receivers and direction (Claude review on #325)
+    written: tuple[object, ...] | None = None
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
@@ -1305,12 +1317,22 @@ class _Copy:
         """Whether `o` says what this message says, apart from its record state and marks."""
         if self.ts is None or o.ts is None:
             return False
+        if self.written is not None and o.written is not None:
+            sides = self.written == o.written
+        elif any(c.written is not None and c.written[-1] for c in (self, o)):
+            sides = False  # one copy contradicts itself and the other does not: not the same
+        else:
+            # neither waits on the owner's accounts, or one does and the other states its
+            # direction: compared on what each holds when read (an open limit, the changelog)
+            sides = (
+                self.sender == o.sender
+                and self.direction == o.direction
+                and self.recipients == o.recipients
+            )
         return (
-            self.sender == o.sender
-            and self.direction == o.direction
+            sides
             and self.body == o.body
             and self.attachments == o.attachments
-            and self.recipients == o.recipients
             and abs((self.ts - o.ts).total_seconds()) <= COPY_WITHIN_S
         )
 
@@ -1377,7 +1399,9 @@ def _copy_keys(
             keys.append(("row", (app, kind, ident)))
     if kind == "sms" and c.ts is not None and (not ident or ident.startswith("content://sms/")):
         slot = int(c.ts.timestamp()) // COPY_WITHIN_S
-        keys.append(("text", (app, thread, c.sender, c.direction, c.body, slot)))
+        # sides and direction are left to same_as / same_words: a copy whose direction waits
+        # on the owner's accounts is found beside one that states it (Claude review on #325)
+        keys.append(("text", (app, thread, c.body, slot)))
     return keys
 
 
@@ -1817,6 +1841,7 @@ class _RecordMapper:
         drop: set[str] = set()
         for t in w.messages[m0:]:
             mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
+            sig = w.copy_sig.pop(mid, None)
             meta = self.msg_ident.pop(loc, None)
             if meta is None or not _indexed(meta.ident, meta.kind):
                 self.threads_kept.add(tid)  # an embedded original, or never a copy
@@ -1833,6 +1858,9 @@ class _RecordMapper:
                 meta.state.strip().lower() if meta.state is not None else None,
                 meta.marked or loc in self.att_unrepresented,
                 bool(ident and ident.startswith("content://")), tid,
+                written=None if sig is None else (
+                    self._copy_party(sig[0]) if sig[0] else None,
+                    frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
             )  # fmt: skip
             self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
@@ -2071,10 +2099,12 @@ class _RecordMapper:
         """List a message the mapper stores with no side and direction unknown because its
         statements disagree (message_sides_disagree), under the reason; through _flag, so a
         copy dropped as held twice is taken back out of the count."""
-        why = message_sides_disagree(row)
+        # the app the shared mapper reads the record under (a top-level SMS or MMS: SMS)
+        app = row.text("app") or ("SMS" if TABLE_KIND.get(table) is RecordKind.SMS else "unknown")
+        why = message_sides_disagree(row, app)
         if why is not None:
             self._flag(table, why, row.locator)
-        elif status_alone_unsettled(row):
+        elif status_alone_unsettled(row, app):
             self._flag(table, "direction_only_in_status", row.locator)  # row M8
 
     def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:

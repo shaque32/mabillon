@@ -864,3 +864,17 @@ def test_a_recipient_cell_naming_no_one_readable_stores_no_receivers(tmp_path, e
     conn, _s = _import(path)
     assert conn.execute("SELECT COUNT(*) FROM message_recipients").fetchone() == (0,)
     assert conn.execute("SELECT direction FROM messages").fetchone() == ("incoming",)
+
+
+def test_more_disagreeing_rows_than_are_listed_are_all_counted(tmp_path):
+    """Claude review on #325: the shared mapper's flags count past the 50 listed locators."""
+    hits = [_msg(f"self {i}", "3/5/2026 9:31:00 PM", sender="15550100009@wa",
+                 to="15550100009@wa") for i in range(60)]  # fmt: skip
+    for path in _both(tmp_path, [_wa(*hits)]):
+        conn, _s = _import(path)
+        (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+        p = json.loads(payload)
+        assert p["counts"]["messages_sender_also_receiver"] == 60
+        (table,) = [t for t in p["tables"] if t["flag_counts"].get("sender_also_receiver")]
+        assert table["flag_counts"]["sender_also_receiver"] == 60
+        assert len(table["flagged_locators"]["sender_also_receiver"]) == 50

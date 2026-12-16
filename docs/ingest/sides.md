@@ -27,6 +27,10 @@ decides.
     reader, like ufdr-check, does not read a message's Type: on a UFDR it names the kind, Sms or
     Mms.)
   - Status counts only when it is received or incoming, or sent or outgoing.
+  - For a call, row C1 needs two columns that really disagree. An Incoming call beside a
+    status that says it connected in words the importer does not read as a direction
+    ("Established (Wi-Fi)") is not C1: its sides are kept, its direction is unknown and it is
+    counted under `incoming_calls_status_not_read`.
   - Read together, S is **Both** when one column says sent and another received; else **Sent**
     or **Received**; else **None**.
   - **Status alone:** S comes only from Status (Direction, Type and Folder state nothing).
@@ -38,8 +42,9 @@ decides.
     Messages) one number written two ways is one identifier (+1 and ten digits are the ten
     digits; an e-mail in any case); on any other app identifiers are compared as written.
   - **Yes:** marked true only. **No:** marked false only, or not marked while another
-    identifier there is marked as the owner's. **Both:** marked true and false. **None:**
-    nothing said.
+    identifier there is marked as the owner's (not on the phone's own messaging apps, where
+    the owner writes from a number and an Apple ID e-mail alike). **Both:** marked true and
+    false. **None:** nothing said.
   - An Excel or AXIOM row gives only Yes (an owner mark on its sender) or None.
 - **Receiver owner (R):** a written To (or a party with role To, Cc or Bcc) carries the owner's
   mark, even one that names no one.

@@ -628,28 +628,27 @@ def status_only(row: Row) -> bool:
     return True
 
 
-def status_alone_unsettled(row: Row) -> bool:
+def status_alone_unsettled(row: Row, app: str | None = None) -> bool:
     """Row M8 of docs/ingest/sides.md: only Status states the message was received, and neither
     a mark saying the sender is not the owner's nor a To with the owner's mark says the same,
     so it is stored with no direction. (Row M7, Status Sent alone, waits on the owner's
     accounts: settle_owner_directions.)"""
-    if not status_only(row) or message_sides_disagree(row) is not None:
+    if not status_only(row) or message_sides_disagree(row, app) is not None:
         return False
     if stated_message_direction(row)[0] is not MessageDirection.INCOMING:
         return False
     return not (sender_owner(row) == "no" or row.marked_owner("to"))
 
 
-def _sender_among_receivers(row: Row) -> bool:
+def _sender_among_receivers(row: Row, app: str) -> bool:
     senders = row.parties("from")
     if not senders or senders[0].identifier is None:
         return False
     s = senders[0]
-    app = row.text("app") or "unknown"
     return any(p.identifier is not None and same_party(p, s, app) for p in row.parties("to"))
 
 
-def message_sides_disagree(row: Row) -> str | None:
+def message_sides_disagree(row: Row, app: str | None = None) -> str | None:
     """Why a message's statements about its sides and direction disagree, or None
     (docs/ingest/sides.md, the message table). When they disagree the message is stored with
     direction unknown and neither its sender nor its receivers: no side is guessed."""
@@ -659,7 +658,7 @@ def message_sides_disagree(row: Row) -> str | None:
     owner = sender_owner(row)
     if owner == "both":
         return "owner_marks_disagree"
-    if _sender_among_receivers(row):
+    if _sender_among_receivers(row, app or row.text("app") or "unknown"):
         return "sender_also_receiver"
     to_owner = row.marked_owner("to")
     if stated is MessageDirection.OUTGOING and (owner == "no" or (to_owner and owner != "yes")):
@@ -811,6 +810,26 @@ def call_sides_disagree(
     if placed and (to_owner or (frm and all(p.not_owner for p in frm))):
         return "direction_disagrees_with_owner_marks"
     return None
+
+
+def call_columns_disagree(row: Row) -> bool:
+    """Row C1 of docs/ingest/sides.md: the call's Direction, Type and Status state two
+    directions (Outgoing beside Incoming or Received), or say missed (or an Incoming call not
+    answered) beside a status saying it connected. An Incoming call beside a status this mapper
+    does not read ('Established (Wi-Fi)') is not C1: its sides are kept, its direction unknown
+    (`incoming_calls_status_not_read`). Claude review on #325."""
+    values = [
+        v
+        for f in ("direction", "type", "status")
+        if (v := row.text(f)) is not None and _squeezed(v) not in _CALL_KINDS
+    ]
+    stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
+    ins = any(s is CallDirection.INCOMING for s in stated.values())
+    outs = any(s is CallDirection.OUTGOING for s in stated.values())
+    if outs:
+        return ins
+    missed = any(s is CallDirection.MISSED or (ins and _not_answered(v)) for v, s in stated.items())
+    return missed and any(_says_connected(v) for v in values)
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -1400,6 +1419,10 @@ class _Writer:
         self.flag_hook: Callable[[str, str, str], None] | None = None
         # a UFDR lists a message whose sides disagree as it reads the record (_flag_sides)
         self.lists_message_sides = False
+        # a UFDR matches held-twice copies: what a record states about its sides, for each
+        # message stored with no side or waiting on the owner's accounts (copy_signature)
+        self.keeps_copy_sig = False
+        self.copy_sig: dict[str, tuple[object, ...]] = {}
 
     def flag(self, tc: TableCoverage, reason: str, locator: str) -> None:
         """List a record the examiner should open, counted per table (coverage attention)."""
@@ -1861,7 +1884,7 @@ def _messages(
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
-        why = message_sides_disagree(r)
+        why = message_sides_disagree(r, app)
         disagree = why is not None
         if senders:
             # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
@@ -1919,6 +1942,7 @@ def _messages(
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
         owner_said = sender_owner(r)
+        written_sender, written_recips = sender_id, tuple(recip_ids)
         alone = not disagree and direction is not None and status_only(r)
         status_out = alone and direction is MessageDirection.OUTGOING
         pending: tuple[MessageDirection, str] | None = None
@@ -1972,6 +1996,12 @@ def _messages(
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
+        if w.keeps_copy_sig and (disagree or pending is not None):
+            # a copy is matched on what the record states, not on a side or direction stored
+            # before every record is read, or left out because the record contradicts itself
+            w.copy_sig[mid] = (written_sender, written_recips, tuple(
+                r.text(f) for f in ("direction", "type", "folder", "status")
+            ), owner_said, to_owner, disagree)  # fmt: skip
         if pending is not None:
             w.table_cov.setdefault(tc.name, tc)
             w.owner_pending.append(_OwnerPending(
@@ -2026,18 +2056,15 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         direction, unmapped = stated_call_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
+        columns_disagree = direction is CallDirection.UNKNOWN and call_columns_disagree(r)
         if direction is CallDirection.UNKNOWN and not_put_through(r):
             cov.counters["incoming_calls_blocked_or_sent_elsewhere"] += 1
+        elif columns_disagree:
+            # e.g. Direction Outgoing with Type Incoming, or Missed with Status Established
+            cov.counters["calls_direction_columns_disagree"] += 1
         elif direction is CallDirection.UNKNOWN and unmapped:
-            if direction_columns_disagree(unmapped):
-                # e.g. Direction Outgoing with Type Incoming, or Missed with Status Established
-                cov.counters["calls_direction_columns_disagree"] += 1
-            else:
-                # stated Incoming, with a status or type not read as connected
-                cov.counters["incoming_calls_status_not_read"] += 1
-        columns_disagree = direction is CallDirection.UNKNOWN and bool(
-            unmapped and direction_columns_disagree(unmapped)
-        )
+            # stated Incoming, with a status or type not read as connected
+            cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
         frm = r.parties("from")
         to = r.parties("to")

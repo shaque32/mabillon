@@ -497,7 +497,7 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
     (and Parties with role From), even one naming no one; then those on the sender's identifier
     across the record's own From, To and Parties (a top-level SMS or MMS also Participants) and
     its chat's members. With no mark on the sender, "no" when another identifier there is
-    marked as the owner's (a sender with an identifier only)."""
+    marked as the owner's (a sender with an identifier only), except on PHONE_APPS."""
     said: set[bool] = set()
     for m in model_list(row, "from") + _roled(row, {"from"}):
         if (v := _mark(m)) is not None:
@@ -516,7 +516,9 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
                 continue
             if (v := _mark(m)) is not None:
                 said.add(v)
-        if not said and other_owner:
+        # not on the phone's own messaging (PHONE_APPS), where one owner writes from a
+        # number and an Apple ID e-mail alike (docs/ingest/sides.md, O)
+        if not said and other_owner and app.strip().lower() not in PHONE_APPS:
             return "no"
     if said == {True, False}:
         return "both"

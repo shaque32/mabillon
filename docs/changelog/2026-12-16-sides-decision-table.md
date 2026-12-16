@@ -57,7 +57,14 @@
   sides, directions and counts (fails without the settling step). One test per counter: each
   shows on the coverage with its count and its record listed; Excel rows too. Existing import tests updated where they assumed the old
   behavior (a `To` naming the sender kept as written; Type Outgoing beside Incoming call
-  owner marks; a fixture placing an Outgoing PA row in Inbox). Not run on any public package:
+  owner marks; a fixture placing an Outgoing PA row in Inbox). Claude review round 1 (8
+  findings, each with a test that fails before the fix): an Incoming call with a status not
+  read ("Established (Wi-Fi)") keeps its sides; ufdr-check reads a `To` of only the owner's mark
+  as R, compares numbers as the importer does for M3, and does not check a direction an owner
+  mark on another record settles; another owner id is no "no" on the phone's own messaging (an
+  iMessage from the owner's Apple ID e-mail); copies held twice are compared on what each
+  states when the direction waits on the owner; a top-level SMS naming no app is read as SMS;
+  AXIOM counts every flagged row past the 50 listed. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
   examiner or the image's public documentation settles it, row M4 can change, with that
@@ -67,7 +74,11 @@
   owner mark, never a "not the owner" one. A sender known as the owner's (from another record)
   still makes a message outgoing even when this record marks it false (M11 before M12). A top-
   level SMS whose direction is settled only after the last record keeps the thread its
-  direction gave when it was read (its sides and direction are settled; its grouping is not). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
+  direction gave when it was read (its sides and direction are settled; its grouping is not).
+  Two copies of one message held twice are compared on what each states when both wait on the
+  owner's accounts or both contradict themselves; when only one waits, they are compared on
+  what each holds when read, so a later owner mark could leave the kept copy's settled
+  direction different from the dropped one's (not seen on the three public packages, unverified). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
 - Affects: capabilities (sides and directions stored for some UFDR, Excel and AXIOM records
   change; more records carry direction unknown and are listed); no privacy or performance
   change; no customer-facing claim.
