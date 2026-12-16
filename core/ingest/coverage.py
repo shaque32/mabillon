@@ -134,6 +134,14 @@ _ATTENTION_COUNTERS = {
     "attachments_without_file_reference": (
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
+    "messages_owner_marks_disagree": (
+        "Messages whose record and chat mark the sender both as the phone owner and as not, "
+        "imported with no direction (the package contradicts itself, so no side is guessed)"
+    ),
+    "records_app_given_only_as_service_id": (
+        "Messages and calls that name no app but give a service id (such as "
+        "net.whatsapp.WhatsApp), imported under app unknown, so no check reads them as that app"
+    ),
     "owner_marks_only_on_messages_held_twice": (
         "Accounts the package marks as the phone owner's only on a message held twice and not "
         "imported, so they are stored as not the owner's (the message kept does not say so)"
@@ -189,6 +197,13 @@ _INFO_COUNTERS = {
         "Times read with the offset in their column name, having no offset of their own"
     ),
     "direction_unknown": "Messages with no stated or derivable direction",
+    "recipients_written_without_identifier": (
+        "Messages whose To names no one Mabillon can read (only the phone owner's mark, with no "
+        "number or name), stored with no receivers, so checks hold them open as to anyone"
+    ),
+    "threads_keyed_by_chat_record": (
+        "Messages in chats with no id and no members, kept together as one thread per chat"
+    ),
     "parties_name_only": "Parties shown by name only, with no number or handle",
     "pdf_tables_kind_from_columns": "Tables under no heading, classified by their columns",
     "pdf_tables_continued_from_previous_page": (
@@ -344,6 +359,18 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "owner_marks_disagree": (
+        "attention",
+        "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
+        "own entry and its chat disagree), so {them} {have} no direction; open each in {tool} "
+        "before reading who sent {them}.",
+    ),
+    "app_given_only_as_service_id": (
+        "attention",
+        "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so "
+        "{them} {be} under app unknown and no check reads {them} as that app; open each in "
+        "{tool} to see the app.",
+    ),
     "numbered_as_copy": (
         "attention",
         "{n} {be} numbered by the tool that made the report as a further copy of another row "

@@ -28,7 +28,8 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    - **fields, record by record**: message text exactly as written; the time as written; the UTC
      time, worked out separately from the importer for every ISO 8601 time with an offset;
      sender; recipients; direction (when the package states it, or the owner sent or received
-     it); deleted state; number of attachments and attachment files hashed; call caller,
+     it; unknown when the package marks the sender IsPhoneOwner both true and false across the
+     message's own parties and its chat's members); deleted state; number of attachments and attachment files hashed; call caller,
      callee, direction (an Incoming call whose Type or Status is Missed, Rejected, Declined,
      NotEstablished..., Unanswered, Not answered or No answer is expected as missed, read apart
      from the importer; Rejected or Declined with no Incoming direction states none, and so

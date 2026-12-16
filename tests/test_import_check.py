@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from core.db import apply_schema
 from eval.synthetic.leapp import Lava
 from eval.synthetic.ufdr import (
     field,
@@ -251,10 +252,16 @@ def test_the_sample_is_fixed_by_seed_and_drawn_before_anything_is_compared(tmp_p
     assert len(first["order"]["message"]) == 1031  # every message, in the seeded order
     assert r["i2"]["per_kind"]["message"]["compared"] == 300  # walked until 300 compared
     assert r["i2"]["per_kind"]["call"]["compared"] == 18  # fewer: all
-    assert (
-        len(first["hand_read"]) == 30 and first["hand_read"][:10] == first["order"]["message"][:10]
-    )
+    assert first["hand_read"][:10] == first["order"]["message"][:10]
     rows = import_check.plain_dump(package, tmp_path / "again")
+    # 30 drawn, then one more for each app and kind the 30 do not reach
+    apps = import_check.record_apps(rows)
+    want = {(k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]}
+    got = {(k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]
+           if loc in first["hand_read"]}  # fmt: skip
+    assert got == want and len(first["hand_read"]) == 30 + len(want - {
+        (k, apps.get(loc)) for k in import_check.KINDS for loc in first["order"][k]
+        if loc in first["hand_read"][:30]})  # fmt: skip
     assert import_check.draw(rows, import_check.TEST_SEED) == first["order"]
     assert import_check.draw(rows, import_check.TEST_SEED + 1) != first["order"]
 
@@ -667,6 +674,40 @@ def test_a_table_lacking_a_column_it_needs_stores_nothing(tmp_path, monkeypatch)
     assert r["i2"]["per_kind"]["call"]["records_in_package"] == 0
 
 
+def test_the_sweep_runs_on_leapp_phone_tables_and_counts_other_tables_apart(tmp_path):
+    """A call in the phone's call log given one party on both sides fails the phone tables; the
+    same shape on a table the sample does not cover is counted as outside_scope, never failed."""
+    for d in ("clean", "phone", "app"):
+        (tmp_path / d).mkdir()
+    clean = _leapp(tmp_path / "clean", _android_edges())
+    assert clean["i2"]["sweep"]["pass"] and clean["i2"]["sweep"]["outside_scope"] == 0
+    assert set(clean["i2"]["number_forms"]) == {"count", "first"}
+    sample = json.loads((tmp_path / "clean" / "out" / "sample.json").read_text("utf-8"))
+    phone = import_check.leapp_rules.phone_records(tmp_path / "clean" / "out" / "lava")
+    apps = import_check.leapp_apps(phone)
+    want = {(k, apps[loc]) for k, locs in sample["order"].items() for loc in locs}
+    got = {(k, apps[loc]) for k, locs in sample["order"].items() for loc in locs
+           if loc in sample["hand_read"]}  # fmt: skip
+    assert got == want and len(set(sample["hand_read"])) == len(sample["hand_read"])
+
+    def one_party(where: str) -> Callable[[Path, dict], None]:
+        sql = f"UPDATE calls SET to_account_id = from_account_id WHERE locator = '{where}'"
+        return lambda db, _o: _sql(db, ("UPDATE calls SET from_account_id = (SELECT id FROM"
+                                        " accounts LIMIT 1) WHERE from_account_id IS NULL"
+                                        f" AND locator = '{where}'", ()), (sql, ()))  # fmt: skip
+
+    phone = _leapp(tmp_path / "phone", _android_edges(), after=one_party("get_calllog/rowid=1"))
+    sw = phone["i2"]["sweep"]
+    assert sw["calls_both_sides_one_party"]["first"] == ["get_calllog/rowid=1"]
+    assert not phone["i2"]["phone_tables_pass"]
+    with closing(sqlite3.connect(tmp_path / "clean" / "out" / "case.db")) as conn:
+        (other,) = conn.execute(
+            "SELECT locator FROM calls WHERE locator LIKE 'get_whatsapp_call_logs/%'"
+        ).fetchone()
+    app = _leapp(tmp_path / "app", _android_edges(), after=one_party(other))
+    assert app["i2"]["sweep"]["outside_scope"] == 1 and app["i2"]["sweep"]["pass"]
+
+
 def test_the_leapp_walk_stops_at_n_per_kind(tmp_path):
     r = _leapp(tmp_path, _android_edges(), n=2)
     per = r["i2"]["per_kind"]
@@ -1050,3 +1091,236 @@ def test_the_default_dump_keeps_the_rows_the_keys_cite(tmp_path):
     assert [m["body"] for m in new["messages"]] == ["in Messages", "in messages", "pinned"]
     assert sorted(c["locator"] for c in new["calls"]) == ["Call[1]", "Call[2]"]
     assert "k-outside" not in {c["id"] for c in new["calls"]}
+
+
+# ---------------------------------------------------------------- scored run 2026-12-16: F1, F2
+
+
+def receivers_package(path: Path) -> Path:
+    """The shapes behind F1 and F2 of the first scored run, and the two it ruled on: an incoming
+    SMS whose To is only the owner's mark, in a chat writing the sender's number without +1
+    (F1); a chat message with no To from the owner's id, whose chat member carries a name (F2);
+    a sender marked owner and not owner (TikTok); a From written again as the To (imo)."""
+    mark_only = (None, None, True)
+    dfir = ("+19198887386", "Two", False)
+    me_ch = ("981982138", "Deefer", True)
+    tik_me = ("6789", "Me", True)
+    imo = ("(919) 888-7386", "Two", False)
+    chats = [
+        _chat("17", "Native Messages", [mark_only, ("9198887386", "Two", False)],
+              _msg("Agreed. ", T1, frm=dfir, to=(mark_only,), Folder="Inbox"),
+              _msg("no to", T1B, frm=dfir, to=None)),
+        _chat("ch", "Clubhouse", [("660948054", None, False), me_ch],
+              model("InstantMessage", one("From", model("Party", field("Identifier",
+                    "981982138"))), field("Body", "World Cup?"), ts_field("TimeStamp", T2),
+                    id="f2")),
+        _chat("tt", "TikTok", [tik_me, ("1234", "Al", False)],
+              _msg("x", T2, frm=("6789", "Me", False), to=None)),
+        _chat("im", "imo", [("2000", "Two", False), imo], _msg("", T2, frm=imo, to=(imo,))),
+        # a To carrying only the owner's mark, no Folder: received, no receiver stored
+        _chat("wa", "WhatsApp", [OWNER, JO], _msg("mark", T2, frm=JO, to=(mark_only,))),
+        # imo's From = To on a message embedded in another
+        _chat("im2", "imo", [("2000", "Two", False), imo],
+              model("InstantMessage", one("From", party(*imo)), field("Body", "see"),
+                    ts_field("TimeStamp", T2), many("EmbeddedInstantMessage",
+                    [_msg("fwd", T2, frm=imo, to=(imo,))], "InstantMessage"), id="emb-holder")),
+        # after TikTok's contradicted mark: the account is not the owner's, so unknown
+        _chat("tt2", "TikTok", [("1234", "Al", False)],
+              model("InstantMessage", one("From", model("Party", field("Identifier", "6789"))),
+                    field("Body", "later"), ts_field("TimeStamp", T2), id="tik-later")),
+        # marks that disagree across two spellings of one number
+        _chat("nm", "Native Messages", [("9195550100", "Me", True), JO],
+              _msg("spell", T2, frm=("+19195550100", None, False), to=None)),
+    ]  # fmt: skip
+    x = ("+15550100009", "X", False)
+    sms = [
+        # sent, its role-less party the sender's own number: the package names it twice
+        model("SMS", field("Source", "Native Messages"), field("Folder", "Sent"),
+              one("From", party(*OWNER)),
+              many("Parties", [model("Party", field("Identifier", OWNER[0]))]), field("Body", "s"),
+              ts_field("TimeStamp", T2), id="sms-twice"),
+        # its From says not the owner, its role-less party says the owner
+        model("SMS", field("Source", "Native Messages"), one("From", party(*x)),
+              many("Parties", [party(x[0], "X", True)]), field("Body", "d"),
+              ts_field("TimeStamp", T2), id="sms-marks"),
+    ]  # fmt: skip
+    call = _call(field("Direction", "Outgoing"), _roled(OWNER, OWNER))
+    return write_package(path, report_xml({"Chat": chats, "SMS": sms, "Call": [call]}))
+
+
+@pytest.fixture(scope="module")
+def receivers(tmp_path_factory) -> Path:
+    return receivers_package(tmp_path_factory.mktemp("receivers") / "receivers.ufdr")
+
+
+_AT = ((1, 1), (1, 2), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1))
+F1, F1B, F2, TIK, IMO, WA, HOLDER = (f"Chat[{c}]/Messages[{m}]" for c, m in _AT)
+EMB, SMS_TWICE, SMS_MARKS = f"{HOLDER}/Embedded[1]", "SMS[1]", "SMS[2]"
+
+
+def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp_path, receivers):
+    r = _run(tmp_path, receivers)
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+    sw = r["i2"]["sweep"]
+    # imo writes its From again as its To (also inside another message), an SMS names its
+    # sender again as its counterpart, and the call names the owner on both sides
+    assert sw["messages_sender_among_recipients"] == {
+        "count": 3, "written_so": 3, "not_written_so": 0, "first": []}  # fmt: skip
+    assert sw["calls_both_sides_one_party"]["written_so"] == 1 and sw["pass"]
+    with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
+        got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
+                                                            "outgoing")  # fmt: skip
+    assert {IMO, EMB, SMS_TWICE} <= set(got)
+    assert (got["Chat[7]/Messages[1]"], got["Chat[8]/Messages[1]"]) == ("unknown", "unknown")
+    assert set(r["i2"]["number_forms"]) == {"count", "first"}  # listed, never part of the pass
+
+
+def _add_recipient(ident: str, app: str, locator: str) -> Callable[[Path, dict], None]:
+    def plant(db: Path, _order: dict) -> None:
+        aid = f"acct:{import_check.SOURCE_ID}:{app}:{ident}"
+        _sql(db, ("INSERT OR IGNORE INTO accounts (id, source_id, locator, app, identifier)"
+                  " VALUES (?, ?, ?, ?, ?)", (aid, import_check.SOURCE_ID, locator, app, ident)),
+             ("INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+              (f"msg:{import_check.SOURCE_ID}:{locator}", aid)))  # fmt: skip
+
+    return plant
+
+
+@pytest.mark.parametrize(
+    ("plant", "locator"),
+    [
+        # F1 as stored by the old importer: the sender's own number, as the chat writes it
+        (_add_recipient("9198887386", "Native Messages", F1B), F1B),
+        # F2: the sender's own account among its recipients
+        (_add_recipient("981982138", "Clubhouse", F2), F2),
+    ],
+)
+def test_each_receiver_defect_planted_is_caught_by_the_field_check_and_the_sweep(
+    tmp_path, receivers, plant, locator
+):
+    r = _run(tmp_path, receivers, plant)
+    assert "party" in _wrong(r, locator)
+    sw = r["i2"]["sweep"]["messages_sender_among_recipients"]
+    assert sw["first"] == [locator] and not r["i2"]["sweep"]["pass"] and not r["i2"]["pass"]
+
+
+def test_a_call_given_one_party_on_both_sides_is_caught_by_the_sweep(tmp_path, receivers):
+    def plant(db: Path, _order: dict) -> None:
+        _sql(db, ("UPDATE calls SET to_account_id = (SELECT id FROM accounts WHERE identifier ="
+                  " '660948054'), from_account_id = (SELECT id FROM accounts WHERE identifier ="
+                  " '660948054')", ()))  # fmt: skip
+
+    r = _run(tmp_path, receivers, plant)
+    assert r["i2"]["sweep"]["calls_both_sides_one_party"]["first"] == ["Call[1]"]
+    assert not r["i2"]["pass"]
+
+
+def _exact(a, b, app) -> bool:
+    return (a.identifier, a.name) == (b.identifier, b.name)
+
+
+@pytest.mark.parametrize(("defects", "wrong"), [(("exact",), F2), (("exact", "to"), F1)])
+def test_the_old_importer_fails_the_check(tmp_path, receivers, monkeypatch, defects, wrong):
+    """The importer as it was before the fix, run in this process: the check fails it. (F1 needs
+    both old steps: the dropped To, then the sender's number kept among the members.)"""
+    from core.ingest import cellebrite_common, ufdr
+
+    monkeypatch.setattr(cellebrite_common, "same_party", _exact)
+    if "to" in defects:
+        monkeypatch.setattr(ufdr._ModelRow, "written", lambda self, f: bool(self.parties(f)))
+    monkeypatch.setattr(
+        import_check,
+        "run_import",
+        lambda fmt, package, db: {"import_seconds": import_check.import_into(fmt, package, db),
+                                  "process_seconds": 0, "peak_memory_bytes": None},
+    )  # fmt: skip
+    r = _run(tmp_path, receivers)
+    assert "party" in _wrong(r, wrong) and not r["i2"]["pass"]
+    assert wrong in r["i2"]["sweep"]["messages_sender_among_recipients"]["first"]
+
+
+def test_each_apps_extra_hand_read_record_is_drawn_by_the_seed_not_the_chats_first():
+    """The record added for an app the 30 miss is the earliest in the seeded order, so a chat's
+    first message (often a system row) is never a fixed, knowable target."""
+    drawn = [f"Chat[1]/Messages[{i}]" for i in range(1, 31)]
+    apps = {loc: "WhatsApp" for loc in drawn}
+    late = ["Chat[2]/Messages[5]", "Chat[2]/Messages[1]"]
+    apps |= {loc: "Signal" for loc in late}
+    for tail in (late, late[::-1]):
+        order = {"message": drawn + tail, "call": [], "contact": []}
+        assert import_check.hand_read(order, apps) == [*drawn, tail[0]]
+
+
+def test_numbers_stored_in_two_written_forms_are_listed_as_a_fact():
+    conn = sqlite3.connect(":memory:")
+    apply_schema(conn)
+    conn.execute("PRAGMA foreign_keys = OFF")  # accounts only: no source row needed
+    rows = [
+        ("Native Messages", "+19198887386"), ("Native Messages", "9198887386"),
+        ("Phone", "(919) 888-7386"), ("WhatsApp", "+19198887386"),
+        ("Native Messages", "+15550100002"), ("WhatsApp", "15550100002@s.whatsapp.net"),
+        ("Clubhouse", "981982138"), ("Phone", "22000"),
+    ]  # fmt: skip
+    conn.executemany(
+        "INSERT INTO accounts (id, source_id, locator, app, identifier) VALUES (?, ?, 'x', ?, ?)",
+        [(f"a{i}", import_check.SOURCE_ID, app, ident) for i, (app, ident) in enumerate(rows)],
+    )
+    got = import_check.number_forms(conn)
+    assert got == {"count": 1, "first": [{"number": "9198887386", "forms": {
+        "(919) 888-7386": ["Phone"], "+19198887386": ["Native Messages", "WhatsApp"],
+        "9198887386": ["Native Messages"]}}]}  # fmt: skip
+
+
+def test_the_sweep_never_reads_a_name_only_account_as_the_sender():
+    """A name-only account keeps its display name in accounts.identifier: a recipient named
+    'Mike' is not the sender whose id is 'Mike'."""
+    conn = sqlite3.connect(":memory:")
+    apply_schema(conn)
+    conn.execute("PRAGMA foreign_keys = OFF")  # the rows the sweep reads, nothing else
+    src = import_check.SOURCE_ID
+    ids = (f"acct:{src}:x:Mike", f"acct:{src}:x:name:thr:Mike")
+    conn.executemany(
+        "INSERT INTO accounts (id, source_id, locator, app, identifier) VALUES (?, ?, 'l', 'x', ?)",
+        [(a, src, "Mike") for a in ids],
+    )
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " body) VALUES ('m1', ?, 'Chat[1]/Messages[1]', 't', ?, 'unknown', '')",
+        (src, ids[0]),
+    )
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('m1', ?)", (ids[1],)
+    )
+    got = import_check.sweep(conn, lambda hits: set())
+    assert got["messages_sender_among_recipients"]["count"] == 0 and got["pass"]
+    assert import_check.number_forms(conn)["count"] == 0
+
+
+def test_a_name_only_party_written_as_both_from_and_to_is_explained(tmp_path):
+    bob = (None, "Bob", False)
+    chat = _chat("nb", "Signal", [bob, ("2000", "Al", False)], _msg("hi", T2, frm=bob, to=(bob,)))
+    package = write_package(tmp_path / "nb.ufdr", report_xml({"Chat": [chat]}))
+    r = _run(tmp_path, package)
+    sw = r["i2"]["sweep"]["messages_sender_among_recipients"]
+    assert sw["count"] == 1 and sw["written_so"] == 1 and r["i2"]["sweep"]["pass"]
+
+
+def test_an_unread_to_still_lets_the_chats_owner_member_name_the_owner(tmp_path):
+    """A To of only the owner's mark: the chat's members are not receivers, but the member
+    marked as the owner's still names the phone's own account; a later unmarked message from
+    that number is then sent. The checker reads the owner the same way."""
+    me = ("9195550100", "Me", True)
+    later = model("InstantMessage", one("From", model("Party", field("Identifier", "9195550100"))),
+                  field("Body", "later"), ts_field("TimeStamp", T2), id="ur-later")  # fmt: skip
+    chats = [
+        _chat("u1", "Native Messages", [me, JO], _msg("in", T1, frm=JO, to=((None, None, True),))),
+        _chat("u2", "Native Messages", [SAM], later),
+    ]
+    package = write_package(tmp_path / "ur.ufdr", report_xml({"Chat": chats}))
+    r = _run(tmp_path, package)
+    assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
+    with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
+        got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got == {"Chat[1]/Messages[1]": "incoming", "Chat[2]/Messages[1]": "outgoing"}

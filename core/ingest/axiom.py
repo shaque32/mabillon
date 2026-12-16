@@ -48,6 +48,7 @@ from core.contracts import Fidelity, Source, SourceKind
 from core.encryption import open_input
 from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
+    _OWNER_RE,
     HEADER_SCAN_ROWS,
     Cell,
     Coverage,
@@ -78,8 +79,9 @@ IMPORTER_NAME = "axiom"
 # check (core/ingest/tested.py). 0.3.0: missed and declined incoming calls
 # (stated_call_direction). 0.3.1: logs import.rows, a digest of the rows it wrote
 # (core/ingest/rows_digest.py). 0.3.2: a call kind is skipped, and direction columns that
-# disagree leave a call with no direction.
-IMPORTER_VERSION = "0.3.2"
+# disagree leave a call with no direction. 0.3.3: shared mapper (cellebrite 0.4.3): a chat
+# member with the sender's identifier is never a receiver.
+IMPORTER_VERSION = "0.3.3"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -582,9 +584,21 @@ class _HitRow(Row):
     """A Row whose parties are built from separate identifier and name fields."""
 
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
+    # each party field's cells as written (identifier, then name), so a recipient cell that
+    # names no party readable still reads as written (F1 of the scored import check)
+    written_cells: dict[str, str] = field(default_factory=dict)
 
     def parties(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
+
+    def written(self, f: str) -> bool:
+        return bool(self.party_lists.get(f)) or f in self.written_cells
+
+    def marked_owner(self, f: str) -> bool:
+        t = self.written_cells.get(f)
+        return any(p.owner for p in self.party_lists.get(f, [])) or (
+            t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
+        )
 
 
 def _parties(ident: Cell, name: Cell) -> list[Party]:
@@ -842,12 +856,16 @@ class _Mapper:
                 self._flag(artifact, tc, "carved", loc)
         values: dict[str, Cell] = {}
         parties: dict[str, list[Party]] = {}
+        written: dict[str, str] = {}
         attachments: list[str] = []
         if kind in (RecordKind.CHATS, RecordKind.SMS):
             senders = _parties(get("from_id"), get("from_name"))
             to = _parties(get("to_id"), get("to_name"))
             partner = _parties(get("partner_id"), get("partner_name"))
             parties = {"from": senders, "to": to}
+            to_cells = "\n".join(t for t in (text(get("to_id")), text(get("to_name"))) if t)
+            if to_cells:
+                written["to"] = to_cells
             if kind is RecordKind.CHATS:
                 parties["participants"] = partner
             else:
@@ -916,6 +934,7 @@ class _Mapper:
             {k: i for i, k in enumerate(values)},
             list(range(len(values), len(cells))),
             party_lists=parties,
+            written_cells=written,
         )
 
     def _forwarded(

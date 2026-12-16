@@ -83,7 +83,7 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"  # 1.2.0: sweep, per-app hand read and number forms (UFDR and LEAPP)
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -106,7 +106,9 @@ FIELDS = {
 SOURCE_ID = "checked"
 HELD_TWICE_SECONDS = 2
 LISTED = 20  # locators listed per problem in the result
-HAND_READ = 30  # records per package a person reads from report.xml, without import_rules.py
+# records per package a person reads from report.xml, without import_rules.py: HAND_READ drawn
+# from the seeded order, then one more for each app and kind the package holds (hand_read)
+HAND_READ = 30
 REPO = Path(__file__).resolve().parents[2]
 DUMP = Path(__file__).with_name("dump_ufdr.py")
 # Top-level model types the UFDR importer reads as records, and the table it counts them in.
@@ -455,13 +457,39 @@ def order(pools: dict[str, Iterable[str]], seed: int) -> dict[str, list[str]]:
     return out
 
 
-def hand_read(order: dict[str, list[str]], n: int = HAND_READ) -> list[str]:
-    """The records a person reads straight from report.xml: the first of each kind's order,
-    a third each, the rest from messages when a kind has fewer."""
+def hand_read(
+    order: dict[str, list[str]], apps: dict[str, str] | None = None, n: int = HAND_READ
+) -> list[str]:
+    """The records a person reads straight from the package: the first of each kind's order,
+    a third each, the rest from messages when a kind has fewer; then, for each app and kind the
+    package holds (`apps`: locator -> app) that those do not reach, one record of that app drawn
+    by the same seed (the earliest in the kind's seeded order, never a chat's first message as
+    such: first messages are often system rows). Every defect found so far was one app's or one
+    chat shape's, and one in 50 records has about even odds of escaping 30 drawn at random."""
     per = n // len(KINDS)
     picked = [loc for kind in KINDS for loc in order[kind][:per]]
     extra = [loc for loc in order["message"][per:] if loc not in picked]
-    return picked + extra[: n - len(picked)]
+    picked += extra[: n - len(picked)]
+    seen = {(kind, (apps or {}).get(loc)) for kind in KINDS for loc in order[kind]
+            if loc in picked}  # fmt: skip
+    for kind in KINDS:
+        for loc in order[kind]:
+            key = (kind, (apps or {}).get(loc))
+            if key not in seen:
+                seen.add(key)
+                picked.append(loc)
+    return picked
+
+
+def record_apps(rows: Plain) -> dict[str, str]:
+    """Each message's and call's app as import_rules.py reads it (contacts have none)."""
+    chats = {r["locator"]: r for r in rows["chats"]}
+    out: dict[str, str] = {}
+    for r in rows.full["messages"]:
+        out[r["locator"]] = rules.message_app(r, _chat_of(r, chats))
+    for r in rows.full["calls"]:
+        out[r["locator"]] = rules.text(r.get("fields") or {}, "source") or "unknown"
+    return out
 
 
 # ---------------------------------------------------------------- UFDR I1
@@ -723,6 +751,175 @@ def ufdr_counts(
         "row_digest": digest,
         "pass": every and not problems and emb["pass"] and acc["pass"] and digest["pass"],
     }
+
+
+# ---------------------------------------------------------------- shapes no mapping allows
+
+
+def _hits(found: list[str], explained: set[str]) -> dict[str, Any]:
+    """Locators found, counted; those the package writes so counted apart; the rest listed."""
+    bad = sorted(loc for loc in found if loc not in explained)
+    return {"count": len(found), "written_so": len(found) - len(bad), "not_written_so": len(bad),
+            "first": bad[:LISTED]}  # fmt: skip
+
+
+def sweep(
+    conn: sqlite3.Connection,
+    written_so: Callable[[dict[str, dict[str, str]]], set[str]],
+    in_scope: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Stored rows of a shape no mapping can make right, found from the case database alone,
+    every one counted: a message whose sender is among its own recipients (the same account, or
+    the same number or address written two ways on the phone's own messaging), and a call whose
+    two sides are one party. A hit is explained only when the package itself writes it so
+    (`written_so({kind: {locator: the stored identifier}})` gives those: imo writes one
+    identifier in From and To). `in_scope` (LEAPP: the phone's own tables) leaves hits on other
+    records counted apart, as `outside_scope`, never failing."""
+    accounts = {a: (app, ident) for a, app, ident in conn.execute(
+        "SELECT id, app, identifier FROM accounts WHERE source_id = ?", (SOURCE_ID,))}  # fmt: skip
+
+    def same(a: str | None, b: str | None) -> bool:
+        if a is None or b is None:
+            return False
+        if a == b:
+            return True
+        if _name_only(a) or _name_only(b):
+            return False  # its identifier column holds a display name: one party only by id
+        (app_a, id_a), (app_b, id_b) = accounts.get(a, ("", a)), accounts.get(b, ("", b))
+        return app_a == app_b and rules.member_key(id_a, app_a) == rules.member_key(id_b, app_b)
+
+    def ident(a: str) -> str:
+        return accounts.get(a, ("", a))[1]
+
+    msgs = {
+        loc: ident(sender) for loc, sender, recip in conn.execute(
+            "SELECT m.locator, m.sender_account_id, r.account_id FROM messages m"
+            " JOIN message_recipients r ON r.message_id = m.id WHERE m.source_id = ?",
+            (SOURCE_ID,))
+        if same(sender, recip)
+    }  # fmt: skip
+    calls = {
+        loc: ident(frm) for loc, frm, to in conn.execute(
+            "SELECT locator, from_account_id, to_account_id FROM calls WHERE source_id = ?",
+            (SOURCE_ID,))
+        if same(frm, to)
+    }  # fmt: skip
+    outside = 0
+    if in_scope is not None:
+        outside = sum(1 for loc in [*msgs, *calls] if not in_scope(loc))
+        msgs = {loc: v for loc, v in msgs.items() if in_scope(loc)}
+        calls = {loc: v for loc, v in calls.items() if in_scope(loc)}
+    explained = written_so({"message": msgs, "call": calls}) if msgs or calls else set()
+    out: dict[str, Any] = {
+        "messages_sender_among_recipients": _hits(sorted(msgs), explained),
+        "calls_both_sides_one_party": _hits(sorted(calls), explained),
+    }
+    out["pass"] = all(v["not_written_so"] == 0 for v in out.values())
+    if in_scope is not None:
+        out["outside_scope"] = outside
+    return out
+
+
+def _name_only(account_id: str) -> bool:
+    """An account the importer made for a party shown by name only (acct:<source>:<app>:name:
+    <scope>:<name>): its identifier column holds the display name, not an identifier."""
+    return account_id.split(":", 3)[-1].startswith("name:")
+
+
+_NUMBER_PUNCT = re.compile(r"[\s().\-]")
+_NUMBER = re.compile(r"\+?\d{10,15}")
+
+
+def number_forms(conn: sqlite3.Connection, first: int = 20) -> dict[str, Any]:
+    """A listed fact, never a failure: the phone numbers the import stored under more than one
+    written form ('+19195550111' and '9195550111', on any apps), since a party looked up by one
+    form misses rows stored under the other. A number is the identifier with spaces, brackets,
+    dots and dashes removed, 10 to 15 digits after an optional '+', compared without the '+' and
+    without the leading 1 of an 11-digit number."""
+    forms: dict[str, dict[str, set[str]]] = {}
+    for aid, app, ident in conn.execute(
+        "SELECT id, app, identifier FROM accounts WHERE source_id = ? AND identifier IS NOT NULL",
+        (SOURCE_ID,),
+    ):
+        if _name_only(aid):
+            continue
+        bare = _NUMBER_PUNCT.sub("", ident)
+        if not _NUMBER.fullmatch(bare):
+            continue
+        digits = bare.lstrip("+")
+        if len(digits) == 11 and digits.startswith("1"):
+            digits = digits[1:]
+        forms.setdefault(digits, {}).setdefault(ident, set()).add(app or "unknown")
+    split = {n: f for n, f in sorted(forms.items()) if len(f) > 1}
+    return {
+        "count": len(split),
+        "first": [
+            {"number": n, "forms": {w: sorted(apps) for w, apps in sorted(f.items())}}
+            for n, f in list(split.items())[:first]
+        ],
+    }
+
+
+def _message_at(by_loc: dict[str, dict[str, Any]], loc: str) -> dict[str, Any] | None:
+    """A message's plain row; for `<holder>/Embedded[n]`, the n-th message embedded in the
+    holder (numbered across its embedded fields, as the importer numbers them), with the
+    holder's app when it names none."""
+    if EMBEDDED not in loc:
+        return by_loc.get(loc)
+    holder_loc, n = loc.split(EMBEDDED, 1)
+    holder = by_loc.get(holder_loc)
+    k = n.rstrip("]")
+    inner = rules.model_list(holder, "embeddedinstantmessage") if holder else []
+    if not k.isdigit() or not 1 <= int(k) <= len(inner):
+        return None
+    e = inner[int(k) - 1]
+    fields = dict(e.get("fields") or {})
+    app = rules.text(holder.get("fields") or {}, "source") if holder else None
+    if rules.text(fields, "source") is None and app is not None:
+        fields["Source"] = app
+    return {"locator": loc, "fields": fields, "models": e.get("models") or {}}
+
+
+def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[str]]:
+    """For a UFDR: the hits whose record itself names the stored party twice (a message's own
+    To names its sender; a call's own From and To are one party), read from the plain rows of
+    those records only."""
+    chats = {r["locator"]: r for r in rows["chats"]}
+
+    def twice(a: dict[str, Any] | None, b: dict[str, Any] | None, stored: str, app: str) -> bool:
+        if a is None or b is None or not rules.is_sender(b, a, app):
+            return False
+        if a["ident"] is None:  # a name-only party: its account holds the name
+            return a["name"] == stored
+        return rules.member_key(a["ident"], app) == rules.member_key(stored, app)
+
+    def so(hits: dict[str, dict[str, str]]) -> set[str]:
+        # an embedded message is read from the message holding it
+        by_loc = rows.at({loc.split(EMBEDDED, 1)[0] for locs in hits.values() for loc in locs})
+        out: set[str] = set()
+        for loc, stored in hits.get("message", {}).items():
+            row = _message_at(by_loc, loc)
+            if row is None:
+                continue
+            chat = _chat_of(row, chats)
+            sender, recips, counterpart = rules._sides(row, chat)
+            app = rules.message_app(row, chat)
+            # recipients from the chat's members never include the sender, so any here is one
+            # the record's own To names; a top-level SMS's counterpart is a receiver too
+            others = recips + [p for p in counterpart if not p["owner"]][:1]
+            if any(twice(sender, p, stored, app) for p in others):
+                out.add(loc)
+        for loc, stored in hits.get("call", {}).items():
+            row = by_loc.get(loc)
+            if row is None:
+                continue
+            f = row.get("fields") or {}
+            caller, callee = rules._call_sides(row, rules.call_direction(f))
+            if twice(caller, callee, stored, rules.text(f, "source") or "unknown"):
+                out.add(loc)
+        return out
+
+    return so
 
 
 # ---------------------------------------------------------------- UFDR I2
@@ -1066,7 +1263,7 @@ def check_ufdr(
     order = draw(rows, seed)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
-                    "hand_read": hand_read(order)}, indent=1) + "\n",
+                    "hand_read": hand_read(order, record_apps(rows))}, indent=1) + "\n",
         "utf-8",
     )  # fmt: skip
     if after_import is not None:
@@ -1077,6 +1274,11 @@ def check_ufdr(
         own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
         i1 = ufdr_counts(conn, rows, rep, own)
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
+        # shapes no mapping can make right, over every stored row: part of I2, so a sampled
+        # field check can never pass with one of them in the case
+        i2["sweep"] = sweep(conn, ufdr_written_so(rows))
+        i2["pass"] = i2["pass"] and i2["sweep"]["pass"]
+        i2["number_forms"] = number_forms(conn)  # a fact for the reader, not part of the pass
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
             "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,
@@ -1159,6 +1361,29 @@ def leapp_sample(
     return walk(conn, order, {loc: "copy_skipped" for loc in copies}, compare, n)
 
 
+def leapp_apps(phone: dict[str, Any]) -> dict[str, str]:
+    """Each phone-table record's app, for the hand read's one record per app and kind."""
+    return {loc: str(want.get("app") or "unknown") for recs in phone["records"].values()
+            for loc, want in recs.items()}  # fmt: skip
+
+
+def leapp_written_so(phone: dict[str, Any]) -> Callable[[dict[str, dict[str, str]]], set[str]]:
+    """For a LEAPP zip: the sweep's hits the LAVA row itself writes so, as leapp_rules reads it
+    (a call whose number is the phone's own on both sides). A message never is: the rules drop
+    a receiver that is the sender."""
+
+    def twice(hits: dict[str, dict[str, str]]) -> set[str]:
+        calls = phone["records"].get("call", {})
+        out = set()
+        for loc in hits.get("call", {}):
+            party = (calls.get(loc) or {}).get("party") or {}
+            if party.get("caller") is not None and party.get("caller") == party.get("callee"):
+                out.add(loc)
+        return out
+
+    return twice
+
+
 def check_leapp(
     package: Path,
     out: Path,
@@ -1196,7 +1421,8 @@ def check_leapp(
     sample_order = order(phone["records"], seed)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "scope": LEAPP_SCOPE,
-                    "order": sample_order, "hand_read": hand_read(sample_order)}, indent=1)
+                    "order": sample_order,
+                    "hand_read": hand_read(sample_order, leapp_apps(phone))}, indent=1)
         + "\n",
         "utf-8",
     )  # fmt: skip
@@ -1210,6 +1436,9 @@ def check_leapp(
         digest = logged_rows(conn)
         i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
         uncovered = not_covered(conn, phone)
+        swept = sweep(conn, leapp_written_so(phone), lambda loc: any(
+            loc in phone["records"][k] for k in phone["records"]))  # fmt: skip
+        forms = number_forms(conn)
         (version,) = conn.execute(
             "SELECT importer_version FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
         ).fetchone()
@@ -1220,9 +1449,9 @@ def check_leapp(
         "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
     }
     # never a plain I2 pass: the sample covers the phone's own tables only
-    phone_pass = i2.pop("pass")
+    phone_pass = i2.pop("pass") and swept["pass"]
     i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass, "pass": None,
-          "not_covered": uncovered}  # fmt: skip
+          "not_covered": uncovered, "sweep": swept, "number_forms": forms}  # fmt: skip
     return {"format": "leapp", "package_sha256": sha, "importer_version": version,
             "tool": phone["tool"], "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
 
