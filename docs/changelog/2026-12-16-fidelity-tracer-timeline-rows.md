@@ -34,8 +34,10 @@
   round-0 tracer, build Timeline rows with ui.timeline_rows.compared_line). Free replays on main 80548fd (has #300) of
   v5 two-phone LEAPP, Hickman Android 13 UFDR and iOS 15 UFDR ($0, no model calls, cloud
   container, 2026-12-16): 0 wrong times, 0 wrong values, 0 records without their row, 0 cut
-  spans; Timeline rows checked 290 / 175 / 207; planted faults 175 of 175 caught on v5 and
-  Android 13 (with 0.1.0 the planter missed 1 and 3, all Timeline or call-table times).
+  spans; Timeline rows checked 290 / 175 / 207; planted faults (11 kinds, 25 each) 275 of
+  275 caught on v5 and on Android 13 (with 0.1.0 the planter missed 1 and 3 of 175, all
+  Timeline or call-table times; before the round 1 fixes it missed 3 on v5 and 2 on Android
+  13).
 - Open: Mabillon's own words still sit inside cited spans (composed); a markup change that
   cites only the source's words is a later PR. LEAPP MMS bodies trimmed at their ends (96 on
   v5) belong to the ingestion validation.
