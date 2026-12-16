@@ -33,7 +33,7 @@ from eval.validation import import_check, import_rules
 from tests.test_leapp import _android
 
 OWNER = ("+15550100001", None, True)
-ME_TG = ("tg-owner", "Me", False)  # the owner only by the UserAccount record
+ME_TG = ("tg-owner", "Me", None)  # the owner only by the UserAccount record (no mark)
 JO_TG = ("tg-jo", "Jo", False)
 JO = ("+15550100002", "Jo", False)
 SAM = ("+15550100003", "Sam", False)
@@ -1080,7 +1080,7 @@ def test_a_contact_fault_is_written_to_the_result(tmp_path, traps, monkeypatch):
 
 def test_an_unknown_direction_is_wrong_when_an_earlier_record_named_the_owner(tmp_path):
     flagged = ("+15550100009", None, True)
-    plain_me = ("+15550100009", None, False)
+    plain_me = ("+15550100009", None, None)  # no IsPhoneOwner written
     chats = [
         _chat("a", "Signal", [flagged, JO], _msg("first, flagged", T2, frm=flagged, to=(JO,))),
         _chat("b", "Signal", [plain_me, JO], _msg("later, not flagged", T2, frm=plain_me,

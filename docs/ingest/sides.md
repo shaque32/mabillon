@@ -66,7 +66,7 @@ decides.
 | Row | S | O | R, other | Stored direction | Stored sides | Counter (attention line), flag |
 |---|---|---|---|---|---|---|
 | M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
-| M2 | any | Both | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
+| M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
 | M4 | Sent | No or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
 | M5 | Sent | None | R yes | unknown | none | same as M4 |

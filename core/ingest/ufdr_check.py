@@ -1555,10 +1555,37 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         else:
             ts_utc.not_checked += 1
         disagree = sides_disagree(t, x)
-        if disagree:
+        stated = message_direction(x)
+        owner = _sender_owner(t, x)
+        slug = ufdr._slug(_message_app(t, x))
+        known = x.sender_ident is not None and (slug, x.sender_ident) in t.owner_keys
+        # the importer decides rows M7 and M11-M14 once every record is read, also from an owner
+        # mark on another record (docs/ingest/sides.md): when such a mark names this record's
+        # sender or a receiver, those rows are not checked here (Claude review, #325)
+        sender_marked_elsewhere = (
+            x.sender_ident is not None
+            and x.sender_ident in t.owner_marked
+            and not known
+            and owner != "yes"
+        )
+        marked_elsewhere = sender_marked_elsewhere or (
+            not x.recipient_owner
+            and any(
+                r in t.owner_marked and (slug, r) not in t.owner_keys for r in x.recipient_idents
+            )  # fmt: skip
+        )
+        # a sender this record marks not the owner's that a UserAccount makes the owner's: the
+        # record and the phone's accounts disagree, no side (Claude review on #325); marked so
+        # only on another record, the importer may find the same: not checked
+        unstated_no = not disagree and stated is None and owner == "no"
+        clash = unstated_no and known
+        if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
             sender.see(ident is None, loc)
             to.see(not recips.get(mid), loc)
+        elif unstated_no and sender_marked_elsewhere:
+            sender.not_checked += 1
+            to.not_checked += 1
         else:
             if x.sender is not None:
                 sender.see(ident == x.sender, loc)
@@ -1569,10 +1596,6 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                 to.see(all(r in got for r in x.recipients), loc)
             else:
                 to.not_checked += 1
-        stated = message_direction(x)
-        owner = _sender_owner(t, x)
-        slug = ufdr._slug(_message_app(t, x))
-        known = x.sender_ident is not None and (slug, x.sender_ident) in t.owner_keys
         alone = stated is not None and status_alone(x)
         if alone:
             # a Status alone counts only beside an owner mark saying the same
@@ -1582,21 +1605,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                 else owner == "no" or x.recipient_owner
             )
             stated = stated if agrees else "unknown"
-        # the importer decides rows M7 and M11-M14 once every record is read, also from an owner
-        # mark on another record (docs/ingest/sides.md): when such a mark names this record's
-        # sender or a receiver, those rows are not checked here (Claude review, #325)
-        marked_elsewhere = (
-            x.sender_ident is not None
-            and x.sender_ident in t.owner_marked
-            and not known
-            and owner != "yes"
-        ) or (
-            not x.recipient_owner
-            and any(
-                r in t.owner_marked and (slug, r) not in t.owner_keys for r in x.recipient_idents
-            )  # fmt: skip
-        )
-        if disagree:
+        if disagree or clash:
             direction.see(dirn == "unknown", loc)
         elif marked_elsewhere and (alone or stated is None):
             direction.not_checked += 1

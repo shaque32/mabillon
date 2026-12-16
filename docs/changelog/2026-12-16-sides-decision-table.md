@@ -78,7 +78,11 @@
   thread, so a copy threaded apart when read is still compared; a RelatedModels copy differing
   only in a "not the owner" mark, or in a From or To of only a mark, is listed, not matched; a
   settled SMS takes the copies quoted in it to its new thread. Round 5 (1): copies waiting on the owner are also
-  compared on their role-less parties, so two SMS to different numbers are never one copy. Not run on any public package:
+  compared on their role-less parties, so two SMS to different numbers are never one copy.
+  Round 6 (2): every top-level SMS copy is compared on its role-less parties (a received SMS
+  stored with no side was matched to one sent to another number); a sender this record marks
+  not the owner's that the phone's accounts hold as the owner's now disagrees (no side,
+  `messages_owner_marks_disagree`, listed) instead of being stored outgoing. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among
@@ -88,8 +92,7 @@
   evidence. `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
   package that writes false on the owner's own party would now make those records unknown
   (none on the three public packages, per the shapes baseline). Excel and AXIOM give only an
-  owner mark, never a "not the owner" one. A sender known as the owner's (from another record)
-  still makes a message outgoing even when this record marks it false (M11 before M12).
+  owner mark, never a "not the owner" one. 
   Two copies of one message held twice are compared on what each states when both wait on the
   owner's accounts or both contradict themselves; when only one does, one is dropped only when
   both hold the same sides and direction when read, else both are kept and listed as

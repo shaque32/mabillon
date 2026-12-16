@@ -668,7 +668,11 @@ def message(
     sender, recips, _counterpart = _sides(row, chat)
     alts = {m["direction"]: m["party"]}
     if sender and own.possible(sender):
-        alts["outgoing"] = _message(row, chat, own, force="outgoing")["party"]
+        if stated is None and sender_owner(row, chat) == "no":
+            # marked not the owner's here: an owner mark elsewhere makes the two disagree
+            alts["unknown"] = {"sender": None, "recipients": []}
+        else:
+            alts["outgoing"] = _message(row, chat, own, force="outgoing")["party"]
     if (
         stated is None
         and m["direction"] == "unknown"
@@ -719,6 +723,10 @@ def _message(
             direction = "incoming" if o == "no" or r else "unknown"
     elif stated:
         direction = stated  # M9, M10
+    elif o == "no" and sender and is_owner(sender):
+        # marked not the owner's here, held as the owner's by the phone's accounts: the two
+        # disagree, so no direction and no side (Claude review on #325)
+        return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
     elif o == "yes" or (sender and is_owner(sender)):
         direction = "outgoing"  # M11
     elif o == "no":

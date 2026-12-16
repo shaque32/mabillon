@@ -1436,6 +1436,9 @@ class _Writer:
         # message stored with no side or waiting on the owner's accounts (copy_signature)
         self.keeps_copy_sig = False
         self.copy_sig: dict[str, tuple[object, ...]] = {}
+        # a top-level SMS's role-less parties (party_key), for matching a copy (UFDR): two SMS
+        # to different numbers are two messages, whatever else they hold (Claude review, #325)
+        self.copy_others: dict[str, frozenset[str]] = {}
 
     def flag(self, tc: TableCoverage, reason: str, locator: str) -> None:
         """List a record the examiner should open, counted per table (coverage attention)."""
@@ -1758,12 +1761,19 @@ def _sms_key(parties: list[Party], locator: str) -> str:
     return "sms:" + other[0].identifier
 
 
+_OWNER_CLASH = "messages_owner_marks_disagree"
+
+
 def _owner_direction(
     w: _Writer, owner_said: str | None, to_owner: bool, status_out: bool,
     sender: str | None, recipients: tuple[str, ...] | list[str],
 ) -> tuple[MessageDirection, str]:  # fmt: skip
     """Rows M7 and M11-M14 of docs/ingest/sides.md, with the owner's accounts as `w` holds
-    them: (direction, the counter it is counted under)."""
+    them: (direction, the counter it is counted under). A sender this record marks not the
+    owner's that the phone's accounts hold as the owner's is a disagreement (row M2's counter):
+    stored with no side (Claude review on #325)."""
+    if owner_said == "no" and w.is_owner(sender):
+        return MessageDirection.UNKNOWN, _OWNER_CLASH
     if owner_said == "yes" or w.is_owner(sender):
         return MessageDirection.OUTGOING, (
             "direction_stated" if status_out else "direction_derived_from_owner")  # fmt: skip
@@ -1855,17 +1865,25 @@ def settle_owner_directions(w: _Writer) -> int:
         direction, counter = _owner_direction(
             w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients
         )
-        if direction is p.direction and counter != "messages_direction_only_in_status":
+        if direction is p.direction and counter not in (
+            "messages_direction_only_in_status",
+            _OWNER_CLASH,
+        ):
             continue
         if w.conn.execute("SELECT 1 FROM messages WHERE id = ?", (p.mid,)).fetchone() is None:
             continue  # a copy dropped as held twice: never stored
         if counter == "messages_direction_only_in_status":
             w.flag(w.table_cov[p.table], "direction_only_in_status", p.locator)  # row M7
-        if direction is p.direction:
+        if counter == _OWNER_CLASH:
+            w.flag(w.table_cov[p.table], "owner_marks_disagree", p.locator)
+        if direction is p.direction and counter != _OWNER_CLASH:
             continue
-        w.cov.counters[p.counter] -= 1
-        w.cov.counters[counter] += 1
+        if counter != p.counter:
+            w.cov.counters[p.counter] -= 1
+            w.cov.counters[counter] += 1
         sender, recips = _placed(direction, p.sender, list(p.recipients), p.counterpart)
+        if counter == _OWNER_CLASH:
+            sender, recips = None, []  # the record and the phone's accounts disagree: no side
         w.conn.execute(
             "UPDATE messages SET direction = ?, sender_account_id = ? WHERE id = ?",
             (direction.value, sender, p.mid),
@@ -2077,13 +2095,13 @@ def _messages(
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
+        others = frozenset(party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart)
+        if w.keeps_copy_sig and others:
+            w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
             # a copy is matched on what the record states, not on a side or direction stored
             # before every record is read, or left out because the record contradicts itself
             # (with its role-less parties: two SMS to different numbers are two messages)
-            others = frozenset(
-                party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart
-            )
             w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
                                status_only(r), owner_said, to_owner, disagree, others)  # fmt: skip
         if pending is not None:

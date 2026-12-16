@@ -432,7 +432,7 @@ def _order_chats() -> list[str]:
     return [
         chat("mark", "the owner's mark", me, True, jo),  # M11 by its own mark: names me-9
         chat("m11", "from me, no mark", me, None, jo),  # M11 by the known owner
-        chat("m12", "from me, marked not", me, False, jo),  # M11 before M12
+        chat("m12", "from me, marked not", me, False, jo),  # disagrees with the known owner
         chat("m13", "to me, no mark", jo, None, me),  # M13 by the known owner
         chat("m7", "status sent, from me", me, None, jo, field("Status", "Sent")),  # M7 settled
         chat("m14", "nobody known", "zed-9", None, "amy-9"),  # M14
@@ -484,7 +484,7 @@ def test_where_a_record_sits_never_changes_what_is_stored(tmp_path):
     assert threads_f == threads_b  # the thread too (Claude review on #325)
     assert threads_f["sms from me"].endswith(":sms:+15550108888")
     assert forward["from me, no mark"] == ("outgoing", "me-9", ["jo-9"])
-    assert forward["from me, marked not"][0] == "outgoing"
+    assert forward["from me, marked not"] == ("unknown", None, [])  # no side
     assert forward["to me, no mark"] == ("incoming", "jo-9", ["me-9"])
     assert forward["status sent, from me"][0] == "outgoing"
     assert forward["nobody known"][0] == "unknown"
@@ -907,3 +907,46 @@ def test_two_sms_to_different_numbers_are_never_dropped_as_one_copy(tmp_path):
     conn, payload = _import(write_package(tmp_path / "two.ufdr", report_xml({"SMS": records})))
     assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
     assert not payload["ufdr"]["held_twice"]
+
+
+# ------------------------------------------------------------ Claude review round 6 on #325
+
+
+def test_two_received_sms_to_different_numbers_are_two_messages(tmp_path):
+    """Two Status-only received SMS (row M8: no side stored) with different role-less parties,
+    the same words and time: never dropped as one copy."""
+
+    def sms(ident: str | None, other: str) -> str:
+        return model("SMS", field("Source", "SMS"), many("Parties", [_p(other)]),
+                     field("Body", "OK"), field("Identifier", ident), field("Status", "Received"),
+                     ts_field("TimeStamp", "2022-11-08T19:13:49Z"), id=f"r{other}")  # fmt: skip
+
+    records = [sms(None, "+15550100002"), sms("content://sms/48", "+15550100003")]
+    conn, payload = _import(write_package(tmp_path / "rx.ufdr", report_xml({"SMS": records})))
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+    assert not payload["ufdr"]["held_twice"]
+
+
+@pytest.mark.parametrize("account_first", [True, False])
+def test_a_sender_marked_not_the_owner_that_an_account_makes_the_owner_has_no_side(
+    tmp_path, account_first
+):
+    """This record marks its sender not the owner's; a UserAccount makes it the owner's. The two
+    disagree: no direction and no side, counted and listed, wherever the account sits."""
+    msg = model("InstantMessage", one("From", _p("me-u", False)), many("To", [_p("jo-u")]),
+                field("Body", "clash"), ts_field("TimeStamp", T), id="cl1")  # fmt: skip
+    chat = model("Chat", field("Source", APP), field("Id", "cl"),
+                 many("Messages", [msg], "InstantMessage"), id="ccl")  # fmt: skip
+    acct = model("UserAccount", field("Source", APP), field("Username", "me-u"))
+    records = {"UserAccount": [acct], "Chat": [chat]}
+    if not account_first:
+        records = {"Chat": [chat], "UserAccount": [acct]}
+    path = write_package(tmp_path / "clash.ufdr", report_xml(records))
+    conn, payload = _import(path)
+    assert _by_body(conn)["clash"] == ("unknown", None, [])
+    assert payload["counts"]["messages_owner_marks_disagree"] == 1
+    (table,) = [t for t in payload["tables"] if t["record_type"] == "Chat"]
+    assert table["flagged_locators"]["owner_marks_disagree"] == ["Chat[1]/Messages[1]"]
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"

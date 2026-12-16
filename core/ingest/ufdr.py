@@ -1320,6 +1320,7 @@ class _Copy:
     # itself), for a message stored with no side or waiting on the owner's accounts: two such
     # copies are compared on it instead of the stored sides (Claude review on #325)
     written: tuple[object, ...] | None = None
+    others: frozenset[str] = frozenset()  # a top-level SMS's role-less parties (copy_others)
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
@@ -1341,7 +1342,7 @@ class _Copy:
 
     def same_words(self, o: _Copy) -> bool:
         """Whether `o` says what this message says, apart from its record state and marks."""
-        if self.ts is None or o.ts is None:
+        if self.ts is None or o.ts is None or self.others != o.others:
             return False
         if self.written is not None and o.written is not None:
             sides = self.written == o.written
@@ -1866,6 +1867,7 @@ class _RecordMapper:
         for t in w.messages[m0:]:
             mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
             sig = w.copy_sig.pop(mid, None)
+            others = w.copy_others.pop(mid, frozenset())
             meta = self.msg_ident.pop(loc, None)
             if meta is None or not _indexed(meta.ident, meta.kind):
                 self.threads_kept.add(tid)  # an embedded original, or never a copy
@@ -1885,6 +1887,7 @@ class _RecordMapper:
                 written=None if sig is None else (
                     self._copy_party(sig[0]) if sig[0] else None,
                     frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
+                others=others,
             )  # fmt: skip
             self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
