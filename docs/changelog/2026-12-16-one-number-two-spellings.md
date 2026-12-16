@@ -36,8 +36,8 @@
     written. Finding F2 changes no check outcome and is not guarded.
   - Check versions: absence 1.2.0, caller 1.1.0, count 1.5.0, sender 1.3.0, time 1.3.0,
     weekday 1.1.0. They are renumbered against whatever lands first.
-- Where: local only (branch to be pushed as the last PR in the accuracy chain, after #311; on
-  the v6 freeze list)
+- Where: PR #323 (branch claude/project-thread-x8ap0v; last in the accuracy chain, after #311;
+  on the v6 freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
   - tests/checks/test_number_forms.py (21 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. The sender test fails with the fold
