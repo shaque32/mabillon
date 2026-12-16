@@ -1298,14 +1298,58 @@ def test_f1_a_member_with_the_senders_number_without_plus_one_is_not_a_receiver(
 
 
 def test_f2_a_member_with_the_senders_id_and_a_name_is_not_a_receiver(tmp_path):
-    """ios Clubhouse Chat[112]: From is the owner's id with no name; the chat's member with that
-    id carries a name. The sender was stored among its own receivers."""
+    """ios Clubhouse Chat[112]: From is the owner's id with no name and no IsPhoneOwner; the
+    chat's member with that id carries a name and the owner's mark. The sender was stored among
+    its own receivers. The member dropped as the sender still marks it as the owner's: sent."""
+    frm = model("Party", field("Identifier", "981982138"), field("Role", "From", "PartyRole"))
+    msg = model("InstantMessage", one("From", frm), field("Body", "Have you watched any?"),
+                ts_field("TimeStamp", T1), field("SourceApplication", "Clubhouse"),
+                id=f"m{next(_ids)}")  # fmt: skip
     me = ("981982138", "ThisIs Deefer", True)
-    chat = _chat("103601a9", "Clubhouse", [("660948054", None, False), me],
-                 _app_msg("Have you watched any of the World Cup?", ("981982138", None, False),
-                          source="Clubhouse"), Account="981982138")  # fmt: skip
+    chat = _chat("103601a9", "Clubhouse", [("660948054", None, False), me], msg,
+                 Account="981982138")  # fmt: skip
     conn, _path, _p = _import(tmp_path, chat)
     assert _recipients(conn, "Chat[1]/Messages[1]") == ["660948054"]
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("outgoing",)
+
+
+def test_f2_a_member_with_the_senders_number_another_way_still_marks_the_owner(tmp_path):
+    me = ("9198887386", "Me", True)
+    chat = _chat("17", "Native Messages", [me, JO],
+                 _text("hi", T1, frm=("+19198887386", None, False), to=(),
+                       folder=None))  # fmt: skip
+    conn, _path, _p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == [JO[0]]
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("outgoing",)
+
+
+def test_a_to_carrying_only_the_owners_mark_still_says_the_phone_received_it(tmp_path):
+    """No Folder or Direction: the owner's mark on the To is what says the message came in,
+    though the To names no one Mabillon can store."""
+    chat = _chat("w", "WhatsApp", [OWNER, JO],
+                 _app_msg("a", JO, to=(OWNER_MARK_ONLY,), source="WhatsApp"),
+                 _app_msg("b", JO, to=(SAM, OWNER_MARK_ONLY), source="WhatsApp"))  # fmt: skip
+    conn, _path, _p = _import(tmp_path, chat)
+    assert _recipients(conn, "Chat[1]/Messages[1]") == []
+    assert _recipients(conn, "Chat[1]/Messages[2]") == [SAM[0]]
+    got = [d for (d,) in conn.execute("SELECT direction FROM messages ORDER BY locator")]
+    assert got == ["incoming", "incoming"]
+
+
+def test_a_top_level_sms_marked_owner_and_not_owner_has_no_direction(tmp_path):
+    """The same ruling as TikTok for an SMS outside any chat: its From says not the owner,
+    a role-less party with the same number says the owner."""
+    x = ("+15550100009", "X", False)
+    sms = model("SMS", field("Source", "Native Messages"), one("From", party(*x)),
+                many("Parties", [party(x[0], "X", True)]), field("Body", "z"),
+                ts_field("TimeStamp", T1), id=f"m{next(_ids)}")  # fmt: skip
+    path = write_package(tmp_path / "s.ufdr", report_xml({"SMS": [sms]}))
+    conn = _db()
+    UfdrImporter(source_id="u1").import_source(path, conn)
+    (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+    p = json.loads(payload)
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("unknown",)
+    assert p["counts"]["messages_owner_marks_disagree"] == 1
 
 
 def test_other_apps_ids_stay_exact_and_a_stated_to_is_kept_as_written(tmp_path):
@@ -1332,6 +1376,10 @@ def test_a_sender_marked_owner_and_not_owner_has_no_direction(tmp_path):
     got = dict(conn.execute("SELECT locator, direction FROM messages"))
     assert got == {"Chat[1]/Messages[1]": "unknown", "Chat[1]/Messages[2]": "outgoing"}
     assert p["counts"]["messages_owner_marks_disagree"] == 1
+    from core.ingest import coverage
+
+    words = coverage.format_text(coverage.summary(conn, "u1"))
+    assert "sent by the phone's owner and as not" in words and "Chat[1]/Messages[1]" in words
 
 
 def test_a_service_id_with_no_source_is_counted_never_silent(tmp_path):
@@ -1348,6 +1396,10 @@ def test_a_service_id_with_no_source_is_counted_never_silent(tmp_path):
     p = json.loads(payload)
     assert p["counts"]["records_app_given_only_as_service_id"] == 2
     assert conn.execute("SELECT app FROM calls").fetchone() == ("unknown",)
+    from core.ingest import coverage
+
+    words = coverage.format_text(coverage.summary(conn, "u1"))
+    assert "give a service id" in words or "gives a service id" in words, words
 
 
 def test_a_chat_with_no_id_and_no_members_is_one_thread(tmp_path):
@@ -1381,3 +1433,6 @@ def test_the_excel_and_axiom_mapper_reads_receivers_the_same_way(tmp_path):
     CellebriteExcelImporter(source_id="x1").import_source(path, conn)
     locs = [loc for (loc,) in conn.execute("SELECT locator FROM messages ORDER BY rowid")]
     assert [_recipients(conn, loc) for loc in locs] == [["+15550100001"], [], ["660948054"]]
+    # row 2's To is only '(owner)': it still says the phone received it
+    got = dict(conn.execute("SELECT locator, direction FROM messages"))
+    assert got[locs[1]] == "incoming"

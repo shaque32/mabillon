@@ -458,13 +458,16 @@ def is_sender(member: dict[str, Any], sender: dict[str, Any], app: str) -> bool:
 
 def owner_marks_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
     """The sender's Identifier marked IsPhoneOwner true and false across the record's From, To
-    and Parties and its chat's Participants."""
-    senders = parties(row, "from") + [p for p in parties(row, "parties") if p["role"] == "from"]
-    if not senders or senders[0]["ident"] is None:
+    and Parties (a top-level SMS or MMS also its Participants) and its chat's Participants."""
+    sender = _sides(row, chat)[0]
+    if sender is None or sender["ident"] is None:
         return False
-    ident = senders[0]["ident"]
+    ident = sender["ident"]
     said = set()
-    models = model_list(row, "from", "to", "parties")
+    own = (
+        ("from", "to", "parties", "participants") if is_top_sms(row) else ("from", "to", "parties")
+    )
+    models = model_list(row, *own)
     models += model_list(chat, "participants") if chat else []
     for m in models:
         f = m.get("fields") or {}
@@ -486,10 +489,11 @@ def _sides(
     senders = parties(row, "from")
     to = parties(row, "to")
     roled_in = ("parties", "participants") if sms else ("parties",)
-    to_written = bool(model_list(row, "to")) or any(
-        (text(m.get("fields") or {}, "role") or "").lower() in _RECEIVER_ROLES
-        for m in model_list(row, *roled_in)
-    )
+    written = model_list(row, "to") + [
+        m for m in model_list(row, *roled_in)
+        if (text(m.get("fields") or {}, "role") or "").lower() in _RECEIVER_ROLES
+    ]  # fmt: skip
+    to_written = bool(written)
     counterpart: list[dict[str, Any]] = []
     for p in parties(row, *roled_in):
         if p["role"] == "from":
@@ -507,9 +511,26 @@ def _sides(
     elif participants and sender:
         app = message_app(row, chat)
         recips = [p for p in participants if not is_sender(p, sender, app)]
+        if any(p["owner"] for p in participants if is_sender(p, sender, app)):
+            # a member that is the sender and marked as the owner's makes the sender the owner
+            sender = {**sender, "owner": True}
     else:
         recips = []
     return sender, recips, counterpart
+
+
+def to_marked_owner(row: dict[str, Any]) -> bool:
+    """A To (or a party with a receiver's role) the record writes carries IsPhoneOwner true,
+    even one that names no party: the phone received it."""
+    sms = is_top_sms(row)
+    roled_in = ("parties", "participants") if sms else ("parties",)
+    written = model_list(row, "to") + [
+        m for m in model_list(row, *roled_in)
+        if (text(m.get("fields") or {}, "role") or "").lower() in _RECEIVER_ROLES
+    ]  # fmt: skip
+    return any(
+        (text(m.get("fields") or {}, "isphoneowner") or "").lower() in _TRUE for m in written
+    )
 
 
 def message(
@@ -563,7 +584,7 @@ def _message(
     if not direction:
         if sender and is_owner(sender):
             direction = "outgoing"
-        elif sender and any(is_owner(p) for p in recips):
+        elif sender and (to_marked_owner(row) or any(is_owner(p) for p in recips)):
             direction = "incoming"
         else:
             # with the phone's own accounts known, no owner on either side reads as unknown

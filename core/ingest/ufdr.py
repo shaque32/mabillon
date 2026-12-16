@@ -672,6 +672,9 @@ class _ModelRow(Row):
     def written(self, f: str) -> bool:
         return bool(self.party_lists.get(f)) or f in self.written_parties
 
+    def marked_owner(self, f: str) -> bool:
+        return f"{f}:owner" in self.written_parties
+
 
 def _row(
     locator: str,
@@ -694,15 +697,15 @@ def _row(
 _RECEIVER_ROLES = ("to", "cc", "bcc")
 
 
-def _owner_marks_disagree(m: _Model, chat: _Model | None, senders: list[Party]) -> bool:
+def _owner_marks_disagree(m: _Model, chat: _Model | None, senders: list[Party], *own: str) -> bool:
     """True when the message's sender is marked IsPhoneOwner true and false for the same
-    identifier, across the message's own parties and its chat's members (a TikTok message on the
-    public Android 13 phone: its From says false, its chat says true)."""
+    identifier, across the message's own parties (`own` party fields) and its chat's members (a
+    TikTok message on the public Android 13 phone: its From says false, its chat says true)."""
     if not senders or senders[0].identifier is None:
         return False
     ident = senders[0].identifier
     said: set[bool] = set()
-    models = m.models("from", "to", "parties") + (chat.models("participants") if chat else [])
+    models = m.models(*own) + (chat.models("participants") if chat else [])
     for x in models:
         if x.text("identifier") != ident:
             continue
@@ -717,10 +720,13 @@ def _owner_marks_disagree(m: _Model, chat: _Model | None, senders: list[Party]) 
 def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
     """{"to"} when the record has a To party, or a party in `roled_in` with a receiver's role,
     even one that names no one (only the owner's mark): its receivers are then stated, never the
-    chat's members."""
-    roled = any((x.text("role") or "").lower() in _RECEIVER_ROLES
-                for x in m.models(*roled_in))  # fmt: skip
-    return frozenset({"to"}) if m.models("to") or roled else frozenset()
+    chat's members. Also "to:owner" when such a party carries the owner's mark."""
+    written = m.models("to") + [x for x in m.models(*roled_in)
+                                if (x.text("role") or "").lower() in _RECEIVER_ROLES]  # fmt: skip
+    if not written:
+        return frozenset()
+    marked = any((x.text("isphoneowner") or "").lower() in _TRUE for x in written)
+    return frozenset({"to", "to:owner"}) if marked else frozenset({"to"})
 
 
 def _party(m: _Model) -> Party | None:
@@ -1996,7 +2002,9 @@ class _RecordMapper:
             "chat_id": chat.text(*CHAT_ID_FIELDS) if chat else None,
             # read only for a chat with no id and no members: its messages are one thread
             "chat_record": locator.split("/", 1)[0] if chat is not None else None,
-            "owner_marks_disagree": "1" if _owner_marks_disagree(m, chat, senders) else None,
+            "owner_marks_disagree": (
+                "1" if _owner_marks_disagree(m, chat, senders, "from", "to", "parties") else None
+            ),
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -2063,8 +2071,12 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
+        if m.text("source") is None:
+            self._app_not_stated(table, locator, [m])
+        disagree = _owner_marks_disagree(m, None, senders, "from", "to", "parties", "participants")
         values: dict[str, Cell] = {
             "app": m.text("source"),
+            "owner_marks_disagree": "1" if disagree else None,
             "body": m.raw(*BODY_FIELDS),
             "ts": self._time(table, m, locator, TS_FIELDS),
             "direction": m.text("direction"),

@@ -359,6 +359,18 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "owner_marks_disagree": (
+        "attention",
+        "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
+        "own entry and its chat disagree), so {them} {have} no direction; open each in {tool} "
+        "before reading who sent {them}.",
+    ),
+    "app_given_only_as_service_id": (
+        "attention",
+        "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so "
+        "{them} {be} under app unknown and no check reads {them} as that app; open each in "
+        "{tool} to see the app.",
+    ),
     "numbered_as_copy": (
         "attention",
         "{n} {be} numbered by the tool that made the report as a further copy of another row "

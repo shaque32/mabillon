@@ -883,13 +883,34 @@ def receivers_package(path: Path) -> Path:
               _msg("Agreed. ", T1, frm=dfir, to=(mark_only,), Folder="Inbox"),
               _msg("no to", T1B, frm=dfir, to=None)),
         _chat("ch", "Clubhouse", [("660948054", None, False), me_ch],
-              _msg("World Cup?", T2, frm=("981982138", None, False), to=None)),
+              model("InstantMessage", one("From", model("Party", field("Identifier",
+                    "981982138"))), field("Body", "World Cup?"), ts_field("TimeStamp", T2),
+                    id="f2")),
         _chat("tt", "TikTok", [tik_me, ("1234", "Al", False)],
               _msg("x", T2, frm=("6789", "Me", False), to=None)),
         _chat("im", "imo", [("2000", "Two", False), imo], _msg("", T2, frm=imo, to=(imo,))),
+        # a To carrying only the owner's mark, no Folder: received, no receiver stored
+        _chat("wa", "WhatsApp", [OWNER, JO], _msg("mark", T2, frm=JO, to=(mark_only,))),
+        # imo's From = To on a message embedded in another
+        _chat("im2", "imo", [("2000", "Two", False), imo],
+              model("InstantMessage", one("From", party(*imo)), field("Body", "see"),
+                    ts_field("TimeStamp", T2), many("EmbeddedInstantMessage",
+                    [_msg("fwd", T2, frm=imo, to=(imo,))], "InstantMessage"), id="emb-holder")),
+    ]  # fmt: skip
+    x = ("+15550100009", "X", False)
+    sms = [
+        # sent, its role-less party the sender's own number: the package names it twice
+        model("SMS", field("Source", "Native Messages"), field("Folder", "Sent"),
+              one("From", party(*OWNER)),
+              many("Parties", [model("Party", field("Identifier", OWNER[0]))]), field("Body", "s"),
+              ts_field("TimeStamp", T2), id="sms-twice"),
+        # its From says not the owner, its role-less party says the owner
+        model("SMS", field("Source", "Native Messages"), one("From", party(*x)),
+              many("Parties", [party(x[0], "X", True)]), field("Body", "d"),
+              ts_field("TimeStamp", T2), id="sms-marks"),
     ]  # fmt: skip
     call = _call(field("Direction", "Outgoing"), _roled(OWNER, OWNER))
-    return write_package(path, report_xml({"Chat": chats, "Call": [call]}))
+    return write_package(path, report_xml({"Chat": chats, "SMS": sms, "Call": [call]}))
 
 
 @pytest.fixture(scope="module")
@@ -897,8 +918,9 @@ def receivers(tmp_path_factory) -> Path:
     return receivers_package(tmp_path_factory.mktemp("receivers") / "receivers.ufdr")
 
 
-F1, F1B, F2, TIK, IMO = (f"Chat[{c}]/Messages[{m}]" for c, m in
-                         ((1, 1), (1, 2), (2, 1), (3, 1), (4, 1)))  # fmt: skip
+_AT = ((1, 1), (1, 2), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1))
+F1, F1B, F2, TIK, IMO, WA, HOLDER = (f"Chat[{c}]/Messages[{m}]" for c, m in _AT)
+EMB, SMS_TWICE, SMS_MARKS = f"{HOLDER}/Embedded[1]", "SMS[1]", "SMS[2]"
 
 
 def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp_path, receivers):
@@ -906,13 +928,16 @@ def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp
     assert r["i1"]["pass"], r["i1"]
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
     sw = r["i2"]["sweep"]
-    # imo writes its From again as its To, and the call names the owner on both sides
+    # imo writes its From again as its To (also inside another message), an SMS names its
+    # sender again as its counterpart, and the call names the owner on both sides
     assert sw["messages_sender_among_recipients"] == {
-        "count": 1, "written_so": 1, "not_written_so": 0, "first": []}  # fmt: skip
+        "count": 3, "written_so": 3, "not_written_so": 0, "first": []}  # fmt: skip
     assert sw["calls_both_sides_one_party"]["written_so"] == 1 and sw["pass"]
     with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
         got = dict(conn.execute("SELECT locator, direction FROM messages"))
-    assert got[TIK] == "unknown"
+    assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
+                                                            "outgoing")  # fmt: skip
+    assert {IMO, EMB, SMS_TWICE} <= set(got)
 
 
 def _add_recipient(ident: str, app: str, locator: str) -> Callable[[Path, dict], None]:

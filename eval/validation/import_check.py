@@ -786,6 +786,26 @@ def sweep(
     return out
 
 
+def _message_at(by_loc: dict[str, dict[str, Any]], loc: str) -> dict[str, Any] | None:
+    """A message's plain row; for `<holder>/Embedded[n]`, the n-th message embedded in the
+    holder (numbered across its embedded fields, as the importer numbers them), with the
+    holder's app when it names none."""
+    if EMBEDDED not in loc:
+        return by_loc.get(loc)
+    holder_loc, n = loc.split(EMBEDDED, 1)
+    holder = by_loc.get(holder_loc)
+    k = n.rstrip("]")
+    inner = rules.model_list(holder, "embeddedinstantmessage") if holder else []
+    if not k.isdigit() or not 1 <= int(k) <= len(inner):
+        return None
+    e = inner[int(k) - 1]
+    fields = dict(e.get("fields") or {})
+    app = rules.text(holder.get("fields") or {}, "source") if holder else None
+    if rules.text(fields, "source") is None and app is not None:
+        fields["Source"] = app
+    return {"locator": loc, "fields": fields, "models": e.get("models") or {}}
+
+
 def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[str]]:
     """For a UFDR: the hits whose record itself names the stored party twice (a message's own
     To names its sender; a call's own From and To are one party), read from the plain rows of
@@ -800,18 +820,20 @@ def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[st
         )  # fmt: skip
 
     def so(hits: dict[str, dict[str, str]]) -> set[str]:
-        by_loc = rows.at({loc for locs in hits.values() for loc in locs})
+        # an embedded message is read from the message holding it
+        by_loc = rows.at({loc.split(EMBEDDED, 1)[0] for locs in hits.values() for loc in locs})
         out: set[str] = set()
         for loc, stored in hits.get("message", {}).items():
-            row = by_loc.get(loc)
+            row = _message_at(by_loc, loc)
             if row is None:
                 continue
             chat = _chat_of(row, chats)
-            sender, recips, _c = rules._sides(row, chat)
+            sender, recips, counterpart = rules._sides(row, chat)
             app = rules.message_app(row, chat)
             # recipients from the chat's members never include the sender, so any here is one
-            # the record's own To names
-            if any(twice(sender, p, stored, app) for p in recips):
+            # the record's own To names; a top-level SMS's counterpart is a receiver too
+            others = recips + [p for p in counterpart if not p["owner"]][:1]
+            if any(twice(sender, p, stored, app) for p in others):
                 out.add(loc)
         for loc, stored in hits.get("call", {}).items():
             row = by_loc.get(loc)

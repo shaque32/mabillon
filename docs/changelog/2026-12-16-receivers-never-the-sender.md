@@ -12,13 +12,17 @@
   receiver's role) naming no one readable stores no receivers (`recipients_written_without_
   identifier`), never the members; a member is the sender when the two identifiers are the same
   (`party_key`: on the phone's own messaging a +1 eleven-digit number and its ten digits are one,
-  an e-mail in any case; other apps exactly), whatever names they carry. Rulings from the same
+  an e-mail in any case; other apps exactly), whatever names they carry; the member dropped as
+  the sender still gives the sender's account its name and owner mark (F2's message stays
+  outgoing), and a receiver written with the owner's mark, even one naming no one, still makes
+  an unstated direction incoming. Rulings from the same
   run: a message whose record and chat mark the sender's identifier `IsPhoneOwner` both true and
-  false (a13 TikTok Chat[151]) has no direction, counted on the attention line
-  (`messages_owner_marks_disagree`); a message or call with no `Source` but a
+  false (a13 TikTok Chat[151]; a top-level SMS or MMS across its own parties) has no direction,
+  counted on the attention line (`messages_owner_marks_disagree`); a message or call with no `Source` but a
   `ServiceIdentifier` keeps app unknown and is counted on the attention line
   (`records_app_given_only_as_service_id`), the id not mapped; a chat with no `Id` and no
-  members (iOS Threema Chat[99]) is one thread (`threads_keyed_by_chat_record`). Importers:
+  members (iOS Threema Chat[99]) is one thread (`threads_keyed_by_chat_record`). Both attention
+  lines list the records to open. Importers:
   cellebrite 0.4.3, ufdr 0.4.3, axiom 0.3.3. The checker (import_check 1.1.0, import_rules)
   restates the receiver rule and the owner ruling; I2 gains a sweep over every stored row for
   shapes no mapping allows (a message's sender among its receivers, a call with one party on
@@ -40,7 +44,12 @@
   of these shapes passes with the package-written ones explained; F1 and F2 planted in stored
   rows and a call given one party on both sides are each caught by the field check and the
   sweep; the old importer (both old steps run in process) fails the check on F1 and F2. All
-  existing import tests pass. Not run on any public package: the next scored run is a fresh
+  existing import tests pass. After the first Claude review (6 findings, all fixed): F2 is
+  rebuilt as the public row writes it (From with no owner mark) and stays outgoing; a `To` of
+  only the owner's mark gives incoming (UFDR and Excel `(owner)`); the owner ruling on a
+  top-level SMS; the coverage text lists both new attention reasons; the sweep explains an
+  embedded imo From = To and an SMS whose counterpart is its sender. Each of these failed before
+  its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
   session's, seeded from this fix's merge commit.
 - Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
   members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.

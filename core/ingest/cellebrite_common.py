@@ -1118,6 +1118,12 @@ class Row:
         names no party Mabillon can read (a To that is only the phone owner's mark)."""
         return text(self.get(f)) is not None
 
+    def marked_owner(self, f: str) -> bool:
+        """True when this party field carries the phone owner's mark, even on a party it names
+        no one by (a To cell of '(owner)' alone)."""
+        t = text(self.get(f))
+        return t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
+
     def empty(self) -> bool:
         return all(text(c) is None for c in self.cells)
 
@@ -1596,15 +1602,27 @@ def _messages(
             # with no identifier): its receivers are stated but not known, so none are stored
             # and the checks hold the message open as possibly to anyone. Never the chat's
             # other members instead: in a two-person chat that is the sender again (F1 of the
-            # scored import check, 2026-12-16).
+            # scored import check, 2026-12-16). The owner's mark still says the phone received
+            # it, for the direction below.
             recips = []
             cov.counters["recipients_written_without_identifier"] += 1
         elif participants and senders:
             s = senders[0]
-            recips = [p for p in participants if not same_party(p, s, app)]
+            recips = []
+            for p in participants:
+                if not same_party(p, s, app):
+                    recips.append(p)
+                elif p.identifier == s.identifier:
+                    # the sender's own account: its owner mark and name are kept, as before
+                    w.account(app, p, r.locator, scope)
+                elif p.owner and sender_id is not None:
+                    # the same number written another way, marked as the owner's
+                    w.mark_owner(sender_id)
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
+        # the phone received it when a receiver it writes carries the owner's mark, stored or not
+        to_owner = r.marked_owner("to")
         recip_ids = [w.account(app, p, r.locator, scope) for p in recips]
 
         direction, unmapped = stated_message_direction(r)
@@ -1615,12 +1633,13 @@ def _messages(
             # package contradicts itself, so no side is guessed (overseer's ruling, 2026-12-16)
             direction = MessageDirection.UNKNOWN
             cov.counters["messages_owner_marks_disagree"] += 1
+            tc.flag_counts["owner_marks_disagree"] += 1
             _listed(tc.flagged_locators, "owner_marks_disagree", r.locator)
         elif direction is None:
             if w.is_owner(sender_id):
                 direction = MessageDirection.OUTGOING
                 cov.counters["direction_derived_from_owner"] += 1
-            elif sender_id and any(w.is_owner(a) for a in recip_ids):
+            elif sender_id and (to_owner or any(w.is_owner(a) for a in recip_ids)):
                 direction = MessageDirection.INCOMING
                 cov.counters["direction_derived_from_owner"] += 1
             else:
