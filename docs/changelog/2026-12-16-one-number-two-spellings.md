@@ -23,15 +23,20 @@
       check's line names every spelling it read as the party's number ("... writes the same
       phone number as an account of X, so the checks read it as X's too (one number in another
       spelling; no account or link is changed)").
+    - A spelling a confirmed link or stipulation ties to another person never folds. The note
+      names the conflict, and the hold below covers it.
     - The sender check still judges "someone else" on the party's own accounts. A folded
-      spelling never stops a message the phone recorded as received from failing.
+      spelling never stops a message the phone recorded as received from failing. A received
+      copy whose sender is only a folded spelling of the phone's own number is open, not the
+      owner's.
   - **Forms not folded hold open.** Absence and "at most"/"exactly" counts do not pass over
     rows that may hold a party's number in a form not folded, and say so (`other_forms`,
     `other_form_rows`). The hold is loose on purpose: once everything but digits is dropped,
     any identifier on any app that holds the number's ten digits as a run, or ends in its last
     seven. Examples: "tel:+1...", "sip:+1...@carrier", "+1...;ext=4", "919/555/0102",
     "+44 ...", the number on a chat app or in a WhatsApp id. Rows the check already reads as
-    between the two are not held again.
+    between the two are not held again. A quote copy on such an account also keeps the time
+    check from failing and the weekday check from passing (`form_accounts`).
   - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
     sender's own number is no receiver (`_receivers`). A UFDR import stored an incoming SMS
     with its sender, written without "+1", as the recipient (a12 11 messages, a13 1), so the
@@ -43,10 +48,12 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; last in the accuracy chain, after #311;
   on the v6 freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (31 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (37 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
-    They are tests now, and fail on it, as does direction-mark folding. Controls: an email
+    They are tests now, and fail on it, as does direction-mark folding. Claude review on
+    #323 (4 findings) added 6 more tests. 4 of them fail before its fixes: the received own
+    number, the time hold, the weekday hold, and a spelling confirmed as another person's. Controls: an email
     and a user id with other digits, and a different number, still pass. The sender test fails with the fold
     but without the sender's own-accounts rule. The rest check that nothing is written,
     nothing else folds, and a short code still passes.

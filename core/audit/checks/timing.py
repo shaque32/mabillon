@@ -15,6 +15,7 @@ from core.audit.checks._common import (
     Row,
     calls_for_accounts,
     channel_ok,
+    form_accounts,
     in_window,
     incomplete,
     involves_all,
@@ -94,6 +95,13 @@ class TimeCheck(TemplateCheck):
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
         ]
+        # A message with the words on an account that may write a party's number in a
+        # spelling the checks do not fold (`other_forms`) may be the one described too, so it
+        # keeps the check from failing (Claude review on #323).
+        if by_text and found:
+            forms = form_accounts(data, found, party_ids)
+            held = {r.id for r in unplaced}
+            unplaced += [r for r in rows if r.accounts & forms and r.id not in held]
         owner_rows = (
             set() if by_text or len(party_ids) != 2 else owners_calls(data, p, rows, party_ids)
         )
@@ -163,8 +171,9 @@ class TimeCheck(TemplateCheck):
             outcome = CheckOutcome.INCONCLUSIVE
             if outside and unplaced:
                 lines.append(
-                    f"{len(unplaced)} messages with the words name no sender or no receiver, so "
-                    f"one may be the message described: {', '.join(r.id for r in unplaced)}"
+                    f"{len(unplaced)} messages with the words name no sender or no receiver, or"
+                    " a spelling of a party's number the checks do not read as the same number,"
+                    f" so one may be the message described: {', '.join(r.id for r in unplaced)}"
                 )
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))

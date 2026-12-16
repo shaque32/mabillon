@@ -6,6 +6,7 @@ from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
     Key,
+    Party,
     Row,
     channel_ok,
     fmt_key,
@@ -64,6 +65,28 @@ def _someone_else(
     if own and expected == own and row.direction == MessageDirection.INCOMING.value:
         return f"{row.source_id} recorded it as received, so its owner did not send it"
     return None
+
+
+def _received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
+    """Why a copy whose sender joined the party only as another spelling of a number
+    (`_fold_numbers`) is not the party's own message: the party holds the own accounts of the
+    phone the copy is on, and that phone recorded it as received. None otherwise."""
+    acc = data.accounts.get(row.sender or "")
+    if acc is None or acc.key not in party.folded:
+        return None
+    if row.direction != MessageDirection.INCOMING.value:
+        return None
+    info = data.sources.get(row.source_id)
+    devices = set(info.device_ids) if info else set()
+    own = {
+        a.key for a in data.accounts.values() if a.device_id is not None and a.device_id in devices
+    }
+    if not own & (party.keys - party.folded):
+        return None
+    return (
+        f"{row.source_id} recorded it as received, and {fmt_key(acc.key)} only writes the phone's"
+        " own number another way, so whether the phone's owner sent it is open"
+    )
 
 
 class SenderCheck(TemplateCheck):
@@ -146,7 +169,12 @@ class SenderCheck(TemplateCheck):
                 f"{row.id} on {row.app} was sent by {fmt_key(acc.key)} "
                 f"({acc.display_name or 'no name'})"
             )
-            if row.sender in sender_ids:
+            if row.sender in sender_ids and (why := _received_by_own(data, row, party)):
+                # the sender only spells the phone's own number another way, and the phone
+                # recorded the message as received: who sent it is open (Claude review on #323)
+                unknown.append(row.id)
+                lines.append(why)
+            elif row.sender in sender_ids:
                 good.append(row.id)
             # judged on the party's own accounts: a spelling `_fold_numbers` added is no
             # account of the phone's own, so it never changes whose a record says it is

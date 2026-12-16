@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
     channel_ok,
+    form_accounts,
     incomplete,
     involves_all,
     local_str,
@@ -94,12 +95,17 @@ class WeekdayCheck(TemplateCheck):
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
         ]
+        # a copy on an account that may write a party's number in a spelling the checks do
+        # not fold may be the message meant (Claude review on #323)
+        forms = form_accounts(data, found, party_ids)
+        unplaced += [r.id for r in rows if r.accounts & forms and r.id not in unplaced]
         if unplaced:
             # A LEAPP chat names a sender only: such a message may be the one meant, on
             # another day.
             return inconclusive(
-                f"{len(unplaced)} messages with the words name no sender or no receiver, so one"
-                f" may be the message meant: {', '.join(unplaced)}",
+                f"{len(unplaced)} messages with the words name no sender or no receiver, or a"
+                " spelling of a party's number the checks do not read as the same number, so"
+                f" one may be the message meant: {', '.join(unplaced)}",
                 tuple(unplaced),
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]

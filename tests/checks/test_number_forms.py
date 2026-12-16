@@ -225,3 +225,99 @@ def test_other_digits_hold_nothing_open(app: str, ident: str) -> None:
     conn = build(app, ident)
     assert absence(conn).outcome is CheckOutcome.PASS
     assert at_most_zero(conn).outcome is CheckOutcome.PASS
+
+
+# ---------------------------------------------------------------- Claude review on #323
+
+
+def test_a_counted_row_that_also_names_an_unfolded_form_is_counted_once() -> None:
+    # A message from Y to the owner that also lists a seven-digit account: counted, never also
+    # held, so "at most 0" still fails on it.
+    conn = build("Native Messages", "5550102")
+    conn.execute("UPDATE messages SET sender_account_id = ? WHERE id = 'm:apr5'", (LINKED,))
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:apr5', ?)", (FORM,)
+    )
+    r = at_most_zero(conn)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+@pytest.mark.parametrize(
+    ("direction", "outcome"), [("incoming", "inconclusive"), ("outgoing", "pass")]
+)
+def test_a_received_message_from_the_owners_number_spelled_another_way_is_open(
+    direction: str, outcome: str
+) -> None:
+    # v5 a14: the phone's own number is a device account on the call log and a plain account
+    # on its messages app. A message the phone recorded as received from that spelling is not
+    # shown to be the owner's.
+    conn = build("Native Messages", "9195550101")
+    conn.execute(
+        "UPDATE messages SET direction = ? WHERE id = 'm:apr5'",
+        (direction,),
+    )
+    r = check(conn, "sender", quoted_text="meet at the dock", person_ids=[OWNER])
+    assert r.outcome.value == outcome, r.detail
+
+
+def _add(conn: sqlite3.Connection, mid: str, sender: str, ts: str, body: str) -> None:
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES (?, 'p1', 'x', 't1', ?, 'unknown', ?, ?)",
+        (mid, sender, ts, body),
+    )
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)", (mid, OWN)
+    )
+
+
+def test_time_does_not_fail_when_the_copy_in_the_window_is_on_an_unfolded_form() -> None:
+    # The copy inside the window is on a seven-digit account; a folded copy (Y's bare number)
+    # is outside it. Without the hold the folded copy alone made the time check FAIL.
+    conn = build("Native Messages", "5550102")
+    conn.execute("INSERT INTO accounts VALUES ('a:bare', 'p1', 'x', NULL, 'Native Messages',"
+                 " '9195550102', NULL)")  # fmt: skip
+    _add(conn, "m:folded", "a:bare", "2026-04-20T15:00:00Z", "meet at the dock")
+    r = check(
+        conn,
+        "record_time",
+        quoted_text="meet at the dock",
+        person_ids=[OWNER, Y],
+        window=window(D(2026, 4, 5), D(2026, 4, 6), "on April 5"),
+    )
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "m:apr5" in r.record_ids
+
+
+def test_weekday_does_not_pass_beside_a_copy_on_an_unfolded_form() -> None:
+    conn = build("Native Messages", "5550102")
+    conn.execute("INSERT INTO accounts VALUES ('a:bare', 'p1', 'x', NULL, 'Native Messages',"
+                 " '9195550102', NULL)")  # fmt: skip
+    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+    # Wednesday April 1: "friday" is April 3; the seven-digit copy, a week later, reads April 10
+    _add(conn, "m:wed", "a:bare", "2026-04-01T15:00:00Z", "see you on friday")
+    _add(conn, "m:wed2", FORM, "2026-04-08T15:00:00Z", "see you on friday")
+    friday = window(D(2026, 4, 3), D(2026, 4, 4), "Friday, April 3")
+    r = check(conn, "weekday_date", quoted_text="see you on friday", person_ids=[Y], window=friday)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    conn.execute("DELETE FROM message_recipients WHERE message_id = 'm:wed2'")
+    conn.execute("DELETE FROM messages WHERE id = 'm:wed2'")
+    r = check(conn, "weekday_date", quoted_text="see you on friday", person_ids=[Y], window=friday)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+def test_a_spelling_confirmed_as_another_persons_never_folds() -> None:
+    # Z is confirmed on "9195550102"; Y on "+19195550102". The bare spelling stays Z's: an
+    # absence between Y and the owner neither fails on Z's message nor passes over it.
+    conn = build("Native Messages", "9195550102")
+    conn.execute("INSERT INTO persons VALUES ('person:z', 'Zed', 'expert:test')")
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:z', ?, 'person:z', 'confirmed', 'confirmed',"
+        " 'test', 'expert:test', '2026-10-07T00:00:00Z')",
+        (FORM,),
+    )
+    r = absence(conn)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "a confirmed fact ties it to person:z" in r.detail
+    s = check(conn, "sender", quoted_text="meet at the dock", person_ids=[Y])
+    assert s.outcome is not CheckOutcome.PASS, s.detail

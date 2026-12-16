@@ -285,29 +285,60 @@ def _nanp(identifier: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _fold_numbers(data: CaseData, party: Party) -> None:
+def tied_people(data: CaseData) -> dict[Key, set[str]]:
+    """Each account key a confirmed fact ties to a person: an expert-confirmed identity link,
+    or a confirmed device_owner stipulation (the owner accounts of that phone)."""
+    out: dict[Key, set[str]] = {}
+    for _, account_id, pid in data.links:
+        acc = data.accounts.get(account_id)
+        if acc is not None:
+            out.setdefault(acc.key, set()).add(pid)
+    for _, device_id, pid, status in data.stipulations:
+        if status != "confirmed":
+            continue
+        for acc in data.accounts.values():
+            if acc.device_id == device_id:
+                out.setdefault(acc.key, set()).add(pid)
+    return out
+
+
+def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> None:
     """Every account that writes one of the party's phone numbers in another spelling joins
     the party (`number_of`), and the party's notes name each one: one number, written two
-    ways, shown as such. Nothing in the case changes: no account, person or link is merged."""
+    ways, shown as such. Nothing in the case changes: no account, person or link is merged.
+    A spelling an expert confirmed as another person's (a link, or a phone stipulated to
+    someone else) never joins: the notes name the conflict, and `other_forms` holds an absence
+    or an "at most" count open on it instead."""
     numbers = {n for a in data.accounts.values() if a.key in party.keys and (n := number_of(a))}
     if not numbers:
         return
-    extra = sorted(
-        {
-            a.key
-            for a in data.accounts.values()
-            if a.key not in party.keys and number_of(a) in numbers
-        }
-    )
+    tied = tied_people(data)
+    mine = {person} if person else set().union(*(tied.get(k, set()) for k in party.keys))
+    extra: set[Key] = set()
+    conflicts: list[str] = []
+    for a in data.accounts.values():
+        if a.key in party.keys or number_of(a) not in numbers or a.key in extra:
+            continue
+        others = tied.get(a.key, set())
+        if others and not others & mine:
+            conflicts.append(
+                f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
+                f" but a confirmed fact ties it to {', '.join(sorted(others))}, so the checks"
+                f" do not read it as {party.label}'s"
+            )
+            continue
+        extra.add(a.key)
     if extra:
+        ordered = sorted(extra)
         party.notes.append(
-            f"{', '.join(fmt_key(k) for k in extra)} "
-            f"{'writes' if len(extra) == 1 else 'write'} the same phone number as an account of "
-            f"{party.label}, so the checks read {'it' if len(extra) == 1 else 'them'} as "
+            f"{', '.join(fmt_key(k) for k in ordered)} "
+            f"{'writes' if len(ordered) == 1 else 'write'} the same phone number as an account of "
+            f"{party.label}, so the checks read {'it' if len(ordered) == 1 else 'them'} as "
             f"{party.label}'s too (one number in another spelling; no account or link is changed)"
         )
-    party.keys |= set(extra)
-    party.folded |= set(extra)
+    party.notes += sorted(set(conflicts))
+    party.keys |= extra
+    party.folded |= extra
 
 
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
@@ -332,6 +363,13 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
         if any(n in d or d.endswith(n[-_LOCAL_DIGITS:]) for n in numbers):
             out.add(a.id)
     return out
+
+
+def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]]) -> set[str]:
+    """Every account `other_forms` finds for any of the parties, less their own: a record on
+    one may be the parties' in a spelling the checks do not fold."""
+    every = set().union(*party_ids) if party_ids else set()
+    return set().union(*(other_forms(data, x.keys) for x in found)) - every if found else set()
 
 
 def other_form_rows(
@@ -410,8 +448,8 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
             party.keys.clear()
         party.label = "/".join((*p.account_ids, *p.handles))
         out.append(party)
-    for party in out:
-        _fold_numbers(data, party)
+    for i, party in enumerate(out):
+        _fold_numbers(data, party, p.person_ids[i] if i < len(p.person_ids) else None)
     return out
 
 
