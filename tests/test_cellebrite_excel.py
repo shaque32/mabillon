@@ -455,3 +455,19 @@ def test_excel_rows_whose_sides_disagree_are_counted_and_listed(make_xlsx, case_
     (chat,) = [t for t in cov["tables"] if t["name"] == "Chats"]
     assert chat["flagged_locators"]["direction_disagrees_with_owner_marks"] == ["Chats!2"]
     assert chat["flagged_locators"]["direction_only_in_status"] == ["Chats!3"]
+
+
+def test_an_owner_mark_on_the_senders_chat_member_counts_as_the_senders(make_xlsx, case_db):
+    """Row M6 through the shared mapper: Direction Incoming from a sender whose chat member
+    entry carries the owner's mark is stored with no side and listed, as in a UFDR (Claude
+    review on #325)."""
+    chats = [
+        ["#", "Chat #", "Source", "From", "Participants", "Body", "Timestamp", "Direction"],
+        [1, "c1", "WhatsApp", "+15551230001", "+15551230001 (owner)\n+15559990000",
+         "SYNTHETIC m6 member", "3/5/2026 9:31:00 PM(UTC-5)", "Incoming"],
+    ]  # fmt: skip
+    run(case_db, make_xlsx({"Chats": chats}))
+    got = case_db.execute("SELECT direction, sender_account_id FROM messages").fetchall()
+    assert got == [("unknown", None)]
+    cov = coverage(case_db)
+    assert cov["counts"]["messages_direction_disagrees_with_owner_marks"] == 1

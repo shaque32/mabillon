@@ -1422,9 +1422,10 @@ def _copy_keys(
             keys.append(("row", (app, kind, ident)))
     if kind == "sms" and c.ts is not None and (not ident or ident.startswith("content://sms/")):
         slot = int(c.ts.timestamp()) // COPY_WITHIN_S
-        # sides and direction are left to same_as / same_words: a copy whose direction waits
-        # on the owner's accounts is found beside one that states it (Claude review on #325)
-        keys.append(("text", (app, thread, c.body, slot)))
+        # sides, direction and thread are left to same_as / same_words: a copy whose direction
+        # waits on the owner's accounts, threaded by what it wrote, is found beside one that
+        # states it (Claude review on #325)
+        keys.append(("text", (app, c.body, slot)))
     return keys
 
 
@@ -2367,6 +2368,7 @@ def _content_key(m: _Model) -> bytes:
             # every field the call mapper reads a direction from (stated_call_direction)
             (m.raw("direction"), m.raw("type"), m.raw("status")),
             parties,
+            _unnamed_marks(m),
             _deleted_state(m),
             _recovery(m.attrs, m.text("carved", "iscarved")),
         )
@@ -2407,6 +2409,7 @@ def _content_key(m: _Model) -> bytes:
             senders,
             to,
             others,
+            _unnamed_marks(m),
             _deleted_state(m),
             attachments,
             _forwarded(m),  # the record is marked forwarded from this
@@ -2519,7 +2522,18 @@ def _entries(m: _Model) -> list[str]:
 def _party_key(p: Party) -> tuple[str | None, str | None, bool]:
     """A party in a content key: identifier and name kept apart, as written, and whether it
     says it is the phone's owner (the mapper reads direction and accounts from that)."""
-    return (p.identifier, p.name, p.owner)
+    return (p.identifier, p.name, p.owner, p.not_owner)
+
+
+def _unnamed_marks(m: _Model) -> list[tuple[str, str | None, str | None]]:
+    """The IsPhoneOwner of each party that names no one, with its holder and role: a From or
+    To of only the owner's mark changes what the sides table stores (Claude review on #325)."""
+    return [
+        (holder, x.raw("role"), x.raw("isphoneowner"))
+        for holder in ("from", "to", "parties", "participants")
+        for x in m.models(holder)
+        if x.text("identifier") is None and x.text("name") is None
+    ]
 
 
 def _party_text(p: Party) -> str:

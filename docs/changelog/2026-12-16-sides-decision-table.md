@@ -73,7 +73,11 @@
   direction is listed as may be held twice when the two differ when read; "another id is the
   owner's" (O Other) is an inference that only makes a stated Sent disagree (M4) and no longer
   sets incoming by itself (M12 needs an explicit false); ufdr-check holds a UserAccount to its
-  own app, as the importer does. Not run on any public package:
+  own app, as the importer does. Round 4 (4, each with a test that fails before): Excel and AXIOM
+  read an owner mark on the sender's chat member as the sender's (O); the SMS copy key holds no
+  thread, so a copy threaded apart when read is still compared; a RelatedModels copy differing
+  only in a "not the owner" mark, or in a From or To of only a mark, is listed, not matched; a
+  settled SMS takes the copies quoted in it to its new thread. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
 - Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
   stored with no side under M3, kept that way so the import check's sweep (sender among

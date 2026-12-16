@@ -609,12 +609,21 @@ def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | N
 SENDER_OWNER = ("yes", "no", "other", "both")
 
 
-def sender_owner(row: Row) -> str | None:
+def sender_owner(row: Row, app: str | None = None) -> str | None:
     said = row.text("sender_owner")
     if said in SENDER_OWNER:
         return said
     senders = row.parties("from")
-    return "yes" if senders and senders[0].owner else None
+    if not senders:
+        return None
+    s = senders[0]
+    # the sender's own mark, or the owner's mark on the chat member that is the sender (as a
+    # UFDR's members are read; Claude review on #325)
+    app = app or row.text("app") or "unknown"
+    members = [p for p in row.parties("participants") if p.owner and p.identifier is not None]
+    if s.owner or (s.identifier is not None and any(same_party(p, s, app) for p in members)):
+        return "yes"
+    return None
 
 
 def status_only(row: Row) -> bool:
@@ -639,7 +648,7 @@ def status_alone_unsettled(row: Row, app: str | None = None) -> bool:
         return False
     if stated_message_direction(row)[0] is not MessageDirection.INCOMING:
         return False
-    return not (sender_owner(row) == "no" or row.marked_owner("to"))
+    return not (sender_owner(row, app) == "no" or row.marked_owner("to"))
 
 
 def _sender_among_receivers(row: Row, app: str) -> bool:
@@ -657,7 +666,7 @@ def message_sides_disagree(row: Row, app: str | None = None) -> str | None:
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
         return "direction_columns_disagree"
-    owner = sender_owner(row)
+    owner = sender_owner(row, app)
     if owner == "both":
         return "owner_marks_disagree"
     if _sender_among_receivers(row, app or row.text("app") or "unknown"):
@@ -1883,8 +1892,8 @@ def _rethread(w: _Writer, p: _OwnerPending, direction: MessageDirection) -> None
     where a record sits never changes its thread either (Claude review on #325). A thread left
     with no message is taken out."""
     key = {MessageDirection.OUTGOING: p.sms_out, MessageDirection.INCOMING: p.sms_in}.get(direction)
-    if key is None or p.sms_app is None:
-        return
+    if key is None or p.sms_app is None or forwarded.COPY_STEP in p.locator:
+        return  # a message embedded in another stays in its parent's thread (moved with it)
     tid = f"thr:{w.src}:{_slug(p.sms_app)}:{key}"
     (old,) = w.conn.execute("SELECT thread_id FROM messages WHERE id = ?", (p.mid,)).fetchone()
     if old == tid:
@@ -1897,6 +1906,13 @@ def _rethread(w: _Writer, p: _OwnerPending, direction: MessageDirection) -> None
         (tid, w.src, *w.threads[tid][:1], w.dev, *w.threads[tid][1:]),
     )
     w.conn.execute("UPDATE messages SET thread_id = ? WHERE id = ?", (tid, p.mid))
+    # the copies embedded in it go with it (Claude review on #325: an AXIOM quoted copy)
+    step = p.locator + forwarded.COPY_STEP
+    w.conn.execute(
+        "UPDATE messages SET thread_id = ? WHERE source_id = ? AND thread_id = ?"
+        " AND substr(locator, 1, ?) = ?",
+        (tid, w.src, old, len(step), step),
+    )
     if w.conn.execute("SELECT 1 FROM messages WHERE thread_id = ?", (old,)).fetchone() is None:
         w.conn.execute("DELETE FROM threads WHERE id = ?", (old,))
         w.threads.pop(old, None)
@@ -1995,7 +2011,7 @@ def _messages(
         direction, unmapped = stated_message_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
-        owner_said = sender_owner(r)
+        owner_said = sender_owner(r, app)
         written_sender, written_recips = sender_id, tuple(recip_ids)
         alone = not disagree and direction is not None and status_only(r)
         status_out = alone and direction is MessageDirection.OUTGOING

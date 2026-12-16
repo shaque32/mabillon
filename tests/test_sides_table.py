@@ -16,8 +16,20 @@ import pytest
 
 from core.db import apply_schema
 from core.ingest import coverage, ufdr_check
+from core.ingest.axiom import AxiomImporter
 from core.ingest.ufdr import UfdrImporter
-from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
+from eval.synthetic.axiom import report_xml as axiom_report_xml
+from eval.synthetic.axiom import write_xml
+from eval.synthetic.ufdr import (
+    field,
+    many,
+    model,
+    one,
+    related,
+    report_xml,
+    ts_field,
+    write_package,
+)
 from eval.validation import import_check, import_rules
 
 T = "2026-03-05T21:31:00.000-05:00"
@@ -817,3 +829,66 @@ def test_ufdr_check_holds_an_owner_account_to_its_own_app(tmp_path):
     conn, _payload = _import(path)
     assert _by_body(conn)["st"][0] == "unknown"
     _check(path)
+
+
+# ------------------------------------------------------------ Claude review round 4 on #325
+
+
+def test_a_store_sms_and_its_copy_threaded_apart_when_read_are_still_compared(tmp_path):
+    """A store SMS saying Folder Sent (threaded by its To) and its content:// copy saying only
+    Status Sent from the owner's unmarked number (threaded by that number when read): the copy
+    key holds no thread, so the two are compared and listed as messages that may be held
+    twice, never kept silently."""
+    me = "+15550100001"
+
+    def sms(ident: str | None, *cols: str) -> str:
+        return model("SMS", field("Source", "SMS"), one("From", _p(me)),
+                     many("Parties", [_p("+15550100002", None, "To")]), field("Body", "twin"),
+                     field("Identifier", ident), ts_field("TimeStamp", "2022-11-08T19:13:49Z"),
+                     *cols, id=f"tw{ident or 'store'}")  # fmt: skip
+
+    records = [sms("content://sms/48", field("Status", "Sent")), sms(None, field("Folder", "Sent"))]
+    conn, payload = _import(write_package(tmp_path / "tw.ufdr", report_xml({"SMS": records})))
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+    assert payload["counts"]["messages_that_may_be_held_twice"] == 1
+
+
+def test_a_related_copy_differing_only_in_a_not_the_owner_mark_is_listed(tmp_path):
+    """IsPhoneOwner false changes what the table stores (M12), so a RelatedModels copy that
+    adds it to the From is not the same record: listed, never matched silently."""
+
+    def chat(cid: str, mark: bool | None, *extra: str) -> str:
+        msg = model("InstantMessage", one("From", _p("rx", mark)), many("To", [_p("ry")]),
+                    field("Body", "rel"), ts_field("TimeStamp", T), id=f"rm{cid}")  # fmt: skip
+        return model("Chat", field("Source", APP), field("Id", "rel"),
+                     many("Messages", [msg], "InstantMessage"), *extra, id=f"rc{cid}")  # fmt: skip
+
+    xml = report_xml({"Chat": [chat("a", None, related(chat("b", False)))]})
+    conn, _payload = _import(write_package(tmp_path / "rel.ufdr", xml))
+    summary = coverage.summary(conn, "u1")
+    assert summary is not None
+    assert [i.locators for i in summary.items if i.code == "related_copy_unmatched"] == [
+        ("Chat[1]/Related[1]/Messages[1]",)
+    ]
+
+
+def test_a_quoted_copy_moves_with_its_settled_sms(tmp_path):
+    """An AXIOM SMS that only Status says was sent, from the owner's number marked on a later
+    hit, quoting Jo: once settled it moves to its To's thread, and the quoted copy with it."""
+    sms = [
+        [("Sender", "+15550100001"), ("Recipient(s)", "+15550100002"), ("Message", "quoting"),
+         ("Message Status", "Sent"), ("Message Date/Time - UTC+00:00 (M/d/yyyy)",
+                                       "3/10/2026 3:00:00 PM"),
+         ("Quoted Message", "SYNTHETIC Jo's words"), ("Quoted Message Sender", "+15550100002")],
+        [("Sender", "+15550100001 (owner)"), ("Recipient(s)", "+15550100003"),
+         ("Message", "marked"), ("Message Direction", "Outgoing"),
+         ("Message Date/Time - UTC+00:00 (M/d/yyyy)", "3/10/2026 3:05:00 PM")],
+    ]  # fmt: skip
+    path = write_xml(tmp_path / "q.xml", axiom_report_xml([("Android SMS", sms)]))
+    conn = _db()
+    AxiomImporter(source_id="a1").import_source(path, conn)
+    rows = dict(conn.execute("SELECT body, thread_id FROM messages"))
+    assert rows["quoting"].endswith(":sms:+15550100002")
+    assert rows["SYNTHETIC Jo's words"] == rows["quoting"]
+    used = {t for (t,) in conn.execute("SELECT DISTINCT thread_id FROM messages")}
+    assert {t for (t,) in conn.execute("SELECT id FROM threads")} == used
