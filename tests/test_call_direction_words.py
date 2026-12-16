@@ -92,6 +92,20 @@ GROK_1 = {
     "GUILLEMET": f"The ORLOV \u00bb DIAZ call was {_AT}.",
     "ON_BEHALF": f"The call between ORLOV and DIAZ {_AT} was on behalf of ORLOV.",
 }
+# Overseer probe on 5eb8860 (2026-12-16): a side's own call with a clock time, date or number
+# between the possessive and "call", and message verbs beside a call row with no message row
+PROBE = {
+    "OWN_CLOCK": f"ORLOV's 11:40 p.m. phone call with DIAZ was {_AT}.",
+    "OWN_DATE": f"ORLOV's March 9 call with DIAZ was {_AT}.",
+    "OWN_DATE_YEAR": f"ORLOV's March 9, 2026 call with DIAZ was {_AT}.",
+    "OWN_ORDINAL": f"ORLOV's second call with DIAZ was {_AT}.",
+    "HIS_CLOCK": f"The call between ORLOV and DIAZ {_AT} was his 11:40 p.m. call.",
+    "SENT": f"ORLOV sent DIAZ a call {_AT}.",
+    "TEXTED": f"ORLOV texted DIAZ a call {_AT}.",
+    "WROTE": f"ORLOV wrote DIAZ a call {_AT}.",
+    "MESSAGED": f"ORLOV messaged DIAZ a call {_AT}.",
+    "SENDS": f"ORLOV sends DIAZ a call {_AT}.",
+}
 # direction-free forms that still stand beside the time row
 FREE = {
     "ON_THE_PHONE": f"ORLOV and DIAZ spoke on the phone {_AT}.",
@@ -115,6 +129,7 @@ def case03(tmp_path_factory):
         "HIS": "DIAZ's call with ORLOV was at about 11:40 p.m. on March 9, 2026.",
         "BETWEEN": "The call between ORLOV and DIAZ was at about 11:40 p.m. on March 9, 2026.",
         **GROK_1,
+        **PROBE,
         **FREE,
     }
     gold = out / "gold.jsonl"
@@ -175,7 +190,7 @@ def test_a_side_s_own_call_says_who_placed_it(case03):
     assert decision.verdict is Verdict.UNPROVEN
 
 
-@pytest.mark.parametrize("claim_id", sorted(GROK_1))
+@pytest.mark.parametrize("claim_id", sorted(GROK_1) + sorted(PROBE))
 def test_who_placed_the_call_said_anywhere_in_the_claim_holds_it(case03, claim_id):
     # Grok review on 3f4f197: each of these names who placed the call; the time row passes on
     # DIAZ's incoming call, so the claim must keep its event and stay unproven
@@ -202,3 +217,54 @@ def test_the_direction_free_list_is_closed():
 
     assert not f._CALL_FREE_WORDS & f._CALL_DIRECTION_WORDS
     assert not f._CALL_FREE_WORDS & {"by", "of", "his", "her", "him", "he", "she", "own", "caller"}
+
+
+# Overseer probe on 5eb8860: a kept range is blanked when it holds nothing past what code
+# reads, so a range a model keeps long ("11:40 p.m. phone call with DIAZ was on March 9, 2026")
+# took the "call" away from "ORLOV's" before it, and the claim passed on DIAZ's incoming call.
+RANGE_SWALLOW = {
+    "R_CALL_IN_RANGE": (
+        "ORLOV's 11:40 p.m. phone call with DIAZ was on March 9, 2026.",
+        "11:40 p.m. phone call with DIAZ was on March 9, 2026",
+    ),
+    "R_SIDE_IN_RANGE": (
+        "On March 9, 2026, ORLOV's 11:40 p.m. phone call with DIAZ was logged.",
+        "On March 9, 2026, ORLOV's 11:40 p.m.",
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def case03_ranges(tmp_path_factory):
+    out = tmp_path_factory.mktemp("case03r")
+    c04 = next(
+        json.loads(line)
+        for line in (ROOT / "eval/gold/case03/gold.jsonl").read_text("utf-8").splitlines()
+        if '"C04"' in line
+    )
+    gold = out / "gold.jsonl"
+    gold.write_text(
+        "".join(
+            json.dumps({**c04, "claim_id": k, "text": v[0]}) + "\n"
+            for k, v in RANGE_SWALLOW.items()
+        ),
+        "utf-8",
+    )
+    saved = rp.gold_path
+    rp.gold_path = lambda case: gold
+    try:
+        conn = rp.build_case("case03", out / "case03.db")
+    finally:
+        rp.gold_path = saved
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize("claim_id", sorted(RANGE_SWALLOW))
+def test_a_kept_range_never_hides_a_sides_own_call(case03_ranges, claim_id):
+    answer = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], channels=["call"],
+                   window={**WINDOW, "as_written": RANGE_SWALLOW[claim_id][1]})]  # fmt: skip
+    made, checks, decision = _audit(case03_ranges, claim_id, answer)
+    assert [r.outcome for r in checks if r.check_name == "time"] == [CheckOutcome.PASS]
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN

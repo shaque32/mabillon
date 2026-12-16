@@ -47,8 +47,13 @@
     telephone, number, line, app, account (where the call sits, not which way it went).
   - Time, date, zone, article, pronoun and joining words; "by" alone (the verbs it could join,
     placed, made, called, received, are all unread here, and "a call by X" is caught above).
-  - Message verbs (sent, wrote, texted, messaged, told, said, asked): they state a message act,
-    which a call row never passes; a claim that quotes a message needs its sender row.
+  - Message verbs (told, said, asked): they state a message act, which a call row never
+    passes; a claim that quotes a message needs its sender row. The verbs send, sends,
+    sending, sent, texted, texting, messaged, wrote, write, writes, writing and written are
+    plain beside a call row only when a row that reads messages stands beside it (a quote's
+    row, or a count or absence not on calls alone): "ORLOV sent DIAZ a call" passed on the
+    time row (overseer probe on 5eb8860). They are read before apps are blanked, since
+    "texted" also names the phone's messages app.
   - "received", "receive", "receives", "receiving" were already plain only beside a direction
     row. Never plain, so they already kept an event: returned, back, missed, declined,
     rejected, tried, attempted, reached, got, took, picked (up), voicemail, left, hung (up),
@@ -88,6 +93,16 @@
     X6) and `make eval`: no verdict and no assumption change against 0c6cfa4, alone and on top
     of rules 0.8.0 rev 2 (draft, not signed). One older unit test now also lists "of" among the
     unread words of "PETROV placed a call of about two minutes to REYES".
+  - Overseer probe on 5eb8860 (23 of 25 wordings held): "ORLOV sent DIAZ a call" (and sends,
+    texted, wrote, messaged) passed on the time row; each is a test now, failing on 5eb8860. A
+    side's own call with a clock time or date between ("ORLOV's 9:05 p.m. phone call") held on
+    the real path when the time is the kept range, but a kept range the model writes long
+    ("11:40 p.m. phone call with DIAZ was on March 9, 2026", or one that holds "ORLOV's") was
+    blanked whole and took "call" from the possessive: two tests, failing on 5eb8860. The
+    side's own call is now also read on the claim's own words, with up to five words of any
+    kind (none of them "call") between. Free replay (663 claims) against 5eb8860: no verdict,
+    tier or assumption change; `make eval` the same (case01 1.00, case02 0.90, case03 0.71
+    with the same 3, case04 0.69, case05 0.67, case06 0.62).
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only

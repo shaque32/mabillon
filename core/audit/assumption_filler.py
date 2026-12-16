@@ -4726,7 +4726,8 @@ _CALL_DIRECTION_WORDS = frozenset(
     "to from placed place places placing made make makes making outgoing incoming called "
     "calling phoned phoning dialed dialled rang contacted contacting answered".split()
 )
-# A side's own call ("ORLOV's call", "his call at 9:10 p.m.") or a call "by" a side says who
+# A side's own call ("ORLOV's call", "his call at 9:10 p.m.", "ORLOV's 9:05 p.m. phone call",
+# up to five words of any kind between, none of them "call") or a call "by" a side says who
 # placed it as well; "their call" (both sides') and the phone's call log do not.
 # A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
 # one that ends its clause ("the call was REYES's"). A call verb after a helper ("PETROV did
@@ -4734,10 +4735,11 @@ _CALL_DIRECTION_WORDS = frozenset(
 # (Claude review on #312).
 _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
-    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our))\s+(?:[\w-]+\s+){0,3}?calls?\b"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our))\s+(?:(?!calls?\b)\S+\s+){0,5}?"
+    r"calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
     r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
-    r"\bcalls?\s+(?:[\w-]+\s+){0,3}?by\b"
+    r"\bcalls?\s+(?:(?!by\b)\S+\s+){0,5}?by\b"
     r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
     r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"
     r"(?:n['\u2019]t)?\s+(?:not\s+)?(?:call|phone|ring|dial|contact|reach)\b|"
@@ -4827,6 +4829,15 @@ _CALL_FREE_WORDS = frozenset(
     "username users utc was wednesday were which who whom whose with write writes writing "
     "written wrote zone".split()
 )
+# A message's verbs ("ORLOV sent DIAZ a call", "texted"): read only beside a row that reads
+# messages ("message" in `tests`); beside call rows alone they are words no check reads,
+# whatever they point at (overseer probe on 5eb8860, #312).
+_MESSAGE_ACT_WORDS = frozenset(
+    "send sends sending sent texted texting messaged wrote write writes writing written".split()
+)
+_MESSAGE_ACT_RE = re.compile(
+    rf"\b(?:{'|'.join(sorted(_MESSAGE_ACT_WORDS, key=len, reverse=True))})\b", re.IGNORECASE
+)
 _DIRECTION_FREE_FORM_RE = re.compile(
     r"\bby\s+(?:tele)?phone\b|\b(?:on|over)\s+the\s+(?:tele)?phone\b", re.IGNORECASE
 )
@@ -4845,6 +4856,8 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     if "call" in tests and "direction" not in tests:
         gated = set().union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
         plain = (plain & (_CALL_FREE_WORDS | gated)) - _CALL_DIRECTION_WORDS
+        if "message" not in tests:
+            plain -= _MESSAGE_ACT_WORDS
         # only the closed list of direction-free forms may stand beside a call row with no
         # caller row: "by phone" and "on/over the phone" are blanked as such; any other "by",
         # "of", pronoun, party noun or symbol is read as possibly naming a side (overseer)
@@ -5402,6 +5415,21 @@ class LocalAssumptionFiller:
             for w in _call_placed_by(bare, parties + phones):
                 if w not in extra:
                     extra.append(w)
+            # A side's own call, read on the claim's own words: a kept range is blanked when
+            # it holds nothing past what code reads, and a range a model keeps as "9:05 p.m.
+            # phone call with DIAZ" must not take the "call" away from "ORLOV's" before it
+            # (overseer probe on 5eb8860, #312).
+            for m in _CALL_DIRECTION_PHRASE_RE.finditer(bare):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in extra:
+                    extra.append(w)
+            if "message" not in tests:
+                # read before apps are blanked too: "texted" also names the phone's own
+                # messages app (APP_ALIASES)
+                for m in _MESSAGE_ACT_RE.finditer(bare):
+                    w = m.group(0).casefold()
+                    if w not in extra:
+                        extra.append(w)
         for m in _TIME_RE.finditer(bare):
             # "between 10 and 11 a.m.": the bare first hour is a time code reads
             if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None:
@@ -7285,6 +7313,18 @@ class LocalAssumptionFiller:
             tests.add("contact")
         if any(p.template_id == "caller" for p in core):
             tests.add("direction")
+        if any(
+            p.params.get("quoted_text")
+            or (
+                p.template_id in {"message_count", "no_contact"}
+                and CALL_CHANNEL
+                not in {str(c).strip().casefold() for c in p.params.get("channels") or ()}
+            )
+            for p in core
+        ):
+            # a row that reads messages: a quote's row, or a count or absence not on calls
+            # alone; beside call rows alone a message's verbs are read by none (#312)
+            tests.add("message")
         # the phones the kept rows search: a phone the claim names that none searches is a part
         # no check reads (Claude review on #265)
         # A phone counts as searched only when every row a check reads searches it: a sender
