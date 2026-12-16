@@ -111,6 +111,18 @@ def _import(p: dict) -> str:
     return f"Read {q(name)}" + (f": {', '.join(parts)}." if parts else ".")
 
 
+def _import_rows(p: dict) -> str:
+    """The digest an import logs of the rows it stored (core/ingest/rows_digest.py): for each
+    table a row count and one SHA-256. The sentence gives the counts; the hashes, which
+    verify-bundle recomputes, are in the fold."""
+    tables = p.get("tables") if isinstance(p.get("tables"), dict) else {}
+    counts = [n for t in tables.values() if isinstance(t, dict) and (n := _n(t, "rows"))]
+    said_rows = f": {_plural(sum(counts), 'row')} in {_plural(len(counts), 'table')}."
+    return f"Logged hashes of the rows stored from {q(_s(p, 'source_id'))}" + (
+        said_rows if counts else "."
+    )
+
+
 def _import_format(p: dict) -> str:
     """The format check, in the notice the entry stored (core/ingest/tested.py), word for
     word: that wording says what was and was not tested and no more, so this module never says
@@ -262,6 +274,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "case.import": lambda p: f"Added the file {q(_s(p, 'original_name'))} to the case.",
     "import": _import,
     "import.format": _import_format,
+    "import.rows": _import_rows,
     "claim.add": lambda p: f"Added{_claim(p) or ' a claim'}.",
     "claim.status": _claim_status,
     "claim.move": _claim_move,

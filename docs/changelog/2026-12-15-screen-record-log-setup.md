@@ -1,7 +1,7 @@
 ## 2026-12-15: Review screen: Case record line, Audit log and Activity in sentences, claims table folded on Set up (#310)
 - Changed: last of the four screen PRs from the noise audit (plan: `baker/plans/app-noise.md`
   in the project files). Screen only: nothing under `core/` changes, nothing is stored, hashed
-  or exported differently, and the report is the same (REPORT_VERSION stays 0.41.0).
+  or exported differently, and the report is the same (REPORT_VERSION is not changed here; 0.44.0 on main 4689d92).
   - Case page: the Record block was a five-row table (run id, stored start time, versions,
     audit log, flags). It is now one line
     ("Audit run Nov 25, 2026, 9:29:01 AM UTC (how it ran) · rule version 0.7.0 · audit log
@@ -29,6 +29,8 @@
     data."); the sentence never says "tested" in words of its own, and an older entry with no
     notice gives the format only. An audited claim's entry says when nothing was checked for
     the claim or its evidence was not labeled, and points to the full entry for the reason.
+    An import's row digest (`import.rows`, added on main after this PR opened) reads "Logged
+    hashes of the rows stored from item1: 2124 rows in 9 tables."; the hashes are in its fold.
   - Activity: an expert's action reads as the same sentence without the reason the person gave
     (the Audit log has it), so a row stays short; times read as on the Audit log. An action's
     item id takes the room of the time-on-page cell, which only a page view fills.
@@ -46,9 +48,9 @@
     form inside the fold returns to `/setup?claims=1`, which draws the table open at the row; the page view is stored as a view of `/setup`, as
     before, with `claims` left out of it.
     A proposed claim, or any running job (the page reloads itself then), keeps the table in view.
-- Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df,
+- Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df and merged with main 4689d92 on 2026-12-16,
   after the Timeline and Gaps change #291 and the ease-of-use change #293).
-- Verified: `tests/test_screen_log_words.py` (57 tests, synthetic demo case, cloud container,
+- Verified: `tests/test_screen_log_words.py` (59 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
   evidence id and a verdict id; counsel's acceptance worded as counsel's; a format check's
   row equals the stored notice for a tested format, cites the stated version of an untested
@@ -62,7 +64,8 @@
   back with `?claims=1`, so deciding the last one leaves the table open at the row);
   Activity says a step without its reason and the Audit log says it with the reason.
   Measured on the scripted demo case in headless Chromium (cloud container, 2026-12-15, main
-  87153df against this change, each on a freshly built demo case, 1440 px wide, then 390 px):
+  87153df against this change before it took main 4689d92, each on a freshly built demo case,
+  1440 px wide, then 390 px; main now logs one more entry for each import, on both sides):
   Audit log 14,072 to 11,976 px tall (26,208 to 21,348); Set up and run 4,350 to 2,890 px
   (7,688 to 4,137); Case page at 390 px 1,382 to 1,171 px; Activity is about 2% longer, 6,515
   to 6,635 px (12,717 to 12,797). No page scrolls sideways.

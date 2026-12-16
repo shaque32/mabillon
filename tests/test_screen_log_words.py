@@ -91,6 +91,19 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             "Read item1.xlsx: 1031 messages, 1 call, 8 contacts.",
         ),
         ("import", {"source_id": "item1"}, "Read item1."),
+        (
+            "import.rows",
+            {
+                "source_id": "item1",
+                "tables": {
+                    "sources": {"columns": ["id"], "rows": 1, "sha256": "ab"},
+                    "messages": {"columns": ["id"], "rows": 1031, "sha256": "cd"},
+                    "calls": {"columns": ["id"], "rows": 0, "sha256": "ef"},
+                },
+            },
+            "Logged hashes of the rows stored from item1: 1032 rows in 2 tables.",
+        ),
+        ("import.rows", {"source_id": "item1"}, "Logged hashes of the rows stored from item1."),
         ("claim.add", {"claim_id": "C01"}, "Added claim C01."),
         (
             "claim.status",
