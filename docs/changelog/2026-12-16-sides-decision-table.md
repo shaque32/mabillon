@@ -28,8 +28,7 @@
   `direction_only_in_status`, `call_sides_disagree` now also for disagreeing call columns,
   `call_party_unattributed`). Importers: cellebrite 0.4.4, ufdr 0.4.4, axiom 0.3.4 (shared mapper
   `core/ingest/cellebrite_common.py`). ufdr-check 0.5.0 and the import check's
-  eval/validation/import_rules.py (import_check 1.2.1; the second of this PR and #324 to merge
-  renumbers) are restated from the table, not from the importer.
+  eval/validation/import_rules.py (import_check 1.3.1, after #324's 1.3.0) are restated from the table, not from the importer.
 - What G1 and G2 rows could do to a verdict (read in code on main 404aa89; the accuracy thread
   is tracing the three phones' claims, so unverified): a G2 row put a received message on the
   outgoing side with its true sender, so a check reading direction could count it among
