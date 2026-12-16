@@ -369,9 +369,11 @@ def _all_parties(m: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def owners(rows: dict[str, list[dict[str, Any]]], skip: frozenset[str] = frozenset()) -> Owners:
-    """The phone's own accounts. `skip`: locators of records the importer does not map as
-    records of their own (repeats, listed copies), whose marks it never keeps."""
+def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
+    """The phone's own accounts, from `rows`: lists of whole plain rows by kind, or anything
+    with the same `get` (import_check.Plain.full streams them). `skip`: locators of records
+    the importer does not map as records of their own (repeats, listed copies), whose marks it
+    never keeps."""
     accounts: set[tuple[str, str]] = set()
     for a in rows.get("accounts", []):
         ident = account_ident(a)

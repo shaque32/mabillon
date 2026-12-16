@@ -26,7 +26,7 @@
   from the operating system and the machine's memory recorded. LEAPP zips get I1 (score_leapp's
   bar 8 per LAVA table plus the row digest) and I6, with the verdict "I2 not run (UFDR only)";
   the LEAPP field sample is the next PR. `dump_ufdr.py` rows gain `locator`, `order`, `fields`
-  and `models`, and it writes `accounts.jsonl` (additive; existing keys unchanged). Service and
+  `models` and `embedded`, and it writes `accounts.jsonl` (additive; existing keys unchanged). Service and
   call kind join FIELDS after contracts 0.10.0 (#289) lands; the result names importer and
   checker versions.
 - Where: PR #319
@@ -52,6 +52,9 @@
   model that has no type attribute (its two reads count it differently): safe (nothing
   stored), for a later importer PR. Time forms other than ISO 8601 are not checked
   (the field is then not met). The held-twice check does not re-read forwarded or carved marks.
+  The plain rows stay in their files (the checker holds each record's locator, place and ids,
+  and reads whole rows only for the sample and the held-twice pairs); the checker's own peak
+  memory is recorded beside I6. Its peak on the largest public package is unmeasured.
 - Affects: none on capabilities, privacy, performance or customer-facing claims (eval code;
   writes only to the out folder given).
 - Status doc: no change

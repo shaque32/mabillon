@@ -68,7 +68,7 @@ import sys
 import time
 import zipfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -334,20 +334,75 @@ def plain_dump(
         )  # fmt: skip
         if done.returncode != 0:
             raise PlainReaderFailed(done.stderr[-4000:])
-        rows: dict[str, list[dict[str, Any]]] = {"_member": [{"name": member.filename}]}
-        for name in ("messages", "calls", "contacts", "chats", "accounts"):
-            with (out / f"{name}.jsonl").open(encoding="utf-8") as f:
-                rows[name] = [json.loads(line) for line in f]
-    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as e:
+        return Plain(out, member.filename)
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, MemoryError) as e:
         raise PlainReaderFailed(f"{type(e).__name__}: {e}") from e
-    return rows
+
+
+RECORD_FILES = ("messages", "calls", "contacts")
+
+
+class _Stream:
+    """One kind's full plain rows, read from its file again each time it is walked."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        with self.path.open(encoding="utf-8") as f:
+            for line in f:
+                yield json.loads(line)
+
+
+class _Full:
+    """The full rows by kind, as import_rules.owners() reads them: streamed, never all held."""
+
+    def __init__(self, plain: Plain) -> None:
+        self.plain = plain
+
+    def __getitem__(self, kind: str) -> Iterable[dict[str, Any]]:
+        if kind in self.plain.small:
+            return self.plain.small[kind]
+        return _Stream(self.plain.folder / f"{kind}.jsonl")
+
+    def get(self, kind: str, default: Any = None) -> Iterable[dict[str, Any]]:
+        return self[kind]
+
+
+class Plain:
+    """The plain reader's rows. A public package holds about a million records, so the full
+    rows stay in their files: `rows[kind]` is each record's locator, place in the file, model
+    id and embedded messages' ids (all the counts need); `full` streams whole rows; `at()`
+    reads whole rows for a set of locators in one pass. Chats and accounts are few and held."""
+
+    def __init__(self, folder: Path, member: str) -> None:
+        self.folder, self.member = folder, member
+        self.slim: dict[str, list[dict[str, Any]]] = {}
+        for kind in RECORD_FILES:
+            self.slim[kind] = [
+                {k: r[k] for k in ("locator", "order", "id", "embedded") if r.get(k)}
+                for r in _Stream(folder / f"{kind}.jsonl")
+            ]
+        self.small = {k: list(_Stream(folder / f"{k}.jsonl")) for k in ("chats", "accounts")}
+        self.full = _Full(self)
+
+    def __getitem__(self, kind: str) -> list[dict[str, Any]]:
+        return self.slim[kind] if kind in self.slim else self.small[kind]
+
+    def at(self, locators: set[str]) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for kind in RECORD_FILES:
+            for r in self.full[kind]:
+                if r["locator"] in locators:
+                    out[r["locator"]] = r
+        return out
 
 
 def _type_of(locator: str) -> str:
     return locator.split("[", 1)[0]
 
 
-def repeats(rows: dict[str, list[dict[str, Any]]]) -> set[str]:
+def repeats(rows: Plain) -> set[str]:
     """Messages and calls whose model id an earlier one had, in file order: imported once."""
     recs = [r for r in rows["messages"] + rows["calls"] if r.get("order")]
     seen: set[str] = set()
@@ -362,7 +417,7 @@ def repeats(rows: dict[str, list[dict[str, Any]]]) -> set[str]:
     return out
 
 
-def draw(rows: dict[str, list[dict[str, Any]]], seed: int) -> dict[str, list[str]]:
+def draw(rows: Plain, seed: int) -> dict[str, list[str]]:
     """The sample order: per kind, every record's locator in a seeded order, from the plain rows
     alone. The check walks it until N_PER_KIND records are compared field by field (a repeat or
     a listed copy met on the way is checked as not stored and does not count toward them)."""
@@ -499,16 +554,16 @@ def held_twice_problems(
     return out
 
 
-def expected_embedded(rows: dict[str, list[dict[str, Any]]], kept: set[str]) -> set[str]:
+def expected_embedded(rows: Plain, kept: set[str]) -> set[str]:
     """The `/Embedded[n]` rows the importer should store: for each chat message or standalone
     instant message it keeps, each message embedded in it (one level), numbered across all its
     embedded fields, except one whose model id a message or call read by then already had (a
     chat's messages are all read when the chat closes, so up to its own place in the file)."""
-    firsts: list[tuple[int, str]] = []
+    first_at: dict[str, int] = {}  # each model id, the earliest top-level place it is read at
     for r in rows["messages"] + rows["calls"]:
         if r.get("order") and r.get("id"):
-            firsts.append((r["order"][0], r["id"]))
-    firsts.sort()
+            top = r["order"][0]
+            first_at[r["id"]] = min(top, first_at.get(r["id"], top))
     out: set[str] = set()
     holders = [
         r for r in rows["messages"]
@@ -517,9 +572,8 @@ def expected_embedded(rows: dict[str, list[dict[str, Any]]], kept: set[str]) -> 
     ]  # fmt: skip
     for r in holders:
         top = r["order"][0]
-        seen = {mid for n, mid in firsts if n <= top}
         for n, e in enumerate(r["embedded"], 1):
-            if e.get("id") and e["id"] in seen:
+            if e.get("id") and first_at.get(e["id"], top + 1) <= top:
                 continue
             out.add(f"{r['locator']}{EMBEDDED}{n}]")
     return out
@@ -533,12 +587,12 @@ def _stored_embedded(conn: sqlite3.Connection) -> set[str]:
     }  # fmt: skip
 
 
-def account_counts(rows: dict[str, list[dict[str, Any]]], tables: dict[str, Any]) -> dict[str, Any]:
+def account_counts(rows: Plain, tables: dict[str, Any]) -> dict[str, Any]:
     """The phone's own UserAccount records: read, imported, and skipped only when they carry
     no identifier, as the plain rows say. (Chat records are not counted here: each becomes a
     thread, and a thread's app is checked on every sampled message in it.)"""
     tc = tables.get("UserAccount", {})
-    accounts = rows.get("accounts", [])
+    accounts = rows["accounts"]
     no_ident = sorted(a["locator"] for a in accounts if rules.account_ident(a) is None)
     skipped = dict(tc.get("rows_skipped") or {})
     listed = sorted((tc.get("skipped_locators") or {}).get("account_without_identifier", []))
@@ -562,7 +616,7 @@ def account_counts(rows: dict[str, list[dict[str, Any]]], tables: dict[str, Any]
 
 def ufdr_counts(
     conn: sqlite3.Connection,
-    rows: dict[str, list[dict[str, Any]]],
+    rows: Plain,
     rep: set[str],
     own: rules.Owners,
 ) -> dict[str, Any]:
@@ -616,7 +670,7 @@ def ufdr_counts(
         every = every and row["pass"]
         per_type[t] = row
     extra = sorted(set(plain) - set(UFDR_TYPES))  # read here, not a type the importer reads
-    by_loc = {r["locator"]: r for r in rows["messages"]}
+    by_loc = rows.at(set(held) | set(held.values()))
     stored_locs = {
         loc for (loc,) in conn.execute(
             "SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,))
@@ -842,7 +896,7 @@ def _field_counts(records: list[dict[str, Any]], kind: str) -> dict[str, Any]:
 
 def ufdr_sample(
     conn: sqlite3.Connection,
-    rows: dict[str, list[dict[str, Any]]],
+    rows: Plain,
     order: dict[str, list[str]],
     rep: set[str],
     own: rules.Owners,
@@ -854,7 +908,16 @@ def ufdr_sample(
     # source_ref: the stored row's id, its source, and the source's SHA-256 against the file's
     (stored_sha,) = conn.execute("SELECT sha256 FROM sources WHERE id = ?", (SOURCE_ID,)).fetchone()
     shas = (sha, stored_sha)
-    by_loc = {r["locator"]: r for k in ("messages", "calls", "contacts") for r in rows[k]}
+    # the whole rows of the records the walk reaches, read in one pass (rows.at)
+    walked: set[str] = set()
+    for kind in KINDS:
+        compared = 0
+        for loc in order[kind]:
+            if compared >= n:
+                break
+            walked.add(loc)
+            compared += loc not in rep and loc not in held
+    by_loc = rows.at(walked)
     chats = {r["locator"]: r for r in rows["chats"]}
     records: list[dict[str, Any]] = []
     per_kind: dict[str, Any] = {}
@@ -951,13 +1014,13 @@ def check_ufdr(
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
         held = (_coverage(conn).get("ufdr") or {}).get("held_twice") or {}
         # marks on repeats and listed copies are never the importer's (it takes them back)
-        own = rules.owners(rows, frozenset(rep) | frozenset(held))
+        own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
         i1 = ufdr_counts(conn, rows, rep, own)
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
             "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,
-            "plain_report_member": rows["_member"][0]["name"]}  # fmt: skip
+            "plain_report_member": rows.member}  # fmt: skip
 
 
 # ---------------------------------------------------------------- LEAPP
@@ -1059,6 +1122,8 @@ def main(argv: list[str] | None = None) -> int:
             "I1 and I6 only; I2 not run (UFDR only)" + ("" if result["i1"]["pass"]
                                                          else ", and I1 failed")),
     }  # fmt: skip
+    # the checker's own peak (the plain rows are kept slim for the largest packages): not I6
+    result["checker_peak_memory_bytes"] = peak_memory_bytes()
     (out / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", "utf-8")
     print(json.dumps({k: result[k] for k in ("format", "verdict")} | {
         "i1": result["i1"]["pass"], "i2": result["i2"]["pass"],

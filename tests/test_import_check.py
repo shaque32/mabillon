@@ -181,8 +181,13 @@ def test_the_trap_package_passes_and_each_trap_is_read_as_the_rules_say(tmp_path
 
 
 def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
-    rows = import_check.plain_dump(traps, tmp_path / "plain")
+    plain = import_check.plain_dump(traps, tmp_path / "plain")
+    rows = {k: list(plain.full[k]) for k in ("messages", "calls", "contacts", "chats", "accounts")}
     by = {r["locator"]: r for r in rows["messages"] + rows["calls"] + rows["contacts"]}
+    assert by == plain.at(set(by))  # the one-pass read gives the same whole rows
+    # only what the counts need is held for every record
+    assert all(set(r) <= {"locator", "order", "id", "embedded"} for r in plain["messages"])
+    assert [r["locator"] for r in plain["calls"]] == [r["locator"] for r in rows["calls"]]
     chats = {r["locator"]: r for r in rows["chats"]}
     calls = {loc: import_rules.call(by[loc]) for loc in by if loc.startswith("Call[")}
     assert [calls[f"Call[{i}]"]["direction"] for i in range(1, 6)] == [
@@ -484,6 +489,7 @@ def test_the_command_writes_its_result_and_refuses_a_used_folder(tmp_path, traps
     assert result["fields"]["message"] == list(import_check.FIELDS["message"])
     assert result["common_mode_limit"] and result["plain_python"]
     assert result["plain_report_member"].endswith("report.xml")
+    assert result["checker_peak_memory_bytes"] > 0
     with pytest.raises(SystemExit):
         import_check.main(["ufdr", str(traps), "cli", "--seed", "7"])
 

@@ -68,4 +68,6 @@ wrong, and what the XML says where wrong.
   records right on every field. A field "not met" is a fail, even with 0 wrong.
 - I6: record `import_seconds`, `peak_memory_bytes` and `machine_memory_bytes` for each package.
   Met when the largest package imports with a peak under 16 GB; say which machine it ran on.
+  Also record `checker_peak_memory_bytes` (the checker's own, not part of I6). If the checker
+  itself runs out of memory, stop and report that with the machine; do not shrink the sample.
 - Report failures as found. Do not change the checker, the rules or the seed during the run.
