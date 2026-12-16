@@ -646,7 +646,8 @@ def calls_with_no_side(
     """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
     export names no number): it may be a call between any two parties. Only on the devices
     named, if any; and when every party is a person (`pids` holds no None), not on a phone
-    whose one confirmed device_owner is none of them (Claude review on #308)."""
+    whose one confirmed device_owner is none of them and none of whose own accounts a
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
     ids = json.dumps(sorted(set(source_ids)))
     wanted = set(device_ids)
     people = list(pids)
@@ -657,7 +658,10 @@ def calls_with_no_side(
 
     def elsewhere(device_id: str | None) -> bool:
         mine = owners.get(device_id or "", set())
-        return bool(people) and None not in people and len(mine) == 1 and not mine & set(people)
+        if not (bool(people) and None not in people and len(mine) == 1 and not mine & set(people)):
+            return False
+        own = {a.id for a in data.accounts.values() if a.device_id == device_id}
+        return not any(acc in own and pid in people for _, acc, pid in data.links)
 
     rows = [
         (cid, sid, app, ts, raw, dur, deleted)

@@ -21,7 +21,9 @@
     pass needs holding because the check reads only rows that name a side, so "every call
     between them was placed by X" could stand beside a row that is the same call placed by Y.
   - All three: a row on a phone whose one confirmed owner is neither party, when both parties
-    are people, does not count; only the first ten rows are cited (Claude review on #308).
+    are people, does not count, unless a confirmed link ties a party to one of that phone's
+    own numbers (a shared or borrowed phone); only the first ten rows are cited (Claude
+    reviews on #308).
   - Caller, also: a row on the claim's phone that names only that phone's own side holds a
     pass and a fail open under the same fit (first ten cited). Source: the import check's
     scored run 2 (2026-12-16, finding G1), where a UFDR stored an outgoing call with no caller
@@ -29,7 +31,8 @@
     it, so "OWNER called X" could read Contradicted beside X's incoming calls in the window while
     the skipped row may be the owner's call to X. The shape is on LEAPP output too: 1 row on the
     v5 Android 14 phone, 1 on the Android 13 UFDR and 6 on iOS 15, all outgoing with the owner
-    as caller and no callee.
+    as caller and no callee. The phone's side here also covers a number a confirmed link ties
+    to the phone's owner (Claude review on #308).
 
   Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
   read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a
@@ -56,6 +59,9 @@
     the Contradicted verdict stand; outside the window the row changes nothing; a row naming
     both sides is read as before; and with only that row the finding says no call between them
     names both sides. 3 of the 4 tests fail without the change.
+  - Claude review on 560740a (2 findings): an own-side row on the owner's linked second
+    number holds the caller open, and a voicemail row on a phone a party is linked to holds an
+    absence open. Both tests fail without the fix. Replay again: 0 outcomes move.
   - G1 replay (no model call, cloud container, 2026-12-16) on the Android 13 and iOS 15
     development runs, v5 and the X6 claim-extraction runs: 0 outcomes move, and 0 false
     supported or contradicted. Only the detail lines of iOS 15 B06 and B07 name the rows.

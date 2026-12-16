@@ -123,7 +123,9 @@ class CallerCheck(TemplateCheck):
                     # A row that names only the phone's own side (a UFDR outgoing call with no
                     # caller and the owner as callee) may be this call with its other side
                     # left off, or one placed the other way (import check, 2026-12-16).
-                    if _own_side_only(data, r) and (ts is None or in_window(ts, p.window)):
+                    if _own_side_only(data, r, ids[phone_at]) and (
+                        ts is None or in_window(ts, p.window)
+                    ):
                         own_only.append(r["id"])
                     continue
             elif not ({r["from"], r["to"]} & ids[0] and {r["from"], r["to"]} & ids[1]):
@@ -270,11 +272,15 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
     return out
 
 
-def _own_side_only(data: CaseData, r: dict[str, Any]) -> bool:
-    """True when every account the call row names is an own account of the phone it is on."""
+def _own_side_only(data: CaseData, r: dict[str, Any], phone_ids: set[str]) -> bool:
+    """True when every account the call row names is the phone's side: an own account of the
+    phone it is on, or an account of the party that owns it (`phone_ids`, such as a second
+    number a confirmed link ties to the owner; Claude review on #308)."""
     named = {r["from"], r["to"]} - {None}
     return bool(named) and all(
-        (acc := data.accounts.get(a)) is not None and acc.device_id == r["device_id"] for a in named
+        a in phone_ids
+        or ((acc := data.accounts.get(a)) is not None and acc.device_id == r["device_id"])
+        for a in named
     )
 
 

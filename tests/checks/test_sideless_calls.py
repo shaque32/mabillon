@@ -394,3 +394,51 @@ def test_only_a_call_naming_the_phones_own_side_is_no_call_between_them() -> Non
     checks, _ = _a_called_b(conn)
     assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE]
     assert "No call between them in the window names both sides" in checks[0].detail
+
+
+# ---------------------------------------------------------------- Claude review on 560740a
+
+
+def _link(conn: sqlite3.Connection, link_id: str, account_id: str, person_id: str) -> None:
+    conn.execute(
+        "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'expert said so',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (link_id, account_id, person_id),
+    )
+
+
+def test_a_call_naming_only_a_number_linked_to_the_phones_owner_keeps_a_caller_fail_open() -> None:
+    # A owns dev:p1 and a confirmed link ties A to a second number that no phone holds. A row
+    # on dev:p1 with no caller and that number as callee may be A's call to B.
+    conn = _b_called_a(build())
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p1:a2', 'p1', 'x', NULL, 'SMS', '+15550000011', 'Ay two')"
+    )
+    _link(conn, "link:a2", "a:p1:a2", A)
+    checks, v = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+    conn.execute(_OWN_ONLY.replace("'a:p1:own'", "'a:p1:a2'"), ("2026-03-10T15:05:00Z",))
+    checks, v = _a_called_b(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], [c.detail for c in checks]
+    assert "call:p1:own" in checks[0].record_ids
+    assert v.verdict is Verdict.UNPROVEN, v.reasons
+
+
+def test_a_call_naming_neither_side_on_a_phone_a_party_is_linked_to_holds_open() -> None:
+    # C owns dev:p9, but a confirmed link ties B to one of dev:p9's own numbers (a shared or
+    # borrowed phone): its voicemail row may be a call between A and B.
+    conn = _absence_setup()
+    common = dict(person_ids=[A, B], window=LATE_MARCH, channels=["call"])
+    _sideless(conn, "2026-03-25T15:00:00Z")
+    conn.execute("INSERT INTO devices VALUES ('dev:p9', 'p1', 'y', 'phone', NULL, NULL, NULL)")
+    conn.execute("UPDATE calls SET device_id = 'dev:p9' WHERE id = 'call:p1:vm'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:p9:own', 'p1', 'x', 'dev:p9', 'SMS', '+15550000009', NULL)"
+    )
+    stipulate(conn, "person:c", "Cee", "dev:p9")
+    r = check(conn, "no_contact", **common)
+    assert "call:p1:vm" not in r.record_ids, r.detail  # the control: C's phone alone
+    _link(conn, "link:b9", "a:p9:own", B)
+    r = check(conn, "no_contact", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "call:p1:vm" in r.record_ids
