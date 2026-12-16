@@ -68,7 +68,9 @@
   record writes as both From and To; the per-message scope of the owner ruling is stated here.
   Fourth Claude review (2): an owner mark a dropped held-twice copy alone gave through its chat's
   members is taken back; ufdr-check reads a top-level message other than SMS/MMS, and its app,
-  as the importer does. Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
+  as the importer does. Fifth Claude review (1): AXIOM hits keep their recipient cells as
+  written, so a recipient cell naming no one readable stores no receivers there too (test on
+  the XML and the Excel export). Each failed before its fix. `make eval` unchanged from main. Not run on any public package: the next scored run is a fresh
   session's, seeded from this fix's merge commit.
 - Open: LEAPP's chat tables store no receivers and its iOS SMS reader removes the sender from
   members by exact handle (one handle table, so one spelling); the LEAPP sweep comes with #321.
