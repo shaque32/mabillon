@@ -1,0 +1,1320 @@
+"""Bars I1, I2 and I6 of the pre-pilot validation (baker/plans/validation-master.md, part 1) on
+one public package: does Mabillon's importer store what the package holds?
+
+- I1, counts: for each record type, the records a plain reader finds equal the records the
+  importer read, and every one read is either stored or listed by the importer with a reason
+  this check can explain: a record repeating an earlier record's model id (found here from the
+  plain rows), or a message held twice (each listed copy must say what the message kept says:
+  text byte for byte, app, sender, recipients, direction, attachment names and record state,
+  times within two seconds; the copy not stored, the message kept stored). It also checks
+  which records, by locator, and the messages embedded in a kept message that the importer
+  stores as rows of their own (`/Embedded[n]`), worked out from the plain rows. The phone's own
+  UserAccount records are counted the same way (read, imported, skipped only for having no
+  identifier); a Chat record is not counted, since it becomes a thread whose app is checked on
+  every sampled message in it. The stored rows also equal the counts the import logged in its
+  row digest (`import.rows`, core/ingest/rows_digest.py), and every table the digest logged
+  still hashes as logged.
+- I2, fields: each kind's records (messages, calls, contacts) in a seeded order drawn from the
+  plain reader's rows and written to sample.json before any stored row is read; the check walks
+  that order until N_PER_KIND records of the kind are compared field by field (all when fewer),
+  each field (FIELDS) against what the plain row says it should be
+  (eval/validation/import_rules.py). A repeat or a listed copy met on the way is checked as not
+  stored and does not count toward N_PER_KIND. Per kind and field the result gives checked,
+  right, wrong and not checked; a field is met only when it was checked on every record compared
+  and none was wrong, so a field the rules could not work out never passes quietly.
+- I6, size: the import runs first, in a process of its own, timed, with its peak memory read
+  from the operating system, and the machine's memory recorded.
+
+Common-mode limit (COMMON_MODE_LIMIT): import_rules.py restates the importer's documented
+mapping and was written by the importer's author, so one misreading can sit on both sides. The
+scored run therefore also has a person read HAND_READ records per package (sample.json's
+hand_read) straight from report.xml, every field, without import_rules.py
+(eval/validation/IMPORT_CHECK_RUN.md).
+
+A LEAPP package (the zip of iLEAPP or ALEAPP's LAVA output) gets I1 through
+eval/validation/score_leapp.py's bar 8 (each LAVA table's dump_lava count against the records
+imported from it, each skipped Google Messages copy's pair confirmed) plus the row digest and,
+for the phone's own tables, which records by locator; I2 on the phone's own tables only (SMS,
+MMS, iMessage, Google Messages, the call log and contacts), with expected values from
+eval/validation/leapp_rules.py, read from the LAVA database with sqlite3 alone; and I6. Its
+verdict always reads LEAPP_SCOPE and lists every other table that stored records, with their
+counts, and its pass is never the plain one (`pass` stays None; `i2.phone_tables_pass` holds
+it). The app chat and call tables join in the next PR. Service and call kind join FIELDS when
+contracts 0.10.0 (#289) is on main; the result names the importer and checker versions so a
+run says what it measured.
+
+The plain side: report.xml is copied out of the package with zipfile and read by
+eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path (any
+interpreter, `--plain-python`), so it cannot import Mabillon; import_rules.py imports nothing
+from core/ either. Only the import side (the import itself, reading the case database) uses
+Mabillon's code.
+
+Usage (a public package only; never a held-out or sealed one):
+    python -m eval.validation.import_check ufdr <package.ufdr> <out_dir> --seed-commit <sha>
+    python -m eval.validation.import_check leapp <lava.zip> <out_dir> --seed-commit <sha>
+out_dir must be new or empty. It gets result.json (the verdicts), sample.json (the order and
+the hand-read records, written before any stored row is read), the plain dump and the case
+database. The seed is SEED_RULE: nobody can know it before the checker merges. TEST_SEED is for
+tests only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import zipfile
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from eval.validation import import_rules as rules
+from eval.validation import leapp_rules
+
+VERSION = "1.1.0"
+N_PER_KIND = 300
+TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
+SEED_RULE = (
+    "int(first 8 hex digits of the checker's merge commit on main, 16); after an importer fix,"
+    " of that fix's merge commit"
+)
+COMMON_MODE_LIMIT = (
+    "import_rules.py restates the importer's documented mapping and was written by the "
+    "importer's author, so one misreading can sit on both sides; HAND_READ records per package "
+    "(sample.json hand_read) are read by a person straight from report.xml, without it"
+)
+KINDS = ("message", "call", "contact")
+# What I2 compares, per kind, for either format (main d3acf22; service and call kind join after
+# #289).
+FIELDS = {
+    "message": ("party", "direction", "time", "text", "app", "source_ref"),
+    "call": ("party", "direction", "time", "duration", "app", "source_ref"),
+    "contact": ("party", "source_ref"),
+}
+SOURCE_ID = "checked"
+HELD_TWICE_SECONDS = 2
+LISTED = 20  # locators listed per problem in the result
+HAND_READ = 30  # records per package a person reads from report.xml, without import_rules.py
+REPO = Path(__file__).resolve().parents[2]
+DUMP = Path(__file__).with_name("dump_ufdr.py")
+# Top-level model types the UFDR importer reads as records, and the table it counts them in.
+UFDR_TYPES = ("Chat", "InstantMessage", "SMS", "MMS", "Call", "Contact")
+EMBEDDED = "/Embedded["
+# A LEAPP run's I2 covers the phone's own tables only (leapp_rules.py); its verdict always says
+# so and lists the tables it does not cover, and it never reads as a plain I2 pass.
+LEAPP_SCOPE = "LEAPP I2: phone tables only"
+# what the LEAPP plain side may raise; any of them keeps I6 and says I1 and I2 were not run
+PLAIN_FAILURES = (
+    SystemExit, OSError, ValueError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile,
+)  # fmt: skip
+
+
+# ---------------------------------------------------------------- shared
+
+
+def seed_from_commit(commit: str) -> int:
+    return int(commit[:8], 16)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def machine_memory_bytes() -> int | None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _Status(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            s = _Status()
+            s.dwLength = ctypes.sizeof(_Status)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))  # type: ignore[attr-defined]
+            return int(s.ullTotalPhys)
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def peak_memory_bytes() -> int | None:
+    """This process's peak resident memory so far, from the operating system."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class _Counters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            info = kernel32.K32GetProcessMemoryInfo
+            info.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+            info.restype = wintypes.BOOL
+            c = _Counters()
+            c.cb = ctypes.sizeof(_Counters)
+            if not info(kernel32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+                return None
+            return int(c.PeakWorkingSetSize)
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(peak) if sys.platform == "darwin" else int(peak) * 1024  # macOS: bytes
+    except (AttributeError, ImportError, OSError):
+        return None
+
+
+def import_into(fmt: str, package: Path, db: Path) -> float:
+    """Import the package into a new case database; the seconds the import took."""
+    from core.db import apply_schema
+    from core.ingest.leapp import LeappImporter
+    from core.ingest.ufdr import UfdrImporter
+
+    importer = UfdrImporter if fmt == "ufdr" else LeappImporter
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        apply_schema(conn)
+        t0 = time.perf_counter()
+        importer(source_id=SOURCE_ID).import_source(package, conn)
+        conn.commit()
+        return time.perf_counter() - t0
+
+
+def _import_child(fmt: str, package: Path, db: Path) -> None:
+    """Runs in its own process: the import, then its time and this process's peak memory."""
+    seconds = import_into(fmt, package, db)
+    print(json.dumps({"seconds": round(seconds, 3), "peak_memory_bytes": peak_memory_bytes()}))
+
+
+def run_import(fmt: str, package: Path, db: Path) -> dict[str, Any]:
+    """I6: the import in a process of its own, timed, with that process's peak memory."""
+    env = {**os.environ, "PYTHONPATH": str(REPO)}
+    t0 = time.perf_counter()
+    done = subprocess.run(  # noqa: S603 - this interpreter, this module, paths we were given
+        [sys.executable, "-m", "eval.validation.import_check", "_import", fmt, str(package),
+         str(db)],
+        cwd=REPO, env=env, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    wall = time.perf_counter() - t0
+    if done.returncode != 0:
+        raise SystemExit(f"import_check: the import failed:\n{done.stderr[-4000:]}")
+    child = json.loads(done.stdout.strip().splitlines()[-1])
+    total = machine_memory_bytes()
+    peak = child.get("peak_memory_bytes")
+    return {
+        "import_seconds": child["seconds"],
+        "process_seconds": round(wall, 3),
+        "peak_memory_bytes": peak,
+        "peak_memory_measured": peak is not None,
+        "machine_memory_bytes": total,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "package_bytes": package.stat().st_size if package.is_file() else None,
+    }
+
+
+def logged_rows(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The import's row digest as logged, and as recomputed from the rows now."""
+    from core.ingest import rows_digest
+
+    entries = [
+        (a, json.loads(p))
+        for a, p in conn.execute("SELECT action, payload_json FROM audit_log ORDER BY seq")
+    ]
+    logged = rows_digest.logged(entries).get(SOURCE_ID)
+    now = rows_digest.digest(conn, SOURCE_ID)
+    out: dict[str, Any] = {"logged": logged is not None, "tables": {}}
+    for t in ("messages", "calls", "contacts"):
+        n = conn.execute(
+            f"SELECT COUNT(*) FROM {t} WHERE source_id = ?",  # noqa: S608 - fixed names
+            (SOURCE_ID,),
+        ).fetchone()[0]
+        lt = (logged or {}).get("tables", {}).get(t, {})
+        out["tables"][t] = {
+            "stored": n,
+            "logged": lt.get("rows"),
+            "digest_matches": lt.get("sha256") == now["tables"][t]["sha256"],
+        }
+    # every table the import logged (accounts, threads, recipients... too) still hashes the same
+    out["tables_differing"] = sorted(
+        t
+        for t, v in (logged or {}).get("tables", {}).items()
+        if t not in now["tables"] or v.get("sha256") != now["tables"][t]["sha256"]
+    )
+    out["pass"] = (
+        logged is not None
+        and all(v["stored"] == v["logged"] for v in out["tables"].values())
+        and not out["tables_differing"]
+    )
+    return out
+
+
+# ---------------------------------------------------------------- UFDR plain side
+
+
+def _member_name(name: str) -> str:
+    """A zip member's name with backslashes as slashes and no leading ./ or /."""
+    return re.sub(r"^(?:\./|/)+", "", name.replace("\\", "/"))
+
+
+def _report_member(z: zipfile.ZipFile) -> zipfile.ZipInfo:
+    """The package's report.xml, chosen as docs/ingest/ufdr.md says: the one file so named (any
+    case) nearest the top, names read with / for \\ and no leading ./ or /."""
+    found = [
+        i
+        for i in z.infolist()
+        if not i.is_dir() and PurePosixPath(_member_name(i.filename)).name.lower() == "report.xml"
+    ]
+    if not found:
+        raise PlainReaderFailed("the package holds no report.xml")
+    depth = min(_member_name(i.filename).count("/") for i in found)
+    top = [i for i in found if _member_name(i.filename).count("/") == depth]
+    if len(top) > 1:
+        raise PlainReaderFailed("the package holds two report.xml at one level")
+    return top[0]
+
+
+class PlainReaderFailed(Exception):
+    """The plain reader could not read the package's report.xml."""
+
+
+def plain_python(python: str) -> str | None:
+    """The version of the interpreter the plain reader runs on (recorded: Python 3.12's expat
+    refused the 1.96 GB iOS 15 report.xml in the fidelity trace); None if it does not run."""
+    try:
+        done = subprocess.run(  # noqa: S603 - an interpreter the person running the check named
+            [python, "-I", "-c", "import platform; print(platform.python_version())"],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return done.stdout.strip()
+
+
+def plain_dump(
+    package: Path, out: Path, python: str = sys.executable
+) -> dict[str, list[dict[str, Any]]]:
+    """report.xml out of the zip, read by dump_ufdr.py in an isolated process. Any failure on
+    the way is PlainReaderFailed, so the run still writes its result (I6, and I1 and I2 not
+    run)."""
+    try:
+        out.mkdir(parents=True)
+        xml = out / "report.xml"
+        with zipfile.ZipFile(package) as z:
+            member = _report_member(z)
+            with z.open(member) as src, xml.open("wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+        done = subprocess.run(  # noqa: S603 - this interpreter, the reader by path, isolated
+            [python, "-I", str(DUMP), str(xml), str(out), "--import-check"],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        if done.returncode != 0:
+            raise PlainReaderFailed(done.stderr[-4000:])
+        return Plain(out, member.filename)
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, MemoryError) as e:
+        raise PlainReaderFailed(f"{type(e).__name__}: {e}") from e
+
+
+RECORD_FILES = ("messages", "calls", "contacts")
+
+
+class _Stream:
+    """One kind's full plain rows, read from its file again each time it is walked."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        with self.path.open(encoding="utf-8") as f:
+            for line in f:
+                yield json.loads(line)
+
+
+class _Full:
+    """The full rows by kind, as import_rules.owners() reads them: streamed, never all held."""
+
+    def __init__(self, plain: Plain) -> None:
+        self.plain = plain
+
+    def __getitem__(self, kind: str) -> Iterable[dict[str, Any]]:
+        if kind in self.plain.small:
+            return self.plain.small[kind]
+        return _Stream(self.plain.folder / f"{kind}.jsonl")
+
+    def get(self, kind: str, default: Any = None) -> Iterable[dict[str, Any]]:
+        return self[kind]
+
+
+class Plain:
+    """The plain reader's rows. A public package holds about a million records, so the full
+    rows stay in their files: `rows[kind]` is each record's locator, place in the file, model
+    id and embedded messages' ids (all the counts need); `full` streams whole rows; `at()`
+    reads whole rows for a set of locators in one pass. Chats and accounts are few and held."""
+
+    def __init__(self, folder: Path, member: str) -> None:
+        self.folder, self.member = folder, member
+        self.slim: dict[str, list[dict[str, Any]]] = {}
+        for kind in RECORD_FILES:
+            self.slim[kind] = [
+                {k: r[k] for k in ("locator", "order", "id", "embedded") if r.get(k)}
+                for r in _Stream(folder / f"{kind}.jsonl")
+            ]
+        self.small = {k: list(_Stream(folder / f"{k}.jsonl")) for k in ("chats", "accounts")}
+        self.full = _Full(self)
+
+    def __getitem__(self, kind: str) -> list[dict[str, Any]]:
+        return self.slim[kind] if kind in self.slim else self.small[kind]
+
+    def at(self, locators: set[str]) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for kind in RECORD_FILES:
+            for r in self.full[kind]:
+                if r["locator"] in locators:
+                    out[r["locator"]] = r
+        return out
+
+
+def _type_of(locator: str) -> str:
+    return locator.split("[", 1)[0]
+
+
+def repeats(rows: Plain) -> set[str]:
+    """Messages and calls whose model id an earlier one had, in file order: imported once."""
+    recs = [r for r in rows["messages"] + rows["calls"] if r.get("order")]
+    seen: set[str] = set()
+    out: set[str] = set()
+    for r in sorted(recs, key=lambda r: tuple(r["order"])):
+        mid = r.get("id")
+        if not mid:
+            continue
+        if mid in seen:
+            out.add(r["locator"])
+        seen.add(mid)
+    return out
+
+
+def draw(rows: Plain, seed: int) -> dict[str, list[str]]:
+    """The sample order: per kind, every record's locator in a seeded order, from the plain rows
+    alone. The check walks it until N_PER_KIND records are compared field by field (a repeat or
+    a listed copy met on the way is checked as not stored and does not count toward them)."""
+    return order(
+        {
+            "message": [r["locator"] for r in rows["messages"]],
+            "call": [r["locator"] for r in rows["calls"]],
+            "contact": [r["locator"] for r in rows["contacts"]],
+        },
+        seed,
+    )
+
+
+def order(pools: dict[str, Iterable[str]], seed: int) -> dict[str, list[str]]:
+    """Per kind, the locators sorted, then in a seeded order."""
+    out = {}
+    for kind in KINDS:
+        pool = sorted(pools[kind])
+        # a fixed, reproducible order (a str seed is hashed with SHA-512), not a secret
+        out[kind] = random.Random(f"{seed}:{kind}").sample(pool, len(pool))  # noqa: S311
+    return out
+
+
+def hand_read(order: dict[str, list[str]], n: int = HAND_READ) -> list[str]:
+    """The records a person reads straight from report.xml: the first of each kind's order,
+    a third each, the rest from messages when a kind has fewer."""
+    per = n // len(KINDS)
+    picked = [loc for kind in KINDS for loc in order[kind][:per]]
+    extra = [loc for loc in order["message"][per:] if loc not in picked]
+    return picked + extra[: n - len(picked)]
+
+
+# ---------------------------------------------------------------- UFDR I1
+
+
+def _coverage(conn: sqlite3.Connection) -> dict[str, Any]:
+    (payload,) = conn.execute(
+        "SELECT payload_json FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
+    ).fetchone()
+    return json.loads(payload)
+
+
+def _stored_per_type(conn: sqlite3.Connection) -> Counter[str]:
+    got: Counter[str] = Counter()
+    for (loc,) in conn.execute("SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,)):
+        if EMBEDDED not in loc:
+            got[_type_of(loc)] += 1
+    for (loc,) in conn.execute("SELECT locator FROM calls WHERE source_id = ?", (SOURCE_ID,)):
+        got[_type_of(loc)] += 1
+    for (loc,) in conn.execute(
+        "SELECT DISTINCT locator FROM contacts WHERE source_id = ?", (SOURCE_ID,)
+    ):
+        got[_type_of(loc)] += 1
+    return got
+
+
+def _stored_locators(conn: sqlite3.Connection) -> set[str]:
+    """Every stored message (not an embedded copy), call and contact locator."""
+    out: set[str] = set()
+    for t in ("messages", "calls", "contacts"):
+        for (loc,) in conn.execute(
+            f"SELECT DISTINCT locator FROM {t} WHERE source_id = ?",  # noqa: S608 - fixed names
+            (SOURCE_ID,),
+        ):
+            if EMBEDDED not in loc:
+                out.add(loc)
+    return out
+
+
+def _utc(row: dict[str, Any]) -> datetime | None:
+    v = rules.time(row.get("fields") or {}, rules.TS)["ts_utc"]
+    return v if isinstance(v, datetime) else None
+
+
+def _chat_of(row: dict[str, Any], chats: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    loc = row["locator"]
+    return chats.get(loc.split("/", 1)[0]) if "/" in loc else None
+
+
+def _attachment_names(row: dict[str, Any]) -> list[str | None]:
+    return sorted(
+        (rules.text(a.get("fields") or {}, "filename", "name") or "")
+        for a in rules.model_list(row, "attachments", "attachment")
+    )
+
+
+def _copy_sides(want: dict[str, Any]) -> tuple:
+    """A message's sender and recipients as a copy is matched (rules.copy_key)."""
+    party = want["party"]
+    return (
+        rules.copy_key(party["sender"]),
+        sorted({rules.copy_key(r) for r in party["recipients"]}, key=str),
+    )
+
+
+def _allowed(want: dict[str, Any]) -> set[str]:
+    return {want["direction"], *want.get("alternatives", {})}
+
+
+def held_twice_problems(
+    held: dict[str, str],
+    by_loc: dict[str, dict[str, Any]],
+    chats: dict[str, dict[str, Any]],
+    own: rules.Owners,
+    stored: dict[str, str],
+) -> list[dict[str, str]]:
+    """Each copy the importer lists as held twice, checked from the plain rows: it must say
+    what the message kept says (text byte for byte, app, sender, recipients, direction,
+    attachment names, record state as written, times within HELD_TWICE_SECONDS). `stored`: each
+    stored message's locator and direction."""
+    out = []
+    for copy, kept in sorted(held.items()):
+        c, k = by_loc.get(copy), by_loc.get(kept)
+        wc = rules.message(c, _chat_of(c, chats), own) if c is not None else {}
+        wk = rules.message(k, _chat_of(k, chats), own) if k is not None else {}
+        if c is None or k is None:
+            why = "not a message the plain reader found"
+        elif copy in stored:
+            why = "the copy is stored too"
+        elif kept not in stored:
+            why = "the message kept is not stored"
+        elif wc["text"] != wk["text"]:
+            why = "the two texts differ"
+        elif wc["app"] != wk["app"]:
+            why = "the two apps differ"
+        elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
+            why = "a sender, recipient or direction cannot be worked out"
+        elif _copy_sides(wc) != _copy_sides(wk):
+            why = "the senders or recipients differ"
+        elif stored[kept] not in _allowed(wc) & _allowed(wk):
+            # each side's direction, or any it allows when only a mark elsewhere names the
+            # owner (file order can let the rules name it for one side only): the one stored
+            # for the message kept must suit both
+            why = "the two directions differ"
+        elif _attachment_names(c) != _attachment_names(k):
+            why = "the attachments differ"
+        elif rules.record_state(c) != rules.record_state(k):
+            why = "the record states differ"
+        elif (tc := _utc(c)) is None or (tk := _utc(k)) is None:
+            why = "a time without an offset cannot be compared"
+        elif abs((tc - tk).total_seconds()) > HELD_TWICE_SECONDS:
+            why = f"more than {HELD_TWICE_SECONDS} seconds apart"
+        else:
+            continue
+        out.append({"copy": copy, "kept": kept, "why": why})
+    return out
+
+
+def expected_embedded(rows: Plain, kept: set[str]) -> set[str]:
+    """The `/Embedded[n]` rows the importer should store: for each chat message or standalone
+    instant message it keeps, each message embedded in it (one level), numbered across all its
+    embedded fields, except one whose model id a message or call read by then already had (a
+    chat's messages are all read when the chat closes, so up to its own place in the file)."""
+    first_at: dict[str, int] = {}  # each model id, the earliest top-level place it is read at
+    for r in rows["messages"] + rows["calls"]:
+        if r.get("order") and r.get("id"):
+            top = r["order"][0]
+            first_at[r["id"]] = min(top, first_at.get(r["id"], top))
+    out: set[str] = set()
+    holders = [
+        r for r in rows["messages"]
+        if r["locator"] in kept and _type_of(r["locator"]) in ("Chat", "InstantMessage")
+        and r.get("embedded")
+    ]  # fmt: skip
+    for r in holders:
+        top = r["order"][0]
+        for n, e in enumerate(r["embedded"], 1):
+            if e.get("id") and first_at.get(e["id"], top + 1) <= top:
+                continue
+            out.add(f"{r['locator']}{EMBEDDED}{n}]")
+    return out
+
+
+def _stored_embedded(conn: sqlite3.Connection) -> set[str]:
+    return {
+        loc for (loc,) in conn.execute(
+            "SELECT locator FROM messages WHERE source_id = ?", (SOURCE_ID,))
+        if EMBEDDED in loc
+    }  # fmt: skip
+
+
+def account_counts(rows: Plain, tables: dict[str, Any]) -> dict[str, Any]:
+    """The phone's own UserAccount records: read, imported, and skipped only when they carry
+    no identifier, as the plain rows say. (Chat records are not counted here: each becomes a
+    thread, and a thread's app is checked on every sampled message in it.)"""
+    tc = tables.get("UserAccount", {})
+    accounts = rows["accounts"]
+    no_ident = sorted(a["locator"] for a in accounts if rules.account_ident(a) is None)
+    skipped = dict(tc.get("rows_skipped") or {})
+    listed = sorted((tc.get("skipped_locators") or {}).get("account_without_identifier", []))
+    row = {
+        "plain": len(accounts),
+        "read": tc.get("rows_read", 0),
+        "imported": tc.get("rows_imported", 0),
+        "without_identifier_here": len(no_ident),
+        "skipped": skipped,
+    }
+    row["pass"] = (
+        row["plain"] == row["read"]
+        and row["read"] == row["imported"] + sum(skipped.values())
+        and skipped.get("account_without_identifier", 0) == len(no_ident)
+        and set(skipped) <= {"account_without_identifier"}
+        # the importer lists a capped number of locators: each it lists has no identifier here
+        and set(listed) <= set(no_ident)
+    )
+    return row
+
+
+def ufdr_counts(
+    conn: sqlite3.Connection,
+    rows: Plain,
+    rep: set[str],
+    own: rules.Owners,
+) -> dict[str, Any]:
+    cov = _coverage(conn)
+    tables = {t["name"]: t for t in cov.get("tables", [])}
+    held: dict[str, str] = (cov.get("ufdr") or {}).get("held_twice") or {}
+    plain: Counter[str] = Counter()
+    for r in rows["messages"] + rows["calls"] + rows["contacts"]:
+        plain[_type_of(r["locator"])] += 1
+    plain_rep = Counter(_type_of(loc) for loc in rep)
+    plain_held = Counter(_type_of(loc) for loc in held)
+    stored = _stored_per_type(conn)
+    # which records, not only how many: every plain record but repeats and listed copies is
+    # stored under its own locator, and nothing else is
+    want_locs = {
+        r["locator"]
+        for r in rows["messages"] + rows["calls"] + rows["contacts"]
+        if r["locator"] not in rep and r["locator"] not in held
+    }
+    got_locs = _stored_locators(conn)
+    missing, extra_locs = sorted(want_locs - got_locs), sorted(got_locs - want_locs)
+    listed_repeats = set()
+    for t in tables.values():
+        listed_repeats |= set((t.get("skipped_locators") or {}).get(
+            "same_id_as_an_earlier_record", []))  # fmt: skip
+    per_type: dict[str, Any] = {}
+    every = not missing and not extra_locs and listed_repeats <= rep
+    for t in UFDR_TYPES:
+        tc = tables.get(t, {})
+        skipped = dict(tc.get("rows_skipped") or {})
+        other = {k: v for k, v in skipped.items()
+                 if k not in ("same_id_as_an_earlier_record", "held_twice")}  # fmt: skip
+        row = {
+            "plain": plain[t],
+            "read": tc.get("rows_read", 0),
+            "imported": tc.get("rows_imported", 0),
+            "stored": stored[t],
+            "skipped": skipped,
+            "repeats_found_here": plain_rep[t],
+            "held_twice_listed": plain_held[t],
+            "unexplained_skips": other,
+        }
+        row["pass"] = (
+            row["plain"] == row["read"]
+            and row["read"] == row["imported"] + sum(skipped.values())
+            and row["imported"] == row["stored"]
+            and skipped.get("same_id_as_an_earlier_record", 0) == plain_rep[t]
+            and skipped.get("held_twice", 0) == plain_held[t]
+            and not other
+        )
+        every = every and row["pass"]
+        per_type[t] = row
+    extra = sorted(set(plain) - set(UFDR_TYPES))  # read here, not a type the importer reads
+    by_loc = rows.at(set(held) | set(held.values()))
+    stored_locs = dict(conn.execute(
+        "SELECT locator, direction FROM messages WHERE source_id = ?", (SOURCE_ID,)))  # fmt: skip
+    chats = {r["locator"]: r for r in rows["chats"]}
+    problems = held_twice_problems(held, by_loc, chats, own, stored_locs)
+    want_emb, got_emb = expected_embedded(rows, want_locs), _stored_embedded(conn)
+    emb = {
+        "expected": len(want_emb),
+        "stored": len(got_emb),
+        "not_stored": sorted(want_emb - got_emb)[:LISTED],
+        "stored_not_expected": sorted(got_emb - want_emb)[:LISTED],
+        "pass": want_emb == got_emb,
+    }
+    acc = account_counts(rows, tables)
+    digest = logged_rows(conn)
+    return {
+        "types": per_type,
+        "embedded_messages": emb,
+        "accounts": acc,
+        "types_read_here_not_imported": extra,
+        "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
+        "records_stored_not_expected": {"count": len(extra_locs), "first": extra_locs[:LISTED]},
+        "repeats_listed_not_found_here": sorted(listed_repeats - rep)[:LISTED],
+        "held_twice_problems": problems,
+        "row_digest": digest,
+        "pass": every and not problems and emb["pass"] and acc["pass"] and digest["pass"],
+    }
+
+
+# ---------------------------------------------------------------- UFDR I2
+
+
+def _instant(v: str | None) -> datetime | str | None:
+    """A stored UTC time as an instant; a value that is none is kept as text (always wrong)."""
+    if v is None:
+        return None
+    try:
+        return datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return f"not a time: {v!r}"
+
+
+def _ident(conn: sqlite3.Connection, aid: str | None) -> str | None:
+    if aid is None:
+        return None
+    r = conn.execute("SELECT identifier FROM accounts WHERE id = ?", (aid,)).fetchone()
+    return r[0] if r else f"<no account {aid}>"
+
+
+def _compare(name: str, want: Any, got: Any, out: dict[str, Any]) -> None:
+    if want == rules.NOT_CHECKED:
+        out["not_checked"].append(name)
+    elif want == got:
+        out["right"].append(name)
+    else:
+        out["wrong"].append({"field": name, "want": _show(want), "got": _show(got)})
+
+
+class _Text:
+    """A text compared byte for byte (as UTF-8) and shown in the result only as its length and
+    hash, so a result can be passed on without the messages' words."""
+
+    def __init__(self, value: str) -> None:
+        self.data = value.encode("utf-8", "surrogatepass")
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Text) and self.data == other.data
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def shown(self) -> dict[str, Any]:
+        return {"bytes": len(self.data), "sha256": hashlib.sha256(self.data).hexdigest()}
+
+
+def _show(v: Any) -> Any:
+    """A value as JSON can hold it."""
+    if isinstance(v, _Text):
+        return v.shown()
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, set | frozenset):
+        return sorted((_show(x) for x in v), key=repr)
+    if isinstance(v, tuple | list):
+        return [_show(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _show(x) for k, x in v.items()}
+    return v
+
+
+def _time_fields(want: dict[str, Any], got: dict[str, Any], out: dict[str, Any]) -> None:
+    """time is right only when ts_raw, ts_utc and ts_offset_min all are."""
+    sub: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
+    _compare("time.ts_raw", want["ts_raw"], got["ts_raw"], sub)
+    _compare("time.ts_utc", want["ts_utc"], _instant(got["ts_utc"]), sub)
+    _compare("time.ts_offset_min", want["ts_offset_min"], got["ts_offset_min"], sub)
+    out["wrong"] += sub["wrong"]
+    if sub["wrong"]:
+        return
+    if sub["not_checked"]:
+        out["not_checked"].append("time")
+    else:
+        out["right"].append("time")
+
+
+def check_message(
+    conn: sqlite3.Connection,
+    row: dict[str, Any],
+    chat: dict[str, Any] | None,
+    own: rules.Owners | None,
+    sha: tuple,
+    want: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One stored message against what the plain row says (import_rules.py), or against `want`
+    when the plain side worked it out already (a LEAPP package, leapp_rules.py)."""
+    out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": [], "notes": []}
+    loc = row["locator"]
+    got = conn.execute(
+        "SELECT m.id, m.source_id, m.sender_account_id, m.direction, m.ts_utc, m.ts_offset_min,"
+        " m.ts_raw, m.body, t.app FROM messages m JOIN threads t ON t.id = m.thread_id"
+        " WHERE m.source_id = ? AND m.locator = ?",
+        (SOURCE_ID, loc),
+    ).fetchall()
+    if len(got) != 1:
+        out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
+        return out
+    mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
+    if want is None:
+        if own is None:
+            raise ValueError("check_message: a plain row needs the owners (rules.owners)")
+        want = rules.message(row, chat, own)
+    alts = want.get("alternatives")
+    if alts and direction in alts:
+        # the owner only a mark elsewhere could name: any direction it allows is accepted
+        want = {**want, "direction": direction, "party": alts[direction]}
+        out["notes"].append("direction_owner_only_named_elsewhere")
+    elif alts:
+        want = {**want, "direction": set(alts)}
+    _compare("source_ref", (f"msg:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (mid, sid, sha[1]), out)
+    recips = sorted(
+        {
+            _ident(conn, a)
+            for (a,) in conn.execute(
+                "SELECT account_id FROM message_recipients WHERE message_id = ?", (mid,)
+            )
+        }
+    )
+    _compare("party", want["party"], {"sender": _ident(conn, sender), "recipients": recips}, out)
+    _compare("direction", want["direction"], direction, out)
+    _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
+    _compare("text", _Text(want["text"]), _Text(body), out)
+    _compare("app", want["app"], app, out)
+    return out
+
+
+def check_call(
+    conn: sqlite3.Connection, row: dict[str, Any], sha: tuple, want: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
+    loc = row["locator"]
+    got = conn.execute(
+        "SELECT id, source_id, app, from_account_id, to_account_id, direction, ts_utc,"
+        " ts_offset_min, ts_raw, duration_s FROM calls WHERE source_id = ? AND locator = ?",
+        (SOURCE_ID, loc),
+    ).fetchall()
+    if len(got) != 1:
+        out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
+        return out
+    cid, sid, app, frm, to, direction, ts_utc, off, ts_raw, dur = got[0]
+    want = rules.call(row) if want is None else want
+    _compare("source_ref", (f"call:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (cid, sid, sha[1]), out)
+    _compare("party", want["party"], {"caller": _ident(conn, frm), "callee": _ident(conn, to)},
+             out)  # fmt: skip
+    _compare("direction", want["direction"], direction, out)
+    _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
+    # NULL and 0 stay two values: None == 0 is False
+    _compare("duration", want["duration"], dur, out)
+    _compare("app", want["app"], app, out)
+    return out
+
+
+def check_contact(
+    conn: sqlite3.Connection, row: dict[str, Any], sha: tuple, want: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
+    loc = row["locator"]
+    got = conn.execute(
+        "SELECT id, source_id, name, identifier FROM contacts WHERE source_id = ? AND locator = ?",
+        (SOURCE_ID, loc),
+    ).fetchall()
+    want = rules.contact(row) if want is None else want
+
+    def entry(r: tuple) -> tuple[int, str]:
+        n = r[0].rsplit("#", 1)[1] if "#" in r[0] else ""
+        return (int(n), "") if n.isdigit() else (-1, r[0])
+
+    ids = sorted(got, key=entry)
+    _compare(
+        "source_ref",
+        ([f"contact:{SOURCE_ID}:{loc}#{n}" for n in range(1, len(want["identifiers"]) + 1)],
+         [SOURCE_ID] * len(want["identifiers"]), sha[0]),
+        ([r[0] for r in ids], [r[1] for r in ids], sha[1]),
+        out,
+    )  # fmt: skip
+    _compare(
+        "party",
+        {"name": [want["name"]] * len(want["identifiers"]), "identifiers": want["identifiers"]},
+        {"name": [r[2] for r in ids], "identifiers": [r[3] for r in ids]},
+        out,
+    )
+    return out
+
+
+def _field_counts(records: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    """Per field: checked (right or wrong), right, wrong, not checked, and whether I2 is met for
+    it: every record compared had the field checked, and none was wrong."""
+    compared = [r for r in records if r["outcome"] == "compared"]
+    out: dict[str, Any] = {}
+    for f in FIELDS[kind]:
+        right = sum(f in r["right"] for r in compared)
+        wrong = sum(any(w["field"].split(".")[0] == f for w in r["wrong"]) for r in compared)
+        not_checked = sum(f in r["not_checked"] for r in compared)
+        checked = right + wrong
+        out[f] = {
+            "checked": checked,
+            "right": right,
+            "wrong": wrong,
+            "not_checked": not_checked,
+            "met": wrong == 0 and checked == len(compared),
+        }
+    return out
+
+
+def _walked(order: dict[str, list[str]], skip: dict[str, str], n: int) -> set[str]:
+    """The locators the walk reaches: per kind, until n records not in `skip` are met."""
+    walked: set[str] = set()
+    for kind in KINDS:
+        compared = 0
+        for loc in order[kind]:
+            if compared >= n:
+                break
+            walked.add(loc)
+            compared += loc not in skip
+    return walked
+
+
+def walk(
+    conn: sqlite3.Connection,
+    order: dict[str, list[str]],
+    skip: dict[str, str],
+    compare: Callable[[str, str], dict[str, Any]],
+    n: int,
+) -> dict[str, Any]:
+    """I2's walk, for either format: per kind, the sample order until n records are compared
+    field by field by `compare(kind, locator)`. A record in `skip` (a repeat or a listed copy,
+    with its outcome) is checked as not stored and does not count toward n."""
+    records: list[dict[str, Any]] = []
+    per_kind: dict[str, Any] = {}
+    for kind in KINDS:
+        mine: list[dict[str, Any]] = []
+        compared = 0
+        for loc in order[kind]:
+            if compared >= n:
+                break
+            rec: dict[str, Any] = {"kind": kind, "locator": loc}
+            if loc in skip:
+                # imported once, under the earlier record or the message kept: never stored here
+                stored = conn.execute(
+                    f"SELECT COUNT(*) FROM {kind}s WHERE source_id = ? AND locator = ?",  # noqa: S608
+                    (SOURCE_ID, loc),
+                ).fetchone()[0]
+                rec["outcome"] = skip[loc]
+                rec.update(right=[], wrong=[], not_checked=[])
+                _compare("source_ref", "not stored", "stored" if stored else "not stored", rec)
+            else:
+                rec.update(compare(kind, loc))
+                rec["outcome"] = "compared"
+                compared += 1
+            mine.append(rec)
+        fields = _field_counts(mine, kind)
+        listed = [r for r in mine if r["outcome"] != "compared"]
+        per_kind[kind] = {
+            "records_in_package": len(order[kind]),
+            "compared": compared,
+            "required": n,
+            "repeats_and_copies_met": len(listed),
+            "repeats_and_copies_wrong": sum(bool(r["wrong"]) for r in listed),
+            "notes": dict(Counter(n for r in mine for n in r.get("notes", []))),
+            "fields": fields,
+            # fewer than n comparable records: all of them were compared
+            "met": all(v["met"] for v in fields.values())
+            and not any(r["wrong"] for r in listed)
+            and (compared == n or compared + len(listed) == len(order[kind])),
+        }
+        records += mine
+    wrong = sum(bool(r["wrong"]) for r in records)
+    return {
+        "per_kind": per_kind,
+        "wrong_records": wrong,
+        "not_met": sorted(
+            f"{k}.{f}" for k, v in per_kind.items() for f, c in v["fields"].items() if not c["met"]
+        ),
+        "records": records,
+        "pass": all(v["met"] for v in per_kind.values()),
+    }
+
+
+def _shas(conn: sqlite3.Connection, sha: str) -> tuple[str, str]:
+    """source_ref's last part: the file's SHA-256 and the one the source row stored."""
+    (stored_sha,) = conn.execute("SELECT sha256 FROM sources WHERE id = ?", (SOURCE_ID,)).fetchone()
+    return sha, stored_sha
+
+
+def ufdr_sample(
+    conn: sqlite3.Connection,
+    rows: Plain,
+    order: dict[str, list[str]],
+    rep: set[str],
+    own: rules.Owners,
+    sha: str,
+    n: int = N_PER_KIND,
+) -> dict[str, Any]:
+    cov = _coverage(conn)
+    held: dict[str, str] = (cov.get("ufdr") or {}).get("held_twice") or {}
+    skip = {loc: "held_twice" for loc in held} | {loc: "repeat" for loc in rep}
+    shas = _shas(conn, sha)
+    # the whole rows of the records the walk reaches, read in one pass (rows.at)
+    by_loc = rows.at(_walked(order, skip, n))
+    chats = {r["locator"]: r for r in rows["chats"]}
+
+    def compare(kind: str, loc: str) -> dict[str, Any]:
+        row = by_loc[loc]
+        if kind == "message":
+            return check_message(conn, row, _chat_of(row, chats), own, shas)
+        if kind == "call":
+            return check_call(conn, row, shas)
+        return check_contact(conn, row, shas)
+
+    return walk(conn, order, skip, compare, n)
+
+
+def check_ufdr(
+    package: Path,
+    out: Path,
+    seed: int,
+    n: int = N_PER_KIND,
+    after_import: Callable[[Path, dict[str, list[str]]], None] | None = None,
+    python: str = sys.executable,
+) -> dict[str, Any]:
+    """I1, I2 and I6 on one UFDR. `after_import` (tests only) changes the case database before
+    it is compared, to show a planted fault is caught."""
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    sha = sha256(package)
+    db = out / "case.db"
+    # first, while this process holds nothing large: the child's peak memory can include its
+    # parent's on Linux (ru_maxrss survives fork and exec)
+    i6 = run_import("ufdr", package, db)
+    try:
+        rows = plain_dump(package, out / "plain", python)
+    except PlainReaderFailed as e:
+        # I1 and I2 not run; never measured another way. I6 stands.
+        why = {"pass": None, "not_run": f"the plain reader failed: {e}"}
+        return {
+            "format": "ufdr", "package_sha256": sha, "importer_version": None,
+            "plain_python": plain_python(python), "i1": why, "i2": dict(why), "i6": i6,
+        }  # fmt: skip
+    rep = repeats(rows)
+    order = draw(rows, seed)
+    (out / "sample.json").write_text(
+        json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
+                    "hand_read": hand_read(order)}, indent=1) + "\n",
+        "utf-8",
+    )  # fmt: skip
+    if after_import is not None:
+        after_import(db, order)
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        held = (_coverage(conn).get("ufdr") or {}).get("held_twice") or {}
+        # marks on repeats and listed copies are never the importer's (it takes them back)
+        own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
+        i1 = ufdr_counts(conn, rows, rep, own)
+        i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
+        version = _coverage(conn).get("importer_version")
+    return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
+            "plain_python": plain_python(python), "i1": i1, "i2": i2, "i6": i6,
+            "plain_report_member": rows.member}  # fmt: skip
+
+
+# ---------------------------------------------------------------- LEAPP
+
+
+def leapp_copies(conn: sqlite3.Connection, confirmed: dict[str, Any]) -> dict[str, str]:
+    """The Google Messages messages the importer skipped as copies of an SMS or MMS and whose
+    pair the plain rows confirm (score_leapp.confirm_skipped): locator -> the one kept. A
+    skipped one not confirmed fails I1 there, and is compared here like any other record."""
+    from eval.validation import score_leapp
+
+    bad = {p.get("locator") for p in confirmed["not_confirmed"]}
+    return {
+        s["locator"]: str(s.get("same_as"))
+        for s in score_leapp.skipped_rows(conn, SOURCE_ID)
+        if isinstance(s.get("locator"), str) and s["locator"] not in bad
+    }
+
+
+def _stored_by_table(conn: sqlite3.Connection) -> dict[str, Counter[str]]:
+    """Stored records per LEAPP table (a locator's part before its first '/'), per kind."""
+    out: dict[str, Counter[str]] = {}
+    for kind in KINDS:
+        for (loc,) in conn.execute(
+            f"SELECT DISTINCT locator FROM {kind}s WHERE source_id = ?",  # noqa: S608
+            (SOURCE_ID,),
+        ):
+            out.setdefault(leapp_rules.covered_table(loc), Counter())[kind] += 1
+    return out
+
+
+def leapp_locators(
+    conn: sqlite3.Connection, phone: dict[str, Any], copies: dict[str, str]
+) -> dict[str, Any]:
+    """I1 by locator for the phone's own tables: every record leapp_rules.py works out from them
+    is stored under its own locator, but a confirmed copy, and nothing else from those tables
+    is. A table the importer does not read (lacking a column it needs) stores none."""
+    covered = set(phone["tables"])
+    want = {loc for kind in KINDS for loc in phone["records"][kind]} - set(copies)
+    got = {loc for loc in _stored_locators(conn) if leapp_rules.covered_table(loc) in covered}
+    missing, extra = sorted(want - got), sorted(got - want)
+    return {
+        "tables": phone["tables"],
+        "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
+        "records_stored_not_expected": {"count": len(extra), "first": extra[:LISTED]},
+        "pass": not missing and not extra,
+    }
+
+
+def not_covered(conn: sqlite3.Connection, phone: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """The records stored from tables the LEAPP field sample does not cover yet (the app chat
+    and call tables), per table and kind: the scope note every LEAPP verdict carries."""
+    covered = set(phone["tables"])
+    return {t: dict(c) for t, c in sorted(_stored_by_table(conn).items()) if t not in covered}
+
+
+def leapp_sample(
+    conn: sqlite3.Connection,
+    phone: dict[str, Any],
+    order: dict[str, list[str]],
+    copies: dict[str, str],
+    sha: str,
+    n: int = N_PER_KIND,
+) -> dict[str, Any]:
+    shas = _shas(conn, sha)
+    want = phone["records"]
+
+    def compare(kind: str, loc: str) -> dict[str, Any]:
+        row = {"locator": loc}
+        if kind == "message":
+            return check_message(conn, row, None, None, shas, want=want[kind][loc])
+        if kind == "call":
+            return check_call(conn, row, shas, want=want[kind][loc])
+        return check_contact(conn, row, shas, want=want[kind][loc])
+
+    return walk(conn, order, {loc: "copy_skipped" for loc in copies}, compare, n)
+
+
+def check_leapp(
+    package: Path,
+    out: Path,
+    kinds_path: Path,
+    seed: int,
+    n: int = N_PER_KIND,
+    after_import: Callable[[Path, dict[str, list[str]]], None] | None = None,
+) -> dict[str, Any]:
+    """I1, I2 (the phone's own tables only: LEAPP_SCOPE) and I6 on one LEAPP zip."""
+    from eval.validation import dump_lava, score_leapp
+
+    if not package.is_file():
+        raise SystemExit("import_check: give the LEAPP output as the zip the importer reads")
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    sha = sha256(package)
+    db = out / "case.db"
+    i6 = run_import("leapp", package, db)  # first, as for a UFDR
+    folder = out / "lava"
+    try:
+        # the plain side: any failure keeps the timing and says I1 and I2 were not run
+        folder.mkdir()
+        score_leapp._extract(package, folder)
+        kinds, kinds_sha = score_leapp.load_kinds(kinds_path)
+        reader = dump_lava.read(folder, kinds)
+        lava_phone = score_leapp.LavaPhone(
+            SOURCE_ID, folder, sha, reader, {dump_lava.fold(t): s for t, s in kinds.items()},
+            kinds_sha,
+        )  # fmt: skip
+        phone = leapp_rules.phone_records(folder)
+    except PLAIN_FAILURES as e:
+        why = {"pass": None, "not_run": f"the plain reader failed: {type(e).__name__}: {e}"}
+        return {"format": "leapp", "package_sha256": sha, "importer_version": None, "i6": i6,
+                "i1": why, "i2": {**why, "scope": LEAPP_SCOPE}}  # fmt: skip
+    sample_order = order(phone["records"], seed)
+    (out / "sample.json").write_text(
+        json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "scope": LEAPP_SCOPE,
+                    "order": sample_order, "hand_read": hand_read(sample_order)}, indent=1)
+        + "\n",
+        "utf-8",
+    )  # fmt: skip
+    if after_import is not None:
+        after_import(db, sample_order)
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        confirmed = score_leapp.confirm_skipped(conn, lava_phone)
+        bar8 = score_leapp.import_counts(conn, {SOURCE_ID: lava_phone}, {SOURCE_ID: confirmed})
+        copies = leapp_copies(conn, confirmed)
+        by_loc = leapp_locators(conn, phone, copies)
+        digest = logged_rows(conn)
+        i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
+        uncovered = not_covered(conn, phone)
+        (version,) = conn.execute(
+            "SELECT importer_version FROM source_coverage WHERE source_id = ?", (SOURCE_ID,)
+        ).fetchone()
+    i1 = {
+        "tables": bar8["phones"][SOURCE_ID],
+        "phone_tables_by_locator": by_loc,
+        "row_digest": digest,
+        "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
+    }
+    # never a plain I2 pass: the sample covers the phone's own tables only
+    phone_pass = i2.pop("pass")
+    i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass, "pass": None,
+          "not_covered": uncovered}  # fmt: skip
+    return {"format": "leapp", "package_sha256": sha, "importer_version": version,
+            "tool": phone["tool"], "i1": i1, "i2": i2, "i6": i6}  # fmt: skip
+
+
+def leapp_verdict(result: dict[str, Any]) -> str:
+    """'LEAPP I2: phone tables only; ...', with every table it does not cover and its records."""
+    i1, i2 = result["i1"], result["i2"]
+
+    def said(ok: object) -> str:
+        return "pass" if ok else "fail"
+
+    words = said(i1["pass"] and i2["phone_tables_pass"])
+    parts = [
+        f"I1 {said(i1['pass'])}",
+        f"I2 on the phone's own tables {said(i2['phone_tables_pass'])}",
+    ]
+    gaps = ", ".join(
+        f"{t} ({', '.join(f'{c} {k}s' for k, c in sorted(kinds.items()))})"
+        for t, kinds in i2["not_covered"].items()
+    )
+    return (f"{LEAPP_SCOPE}; {words} ({'; '.join(parts)}); not covered by I2: "
+            f"{gaps or 'no other table stored records'}")  # fmt: skip
+
+
+# ---------------------------------------------------------------- main
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["_import"]:
+        _import_child(args[1], Path(args[2]), Path(args[3]))
+        return 0
+    ap = argparse.ArgumentParser(prog="import_check", description=__doc__.split("\n\n")[0])
+    ap.add_argument("format", choices=("ufdr", "leapp"))
+    ap.add_argument("package", type=Path)
+    ap.add_argument("out", type=Path)
+    seed = ap.add_mutually_exclusive_group()
+    seed.add_argument("--seed-commit", help="the merge commit the seed is read from (scored run)")
+    seed.add_argument("--seed", type=int, help="a seed given as a number (tests, trials)")
+    ap.add_argument("--plain-python", default=sys.executable,
+                    help="the interpreter the plain reader runs on")  # fmt: skip
+    ap.add_argument("--kinds", type=Path, default=Path(__file__).with_name("lava_kinds.json"))
+    a = ap.parse_args(args)
+    out = a.out.resolve()
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"import_check: {out} must be new or empty")
+    package = a.package.resolve()
+    if a.seed_commit is None and a.seed is None:
+        raise SystemExit("import_check: a check needs --seed-commit (or --seed)")
+    if a.seed_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{8,40}", a.seed_commit):
+            raise SystemExit("import_check: --seed-commit takes a commit's hex id")
+        seed_value = seed_from_commit(a.seed_commit)
+    else:
+        seed_value = a.seed
+    out.mkdir(parents=True, exist_ok=True)
+    not_run: str | None
+    if a.format == "ufdr":
+        result = check_ufdr(package, out, seed_value, python=a.plain_python)
+        passed = bool(result["i1"]["pass"]) and bool(result["i2"]["pass"])
+        not_run = result["i1"].get("not_run")
+        verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else (
+            "pass" if passed else "fail")  # fmt: skip
+    else:
+        result = check_leapp(package, out, a.kinds, seed_value)
+        # a LEAPP run checks the phone's own tables only: never reported as a pass of all three
+        passed = bool(result["i1"]["pass"]) and bool(result["i2"].get("phone_tables_pass"))
+        not_run = result["i1"].get("not_run")
+        verdict = f"I6 only; I1 and I2 not run: {not_run}" if not_run else leapp_verdict(result)
+    result = {
+        "import_check_version": VERSION,
+        "seed": seed_value,
+        "seed_commit": a.seed_commit,
+        "seed_rule": SEED_RULE,
+        "n_per_kind": N_PER_KIND,
+        "fields": FIELDS,
+        "common_mode_limit": COMMON_MODE_LIMIT,
+        "package_name": package.name,
+        **result,
+        # a LEAPP run's I2 covers the phone's own tables only: its pass is never the plain one
+        "pass": None if not_run or a.format == "leapp" else passed,
+        "verdict": verdict,
+    }  # fmt: skip
+    # the checker's own peak (the plain rows are kept slim for the largest packages): not I6
+    result["checker_peak_memory_bytes"] = peak_memory_bytes()
+    (out / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", "utf-8")
+    print(json.dumps({k: result[k] for k in ("format", "verdict")} | {
+        "i1": result["i1"]["pass"], "i2": result["i2"]["pass"],
+        "import_seconds": result["i6"]["import_seconds"],
+        "peak_memory_bytes": result["i6"]["peak_memory_bytes"]}))  # fmt: skip
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

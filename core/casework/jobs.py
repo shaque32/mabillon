@@ -297,18 +297,11 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
 
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
-        from core.claims.propose import load_paragraphs, propose_claims
+        from core.claims.propose import has_claims, load_paragraphs, propose_claims
 
         conn = _open(job.db)
         try:
-            todo = [
-                p
-                for p in load_paragraphs(conn)
-                if conn.execute(
-                    "SELECT 1 FROM claims WHERE paragraph_id = ? LIMIT 1", (p.id,)
-                ).fetchone()
-                is None
-            ]
+            todo = [p for p in load_paragraphs(conn) if not has_claims(conn, p.id)]
             job.total = len(todo)
             if not todo:
                 job.end("done", "Every paragraph already has claims; nothing to propose.")

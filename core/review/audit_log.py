@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from core import db
@@ -31,6 +31,9 @@ def append(
         conn.execute("BEGIN IMMEDIATE")
     row = conn.execute("SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
     seq, prev_hash = (row[0] + 1, row[1]) if row else (1, "")
+    # always written in UTC, as every stored time is: an importer's clock in another zone (or a
+    # naive one, read as UTC) must not store "-05:00", which verify-bundle fails (review of #299)
+    at_utc = at_utc.replace(tzinfo=UTC) if at_utc.tzinfo is None else at_utc.astimezone(UTC)
     at = at_utc.isoformat().replace("+00:00", "Z")
     payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     h = entry_hash(prev_hash, at, actor, action, payload_json)
