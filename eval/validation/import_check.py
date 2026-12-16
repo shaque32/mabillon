@@ -1528,7 +1528,9 @@ def check_leapp(
     both = bool(phone_pass and app_pass and read["every_app_and_kind"])
     i2 = {**i2, "scope": LEAPP_SCOPE, "phone_tables_pass": phone_pass,
           "app_tables_pass": app_pass, "app_tables": apps_i2,
-          "pass": None if uncovered else both, "hand_read": read,
+          # None only for a pass with a table not covered; a failure is False whatever is left
+          # out (Claude review on #324)
+          "pass": (None if uncovered else True) if both else False, "hand_read": read,
           "not_covered": uncovered, "sweep": swept,
           "sweep_by_group": {g: {k: v for k, v in r.items() if k != "outside_scope"}
                              for g, r in by_group.items()},
@@ -1637,9 +1639,10 @@ def main(argv: list[str] | None = None) -> int:
         "common_mode_limit": COMMON_MODE_LIMIT,
         "package_name": package.name,
         **result,
-        # a LEAPP run's pass is None while a table that stored records is not covered by I2
-        "pass": None if not_run or (a.format == "leapp" and result["i2"]["pass"] is None)
-        else passed,
+        # a LEAPP run that passes while a table that stored records is not covered by I2 has
+        # pass None ("pass on the covered tables only"); a failure is False
+        "pass": None if not_run or (passed and a.format == "leapp"
+                                    and result["i2"]["pass"] is None) else passed,
         "verdict": verdict,
     }  # fmt: skip
     # the checker's own peak (the plain rows are kept slim for the largest packages): not I6

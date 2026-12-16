@@ -114,9 +114,10 @@ absent from the database.
   `verdict`: "LEAPP I2: phone and app tables", with the app records compared, and the tables
   the importer does not import (`i2.not_imported_by_importer`) beside it as a coverage fact,
   not part of I2. If
-  the verdict lists any table as not covered, `i2.pass` is None and the verdict says "pass on
-  the covered tables only": report it so, with those tables and their counts, never as a plain
-  pass.
+  the verdict lists any table as not covered and the covered tables pass, `i2.pass` is None
+  and the verdict says "pass on the covered tables only": report it so, with those tables and
+  their counts, never as a plain pass. A failure stays False ("fail on the covered tables
+  only") whatever is not covered.
 - Also report, as a fact and not part of any pass: `i2.number_forms.count`, the phone numbers
   stored under more than one written form (such as `+19195550111` and `9195550111`), with the
   first 20 listed. A party looked up by one form misses rows stored under the other; storing

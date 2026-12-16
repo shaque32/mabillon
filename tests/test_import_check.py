@@ -5,6 +5,7 @@ It is never run here on a public or held-out package."""
 from __future__ import annotations
 
 import ast
+import functools
 import itertools
 import json
 import sqlite3
@@ -740,6 +741,15 @@ def test_the_leapp_verdict_names_its_scope_and_what_it_does_not_cover(tmp_path, 
     assert r["verdict"].startswith("LEAPP I2: phone and app tables; pass on the covered tables"
                                    " only (")  # fmt: skip
     assert "not covered by I2: get_viber (2 calls); beside I2" in r["verdict"]
+    # and a failure beside it is a failure, not "pass on the covered tables only"
+    out5 = tmp_path / "out5"
+    fault = ("UPDATE calls SET direction = 'missed' WHERE locator LIKE 'get_calllog/%'", ())
+    monkeypatch.setattr(import_check, "check_leapp", functools.partial(
+        import_check.check_leapp, after_import=lambda db, _o: _sql(db, fault)))  # fmt: skip
+    assert import_check.main(["leapp", str(zipped), str(out5), "--seed", "7"]) == 1
+    r = json.loads((out5 / "result.json").read_text("utf-8"))
+    assert r["pass"] is False and r["i2"]["pass"] is False and r["i2"]["not_covered"]
+    assert r["verdict"].startswith("LEAPP I2: phone and app tables; fail on the covered tables")
 
 
 def test_a_table_the_importer_does_not_import_is_listed_beside_i2(tmp_path):
@@ -984,6 +994,10 @@ def test_the_sweep_runs_on_leapp_covered_tables_and_counts_other_tables_apart(
     out = _leapp(tmp_path / "other", _android_edges(), after=one_party(other))
     assert out["i2"]["sweep"]["outside_scope"] == 1 and out["i2"]["sweep"]["pass"]
     assert out["i2"]["pass"] is None
+    # with that table still not covered, a fault in a covered one fails: False, never None
+    (tmp_path / "bad").mkdir()
+    bad = _leapp(tmp_path / "bad", _android_edges(), after=one_party("get_calllog/rowid=1"))
+    assert bad["i2"]["not_covered"] and bad["i2"]["pass"] is False
 
 
 def test_the_leapp_walk_stops_at_n_per_kind(tmp_path):

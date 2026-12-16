@@ -15,7 +15,8 @@
   stored as a message is `records_stored_as_another_kind`). The verdict reads "LEAPP I2: phone
   and app tables" with the app records compared; `i2.pass` and the run's `pass` are a plain
   pass or fail when no stored table is left uncovered, and None ("pass on the covered tables
-  only", tables listed) when one is. The sweep is also run per group (`i2.sweep_by_group`), so
+  only", tables listed) when one is and the covered tables pass; a failure is False whatever
+  is left uncovered (second Claude review on #324). The sweep is also run per group (`i2.sweep_by_group`), so
   a hit in an app table fails only the app tables (Claude review on #324). A hand read that does
   not reach every app and kind the covered tables hold fails I2 (`i2.hand_read`: it is the only
   guard against the rules sharing the importer's reading). The LEAPP tables the importer does
