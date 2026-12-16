@@ -67,21 +67,30 @@
   AXIOM counts every flagged row past the 50 listed. Round 2 (3 findings, each with a test
   that fails before): a second From's owner mark is another identifier's, not the sender's (it
   made the first From's message outgoing); ufdr-check reads every direction word the table
-  names; a Status-only SMS with no From is grouped with its written To. Not run on any public package:
+  names; a Status-only SMS with no From is grouped with its written To. Round 3 (4 fixed, each
+  with a test that fails before): a top-level SMS whose direction is settled after the last
+  record moves to the thread that direction gives (an emptied thread is taken out; the
+  reverse-order test now compares threads); a copy waiting on the owner beside one stating its
+  direction is listed as may be held twice when the two differ when read; "another id is the
+  owner's" (O Other) is an inference that only makes a stated Sent disagree (M4) and no longer
+  sets incoming by itself (M12 needs an explicit false); ufdr-check holds a UserAccount to its
+  own app, as the importer does. Not run on any public package:
   the next scored run is a fresh session's, seeded from this PR's merge commit.
-- Open: whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
+- Open: a note to self (a WhatsApp "Message yourself" chat, an SMS to one's own number) is
+  stored with no side under M3, kept that way so the import check's sweep (sender among
+  receivers) stays a fault signal; a later table change can keep its sides when the owner's
+  mark says it is the owner's. Whether Line and Telegram write Status Sent on received messages as a rule (G2); if an
   examiner or the image's public documentation settles it, row M4 can change, with that
   evidence. `IsPhoneOwner` false is read as a statement (the overseer's reading of group D); a
   package that writes false on the owner's own party would now make those records unknown
   (none on the three public packages, per the shapes baseline). Excel and AXIOM give only an
   owner mark, never a "not the owner" one. A sender known as the owner's (from another record)
-  still makes a message outgoing even when this record marks it false (M11 before M12). A top-
-  level SMS whose direction is settled only after the last record keeps the thread its
-  direction gave when it was read (its sides and direction are settled; its grouping is not).
+  still makes a message outgoing even when this record marks it false (M11 before M12).
   Two copies of one message held twice are compared on what each states when both wait on the
-  owner's accounts or both contradict themselves; when only one waits, they are compared on
-  what each holds when read, so a later owner mark could leave the kept copy's settled
-  direction different from the dropped one's (not seen on the three public packages, unverified). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
+  owner's accounts or both contradict themselves; when only one does, one is dropped only when
+  both hold the same sides and direction when read, else both are kept and listed as
+  `may_be_held_twice` (a count over them holds open). A kept copy whose direction the owner's
+  accounts settle later could then differ from the dropped one (not seen, unverified). LEAPP is unchanged (its own rules, docs/ingest/leapp.md).
 - Affects: capabilities (sides and directions stored for some UFDR, Excel and AXIOM records
   change; more records carry direction unknown and are listed); no privacy or performance
   change; no customer-facing claim.

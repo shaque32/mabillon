@@ -493,12 +493,13 @@ def _roled(row: dict[str, Any], roles: set[str]) -> list[dict[str, Any]]:
 
 
 def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None:
-    """O of docs/ingest/sides.md: "yes", "no", "both" or None. The marks of every From model
-    (and Parties with role From), even one naming no one (with a sender named by an identifier,
-    only a From naming it, or the one From naming none); then those on the sender's identifier
-    across the record's own From, To and Parties (a top-level SMS or MMS also Participants) and
-    its chat's members. With no mark on the sender, "no" when another identifier there is
-    marked as the owner's (a sender with an identifier only), except on PHONE_APPS."""
+    """O of docs/ingest/sides.md: "yes", "no", "other", "both" or None. The marks of every
+    From model (and Parties with role From), even one naming no one (with a sender named by an
+    identifier, only a From naming it, or the one From naming none); then those on the sender's
+    identifier across the record's own From, To and Parties (a top-level SMS or MMS also
+    Participants) and its chat's members. With no mark on the sender, "other" when another
+    identifier there is marked as the owner's (a sender with an identifier only), except on
+    PHONE_APPS."""
     said: set[bool] = set()
     sender = _sides(row, chat, marks=False)[0]
     app = message_app(row, chat)
@@ -526,7 +527,7 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
         # not on the phone's own messaging (PHONE_APPS), where one owner writes from a
         # number and an Apple ID e-mail alike (docs/ingest/sides.md, O)
         if not said and other_owner and app.strip().lower() not in PHONE_APPS:
-            return "no"
+            return "other"  # an inference: only makes a stated Sent disagree (M4)
     if said == {True, False}:
         return "both"
     return ("yes" if True in said else "no") if said else None
@@ -553,7 +554,7 @@ def sides_disagree(row: dict[str, Any], chat: dict[str, Any] | None) -> str | No
     if sender_also_receiver(row, chat):
         return "sender_also_receiver"  # M3
     r = to_marked_owner(row)
-    if stated == "outgoing" and (o == "no" or (o is None and r)):
+    if stated == "outgoing" and (o in ("no", "other") or (o is None and r)):
         return "direction_disagrees_with_owner_marks"  # M4, M5
     if stated == "incoming" and o == "yes" and not r:
         return "direction_disagrees_with_owner_marks"  # M6

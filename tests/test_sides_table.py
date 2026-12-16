@@ -99,7 +99,8 @@ S_COLUMNS = {
     "out_alone": [field("Status", "Sent")],
     "in_alone": [field("Status", "Received")],
 }
-# O: the sender's marks. "no_other": the sender carries none, another member is the owner's
+# O: the sender's marks. "no_other" (O Other): the sender carries none, another member is the
+# owner's: an inference, so it only makes a stated Sent disagree (M4)
 O_MARKS = (None, "yes", "no", "both", "no_other")
 R_MARKS = (False, True)  # whether the written To carries the owner's mark
 ALSO = (False, True)  # whether the To also names the sender
@@ -110,14 +111,13 @@ def want_message(s: str | None, o: str | None, r: bool, also: bool) -> tuple[str
     docs/ingest/sides.md."""
     stated = {"out_alone": "out", "in_alone": "in"}.get(s or "", s)
     alone = s in ("out_alone", "in_alone")
-    o = "no" if o == "no_other" else o
     if stated == "both":
         return "unknown", False, "M1"
     if o == "both":
         return "unknown", False, "M2"
     if also:
         return "unknown", False, "M3"
-    if stated == "out" and o == "no":
+    if stated == "out" and o in ("no", "no_other"):
         return "unknown", False, "M4"
     if stated == "out" and o is None and r:
         return "unknown", False, "M5"
@@ -463,10 +463,14 @@ def test_where_a_record_sits_never_changes_what_is_stored(tmp_path):
                           ("reversed", chats[::-1], _order_sms()[::-1])):  # fmt: skip
         path = write_package(tmp_path / f"{name}.ufdr", report_xml({"Chat": cs, "SMS": sms}))
         conn, payload = _import(path)
+        threads = dict(conn.execute("SELECT body, thread_id FROM messages"))
         got.append((_by_body(conn), {k: v for k, v in payload["counts"].items()
-                                     if k.startswith(("direction", "messages_"))}))  # fmt: skip
-    (forward, counts_f), (backward, counts_b) = got
+                                     if k.startswith(("direction", "messages_", "threads"))},
+                    threads))  # fmt: skip
+    (forward, counts_f, threads_f), (backward, counts_b, threads_b) = got
     assert forward == backward and counts_f == counts_b
+    assert threads_f == threads_b  # the thread too (Claude review on #325)
+    assert threads_f["sms from me"].endswith(":sms:+15550108888")
     assert forward["from me, no mark"] == ("outgoing", "me-9", ["jo-9"])
     assert forward["from me, marked not"][0] == "outgoing"
     assert forward["to me, no mark"] == ("incoming", "jo-9", ["me-9"])
@@ -723,3 +727,93 @@ def test_a_status_only_sms_with_no_from_is_grouped_with_its_to(tmp_path):
     conn, _payload = _import(path)
     threads = {t for (t,) in conn.execute("SELECT thread_id FROM messages")}
     assert len(threads) == 1 and next(iter(threads)).endswith("sms:+15550100003")
+
+
+# ------------------------------------------------------------ Claude review round 3 on #325
+
+
+def test_a_settled_sms_moves_to_the_thread_its_direction_gives_wherever_it_sits(tmp_path):
+    """Row M7 on a top-level SMS with a written To: once the owner's later mark settles it as
+    sent, it is grouped with its To, as an SMS read as sent would be, in either file order."""
+    me = "+15550109991"
+    sms = [
+        model("SMS", field("Source", "SMS"), one("From", _p(me)),
+              many("Parties", [_p("+15550100031", None, "To")]), field("Body", "status only"),
+              field("Status", "Sent"), ts_field("TimeStamp", T), id="rt1"),
+        model("SMS", field("Source", "SMS"), one("From", _p(me, True)),
+              many("Parties", [_p("+15550100032", None, "To")]), field("Body", "marked"),
+              field("Folder", "Sent"), ts_field("TimeStamp", T), id="rt2"),
+    ]  # fmt: skip
+    got = []
+    for name, records in (("f", sms), ("r", sms[::-1])):
+        conn, payload = _import(write_package(tmp_path / f"{name}.ufdr",
+                                              report_xml({"SMS": records})))  # fmt: skip
+        threads = dict(conn.execute("SELECT body, thread_id FROM messages"))
+        stored = {t for (t,) in conn.execute("SELECT id FROM threads")}
+        got.append((threads, stored, payload["counts"]["threads"]))
+    assert got[0] == got[1]
+    threads, stored, n = got[0]
+    assert threads["status only"].endswith(":sms:+15550100031")
+    assert stored == set(threads.values()) and n == len(stored)  # no empty thread left
+
+
+def test_a_copy_waiting_on_the_owner_beside_one_stating_its_direction_is_listed(tmp_path):
+    """A store SMS saying Folder Sent and its Google Messages copy saying only Status Sent,
+    the owner not yet known: not dropped as the same message, but both listed as messages that
+    may be held twice, so a count over them holds open."""
+    me, jo = ("+15550100001", None, False), ("+15550100002", "Jo", False)
+
+    def text(ident: str | None, *cols: str) -> str:
+        return model("InstantMessage", field("Source", "Native Messages"),
+                     one("From", _p(me[0])), many("To", [_p(jo[0])]), field("Body", "copy"),
+                     field("Identifier", ident), ts_field("TimeStamp", "2022-11-08T19:13:49Z"),
+                     field("Type", "Sms"), *cols, id=f"cp{ident or 'store'}")  # fmt: skip
+
+    chats = [model("Chat", field("Source", "Native Messages"), field("Id", "53"),
+                   many("Messages", [m], "InstantMessage"), id=f"cc{i}")
+             for i, m in enumerate([text("content://sms/48", field("Status", "Sent")),
+                                    text(None, field("Folder", "Sent"))])]  # fmt: skip
+    conn, payload = _import(write_package(tmp_path / "cp.ufdr", report_xml({"Chat": chats})))
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
+    assert payload["counts"]["messages_that_may_be_held_twice"] == 1
+    assert len(payload["numbered_copy_records"]) == 2
+
+
+def test_another_id_marked_the_owners_sets_no_direction_by_itself(tmp_path):
+    """O Other is an inference: a message from an unmarked id, with another member marked the
+    owner's and no direction column, is stored unknown (not incoming); beside a stated Sent it
+    still disagrees (M4)."""
+
+    def msg(i: int, *cols: str) -> str:
+        sides = (one("From", _p("tg-b")), many("To", [_p("tg-c")]))
+        return model("InstantMessage", *sides, field("Body", f"o{i}"), ts_field("TimeStamp", T),
+                     *cols, id=f"ot{i}")  # fmt: skip
+
+    chat = model("Chat", field("Source", "Telegram"), field("Id", "tg"),
+                 many("Participants", [_p("tg-a", True), _p("tg-b"), _p("tg-c")]),
+                 many("Messages", [msg(1), msg(2, field("Direction", "Outgoing"))],
+                      "InstantMessage"), id="ctg")  # fmt: skip
+    path = write_package(tmp_path / "other.ufdr", report_xml({"Chat": [chat]}))
+    conn, _payload = _import(path)
+    got = _by_body(conn)
+    assert got["o1"] == ("unknown", "tg-b", ["tg-c"])  # M14, was M12 incoming
+    assert got["o2"] == ("unknown", None, [])  # M4
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert plain["Chat[1]/Messages[2]"]["direction"] == "unknown"
+
+
+def test_ufdr_check_holds_an_owner_account_to_its_own_app(tmp_path):
+    """A Telegram UserAccount does not make the same number the owner's SMS sender: a
+    Status-only SMS from it stays unknown (M7) in the importer and in ufdr-check."""
+    me = "+15550100001"
+    records = {
+        "UserAccount": [model("UserAccount", field("Source", "Telegram"), field("Username", me))],
+        "SMS": [model("SMS", field("Source", "SMS"), one("From", _p(me)),
+                      many("Parties", [_p("+15550100002", None, "To")]), field("Body", "st"),
+                      field("Status", "Sent"), ts_field("TimeStamp", T), id="ua1")],
+    }  # fmt: skip
+    path = write_package(tmp_path / "ua.ufdr", report_xml(records))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["st"][0] == "unknown"
+    _check(path)

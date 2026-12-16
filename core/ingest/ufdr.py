@@ -712,7 +712,7 @@ def _sender_owner(
     party_key compares two parties of one record in `app`) across the message's own parties
     (`own` party fields) and its chat's members: "both" when marked true and false (a TikTok
     message on the public Android 13 phone: its From says false, its chat says true), "yes" or
-    "no" when marked one way; with no mark on the sender, "no" when another identifier there is
+    "no" when marked one way; with no mark on the sender, "other" when another identifier there is
     marked as the owner's (a received Line message on the public Android 12 phone whose Status
     says Sent), but not on the phone's own messaging (PHONE_TEXT_APPS), where one owner writes
     from two ids; else None."""
@@ -758,11 +758,11 @@ def _sender_owner(
         return "both"
     if said:
         return "yes" if True in said else "no"
-    # another id marked as the owner's says this sender is not, except on the phone's own
-    # messaging, where the owner writes from a number and an Apple ID e-mail alike (Claude
-    # review on #325: an outgoing iMessage from the owner's unmarked e-mail is not "no")
+    # another id marked as the owner's: "other", an inference that only makes a stated Sent
+    # disagree (row M4), never a direction; not on the phone's own messaging, where the owner
+    # writes from a number and an Apple ID e-mail alike (Claude review on #325)
     if other_owner and (app or "").strip().lower() not in PHONE_TEXT_APPS:
-        return "no"
+        return "other"
     return None
 
 
@@ -1315,15 +1315,29 @@ class _Copy:
     mirror: bool  # Google Messages' copy (content:// id), not the message store's row
     thread: str = ""
     matched: bool = False  # a store row and its Google Messages copy pair once
-    # what the record states about its sides (sender, receivers, direction columns and owner
-    # marks), for a message stored with no side or waiting on the owner's accounts: compared
-    # instead of the stored sender, receivers and direction (Claude review on #325)
+    # what the record states about its sides (sender and receivers as written, the direction
+    # its columns state and whether only Status states it, owner marks, whether it contradicts
+    # itself), for a message stored with no side or waiting on the owner's accounts: two such
+    # copies are compared on it instead of the stored sides (Claude review on #325)
     written: tuple[object, ...] | None = None
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
         state matches only an unknown one): only then is it dropped as a copy."""
-        return not (self.marked or o.marked) and self.state == o.state and self.same_words(o)
+        mixed = (self.written is None) != (o.written is None)
+        return (
+            not (self.marked or o.marked)
+            and self.state == o.state
+            and self.same_words(o)
+            and (not mixed or self._same_stored(o))
+        )
+
+    def _same_stored(self, o: _Copy) -> bool:
+        return (
+            self.sender == o.sender
+            and self.direction == o.direction
+            and self.recipients == o.recipients
+        )
 
     def same_words(self, o: _Copy) -> bool:
         """Whether `o` says what this message says, apart from its record state and marks."""
@@ -1331,16 +1345,13 @@ class _Copy:
             return False
         if self.written is not None and o.written is not None:
             sides = self.written == o.written
-        elif any(c.written is not None and c.written[-1] for c in (self, o)):
-            sides = False  # one copy contradicts itself and the other does not: not the same
+        elif self.written is not None or o.written is not None:
+            # one copy waits on the owner's accounts or contradicts itself and the other does
+            # not: dropped only when both hold the same sides when read (same_as), else listed
+            # as one that may be held twice, so a count over it holds open (Claude review, #325)
+            sides = True
         else:
-            # neither waits on the owner's accounts, or one does and the other states its
-            # direction: compared on what each holds when read (an open limit, the changelog)
-            sides = (
-                self.sender == o.sender
-                and self.direction == o.direction
-                and self.recipients == o.recipients
-            )
+            sides = self._same_stored(o)
         return (
             sides
             and self.body == o.body

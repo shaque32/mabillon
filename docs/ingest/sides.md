@@ -43,10 +43,11 @@ decides.
     chat's members. On the phone's own messaging apps (Native Messages, SMS, MMS, iMessage,
     Messages) one number written two ways is one identifier (+1 and ten digits are the ten
     digits; an e-mail in any case); on any other app identifiers are compared as written.
-  - **Yes:** marked true only. **No:** marked false only, or not marked while another
+  - **Yes:** marked true only. **No:** marked false only. **Other:** not marked, while another
     identifier there is marked as the owner's (not on the phone's own messaging apps, where
-    the owner writes from a number and an Apple ID e-mail alike). **Both:** marked true and
-    false. **None:** nothing said.
+    the owner writes from a number and an Apple ID e-mail alike). Other is an inference, not a
+    statement: it makes a stated Sent disagree (M4) and nothing else; for every other row it
+    counts as None. **Both:** marked true and false. **None:** nothing said.
   - An Excel or AXIOM row gives only Yes (an owner mark on its sender) or None.
 - **Receiver owner (R):** a written To (or a party with role To, Cc or Bcc) carries the owner's
   mark, even one that names no one.
@@ -67,7 +68,7 @@ decides.
 | M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
 | M2 | any | Both | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
-| M4 | Sent | No | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
+| M4 | Sent | No or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
 | M5 | Sent | None | R yes | unknown | none | same as M4 |
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
