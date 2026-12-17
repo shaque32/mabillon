@@ -68,14 +68,15 @@ def default_root(case: Case) -> Path:
 
 
 def tighten_backups(root: Path) -> None:
-    """Every backup in a backups folder made before backups were owner-only, as a case folder
-    (cases.tighten_case_folder), and the folder itself when it is Mabillon's own
-    ~/Mabillon/backups. Best effort."""
+    """Mabillon's own ~/Mabillon/backups: the folder itself and every backup in it made before
+    backups were owner-only, each as a case folder (cases.tighten_case_folder). Any other
+    folder is left as it is. Best effort."""
+    if not is_mabillons_own(root, BACKUPS_FOLDER):
+        return  # never a folder the expert named, nor its backups
     try:
         if not root.is_dir():
             return
-        if is_mabillons_own(root, BACKUPS_FOLDER):
-            owner_only(root)  # Mabillon's own backups folder; never one the expert named
+        owner_only(root)
         for d in root.iterdir():
             if d.is_dir() and not d.is_symlink():
                 tighten_case_folder(d)
@@ -150,8 +151,7 @@ def back_up(
                 "backup of a blocked case would be blocked too"
             ) from err
         root.mkdir(parents=True, exist_ok=True)
-        if root == default_root(case).expanduser().resolve():  # never a folder the expert named
-            tighten_backups(root)  # the folder (backups are named after cases) and older ones
+        tighten_backups(root)  # Mabillon's own folder only (backups carry case names)
         try:
             dest.mkdir(mode=OWNER_ONLY_DIR)  # fails if another backup took the name
             owner_only(dest)  # a backup is as private as the case it copies

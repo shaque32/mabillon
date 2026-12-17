@@ -321,14 +321,15 @@ def is_mabillons_own(folder: Path, name: str) -> bool:
 
 
 def tighten_home(home: Path) -> None:
-    """Every case in the cases folder when the screen starts (cases made before folders were
-    owner-only, including ones only listed and never opened), and the folder itself when it is
-    Mabillon's own ~/Mabillon/cases, so other accounts cannot list case names."""
+    """Mabillon's own ~/Mabillon/cases when the screen starts: the folder itself, so other
+    accounts cannot list case names, and every case in it made before folders were owner-only,
+    including ones only listed and never opened. Any other cases folder is left as it is."""
+    if not is_mabillons_own(home, "cases"):
+        return  # a folder the expert named may be shared on purpose: its cases stay as they are
     try:
         if not home.is_dir():
             return
-        if is_mabillons_own(home, "cases"):
-            owner_only(home)
+        owner_only(home)
         for case in list_cases(home):
             if not case.folder.is_symlink():  # never a folder elsewhere that a link points to
                 tighten_case_folder(case.folder)

@@ -4,18 +4,21 @@
   - Case folders, their `inputs/` and backups are made 0700, and imported copies 0400, on a Mac
     or Linux (`core/casework/cases.py` `owner_only`, `backup.py`, `protect.py`). Cases and
     backups made before this, listed or never opened, are tightened when the screen starts
-    (`tighten_home`, `tighten_backups`, called from `ui/app.py`), and Mabillon's own
-    `~/Mabillon/cases` and `~/Mabillon/backups` are made owner-only so other accounts cannot list
-    case names. A folder Mabillon does not own keeps its permissions: the folder `serve --db`
-    names, a cases or backup folder the expert named (empty or not), and a folder a case link
-    points to. `case.key` is written 0600
+    (`tighten_home`, `tighten_backups`, called from `ui/app.py`) in Mabillon's own
+    `~/Mabillon/cases` and `~/Mabillon/backups`, which are made owner-only too so other accounts
+    cannot list case names. Anything else keeps its permissions: the folder `serve --db` names,
+    a cases or backup folder the expert named (empty or not) and the older cases and backups in
+    it, and a folder a case link points to. New cases and backups are owner-only wherever they
+    are made. `case.key` is written 0600
     with `O_EXCL` (`core/encryption.py`). Windows ignores the modes; the user profile's own
     permissions keep other accounts out there.
   - `case.key` is read before anything in it is authenticated, so a key file asking for costlier
     scrypt settings than Mabillon writes is refused before any derivation runs (`_check_kdf`):
     a changed file cannot make an unlock use gigabytes of memory or run for minutes.
-  - The screen drops a connection that sends nothing for 30 seconds (`ui/server.py`), so another
-    program cannot hold the one-request-at-a-time screen. An upload that stalls that long is
+  - The screen drops a connection that sends nothing for 30 seconds, or whose request line and
+    headers have not all arrived within 60 seconds however slowly they drip in, and answers a
+    refused request without waiting on a large or slow body (`ui/server.py`), so a program
+    without the screen key cannot hold the one-request-at-a-time screen. An upload that stalls that long is
     treated as a browser that went away, not filed as a Mabillon error. The timeout covers
     reading a request only: an answer (a large download) is sent with none, and a connection
     that times out before its request line logs one plain line, not a traceback. Tightening is best
@@ -47,9 +50,11 @@
   two: a 400 answer that echoes the request (the excerpt marker) reaches the pause message but
   no stream or log record, and a proxy login is dropped from a pause message (Grok, #296 round
   1, note 3). The rename, no-window and echo tests each fail on the code without their fix.
-- Open: a proxy password holding a space or a quote is not fully removed from a pause
-  message. A cases folder the expert named is not made owner-only, so other accounts may list
-  its case names. A case used only from the command line, before the screen has ever started on this
+- Open: a proxy password holding a space is not fully removed from a pause message. A cases
+  folder the expert named is not made owner-only, and its older cases are not tightened, so
+  other accounts may list or read them (the doc's owner-only sentence holds for Mabillon's own
+  folders and for every case and backup made from this version on). An examiner's own browser
+  (with the screen key) sending an upload slowly is still waited on, by design. A case used only from the command line, before the screen has ever started on this
   version, stays as an older version left it. Windows folder permissions are not changed; a cases folder placed outside the user's
   profile keeps the permissions of where it is (said in the doc). The SECURITY_PRIVACY.md proxy
   line still names only HTTPS_PROXY, and docs/SUPPORT.md still says Mabillon writes no log file;

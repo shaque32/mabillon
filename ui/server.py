@@ -10,7 +10,10 @@ case folder, never held in memory (ui/upload.py).
 
 from __future__ import annotations
 
+import socket
 import sys
+import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -54,6 +57,34 @@ class _Handler(BaseHTTPRequestHandler):
     # program, or another account, that never finishes its request) is dropped after this long
     # rather than holding the screen. It bounds each wait for data, not a whole upload.
     timeout = 30
+    # A request line and headers must arrive within this, however slowly they drip in (a byte
+    # every few seconds never trips `timeout`); a refused request's body likewise.
+    header_deadline = 60.0
+    refused_body_deadline = 10.0
+    refused_body_max = 64 * 1024
+
+    def handle_one_request(self) -> None:
+        timer = threading.Timer(self.header_deadline, self._cut_off)
+        timer.daemon = True
+        self._header_timer = timer
+        timer.start()
+        try:
+            super().handle_one_request()
+        finally:
+            timer.cancel()
+
+    def _headers_read(self) -> None:
+        timer = getattr(self, "_header_timer", None)
+        if timer is not None:
+            timer.cancel()
+
+    def _cut_off(self) -> None:
+        """Past the deadline: end the connection, so the read in hand returns and the screen
+        answers the next request."""
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def _request(self, method: str) -> Request | None:
         parts = urlsplit(self.path)
@@ -89,9 +120,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(self.timeout)  # the next request on this connection
 
     def do_GET(self) -> None:  # noqa: N802 - http.server naming
+        self._headers_read()
         self._guarded(self._get, "screen")
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
+        self._headers_read()
         multipart = (self.headers.get("Content-Type") or "").lower().startswith("multipart/")
         self._guarded(self._post, "upload" if multipart else "screen")
 
@@ -175,10 +208,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _refuse(self, resp: Response) -> None:
         """Answer a refused request; a small body is read first, so the browser sees the answer
-        rather than a reset connection."""
+        rather than a reset connection. A body that is large or comes too slowly is not waited
+        for: the connection closes after the answer, so no program without the key holds the
+        screen."""
         raw = self.headers.get("Content-Length") or ""
-        if self.command == "POST" and raw.isdigit() and int(raw) <= MAX_BODY:
-            self.rfile.read(int(raw))
+        if self.command == "POST" and raw.isdigit() and int(raw):
+            left = int(raw)
+            stop = time.monotonic() + self.refused_body_deadline
+            while left > 0 and left <= self.refused_body_max and time.monotonic() < stop:
+                chunk = self.rfile.read1(min(left, 8192))  # type: ignore[attr-defined]
+                if not chunk:
+                    break
+                left -= len(chunk)
+            if left:
+                self.close_connection = True
         self._send(resp)
 
     def _get(self) -> None:

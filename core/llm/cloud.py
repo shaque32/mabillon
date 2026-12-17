@@ -223,9 +223,10 @@ def quiet_sdk_logs() -> None:
 
 
 # A login in a URL, with or without a scheme ("http://user:pw@host", or "user:pw@host" as a
-# proxy variable may hold it): from the scheme, or the start of the token, to the token's last
-# "@", so a password holding "@" or "/" goes too. Over-removal only shortens an error message.
-_URL_LOGIN = re.compile(r"""(?i)(^|[\s('"=<,])([a-z][a-z0-9+.-]*://)?[^\s'"<>()]*@(?=[^\s@])""")
+# proxy variable may hold it): everything in a word up to its last "@" goes, keeping a leading
+# scheme, so a password holding any character but a space goes too. Over-removal (a word's
+# start, such as "URL('") only shortens an error message.
+_URL_LOGIN = re.compile(r"(?i)(^|\s)([a-z][a-z0-9+.-]*://)?\S*@(?=\S)")
 
 
 def _error_text(e: BaseException) -> str:

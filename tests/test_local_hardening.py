@@ -130,6 +130,55 @@ def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkey
         t.join(10)
 
 
+def test_a_request_that_drips_in_cannot_hold_the_screen(tmp_path, monkeypatch):
+    """A program that sends its request a byte at a time, never pausing long enough to trip the
+    idle timeout, is cut off at the header deadline; a refused POST whose body drips in is
+    answered without waiting for all of it."""
+    server = make_server(home=tmp_path / "cases", port=0)
+    handler = server.RequestHandlerClass
+    monkeypatch.setattr(handler, "timeout", 1)
+    monkeypatch.setattr(handler, "header_deadline", 2.0)
+    monkeypatch.setattr(handler, "refused_body_deadline", 1.0)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    stop = threading.Event()
+
+    def drip(first: bytes) -> None:
+        s = socket.create_connection(("127.0.0.1", port))
+        try:
+            s.sendall(first)
+            while not stop.wait(0.5):
+                s.sendall(b"x")
+        except OSError:
+            pass  # cut off, as it should be
+        finally:
+            s.close()
+
+    try:
+        for first in (
+            b"GET /claims HTTP/1.1\r\nX-Slow: ",  # headers that never end
+            b"POST /case/claims HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 60000\r\n\r\n",
+        ):
+            dripper = threading.Thread(target=drip, args=(first,), daemon=True)
+            dripper.start()
+            time.sleep(0.3)
+            start = time.monotonic()
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            c.request("GET", "/claims")
+            assert c.getresponse().status == 403  # answered (refused: no cookie), not stuck
+            c.close()
+            assert time.monotonic() - start < 5, first
+            stop.set()
+            dripper.join(5)
+            stop.clear()
+    finally:
+        stop.set()
+        server.shutdown()
+        server.server_close()
+        t.join(10)
+
+
 def test_the_idle_timeout_bounds_reading_a_request_never_sending_an_answer(tmp_path, monkeypatch):
     """A browser that stops reading a large download for a while (a Save dialog) still gets all
     of it: the answer is sent with no timeout, and the next request is read with one again."""
@@ -291,17 +340,20 @@ def test_folders_mabillon_does_not_own_keep_their_permissions(tmp_path, inputs, 
     team = tmp_path / "Shared" / "Cases"  # empty, meant for the team
     team.mkdir(parents=True)
     team.chmod(0o755)
-    cases.create_case(team, "Synthetic team case", EXPERT)
+    older = cases.create_case(team, "Synthetic team case", EXPERT)
+    older.folder.chmod(0o755)  # shared on purpose, before this version
     App(home=team, port=8765, model_check=None)
-    assert _mode(team) == 0o755
+    assert _mode(team) == 0o755 and _mode(older.folder) == 0o755
 
+    own = tmp_path / "home" / "Mabillon" / "cases"  # Mabillon's own folder, with a linked case
+    cases.create_case(own, "Synthetic own", EXPERT)
     elsewhere = tmp_path / "external" / "linked-case"
     linked = cases.create_case(tmp_path / "external", "Synthetic linked", EXPERT)
     linked.folder.rename(elsewhere)
     elsewhere.chmod(0o755)
-    (team / "linked-case").symlink_to(elsewhere, target_is_directory=True)
-    App(home=team, port=8765, model_check=None)
-    assert _mode(elsewhere) == 0o755
+    (own / "linked-case").symlink_to(elsewhere, target_is_directory=True)
+    App(home=own, port=8765, model_check=None)
+    assert _mode(own) == 0o700 and _mode(elsewhere) == 0o755
 
     named = tmp_path / "Desktop"
     named.mkdir()
