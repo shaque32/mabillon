@@ -4488,6 +4488,14 @@ _BARE_UNIT_RE = re.compile(
     r"(?:(?:many|several|some|a\s+few|few|long|endless|countless)\s+)?(?:days|weeks)\b",
     re.IGNORECASE,
 )
+# A span word the window's own kept text does not hold ("until morning", "through the night",
+# "since noon"): how long the act went on, which no row reads, whatever follows it (validation
+# overseer real-path probe on 4ca3555, #312). Inside the kept window ("March 9 through March 12")
+# the word is blanked with the window before this is read.
+_SPAN_WORD_RE = re.compile(
+    r"(?<![\w'\u2019])(?:until|untill|till|til|['\u2019]til|through|thru|throughout|since)\b",
+    re.IGNORECASE,
+)
 # "last" is never plain: "the last message", "PETROV last wrote" state that no later one
 # exists (Claude review on #265); "the call lasted" is a length's word.
 # "a second phone", "another number", "a different account": a party or a phone no check binds.
@@ -5547,6 +5555,10 @@ class LocalAssumptionFiller:
                 w = " ".join(m.group(0).casefold().split())
                 if w not in lengths:
                     lengths.append(w)
+        for m in _SPAN_WORD_RE.finditer(blanked):
+            w = m.group(0).casefold()
+            if w not in extra:
+                extra.append(w)
         phrases = _blank(bare, cut)
         # An account's or person's name in the case is read only where the claim writes it as
         # a name, not as a plain lower-case word: an account shown as "Photo" never hides

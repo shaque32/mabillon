@@ -132,6 +132,14 @@
     "an hours-long call", "for days") and a bare "second" are now words no check reads, in
     every claim. Five tests (3 fail on 47377c6) plus a unit test. Free replay (663 claims)
     against 47377c6: no change; `make eval` the same.
+  - Overseer real-path probe on 4ca3555: "spoke on the phone at about 11:40 p.m. ... until
+    morning" and "... through the night" passed on the time row alone (the call lasted 112
+    seconds). A span word (until, till, through, throughout, since) that the kept window text
+    does not hold is now a word no check reads, whatever follows it; inside the kept window
+    ("From March 9 through March 14, 2026") it is blanked with the window first. Four tests
+    (3 fail on 4ca3555). Free replay (663 claims) against 4ca3555: no change. 21 of the 663
+    use a span word: the date ranges whose window kept them (X6 R016, R030, R041) and the
+    quoted ones (R010, R022) stay as they were; the rest propose nothing. `make eval` the same.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only

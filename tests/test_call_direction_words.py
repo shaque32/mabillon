@@ -145,6 +145,10 @@ PROBE_4 = {
     "FOR_MINUTES": f"ORLOV and DIAZ spoke on the phone for minutes {_AT}.",
     "HOURS_LONG": f"ORLOV and DIAZ had an hours-long call {_AT}.",
     "HAD_IT_SECOND": f"ORLOV was the one who had the call with DIAZ {_AT}; DIAZ had it second.",
+    # overseer real-path probe on 4ca3555: a span word outside the kept window
+    "UNTIL_MORNING": f"ORLOV and DIAZ spoke on the phone {_AT} until morning.",
+    "THROUGH_THE_NIGHT": f"ORLOV and DIAZ spoke on the phone {_AT} through the night.",
+    "TILL_DAWN": f"ORLOV and DIAZ spoke on the phone {_AT} till dawn.",
 }
 # direction-free forms that still stand beside the time row
 FREE = {
@@ -363,3 +367,17 @@ def test_a_unit_with_no_number_is_no_length_a_row_tests():
     assert bare("DIAZ had it second") == ["second"]
     assert bare("they spoke for days") == ["for days"]
     assert bare("a call on Sunday, March 9") == []
+
+
+def test_a_span_word_is_read_only_inside_the_kept_window(case03):
+    f = LocalAssumptionFiller(FakeModel(json.dumps({"assumptions": []})), case03, template=DRAFT)
+    # "through" inside the kept window is the window's end, blanked with it
+    ranged = "From March 9 through March 12, 2026, ORLOV and DIAZ spoke by phone."
+    assert "through" not in f.unread_words(ranged, ["March 9 through March 12, 2026"], {"call"})
+    # outside it, how long the call went on, which no row reads
+    for text, word in (
+        (f"ORLOV and DIAZ spoke on the phone {_AT} until morning.", "until"),
+        (f"ORLOV and DIAZ spoke on the phone {_AT} through the night.", "through"),
+        (f"ORLOV and DIAZ spoke on the phone {_AT}, since then nightly.", "since"),
+    ):
+        assert word in f.unread_words(text, [_AT.removeprefix("at ")], {"call"}), text
