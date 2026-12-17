@@ -4,52 +4,91 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-11-08 (status refresh after #243)
-- **main:** `b8e14e4` (merge of #243, 2026-11-08). Everything merged through #243 is covered.
-- **Verified on:** main `9c4e8b3`: every version below was read from the code at that commit; #243
-  (`b8e14e4`) touches no file under `core/`.
-  This refresh applied the 40 pending `docs/changelog/` edits of the PRs merged from #145 to #235
-  and took each PR's merge date from GitHub; it did not re-verify every line number below.
+- **As of:** 2026-12-17 (status refresh after #325)
+- **main:** `45ffb96` (merge of #325, 2026-12-17). Everything merged through #325 is covered.
+- **Verified on:** main `45ffb96`: every version below was read from the code at that commit.
+  This refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to
+  #325, set `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took
+  each PR's merge date from GitHub. It did not re-run `make check` or `make eval` (section 10 is
+  still the 2026-11-08 run), did not re-run any timing, benchmark or validation figure (each is
+  marked reported, with its hardware and date), and re-checked line numbers only in section 12
+  rows 1, 2, 6 and 8.
 - **Source labels:** **main** (merged, checked in code), **open PR #N** (not merged),
   **reported** (a run recorded in a changelog entry or project record, not re-run here),
   **unverified** (built or claimed, not measured).
-- **Rule version:** 0.5.0 on main (`core/audit/rules.py`; 0.3.0 #98, 0.4.0 #166, 0.5.0 #228).
-  **Contracts and schema:** 0.8.0 on main (`core/contracts.py`, `core/schema.sql`; 0.4.0
+- **Rule version:** 0.7.0 on main (`core/audit/rules.py`; 0.3.0 #98, 0.4.0 #166, 0.5.0 #228,
+  0.6.0 rule 3d' #275, 0.7.0 rule 3d'' #288).
+  **Contracts and schema:** 0.9.0 on main (`core/contracts.py`, `core/schema.sql`; 0.4.0
   forwarded columns #89, 0.5.0 `sent_by` and `each_way` #172, 0.6.0 person aliases #181, 0.7.0
-  case events #201, 0.8.0 counsel reviews and the checked and counsel_reviewed bases #228).
+  case events #201, 0.8.0 counsel reviews and the checked and counsel_reviewed bases #228, 0.9.0
+  source kind `leapp`, signed by Arsh 2026-11-16, #264).
 - **Quote check:** 1.2.0 on main (#76), recorded on every run and printed in the report
   (`core/audit/quotes.py`, `VERSION`). Since #91 it also appears, with the Mabillon build and
   rule versions, in the report's top line, on the case overview screen and in the eval's
   `run.json`, and each model run's seed is in the report's versions table.
-- **Report version:** 0.17.0 on main (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
+- **Report version:** **0.44.0 on main** (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
   (#108): 0.11.0 a scoped bundle's report says what it left out (#104); 0.12.0 Examiner activity
   section (#111); 0.13.0 the product named Mabillon (#127); 0.14.0 each verdict traced and "What
   can be checked again" (#131); 0.15.0 states the local repeat-check result for the tested model
   file and prompt (#136); 0.16.0 a stance rationale with a forbidden word is withheld per item,
   with an expert acknowledgment logged before sign-off (`core/review/withheld.py`, #138);
-  0.17.0 lists the expert's names for each device (#139). Now **0.39.0 on main**: 0.18.0 each
-  source's tested or "Not tested" notice (#145); 0.19.0 Native Messages holds iMessages and SMS
-  together (#155); 0.20.0 to 0.30.0 the new look, the challenge and testability marks, rules
-  0.4.0, one-side counts and aliases (#149, #159, #162, #163, #166, #167, #172, #174, #178,
-  #181); 0.31.0 case events (#201); 0.32.0 number names (#209); 0.33.0 and 0.34.0 quoted words
-  (#217, #218); 0.35.0 first-run fixes (#223); 0.37.0 plain verdict reasons (#216); 0.38.0
-  rules 0.5.0 labels (#228); 0.39.0 a refusal quoting the claim's words is cited (#235). Each
+  0.17.0 lists the expert's names for each device (#139); 0.18.0 each source's tested or "Not
+  tested" notice (#145); 0.19.0 Native Messages holds iMessages and SMS together (#155); 0.20.0
+  to 0.30.0 the new look, the challenge and testability marks, rules 0.4.0, one-side counts and
+  aliases (#149, #159, #162, #163, #166, #167, #172, #174, #178, #181); 0.31.0 case events
+  (#201); 0.32.0 number names (#209); 0.33.0 and 0.34.0 quoted words (#217, #218); 0.35.0
+  first-run fixes (#223); 0.37.0 plain verdict reasons (#216); 0.38.0 rules 0.5.0 labels (#228);
+  0.39.0 a refusal quoting the claim's words is cited (#235); 0.40.0 a phone time zone the
+  examiner gave is listed in Limitations as the examiner's statement (#253); 0.41.0 a Timeline
+  row cites the message words, call party and raw printed time it names, so source text never
+  stops the report (#267); 0.42.0 a Why line names the tier after the assumption's quoted text
+  (#306); 0.43.0 cited names and Timeline sentences kept whole, counsel reviews shown as
+  counsel's (#299); 0.44.0 a paragraph read whole across page breaks and footnotes (#300). Each
   entry in `docs/changelog/` names its own bump.
-- **Importers (main):** Cellebrite UFDR `ufdr` 0.3.2 (`core/ingest/ufdr.py`; 0.3.0 #117,
-  0.3.1 #130, 0.3.2 #145); Cellebrite Excel and PDF 0.3.2 (`core/ingest/cellebrite_common.py`;
-  0.3.0 #129, 0.3.1 #139, 0.3.2 #145); Magnet AXIOM 0.2.1 (`core/ingest/axiom.py`; 0.2.0 #116,
-  0.2.1 #145). Since #145 each records `format_check` and an `import.format` audit entry
-  (format notice version 1.1.0, `core/ingest/tested.py`). UFDR and AXIOM record
-  `FORMAT_SUPPORT = "unverified"`. `mabillon ufdr-check` 0.3.0 (`core/ingest/ufdr_check.py`, #130).
+- **Importers (main):** Cellebrite UFDR `ufdr` 0.4.4 (`core/ingest/ufdr.py`; 0.3.0 #117,
+  0.3.1 #130, 0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325);
+  Cellebrite Excel and PDF 0.4.4 (`core/ingest/cellebrite_common.py`; 0.3.0 #129, 0.3.1 #139,
+  0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325); Magnet AXIOM 0.3.4
+  (`core/ingest/axiom.py`; 0.2.0 #116, 0.2.1 #145, 0.3.0 #297, 0.3.1 #299, 0.3.2 #318, 0.3.3
+  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.3.2 (`core/ingest/leapp.py`; 0.1.0
+  #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299): phone messages, calls and contacts,
+  and the chat and app call tables that matched a UFDR of the same public phone; every other
+  artifact is listed as not imported, and a table missing a column it reads is not read; a LAVA
+  database over 2 GB (or a smaller one the computer lacks memory to load) is read from a
+  temporary plain copy, removed (best effort) when the import ends; the Android zone is read from
+  ALEAPP battery usage v4 and v9; zone names that are one clock over the phone's records (the
+  same UTC offset at every instant from its first to its last dated record) set one zone, the
+  name recorded last, with every name on the coverage page (#297). Since #145 each records
+  `format_check` and an `import.format` audit entry (format notice version 1.1.0,
+  `core/ingest/tested.py`). UFDR, AXIOM and LEAPP record `FORMAT_SUPPORT = "unverified"`.
+  A message's sender is never stored among its receivers, and a To naming no one readable
+  stores none (#322). Since #325 the UFDR, Cellebrite Excel and AXIOM importers follow one side
+  and direction table (`docs/ingest/sides.md`): a record whose statements disagree is stored
+  with direction unknown and no side, and listed. `mabillon ufdr-check` 0.5.0
+  (`core/ingest/ufdr_check.py`; 0.3.0 #130, 0.4.0 #297, 0.4.1 #318, 0.4.2 #322, 0.5.0 #325)
+  checks the same table.
 - **Other versions (main):** identity proposer 1.1.0 (`core/identity/links.py`, #139: name
   words keep a designation's number, so SUBJECT-1 and SUBJECT-2 are two people); check versions
-  same_account and absence 1.0.1, sender and weekday 1.0.2, time 1.0.3 (#165: curly quotes and
-  runs of spaces fold in the text match; time 1.0.2 was #164), count 1.2.0 (1.1.0 calls #169,
-  1.2.0 one side's messages #172), contact 1.0.0; assumption filler 5 (`FILLER_VERSION`,
-  `core/audit/assumption_filler.py`, #209); challenge step 1.0.0 (`core/audit/challenge.py`);
-  testability step 0.2.0 (`core/audit/testability.py`); reproducibility bundle format 1.2.0
-  (`core/bundle/export.py`); validation scorer 1.3.0 (`eval/validation/score_hickman.py`,
-  #165); key-evidence loss report 1.0.0 (`eval/loss_report.py`, #148).
+  (`core/audit/checks/`): same_account 1.0.1, contact 1.0.0, absence 1.1.0 (1.0.2 #264: a
+  record with no receiver, or a source that read only some apps, blocks PASS; 1.1.0 call-only
+  absences #287), sender 1.2.0 (#257), weekday 1.0.3 (#264), time 1.2.1 (1.1.0 #257; 1.1.1 #264:
+  a message or call that names no sender or no receiver holds them open; 1.2.0 a call row that
+  leaves the phone's side blank is the phone owner's, #273; 1.2.1 #287), count 1.4.0 (1.2.1
+  #264: at most and exactly need every counted app read in full; 1.3.0 and 1.3.1 look-alike
+  rows, #265; 1.4.0 call counts, #287), caller 1.0.0 (`core/audit/checks/caller.py`, #255);
+  assumption filler 19 (`FILLER_VERSION`, `core/audit/assumption_filler.py`; 6 #253, 7 #255, 9
+  #257, 10 #261, 11 #263, 12 #265, 13 #273, 14 #279, 15 #282, 16 #283, 17 #285, 18 #287, 19
+  #300); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
+  `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300); challenge step 1.0.0
+  (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
+  pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
+  1.3.0 (`core/bundle/export.py`, #299); validation scorer 1.7.0
+  (`eval/validation/score_hickman.py`; 1.4.0 #259, 1.4.1 #262, 1.5.0 #263, 1.6.0 #271, 1.7.0
+  decided recall and the always-Unproven baseline on the card, `--plan v5|v6` bars, #294);
+  import check 1.3.1 (`eval/validation/import_check.py`, eval only; #319, #321, #322, #324,
+  #325);
+  citation tracer 0.2.0 (`eval/fidelity/trace_citations.py`, eval only; #299, #320);
+  key-evidence loss report 1.0.0 (`eval/loss_report.py`, #148).
 - **Build stamp:** before #91, the version a report printed was `PIPELINE_VERSION`
   ("0.1.0", `core/pipeline.py`), a constant that cannot tell two builds apart. #91 (merged
   2026-10-18) also records each run's release (`pyproject.toml`, 0.0.1 today) and git commit, with a flag when
@@ -94,14 +133,14 @@ coverage: one wrong "supported" is the failure that counts most.
 | 1. Import | Opens each input read-only and SHA-256 hashes it. The browser case workflow also copies it into the case folder, and the importer refuses to store a copy whose bytes no longer match the upload's hash (nothing is stored; `tests/test_import_changed.py`, #88); `mabillon import` on the CLI reads the original path and keeps no copy. In an encrypted case each copy is renamed input-<random> once its import is stored; the real name is in the encrypted database (#230). Every evidence source shows a format notice (#145, section 8 item 1) | `core/ingest/`, `core/casework/cases.py`, `cli/main.py` | No |
 | 2. Normalize | Writes canonical rows; every row has a `source_ref`; times stored UTC with the original offset and raw value | `core/ingest/`, `core/schema.sql` | No |
 | 3. Enrich | Full-text search, local time, derived record text | `core/enrich/` | No |
-| 4. Claims | Splits the document into paragraphs; the local model proposes atomic claims; the expert edits the list | `core/claims/` | Local 14B |
-| 5. Assumptions | Fills fixed templates per claim type; values must be tied to the document or case data, or the proposal is refused. A message's quoted words must sit inside quotation marks; a party the claim writes only as the one written to is never the sender; coverage is judged only on proposals that fit their template (#160). A count of "times" is refused; counts of calls (#169) and of one side's messages ("X sent Y three messages") or "exchanged" messages (at least one each way, never failed on one side's silence; #172) are filled, though #160 first refused them. Code adds a meaning assumption on the claim's one quoted message and a sender for the writer the claim names; every quoted message needs a sender; runs record the filler version. Code reads a call's parties from the claim on the one app it names; the time check reads a call with an app as that app's calls only. stated_sender reads more wordings of a message's writer; a phone written as an account is its own accounts on the named app; counts may be written in words (#164). It also reads native calls by number, one number written several ways as one party, writers from "instructed ..., writing" and "after receiving it from", part-day ranges on a stated day, and open no-contact ranges ("never", "before", "since") to the extraction's first or last dated record; code-made assumptions say "Filled from the claim's wording." (#169). A person is read by their name or by an alias the expert entered (whole only; an alias two persons share matches neither) (#186). It reads a whole day tied to an event the expert entered (the day of, the day before or after, N days before or after; one-day events only; schema 0.7.0, #201) | `core/audit/assumption_filler.py` | Local 14B |
-| 6. Checks | Deterministic checks: sender, identity, timing, weekday, count, absence | `core/audit/checks/` | No |
+| 4. Claims | Splits the document into paragraphs; the case's model proposes atomic claims; the expert edits the list. "Accept all" leaves communication and timing proposals with no quote, clock time, telephone number, account or file name for one-by-one decisions (`core/claims/guard.py`, #301) | `core/claims/` | Case's model: local 14B, or Opus 5.5 on a Fast case (#254) |
+| 5. Assumptions | Fills fixed templates per claim type; values must be tied to the document or case data, or the proposal is refused. A message's quoted words must sit inside quotation marks; a party the claim writes only as the one written to is never the sender; coverage is judged only on proposals that fit their template (#160). A count of "times" is refused; counts of calls (#169) and of one side's messages ("X sent Y three messages") or "exchanged" messages (at least one each way, never failed on one side's silence; #172) are filled, though #160 first refused them; a phone the claim writes as one side of such a count is its exact owner, an "exchanged" claim the model gave as one event is read as that count, and a direction count whose claim quotes anything but a side's name is refused (#255). Code adds a meaning assumption on the claim's one quoted message (a message quote may follow its recipient and app, 'wrote to Y on App'; none when the claim quotes two messages; #255) and a sender for the writer the claim names; every quoted message needs a sender; runs record the filler version. Code reads a call's parties from the claim on the one app it names; the time check reads a call with an app as that app's calls only. stated_sender reads more wordings of a message's writer; a phone written as an account is its own accounts on the named app; counts may be written in words (#164). It also reads native calls by number, one number written several ways as one party, a text message's number written on no app on the case's one app of a phone's own messages (never in the call log, never for a count or an absence), bare digits as the WhatsApp id holding exactly those digits (#255), writers from "instructed ..., writing" and "after receiving it from", part-day ranges on a stated day, and open no-contact ranges ("never", "before", "since") to the extraction's first or last dated record; a no-contact claim between one phone and one other party reads the phone as its own accounts, through its exact owner by confirmed stipulation, with the other party read from the claim's words (a number on every app the claim leaves open, an address only on an app it names), and refuses otherwise (#255); code-made assumptions say "Filled from the claim's wording." (#169). A person is read by their name or by an alias the expert entered (whole only; an alias two persons share matches neither) (#186). It reads a whole day tied to an event the expert entered (the day of, the day before or after, N days before or after; one-day events only; schema 0.7.0, #201). Code reads who placed a call from a claim's plain wording ("placed a call to", "called", "received a call from", "missed a call from") as a caller assumption (identity), with a core event assumption beside a missed call; a phone written as one side of a plain call clause counts as a side for a call count (#255). A communication, timing or count claim is tested only when every person it names, the one a quoted message went to included, is tied to the records its assumptions test, and a day it dates from another day has a time range (#257). A claim that times one act from another ("six minutes later"), or times what a message refers to, gets no time range from its stated time (#261). A communication, timing or count claim with words no check reads gets a code-made event that only an expert can carry; a message row gets the app the claim names; a row a check reads gets no minute range for a time stated to the second (#265). The filler refuses a person_identity naming no account, handle, time or quoted message, on a communication, timing or count claim, only when it names one person, the one confirmed owner of a phone whose accounts are exactly theirs, and every phone and app it names is one of their phones or an app their phones' accounts hold (a shared owner, another phone or another app keeps the row); reads "connected" beside a tested call length; reads a call 'that was answered (or connected) and lasted ...', 'placed a call from the TARGET PHONE to ...' (its exact owner only) and an unlabelled id beside a name (one account only) for its caller row; and times 'a call from SUBJECT-2's number, (919) ...' as the number when a core identity row ties them, with a core event row for the rest (#273). It reads who placed a call written with an ordinal ('a second Signal call', the ordinal keeping a core event) or with the other side named by what the log shows ('the party displayed as "X"', an account side only), and reads a stated length as tested only where it is the length a row tests, so any other stated length ('a 30 second call that lasted about two minutes') keeps a core event and the claim stays Unproven (#279). More ways to name a call's other side as a saved contact or a phone number ('the phone number "X"', '"X" (a number)', '"X", who is his contact') keep a core event, so such a claim stays Unproven until an expert accepts that part (#282). It reads no clock time for the second of two acts a claim joins in order (', after which X wrote', 'followed by', 'and then'), nor gives a quoted message that an answer answered the answer's time, and a row with no quote in a claim of two acts keeps no clock time unless the claim puts both acts at one time, so such a claim goes untested rather than tested in a borrowed window (v5 fidelity audit, V150; #283, #285). The claim's paragraph is read whole across page breaks and footnotes (filler 19, #300) | `core/audit/assumption_filler.py` | Case's model (#254) |
+| 6. Checks | Deterministic checks: sender, identity, caller (#255), timing, weekday, count, absence. The sender check fails only when a record or a confirmed fact says the sender is someone else (a phone's own account, a confirmed link, or a copy the owner's phone received), and the sender and time checks never judge words that are only part of a sentence of a message (#257). The time check reads a call row that leaves the phone's side blank as the phone owner's call, by the one confirmed device_owner stipulation (#273). The absence check is inconclusive, never a pass, when a party holds no account on an app the claim names (#255); absences scoped to calls alone are tested on every app's calls, and call counts with no app named on the phone's own call log (#287) | `core/audit/checks/` | No |
 | 7. Retrieval | Structured filters plus keyword ranking, with surrounding messages and the other phone's copy | `core/audit/retrieval.py` | No |
-| 8. Stance | Labels one record against one assumption: supports, contradicts, complicates or irrelevant. Code stores a label on a record that is not the quoted message of a one-message assumption as complicates (a near miss) or irrelevant, never supports or contradicts (#220) | `core/audit/stance.py` | Local 14B by default; Opus 5.5, opt-in per case (#68); `PROBE_PASSED` lists Opus 5.5 at medium effort with the cloud prompt, stance v1.2 (signed 2026-10-20, #101) |
+| 8. Stance | Labels one record against one assumption: supports, contradicts, complicates or irrelevant. Code stores a label on a record that is not the quoted message of a one-message assumption as complicates (a near miss) or irrelevant, never supports or contradicts (#220) | `core/audit/stance.py` | Case's model: local 14B, or Opus 5.5 on a Fast case (#68, #254); `PROBE_PASSED` lists Opus 5.5 at medium effort with the cloud prompt, stance v1.2 (signed 2026-10-20, #101) |
 | 9. Quote check | The label's quote must appear verbatim in the record, or the label is dropped. With #76 (version 1.2.0) the quote must also take in a letter or digit of the record's own fields: Mabillon's words in a rendered line ("call from") or a placeholder ("(no name)", "unknown") cannot verify it alone | `core/audit/quotes.py` | No |
-| 10. AI review | Optional second pass on supporting items; off by default | `core/audit/review.py` | Local 14B |
-| 11. Verdict | `decide_verdict` applies rules 0.5.0 (0.4.0 #166, 0.5.0 #228) | `core/audit/rules.py` | No |
+| 10. AI review | Optional second pass on supporting items; off by default | `core/audit/review.py` | Case's model (#254) |
+| 11. Verdict | `decide_verdict` applies rules 0.7.0 (0.5.0 #228, 0.6.0 #275, 0.7.0 #288) | `core/audit/rules.py` | No |
 | 12. Invariants | Re-checks each decision against stored records; a violation rolls back the claim and fails the run | `core/audit/invariants.py` | No |
 | 13. Review | Expert accepts, dismisses or reopens evidence and confirms verdicts; hash-chained audit log. Each page the examiner opens is logged as a page view; Activity tab, CSV and `mabillon activity` (`core/review/activity.py`, #111). The expert acknowledges each withheld model rationale before confirming or overriding the claim's verdict (`rationale.acknowledge` in the audit log, #138) | `core/review/` | No |
 | 14. Report | HTML report with findings, limitations, source hashes, model runs and rule version. Each decided claim traces its verdict per core assumption: what the rules relied on, who proposed it (model, code or expert) and the expert's step; a "What can be checked again" section says verdicts re-derive from recorded labels and decisions, and that a hosted model's labels cannot be regenerated exactly (#131). A stance rationale that uses a forbidden word is withheld from its row and listed under Withheld model rationales; Mabillon's own text is still checked whole (#138). Same inputs, versions and expert decisions give the same report hash, time fields masked; it agrees with the review screen on each claim's status, verdict and evidence ids (`tests/test_report_consistency.py`, synthetic case01) | `core/report/` | No |
@@ -121,11 +160,11 @@ screen in `ui/`.
 
 | Model | Where it runs | Jobs | Status |
 |---|---|---|---|
-| Qwen3-14B Q4_K_M (GGUF, Apache-2.0, sha256 `500a8806…81f0`, n_ctx 8192) | Expert's computer, llama-cpp-python, `flash` runtime | Claim proposal, assumption filling, stance labels (every case not opted in to cloud), optional AI review | main |
-| Claude Opus 5.5, medium effort | Anthropic API, expert's own key | Stance labels only, for cases the expert opted in, with the cloud prompt, stance v1.2 (`PROBE_PASSED`, signed 2026-10-20) | main (#68; entry #101) |
-| mDeBERTa-v3-base classifier | Training on cloud CPU | Candidate small stance model | branch #50 (draft); runs 5 to 7 (2026-10-15 and 16) trained on data from #79's generators and #87's (both merged), and none is a candidate on dev; run 8's data, a fresh draw of run 7's generator, is delivered; runs 1 to 4 did not pass the go bar |
+| Qwen3-14B Q4_K_M (GGUF, Apache-2.0, sha256 `500a8806…81f0`, n_ctx 8192) | Expert's computer, llama-cpp-python, `flash` runtime | Every model job (claim proposal, assumption filling, stance labels, optional AI review, testability step) of every case not opted in to cloud | main |
+| Claude Opus 5.5, medium effort | Anthropic API, with a key set up on the expert's computer | Every model job (claim proposal, assumption filling, stance labels with the cloud prompt v1.2, AI review, testability step) for cases the expert opted in; stance gated by `PROBE_PASSED` (signed 2026-10-20), which gates the whole case's cloud use | main (#68; entry #101; every job #254) |
+| mDeBERTa-v3-base classifier | Training on cloud CPU | Candidate small stance model | branch only (#50, closed unmerged); runs 5 to 7 (2026-10-15 and 16) trained on data from #79's generators and #87's (both merged), and none is a candidate on dev; run 8's data, a fresh draw of run 7's generator, is delivered; runs 1 to 4 did not pass the go bar |
 | Claude Sonnet 5.5, Haiku 5.5, Opus 5.5 | Anthropic API | Benchmarks only, in `eval/bench/` | main (eval only) |
-| DeepSeek V4.1 Flash, Kimi K3.1 Pro and nine other open-weight models | OpenRouter (hosted) | Benchmarks only, in `eval/bench/open_bench.py`; stance on the signed probe set, and case01 for the two that passed (section 7) | main (eval only, #225). Plan C would host DeepSeek V4.1 Flash for every job (section 5); not built |
+| DeepSeek V4.1 Flash, Kimi K3.1 Pro and nine other open-weight models | OpenRouter (hosted) | Benchmarks only, in `eval/bench/open_bench.py`; stance on the signed probe set, and case01 for the two that passed (section 7) | main (eval only, #225). Plan C would have hosted DeepSeek V4.1 Flash for every job (section 5); not built, and superseded by #250 |
 
 The local model file is pinned by SHA-256 and checked before loading (`core/audit/_local_model.py`,
 `packaging/windows/pins.json`). Every model call is stored with model hash, prompt hash,
@@ -141,7 +180,7 @@ Other machines and runtime versions are not measured (#136).
 There is no model judge of verdicts in Mabillon. The word "judge" does not name any component.
 
 - **Verdicts come from code or the expert.** `core/audit/rules.py` (`decide_verdict`, rules
-  0.5.0) is the only automated verdict path. The expert can also override a verdict (screen or
+  0.7.0) is the only automated verdict path. The expert can also override a verdict (screen or
   `mabillon verdict --set`), which `core/review/actions.py` `override_verdict` writes directly,
   without the rules, under the expert's name in the audit log. An override to Supported needs at
   least one supporting item the expert accepted on an observed record of a core assumption, and
@@ -149,28 +188,38 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
   had supported the claim by code checks alone (rule 3c'), an override back to Supported keeps
   the checked basis and its cited checks, with no evidence (#228). No model, local or cloud, writes a
   verdict, an identity link or a confirmation.
-- **What Opus does (#68, on main; opted-in cases since #101).** It is the stance labeler: for one (assumption, record)
-  pair it returns a label, a quote and a rationale. It is a remote HTTPS call to
+- **What Opus does (#68, on main; opted-in cases since #101).** It runs every model job of an
+  opted-in case (#254): claim proposal, assumption filling, stance labels, the AI reviewer when
+  it is on, and the testability step; each job keeps its signed prompt and sends only the text
+  that prompt names. As the stance labeler, for one (assumption, record) pair it returns a
+  label, a quote and a rationale. It is a remote HTTPS call to
   `api.anthropic.com` (`core/llm/cloud.py`), pinned so a stray `ANTHROPIC_BASE_URL` cannot
   redirect it, using the expert's own key from `$MABILLON_ANTHROPIC_API_KEY` (`$BAKER_ANTHROPIC_API_KEY` still read); in an encrypted
   case, the key saved in the case, encrypted under the case key (`case.cloud-key`); else
-  `~/.mabillon/cloud.json` (owner-only file). Only the filled-in stance prompt is sent: assumption,
+  `~/.mabillon/cloud.json` (owner-only file). For stance, only the filled-in stance prompt is sent: assumption,
   record, nearby messages, claim text and a group chat's member list. That is up to 20
   messages either side of the record with device-local times, senders' handles, numbers, saved
   names and confirmed people, and the record's full text (an attachment's file name, never the
   file); never a locator, file hash or the case name (`docs/SECURITY_PRIVACY.md` section 5,
   #133). Input files and the case database are never sent.
-- **When Opus is used (#68).** Opt-in per case, local by default (Arsh chose "Opt-in cloud",
-  2026-10-15 07:10Z). Only when all hold: the expert attested for this case that
-  the protective order allows cloud AI; the case is not marked as possibly containing CSAM; a key
+- **When Opus is used (#68, #254).** Chosen per case at setup: Fast (Opus, recommended, per
+  CLAUDE.md signed 2026-11-09) or on this computer; nothing is pre-chosen and the app proposes
+  claims and audits only once the expert chooses (the command line, `mabillon claims` and
+  `mabillon audit`, still runs a case with no choice on the local model). Only when all hold:
+  the expert attested for this case that the protective order allows cloud AI; the case is not
+  marked as concerning sexual material or conduct involving a minor, or someone presented as one
+  (CSAM, enticement, sextortion or trafficking; #256); a key
   is set up; and the model passed the signed stance test at its configured effort with the cloud stance prompt (`core/audit/prompts/stance_cloud.md`, v1.2,
   which only a cloud model reads)
   (`PROBE_PASSED` in `core/llm/cloud.py`). That list holds one entry: Opus 5.5 at medium effort with the cloud prompt (signed by Arsh 2026-10-20, #101). With v1.2, Opus 5.5 met the
-  bars on the signed set and on new held-out items (section 7); another model or effort labels locally. The choice is stored in the case's
-  hash-chained audit log. Otherwise the local 14B labels the case, as on main.
-- **Failure handling (#68).** If the cloud fails mid-case, the audit pauses
+  bars on the signed set and on new held-out items (section 7). A case that chose Fast whose
+  cloud model cannot run (no key, or a model not in `PROBE_PASSED`) waits in the app with the
+  reason instead of running on the local model (#254). The choice is stored in the case's
+  hash-chained audit log. A case on this computer runs every job on the local 14B.
+- **Failure handling (#68, every job since #254).** If the cloud fails mid-case, in any job, the audit pauses
   (`CloudPaused`, `core/audit/_local_model.py`); the expert retries the cloud or re-runs the
-  whole case locally, so one case never mixes models. Every request body is written to the
+  whole case locally, so one case never mixes models. A cloud case needs no local model: the
+  app skips the local model check before a cloud audit. Every request body, of every job, is written to the
   case's hash-chained audit log (`cloud.sent`) before it is sent, and nothing is logged as sent if
   the client cannot be built. Timeout 120 s, 2 retries. A cloud answer that failed its quote or
   format check is asked again on a re-run rather than reused. Each answer is logged as
@@ -180,6 +229,13 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
   - A "supports" label never makes a claim SUPPORTED by itself. An expert (or counsel, a tier
     nothing in the app writes yet) must accept it, or code checks alone carry a communication,
     timing or count claim with no label used (rule 3c', rules 0.5.0, #228).
+  - A "complicates" label blocks SUPPORTED except one nobody reviewed on a core time assumption
+    whose checks all passed and named records, with every non-dismissed "complicates" on that
+    time unreviewed, on a code-checked claim with a core identity assumption (rule 3d', rules
+    0.6.0, #275), or whose core assumptions have no person_ids (rule 3d'', rules 0.7.0, #288; it
+    can pass when an account belongs to a person the claim names, a known gap with a follow-up
+    owed), and with no accepted support on an observed record of a core assumption; that one is
+    listed for the expert.
   - A "contradicts" label never makes a claim CONTRADICTED by itself (rules 0.3.0, #98). On a core
     assumption, until an expert accepts it (and unless a failed check or another accepted
     contradiction already decided the claim CONTRADICTED), the claim stays UNPROVEN and the screen and report
@@ -195,15 +251,17 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
     its own; the expert sees "Contradiction found, confirm to finalize", and an expert who
     accepts one still makes the verdict wrong. The cloud prompt, v1.2 (#93), removed every such
     answer in the Opus tests (section 7).
-- **Claim proposal and assumption filling stay local.** Opus missed both pre-set bars (claim
+- **Claim proposal and assumption filling on Opus, the October benchmarks.** Opus missed both pre-set bars (claim
   recall 80% vs 90%; sheet-free audit 60% accuracy vs 80%), recorded in
   `/mnt/project-files/baker/cloud-first/steps-check/RESULTS.md`. The same-test comparison Arsh
   chose (2026-10-15, `eval/bench/fair_steps.py`) ran in two halves: Opus (2026-10-16, medium,
   $5.23) claim splitting 95%, audit without the sheet 70%, lenient fills 75%, sheet values 3 of
   20; the 14B (2026-10-19, Mac, eee8d15) 90%, 55%, 60%, 4 of 20; 0 false supported in both.
-  Both steps stay local under the written rule
+  Both steps then stayed local under the written rule
   (`/mnt/project-files/baker/cloud-bench/2026-10-16/fair-14b-vs-opus/DECISION.md`); one run per
-  arm.
+  arm. CLAUDE.md signed 2026-11-09 (#250) lets every job of an opted-in case run on the cloud
+  model, and #254 moved them; the later Opus measurements are the gate 9 timing (2026-12-06)
+  and the claim extraction check (2026-12-15) in section 7.
 
 **Merge state:** #68 merged to main 2026-10-15 (`ed0a3a8`), with the CLAUDE.md wording Arsh
 approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the expert opts in uses it.
@@ -214,8 +272,14 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
   HttpOnly cookie; requests without it are refused, so other accounts on the computer cannot read
   an open case (`ui/screen_key.py`, #215). The
   installers download the pinned model file once at install time (`packaging/`).
-- **#68 (on main; used for opted-in cases since #101):** one network integration in `core/`: one HTTPS request (up to three with retries) to the Anthropic API per
-  (assumption, record) stance pair (493 requests in the Opus case01 run).
+- **#68 (on main; used for opted-in cases since #101; every job since #254):** one network integration in `core/`: one HTTPS request (up to three with retries) to the Anthropic API per
+  model call of an opted-in case: per (assumption, record) stance pair (493 requests in the
+  2026-10 Opus case01 runs, stance only), and per claim proposal, assumption-filling, reviewer
+  and testability call (259 calls for the whole 2026-12-06 case01 timing, section 11; reported).
+  The cloud client trusts only the computer's own certificate store, never SSL_CERT_FILE or
+  SSL_CERT_DIR, and uses a proxy set in HTTPS_PROXY; the SDK's debug logging and its
+  OpenTelemetry tracing are held off, so no request body reaches the app's log or a trace (#296,
+  `tests/test_privacy_leaks.py`).
 - **eval only:** `eval/bench/claude_bench.py` and `eval/bench/cloud_steps.py` (#68) call
   the Anthropic API on synthetic data, as benchmarks. `eval/bench/open_bench.py` (#225) calls
   hosted open-weight models through OpenRouter on synthetic data, as a benchmark.
@@ -225,22 +289,26 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
   ~/.mabillon/account/account.log first. It is off on main (`account.SIGNIN_ON = False`, no
   signing keys): no Account page, `/signin/done` answers 404, every audit starts as before and
   nothing connects. The license server (`workers/license/`) is not deployed.
-- **Plan C, a Mabillon-hosted model (decided, not built).** Arsh decided on 2026-11-07 that the
+- **Plan C, a Mabillon-hosted model (decided, not built, superseded).** Arsh decided on 2026-11-07 that the
   app, input files and case database stay on the expert's machine and only filled-in prompts go
   to a Mabillon GPU server, as the default for ordinary cases, still opted in per case; local
-  mode stays for cases marked as possibly containing CSAM and strict protective orders. On
+  mode stays for cases marked as concerning sexual material or conduct involving a minor, and for
+  strict protective orders. On
   2026-11-08 he chose to move every model job there (stance, claim proposal, assumption filling,
-  the AI reviewer and the agents), with DeepSeek V4.1 Flash as the model (project records). None
-  of it is on main: `CLAUDE.md` still says local by default with only the stance labeler's
-  Anthropic call in `core/`; the server pieces are open draft PR #244 (`deploy/model_server`, not
-  used by the app); there is no client in `core/llm/`. DeepSeek V4.1 Flash has been measured as a
-  stance labeler only (section 7).
+  the AI reviewer and the agents), with DeepSeek V4.1 Flash as the model (project records). On
+  2026-11-09 Arsh signed CLAUDE.md wording that replaced it (#250; the plan C wording, #245, was
+  closed unmerged): the only cloud model in `core/` is Claude through the Anthropic API, with a
+  key from an organization that has zero data retention in writing, Mabillon runs no server, and
+  cloud AI is the default choice for an ordinary case. None of plan C is on main: the server
+  pieces are open draft PR #244 (`deploy/model_server`, not used by the app); there is no client
+  for it in `core/llm/`. No zero-retention agreement is signed yet (#250, "Open"). DeepSeek V4.1
+  Flash has been measured as a stance labeler only (section 7).
 
 ## 6. Rules and models together
 
-| Outcome | What it needs (rules 0.5.0) |
+| Outcome | What it needs (rules 0.7.0) |
 |---|---|
-| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count) |
+| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; an account that belongs to a named person is not detected), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks |
 | CONTRADICTED | A failed deterministic check on a core assumption, or a "contradicts" an expert accepted on a core assumption; an unaccepted one on a core assumption shows "Contradiction found, confirm to finalize" (unless a failed check or another accepted contradiction already decided the claim). A failed check or "contradicts" on a non-core assumption never contradicts. A failed non-core check always blocks SUPPORTED; a non-core "contradicts" label blocks it until the expert dismisses it. A failed check on an assumption the testability agent proposed counts once the expert confirms it (rules 0.4.0, #166) |
 | UNPROVEN | Anything else, with the uncovered assumptions named |
 
@@ -308,8 +376,9 @@ false supported on synthetic case01. Neither has been self-hosted or repeat-chec
 |---|---|---|---|---|---|---|
 | Opus 5.5 medium (prompt v1.1) | 85% (95% with the #69 fix, replayed offline) | 0 | 26 min (493 calls, 3.2 s each) | $7.83 | Anthropic API | 2026-10-15 |
 | Opus 5.5 medium, cloud prompt v1.2 | 95% | 0 | 29 min (493 calls, 3.5 s each) | $8.16 | Anthropic API | 2026-10-20 |
+| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% (reported) | 0 (reported) | 14.3 min audit only (242 calls; claim proposal of 67 s not included) | $4.21 audit only | Anthropic API, from a cloud container | 2026-12-06 |
 | Sonnet 5.5 medium (prompt v1.0) | 80% | 0 | 16 min | $2.84 | Anthropic API | 2026-10-14 |
-| Qwen3-14B Q4 | not measured end to end on current code | | see below | $0 | MacBook Air M4, 24 GB | |
+| Qwen3-14B Q4_K_M, no sheet (model fills the assumptions) | not scored (2 contradicted, 3 supported, 15 unproven; reported) | not scored | 3 h 31 min audit only (claim proposal of 9 min 26 s not included; reported) | $0 | MacBook Air M4, 24 GB | 2026-12-07 |
 
 Opus case01 detail: key evidence surfaced for 35% of claims that need it; 6 of 14 such claims
 were ready for the expert. In the 2026-10-20 Opus v1.2 case01 run, 374 labels were dropped: 373
@@ -318,15 +387,25 @@ failed core check settles (retrieval skipped by design), 8 were labelled irrelev
 dropped at the quote check; retrieval missed none where it ran (`eval/loss_report.py` 1.0.0,
 #148).
 
-**Local 14B speed (unverified for today's code)**
+**Claim proposal.** Claim extraction check, 2026-12-15 (reported, #298; claude-opus-5-5 medium,
+claims.md v1.0, main 5d9e6bf, synthetic, two passes, fresh graders): coverage 96.3% by the code
+matcher, 0 gold claims missing by graders; 0 made-up quotes, numbers or names; but 24-27% of
+proposals name no record, 13-14% have a type that lets code checks alone support a meaning,
+identity or event-relative claim, precision 88-90%. Bars B1 and B3-B6 fail
+(baker/validation/claim-extraction/2026-12-15/RESULTS.md). Since #301, "Accept all" leaves
+communication and timing proposals with no quote, clock time, telephone number, account or file
+name for one-by-one decisions (`core/claims/guard.py`), and the Claims table shows each proposed
+claim's paragraph in a fold, open for those claims.
+
+**Local 14B speed (one timed case01 run on 2026-12-07; the other figures are per call or projected)**
 - Measured 2026-10-09: 43.0 s per stance call (plain runtime), MacBook Air M4 24 GB.
 - Measured 2026-10-12: `flash` runtime, 22.5 s vs 28.3 s per probe call, same output on all 88
   probe items (`core/llm/runtime.py`).
 - The often-quoted 6 to 8 hours per case01 is a projection from those per-call numbers and an
   older call count (about 613 calls). Since then the pipeline skips claims already settled by a
   failed check, prompts changed (v1.1, names, members line), and the Opus run made 493 calls.
-  A full local case01 run on current main has not been timed. Treat any local runtime as
-  **unverified** until `eval/probe/time_case.py` is re-run on the Mac.
+  A full local case01 run was timed on 2026-12-07 (main 39e3fa8, one run, gate 9): claim
+  proposal 9 min 26 s, audit 3 h 31 min, key evidence retrieved 6% (reported).
 - Estimated 2026-10-29 (reported, case04 go/no-go Mac run at 67dabdb, MacBook Air M4 24 GB,
   flash): about 4.9 h of model time for a 48-claim synthetic case, 74% of it stance labelling
   (283 calls, mean 46 s); 59% of stance answers were irrelevant. From `python -m
@@ -382,6 +461,14 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
   the replay there predicts 34 code-checked of 106 against a minimum of 30; no accuracy claim
   from it. Approved by Arsh 2026-10-30, binding. No run 3 result is recorded on main; this
   refresh adds none.
+- Later plans and tooling (main): `eval/validation/PREREGISTERED_v4.md` and
+  `PREREGISTERED_v5.md`, the v6 pre-registration hashes (`PREREGISTERED_v6_HASHES.md`, #317),
+  the run driver for two phones and LEAPP packages (#267, #269, #272) and scorer 1.7.0 (header).
+  Their run results are recorded in changelog entries and project records and were not
+  re-checked by this refresh; none is an accuracy claim.
+- Citation tracer (`eval/fidelity`, 2026-12-15, reported, #299): v5 LEAPP, A13 and iOS 15 UFDR
+  free replays, 0 wrong times or values; 175/175 planted display faults caught. Version 0.2.0
+  also reads the screen's Timeline rows and call rows (#320).
 
 ## 8. Implemented features (main unless marked)
 
@@ -390,15 +477,22 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    inconclusive on them, #129); Cellebrite UFDR (unverified on real samples; importer 0.3.0 counts
    Reader 7.48 RelatedModels copies and lists any that match no record, #117; 0.3.1 also matches
    copies held by calls, contacts and accounts, #130); Magnet AXIOM XML and Excel (unverified;
-   forwarded and quoted marks on assumed field names, #116); government PDF with local OCR
-   (Tesseract). Every evidence source shows a format notice on the case screen, each claim page
+   forwarded and quoted marks on assumed field names, #116); iLEAPP and ALEAPP LAVA output
+   (unverified; checked against a UFDR on the public Android 13 and iOS 15 test phones, #264,
+   reported); government PDF with local OCR (Tesseract). An incoming call the export marks
+   missed, declined or never connected imports as missed (Cellebrite importers, as LEAPP). A
+   phone text a UFDR holds twice (Google Messages' copy, the same message id in two chats) is
+   imported once, every copy listed; one that may be a copy but differs is flagged and holds a
+   count open (#297; measured on the three public Reader 7.48 packages, reported). A call kind
+   written in Type (Voice, Video) does not change a call's direction, and direction columns that
+   disagree leave a call with no direction (#318). Every evidence source shows a format notice on the case screen, each claim page
    that rests on it and in the report (`core/ingest/tested.py`, #145): UFDR stating
    reportVersion 7.48 gets "Imported without errors from three public test-phone packages (UFDR
    report version 7.48). Counts not yet compared with Cellebrite Reader. Not tested on your case
    data."; every other format or version gets "Not tested: ..." with its version as written. AXIOM
-   also keeps its "not yet verified" item. `mabillon ufdr-check` (0.3.0) compares a
+   also keeps its "not yet verified" item. `mabillon ufdr-check` (0.5.0) compares a
    UFDR import with its own report.xml, offline, including message, call, contact and account
-   copies (#130). Gate 5a in `docs/PILOT_GATES.md` records what has been run on public packages.
+   copies (#130), and the side and direction table (#325). Gate 5a in `docs/PILOT_GATES.md` records what has been run on public packages.
 2. **Audit:** claims, assumptions, checks, retrieval, stance, quote check, rules, invariants, with
    background runs, progress, per-claim commits and resume.
    - **Challenge step (on by default):** `mabillon audit --no-challenge`, or "Skip the challenge
@@ -470,6 +564,9 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    The expert can also enter the events the document defines (the SEARCH) with their days and
    defining words, checked verbatim against the paragraph, on the Set up page; every report lists
    them as the expert's statement (schema 0.7.0, #201).
+   The examiner can give a phone's time zone when its extraction records none (an IANA place
+   name; `mabillon set-device-zone` or the devices table; listed in Limitations as the
+   examiner's statement; #253).
    Case backup: `mabillon backup` and "Back up this case" make a verified copy of a case folder
    (`core/casework/backup.py`, #230), logged as case.backup; claim moves are logged as
    claim.move (#230). From the first-run walkthrough (#223): re-run verdicts keeps an expert's
@@ -486,12 +583,17 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    review, logged with its SHA-256, encrypted for an encrypted case; opt-in parts include
    "activity") and `mabillon verify-bundle` (offline; re-derives every verdict of the exported
    run from recorded labels and expert decisions; for a bundle from another report or bundle
-   version it names the commit to verify with; `docs/bundle.md`); CLI only. Bundle format 1.2.0.
+   version it names the commit to verify with; `docs/bundle.md`); CLI only. Bundle format 1.3.0
+   (#299): verify-bundle binds each import's rows (import.rows), claim progress rows, time
+   format, verdict JSON and exhibit matches, and lists what it does not bind (`docs/bundle.md`,
+   "What no check binds").
 7. **Pilot support (#92):** a Help tab on every screen page with the support contact, a short
    what-Mabillon-does, and a bug report shown in full before it is saved (`/help/bug-report.json`,
    `mabillon bug-report`), built from an allowlist with no case names, paths, text or hashes
-   (`core/support/`). Recent unexpected errors are kept in memory only, without messages; no log
-   file. The support address is support@getmabillon.com (`core/support/contact.py`).
+   (`core/support/`). Recent unexpected errors are kept in memory only, without messages. With
+   no console, what Mabillon prints goes to a Mabillon.log (on Windows Mabillon writes it, in
+   %LOCALAPPDATA%\Mabillon; the Mac app's launcher writes ~/Library/Logs/Mabillon.log): request
+   paths and error types, no case text (`tests/test_privacy_leaks.py`, #296). The support address is support@getmabillon.com (`core/support/contact.py`).
 
 Merged 2026-10-15: stricter stated time windows, "after <date>" starts the next day (#66; rules
 0.2.2 with PR #75, which also refuses a rules-only re-run of an older audit), go-bar scorer fixes and the signed probe
@@ -549,14 +651,38 @@ repeat check on an AWS GPU (#224); hosted open-weight screen, eval only (#225); 
 (#161); Greptile as the merge gate (#227, #232); rules 0.5.0 (#228); backups and dependency scan
 (#230); Windows pilot checks (#231); Safari check (#234); Supported override needs accepted
 support (#205); Mabillon window app (#219); refusal quotes cited (#235); sign-in, built and off
-(#243).
+(#243); status refresh (#247).
+Merged 2026-11-10 to 2026-11-11: testability go/no-go on both passes and bar 1 (#246, #258);
+waiver of gates 4 and 5a (#248); site About us and team address (#249, #251); CLAUDE.md, every
+job on Opus through a zero-retention account (#250); gate 11 met (#252); part of a day, the
+examiner's phone time zone (#253); every model job on the case's model and Fast recommended at
+setup (#254); filler reads six more claim shapes and the caller check (#255); stay local for a
+minor and sexual conduct (#256); sender check and part-quote guard (#257); validation v4
+tooling (#259).
+Merged 2026-11-16 to 2026-11-26: fillers 10 to 14 (#261, #263, #265, #273, #279); scorer
+1.4.1 to 1.6.0 (#262, #263, #271); LEAPP importer (#264, #268, #274); app design system on one
+token block (#266); app color tokens: navy accent, green only for earned support (#276);
+validation driver for two phones, its call-log guard and coverage probe (#267, #269, #272); rule
+packs and traps, eval only (#260, #270); rules 0.6.0 (#275); review screen rows (#277); site
+wording (#278, #281).
+Merged 2026-12-05 to 2026-12-17: fillers 15 to 18 (#282, #283, #285, #287); gate 9 re-scoped and met
+(#284, #286); rules 0.7.0 (#288); claim page and screen wording (#280, #290, #291, #292, #293,
+#306, #309, #310); scorer 1.7.0 and the closed-case protocol (#294); first-case walk in CI (#295,
+#315); CI test parts and job limit (#313, #314); cloud client leak fixes (#296); Cellebrite and
+LEAPP import fixes (#297, #318); claim extraction check (#298); citation tracer and bundle 1.3.0
+(#299, #320); affidavit reader (#300); "Accept all" guard (#301); v6 pre-registration hashes
+(#317); import check, eval only (#319, #321, #324); receivers never the sender (#322); sides
+table (#325); Dependabot actions update (#236).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
-counsel-as-examiner direction was dropped 2026-11-07), and #191, #233, #237.
-Open: #240 (per-claim guidance, draft), #241 (hosted agent bench, eval only, draft), #244 (plan
-C model server pieces, draft), #203 (site,
-draft), and Dependabot #236 and #242.
-Branch only: small stance model (#50, parked). PRs #70, #80, #90 and #100 are empty Grok
-Product review PRs, never merged.
+counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
+replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
+Open on 2026-12-17: #289 (contracts and schema 0.10.0), #302 (cloud key once for every case),
+#303, #311 and #312 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
+0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0),
+#326 (local hardening); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
+eval only), #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
+of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
+PRs, never merged.
 
 ## 9. Known limitations
 
@@ -585,7 +711,11 @@ Product review PRs, never merged.
    public Cellebrite Reader 7.48 packages of Josh Hickman's test phones (#117 and #130, reported;
    pilot gate 5a), but the counts have not been compared with Cellebrite Reader's own, so the
    UFDR reader stays unverified. Cellebrite Excel was run on one real-format Physical Analyzer SMS
-   export (#129, reported); no real AXIOM export has been imported. Forwarded messages, and messages carrying a forwarded or quoted original, fail
+   export (#129, reported); no real AXIOM export, and no LEAPP output of a real case, has been
+   imported. LEAPP import (#264, #268, #269): a LEAPP manifest in which two entries Mabillon reads
+   name one table (in any ASCII case) is refused. An entry that names no table is listed as not
+   imported and, unless its count is 0, makes its app (or the call log) not read in full. A call
+   duration Mabillon cannot read is stored as unknown and flagged in the coverage. Forwarded messages, and messages carrying a forwarded or quoted original, fail
    closed (#73, merged 2026-10-16): they can neither support nor contradict a claim, checks resting on
    them are inconclusive, and the claim page and report warn. With the schema change Arsh signed
    on 2026-10-16 (PR #89, merged 2026-10-19) the record itself says
@@ -598,7 +728,8 @@ Product review PRs, never merged.
    message is an iMessage or an SMS; the report and claim page say so on each claim resting on
    them (#155). Each source's format notice says whether its format and version were tested
    (#145, section 8 item 1).
-4. **Local runtime per case unknown on current code** (section 7). **The local 14B's stance
+4. **Local runtime per case rests on one timed run** (section 7): one synthetic case01 run on
+   2026-12-07 (MacBook Air M4, 24 GB, main `39e3fa8`; reported), not repeated or timed on Windows. **The local 14B's stance
    labels miss the signed bars:** on the signed set with v1.1, the prompt on main (Arsh's Mac,
    macOS 15.6.1 arm64, `eee8d15`, 2026-10-19), its contradicts precision is 58% (11 of 19, bar 90%) and
    it shows 6 moved traps as supports. Since rules 0.3.0 (#98) a model's "contradicts" never makes
@@ -623,20 +754,25 @@ Product review PRs, never merged.
    "may be in the report", and under 95% found lists nothing (`docs/selection-audit.md`).
 8. **Other gaps:** no translation in the pipeline; no embeddings; with
    cloud (#68) a key saved for a plain (unencrypted) case, or before a case is open, is an owner-only plain
-   file (an encrypted case seals its own key under the case key); experts still need the 14B
-   installed even with cloud on. Assumption filler limits: a call length with a half, two parts or
+   file (an encrypted case seals its own key under the case key); a case on Fast needs no local
+   model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
+   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/4,
+   #300); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
    display name is found by code, and a number or display name several accounts carry is refused,
    never merged (#152); a time zone written beside a claim's time must match the phone's zone at
-   that time, or the claim's range is refused; "between approximately X and Y", 24-hour times and
-   zones other than US and UTC are left to the model (#150). A case encrypted after import keeps
+   that time, or the claim's range is refused; "between approximately X and Y" is read by code as 8
+   minutes wider at each approximate end, and whole stated months are read; 24-hour times and
+   zones other than US and UTC are left to the model; a count or an absence never takes the
+   model's open edge (#255). A case encrypted after import keeps
    those input files' names (#230). The report's # column of a spreadsheet export is not stored;
    cards cite the spreadsheet row (#223).
 9. **Count check said "deleted" (fixed in #83, merged 2026-10-15).** Before #83 the count
    check's detail read "N of them are flagged deleted" when counted messages carried the source's
    deletion flag, which breaks the rule that Mabillon never says "deleted". It now reads "N of them
-   carry the source's deletion flag" (count check 1.0.1; 1.0.2 since #107; 1.0.3 since #129). Since 1.1.0 (#169) it also counts calls, and since 1.2.0 (#172) one side's messages ("X sent Y three messages") and "exchanged" messages (at least one each way, never failed on one side's silence).
+   carry the source's deletion flag" (count check 1.0.1; 1.0.2 since #107; 1.0.3 since #129). Since 1.1.0 (#169) it also counts calls, and since 1.2.0 (#172) one side's messages ("X sent Y three messages") and "exchanged" messages (at least one each way, never failed on one side's silence). Since 1.3.0, rows repeating another row's words within 2 seconds, on any app and from any sender, make the count inconclusive when merging them could change the answer; since 1.3.1 they are read over both sides before a count of one side's messages, and beside timed rows just outside the window, which are never counted (#265). Count 1.4.0 (#287) counts call-only claims with no app named on the phone's own call log.
 10. **Cloud caveats (opted-in case).** Retention at Anthropic depends on the expert's own account
    and is not verified by Mabillon; the per-case attestation is self-certified (Mabillon records
    who, when and the exact words, but cannot check the order or consents); hosted labels cannot
@@ -650,7 +786,9 @@ Product review PRs, never merged.
 ## 10. Tests and results (main `9c4e8b3`)
 
 Run 2026-11-08 in a Linux x86_64 cloud container (Python 3.12.3), on main's code (the working
-copy differed from `9c4e8b3` only in this refresh's docs):
+copy differed from `9c4e8b3` only in that refresh's docs). Not re-run for the 2026-12-17
+refresh; later entries report `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70,
+hostile PASS, case02 aggregate 0.90; for example #287 on 2026-12-10 and #299's CI, reported):
 
 | Check | Result |
 |---|---|
@@ -662,25 +800,42 @@ copy differed from `9c4e8b3` only in this refresh's docs):
 | case02 hidden case (aggregate, report only) | accuracy 0.90, 0 false supported |
 
 CI (GitHub Actions `checks`, Ubuntu and Windows, local clock set to Pacific) runs the same
-`make check` on every push. CI also runs pip-audit (`dependency-audit` workflow) and Dependabot
+`make check` on every push, with the tests split by test file into parts that run at once (4 on
+Windows, 2 on Ubuntu) and a last job that checks the parts together ran every collected test
+exactly once (#314). A first-case workflow (`first-case`, Ubuntu and Windows) walks an
+examiner's first case in headless Chromium against the real screen with scripted model answers,
+from a new encrypted case to the saved report and unlocking with the recovery key, from a source
+checkout and from the installed copy on Windows and Mac (#295). CI also runs pip-audit (`dependency-audit` workflow) and Dependabot
 opens monthly update PRs (#230). Greptile reviews every PR, and its clean pass is the merge gate
 (#227, `docs/MERGING.md`).
 
 ## 11. Pilot readiness
 
 **Not pilot-ready for real case data yet.** The pass/fail gates are in
-[`docs/PILOT_GATES.md`](PILOT_GATES.md): 14 of 19 met (gate 17 by #92, merged 2026-10-21; gate 1, CI green on 7 consecutive pushes to main through #110, 2026-10-21; gate 10, the signed Windows installer, by the signed main build of 2026-10-20; gate 19, no model-only Contradicted, by #98; gate 2 by #76, gate 3 by #91, gate 14 by the case02 key signed 2026-10-12, gate 6 by #72, gate 7 by #74,
+[`docs/PILOT_GATES.md`](PILOT_GATES.md): 16 of 19 met (gate 9 by the timed cloud and Mac local case01 runs of 2026-12-06 and 2026-12-07; gate 11, an outside Windows install of the signed main build `9c4e8b3` that Arsh accepted on 2026-11-10; gate 17 by #92, merged 2026-10-21; gate 1, CI green on 7 consecutive pushes to main through #110, 2026-10-21; gate 10, the signed Windows installer, by the signed main build of 2026-10-20; gate 19, no model-only Contradicted, by #98; gate 2 by #76, gate 3 by #91, gate 14 by the case02 key signed 2026-10-12, gate 6 by #72, gate 7 by #74,
 gate 8 by merging #68, gate 12, the buyer documents, by #82; gate 13, the known integrity bugs, by #86 and #88; gate 15, stopped runs never look
 complete, was already in place; 18 by the feedback form #82 publishes as
 `docs/PILOT_FEEDBACK_FORM.md`). Gates 13 to 18 fold in Grok's
-pilot-ready list. Ready: the demo case, the review screen, encryption,
+pilot-ready list. Gates 4 and 5a are waived for the first pilot (Arsh, 2026-11-08); they stay
+not met, and the gate still open for the first pilot is 16. Gate 9 was re-scoped for Opus on
+2026-12-06 and is met (#284, #286; reported): its cloud half timed synthetic case01 on Opus 5.5
+(claim proposal 67 s, audit on the gold claims 859 s, $4.39 for the whole command, main
+dfee448, one run from a cloud container; it measures time, not accuracy: recall 75% and
+no-sheet accuracy 70% are below the 2026-10-15 bars); its local half was timed on 2026-12-07 on
+the MacBook Air M4 24 GB (main 39e3fa8, Qwen3-14B Q4_K_M: claim proposal 9 min 26 s, recall
+85%; audit on the gold claims with the model filling the assumptions 3 h 31 min, key evidence
+retrieved 6%, accuracy not scored). Ready: the demo case, the review screen, encryption,
 the Mac and Windows installers, and a pilot kit (data handling, limitations, agreement outline,
 feedback form, demo script, go/kill scorecard) in `/mnt/project-files/baker/pilot/`.
 
 Documents for pilots and buyers (#82, merged): onboarding kit
 (`docs/PILOT_ONBOARDING.md`), methods note an examiner can cite (`docs/METHODS.md`, no accuracy
 figures), and security and privacy pack with a data-flow diagram (`docs/SECURITY_PRIVACY.md`).
-Nobody outside the project has tried the onboarding kit yet (gate 11).
+A closed-case comparison protocol (`docs/validation/PILOT_CLOSED_CASE.md`, #294) is a draft, not
+yet run with an examiner.
+One person outside the project installed the signed Windows build and opened the demo (gate 11,
+accepted by Arsh 2026-11-10); nobody outside has opened a case or followed the onboarding kit
+alone.
 
 Gate 5 is split into 5a, UFDR from Cellebrite Reader 7.48, the first pilot's scope, and 5b, the
 other formats, after the first pilot (#144). Neither is met.
@@ -688,16 +843,15 @@ The first pilot accepts only UFDR Reader 7.48, and every other format or version
 tested" on screen and in the report; that notice exists on main (#145, section 8 item 1)
 (`docs/PILOT_GATES.md`, "Pilot rule for gate 5").
 
-Pilots also wait for plan C, the Mabillon-hosted model (section 5): decided by Arsh on
-2026-11-07 and 2026-11-08 (project records), not built on main.
+Plan C, the Mabillon-hosted model, was replaced on 2026-11-09 by Opus through a
+zero-retention Anthropic account (CLAUDE.md, #250; section 5). No zero-retention agreement is
+signed yet.
 
 Before a first real case (the full list is the gates file):
-1. Time a full local case01 on the Mac for a real runtime (#76 merged, so the 14B's
-   contact and call quotes pass the check, section 9).
-2. Gate 5a: compare the import's counts with Cellebrite Reader's own on the three public Reader
-   7.48 packages (or Arsh waives it in writing), and build the "not tested" banner for every
-   other format and version.
-3. Opt-in cloud (#68) is available for a case whose protective order allows it: `PROBE_PASSED`
+1. Gate 5a is waived for the first pilot; comparing the import's counts with Cellebrite
+   Reader's own on the three public Reader 7.48 packages stays open for later pilots. The "not
+   tested" notice for every other format and version exists (#145).
+2. Opt-in cloud (#68) is available for a case whose protective order allows it: `PROBE_PASSED`
    lists Opus 5.5 at medium (#101, signed 2026-10-20). Conditions before a first real case uses
    it: the expert has checked their Anthropic account's retention (ZDR or not), the key is saved
    into the encrypted case with `$MABILLON_ANTHROPIC_API_KEY` and `~/.mabillon/cloud.json` unset,
@@ -713,32 +867,33 @@ cannot be checked from code).
 
 ## 12. Customer-facing claims
 
-Rows 1, 2 and 8 re-checked 2026-11-08 on main `9c4e8b3` (rules 0.5.0). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
+Rows 1, 2, 6 and 8 re-checked 2026-12-17 on main `45ffb96` (rules 0.7.0); rows 2 and 6 carry the site wording of 2026-11-25 (#278, #281). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
 "Mabillon tests the government's specific claims; versioned rules decide verdicts; nothing is
 supported until your expert accepts it; runs locally with no network calls."
 Since #101 the last clause needs the opt-in qualifier for cloud cases; use row 6's safe wording.
 
 | # | Claim | Status | Evidence | Safe wording |
 |---|---|---|---|---|
-| 1 | Verdicts come from versioned rules | **True** | `decide_verdict` is the only automated verdict path (`core/audit/rules.py:1`); an expert override is written directly by `override_verdict` (`core/review/actions.py:359`), as the expert's decision; an override to Supported needs expert-accepted support and cites it (#205), except that one the code checks had supported keeps the checked basis (#228); `RULE_VERSION = "0.5.0"` (`core/audit/rules.py:152`) is stored on every decision (`core/audit/rules.py:389`) and printed in the report (`core/report/html.py:1058`, `:1328`). Models only label evidence. | "Versioned rules decide verdicts; your expert can override" |
-| 2 | Nothing is Supported until the expert accepts it | **No longer true** (rules 0.5.0, #228) | Code checks alone can support communication, timing and count claims (rule 3c', `_CODE_MAY_SUPPORT`, `core/audit/rules.py:169`), shown as "Supported by the records (code checks)", with no model label and no reviewer; counsel review would give "Supported (reviewed by counsel)", but nothing in the app writes one yet. A model label still never makes a claim SUPPORTED: AI acceptance covers nothing (`_AI_MAY_COVER` empty, `core/audit/rules.py:160`), and the invariants re-check every SUPPORTED on its basis and fail the run otherwise (`core/audit/invariants.py`). A model "contradicts" needs the expert's acceptance before a claim is CONTRADICTED (rules 0.3.0, #98). | Do not use. Replacement wording is Arsh's call (customer-facing) |
+| 1 | Verdicts come from versioned rules | **True** | `decide_verdict` is the only automated verdict path (`core/audit/rules.py:1`); an expert override is written directly by `override_verdict` (`core/review/actions.py:359`), as the expert's decision; an override to Supported needs expert-accepted support and cites it (#205), except that one the code checks had supported keeps the checked basis (#228); `RULE_VERSION = "0.7.0"` (`core/audit/rules.py:171`) is stored on every decision (`core/audit/rules.py:418`) and printed in the report (`core/report/html.py:1110`, `:1380`). Models only label evidence. | "Versioned rules decide verdicts; your expert can override" |
+| 2 | Nothing is Supported until the expert accepts it | **No longer true** (rules 0.5.0, #228) | Code checks alone can support communication, timing and count claims (rule 3c', `_CODE_MAY_SUPPORT`, `core/audit/rules.py:188`; since rules 0.6.0 and 0.7.0 an unreviewed model "complicates" on a checked core time does not block it, rules 3d' and 3d''), shown as "Supported by the records (code checks)", with no model label and no reviewer; counsel review would give "Supported (reviewed by counsel)", but nothing in the app writes one yet. A model label still never makes a claim SUPPORTED: AI acceptance covers nothing (`_AI_MAY_COVER` empty, `core/audit/rules.py:179`), and the invariants re-check every SUPPORTED on its basis and fail the run otherwise (`core/audit/invariants.py`). A model "contradicts" needs the expert's acceptance before a claim is CONTRADICTED (rules 0.3.0, #98). | Site (2026-11-25, Arsh's wording): "A claim is marked supported only when you accept the evidence, or when the phone records pass every code check. An AI label alone never makes it supported." Scope in the code: code checks alone cover only communication, timing and count claims (rule 3c'), and an acceptance needs no failed core check |
 | 3 | "Not found" says what was searched | **True for absence and count findings** | The absence check states what it searched and why the sources can or cannot show an absence (`core/audit/checks/absence.py:1-6`, `:40`, `:112-135`); a curated report can never pass an absence (`core/audit/checks/absence.py:123`); the report has a "Searches and coverage" section (`core/report/html.py:489-519`). An UNPROVEN claim with no evidence names the uncovered assumptions, not a search log. | "When Mabillon finds no contact or counts records, it says what it searched and what the source could show" |
 | 4 | The selection audit shows what was left out around each quote | **Partly true** | Shows each quoted, exhibit or examiner-tagged message in its exchange, with the messages not picked (`core/selection/audit.py:1-29`). Limits: a quote is placed only when its words fit one message, otherwise it is listed as found N times and nothing around it is counted as left out (`core/selection/picks.py:17-23`); names and quotes under two words are not looked up (`core/selection/picks.py:5-11`); messages an examiner left out of a curated report are not in the case to show (`core/selection/audit.py:27-29`), unless the case also holds a larger source of the same phone: then the paired selection audit (#78, `core/selection/paired.py`, `docs/selection-audit.md`; tested on synthetic pairs only) lists that source's records the report does not hold near each claim, failing closed when matching is uncertain (section 9). | "...around each quote it can place in the extraction" |
 | 5 | Every report has an audit packet: source hashes, model, prompt and rule versions, tamper-evident log | **True, with one nuance** | Page views (time, examiner, page, items) are in the same hash-chained log; time on page is not proof of reading (#111). A reproducibility bundle carries what the verdicts rest on (the whole case on request), and `mabillon verify-bundle` re-derives the verdicts offline (#104). Sources with SHA-256 (`core/report/html.py:678-688`), versions and model runs with model SHA-256, prompt version, parameters and seed (`core/report/html.py:690-691`, `:557-593`, `:723-737`), Mabillon build (release and git commit), pipeline, rule and quote-check versions in the report's top line and its Run section (`core/report/html.py:612-623`, `:709-713`; PR #91 for the build, the top line and the seed in the versions table), audit-log summary with hash-chain result, last hash and expert actions (`core/report/html.py:738-764`, `core/review/audit_log.py:47-225`). Nuance: the report shows a summary and the expert entries, not every log entry. The chain detects edits to entries; anchors (`case.db.anchors.jsonl`, the newest entry's number and hash, written when a case opens and when a report is built) detect entries cut from the end back to the newest anchor. Evidence decisions log the expert's typed reason, and a stored reason or status that no longer matches its log entry, or an expert review added or removed without one, blocks the case (PR #86, merged; decisions logged before it carry no reason and are not compared). Neither catches a change to the database and the anchor file together, or entries added and cut between two anchors; there is no signature or external anchor beyond a saved report's last hash. The log is checked when a case opens, on every page while it is open (report and download included), and before encrypting or changing the passphrase; a failed check blocks review and reporting in the screen and the CLI (fail closed; `core/review/audit_log.py` `require_intact`, `ui/app.py` `open_case` and `/report`, `cli/main.py` `_open`; #74). | "A hash-chained audit log; the report prints its last hash" |
-| 6 | Runs locally with no network calls | **True for every case not opted in to cloud** | main: true for every case not opted in; `PROBE_PASSED` lists Opus 5.5 at medium (#101). `core/` makes no network calls, the screen binds only 127.0.0.1 (`ui/server.py:19`); the installers download the pinned model once at install. #68 (merged 2026-10-15) adds the opt-in Opus stance integration, one HTTPS request per stance pair (up to three with retries) to api.anthropic.com (`core/llm/cloud.py`), used only for a case the expert opts in. Cloud stays off until the expert attests per case, so "local by default" stays true. "No network calls" would not be true for opted-in cases. | "Local by default; cloud AI only when your case allows it and you opt in" (Arsh's choice, 2026-10-15 07:10Z) |
+| 6 | Runs locally with no network calls | **True for every case not opted in to cloud** | main: true for every case not opted in; `PROBE_PASSED` lists Opus 5.5 at medium (#101). `core/` makes no network calls, the screen binds only 127.0.0.1 (`ui/server.py:27`); the installers download the pinned model once at install. #68 (merged 2026-10-15) adds the opt-in Opus integration, one HTTPS request per model call (up to three with retries) to api.anthropic.com (`core/llm/cloud.py`), stance only until #254 and every model job since, used only for a case the expert opts in. "No network calls" would not be true for opted-in cases. Since #254 cloud AI is the recommended choice at setup, so "local by default" is no longer true. | "Nothing goes out the door unlogged": your files stay on your computer; with cloud AI, questions go out one at a time, each logged before it is sent (site, 2026-11-25; the site no longer names the provider) |
 | 7 | UFDR tested on real-format exports | **Not yet claimable** (true after #117 and gate 5a sign-off; 5a is not met) | #117, #130, Baker Eval re-run (reported) | "Tested on real-format Cellebrite UFDR exports from public test phones (Reader 7.48); other versions not yet tested" |
-| 8 | The rule that sets each status is published | **True** | The verdict rules are one file in the public repository (`core/audit/rules.py`, `RULE_VERSION = "0.5.0"`); each decided claim in the report traces its verdict per core assumption to what the rules relied on (#131), and `mabillon verify-bundle` re-derives verdicts offline (#104). Used for the positioning line against Longeye (project records, 2026-11-07). | "Longeye shows its sources; we also show the rule" |
+| 8 | The rule that sets each status is published | **True** | The verdict rules are one file in the public repository (`core/audit/rules.py`, `RULE_VERSION = "0.7.0"`); each decided claim in the report traces its verdict per core assumption to what the rules relied on (#131), and `mabillon verify-bundle` re-derives verdicts offline (#104). Used for the positioning line against Longeye (project records, 2026-11-07). | "Longeye shows its sources; we also show the rule" |
 
 The public website (`site/`, getmabillon.com) uses only the safe wording above and the one-pager;
 update it when these claims change. The site's Book a demo form (`workers/demo-form`) emails
 requests to the team and stores nothing.
 
 Claims Mabillon should not make yet: "nothing is supported until your expert accepts it" (row 2,
-since rules 0.5.0); "files never leave your machine" or any hosted-model wording, because plan C
-is not built (section 5) and its customer wording still needs Arsh's sign-off; "validated",
-"accurate" or "court-ready"; any speed figure for local runs (not measured on current code,
-section 7), any accuracy figure on real data (all numbers are synthetic; validation run 1 was a
-null result and run 2 has not run), any error rate from synthetic case01 (0 of 12 false supported
+since rules 0.5.0); any Mabillon-hosted-model wording, because plan C is not built (section 5)
+and its customer wording still needs Arsh's sign-off; any claim that Mabillon holds a signed
+zero-retention agreement (none is signed yet); "validated",
+"accurate" or "court-ready"; any speed figure for local runs (one timed synthetic case01 run,
+section 7, is not a figure for real cases), any accuracy figure on real data (all numbers are
+synthetic; validation run 1 was a null result and run 2 had insufficient coverage), any error rate from synthetic case01 (0 of 12 false supported
 bounds the rate only to 0-24%), that UFDR imports are verified beyond Cellebrite Reader 7.48
 exports of public test phones, or that Cellebrite Excel or AXIOM imports are tested on real
 exports. Local labels may be described as regenerating exactly only for the 14B with stance

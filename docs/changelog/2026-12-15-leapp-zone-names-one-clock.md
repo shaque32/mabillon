@@ -22,7 +22,7 @@
   Every system now stores any time in years 1-9999; values in ordinary ranges are unchanged
   (400,000 random epochs compared equal on Linux). LEAPP importer 0.3.0 to 0.3.1. UFDR and Cellebrite Excel give one
   zone field, so they need no change.
-- Where: PR #297 (branch claude/project-thread-jc9qvd)
+- Where: main (#297, merged 2026-12-15)
 - Verified: tests/test_zone_same_clock.py (15): Asia/Calcutta with Asia/Kolkata passes;
   America/New_York with America/Toronto passes over 2020-2024 and is refused over 1973-1975
   (US winter daylight time in 1974, not in Ontario); America/New_York with America/Chicago is
@@ -44,8 +44,4 @@
   lands first with LEAPP 0.4.0 or 0.4.1, the later lander renumbers.
 - Affects: capabilities (a phone whose tables name one clock under two names now gets a zone, so
   its stated time windows are tested instead of refused)
-- Status doc: pending: in the "Importers (main)" bullet at the top, add "LEAPP `leapp` 0.3.1
-  (`core/ingest/leapp.py`; 0.3.1 #297: zone names that are one clock over the phone's records,
-  the same UTC offset at every instant from its first to its last dated record, set one zone,
-  the name recorded last, with every name on the coverage page)", or update that LEAPP entry's
-  version and add the #297 note if the status refresh has already listed LEAPP there.
+- Status doc: applied 2026-12-17

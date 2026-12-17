@@ -22,7 +22,7 @@
   their paragraph (a case03 claim drops who wrote a message, another drops what it meant), and
   the acceptance screen showed only the claim's text and "p. X, para Y". Not asked for by Arsh;
   it comes from that finding.
-- Where: PR #301
+- Where: main (#301, merged 2026-12-15)
 - Verified: tests/test_claim_guard.py (27 tests; the 11 added for guard 1.1.0 fail on 1.0.0); tests/test_start_case.py (Accept all leaves a held claim,
   the message, one-by-one accept stores it unchanged; the Claims table folds each proposed
   claim's paragraph, open when held, with the same text and place as the claim page, and no
@@ -40,7 +40,4 @@
 - Affects: the claim review screen's "Accept all" (more clicks for about 1 in 4 proposals today)
   and its Claims table (a paragraph fold under each proposed claim);
   no verdict path, model job, privacy or network change.
-- Status doc: pending: section 7, under claim proposal, add: "'Accept all' leaves communication
-  and timing proposals with no quote, clock time, telephone number, account or file name for
-  one-by-one decisions (core/claims/guard.py), and the Claims table shows each proposed
-  claim's paragraph in a fold, open for those claims."
+- Status doc: applied 2026-12-17

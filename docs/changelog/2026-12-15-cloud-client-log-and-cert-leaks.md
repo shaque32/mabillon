@@ -32,7 +32,7 @@
     `tests/test_cloud.py`.
   - `tests/test_govdoc.py`'s guard against network imports in `core/` now allows exactly one:
     `ssl` in `core/llm/cloud.py`, for `tls_context()`; any other is still refused.
-- Where: PR #296
+- Where: main (#296, merged 2026-12-17)
 - Verified: new `tests/test_privacy_leaks.py` (10 tests, 11 cases; Linux, Python 3.13, anthropic 1.17.0,
   2026-12-15). On the old `cloud.py` the debug log case, the logger-level test and the certificate
   test fail, and pass with the fix (the info log case passed already: at INFO neither library
@@ -68,12 +68,4 @@
   proxy, certificate store and the inspecting-proxy limit, added as open limitation 5; no
   request bodies in logs; import-time file names and plain bundles from plain cases; bundle and
   Mabillon.log on the delete list; the byte-for-byte cloud test)
-- Status doc: pending: section 5 (External services), under the #68 line add: "The cloud client
-  trusts only the computer's own certificate store, never SSL_CERT_FILE or SSL_CERT_DIR, and uses
-  a proxy set in HTTPS_PROXY; the SDK's debug logging and its OpenTelemetry tracing are held
-  off, so no request body reaches the app's log or a trace (#296, `tests/test_privacy_leaks.py`)." Section 8, item 7 (Pilot support):
-  replace "Recent unexpected errors are kept in memory only, without messages; no log file." with
-  "Recent unexpected errors are kept in memory only, without messages. With no console, what
-  Mabillon prints goes to a Mabillon.log (on Windows Mabillon writes it, in
-  %LOCALAPPDATA%\Mabillon; the Mac app's launcher writes ~/Library/Logs/Mabillon.log): request
-  paths and error types, no case text (`tests/test_privacy_leaks.py`)."
+- Status doc: applied 2026-12-17

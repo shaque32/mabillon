@@ -29,7 +29,7 @@
   first-time examiner finishing the synthetic case alone, and a results sheet;
   `python -m eval.first_case_standin --inputs DIR --inputs-only` builds its synthetic pack.
   No product code changes.
-- Where: PR #295
+- Where: main (#295, merged 2026-12-15)
 - Verified: the walk passed all 10 steps locally (Linux container, Chromium 1243, 2026-12-15,
   main `5d9e6bf` plus this branch): 37 clicks, about 15 s with the stand-in. New
   `tests/test_first_case_standin.py` (3 tests) keeps the stand-in's scripted claims, assumptions
@@ -50,8 +50,4 @@
   covered by `tests/test_start_case.py`). Click counts are a baseline for the human first-case
   test, not a usability measure.
 - Affects: none (CI only; no capability, privacy, performance or customer-facing change)
-- Status doc: pending: section 10, after the CI paragraph's first sentence, add "A first-case
-  workflow (`first-case`, Ubuntu and Windows) walks an examiner's first case in headless
-  Chromium against the real screen with scripted model answers, from a new encrypted case to the
-  saved report and unlocking with the recovery key, from a source checkout and from the installed
-  copy on Windows and Mac (#295)."
+- Status doc: applied 2026-12-17

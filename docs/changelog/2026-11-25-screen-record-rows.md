@@ -70,7 +70,7 @@
     importer stores the sender text per message yet, so the source can print another name on a
     later message (a changed handle); a table row says only what the message's own row gives.
   - Message bubbles on the claim and evidence pages use the same time format.
-- Where: PR #277 (branch `claude/project-thread-4qhfdg`).
+- Where: main (#277, merged 2026-11-25)
 - Verified: `tests/test_screen_records.py` (51 tests, synthetic demo case, cloud container,
   2026-11-25): the time format and its fallbacks; times said as UTC, and headed so, where the
   phone's zone is unknown; the note naming only the zones of the phones its rows are from, and

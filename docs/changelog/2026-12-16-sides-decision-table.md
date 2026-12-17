@@ -42,7 +42,7 @@
   moves a verdict toward supported or contradicted. Cost (overseer, 2026-12-16): G2 under M4
   loses the written sender as well as the direction, so a13 D097 (gold contradicted) stays
   unproven; the accuracy thread had assumed "incoming".
-- Where: branch claude/project-thread-xzej2k (draft PR #325)
+- Where: main (#325, merged 2026-12-17)
 - Verified: tests/test_sides_table.py imports all 120 message combinations (direction columns
   x sender marks x To mark x sender in To) and 135 call combinations (direction columns x
   roled, one id, or role-less parties x both sides' marks), each row M1-M14 and C1-C12 met;
@@ -139,8 +139,4 @@
 - Affects: capabilities (sides and directions stored for some UFDR, Excel and AXIOM records
   change; more records carry direction unknown and are listed); no privacy or performance
   change; no customer-facing claim.
-- Status doc: pending: in "Importers (main)", add after the AXIOM entry: "Since 2026-12-16
-  (this PR) the UFDR, Cellebrite Excel and AXIOM importers (ufdr 0.4.4, cellebrite 0.4.4,
-  axiom 0.3.4) follow one side and direction table (docs/ingest/sides.md): a record whose
-  statements disagree is stored with direction unknown and no side, and listed; `mabillon
-  ufdr-check` 0.5.0 checks the same table."
+- Status doc: applied 2026-12-17
