@@ -64,14 +64,28 @@ class _Handler(BaseHTTPRequestHandler):
     refused_body_max = 64 * 1024
 
     def handle_one_request(self) -> None:
+        self._was_cut_off = False
         timer = threading.Timer(self.header_deadline, self._cut_off)
         timer.daemon = True
         self._header_timer = timer
         timer.start()
         try:
             super().handle_one_request()
+        except OSError:
+            if not self._was_cut_off:
+                raise
+            self.close_connection = True  # the cut connection: nothing to answer, nothing to log
         finally:
             timer.cancel()
+
+    def parse_request(self) -> bool:
+        """A request whose line or headers were cut off at the deadline is never answered: what
+        was read before the cut is not a request."""
+        parsed = not getattr(self, "_was_cut_off", False) and super().parse_request()
+        if getattr(self, "_was_cut_off", False):  # also when the cut came while reading headers
+            self.close_connection = True
+            return False
+        return parsed
 
     def _headers_read(self) -> None:
         timer = getattr(self, "_header_timer", None)
@@ -81,6 +95,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _cut_off(self) -> None:
         """Past the deadline: end the connection, so the read in hand returns and the screen
         answers the next request."""
+        self._was_cut_off = True
         try:
             self.connection.shutdown(socket.SHUT_RDWR)
         except OSError:

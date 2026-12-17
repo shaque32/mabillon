@@ -17,8 +17,11 @@
     a changed file cannot make an unlock use gigabytes of memory or run for minutes.
   - The screen drops a connection that sends nothing for 30 seconds, or whose request line and
     headers have not all arrived within 60 seconds however slowly they drip in, and answers a
-    refused request without waiting on a large or slow body (`ui/server.py`), so a program
-    without the screen key cannot hold the one-request-at-a-time screen. An upload that stalls that long is
+    refused request without waiting on a large or slow body (`ui/server.py`). Each connection
+    from a program without the screen key is bounded (a request cut at the deadline is never
+    answered or logged as an error), but the screen still answers one connection at a time, so
+    a program that keeps several slow connections queued can delay the examiner's screen by
+    minutes (pre-existing; a threaded reader would close it). An upload that stalls that long is
     treated as a browser that went away, not filed as a Mabillon error. The timeout covers
     reading a request only: an answer (a large download) is sent with none, and a connection
     that times out before its request line logs one plain line, not a traceback. Tightening is best
@@ -53,7 +56,8 @@
 - Open: a proxy password holding a space is not fully removed from a pause message. A cases
   folder the expert named is not made owner-only, and its older cases are not tightened, so
   other accounts may list or read them (the doc's owner-only sentence holds for Mabillon's own
-  folders and for every case and backup made from this version on). An examiner's own browser
+  folders and for every case and backup made from this version on; narrower wording is
+  proposed to Arsh, since he signed the sentence as it stands). An examiner's own browser
   (with the screen key) sending an upload slowly is still waited on, by design. A case used only from the command line, before the screen has ever started on this
   version, stays as an older version left it. Windows folder permissions are not changed; a cases folder placed outside the user's
   profile keeps the permissions of where it is (said in the doc). The SECURITY_PRIVACY.md proxy

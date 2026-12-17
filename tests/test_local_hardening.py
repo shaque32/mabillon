@@ -130,10 +130,12 @@ def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkey
         t.join(10)
 
 
-def test_a_request_that_drips_in_cannot_hold_the_screen(tmp_path, monkeypatch):
+def test_a_request_that_drips_in_cannot_hold_the_screen(tmp_path, monkeypatch, capsys):
     """A program that sends its request a byte at a time, never pausing long enough to trip the
     idle timeout, is cut off at the header deadline; a refused POST whose body drips in is
     answered without waiting for all of it."""
+    from core.support import errors as support_errors
+
     server = make_server(home=tmp_path / "cases", port=0)
     handler = server.RequestHandlerClass
     monkeypatch.setattr(handler, "timeout", 1)
@@ -156,8 +158,11 @@ def test_a_request_that_drips_in_cannot_hold_the_screen(tmp_path, monkeypatch):
             s.close()
 
     try:
+        support_errors.clear()
         for first in (
             b"GET /claims HTTP/1.1\r\nX-Slow: ",  # headers that never end
+            b"GET /claims HT",  # a request line that never ends
+            b"GET /",  # cut where the line would parse as an old HTTP/0.9 request
             b"POST /case/claims HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 60000\r\n\r\n",
         ):
             dripper = threading.Thread(target=drip, args=(first,), daemon=True)
@@ -172,6 +177,10 @@ def test_a_request_that_drips_in_cannot_hold_the_screen(tmp_path, monkeypatch):
             stop.set()
             dripper.join(5)
             stop.clear()
+        time.sleep(0.3)
+        err = capsys.readouterr().err
+        assert "Traceback" not in err and "unexpected error" not in err, err
+        assert support_errors.recent() == []  # a cut connection is not a Mabillon error
     finally:
         stop.set()
         server.shutdown()
