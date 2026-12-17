@@ -35,10 +35,11 @@
     `docs/ARCHITECTURE.md` and the `core/llm/cloud.py` and `core/casework/cloud.py` docstrings
     no longer say the key is the expert's own. A second set, approved by Arsh 2026-12-15 07:58Z after
     the privacy review: `docs/SECURITY_PRIVACY.md` limitation 2 tells the expert to pick "Only
-    this case" to keep the key sealed, a new limitation 5 says a key saved for every case on
+    this case" to keep the key sealed, a new limitation 6 says a key saved for every case on
     Windows is protected only by the user account (no DPAPI yet), and `docs/SUPPORT.md` no
     longer says Mabillon writes no log file (what it prints goes to Mabillon.log) and names the
-    key check.
+    key check. After #296 merged, its section 4 line says `cloud.json` is used when the
+    expert saves a key "for every case (or outside a case)" (same approval).
 - Where: PR #302
 - Verified: new `tests/test_key_sweep.py` plants one key and searches every output for it: a full
   cloud run of synthetic case01 through `eval/validation/hickman_run.py` that finishes (case

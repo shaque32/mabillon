@@ -36,7 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from core import encryption, paths, pipeline
 from core.db import OperationalError, apply_schema, connect
@@ -361,6 +361,7 @@ def import_upload(
 
     path = _place(case, upload, name)
     stored_sha: str | None = None  # the hash a committed source was stored under
+    left_out: list[dict[str, Any]] = []  # what the document reader left out, for the log
     try:
         if kind == "govdoc":
             from core.ingest.govdoc import PdfGovDocIngester
@@ -369,7 +370,8 @@ def import_upload(
             src = result.source
             stored_sha = src.sha256
             ocr = f", OCR on pages {list(result.ocr_pages)}" if result.ocr_pages else ""
-            summary = f"{len(result.paragraphs)} paragraphs{ocr}"
+            summary = f"{len(result.paragraphs)} paragraphs{ocr}{_left_out_words(result)}"
+            left_out = _left_out(result)
         else:
             from core.ingest.coverage import summary as coverage_summary
             from core.ingest.pick import report_importer
@@ -422,9 +424,32 @@ def import_upload(
             "original_name": original_name[:200],
             "copied_to": str(path.relative_to(case.folder)),
             "sha256": src.sha256,
+            **({"left_out": left_out} if left_out else {}),
         },
     )
     return Imported(src.id, shown, src.sha256, path, summary)
+
+
+def _left_out(result: Any) -> list[dict[str, Any]]:
+    """What the document reader left out of the paragraphs, page by page: header and footer
+    lines, then footnote marks (core/ingest/govdoc.py), for the import's audit-log entry."""
+    marks = set(result.marks)
+    return [
+        {"page": page, "text": text[:200],
+         "why": "footnote mark" if (page, text) in marks else "header or footer"}
+        for page, text in result.furniture
+    ]  # fmt: skip
+
+
+def _left_out_words(result: Any) -> str:
+    """'; 3 header or footer lines and 1 footnote mark left out (listed in the audit log)'."""
+    marks = len(result.marks)
+    lines = len(result.furniture) - marks
+    parts = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in
+             ((lines, "header or footer line"), (marks, "footnote mark")) if n]  # fmt: skip
+    if not parts:
+        return ""
+    return f"; {' and '.join(parts)} left out (listed in the audit log)"
 
 
 def _hide_name(case: Case, path: Path) -> Path:

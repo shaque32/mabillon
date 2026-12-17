@@ -1,10 +1,10 @@
 """Audit log (/log).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). A long technical table made
-scannable: the chain status as one line with a dot, the flags tool as one quiet panel, the
-filters as a row of segmented links, then the entries with the sequence number, time and action
-on one line each and the payload folded to a short monospace preview. On a phone each entry
-stacks into a few short lines instead of squeezing five columns.
+scannable: the chain status as one line with a dot, the filters as a row of segmented links,
+then the entries with the sequence number, time and action on one line each and the payload
+folded to a short monospace preview, and last the flags tool as one quiet panel. On a phone
+each entry stacks into a few short lines instead of squeezing five columns.
 """
 
 CSS = """
@@ -17,7 +17,9 @@ CSS = """
 .pg-log p.chainmeta { margin: 0 0 0 var(--s4); max-width: none; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
 
-/* The flags tool: count and how to flag, then the download on one line with its note */
+/* The flags tool, under the entries: count and how to flag, then the download on one line
+   with its note */
+.pg-log .logflags { margin-top: var(--s6); }
 .pg-log .logflags > p { margin: 0 0 var(--s3); color: var(--muted); }
 .pg-log .logflags > p strong { color: var(--ink); }
 .pg-log .logflags > p.short { margin-bottom: var(--s1); }

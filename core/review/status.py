@@ -57,6 +57,7 @@ from core.contracts import (
     Verdict,
     VerdictDecision,
 )
+from core.ingest.govdoc import page_break_note, whole_text
 from core.review import account_names, device_names
 from core.review import withheld as withheld_rationales
 from core.review.withheld import Withheld
@@ -429,7 +430,20 @@ def _where(conn: sqlite3.Connection, paragraph_id: str) -> tuple[str, str | None
     ).fetchone()
     if para is None:
         return "paragraph not found", None
-    return f"page {para[0]}, paragraph {para[2] if para[2] else '#' + str(para[1])}", para[3]
+    pages = sorted(
+        {r[0] for r in conn.execute(
+            "SELECT b.page FROM govdoc_paragraphs a JOIN govdoc_paragraphs b"
+            " ON b.govdoc_id = a.govdoc_id AND b.para_no = a.para_no WHERE a.id = ?",
+            (paragraph_id,),
+        )}
+    )  # fmt: skip
+    # a paragraph across a page break names every page it is printed on
+    on = f"pages {pages[0]} to {pages[-1]}" if len(pages) > 1 else f"page {para[0]}"
+    where = f"{on}, paragraph {para[2] if para[2] else '#' + str(para[1])}"
+    note = page_break_note(conn, paragraph_id)  # shown on the claim page and in the report
+    if note:
+        where += f" ({note})"
+    return where, whole_text(conn, paragraph_id)  # all of it, across a page break
 
 
 def claim_name(conn: sqlite3.Connection, claim_id: str, paragraph_id: str) -> str:

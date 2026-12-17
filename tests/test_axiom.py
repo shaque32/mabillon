@@ -587,7 +587,7 @@ def test_a_hit_marked_forwarded_is_marked_with_its_original_author_as_written(tm
     assert _codes(s)["forwarded"]
     payload = json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
     assert payload["forwarded_records"] == {"forwarded": [mid]}
-    assert payload["importer_version"] == "0.2.1"
+    assert payload["importer_version"] == "0.3.3"
     # never credited to the forwarder: the note names the author as the extraction's text
     assert forwarded.record_note_text(conn, mid, "forwarded") == (
         'Forwarded: shown as sent by whoever forwarded it; the extraction names "Jo (old #)" as '
@@ -713,9 +713,9 @@ def test_a_check_on_quoted_words_rests_on_the_copy_and_is_inconclusive(tmp_path)
 
 def test_the_report_names_the_axiom_importer_version(tmp_path):
     conn, _s = _fwd_case(tmp_path, "xml", **{"Quoted Message": "SYNTHETIC hi"})
-    assert axiom.IMPORTER_VERSION == "0.2.1"
+    assert axiom.IMPORTER_VERSION == "0.3.3"
     html_ = render_report(conn)
-    assert "axiom 0.2.1</td>" in html_
+    assert "axiom 0.3.3</td>" in html_
 
 
 @pytest.mark.parametrize("ext", ["xml", "xlsx"])
@@ -845,3 +845,22 @@ def test_an_sms_copy_never_creates_or_seeds_its_quoted_senders_thread(tmp_path, 
     assert threads[alice_tid] == (alice_loc, "Alice")
     assert threads[bob_tid] == (bob_loc, "Bob")
     assert len(threads) == 2
+
+
+@pytest.mark.parametrize("ext", ["xml", "xlsx"])
+def test_a_recipient_cell_naming_no_one_readable_stores_no_receivers(tmp_path, ext):
+    """F1 of the scored import check, through AXIOM: the recipient cell is only the owner's
+    mark, so the chat's members (one the sender written without +1) are never its receivers,
+    and the mark still says the phone received it."""
+    hit = _msg(
+        "SYNTHETIC agreed",
+        "3/10/2026 3:00:00 PM",
+        sender="+19198887386",
+        sender_name="Two",
+        to="(owner)",
+        **{"Chat ID": "c1", "Participants": "+15550100001 (owner)\n9198887386 Two"},
+    )
+    path = _both(tmp_path, [("Native Messages", [hit])])[0 if ext == "xml" else 1]
+    conn, _s = _import(path)
+    assert conn.execute("SELECT COUNT(*) FROM message_recipients").fetchone() == (0,)
+    assert conn.execute("SELECT direction FROM messages").fetchone() == ("incoming",)
