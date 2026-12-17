@@ -24,7 +24,8 @@
   and labels (no model call, $0, recount tool in baker/validation/coverage-recount, cloud
   container Linux x86_64, 2026-12-15), main `87153df` against this branch: v5 (150 claims),
   Android 13 (150) and iOS 15 (106) unchanged in rows, tiers and verdicts; checked SUPPORTED
-  turned UNPROVEN: 0 on each; 0 false Supported and 0 false Contradicted. `make eval` on the
+  turned UNPROVEN: 0 on each; 0 false Supported and 0 false Contradicted. Re-run 2026-12-17 after merging main `34a5f70`
+  (this change renumbered filler 20): again unchanged, 0 false. `make eval` on the
   same container and date, main and branch identical: case01 model-free 1.00 (PASS, 0 false
   supported), unreviewed 0.70 (report only), hostile PASS, case02 aggregate 0.90 with 0 false
   supported. Model-free pipeline on case03 to case06, main and branch: no verdict changes
