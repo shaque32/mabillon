@@ -81,7 +81,7 @@ or is only reported in a changelog entry or project record, it says so.
   #300); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
   `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
-  pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #254, 0.2.1 #299); reproducibility bundle format
+  pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
   1.3.0 (`core/bundle/export.py`, #299); validation scorer 1.7.0
   (`eval/validation/score_hickman.py`; 1.4.0 #259, 1.4.1 #262, 1.5.0 #263, 1.6.0 #271, 1.7.0
   decided recall and the always-Unproven baseline on the card, `--plan v5|v6` bars, #294);
@@ -659,13 +659,13 @@ examiner's phone time zone (#253); every model job on the case's model and Fast 
 setup (#254); filler reads six more claim shapes and the caller check (#255); stay local for a
 minor and sexual conduct (#256); sender check and part-quote guard (#257); validation v4
 tooling (#259).
-Merged 2026-11-16 to 2026-11-26: fillers 10 to 15 (#261, #263, #265, #273, #279, #282); scorer
+Merged 2026-11-16 to 2026-11-26: fillers 10 to 14 (#261, #263, #265, #273, #279); scorer
 1.4.1 to 1.6.0 (#262, #263, #271); LEAPP importer (#264, #268, #274); app design system on one
 token block (#266); app color tokens: navy accent, green only for earned support (#276);
 validation driver for two phones, its call-log guard and coverage probe (#267, #269, #272); rule
 packs and traps, eval only (#260, #270); rules 0.6.0 (#275); review screen rows (#277); site
 wording (#278, #281).
-Merged 2026-12-05 to 2026-12-17: fillers 16 to 18 (#283, #285, #287); gate 9 re-scoped and met
+Merged 2026-12-05 to 2026-12-17: fillers 15 to 18 (#282, #283, #285, #287); gate 9 re-scoped and met
 (#284, #286); rules 0.7.0 (#288); claim page and screen wording (#280, #290, #291, #292, #293,
 #306, #309, #310); scorer 1.7.0 and the closed-case protocol (#294); first-case walk in CI (#295,
 #315); CI test parts and job limit (#313, #314); cloud client leak fixes (#296); Cellebrite and
@@ -677,7 +677,7 @@ Closed without merging: #238 and #239 (the counsel review actor and counsel guid
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-17: #289 (contracts and schema 0.10.0), #302 (cloud key once for every case),
-#303, #311 and #312 (filler 19 changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
+#303, #311 and #312 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
 0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0),
 #326 (local hardening); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
 eval only), #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
@@ -867,7 +867,7 @@ cannot be checked from code).
 
 ## 12. Customer-facing claims
 
-Rows 1, 2 and 8 re-checked 2026-12-17 on main `45ffb96` (rules 0.7.0); rows 2 and 6 carry the site wording of 2026-11-25 (#278, #281). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
+Rows 1, 2, 6 and 8 re-checked 2026-12-17 on main `45ffb96` (rules 0.7.0); rows 2 and 6 carry the site wording of 2026-11-25 (#278, #281). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
 "Mabillon tests the government's specific claims; versioned rules decide verdicts; nothing is
 supported until your expert accepts it; runs locally with no network calls."
 Since #101 the last clause needs the opt-in qualifier for cloud cases; use row 6's safe wording.
