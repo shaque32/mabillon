@@ -307,3 +307,29 @@ def test_names_written_in_the_paragraph_in_the_same_script_are_kept():
     ex, _ = extractor(_claims(*kept, span="sent"))
     assert [c.text for c in ex.extract([para])] == kept
     assert ex.drops == []
+
+
+# ---------------------------------------------------------------- Claude duet review of #305
+
+
+def test_a_quote_that_is_only_part_of_a_word_is_dropped():
+    """A quote matched inside a longer word: "no" from "not now" reverses the meaning, and
+    "ok" from "okay" (Claude duet review on 05de8a4). Whole words of a longer quote are kept."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:11",
+            "text": '11. PETROV wrote "not now" and "okay" to REYES, then "u got the stuff?"',
+        }
+    )
+    kept = 'PETROV wrote "u got the" to REYES.'
+    ex, _ = extractor(
+        _claims(
+            'PETROV wrote "no" to REYES.',
+            'PETROV wrote "ok" to REYES.',
+            'PETROV wrote "kay" to REYES.',
+            kept,
+            span="PETROV wrote",
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3

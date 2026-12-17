@@ -34,15 +34,20 @@
   name is any word with an upper-case letter in any script ("Émile", "Иван", inner capitals as
   in "iMessage"), with claim and paragraph NFKC-normalized before comparing. On the same 1,026
   proposals it drops the same 4 and nothing more.
+  After the Claude duet review: (1) matches a quote only as whole words, never as the inside of
+  a longer word ("no" is not in "not now", "ok" is not in "okay"); on the same 1,026 proposals
+  it still drops 0.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 88 passed,
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 89 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
   kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.
   `make eval` identical to main apart from the build's dirty flag (claim proposal is not on
   the eval's scored path). No model call, $0. Cloud container, Linux x86_64, 2026-12-15.
-- Open: unmeasured. v1.1 has not been run on any document; whether it meets bars B1-B6 is
+- Open: the name check reads only words with an upper-case letter, so an invented lower-case
+  app name or handle without "@" ("via signal from dave"), or a name in a script with no letter
+  case, is not checked (Claude duet and Grok notes; follow-up after the re-measure). Unmeasured: v1.1 has not been run on any document; whether it meets bars B1-B6 is
   measured once, on the sealed re-measure set, after the reader fix (#300) and the Accept all
   guard (#301) merge, with Arsh's separate spend OK. case03-06 are spent for B3-B6. The guard
   (#301) stays the code-side protection whatever the prompt does. Wording caveats from the

@@ -61,14 +61,22 @@ _DOUBLE_MARKS = re.compile(r"[\"“”]")
 
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every quoted span in the claim appears in the paragraph character for character
-    (line breaks, spacing and apostrophe style aside, and the case of its first letter, which a
-    claim opening on the quote capitalizes): a claim never quotes words the document did not
-    write. Double quotes must pair up (an unclosed quote fails), and a single-quoted span of
-    three or more words is checked too."""
+    and as whole words, never as the inside of a longer word (line breaks, spacing and
+    apostrophe style aside, and the case of its first letter, which a claim opening on the
+    quote capitalizes): a claim never quotes words the document did not write. Double quotes
+    must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
+    checked too."""
     para = _plain(paragraph)
 
     def found(q: str) -> bool:
-        return q in para or (q[:1].swapcase() + q[1:]) in para
+        # whole words only: "no" is not in "not now", "ok" is not in "okay" (Claude duet
+        # review on #305); an edge that is not a letter or digit needs no boundary
+        def at_word_edges(v: str) -> bool:
+            head = r"(?<!\w)" if v[:1].isalnum() or v[:1] == "_" else ""
+            tail = r"(?!\w)" if v[-1:].isalnum() or v[-1:] == "_" else ""
+            return re.search(head + re.escape(v) + tail, para) is not None
+
+        return at_word_edges(q) or at_word_edges(q[:1].swapcase() + q[1:])
 
     if len(_DOUBLE_MARKS.findall(text)) % 2:
         return False
