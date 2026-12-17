@@ -13,7 +13,7 @@
   them, so a pack is re-run with its found traps written in before it is signed), and the
   harness CLI runs several claim sets together and prints one sign-off card per guard
   (`--claims`, `--cards`). Second step of `baker/plans/rule-drafting.md`.
-- Where: PR #270 (branch claude/project-thread-zweeky)
+- Where: main (#270, merged 2026-11-20)
 - Verified: `pytest tests/test_rulepacks.py` (51 tests) on 2026-11-18 in a Linux cloud
   container (4-core Intel Xeon at 2.10 GHz, Python 3.13; machine model not recorded,
   unverified). Harness on the drafted pack, same container and date, reference and blind sets

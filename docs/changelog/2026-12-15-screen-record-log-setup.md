@@ -48,8 +48,7 @@
     form inside the fold returns to `/setup?claims=1`, which draws the table open at the row; the page view is stored as a view of `/setup`, as
     before, with `claims` left out of it.
     A proposed claim, or any running job (the page reloads itself then), keeps the table in view.
-- Where: PR #310 (branch `claude/project-thread-4qhfdg`, built on main 87153df and merged with main 4689d92 on 2026-12-16,
-  after the Timeline and Gaps change #291 and the ease-of-use change #293).
+- Where: main (#310, merged 2026-12-17)
 - Verified: `tests/test_screen_log_words.py` (59 tests, synthetic demo case, cloud container,
   2026-12-15): each sentence against its payload; a claim id with colons read out of an
   evidence id and a verdict id; counsel's acceptance worded as counsel's; a format check's

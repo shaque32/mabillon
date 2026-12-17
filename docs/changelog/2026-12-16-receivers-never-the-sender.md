@@ -44,7 +44,7 @@
   an absence of texts to the owner passing); F2 stored the owner as a receiver of the owner's own
   message, which could add it to counts of messages the owner received if a check reads
   receivers without direction.
-- Where: PR #322 (branch claude/project-thread-4h12hj)
+- Where: main (#322, merged 2026-12-16)
 - Verified: tests/test_import_traps.py rebuilds each shape from the locators the run named
   (synthetic only): F1 with the owner-only `To` and with no `To`, F2, the TikTok marks, a
   service id with no Source on a message and a call, the Threema chat, and the same rows through
@@ -78,6 +78,4 @@
   designed; LEAPP's voicemail side is PR L.
 - Affects: capabilities (receivers stored for some messages change; direction unknown on a
   self-contradicting owner mark); no privacy or performance change; no customer-facing claim.
-- Status doc: pending: under the UFDR / Cellebrite / AXIOM import rows, add "a message's sender
-  is never stored among its receivers; a To naming no one readable stores none (cellebrite
-  0.4.3, ufdr 0.4.3, axiom 0.3.3)".
+- Status doc: applied 2026-12-17

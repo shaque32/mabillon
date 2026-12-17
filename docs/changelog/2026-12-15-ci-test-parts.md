@@ -12,7 +12,7 @@
   part passed, all parts collected the same suite, and together they ran every collected test
   exactly once. No test is dropped, skipped or changed; a plain `make test` / `make check`
   runs everything as before. `docs/MERGING.md` says the last job is part of a green `checks`.
-- Where: PR #314 (branch `claude/project-thread-vkvt53`).
+- Where: main (#314, merged 2026-12-15)
 - Verified: `tests/test_pytest_shard.py` (27 tests): every split gives each file exactly one
   part, the same whatever the collection order; a file with no time counts as the median; the
   check catches a missing part, a test run twice or in no part, a kept test that did not run, a
@@ -32,7 +32,4 @@
   to copy in when it does. Each part pays its own setup (about 1 minute on Windows) and collection (about 15 s).
 - Affects: performance (CI wall time only). No capability, verdict path, model, privacy or
   network use, benchmark or customer-facing claim changes.
-- Status doc: pending: in "CI (GitHub Actions `checks`, ...)" (the paragraph after the eval
-  table), after "runs the same `make check` on every push" add ", with the tests split by test
-  file into parts that run at once (4 on Windows, 2 on Ubuntu) and a last job that checks the
-  parts together ran every collected test exactly once (#314)".
+- Status doc: applied 2026-12-17
