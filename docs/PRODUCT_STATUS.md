@@ -12,7 +12,7 @@ or is only reported in a changelog entry or project record, it says so.
   each PR's merge date from GitHub. It did not re-run `make check` or `make eval` (section 10 is
   still the 2026-11-08 run), did not re-run any timing, benchmark or validation figure (each is
   marked reported, with its hardware and date), and re-checked line numbers only in section 12
-  rows 1, 2 and 8.
+  rows 1, 2, 6 and 8.
 - **Source labels:** **main** (merged, checked in code), **open PR #N** (not merged),
   **reported** (a run recorded in a changelog entry or project record, not re-run here),
   **unverified** (built or claimed, not measured).
@@ -376,9 +376,9 @@ false supported on synthetic case01. Neither has been self-hosted or repeat-chec
 |---|---|---|---|---|---|---|
 | Opus 5.5 medium (prompt v1.1) | 85% (95% with the #69 fix, replayed offline) | 0 | 26 min (493 calls, 3.2 s each) | $7.83 | Anthropic API | 2026-10-15 |
 | Opus 5.5 medium, cloud prompt v1.2 | 95% | 0 | 29 min (493 calls, 3.5 s each) | $8.16 | Anthropic API | 2026-10-20 |
-| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 | 14.3 min audit only (242 calls; claim proposal of 67 s not included) | $4.21 audit only | Anthropic API, from a cloud container | 2026-12-06 |
+| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% (reported) | 0 (reported) | 14.3 min audit only (242 calls; claim proposal of 67 s not included) | $4.21 audit only | Anthropic API, from a cloud container | 2026-12-06 |
 | Sonnet 5.5 medium (prompt v1.0) | 80% | 0 | 16 min | $2.84 | Anthropic API | 2026-10-14 |
-| Qwen3-14B Q4_K_M, no sheet (model fills the assumptions) | not scored (2 contradicted, 3 supported, 15 unproven) | not scored | 3 h 31 min audit only (claim proposal of 9 min 26 s not included) | $0 | MacBook Air M4, 24 GB | 2026-12-07 |
+| Qwen3-14B Q4_K_M, no sheet (model fills the assumptions) | not scored (2 contradicted, 3 supported, 15 unproven; reported) | not scored | 3 h 31 min audit only (claim proposal of 9 min 26 s not included; reported) | $0 | MacBook Air M4, 24 GB | 2026-12-07 |
 
 Opus case01 detail: key evidence surfaced for 35% of claims that need it; 6 of 14 such claims
 were ready for the expert. In the 2026-10-20 Opus v1.2 case01 run, 374 labels were dropped: 373
@@ -728,7 +728,8 @@ PRs, never merged.
    message is an iMessage or an SMS; the report and claim page say so on each claim resting on
    them (#155). Each source's format notice says whether its format and version were tested
    (#145, section 8 item 1).
-4. **Local runtime per case unknown on current code** (section 7). **The local 14B's stance
+4. **Local runtime per case rests on one timed run** (section 7): one synthetic case01 run on
+   2026-12-07 (MacBook Air M4, 24 GB, main `39e3fa8`; reported), not repeated or timed on Windows. **The local 14B's stance
    labels miss the signed bars:** on the signed set with v1.1, the prompt on main (Arsh's Mac,
    macOS 15.6.1 arm64, `eee8d15`, 2026-10-19), its contradicts precision is 58% (11 of 19, bar 90%) and
    it shows 6 moved traps as supports. Since rules 0.3.0 (#98) a model's "contradicts" never makes
