@@ -1,4 +1,4 @@
-## 2026-12-17: Local hardening: owner-only case folders, capped key derivation, no screen key or proxy login in output (#PR)
+## 2026-12-17: Local hardening: owner-only case folders, capped key derivation, no screen key or proxy login in output (#326)
 - Changed: the second part of the privacy validation (plan: `baker/plans/validate-privacy.md`
   in the project files), the local follow-up to #296.
   - Case folders, their `inputs/` and backups are made 0700, and imported copies 0400, on a Mac
@@ -25,7 +25,7 @@
   - `docs/SECURITY_PRIVACY.md` gets the last sentence of Arsh's approved edit 3 (owner-only case
     folders and backups on a Mac or Linux; Windows protected by the user folder's
     permissions), held back in #296 until this PR made it true.
-- Where: branch claude/project-thread-413trd
+- Where: PR #326
 - Verified: `tests/test_local_hardening.py` (Linux, Python 3.13, 2026-12-17): every screen route
   refuses a request without the launch cookie; a stalled connection is dropped; folder, input,
   key-file and backup modes; a costlier key file is refused unread; the recovery key and a saved
@@ -45,4 +45,4 @@
   cannot read an open case (`ui/screen_key.py`, #215)." add: "On a Mac or Linux, case folders,
   their inputs and backups are owner-only (0700, inputs 0400, case.key 0600); a key file asking
   for costlier key derivation than Mabillon writes is refused unread; the screen drops a
-  connection idle for 30 seconds (#PR, `tests/test_local_hardening.py`)."
+  connection idle for 30 seconds (#326, `tests/test_local_hardening.py`)."
