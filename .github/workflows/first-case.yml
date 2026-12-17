@@ -72,7 +72,7 @@ jobs:
           server=$!
           status=0
           python packaging/first_case_ui.py --base http://127.0.0.1:8770 \
-            --inputs "$RUNNER_TEMP/fc/inputs" --expect-pause --out "$out" || status=$?
+            --inputs "$RUNNER_TEMP/fc/inputs" --expect-pause --claims 20 --out "$out" || status=$?
           kill "$server" 2>/dev/null || true
           echo "--- stand-in screen log (last 40 lines)"
           tail -n 40 "$out/standin.log"

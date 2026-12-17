@@ -91,10 +91,17 @@ class Walk:
     """The browser page, with the counts a step reports."""
 
     def __init__(
-        self, page: Page, base: str, inputs: Path, shots: Path | None, expect_pause: bool
+        self,
+        page: Page,
+        base: str,
+        inputs: Path,
+        shots: Path | None,
+        expect_pause: bool,
+        claims: int | None = None,
     ) -> None:
         self.page, self.base, self.inputs, self.shots = page, base, inputs, shots
         self.expect_pause = expect_pause  # the stand-in pauses the first audit once
+        self.claims = claims  # how many claims the case's AI must propose, when known
         self.recovery_key = ""  # as shown once when the case was made
         self.review_url = ""  # the claim the review step confirmed
         self.problems: list[str] = []
@@ -267,25 +274,36 @@ def step_claims(w: Walk) -> None:
     w.wait_for("/setup", lambda b: "is proposing claims" not in b, 300, "claim proposal")
     proposed = w.page.locator("form[action='/claims/accept_all']")
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
-    m = re.search(r"Accept all (\d+) proposed claims?", w.text())
-    need(m, "the Accept all button does not say how many claims it accepts")
-    w.submit(proposed)
-    # Accept all leaves a communication or timing claim that names no record of its own (no
-    # quote, clock time, number, account or file name) for the examiner, with a plain note.
-    held = re.search(r"(\d+) left for you to decide one by one", w.text())
-    if held:
-        w.says("Accept it as written, edit it, or remove it.")
-        for _ in range(int(held.group(1))):
-            accept = w.page.locator(
-                "form[action='/claim/edit']:has(button[name=status][value=accepted])"
-            ).first
-            need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
-            w.reveal(accept)
-            w.submit(accept)
+    # Every proposed claim, including any Accept all leaves for the examiner: a communication
+    # or timing claim that names no record of its own (no quote, clock time, number, account
+    # or file name) waits to be decided one by one (core/claims/guard.py).
+    listed = proposed.locator("input[name=claims]").get_attribute("value") or ""
+    total = len([c for c in listed.split(",") if c])
+    if w.claims is not None:
+        need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
+    one_by_one = total
+    if proposed.locator("[type=submit]").count():
+        m = re.search(r"Accept all (\d+) proposed claims?", w.text())
+        need(m, "the Accept all button does not say how many claims it accepts")
+        w.submit(proposed)
+        held = re.search(r"(\d+) left for you to decide one by one", w.text())
+        one_by_one = int(held.group(1)) if held else 0
+        if held:
+            w.says("Accept it as written, edit it, or remove it.")
+        need(int(m.group(1)) + one_by_one == total, "Accept all and the held claims miscount")
+    else:  # every one is held: there is no Accept all button, only the note
+        w.says("no record of")
+    for _ in range(one_by_one):
+        accept = w.page.locator(
+            "form[action='/claim/edit']:has(button[name=status][value=accepted])"
+        ).first
+        need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
+        w.reveal(accept)
+        w.submit(accept)
     need("proposed (model)" not in w.text(), "a proposed claim is still waiting after Accept all")
     w.step.notes.append(
-        f"{m.group(1)} claims proposed and accepted"
-        + (f", {held.group(1)} of them one by one" if held else "")
+        f"{total} claims proposed and accepted"
+        + (f", {one_by_one} of them one by one" if one_by_one else "")
     )
 
 
@@ -457,6 +475,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the server pauses the first audit (stand-in --cloud-pause-after): resume it",
     )
+    p.add_argument(
+        "--claims",
+        type=int,
+        help="how many claims must be proposed, held ones included (the stand-in proposes the"
+        " 20 signed claims in eval/gold/case01/gold.jsonl)",
+    )
     p.add_argument("--chrome", action="store_true", help="use this machine's Google Chrome")
     p.add_argument("--executable", help="a Chromium binary to use instead of Playwright's own")
     a = p.parse_args(argv)
@@ -471,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.set_default_timeout(30_000)
         page.goto(launch)
-        w = Walk(page, a.base, a.inputs, a.out, a.expect_pause)
+        w = Walk(page, a.base, a.inputs, a.out, a.expect_pause, a.claims)
         try:
             for name in STEPS[: STEPS.index(a.until) + 1]:
                 w.run(name, STEPS_BODY[name])

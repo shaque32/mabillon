@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO
 from xml.parsers import expat
 
@@ -47,7 +47,9 @@ from core.encryption import open_input
 from core.ingest import ufdr
 from core.ingest.cellebrite_common import is_forwarded_label
 
-CHECK_VERSION = "0.3.0"
+# 0.4.0: an incoming call whose Type or Status says it was not answered is checked as missed.
+# 0.4.2: a message whose owner marks disagree for its sender is checked as direction unknown.
+CHECK_VERSION = "0.4.2"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -98,6 +100,7 @@ _ISO = re.compile(
 _TIMESPAN = re.compile(r"(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?")
 _SHAPE_WORDS = {"t", "z", "am", "pm", "utc", "gmt"}
 _TRUE = {"true", "1", "yes"}
+_FALSE = {"false", "0", "no"}
 
 
 # ---------------------------------------------------------------- content-free strings
@@ -159,6 +162,11 @@ class _Frame:
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
     # attachment names and MIME types as written
     att_written: list[tuple[str, str | None]] = field(default_factory=list)
+    # each attachment's (name, path, file id, MIME type) as read, to resolve its name and file
+    # as the importer does (held copies)
+    att_full: list[tuple[str | None, str | None, str | None, str | None]] = field(
+        default_factory=list
+    )
     entries: list[str] = field(default_factory=list)
     user_ids: list[str] = field(default_factory=list)  # UserID entries, for a UserAccount
     msg_seen: Counter[str] = field(default_factory=Counter)
@@ -175,6 +183,9 @@ class _Frame:
     embedded_seen: int = 0
     embedded_said: list[tuple[object, ...]] = field(default_factory=list)  # _said() of each
     labels: list[str] = field(default_factory=list)  # Labels values, and MessageExtraData's
+    # (holder, identifier, says owner) of each party with an identifier and IsPhoneOwner written
+    # true or false (not empty), for the owner-marks ruling
+    marks: list[tuple[str, str, bool]] = field(default_factory=list)
 
 
 @dataclass
@@ -213,16 +224,28 @@ class MessageRec:
     sender_ident: str | None = None
     recipient_idents: list[str] = field(default_factory=list)
     att_written: tuple[tuple[str, str | None], ...] = ()  # sorted (name, MIME), as written
+    ident: str | None = None  # the Identifier field (message id, GUID or content:// row)
+    # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
+    # importer's _kind reads it)
+    kind: str = ""
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
+    marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
     # carved, and decoding confidence stated and not High: the marks the importer flags
     recovery: tuple[bool, bool] = (False, False)
+    att_full: list[tuple[str | None, str | None, str | None, str | None]] = field(
+        default_factory=list
+    )
+    # each attachment as (name, its file's path in the package or None, MIME type), the name
+    # read as the importer reads it: the stated name, else the file name of its path ("" when
+    # it has neither), set when the read ends
+    att_resolved: tuple[tuple[str, str | None, str | None], ...] = ()
 
 
 @dataclass
@@ -232,6 +255,8 @@ class CallRec:
     ts_raw: str | None
     duration_raw: str | None
     direction: str | None  # Direction, else Type, as written
+    # Type and Status as written (either can say an incoming call was not answered)
+    answered: tuple[str | None, str | None]
     sender: str | None
     recipient: str | None
     state: str | None
@@ -250,6 +275,9 @@ class Tally:
 
     def __init__(self, members: set[str]) -> None:
         self.members = members  # lowercased package member paths, for attachment files
+        # SHA-256 of each package file an attachment of a held copy or its kept message names,
+        # read by run() from the package itself (lowercased member path -> hex digest)
+        self.file_digests: dict[str, str] = {}
         self.path: list[str] = []
         self.attr_stack: list[dict[str, str]] = []
         self.frames: list[_Frame] = []
@@ -293,6 +321,8 @@ class Tally:
         self.related_records: dict[str, tuple[str, tuple[object, ...]]] = {}
         # what each chat (or copied chat) says around its messages: app, id, name, participants
         self.chat_context: dict[str, tuple[object, ...]] = {}
+        # each chat's members with IsPhoneOwner written true or false: (identifier, says owner)
+        self.chat_marks: dict[str, tuple[tuple[str, bool], ...]] = {}
         self._capture: tuple[_Frame, str, list[str]] | None = None
         self._label: tuple[_Frame, list[str]] | None = None  # a Labels value being read
         self._item: list[str] | None = None
@@ -505,6 +535,9 @@ class Tally:
             # name and MIME type as written: the importer stores both for the record
             written = _first_raw(f.fields, ATT_NAME) or ""
             parent.att_written.append((written, _first_raw(f.fields, ufdr.ATT_MIME_FIELDS)))
+            parent.att_full.append(
+                (name, path, f.attrs.get("file_id"), _first_raw(f.fields, ufdr.ATT_MIME_FIELDS))
+            )
             return
         if parent is not None and holder == "messageextradata":
             # labels the importer reads to mark its message forwarded
@@ -525,8 +558,11 @@ class Tally:
             name = _text(f.fields.get("name"))
             if ident is not None or name is not None:
                 role = (_text(f.fields.get("role")) or "").lower()
-                owner = (_text(f.fields.get("isphoneowner")) or "").lower() in _TRUE
+                said = (_text(f.fields.get("isphoneowner")) or "").lower()
+                owner = said in _TRUE
                 parent.parties.setdefault(holder, []).append((ident, name, role, owner))
+                if ident is not None and (owner or said in _FALSE):
+                    parent.marks.append((holder, ident, owner))
             return
         if f.embedded:
             # part of what its message says; a record of its own only to its copies
@@ -539,6 +575,7 @@ class Tally:
         if f.locator is None:
             return
         if f.type == "Chat":
+            self.chat_marks[f.locator] = tuple((i, o) for h, i, o in f.marks if h == "participants")
             self.chat_context[f.locator] = (
                 _first_raw(f.fields, ("source",)),
                 _first_raw(f.fields, ufdr.CHAT_ID_FIELDS),
@@ -628,6 +665,11 @@ class Tally:
             state=_state(f),
             att_refs=list(f.attachments),
             att_written=tuple(sorted(f.att_written, key=repr)),
+            att_full=list(f.att_full),
+            ident=_text(f.fields.get("identifier")),
+            kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
+            .strip()
+            .lower(),
             body_written=body is not None,
             parties_written=(
                 tuple((p[0], p[1], p[3]) for p in senders),
@@ -641,6 +683,7 @@ class Tally:
             meta_written=tuple(
                 _first_raw(f.fields, (n,)) for n in ("source", "direction", "folder", "status")
             ),
+            marks=tuple(f.marks),
         )
 
     def _finish(self) -> None:
@@ -654,6 +697,13 @@ class Tally:
                 1 for (named, _p, _f), p in zip(x.att_refs, paths, strict=True) if named or p
             )
             x.attachment_files = sum(1 for p in paths if p and _member(p) in self.members)
+            resolved = []
+            for name, path, fid, mime in x.att_full:
+                p = path or (self.tagged_paths.get(fid) if fid else None)
+                n = name or (PurePosixPath(p.strip().replace("\\", "/")).name if p else "")
+                member = _member(p) if p and _member(p) in self.members else None
+                resolved.append((" ".join(n.splitlines()).strip(), member, mime))
+            x.att_resolved = tuple(resolved)
 
     def _call(self, f: _Frame) -> None:
         if f.locator is None:
@@ -672,6 +722,7 @@ class Tally:
             ts_raw=_first_raw(f.fields, CALL_TS),
             duration_raw=_text(f.fields.get("duration")),
             direction=_text(f.fields.get("direction")) or _text(f.fields.get("type")),
+            answered=(_text(f.fields.get("type")), _text(f.fields.get("status"))),
             sender=(frm[0][0] or frm[0][1]) if frm else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
@@ -779,6 +830,89 @@ def iso_utc(raw: str | None) -> str | None:
     except ValueError:  # '2026-02-30T...': not a real time; the importer lists it, unread
         return None
     return dt.isoformat().replace("+00:00", "Z")
+
+
+# Call statuses that say an incoming call was never answered, read separately from the
+# importer (core/ingest/cellebrite_common.py, stated_call_direction): the Status as written,
+# lower case with spaces, dashes and underscores removed, must start with one of these.
+_UNANSWERED_STATUS = (
+    "missed",
+    "rejected",
+    "declined",
+    "notestablished",
+    "unanswered",
+    "notanswered",
+    "noanswer",
+)
+
+
+_NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+
+
+# What an Incoming call's Type and Status may say for it to stay an answered incoming call,
+# read separately from the importer: an allow-list, so any other value states no direction.
+_CONNECTED_WORDS = frozenset(
+    {"incoming", "received", "established", "answered", "connected", "accepted"}
+)
+
+
+_CALL_WORDS = {
+    "incoming": "incoming",
+    "received": "incoming",
+    "outgoing": "outgoing",
+    "dialed": "outgoing",
+    "dialled": "outgoing",
+    "missed": "missed",
+}
+
+
+# A call's kind written where a direction may be ('Voice', 'Video'), read separately from the
+# importer: skipped, it neither states nor contradicts a direction.
+_CALL_KIND_WORDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
+def _squeeze(v: str) -> str:
+    return re.sub(r"[\s_\-]+", "", v.lower())
+
+
+_CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
+
+
+def call_direction(x: CallRec) -> str | None:
+    """The direction a call's Direction, Type and Status state together, read separately from
+    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped.
+    Outgoing beside Incoming or Received states none (they disagree); Outgoing otherwise is
+    outgoing whatever its status. Missed, or Incoming with a status saying missed, declined or
+    never connected, is missed, unless a value says it connected (established, answered,
+    connected or accepted, not answered elsewhere): then none. Incoming blocked, sent to
+    voicemail or answered elsewhere, or with any value not in `_CONNECTED_WORDS`, states none.
+    None when nothing states one."""
+    written = [x.direction, *x.answered]
+    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
+    squeezed = [_squeeze(v) for v in values]
+    if "outgoing" in said:
+        return None if "incoming" in said else "outgoing"
+    connected = any(
+        v.startswith(_CONNECTED_PREFIXES) and not v.startswith(_NOT_PUT_THROUGH) for v in squeezed
+    )
+    if "missed" in said or (
+        "incoming" in said and any(v.startswith(_UNANSWERED_STATUS) for v in squeezed)
+    ):
+        return None if connected else "missed"
+    if "incoming" not in said:
+        return None
+    others = [v for v, d in zip(squeezed, said, strict=True) if d != "incoming"]
+    if any(v.startswith(_NOT_PUT_THROUGH) for v in others):
+        return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
+    if any(v not in _CONNECTED_WORDS for v in others):
+        return None  # a status or type not read as connected (Grok review on #297)
+    return "incoming"
 
 
 # Stated message directions, read separately from the importer: Direction, then Folder, then
@@ -928,6 +1062,148 @@ def _listed_copies(conn: sqlite3.Connection, src: str) -> tuple[set[str], int, i
     )
 
 
+def _held_twice(conn: sqlite3.Connection, src: str) -> dict[str, str]:
+    """The messages the import lists as held twice: locator -> the locator it kept."""
+    row = conn.execute(
+        "SELECT payload_json FROM source_coverage WHERE source_id = ?", (src,)
+    ).fetchone()
+    if row is None:
+        return {}
+    held = (json.loads(row[0]).get("ufdr") or {}).get("held_twice") or {}
+    return {str(k): str(v) for k, v in held.items()} if isinstance(held, dict) else {}
+
+
+# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail; any
+# other app's identifiers are compared exactly as written, as the import does.
+_PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
+
+
+def _party(ident: str | None, app: str | None) -> str | None:
+    """An identifier as a copy must repeat it, by the import's rule, read independently: on the
+    phone's own messaging a phone number by its digits (a number written +1 and ten digits
+    without its country code 1) and an e-mail address in lower case; anything else, and any
+    other app's identifier, exactly as written."""
+    if ident is None:
+        return None
+    if (app or "").strip().lower() not in _PHONE_TEXT_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
+    if re.fullmatch(r"\+?[\d\s().\-]{7,}", ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
+    return ident
+
+
+_STORE_ROW = re.compile(r"content://(sms|mms)/(\d+)")
+
+
+def _same_id(x: MessageRec, k: MessageRec) -> bool:
+    """Whether two messages' Identifiers can name one message, as the import keys them: the
+    same id; Google Messages' content://sms/N or content://mms/N and the store's SMS or MMS row
+    N (sms with SMS, mms with MMS); or content://sms/N and a store SMS that writes no id. Two
+    messages with no id at all are never a copy (the import never pairs them)."""
+    a, b = x.ident, k.ident
+    if a is None and b is None:
+        return False
+    if a is None or b is None:
+        row = _STORE_ROW.fullmatch(a or b or "")
+        bare = x if a is None else k
+        return row is not None and row[1] == "sms" and bare.kind == "sms"
+    if a == b:
+        return True
+    return any(
+        r is not None and r[2] == other.ident and other.kind == r[1]
+        for r, other in ((_STORE_ROW.fullmatch(a), k), (_STORE_ROW.fullmatch(b), x))
+    )
+
+
+def _norm_state(state: str | None) -> str | None:
+    return state.strip().lower() if state is not None else None
+
+
+_GUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+
+
+def _chat_of(locator: str) -> str:
+    """The chat a message sits in ('Chat[3]' for 'Chat[3]/Messages[17]'), '' for a message
+    outside any chat."""
+    head, sep, _ = locator.rpartition("/Messages[")
+    return head if sep else ""
+
+
+def _thread_of(t: Tally, x: MessageRec) -> str:
+    """The conversation a message is filed in: its chat's stated Id (two chats with one Id are
+    one conversation, as Android 13 writes a store chat and its Google Messages twin), else the
+    chat itself."""
+    chat = _chat_of(x.locator)
+    cid = (t.chat_context.get(chat) or (None, None))[1]
+    return f"id:{cid.strip()}" if isinstance(cid, str) and cid.strip() else f"chat:{chat}"
+
+
+def _app_of(t: Tally, x: MessageRec) -> str | None:
+    """The app the importer files a message under: its own Source, else its chat's."""
+    own = (x.meta_written[:1] or (None,))[0]
+    if own is not None and own.strip():
+        return own.strip()
+    chat = (t.chat_context.get(_chat_of(x.locator)) or (None,))[0]
+    return chat.strip() if isinstance(chat, str) and chat.strip() else None
+
+
+def _att_signature(t: Tally, x: MessageRec) -> tuple[object, ...] | None:
+    """Each attachment as (name, MIME type, SHA-256 of its file or None), sorted; None when
+    one has no name and no file, which no copy match can compare."""
+    out = []
+    for name, member, mime in x.att_resolved:
+        if not name:
+            return None
+        out.append((name, mime, t.file_digests.get(member) if member else None))
+    return tuple(sorted(out, key=repr))
+
+
+def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
+    """Whether two messages in report.xml say the same, as a copy must (see compare)."""
+    # a UTC time on both sides, as the import compares them: the UFDR import reads no report
+    # zone, so a time written without an offset has none and is never matched as a copy
+    tx, tk = iso_utc(x.ts_raw), iso_utc(k.ts_raw)
+    if tx is None or tk is None:
+        return False
+    gap = abs((datetime.fromisoformat(tx[:-1]) - datetime.fromisoformat(tk[:-1])).total_seconds())
+    dx, dk = message_direction(x), message_direction(k)
+    # a message number that is not a GUID or a content:// row is the app's own, per
+    # conversation: it names one message only within it (CodeRabbit on #297)
+    ids = (x.ident or "", k.ident or "")
+    scoped = not any(_GUID.fullmatch(i) or _STORE_ROW.fullmatch(i) for i in ids)
+    sig_x = _att_signature(t, x)
+    app = _app_of(t, x)
+    return (
+        # the record state and recovery marks are evidence: a copy that differs in them, or
+        # was recovered by carving or decoded with less than high confidence, is kept
+        _norm_state(x.state) == _norm_state(k.state)
+        and x.recovery == k.recovery == (False, False)
+        and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
+        and app == _app_of(t, k)  # the same app, a chat's Source included
+        and _same_id(x, k)
+        # an app's own message number, or a match with no id on one side (by its words, as the
+        # import's text key), holds only within one conversation (Claude review on #297)
+        and (
+            not (scoped or x.ident is None or k.ident is None)
+            or _thread_of(t, x) == _thread_of(t, k)
+        )
+        and x.body == k.body
+        and _party(x.sender, app) == _party(k.sender, app)
+        # the stated recipients, all of them, as the import compares them
+        and sorted(_party(r, app) or "" for r in x.recipients)
+        == sorted(_party(r, app) or "" for r in k.recipients)
+        # attachments by name as the importer reads it, MIME type and the file's own bytes
+        and sig_x is not None
+        and sig_x == _att_signature(t, k)
+        and gap <= 2
+        and (dx is None or dk is None or dx == dk)
+    )
+
+
 def _said(x: MessageRec) -> tuple[object, ...]:
     """What a message says, field by field as written (see compare)."""
     return (
@@ -1008,6 +1284,30 @@ def _loc_key(loc: str) -> tuple[object, ...]:
     return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", loc))
 
 
+def _owner_marks_disagree(t: Tally, x: MessageRec) -> bool:
+    """The importer's ruling, read apart from it: the sender's identifier is written
+    IsPhoneOwner true and false across the message's own From, To and Parties (a top-level SMS
+    or MMS also its Participants) and its chat's members, one number written two ways being one
+    identifier on the phone's own messaging (ufdr.party_key). Its direction is then unknown."""
+    if x.sender_ident is None:
+        return False
+    chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
+    # as the importer reads it: a top-level SMS or MMS (sms_row) also its Participants, its app
+    # its Source or SMS; any other message (message_row) its own Source, else its chat's, else
+    # unknown, an empty Source being none
+    sms = chat is None and x.type in ("SMS", "MMS")
+    app = (x.meta_written[0] if x.meta_written else None) or None
+    if app is None and chat is not None:
+        said_app = (t.chat_context.get(chat) or (None,))[0]
+        app = said_app if isinstance(said_app, str) and said_app else None
+    app = app or ("SMS" if sms else "unknown")
+    own = {"from", "to", "parties"} | ({"participants"} if sms else set())
+    key = ufdr.party_key(x.sender_ident, app)
+    marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
+    said = {o for i, o in marks if ufdr.party_key(i, app) == key}
+    return said == {True, False}
+
+
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
     checks: list[Check] = []
 
@@ -1084,6 +1384,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         stated = message_direction(x)
         if stated is not None:
             direction.see(dirn == stated, loc)
+        elif _owner_marks_disagree(t, x):
+            direction.see(dirn == "unknown", loc)  # the package contradicts itself
         elif x.sender is not None and (x.sender_owner or x.sender_ident in t.owner_ids):
             direction.see(dirn == "outgoing", loc)
         elif x.sender is not None and (
@@ -1115,7 +1417,13 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     c_raw = check("calls", "time_as_written", "time value kept exactly as written")
     c_utc = check("calls", "time_utc", "UTC time, for ISO 8601 times with an offset")
     c_dur = check("calls", "duration", "duration in seconds (whole seconds, or [d.]hh:mm:ss)")
-    c_dir = check("calls", "direction", "stated Direction or Type: Incoming, Outgoing, Missed")
+    c_dir = check(
+        "calls",
+        "direction",
+        "stated Direction or Type: Incoming, Outgoing, Missed; an Incoming call whose Type or"
+        " Status is Missed, Rejected, Declined, NotEstablished..., Unanswered, Not answered or"
+        " No answer is missed",
+    )
     c_from = check("calls", "caller", "stated caller's identifier (else name)")
     c_to = check("calls", "callee", "stated callee's identifier (else name)")
     c_state = check("calls", "record_state", "deleted_state Intact or Deleted/Trash")
@@ -1136,8 +1444,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             c_dur.see(dur == secs, loc)
         else:
             c_dur.not_checked += 1
-        stated = (x.direction or "").lower().split(" ")[0]
-        if stated in ("incoming", "outgoing", "missed"):
+        stated = call_direction(x)
+        if stated is not None:
             c_dir.see(dirn == stated, loc)
         else:
             c_dir.not_checked += 1
@@ -1181,6 +1489,34 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         accounts.add(loc)
         if (want := t.user_accounts.get(loc)) is not None:
             acct_ident.see(ident == want, loc)
+    # A message the import lists as held twice (not imported; the same message as one it did
+    # import) must say what that message says here, read on its own: app, id, text, sender and
+    # recipients, record state, time within two seconds, each attachment's name, MIME type and
+    # file bytes, and the direction when both state one. Each that does counts as imported
+    # once; one that does not, or that is not in the package or was imported after all, is a
+    # difference.
+    held = check(
+        "messages",
+        "held_twice",
+        "a message the import lists as held twice is in the package, not imported, and says"
+        " what the message it kept says (app, id, text, sender, recipients, record state, time"
+        " within 2 s, attachment names, MIME types and file bytes, stated direction)",
+    )
+    for copy, kept in _held_twice(conn, src).items():
+        x, k = t.messages.get(copy), t.messages.get(kept)
+        # a listed copy that is not one of the package's messages, or that was imported after
+        # all, is a difference too: a zero-difference run then means every listed entry was
+        # checked (CodeRabbit on #297)
+        ok = (
+            x is not None
+            and copy not in db_msgs
+            and k is not None
+            and kept in db_msgs
+            and _same_message(t, x, k)
+        )
+        held.see(ok, copy)
+        if ok:
+            t.repeats.add(copy)
     counts = [
         _counts("messages", t.messages, db_msgs, t.repeats),
         _counts("calls", t.calls, db_calls, t.repeats),
@@ -1231,6 +1567,30 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
 # ---------------------------------------------------------------- running it
 
 
+def _hash_held_files(package: Path, t: Tally, held: dict[str, str]) -> None:
+    """SHA-256 of each package file an attachment of a listed held copy, or of the message it
+    kept, names: read here from the package, never from the import (CodeRabbit on #297)."""
+    want = {
+        member
+        for loc in {*held, *held.values()}
+        if (x := t.messages.get(loc)) is not None
+        for _n, member, _m in x.att_resolved
+        if member
+    }
+    if not want:
+        return
+    with open_input(package) as raw, zipfile.ZipFile(raw) as z:
+        for info in z.infolist():
+            if info.flag_bits & 0x1:
+                continue  # encrypted: left unhashed, as the importer leaves it
+            if not info.is_dir() and (m := _member(info.filename)) in want:
+                h = hashlib.sha256()
+                with z.open(info) as f:
+                    for chunk in iter(lambda f=f: f.read(1 << 20), b""):
+                        h.update(chunk)
+                t.file_digests[m] = h.hexdigest()
+
+
 def run(package: Path, sample_size: int = 20, date_order: str | None = None) -> Result:
     """Check one UFDR package. Raises ValueError only when it is not a readable UFDR at all."""
     with open_input(package) as raw:
@@ -1257,6 +1617,7 @@ def run(package: Path, sample_size: int = 20, date_order: str | None = None) -> 
         coverage = json.loads(row[0]) if row else {}
     except ValueError as e:
         import_error = str(e)
+    _hash_held_files(package, tally, _held_twice(conn, SOURCE_ID))
     counts, checks = compare(tally, conn, SOURCE_ID)
     sample = _sample(tally, conn, SOURCE_ID, sample_size)
     conn.close()

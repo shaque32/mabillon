@@ -11,8 +11,9 @@ nothing until the examiner confirms counsel reviewed it. The bundle holds the ca
     tables/<t>.jsonl   every table core/schema.sql defines, one JSON object per row, in the
                        database's own order
     withheld.jsonl     what the scope left out that a digest in the audit log names: each
-                       evidence item and model call by its hash, each audit-log entry by its
-                       time, actor, action and hashes (empty in a full bundle)
+                       evidence item and model call by its hash, an import's left-out rows by
+                       their row hashes (per source and table: import.rows), each audit-log
+                       entry by its time, actor, action and hashes (empty in a full bundle)
 
 Scope. By default a bundle holds only what the verdicts rest on: the latest audit's
 assumptions, check results and evidence items, the records they cite (with the thread and
@@ -70,6 +71,7 @@ from core.bundle import sealed
 from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_json
 from core.db import apply_schema
 from core.enrich.records import kind_of
+from core.ingest import rows_digest
 from core.llm import cloud
 from core.report import html as report_html
 from core.review import activity, audit_log, withheld
@@ -78,9 +80,11 @@ from core.timeline.settings import Settings
 
 FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development name (CLAUDE.md)
 # 1.1.0: METHOD.md and the notice name the product Mabillon. 1.2.0: METHOD.md names the
-# `mabillon verify-bundle` command. A minor version changes only text the exporter writes, which
-# only that version's code gives again; the tables read the same.
-BUNDLE_VERSION = "1.2.0"
+# `mabillon verify-bundle` command. 1.3.0: METHOD.md says verify also checks each import's rows
+# against the digest its import logged (import.rows), and verify binds every other field
+# (verify.NOT_BOUND lists what it does not). A minor version changes only text the exporter
+# writes, which only that version's code gives again; the tables read the same.
+BUNDLE_VERSION = "1.3.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"
@@ -224,6 +228,10 @@ _RECORD_ROWS = (
     "translations",
     "exhibit_matches",
 )
+
+# The digested tables (import.rows) whose rows a scope without "records" may leave out; verify
+# fails a withheld rows line for any other table, or while records are included.
+WITHHELD_ROWS = frozenset(_RECORD_ROWS) & frozenset(rows_digest.TABLES)
 
 
 def _table_of(record_id: str) -> str | None:
@@ -402,6 +410,25 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             for cid in sorted(digested)
             if cid in calls and calls[cid] not in kept_calls
         ]
+    # The rows an import's digest (import.rows) names and the bundle leaves out, by hash, so
+    # verify recomputes each digest from the rows held and these.
+    digests = rows_digest.logged([(act, p) for _s, _a, _c, act, p in log])
+    for sid, entry in sorted(digests.items()):
+        for table, logged_table in sorted((entry.get("tables") or {}).items()):
+            kept_rows = keep.get(table)
+            if kept_rows is None or table not in WITHHELD_ROWS:
+                continue
+            cols = list(logged_table.get("columns") or [])
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if not set(cols) <= have:  # a column the import digested has since gone
+                raise ReviewError(
+                    f"source {sid}'s import digest names {table} columns the case no longer "
+                    "has; export the whole case instead"
+                )
+            hashes = rows_digest.row_hashes(conn, table, sid, cols)
+            gone = sorted(h for rowid, h in hashes.items() if rowid not in kept_rows)
+            if gone:
+                lines.append({"kind": "rows", "source_id": sid, "table": table, "sha256": gone})
     lines += [
         {"kind": "audit_log", "seq": seq, **stub} for seq, stub in sorted(withheld_log.items())
     ]
@@ -776,6 +803,13 @@ def _jsonl(rows: list[dict[str, Any]]) -> bytes:
     return ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
 
 
+def jsonl_lines(text: str) -> list[str]:
+    """A JSONL file's lines, split only at "\n" as _jsonl writes them: a U+2028, U+2029 or
+    U+0085 a message holds stays inside its JSON string (str.splitlines splits there)."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def load(files: dict[str, bytes]) -> sqlite3.Connection:
     """A database in memory holding a bundle's tables (tables/<t>.jsonl), as core/bundle/
     verify.py loads them: foreign keys off while loading. Raises on a row that does not fit."""
@@ -783,7 +817,11 @@ def load(files: dict[str, bytes]) -> sqlite3.Connection:
     apply_schema(conn)
     conn.execute("PRAGMA foreign_keys = OFF")
     for table, cols in schema_tables():
-        rows = [json.loads(line) for line in files[f"{TABLES}{table}.jsonl"].decode().splitlines()]
+        name = f"{TABLES}{table}.jsonl"
+        try:
+            rows = [json.loads(line) for line in jsonl_lines(files[name].decode("utf-8"))]
+        except ValueError as err:  # UnicodeDecodeError included
+            raise ReviewError(f"the bundle's {name} cannot be read back ({err})") from err
         conn.executemany(
             f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",  # noqa: S608
             [tuple(r[c] for c in cols) for r in rows],
@@ -1027,9 +1065,11 @@ def method_note(manifest: dict[str, Any]) -> str:
             "",
             f"- Offline, with Mabillon at commit {commit} (rules {run['rule_version']}): "
             "`mabillon verify-bundle <this zip> [--inputs <folder holding the original files>]`. "
-            "It checks every file's hash, the audit log's hash chain, that each label matches the "
-            "model's answer as stored, and re-applies the rules to the recorded labels and "
-            "expert decisions; every verdict must come out exactly as recorded.",
+            "It checks every file's hash, the audit log's hash chain, that each import's rows "
+            "(phones, records, the document's paragraphs) are the ones its import logged, that "
+            "each label matches the model's answer as stored, and re-applies the rules to the "
+            "recorded labels and expert decisions; every verdict must come out exactly as "
+            "recorded.",
             "- Without Mabillon: every table is JSON lines. Each audit-log entry's hash is the "
             "SHA-256 of the JSON array [prev_hash, at_utc, actor, action, payload_json] "
             "(core/review/audit_log.py).",
