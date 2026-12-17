@@ -34,6 +34,11 @@ local = [
 ]
 cloud = [
     "anthropic>=1.0,<2",  # the cloud stance labeler (core/llm/cloud.py), the expert's own key (MIT)
+    # the SDK's HTTP library from 2.3, the first that brings truststore (BSD-3)
+    "httpx2>=2.3,<3",
+    # the operating system's certificate verifier on a Mac or Windows PC (core/llm/cloud.py
+    # tls_context) (MIT)
+    "truststore>=0.10",
 ]
 app = [
     # Mabillon's own window (ui/window.py) on the system's web view: WebKit on a Mac, Edge WebView2
@@ -43,6 +48,8 @@ app = [
 ]
 bench = [
     "anthropic>=1.0,<2",  # eval/bench: the cloud benchmark (MIT)
+    "httpx2>=2.3,<3",  # as in `cloud`
+    "truststore>=0.10",  # as in `cloud`
 ]
 
 [build-system]

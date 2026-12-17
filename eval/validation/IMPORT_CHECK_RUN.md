@@ -35,9 +35,9 @@ Check each hash first (`sha256sum`); a package that differs is not run.
 
 `--seed-commit <merge commit>`: the seed is the first 8 hex digits of that commit read as a
 number, so nobody could compute the sample before the merge. UFDRs: #319's merge commit
-(2d77f71f). LEAPP: the merge commit of the LEAPP field-sample PR; the next LEAPP PR (app chat
-and call tables) gets its own run with its own merge commit, and that run samples the phone's
-own tables again. After any importer fix, the next scored run uses the fix's merge commit.
+(2d77f71f). LEAPP: the merge commit of the LEAPP app-tables PR (import_check 1.3.0), which
+samples the phone's own tables again and the app tables in an order of their own. After any
+importer fix, the next scored run uses the fix's merge commit.
 Record the commit in the results.
 
 ## Python
@@ -67,7 +67,10 @@ python -m eval.validation.import_check leapp <scratch>/ios17.zip <out>/ios17 --s
 ## Hand read (the common-mode check)
 
 `import_rules.py` was written by the importer's author, so a misreading can sit on both sides.
-For each UFDR, read the 30 locators in `sample.json`'s `hand_read` straight from
+For each UFDR, read every locator in `sample.json`'s `hand_read` (30 drawn from the seeded
+order, then one record of each app and kind those 30 miss, drawn by the same seed: the earliest
+in that kind's seeded order, never a chat's first message as such; every defect so far was one
+app's or one chat shape's) straight from
 `<out>/<pkg>/plain/report.xml` (the locator is an XML path, docs/ingest/ufdr.md "Ids and
 locators") and compare each with its row in `<out>/<pkg>/case.db` by SQL, without
 `import_rules.py` or `dump_ufdr.py`. Check every field: party (sender and recipients, or caller
@@ -76,12 +79,19 @@ and callee), direction, time (raw, UTC, offset), text, app, source_ref; calls al
 twice must be absent from the database. Write `hand_read.md`: locator, each field right or
 wrong, and what the XML says where wrong.
 
-For each LEAPP zip, read the 30 locators in `sample.json`'s `hand_read` straight from the
+For each LEAPP zip, read every locator in `sample.json`'s `hand_read` (30 drawn from the phone
+tables' order, then one per app and kind they miss, the earliest in the phone tables' order or
+else in the app tables' order, `app_order`: every app chat and call table met is read by hand
+at least once per kind) straight from the
 LAVA database in `<out>/<pkg>/lava/` with any SQLite reader, without `leapp_rules.py` or
 `dump_lava.py`. A locator is `<table>/<column>=<value>` or `<table>/rowid=<n>`
 (docs/ingest/leapp.md); the manifest's `column_map` gives each column's header. An SMS or iOS
 message is every row with that Message Row ID or MSG ID; a Google Messages message is the rows
-sharing its conversation, time, direction and sender. Compare every field with its row in
+sharing its conversation, time, direction and sender. An app chat or call record is one row
+(`<table>/rowid=<n>`); its columns are the ones docs/ingest/leapp.md "Other chat apps" and "App
+calls" name (a chat's through the manifest's `data_views.conversation`, ALEAPP Telegram's through
+the columns the docs list), and a Telegram row whose text is a call notice is a call, never a
+message. Compare every field with its row in
 `<out>/<pkg>/case.db`, as for a UFDR: times are LEAPP's UTC epoch seconds, stored with offset 0
 and the raw value followed by " (LEAPP UTC epoch)". A record met as `copy_skipped` must be
 absent from the database.
@@ -90,12 +100,28 @@ absent from the database.
 
 - I1: `i1.pass` true for every package (counts, explained skips, held-twice pairs, row digest).
 - I2: every UFDR's `verdict` is "pass": every field of every kind met (checked on every record
-  compared, 0 wrong), 300 compared per kind or all when fewer; and the hand read finds 30 of 30
-  records right on every field. A field "not met" is a fail, even with 0 wrong.
-- LEAPP I2: `i2.phone_tables_pass` true and the hand read 30 of 30 right. Report it as written
-  in `verdict`: "LEAPP I2: phone tables only", with every table it lists as not covered and its
-  record counts. Never report it as a plain I2 pass: the app chat and call tables are not
-  sampled until the next LEAPP PR's own run.
+  compared, 0 wrong), 300 compared per kind or all when fewer; `i2.sweep.pass` true (no stored
+  message has its sender among its recipients, and no call has one party on both sides, unless
+  the package writes the record so; every hit is counted); and the hand read finds every
+  listed record right on every field. A field "not met" is a fail, even with 0 wrong.
+- LEAPP I1 also needs `i1.phone_tables_by_locator.pass` (every covered table's records stored
+  under their own locator and kind, the phone's own and the app tables alike).
+- LEAPP I2: `i2.phone_tables_pass` and `i2.app_tables_pass` true (each sample, and the sweep
+  over every covered table; sweep hits on a table the rules do not cover are counted as
+  `i2.sweep.outside_scope`, not failed; `i2.sweep_by_group` says which group a hit fails),
+  `i2.hand_read.every_app_and_kind` true, and the hand read every listed record right: an app
+  that holds records but has none read by hand fails the run. Report it as written in
+  `verdict`: "LEAPP I2: phone and app tables", with the app records compared, and the tables
+  the importer does not import (`i2.not_imported_by_importer`) beside it as a coverage fact,
+  not part of I2. If
+  the verdict lists any table as not covered and the covered tables pass, `i2.pass` is None
+  and the verdict says "pass on the covered tables only": report it so, with those tables and
+  their counts, never as a plain pass. A failure stays False ("fail on the covered tables
+  only") whatever is not covered.
+- Also report, as a fact and not part of any pass: `i2.number_forms.count`, the phone numbers
+  stored under more than one written form (such as `+19195550111` and `9195550111`), with the
+  first 20 listed. A party looked up by one form misses rows stored under the other; storing
+  one account per number is a later importer change.
 - I6: record `import_seconds`, `peak_memory_bytes` and `machine_memory_bytes` for each package.
   Met when the largest package imports with a peak under 16 GB; say which machine it ran on.
   Also record `checker_peak_memory_bytes` (the checker's own, not part of I6). If the checker
