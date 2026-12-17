@@ -7,7 +7,7 @@ allows it (see "Cloud AI for this case" on the setup screen). With cloud AI, tex
 one question at a time under the key Mabillon gives you (or your firm's own), for example a paragraph of the government's document, or
 the claim, the assumption, the record and up to 20 messages either side, with their senders'
 handles, numbers and saved names. A file or the case database is never sent. Its open limits
-(retention at Anthropic unverified by Mabillon, a key that is sealed only when saved into an
+(retention at Anthropic unverified by Mabillon, a key that is sealed only when saved into one
 encrypted case, a self-certified attestation, labels that cannot be regenerated) are in
 [SECURITY_PRIVACY.md](SECURITY_PRIVACY.md), section 5. Where the tool's reliability may be
 challenged in court, keep the case local. The installer downloads three things, once: a Python
