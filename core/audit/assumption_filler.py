@@ -4753,8 +4753,17 @@ _CALL_DIRECTION_PHRASE_RE = re.compile(
 )
 # Words with "to", "from" or "made" that say no direction ("prior to 7:58 p.m.", "calls were
 # made between them"): read as plain beside a call row (Claude review on #312).
+# "for" before a length, with an approximation word between at most ("for about")
+_FOR_BEFORE_LENGTH_RE = re.compile(
+    r"\bfor\b(?=(?:\s+(?:about|approximately|approx\.?|around|roughly|nearly|almost|just|"
+    r"over|under|only|some|circa|ca\.?))?\s*$)",
+    re.IGNORECASE,
+)
 _DIRECTION_FREE_CALL_RE = re.compile(
     r"\b(?:prior|up|next|close|due|according)\s+to\b|"
+    # "for" only before a length ("for about two minutes"); "a call for DIAZ" names who it
+    # was for (Claude duet on be8aeb3, #312)
+    r"\bfor\b(?=\s+(?:\S+\s+){0,3}?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b)|"
     r"\b(?:made|placed|logged|recorded)\b(?=\s+between\b)",
     re.IGNORECASE,
 )
@@ -4821,12 +4830,12 @@ _CALL_FREE_WORDS = frozenset(
     "approximately apr april are around as at aug august be been before being between cdt cell "
     "cellular central chat circa communication communications contact contain contained "
     "contains cst ct date dates day daylight days dec december did dm do does during each early "
-    "eastern edt either entries entry est et evening feb february for friday gmt had half "
-    "handle has have held hold holds hour hours hr hrs id identifier in into is it it's its jan "
+    "eastern edt either entries entry est et evening feb february friday gmt had half "
+    "handle has have held hold holds hour hours hr hrs id identifier in is it it's its jan "
     "january jul july jun june late line local log logged logs mar march may mdt message "
     "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
     "mountain mst mt name named names nearly night noon nov november number numbers oct october "
-    "on one onto or over p.m pacific pdt phone phones platform pm prior pst pt quarter record "
+    "on one or over p.m pacific pdt phone phones platform pm prior pst pt quarter record "
     "recorded records roughly s saturday sec second seconds secs send sending sends sent sep "
     "sept september service since standard sunday telephone text texted texting that the their "
     "them then these they this those thread through thursday till time tuesday under until user "
@@ -5446,6 +5455,13 @@ class LocalAssumptionFiller:
             # check reads (CodeRabbit and Claude review on #279)
             spans, untested = _tested_lengths_in(bare, tested_lengths)
             cut += spans
+            # "for" right before a tested length ("connected for about two minutes") says how
+            # long, not who the call was for (Claude duet on be8aeb3, #312)
+            cut += [
+                (m.start(), m.end())
+                for st, _ in spans
+                if (m := _FOR_BEFORE_LENGTH_RE.search(bare[:st])) is not None
+            ]
             extra += [w for w in untested if w not in extra]
         elif "length" in tests:
             # no tested length given (direct callers only; the filler always gives them): every

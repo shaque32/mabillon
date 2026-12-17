@@ -109,6 +109,16 @@ PROBE = {
     "OWN_ALONE": f"A call {_AT}, ORLOV's, was with DIAZ.",
     "OWN_BRACKETED": f"A call with DIAZ (ORLOV's) {_AT}.",
     "OWN_AT_END": f"A call with DIAZ {_AT}, ORLOV's.",
+    # Claude duet on be8aeb3: a preposition that names who received the call
+    "INTO": f"A call into DIAZ was {_AT}.",
+    "INTO_THE": f"The call into DIAZ was {_AT}.",
+    "ONTO": f"A call onto DIAZ's line was {_AT}.",
+    "FOR": f"A call for DIAZ was {_AT}.",
+    "IN_TO": f"A call in to DIAZ was {_AT}.",
+    "THROUGH_TO": f"A call through to DIAZ was {_AT}.",
+    "OVER_TO": f"A call over to DIAZ was {_AT}.",
+    "UNTO": f"A call unto DIAZ was {_AT}.",
+    "TOWARD": f"A call toward DIAZ was {_AT}.",
 }
 # direction-free forms that still stand beside the time row
 FREE = {
@@ -221,6 +231,11 @@ def test_the_direction_free_list_is_closed():
 
     assert not f._CALL_FREE_WORDS & f._CALL_DIRECTION_WORDS
     assert not f._CALL_FREE_WORDS & {"by", "of", "his", "her", "him", "he", "she", "own", "caller"}
+    # words that can name who received the call (Claude duet on be8aeb3)
+    assert not f._CALL_FREE_WORDS & {"into", "onto", "for", "unto", "toward", "towards"}
+    # "for" stays plain only before a length
+    assert f._DIRECTION_FREE_CALL_RE.search("they spoke for about two minutes")
+    assert not f._DIRECTION_FREE_CALL_RE.search("a call for DIAZ at 9 p.m.")
 
 
 # Overseer probe on 5eb8860: a kept range is blanked when it holds nothing past what code

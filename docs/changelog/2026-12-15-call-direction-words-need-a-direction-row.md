@@ -109,6 +109,12 @@
     with no caller row, wherever it stands (contractions such as "it's" excepted). Three
     tests (alone, bracketed, at the end), failing on 8ba3c38. Free replay (663 claims) and
     `make eval`: no change.
+  - Claude duet review on be8aeb3 (Blocking 1): "A call into DIAZ was at about 11:40 p.m. ..."
+    passed on the time row alone; "into" and "onto" name who received the call. Both are off
+    the closed list, and so is "for" ("a call for DIAZ"), which stays plain only right before
+    a length ("for about two minutes"). Tests: into, the call into, onto, for (3 fail on
+    be8aeb3), plus in to, through to, over to, unto and toward, which already held; the
+    closed-list test pins all of them. Free replay (663 claims) against be8aeb3: no change.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only
