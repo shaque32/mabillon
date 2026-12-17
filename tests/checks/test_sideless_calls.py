@@ -442,3 +442,26 @@ def test_a_call_naming_neither_side_on_a_phone_a_party_is_linked_to_holds_open()
     r = check(conn, "no_contact", **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "call:p1:vm" in r.record_ids
+
+
+def test_a_call_log_row_naming_neither_side_holds_a_named_app_caller_open() -> None:
+    # Claude duet on 9d1718d: LEAPP stores another app's call placed through telecom in the
+    # phone's call log, app "unknown", with no sides. It may be the claimed WhatsApp call.
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"])
+    conn.execute("UPDATE calls SET app = 'WhatsApp'")
+    w = window(D(2026, 3, 10, 10, 45), D(2026, 3, 10, 11, 15), "about 11 a.m. on March 10")
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=w,
+                  channels=["call", "WhatsApp"], sent_by=[A])  # fmt: skip
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail  # the control
+    _sideless(conn, "2026-03-10T15:05:00Z", "call:p1:sig")
+    conn.execute("UPDATE calls SET app = 'Signal' WHERE id = 'call:p1:sig'")
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail  # another named app changes nothing
+    _sideless(conn, "2026-03-10T15:06:00Z", "call:p1:log")
+    conn.execute(
+        "UPDATE calls SET app = 'unknown', direction = 'incoming' WHERE id = 'call:p1:log'"
+    )
+    r = check(conn, "caller", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "call:p1:log" in r.record_ids and "call:p1:sig" not in r.record_ids

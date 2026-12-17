@@ -179,7 +179,9 @@ class CallerCheck(TemplateCheck):
         sideless = [
             r.id
             for r in calls_with_no_side(data, sources, wanted_devices, pids)
-            if (not apps or r.app.strip().lower() in apps)
+            # the phone's own call log ("unknown") too: LEAPP stores another app's call placed
+            # through telecom there, with no sides (Claude duet on 9d1718d)
+            if (not apps or r.app.strip().lower() in apps | {"unknown"})
             and (
                 p.duration_s is None
                 or r.duration_s is None

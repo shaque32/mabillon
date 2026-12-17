@@ -1,4 +1,4 @@
-## 2026-12-15: A call that names neither side holds an absence, an exact call count and a caller open
+## 2026-12-15: A call that names neither side holds an absence, an exact call count and a caller open (#308)
 - Changed: absence check 1.1.0 to 1.1.1, count check 1.4.0 to 1.4.1, caller check 1.0.0 to
   1.0.1 (`core/audit/checks/`), with a shared reader `calls_with_no_side` in `_common.py`. A call
   row with neither side set may be a call between the claim's two parties. Examples are an
@@ -13,7 +13,9 @@
     first ten). "At least" is unchanged, and its finding does not mention the rows.
   - Caller: a fitting row holds both a pass and a fail open, since it may be the claimed call or
     one placed the other way. A row fits when all of these hold: it is on a source the check
-    searched; its app is one of the claim's apps, or the claim names none; its length is unknown
+    searched; its app is one of the claim's apps or the phone's own call log ("unknown", where
+    LEAPP stores another app's call placed through telecom; for the caller check, Claude duet
+    on 9d1718d), or the claim names none; its length is unknown
     or inside the claim's length range, or the claim gives none; it is dated inside the claim's
     window or has no usable time; and it is on the claim's phone, or the claim names none. When
     such rows are the only calls in the window, the finding keeps "no call between them ... not
@@ -62,6 +64,9 @@
   - Claude review on 560740a (2 findings): an own-side row on the owner's linked second
     number holds the caller open, and a voicemail row on a phone a party is linked to holds an
     absence open. Both tests fail without the fix. Replay again: 0 outcomes move.
+  - Claude duet on 9d1718d (Blocking 1): a call-log row ("unknown") naming neither side
+    now holds a caller result on a named app open; another named app's row still changes
+    nothing. One test, failing on 9d1718d.
   - G1 replay (no model call, cloud container, 2026-12-16) on the Android 13 and iOS 15
     development runs, v5 and the X6 claim-extraction runs: 0 outcomes move, and 0 false
     supported or contradicted. Only the detail lines of iOS 15 B06 and B07 name the rows.
