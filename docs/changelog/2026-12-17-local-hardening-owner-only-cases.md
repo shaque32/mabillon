@@ -42,7 +42,12 @@
     code side only.)
   - `docs/SECURITY_PRIVACY.md` gets the last sentence of Arsh's approved edit 3 (owner-only case
     folders and backups on a Mac or Linux; Windows protected by the user folder's
-    permissions), held back in #296 until this PR made it true.
+    permissions), held back in #296 until this PR made it true, with its scope narrowed by
+    Arsh's approved wording set 2 (2026-12-17): cases and backups made by this version, older
+    ones in Mabillon's own folders when it starts, older cases in a folder the expert chose left
+    as they were. The same set names every proxy setting in the doc's pinned-endpoint line
+    (`HTTPS_PROXY` or `ALL_PROXY`, the Mac or Windows proxy settings, `NO_PROXY`), and replaces
+    `docs/SUPPORT.md`'s false "Mabillon writes no log file" with what Mabillon.log holds.
 - Where: PR #326
 - Verified: `tests/test_local_hardening.py` (Linux, Python 3.13, 2026-12-17): every screen route
   refuses a request without the launch cookie; a stalled connection is dropped; folder, input,
@@ -56,16 +61,14 @@
 - Open: a proxy password holding a space is not fully removed from a pause message. A cases
   folder the expert named is not made owner-only, and its older cases are not tightened, so
   other accounts may list or read them (the doc's owner-only sentence holds for Mabillon's own
-  folders and for every case and backup made from this version on; narrower wording is
-  proposed to Arsh, since he signed the sentence as it stands). An examiner's own browser
+  folders and for every case and backup made from this version on, and now says so). An examiner's own browser
   (with the screen key) sending an upload slowly is still waited on, by design. A case used only from the command line, before the screen has ever started on this
   version, stays as an older version left it. Windows folder permissions are not changed; a cases folder placed outside the user's
-  profile keeps the permissions of where it is (said in the doc). The SECURITY_PRIVACY.md proxy
-  line still names only HTTPS_PROXY, and docs/SUPPORT.md still says Mabillon writes no log file;
-  both are customer wording proposed to Arsh, not changed here. The leak scan of a packaged
+  profile keeps the permissions of where it is (said in the doc). The leak scan of a packaged
   Mabillon.log on a Mac install is still unmeasured.
 - Affects: privacy; customer-facing claims (SECURITY_PRIVACY.md owner-only sentence, approved
-  by Arsh 2026-12-15)
+  by Arsh 2026-12-15, scope and proxy line approved 2026-12-17; SUPPORT.md log line approved
+  2026-12-17)
 - Status doc: pending: section 5 (External services), after "so other accounts on the computer
   cannot read an open case (`ui/screen_key.py`, #215)." add: "On a Mac or Linux, case folders,
   their inputs and backups are owner-only (0700, inputs 0400, case.key 0600); a key file asking

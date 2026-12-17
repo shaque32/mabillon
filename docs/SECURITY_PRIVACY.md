@@ -91,7 +91,9 @@ Full design: `docs/encryption.md`.
   in the encrypted database. While the import runs, or if Mabillon stops during it, the copy
   carries the name it was uploaded with. A reproducibility bundle exported from a plain case is a
   plain zip; from an encrypted case it is encrypted. On a Mac or Linux, case folders and backups
-  are readable by this account only. On Windows, a case under the user's own folder (the default)
+  made by this version are readable by this account only, and older ones in Mabillon's own
+  folders are made so when Mabillon starts. Older cases in a folder you chose keep the permissions
+  they had. On Windows, a case under the user's own folder (the default)
   is protected by that folder's permissions; a cases folder placed elsewhere keeps the permissions
   of where it is. Still not encrypted: the names of files under `inputs/` imported before the case was encrypted (they
   keep their original names, so rename files that identify a client or exhibit before uploading
@@ -199,8 +201,9 @@ Further rules for a Fast case:
 - **Logged before sent.** Each request body is written to the case's audit log (`cloud.sent`)
   before it is sent. If that entry can't be written, nothing is sent.
 - **Pinned endpoint.** Only `https://api.anthropic.com`; a stray `ANTHROPIC_BASE_URL` cannot
-  redirect case data. If the computer has a proxy set (`HTTPS_PROXY`), the connection goes through
-  it. Certificates come from the computer's own store, never from a file named in
+  redirect case data. If the computer has a proxy set (`HTTPS_PROXY` or `ALL_PROXY`, or the Mac or
+  Windows proxy settings), the connection goes through it; `NO_PROXY` can send it direct.
+  Certificates come from the computer's own store, never from a file named in
   `SSL_CERT_FILE`. A proxy that the computer trusts to inspect encrypted traffic, common on
   managed lab computers, can read the requests: ask the firm's IT before a Fast case on such a
   computer, or run it on this computer.
