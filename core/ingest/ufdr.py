@@ -45,7 +45,7 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
     Cell,
@@ -65,6 +65,8 @@ from core.ingest.cellebrite_common import (
     is_forwarded_label,
     norm,
     parse_time,
+    party_key,
+    stated_message_direction,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -73,7 +75,12 @@ IMPORTER_NAME = "ufdr"
 # 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
 # missed (cellebrite 0.4.0); a message held twice (the same message id, or Google Messages' copy
 # of a message-store row) is imported once, and one that may be held twice is flagged (_Copy).
-IMPORTER_VERSION = "0.4.0"
+# 0.4.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2:
+# call kinds skipped and disagreeing direction columns read as no direction (shared mapper).
+# 0.4.3: a To naming only the owner, with no identifier, stores no receivers instead of the chat's
+# other members, and a chat member with the sender's identifier is never a receiver (shared
+# mapper; F1 and F2 of the scored import check).
+IMPORTER_VERSION = "0.4.3"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -148,16 +155,18 @@ ATT_HASH_FIELDS = ("sha256", "sha-256", "hash")
 # listed in coverage as a field Mabillon does not read.
 _KNOWN = {
     "Chat": {
-        *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS, "source", "participants", "messages",
-        "starttime", "lastactivity", "account", "chattype", "photos", "isrelated",
+        *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS, "source", "serviceidentifier", "participants",
+        "messages", "starttime", "lastactivity", "account", "chattype", "photos", "isrelated",
     },
     "message": {
-        *TS_FIELDS, *BODY_FIELDS, "source", "from", "to", "parties", "participants", "status",
+        *TS_FIELDS, *BODY_FIELDS, "source", "serviceidentifier", "from", "to", "parties",
+        "participants", "status",
         "direction", "folder", "attachments", "attachment", "dateread", "datedelivered",
         "label", "position", "identifier", "smsc", "messagetype", "type", "subject",
     },
     "Call": {
-        *CALL_TS_FIELDS, "source", "parties", "from", "to", "duration", "direction", "type",
+        *CALL_TS_FIELDS, "source", "serviceidentifier", "parties", "from", "to", "duration",
+        "direction", "type",
         "status", "videocall", "account", "countrycode", "networkcode", "networkname",
     },
     "Contact": {"name", "source", "entries", "account", "group", "notes", "photos", "type"},
@@ -198,6 +207,7 @@ META_KEYS: dict[str, tuple[str, ...]] = {
 
 _TIMESPAN_RE = re.compile(r"^(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$")
 _TRUE = {"true", "1", "yes"}
+_FALSE = {"false", "0", "no"}
 PICTURE_TYPE_RE = re.compile(r"picture|photo", re.IGNORECASE)
 
 
@@ -654,9 +664,17 @@ class _ModelRow(Row):
     """A Row whose parties come from Party models, not from a text cell."""
 
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
+    # party fields the record writes, readable or not (a To that is only the owner's mark)
+    written_parties: frozenset[str] = frozenset()
 
     def parties(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
+
+    def written(self, f: str) -> bool:
+        return bool(self.party_lists.get(f)) or f in self.written_parties
+
+    def marked_owner(self, f: str) -> bool:
+        return f"{f}:owner" in self.written_parties
 
 
 def _row(
@@ -664,6 +682,7 @@ def _row(
     values: dict[str, Cell],
     parties: dict[str, list[Party]],
     attachments: list[str] | None = None,
+    written: frozenset[str] = frozenset(),
 ) -> _ModelRow:
     cells: list[Cell] = [*values.values(), *(attachments or [])]
     return _ModelRow(
@@ -672,7 +691,46 @@ def _row(
         {k: i for i, k in enumerate(values)},
         list(range(len(values), len(cells))),
         party_lists=parties,
+        written_parties=written,
     )
+
+
+_RECEIVER_ROLES = ("to", "cc", "bcc")
+
+
+def _owner_marks_disagree(
+    m: _Model, chat: _Model | None, senders: list[Party], app: str, *own: str
+) -> bool:
+    """True when the message's sender is marked IsPhoneOwner true and false for one identifier
+    (compared as party_key compares two parties of one record in `app`), across the message's
+    own parties (`own` party fields) and its chat's members (a TikTok message on the public
+    Android 13 phone: its From says false, its chat says true)."""
+    if not senders or senders[0].identifier is None:
+        return False
+    key = party_key(senders[0].identifier, app)
+    said: set[bool] = set()
+    models = m.models(*own) + (chat.models("participants") if chat else [])
+    for x in models:
+        if party_key(x.text("identifier"), app) != key:
+            continue
+        mark = (x.text("isphoneowner") or "").lower()
+        if mark in _TRUE:
+            said.add(True)
+        elif mark in _FALSE:
+            said.add(False)
+    return said == {True, False}
+
+
+def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
+    """{"to"} when the record has a To party, or a party in `roled_in` with a receiver's role,
+    even one that names no one (only the owner's mark): its receivers are then stated, never the
+    chat's members. Also "to:owner" when such a party carries the owner's mark."""
+    written = m.models("to") + [x for x in m.models(*roled_in)
+                                if (x.text("role") or "").lower() in _RECEIVER_ROLES]  # fmt: skip
+    if not written:
+        return frozenset()
+    marked = any((x.text("isphoneowner") or "").lower() in _TRUE for x in written)
+    return frozenset({"to", "to:owner"}) if marked else frozenset({"to"})
 
 
 def _party(m: _Model) -> Party | None:
@@ -1139,6 +1197,7 @@ class UfdrImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_file(path) != sha:  # the package changed while it was read: store nothing
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "
@@ -1238,6 +1297,9 @@ class _Added:
     accounts: list[str]  # accounts first made for it
     owners: list[str]  # accounts it first marked as the phone owner's
     names: list[tuple[str, str]]  # (account, display name) it first gave an account
+    # (app slug, identifier) it first named as the phone owner's (a chat member's mark beside a
+    # To that names no one readable)
+    owner_idents: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -1308,35 +1370,7 @@ def _lookup_keys(keys: list[_CopyKey]) -> list[_CopyKey]:
     return out
 
 
-_PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
-
-
-# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail. Any
-# other app's identifiers are opaque ids, compared exactly as written (CodeRabbit on #297).
-_PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
-
-
-def _party_key_for_copy(ident: str | None, app: str | None = None) -> str | None:
-    """An account's identifier as the copy match compares it. On the phone's own messaging
-    (_PHONE_TEXT_APPS): a phone number by its digits, with the country code dropped from a
-    number written +1 and ten digits ('+19195550100' and '9195550100' are one number; the two
-    stores of one Android phone write them both ways), an e-mail address in lower case.
-    Anything else, and any other app's identifier, exactly as written. Only records are
-    matched this way: the two accounts stay apart, and no identity link is made."""
-    if ident is None:
-        return None
-    if (app or "").strip().lower() not in _PHONE_TEXT_APPS:
-        return ident
-    if "@" in ident:
-        return ident.strip().lower()
-    if _PHONE_RE.fullmatch(ident.strip()):
-        digits = re.sub(r"\D", "", ident)
-        # only a North American number written with its country code (+1) and without it is
-        # one number; an 11-digit number written with no + (a Chinese mobile number, say) keeps
-        # every digit, and two numbers that merely end alike never match (Claude review on #297)
-        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
-        return digits[1:] if plus_one else digits
-    return ident
+_party_key_for_copy = party_key  # the copy match compares accounts as parties are
 
 
 def _utc(value: object) -> datetime | None:
@@ -1723,6 +1757,7 @@ class _RecordMapper:
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
             owners0 = set(w.owner_accounts)
+            idents0 = set(w.owner_idents)
             w.names_journal = []
             _messages(w, kind, [r], self.tctx[table], None)
             names, w.names_journal = w.names_journal, None
@@ -1734,6 +1769,7 @@ class _RecordMapper:
                 w.new_accounts[n_accounts:],
                 sorted(w.owner_accounts - owners0),
                 names,
+                sorted(w.owner_idents - idents0),
             )
             self._held_twice(*starts, {r.locator: added})
         map_plain()
@@ -1825,6 +1861,9 @@ class _RecordMapper:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)
             self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+        # an identifier a dropped copy alone named as the owner's is not the owner's either
+        for key in {k for x in dropped for k in x.owner_idents}:
+            w.owner_idents.discard(key)
         # a display name only a dropped copy gave an account that stays is taken back, so it
         # never makes an account look as if it had several names (Claude review on #297)
         for aid, name in (n for x in dropped for n in x.names):
@@ -1966,14 +2005,18 @@ class _RecordMapper:
         participants = [p for p, _r in _parties(chat.models("participants"))] if chat else []
         if embedded_in is not None and chat is None:
             participants = [p for p, _r in _parties(embedded_in.models("from", "to", "parties"))]
-        app = (
-            m.text("source")
-            or (embedded_in.text("source") if embedded_in is not None else None)
-            or (chat.text("source") if chat else None)
-        )
+        holders = [x for x in (m, embedded_in, chat) if x is not None]
+        app = next((x.text("source") for x in holders if x.text("source")), None)
+        if app is None:
+            self._app_not_stated(table, locator, holders)
+        own = ("from", "to", "parties")
+        disagree = _owner_marks_disagree(m, chat, senders, app or "unknown", *own)
         values: dict[str, Cell] = {
             "app": app,
             "chat_id": chat.text(*CHAT_ID_FIELDS) if chat else None,
+            # read only for a chat with no id and no members: its messages are one thread
+            "chat_record": locator.split("/", 1)[0] if chat is not None else None,
+            "owner_marks_disagree": "1" if disagree else None,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -1990,9 +2033,26 @@ class _RecordMapper:
         if embedded_in is None:
             self._record_key(locator, m)
             self._note_ident(locator, m)
-        row = _row(locator, values, parties, self.attachments(table, locator, m))
+        row = _row(locator, values, parties, self.attachments(table, locator, m),
+                   _to_written(m, "parties"))  # fmt: skip
+        self._flag_owner_marks(table, row)
         self._end_row(locator, snap)
         return row
+
+    def _flag_owner_marks(self, table: str, row: _ModelRow) -> None:
+        """List a message the mapper leaves with no direction because its owner marks disagree
+        (one with a stated direction keeps it and is not listed); through _flag, so a copy
+        dropped as held twice is taken back out of the count."""
+        if row.text("owner_marks_disagree") and stated_message_direction(row)[0] is None:
+            self._flag(table, "owner_marks_disagree", row.locator)
+
+    def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
+        """A record that names no app but gives a service id (ServiceIdentifier, such as
+        net.whatsapp.WhatsApp): imported under app unknown, and counted so it never reads
+        silently as no app (overseer's ruling, 2026-12-16). The id is not mapped to an app."""
+        if any(x.text("serviceidentifier") for x in holders):
+            self.cov.counters["records_app_given_only_as_service_id"] += 1
+            self._flag(table, "app_given_only_as_service_id", locator)
 
     def _begin_row(self, m: _Model) -> Counter[str] | None:
         """For a message that may be a copy (_indexed): the counters before its row is read,
@@ -2031,8 +2091,12 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
+        # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
+        own = ("from", "to", "parties", "participants")
+        disagree = _owner_marks_disagree(m, None, senders, m.text("source") or "SMS", *own)
         values: dict[str, Cell] = {
             "app": m.text("source"),
+            "owner_marks_disagree": "1" if disagree else None,
             "body": m.raw(*BODY_FIELDS),
             "ts": self._time(table, m, locator, TS_FIELDS),
             "direction": m.text("direction"),
@@ -2044,7 +2108,9 @@ class _RecordMapper:
         self._record_key(locator, m)
         self._note_ident(locator, m)
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
-        row = _row(locator, values, parties, self.attachments(table, locator, m))
+        row = _row(locator, values, parties, self.attachments(table, locator, m),
+                   _to_written(m, "parties", "participants"))  # fmt: skip
+        self._flag_owner_marks(table, row)
         self._end_row(locator, snap)
         return row
 
@@ -2110,6 +2176,8 @@ class _RecordMapper:
             self._flag(table, "duration_unread", locator)
         senders = [p for p, _r in _parties(m.models("from"))]
         to = [p for p, _r in _parties(m.models("to"))]
+        if m.text("source") is None:
+            self._app_not_stated(table, locator, [m])
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "ts": self._time(table, m, locator, CALL_TS_FIELDS),

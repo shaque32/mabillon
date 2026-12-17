@@ -140,3 +140,26 @@ def test_a_time_with_no_date_is_listed_not_guessed():
 def test_an_impossible_date_is_not_read():
     st = one("On February 30, 2026, a message was sent.")
     assert st.kind == "unread" and st.note == "not a calendar date"
+
+
+def test_a_full_stop_inside_a_quoted_message_does_not_end_the_sentence():
+    # the screen cites the sentence: a split at the message's own full stop cited part of it
+    # (fidelity validation 2026-12-15, v5 claim V125)
+    from core.timeline.stated import sentences
+
+    text = 'At 3:10 p.m. SUBJECT-2 replied "It depends. Lol.", meaning yes. Then he left.'
+    spans = [text[a:b].strip() for a, b in sentences(text)]
+    assert spans == [
+        'At 3:10 p.m. SUBJECT-2 replied "It depends. Lol.", meaning yes.',
+        "Then he left.",
+    ]
+
+
+def test_an_inch_mark_does_not_hold_sentences_together():
+    # a straight quote that does not open a message paired with the next one and kept every
+    # sentence between them as one (review of #299)
+    from core.timeline.stated import sentences
+
+    text = 'The TV was 55" wide. Then SMITH left. He wrote "go." Then he left.'
+    spans = [text[a:b].strip() for a, b in sentences(text)]
+    assert spans == ['The TV was 55" wide.', "Then SMITH left.", 'He wrote "go."', "Then he left."]

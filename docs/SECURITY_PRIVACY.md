@@ -86,8 +86,11 @@ Full design: `docs/encryption.md`.
 - **Not encrypted.** `case.json`, so a locked case can be listed. It holds the case name, when the
   case was made, who made it (the name entered on the screen), the claim order (claim ids only) and
   the timeline tolerance and gap settings. Don't put a client's name in the case name if that
-  matters. In an encrypted case each file imported from the screen is stored in `inputs/` under a
-  random name (`input-` and 24 hex digits); its real name is only in the encrypted database. Still
+  matters. In an encrypted case each file imported from the screen is renamed in `inputs/` to a
+  random name (`input-` and 24 hex digits) once its import is stored; its real name is then only
+  in the encrypted database. While the import runs, or if Mabillon stops during it, the copy
+  carries the name it was uploaded with. A reproducibility bundle exported from a plain case is a
+  plain zip; from an encrypted case it is encrypted. Still
   not encrypted: the names of files under `inputs/` imported before the case was encrypted (they
   keep their original names, so rename files that identify a client or exhibit before uploading
   to a plain case), downloaded reports, and anything on screen while a case is unlocked.
@@ -119,10 +122,23 @@ Full design: `docs/encryption.md`.
 it. Mabillon has no "delete case" button: delete the case folder (under `~/Mabillon/cases` by default),
 plus any backups of it (`~/Mabillon/backups` by default, and wherever you copied them), any downloaded reports, any request draft downloaded from the case
 (`mabillon-request-draft.txt`: file names, device labels, extraction details, hashes) and any
-`mabillon ufdr-check` output folder (`ufdr-check-private.md` holds sample records). Outside the case folders Mabillon writes only small
-settings under `~/.mabillon` (`~/.baker` on a computer set up when the product was called Baker): `model.json` (which model file to use), `model-check.json` (the model
-file's checked hash), `speed.json` (seconds per model call) and, if the expert saves an Anthropic key outside a case,
-`cloud.json`. None holds case content; `cloud.json` holds the key. Each case folder also has
+`mabillon ufdr-check` output folder (`ufdr-check-private.md` holds sample records), any
+reproducibility bundle exported from the case, and `Mabillon.log`. Outside the case folders
+Mabillon writes:
+- small settings under `~/.mabillon` (`~/.baker` on a computer set up when the product was called
+  Baker): `model.json` (which model file to use), `model-check.json` (the model file's checked
+  hash), `speed.json` (seconds per model call), `reviewer.json` (the examiner's name, so it is not
+  asked again), `screen/<port>.key` (the running screen's key, owner-only, removed when Mabillon
+  stops) and, if the expert saves an Anthropic key outside a case, `cloud.json`, which holds the
+  key;
+- a log, `Mabillon.log`, when Mabillon runs as the Mac app (`~/Library/Logs/Mabillon.log`) or from
+  the Windows Start menu (`%LOCALAPPDATA%\Mabillon\Mabillon.log`): the pages opened (by address,
+  without record ids), error types and start and stop lines. It never holds case text; a test
+  runs a whole encrypted case and checks it;
+- while a LEAPP database over 2 GB is imported, a plain temporary copy of it in the system's
+  temporary folder, removed when the import ends (`docs/encryption.md`).
+
+None of the settings files holds case content. Each case folder also has
 `case.db.anchors.jsonl`, unencrypted, beside `case.db` (audit-log entry numbers and hashes, no case content).
 
 For an encrypted case, first lock it ("Lock this case now") or stop Mabillon, because a running Mabillon
@@ -181,7 +197,13 @@ Further rules for a Fast case:
 - **Logged before sent.** Each request body is written to the case's audit log (`cloud.sent`)
   before it is sent. If that entry can't be written, nothing is sent.
 - **Pinned endpoint.** Only `https://api.anthropic.com`; a stray `ANTHROPIC_BASE_URL` cannot
-  redirect case data.
+  redirect case data. If the computer has a proxy set (`HTTPS_PROXY`), the connection goes through
+  it. Certificates come from the computer's own store, never from a file named in
+  `SSL_CERT_FILE`. A proxy that the computer trusts to inspect encrypted traffic, common on
+  managed lab computers, can read the requests: ask the firm's IT before a Fast case on such a
+  computer, or run it on this computer.
+- **No request bodies in logs.** The cloud library's own debug logging is kept off, so no request
+  reaches `Mabillon.log` even if `ANTHROPIC_LOG` is set.
 - **Same checks.** A cloud answer must be valid JSON and its quote must pass the verbatim check,
   exactly like a local answer. Cloud labels never set verdicts.
 
@@ -232,6 +254,7 @@ each answer's API request id, message id and the model the API says answered are
    differently later. What can be re-checked is the recorded labels and the rules applied to them
    (the reproducibility bundle, `docs/bundle.md`). The report says so in its "What can be checked
    again" section.
+5. **A proxy the computer trusts can read requests.** See Pinned endpoint above.
 
 **For a case where the tool's reliability may be challenged in court,** running on this computer is the
 safer choice: the local model's file is pinned by SHA-256 and run with a fixed seed, nothing
@@ -282,8 +305,10 @@ python -m pytest -q \
 `mabillon serve --open` asks the operating system to open your browser at the local address; that is
 the browser's connection to 127.0.0.1, not an outside one.
 
-A Fast case adds HTTPS connections to `api.anthropic.com`, and only those; each appears in
-the case's audit log as `cloud.sent`.
+A Fast case adds HTTPS connections to `api.anthropic.com` (through the computer's proxy, if one is
+set), and only those; each request appears in the case's audit log as `cloud.sent`, before it is
+sent. A test sends a whole synthetic case through the real cloud library to a stand-in network
+and checks that every request went to that address and matches its log entry byte for byte.
 
 ## 7. Other safeguards
 

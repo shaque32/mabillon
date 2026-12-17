@@ -199,6 +199,54 @@ def read(lava_dir: Path, kinds: dict[str, dict]) -> dict:
     }
 
 
+def connect(lava_dir: Path) -> sqlite3.Connection:
+    """The database, read-only."""
+    return sqlite3.connect(f"{(lava_dir / DATABASE).resolve().as_uri()}?mode=ro", uri=True)
+
+
+def artifacts(lava_dir: Path, conn: sqlite3.Connection) -> tuple[str, list[dict]]:
+    """(the tool as the manifest names it, each artifact entry with a table: its category, its
+    key (artifact_key, else its table name), its table as the database spells it (None when the
+    database does not hold it), its column_map and its data_views), for the import check's field
+    sample."""
+    manifest = json.loads((lava_dir / MANIFEST).read_text("utf-8"))
+    in_db = {
+        fold(r[0]): r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    out = []
+    for category, arts in (manifest.get("artifacts") or {}).items():
+        for art in arts if isinstance(arts, list) else []:
+            if not isinstance(art, dict) or not art.get("tablename"):
+                continue
+            key = art.get("artifact_key")
+            key = key if isinstance(key, str) and key.strip() else str(art["tablename"])
+            out.append({
+                "category": str(category),
+                "key": key,
+                "table": in_db.get(fold(str(art["tablename"]))),
+                "column_map": {str(k): str(v) for k, v in (art.get("column_map") or {}).items()},
+                "record_count": art.get("record_count"),
+                # LEAPP's own conversation view of a chat artifact, when the manifest gives one
+                "data_views": art["data_views"] if isinstance(art.get("data_views"), dict) else {},
+            })  # fmt: skip
+    tool = str((manifest.get("parser_info") or {}).get("leapp_name") or "")
+    return tool, out
+
+
+def table_rows(conn: sqlite3.Connection, table: str, column_map: dict[str, str]):
+    """(row id, {column header as LEAPP wrote it: value as stored}) for each row, in the order
+    SQLite returns them with no ORDER BY. The row id is read through the first of SQLite's names
+    for it that is not a real column of the table."""
+    real = {fold(r[1]) for r in conn.execute(f"PRAGMA table_info({quote(table)})")}
+    alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
+    if alias is None:
+        raise SystemExit(f"dump_lava: table {table!r} hides its row ids")
+    cur = conn.execute(f"SELECT {alias}, * FROM {quote(table)}")  # noqa: S608 - quoted name
+    names = [column_map.get(d[0], d[0]) for d in cur.description[1:]]
+    for row in cur:
+        yield int(row[0]), dict(zip(names, row[1:], strict=True))
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 3:
