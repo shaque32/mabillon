@@ -81,6 +81,39 @@ def when(local: str, date: bool = True) -> str:
     )
 
 
+# what a stored actor that is not an expert starts with or is ("system", "ai:...", "counsel:...")
+ROLE_WORDS = frozenset({"system", "ai", "counsel", "expert"})
+
+
+def by(actor: str | None) -> str:
+    """Who did something, as the screen names them (plain text, not HTML): an expert by name
+    alone ("Demo expert" for the stored "expert:Demo expert"). Any other actor keeps its role
+    (counsel, the system, an unnamed viewer), so counsel never reads as an expert. The stored
+    actor, role and all, is what the Audit log shows."""
+    actor = actor or ""
+    name = actor.removeprefix("expert:")
+    # a name that is itself a role word, or holds a colon, would read as that role: such an
+    # expert keeps the stored form
+    if ":" in name or name.strip().casefold() in ROLE_WORDS:
+        return actor
+    return name
+
+
+def stamp(at_utc: str | None) -> str:
+    """A UTC time the tool itself stored (a run's start, a log entry) as HTML in reading words,
+    to the second: "Nov 25, 2026, 9:29:01 AM UTC". The stored value, with its full precision,
+    is the hover title. A value that is not a time prints as stored."""
+    try:
+        dt = parse_utc(at_utc)
+    except UNREAD:
+        dt = None
+    if dt is None:
+        return e(at_utc or "")
+    clock = f"{dt.hour % 12 or 12}:{dt:%M:%S} {'AM' if dt.hour < 12 else 'PM'} UTC"
+    words = f"{MONTHS[dt.month - 1]} {dt.day}, {dt.year}, {clock}"
+    return f"<span class='lt' title='{e(at_utc or '')}'>{e(words)}</span>"
+
+
 def zone_names(sources: Sources, devices: Iterable[str] | None = None) -> str:
     """The time zones the phones are read in, by their full names, as HTML for the note on
     times: "America/New_York", or each phone and its file with its zone when they differ
