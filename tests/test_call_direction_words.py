@@ -138,6 +138,13 @@ PROBE_4 = {
     "ON_SIDE": f"A call on DIAZ was {_AT}.",
     "THROUGH_SIDE": f"A call through DIAZ was {_AT}.",
     "THEN_SIDE": f"A phone call, ORLOV then DIAZ, was {_AT}.",
+    # overseer real-path probe on 47377c6: a unit with no number (a length no row tests; the
+    # call lasted 112 seconds) and a bare ordinal "second"
+    "FOR_HOURS": f"ORLOV and DIAZ spoke on the phone for hours {_AT}.",
+    "HOURS_AND_HOURS": f"ORLOV and DIAZ spoke on the phone for hours and hours {_AT}.",
+    "FOR_MINUTES": f"ORLOV and DIAZ spoke on the phone for minutes {_AT}.",
+    "HOURS_LONG": f"ORLOV and DIAZ had an hours-long call {_AT}.",
+    "HAD_IT_SECOND": f"ORLOV was the one who had the call with DIAZ {_AT}; DIAZ had it second.",
 }
 # direction-free forms that still stand beside the time row
 FREE = {
@@ -343,3 +350,16 @@ def test_only_a_neutral_link_stands_beside_a_side():
         "The number DIAZ, with ORLOV.",
     ):
         assert words(text) == [], text
+
+
+def test_a_unit_with_no_number_is_no_length_a_row_tests():
+    from core.audit.assumption_filler import _BARE_UNIT_RE
+
+    def bare(text: str) -> list[str]:
+        return [m.group(0) for m in _BARE_UNIT_RE.finditer(text)]
+
+    assert bare("spoke for hours and hours") == ["hours", "hours"]
+    assert bare("an hours-long call") == ["hours"]
+    assert bare("DIAZ had it second") == ["second"]
+    assert bare("they spoke for days") == ["for days"]
+    assert bare("a call on Sunday, March 9") == []

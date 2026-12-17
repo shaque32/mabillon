@@ -124,6 +124,14 @@
     holds the claim. 14 probe tests (4 fail on 0fa1047, the rest already held) plus a unit
     test of the link rule. Free replay (663 claims) against 0fa1047: no verdict, tier or
     assumption change; `make eval` the same.
+  - Overseer real-path probe on 47377c6 (18 wordings, among them sending verbs and hedges away
+    from the sides): 16 Unproven; 13 of the 18 were Supported on main 34a5f70, so this PR
+    closes 11 false Supported of that kind (synthetic wordings, not a replay). The other two,
+    also Supported on main: "spoke on the phone for hours" (the call lasted 112 seconds) and "DIAZ had it
+    second". A length unit with no number before it ("for hours", "for minutes and minutes",
+    "an hours-long call", "for days") and a bare "second" are now words no check reads, in
+    every claim. Five tests (3 fail on 47377c6) plus a unit test. Free replay (663 claims)
+    against 47377c6: no change; `make eval` the same.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only

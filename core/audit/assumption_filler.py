@@ -4478,6 +4478,16 @@ _UNTESTED_LENGTH_RE = re.compile(
     r"(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b",
     re.IGNORECASE,
 )
+# A length's unit with no number before it ("spoke for hours", "for minutes and minutes", "an
+# hours-long call"), or "for days": a length no row tests, read as words no check reads. A bare
+# "second" ("DIAZ had it second") is an order no check reads too (validation overseer real-path
+# probe on 47377c6, #312; Supported on main as well).
+_BARE_UNIT_RE = re.compile(
+    r"\b(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b|"
+    r"\b(?:for|over|lasted|lasting|lasts|took|spent)\s+"
+    r"(?:(?:many|several|some|a\s+few|few|long|endless|countless)\s+)?(?:days|weeks)\b",
+    re.IGNORECASE,
+)
 # "last" is never plain: "the last message", "PETROV last wrote" state that no later one
 # exists (Claude review on #265); "the call lasted" is a length's word.
 # "a second phone", "another number", "a different account": a party or a phone no check binds.
@@ -5527,6 +5537,16 @@ class LocalAssumptionFiller:
             w = " ".join(m.group(0).casefold().split())
             if w not in lengths:
                 lengths.append(w)
+        # a unit no number leads into is no length a row can test (`_BARE_UNIT_RE`)
+        blanked = _blank(bare, cut)
+        stated = [
+            m.span() for rx in (_UNTESTED_LENGTH_RE, _DIGIT_LENGTH_RE) for m in rx.finditer(blanked)
+        ]
+        for m in _BARE_UNIT_RE.finditer(blanked):
+            if not any(a <= m.start() < b for a, b in stated):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in lengths:
+                    lengths.append(w)
         phrases = _blank(bare, cut)
         # An account's or person's name in the case is read only where the claim writes it as
         # a name, not as a plain lower-case word: an account shown as "Photo" never hides
