@@ -74,13 +74,19 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _send(self, resp: Response) -> None:
-        self.send_response(resp.status)
-        for k, v in resp.headers:
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(resp.body)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(resp.body)
+        # `timeout` bounds waiting for a request, not sending an answer: a browser that stops
+        # reading a large download for a while (a Save dialog) still gets all of it.
+        self.connection.settimeout(None)
+        try:
+            self.send_response(resp.status)
+            for k, v in resp.headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(resp.body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(resp.body)
+        finally:
+            self.connection.settimeout(self.timeout)  # the next request on this connection
 
     def do_GET(self) -> None:  # noqa: N802 - http.server naming
         self._guarded(self._get, "screen")
@@ -95,8 +101,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             answer()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
-            # The browser went away mid-answer, or stopped sending for `timeout` seconds: not a
-            # Mabillon failure, kept out of the report.
+            # The browser went away mid-answer, or stopped sending its request for `timeout`
+            # seconds: not a Mabillon failure, kept out of the report.
             return
         except Exception as err:  # noqa: BLE001 - one bad request never stops the screen
             event = support_errors.note(where, err)
@@ -206,7 +212,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(self._deliver(self.app.handle(req)))
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        sys.stderr.write(f"mabillon serve: {self.command} {urlsplit(self.path).path}\n")
+        # Also called for a connection that timed out before its request line, when neither
+        # is set yet; one plain line then, never a traceback.
+        command = getattr(self, "command", None) or "-"
+        path = urlsplit(getattr(self, "path", "") or "").path
+        sys.stderr.write(f"mabillon serve: {command} {path}\n")
 
 
 class _Server(HTTPServer):

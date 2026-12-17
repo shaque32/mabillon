@@ -40,7 +40,7 @@ from core.casework.cases import (
     UPLOAD_PREFIX,
     Case,
     _logged,
-    holds_only_cases,
+    is_mabillons_own,
     owner_only,
     tighten_case_folder,
 )
@@ -68,14 +68,14 @@ def default_root(case: Case) -> Path:
 
 
 def tighten_backups(root: Path) -> None:
-    """A backups folder and every backup in it made before backups were owner-only: each backup
-    as a case folder (cases.tighten_case_folder), and the folder itself to 0700 when it holds
-    nothing but backups. Best effort."""
+    """Every backup in a backups folder made before backups were owner-only, as a case folder
+    (cases.tighten_case_folder), and the folder itself when it is Mabillon's own
+    ~/Mabillon/backups. Best effort."""
     try:
         if not root.is_dir():
             return
-        if holds_only_cases(root):
-            owner_only(root)  # Mabillon's own backups folder; never one that holds other files
+        if is_mabillons_own(root, BACKUPS_FOLDER):
+            owner_only(root)  # Mabillon's own backups folder; never one the expert named
         for d in root.iterdir():
             if d.is_dir() and not d.is_symlink():
                 tighten_case_folder(d)

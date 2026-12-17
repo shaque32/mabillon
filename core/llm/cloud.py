@@ -222,15 +222,16 @@ def quiet_sdk_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
-# Up to the last "@" in the URL, so a password holding "@" or "/" goes too (over-removal, such
-# as an "@" later in a path, only shortens an error message).
-_URL_LOGIN = re.compile(r"""(?i)\b([a-z][a-z0-9+.-]*://)[^\s'"<>]*@""")
+# A login in a URL, with or without a scheme ("http://user:pw@host", or "user:pw@host" as a
+# proxy variable may hold it): from the scheme, or the start of the token, to the token's last
+# "@", so a password holding "@" or "/" goes too. Over-removal only shortens an error message.
+_URL_LOGIN = re.compile(r"""(?i)(^|[\s('"=<,])([a-z][a-z0-9+.-]*://)?[^\s'"<>()]*@(?=[^\s@])""")
 
 
 def _error_text(e: BaseException) -> str:
     """An exception as the pause message shows it, with any user name and password removed from
     the URLs in it: a proxy set as http://user:password@host must not land on the screen."""
-    text = _URL_LOGIN.sub(r"\1", str(e))
+    text = _URL_LOGIN.sub(r"\1\2", str(e))
     return f"{type(e).__name__}: {text}"
 
 

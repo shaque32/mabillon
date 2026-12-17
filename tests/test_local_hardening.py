@@ -103,7 +103,7 @@ def test_every_route_refuses_a_request_without_the_launch_cookie(tmp_path):
     assert len(routes) > 60, "the sweep should cover the whole route table"
 
 
-def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkeypatch):
+def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkeypatch, capsys):
     server = make_server(home=tmp_path / "cases", port=0)
     assert server.RequestHandlerClass.timeout == 30
     monkeypatch.setattr(server.RequestHandlerClass, "timeout", 1)
@@ -120,11 +120,42 @@ def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkey
         assert c.getresponse().status == 403  # answered (refused: no cookie), not stuck
         assert time.monotonic() - start < 5
         c.close()
+        time.sleep(1.5)  # the idle connection times out before its request line is complete
+        err = capsys.readouterr().err
+        assert "Traceback" not in err, err  # one plain line, never a traceback in Mabillon.log
     finally:
         idle.close()
         server.shutdown()
         server.server_close()
         t.join(10)
+
+
+def test_the_idle_timeout_bounds_reading_a_request_never_sending_an_answer(tmp_path, monkeypatch):
+    """A browser that stops reading a large download for a while (a Save dialog) still gets all
+    of it: the answer is sent with no timeout, and the next request is read with one again."""
+    server = make_server(home=tmp_path / "cases", port=0)
+    handler = server.RequestHandlerClass
+    seen: list[float | None] = []
+    real = handler.send_response
+
+    def send_response(self, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        seen.append(self.connection.gettimeout())
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(handler, "send_response", send_response)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/claims")
+        c.getresponse().read()
+        c.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        t.join(10)
+    assert seen and all(timeout is None for timeout in seen)
 
 
 def test_an_upload_that_stalls_is_not_filed_as_a_mabillon_error(tmp_path, monkeypatch):
@@ -191,23 +222,34 @@ def test_tightening_never_stops_the_screen_on_a_folder_it_cannot_read(tmp_path, 
 
 
 @POSIX
-def test_a_case_its_inputs_key_file_and_backup_are_this_accounts_alone(tmp_path, inputs):  # noqa: F811
-    case = cases.create_case(tmp_path / "cases", "Synthetic owner only", EXPERT, passphrase=PASS)
+def test_a_case_its_inputs_key_file_and_backup_are_this_accounts_alone(
+    tmp_path,
+    inputs,  # noqa: F811
+    monkeypatch,
+):
+    monkeypatch.setenv("HOME", str(tmp_path))  # ~/Mabillon/cases is Mabillon's own folder
+    home = tmp_path / "Mabillon" / "cases"
+    case = cases.create_case(home, "Synthetic owner only", EXPERT, passphrase=PASS)
     _import(case, inputs["item1"], "report")
     assert _mode(case.folder) == 0o700
     assert _mode(case.inputs) == 0o700
     assert _mode(encryption.key_path(case.db)) == 0o600
     for f in case.inputs.iterdir():
         assert _mode(f) == 0o400, f.name
-    made = backup.back_up(case, EXPERT, root=tmp_path / "backups", clock=lambda: NOW)
-    assert _mode(made.folder) == 0o700
-    assert _mode(tmp_path / "cases") == 0o700  # no other account lists the case names
+    made = backup.back_up(case, EXPERT, clock=lambda: NOW)
+    assert _mode(made.folder) == 0o700 and _mode(made.folder.parent) == 0o700
+    assert _mode(home) == 0o700  # no other account lists the case names
 
 
 @POSIX
-def test_cases_and_backups_made_before_are_tightened_when_the_screen_starts(tmp_path, inputs):  # noqa: F811
+def test_cases_and_backups_made_before_are_tightened_when_the_screen_starts(
+    tmp_path,
+    inputs,  # noqa: F811
+    monkeypatch,
+):
     """Cases and backups made before folders were owner-only, listed or never opened, are
     tightened when the screen starts: folders 0700, key file 0600, inputs 0400."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     home = tmp_path / "Mabillon" / "cases"
     case = cases.create_case(home, "Synthetic older case", EXPERT, passphrase=PASS)
     _import(case, inputs["item1"], "report")
@@ -226,9 +268,11 @@ def test_cases_and_backups_made_before_are_tightened_when_the_screen_starts(tmp_
 
 
 @POSIX
-def test_folders_mabillon_does_not_own_keep_their_permissions(tmp_path, inputs):  # noqa: F811
-    """`serve --db` on a database in a shared folder, a cases folder that also holds other
-    files, and a backup folder the expert named are never made owner-only."""
+def test_folders_mabillon_does_not_own_keep_their_permissions(tmp_path, inputs, monkeypatch):  # noqa: F811
+    """`serve --db` on a database in a shared folder, a cases folder the expert named (empty or
+    not), a backup folder the expert named, and a folder a case link points to are never made
+    owner-only."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o755)
     shared.chmod(0o755)
@@ -243,6 +287,21 @@ def test_folders_mabillon_does_not_own_keep_their_permissions(tmp_path, inputs):
     case = cases.create_case(home, "Synthetic in documents", EXPERT)
     App(home=home, port=8765, model_check=None)
     assert _mode(home) == 0o755 and _mode(case.folder) == 0o700
+
+    team = tmp_path / "Shared" / "Cases"  # empty, meant for the team
+    team.mkdir(parents=True)
+    team.chmod(0o755)
+    cases.create_case(team, "Synthetic team case", EXPERT)
+    App(home=team, port=8765, model_check=None)
+    assert _mode(team) == 0o755
+
+    elsewhere = tmp_path / "external" / "linked-case"
+    linked = cases.create_case(tmp_path / "external", "Synthetic linked", EXPERT)
+    linked.folder.rename(elsewhere)
+    elsewhere.chmod(0o755)
+    (team / "linked-case").symlink_to(elsewhere, target_is_directory=True)
+    App(home=team, port=8765, model_check=None)
+    assert _mode(elsewhere) == 0o755
 
     named = tmp_path / "Desktop"
     named.mkdir()

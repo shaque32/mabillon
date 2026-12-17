@@ -146,7 +146,7 @@ def create_case(
         except (ValueError, encryption.EncryptionError) as err:
             raise ReviewError(str(err)) from err
     home.mkdir(parents=True, exist_ok=True)
-    if holds_only_cases(home):  # case folders are named after cases: no other account lists them
+    if is_mabillons_own(home, "cases"):  # case folders carry case names: no one else lists them
         owner_only(home)
     base = _slug(name)
     folder, n = home / base, 1
@@ -294,14 +294,14 @@ def tighten_case_folder(folder: Path) -> None:
     its inputs/ to 0700, the key file to 0600 and each input to 0400 (best effort, as
     owner_only). Only a folder that holds a case database is touched."""
     try:
-        if not (folder / DB_NAME).is_file():
+        if folder.is_symlink() or not (folder / DB_NAME).is_file():
             return
         owner_only(folder)
         key = encryption.key_path(folder / DB_NAME)
-        if key.is_file():
+        if key.is_file() and not key.is_symlink():
             key.chmod(0o600)
         inputs = folder / "inputs"
-        if inputs.is_dir():
+        if inputs.is_dir() and not inputs.is_symlink():
             owner_only(inputs)
             for f in inputs.iterdir():
                 if f.is_file() and not f.is_symlink():
@@ -310,31 +310,28 @@ def tighten_case_folder(folder: Path) -> None:
         pass  # a folder this account cannot read or change keeps what it has; never stop here
 
 
-def holds_only_cases(folder: Path) -> bool:
-    """Whether every entry in `folder` (hidden ones aside, such as .DS_Store) is a case folder or
-    a backup of one: Mabillon's own folder, safe to make owner-only. A folder the expert pointed
-    Mabillon at that also holds other things keeps its permissions."""
+def is_mabillons_own(folder: Path, name: str) -> bool:
+    """Whether `folder` is Mabillon's own ~/Mabillon/<name> (cases or backups), which only
+    Mabillon fills and so may be made owner-only. A folder the expert named instead (--cases,
+    MABILLON_CASES, a backup folder) may be shared on purpose and keeps its permissions."""
     try:
-        return all(
-            d.is_dir() and (d / DB_NAME).is_file()
-            for d in folder.iterdir()
-            if not d.name.startswith(".")
-        )
+        return folder.resolve() == paths.user_folder(name).resolve()
     except OSError:
         return False
 
 
 def tighten_home(home: Path) -> None:
-    """The cases folder itself (so other accounts cannot list case names) and every case in it,
-    when the screen starts: cases made before folders were owner-only, including ones only
-    listed and never opened."""
+    """Every case in the cases folder when the screen starts (cases made before folders were
+    owner-only, including ones only listed and never opened), and the folder itself when it is
+    Mabillon's own ~/Mabillon/cases, so other accounts cannot list case names."""
     try:
         if not home.is_dir():
             return
-        if holds_only_cases(home):
+        if is_mabillons_own(home, "cases"):
             owner_only(home)
         for case in list_cases(home):
-            tighten_case_folder(case.folder)
+            if not case.folder.is_symlink():  # never a folder elsewhere that a link points to
+                tighten_case_folder(case.folder)
     except OSError:
         pass  # best effort: the screen starts whatever this account may not read
 

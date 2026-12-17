@@ -4,10 +4,11 @@
   - Case folders, their `inputs/` and backups are made 0700, and imported copies 0400, on a Mac
     or Linux (`core/casework/cases.py` `owner_only`, `backup.py`, `protect.py`). Cases and
     backups made before this, listed or never opened, are tightened when the screen starts
-    (`tighten_home`, `tighten_backups`, called from `ui/app.py`), and the cases folder itself is
-    made owner-only so other accounts cannot list case names. A folder Mabillon does not own
-    keeps its permissions: the folder `serve --db` names, a cases or backups folder that also
-    holds other files, and a backup folder the expert names. `case.key` is written 0600
+    (`tighten_home`, `tighten_backups`, called from `ui/app.py`), and Mabillon's own
+    `~/Mabillon/cases` and `~/Mabillon/backups` are made owner-only so other accounts cannot list
+    case names. A folder Mabillon does not own keeps its permissions: the folder `serve --db`
+    names, a cases or backup folder the expert named (empty or not), and a folder a case link
+    points to. `case.key` is written 0600
     with `O_EXCL` (`core/encryption.py`). Windows ignores the modes; the user profile's own
     permissions keep other accounts out there.
   - `case.key` is read before anything in it is authenticated, so a key file asking for costlier
@@ -15,7 +16,9 @@
     a changed file cannot make an unlock use gigabytes of memory or run for minutes.
   - The screen drops a connection that sends nothing for 30 seconds (`ui/server.py`), so another
     program cannot hold the one-request-at-a-time screen. An upload that stalls that long is
-    treated as a browser that went away, not filed as a Mabillon error. Tightening is best
+    treated as a browser that went away, not filed as a Mabillon error. The timeout covers
+    reading a request only: an answer (a large download) is sent with none, and a connection
+    that times out before its request line logs one plain line, not a traceback. Tightening is best
     effort: a folder this account cannot read never stops the screen or a backup.
   - With no window, the app prints the screen's address without the launch key
     (`cli/main.py`); what it prints goes to Mabillon.log. The browser still gets the keyed link.
@@ -25,8 +28,8 @@
   - In an encrypted case, if the random rename of an imported copy fails, the import still
     stands and its summary now tells the examiner the copy kept its uploaded name, instead of
     the name sitting in `inputs/` unseen (`core/casework/cases.py`).
-  - Cloud pause messages drop any user name and password from URLs in the error text, up to
-    the URL's last "@" (`core/llm/cloud.py` `_error_text`), so a proxy set as `http://user:password@host` never
+  - Cloud pause messages drop any user name and password from URLs in the error text, with or
+    without a scheme, up to the URL's last "@" (`core/llm/cloud.py` `_error_text`), so a proxy set as `http://user:password@host` never
     shows on the screen. The `cloud.py` docstring now names the proxy settings the client
     honors (HTTPS_PROXY or ALL_PROXY, NO_PROXY, and with none set the Mac or Windows system
     proxy settings; HTTP_PROXY is not used for the https API). (Grok, #296 round 1, note 1,
@@ -44,7 +47,9 @@
   two: a 400 answer that echoes the request (the excerpt marker) reaches the pause message but
   no stream or log record, and a proxy login is dropped from a pause message (Grok, #296 round
   1, note 3). The rename, no-window and echo tests each fail on the code without their fix.
-- Open: a case used only from the command line, before the screen has ever started on this
+- Open: a proxy password holding a space or a quote is not fully removed from a pause
+  message. A cases folder the expert named is not made owner-only, so other accounts may list
+  its case names. A case used only from the command line, before the screen has ever started on this
   version, stays as an older version left it. Windows folder permissions are not changed; a cases folder placed outside the user's
   profile keeps the permissions of where it is (said in the doc). The SECURITY_PRIVACY.md proxy
   line still names only HTTPS_PROXY, and docs/SUPPORT.md still says Mabillon writes no log file;

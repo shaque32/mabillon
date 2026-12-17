@@ -421,6 +421,11 @@ def test_a_proxy_login_never_shows_in_the_pause_message():
     for login in ("examiner:p@ss", "examiner:pa/ss", "examiner:a@b/c@d"):
         shown = cloud_llm._error_text(OSError(f"proxy http://{login}@proxy.lab:8080 refused"))
         assert shown == "OSError: proxy http://proxy.lab:8080 refused", login
+    # HTTPS_PROXY written without a scheme: httpx quotes it back as it was given.
+    shown = cloud_llm._error_text(
+        ValueError("Unknown scheme for proxy URL URL('examiner:s3cret@proxy.lab:8080')")
+    )
+    assert shown == "ValueError: Unknown scheme for proxy URL URL('proxy.lab:8080')"
 
 
 # ---------------------------------------------------------------- a cloud case, byte for byte
