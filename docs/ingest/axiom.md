@@ -1,6 +1,6 @@
 # Magnet AXIOM import (unverified)
 
-Importer: `core/ingest/axiom.py` (`AxiomImporter`, importer `axiom` 0.1.0). It implements
+Importer: `core/ingest/axiom.py` (`AxiomImporter`, importer `axiom` 0.3.0). It implements
 `EvidenceImporter` and writes the same canonical rows as the Cellebrite importers, through the
 same record mapping in `core/ingest/cellebrite_common.py`, so retrieval, checks, rules, the
 review screen and the report work unchanged. `core/ingest/pick.py` chooses it for a `.xml` file

@@ -46,6 +46,7 @@ EXCLUDE = (
     "eval/out/",  # run outputs (git ignores them too)
     "eval/probe/candidates.py",  # Mac screen of other local models; downloads model files
     "eval/probe/mac_candidates.sh",
+    "eval/probe/claim_extraction.py",  # claim extraction check; runs the cloud model, eval only
 )
 
 

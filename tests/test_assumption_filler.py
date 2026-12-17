@@ -3340,7 +3340,7 @@ AT_905 = TimeWindow(
 
 
 def test_a_person_tied_only_through_an_account_gets_a_core_identity_row(conn):
-    # Claude review on #288 (filler 19): rule 3d'' reads person_ids alone, so a timing claim
+    # Claude review on #288 (filler 20): rule 3d'' reads person_ids alone, so a timing claim
     # whose named person only an owner ties to its rows read as naming no person. Code adds a
     # core person_identity row for that person, which no check reads.
     c = _owner_bound_claim()
@@ -3400,9 +3400,9 @@ def test_a_count_claim_without_a_time_row_gets_no_identity_row(conn):
 
 
 def test_the_gap_case_from_288_no_longer_reaches_a_checked_supported(conn):
-    # Failing first: under filler 18 this claim's only core row was its time, so rules 0.7.0
+    # Failing first: under filler 19 this claim's only core row was its time, so rules 0.7.0
     # (3d'') let the open "complicates" through to a checked SUPPORTED with PETROV's use of
-    # dp_garage untested. With filler 19's identity row it stays UNPROVEN; a failed time
+    # dp_garage untested. With filler 20's identity row it stays UNPROVEN; a failed time
     # check would still contradict it.
     from core.audit.assumptions import from_proposal
     from core.contracts import EvidenceStatus as S
@@ -3419,7 +3419,7 @@ def test_the_gap_case_from_288_no_longer_reaches_a_checked_supported(conn):
     (time_row,) = [a for a in made if a.template_id == "record_time"]
     flag = ev(2, time_row, Stance.COMPLICATES, S.OPEN)
     before = decide([time_row], [flag], [chk(time_row)], claim=timing)
-    assert before.verdict is Verdict.SUPPORTED  # the gap, as filler 18 left it
+    assert before.verdict is Verdict.SUPPORTED  # the gap, as filler 19 left it
     after = decide(made, [flag], [chk(time_row)], claim=timing)
     assert after.verdict is Verdict.UNPROVEN
     failed = decide(made, [], [chk(time_row, outcome=CheckOutcome.FAIL)], claim=timing)

@@ -238,14 +238,18 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-#  19: a communication, timing or count claim with a core time row, checks on every core row
+#  19: the paragraph a claim is read with is the whole paragraph across a page break, not the
+#      stored row it names (its first page part): one part alone could hold another date's
+#      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
+#      claim's "May 7" was read in 2025 (Grok round 1 on #300).
+#  20: a communication, timing or count claim with a core time row, checks on every core row
 #      and no core identity row for a person it names whom only an account ties to its rows
 #      (a confirmed identity link or owner) gets a core person_identity row for that person,
 #      which no check reads: rule 3d'' (rules 0.7.0) reads person_ids alone and took such a
 #      claim as naming no person, so an open "complicates" on its time did not block. The
 #      claim keeps its checks (a failed one still contradicts) and a SUPPORTED needs the
 #      expert (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
-FILLER_VERSION = "19"
+FILLER_VERSION = "20"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4796,10 +4800,12 @@ class LocalAssumptionFiller:
         return sorted(apps | {"call"}, key=str.lower)
 
     def paragraph_text(self, claim: Claim) -> str:
-        row = self.conn.execute(
-            "SELECT text FROM govdoc_paragraphs WHERE id = ?", (claim.paragraph_id,)
-        ).fetchone()
-        return row[0] if row else ""
+        """The claim's whole paragraph, every page part of it (core/ingest/govdoc.whole_text):
+        a claim from a paragraph across a page break is stored on its first part, and reading
+        that part alone could find another date's year (filler 19)."""
+        from core.ingest.govdoc import whole_text
+
+        return whole_text(self.conn, claim.paragraph_id) or ""
 
     # -- Filler
 
@@ -4996,7 +5002,7 @@ class LocalAssumptionFiller:
         return out
 
     def _tie_account_people(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
-        """Filler 19 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
+        """Filler 20 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
         later"). Rule 3d'' (rules 0.7.0) lets an open "complicates" on a checked core time
         through when no core assumption names a person in person_ids. A person the claim
         names whom only an account ties to its rows has no person_ids there, so such a claim

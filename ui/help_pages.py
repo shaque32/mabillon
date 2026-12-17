@@ -7,6 +7,16 @@ examiner reads exactly what would leave the computer. Mabillon sends nothing its
 from __future__ import annotations
 
 from core.report.html import TIER_WORDS
+from core.review.status import (
+    AWAITING_EXPERT,
+    CONFIRM_STEP,
+    CONTRADICTION_FOUND,
+    NOT_TESTED,
+    STALE,
+    SUPPORTED_CHECKED,
+    SUPPORTED_COUNSEL,
+    SUPPORTED_EXPERT,
+)
 from core.support import bug_report
 from core.support.contact import SUPPORT_EMAIL, SUPPORT_IS_PLACEHOLDER
 from ui.pages import Page, e
@@ -30,6 +40,14 @@ DOES_NOT = (
 )
 
 
+# The page's four sections in one row of links, so the glossary at the foot is one click away
+ON_THIS_PAGE = (
+    "<nav class='onpage' aria-label='On this page'>"
+    "<a href='#support'>Support</a><a href='#bug-report'>Send a bug report</a>"
+    "<a href='#about'>What Mabillon does</a><a href='#words'>Words on the screen</a></nav>"
+)
+
+
 def help_page(page: Page, report_text: str | None, withheld: str | None, case_open: bool) -> str:
     placeholder = (
         " <span class='muted'>(placeholder: the Mabillon team sets the real address before any "
@@ -38,7 +56,7 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
         else ""
     )
     contact = (
-        "<section class='hs support'><h2>Support</h2>"
+        "<section class='hs support' id='support'><h2>Support</h2>"
         f"<p>Email <a href='mailto:{e(SUPPORT_EMAIL)}'>{e(SUPPORT_EMAIL)}</a>{placeholder}.</p>"
         "<p>Say what you did, what you saw and what you expected. "
         "<strong>Never send case content</strong>: no case files, no case database, no "
@@ -46,7 +64,7 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
         "instead.</p></section>"
     )
     about = (
-        "<section class='hs about'><h2>What Mabillon does and doesn't do</h2>"
+        "<section class='hs about' id='about'><h2>What Mabillon does and doesn't do</h2>"
         "<p>Mabillon is a verification layer on top of Cellebrite and AXIOM.</p>"
         "<div class='dodont'><div><h3>It does</h3><ul>"
         + "".join(f"<li>{e(x)}</li>" for x in DOES)
@@ -71,52 +89,64 @@ def help_page(page: Page, report_text: str | None, withheld: str | None, case_op
             "Save the bug report</a></li>"
             "<li>Read it. It is the text below.</li>"
             f"<li>Attach it to an email to {e(SUPPORT_EMAIL)}.</li></ol>"
+            # the text step 2 points to sits right under the steps
+            "<details class='filetext'><summary>Exactly what the file holds</summary>"
+            f"<pre class='bugreport'>{e(report_text)}</pre></details>"
             "<h3>Left out on purpose</h3><ul>"
             + "".join(f"<li>{e(x)}</li>" for x in bug_report.WITHHELD)
-            + "</ul><details class='filetext'><summary>Exactly what the file holds</summary>"
-            f"<pre class='bugreport'>{e(report_text)}</pre></details>"
+            + "</ul>"
         )
     report = (
-        "<section class='hs report'><h2>Send a bug report</h2>"
+        "<section class='hs report' id='bug-report'><h2>Send a bug report</h2>"
         "<p>Versions, this computer's system and model setup, the last background job and "
         f"recent errors, with no case data. {e(scope)} You send it yourself.</p>"
         f"{body}</section>"
     )
     return page.wrap(
         "Help",
-        "<div class='pg-help'><h1>Help</h1>" + contact + report + about + WORDS + "</div>",
+        "<div class='pg-help'><h1>Help</h1>"
+        + ON_THIS_PAGE
+        + contact
+        + report
+        + about
+        + WORDS
+        + "</div>",
     )
 
 
 # The screen's own words, defined once (first-time-user review, 2026-11-04). Definitions follow
 # the verdict rules (core/audit/rules.py) and the provenance tiers in CLAUDE.md.
+# Grouped as the screen names them: the supported family, then contradicted, then unproven and
+# a verdict a later change left behind. The labels and the two steps come from core/review/status.
 _VERDICTS = (
     (
-        "Supported",
+        SUPPORTED_EXPERT,
         "Every core part of the claim is covered and an expert accepted the records "
         "that support it.",
+    ),
+    (
+        SUPPORTED_CHECKED,
+        "Every part of the claim passed Mabillon's code checks against the records. No model "
+        "label and no reviewer was used, and no expert has confirmed it.",
+    ),
+    (
+        SUPPORTED_COUNSEL,
+        "Defense counsel, not an expert, accepted some of the support. Work product, not an "
+        "expert's opinion.",
+    ),
+    (
+        AWAITING_EXPERT,
+        "Unproven until you accept the records Mabillon read as support.",
     ),
     (
         "Contradicted",
         "The phone records contradict a core part of the claim: a check on the "
         "records failed, or an expert accepted records that contradict it.",
     ),
+    (CONTRADICTION_FOUND, CONFIRM_STEP.replace("{n} record(s)", "records")),
     ("Unproven", "Not established either way. It does not mean the claim is false."),
-    (
-        "Supported by the records (code checks)",
-        "Every part of the claim passed Mabillon's code checks against the records. No model "
-        "label and no reviewer was used, and no expert has confirmed it.",
-    ),
-    (
-        "Supported (reviewed by counsel)",
-        "Defense counsel, not an expert, accepted some of the support. Work product, not an "
-        "expert's opinion.",
-    ),
-    (
-        "Support found: do you agree?",
-        "Unproven until you accept the records Mabillon read as support.",
-    ),
-    ("Unproven, not tested", "Mabillon could not set up what to check, so no record was searched."),
+    (NOT_TESTED, "Mabillon could not set up what to check, so no record was searched."),
+    STALE,
 )
 _TIERS = TIER_WORDS  # the same words as the report's Limitations
 _TERMS = (

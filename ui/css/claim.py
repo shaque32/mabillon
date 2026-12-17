@@ -64,7 +64,8 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim ol.cited { margin: var(--s1) 0 var(--s4); }
 .pg-claim #verdict details.fmt p.format-notice { margin-left: var(--s4); }
 .pg-claim #verdict details.fmt > summary strong { font-weight: 400; }
-.pg-claim #verdict ul.why-lines { margin: var(--s2) 0 0; }
+.pg-claim #verdict ul.why-lines { margin: var(--s2) 0 0; padding: 0; list-style: none; }
+.pg-claim #verdict ul.why-lines li { margin: 0 0 var(--s1); }
 .pg-claim #verdict details.why-tech { margin: var(--s2) 0 0 var(--s4); }
 .pg-claim #verdict details.why-tech > summary, .pg-claim #verdict details.why-tech ul,
 .pg-claim #verdict details.why-tech p { font-size: var(--t1); line-height: var(--l1);
@@ -91,26 +92,36 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 /* what has to be true: one row per part of the claim, its state at the right */
 .pg-claim .truths .checklist { list-style: none; padding: 0; margin: 0;
   border-top: 1px solid var(--line); }
-.pg-claim .checklist li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+/* ">": the row's own rules, never the evidence drawn under it (asm-ev) */
+.pg-claim .checklist > li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
   gap: 0 var(--s4); align-items: baseline; margin: 0; max-width: none; padding: var(--s2) 0;
   border-bottom: 1px solid var(--line); }
-.pg-claim .checklist .mark { display: none; }
-.pg-claim .checklist .meta { margin-top: var(--s1); }
-.pg-claim .checklist .said { font-size: var(--t1); line-height: var(--l1); color: var(--muted);
-  white-space: nowrap; }
+.pg-claim .checklist > li > .mark { display: none; }
+.pg-claim .checklist > li > div > .meta { margin-top: var(--s1); }
+.pg-claim .checklist > li > .said { font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); white-space: nowrap; }
 /* "Records found" keeps the look it had before color: ink and bold, muted at the AI
    reviewer's tier. It is green only at a tier that earned it: the records themselves
    (observed, derived), counsel's review or an expert's acceptance, so a new tier is not green
    by default. And only on a row the page marks unopposed (_must_be_true in ui/pages.py): the
    rules cover an assumption whatever stands against it, so a covered one with a failed check
    or a contradicting or complicating record no expert dismissed stays ink. */
-.pg-claim .checklist li.ok .said { color: var(--ink); font-weight: 600; }
-.pg-claim .checklist li.ok[data-tier=ai_reviewed] .said { color: var(--muted); font-weight: 400; }
-.pg-claim .checklist li.ok.unopposed[data-tier=observed] .said,
-.pg-claim .checklist li.ok.unopposed[data-tier=derived] .said,
-.pg-claim .checklist li.ok.unopposed[data-tier=counsel_reviewed] .said,
-.pg-claim .checklist li.ok.unopposed[data-tier=confirmed] .said { color: var(--support); }
-.pg-claim .checklist li.con .said { color: var(--signal); font-weight: 600; }
+.pg-claim .checklist > li.ok > .said { color: var(--ink); font-weight: 600; }
+.pg-claim .checklist > li.ok[data-tier=ai_reviewed] > .said { color: var(--muted);
+  font-weight: 400; }
+.pg-claim .checklist > li.ok.unopposed[data-tier=observed] > .said,
+.pg-claim .checklist > li.ok.unopposed[data-tier=derived] > .said,
+.pg-claim .checklist > li.ok.unopposed[data-tier=counsel_reviewed] > .said,
+.pg-claim .checklist > li.ok.unopposed[data-tier=confirmed] > .said { color: var(--support); }
+.pg-claim .checklist > li.con > .said { color: var(--signal); font-weight: 600; }
+/* each line's evidence sits under it (claim_page), so the line is written once: indented
+   under its words, the group's name small above its items */
+.pg-claim .checklist > li > .asm-ev { grid-column: 1 / -1; margin: 0 0 0 var(--s4); }
+.pg-claim .checklist .asm-ev h3.ev-group { margin: var(--s3) 0 0; font-size: var(--t1);
+  line-height: var(--l1); color: var(--muted); }
+.pg-claim .checklist .asm-ev .item:last-child { border-bottom: 0; }
+.pg-claim .truths > p { margin: 0 0 var(--s3); }
+.pg-claim .truths + p.cited-note { margin: var(--s3) 0 0; }
 
 /* other explanations: one line per lead, the records behind them folded */
 .pg-claim details.alts-fold { margin: var(--s5) 0 var(--s2); }
@@ -132,11 +143,6 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 /* the evidence: each group a small heading, each item under the assumption it bears on */
 .pg-claim h3.ev-group { margin: var(--s6) 0 0; }
 .pg-claim h3.ev-group span { font-weight: 400; color: var(--muted); }
-/* the hairline sits above the assumption line, so the line stays with the item it labels */
-.pg-claim p.ev-asm { margin: var(--s3) 0 var(--s2); padding-top: var(--s3); max-width: none;
-  border-top: 1px solid var(--line); font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); }
-.pg-claim p.ev-asm + .item { border-top: 0; padding-top: 0; }
 .pg-claim p.warn strong { font-weight: 600; }
 .pg-claim .holdings p { margin: 0 0 var(--s1); }
 .pg-claim .holdings ul { margin: 0 0 var(--s4); }
@@ -245,7 +251,15 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 /* where nothing scrolled the ledger (Safari after a form), the open claim's row still shows:
    it sticks to the ledger's top or bottom edge until the list is scrolled to it */
 .pg-claim aside.side .ledger li.on { position: sticky; top: 0; bottom: 0; z-index: 1; }
-html:has(.pg-claim aside.side .ledger li:target) { scroll-padding-top: 100vh; }
+/* only until the examiner is in a field: Safari keeps a box being typed in inside the padded
+   view, and 100vh of padding leaves no room, so it scrolled the window up at the first key
+   (Arsh, 2026-12-09; packaging/safari_scroll.py step 5). A focused button or fold title lets
+   it go too: Tab from the reason box to Accept would otherwise scroll with the padding back.
+   A focused link keeps it: Chrome focuses a ledger link on click, and the open claim's own row
+   links within the page. */
+html:not(:has(:is(input, textarea, select, button,
+  summary):focus)):has(.pg-claim aside.side .ledger li:target) {
+  scroll-padding-top: 100vh; }
 
 /* ---- one evidence item */
 .pg-evidence { max-width: 820px; }
@@ -261,8 +275,8 @@ html:has(.pg-claim aside.side .ledger li:target) { scroll-padding-top: 100vh; }
   .pg-claim aside.side .ledger li.on { position: relative; }
 }
 @media (max-width: 600px) {
-  .pg-claim .checklist li { grid-template-columns: minmax(0, 1fr); }
-  .pg-claim .checklist .said { justify-self: start; margin-top: var(--s1); }
+  .pg-claim .checklist > li { grid-template-columns: minmax(0, 1fr); }
+  .pg-claim .checklist > li > .said { justify-self: start; margin-top: var(--s1); }
   .ev-foot .ev-around { margin-left: 0; }
 }
 """

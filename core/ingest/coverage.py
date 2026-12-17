@@ -53,6 +53,12 @@ _SKIP_REASON_WORDS = {
         "repeated the record id of an earlier record (the same record listed twice); the "
         "earlier one was imported"
     ),
+    "held_twice": (
+        "repeated a message already imported: the same message id, or Google Messages' copy of "
+        "a row in the phone's message store, with the same sender, direction, text, recipients, "
+        "attachments (each by name, MIME type and file hash) and record state within two "
+        "seconds. The first one was imported"
+    ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
         "store (the same direction, text, other party and number of attachments within two "
@@ -111,8 +117,11 @@ _ATTENTION_COUNTERS = {
         "Messages listing more than one sender, where only the first was kept"
     ),
     "calls_party_unattributed": (
-        "Calls naming a party without saying whether it called or was called (the party is "
-        "recorded, but not as caller or callee)"
+        "Calls naming a party without saying whether it called or was called (the party's "
+        "account is kept, but the call names no caller or callee, so no check ties it to anyone)"
+    ),
+    "calls_with_no_party": (
+        "Calls that name no party at all (no caller or callee), so no check ties them to anyone"
     ),
     "values_contradicting_field_date_format": (
         "Time values that can only be read the other way round from the date format their "
@@ -125,8 +134,42 @@ _ATTENTION_COUNTERS = {
     "attachments_without_file_reference": (
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
+    "messages_owner_marks_disagree": (
+        "Messages whose record and chat mark the sender both as the phone owner and as not, "
+        "imported with no direction (the package contradicts itself, so no side is guessed)"
+    ),
+    "records_app_given_only_as_service_id": (
+        "Messages and calls that name no app but give a service id (such as "
+        "net.whatsapp.WhatsApp), imported under app unknown, so no check reads them as that app"
+    ),
+    "owner_marks_only_on_messages_held_twice": (
+        "Accounts the package marks as the phone owner's only on a message held twice and not "
+        "imported, so they are stored as not the owner's (the message kept does not say so)"
+    ),
 }
 _INFO_COUNTERS = {
+    "calls_direction_columns_disagree": (
+        "Calls whose direction columns disagree (for example Direction Outgoing with Type "
+        "Incoming, or Missed with Status Established), imported with no direction; each "
+        "disagreeing value is listed with the direction values not read"
+    ),
+    "incoming_calls_status_not_read": (
+        "Incoming calls whose status or type Mabillon does not read as connected (for example "
+        "Unknown, Cancelled or Busy, or a column stating another direction), imported with no "
+        "direction; each value is listed under the direction values not read"
+    ),
+    "incoming_calls_blocked_or_sent_elsewhere": (
+        "Incoming calls the export marks blocked, sent to voicemail or answered on another "
+        "device, imported with no direction (as LEAPP does), so no check reads who placed them"
+    ),
+    "accounts_only_on_messages_held_twice": (
+        "Accounts named only by messages held twice and not imported, so not stored (each "
+        "such message is listed as held twice, with the message kept)"
+    ),
+    "messages_held_twice_kept_in_another_chat": (
+        "Messages held twice in two chats and imported once, in the chat that held them first; "
+        "the other chat no longer shows them (each is listed as held twice)"
+    ),
     "embedded_messages_imported": (
         "Forwarded or quoted messages carried inside other messages, imported as records of their "
         "own (not in the extraction's own message count)"
@@ -154,6 +197,13 @@ _INFO_COUNTERS = {
         "Times read with the offset in their column name, having no offset of their own"
     ),
     "direction_unknown": "Messages with no stated or derivable direction",
+    "recipients_written_without_identifier": (
+        "Messages whose To names no one Mabillon can read (only the phone owner's mark, with no "
+        "number or name), stored with no receivers, so checks hold them open as to anyone"
+    ),
+    "threads_keyed_by_chat_record": (
+        "Messages in chats with no id and no members, kept together as one thread per chat"
+    ),
     "parties_name_only": "Parties shown by name only, with no number or handle",
     "pdf_tables_kind_from_columns": "Tables under no heading, classified by their columns",
     "pdf_tables_continued_from_previous_page": (
@@ -240,6 +290,32 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    same = device.get("same_clock")
+    if device.get("timezone") and same and len(seen) > 1:
+        # several names, one clock: core/ingest/leapp._one_clock
+        names = " and ".join(same["names"])
+        return [
+            CoverageItem(
+                "info",
+                "leapp_timezone_same_clock",
+                (
+                    _t(
+                        f"The phone recorded its time zone as {names}, the same clock over this "
+                        f"phone's records ({same['first']} to {same['last']}): every name has "
+                        "the same UTC offset at every moment in that span, so the zone was set "
+                        f"as {device['timezone']}, "
+                        + (
+                            "the name it recorded last. "
+                            if same.get("chosen_by") == "recorded_last"
+                            else "the first name in alphabetical order (no time says which it "
+                            "recorded last). "
+                        )
+                        + "; ".join(span(z) for z in seen)
+                        + "."
+                    ),
+                ),
+            )
+        ]
     if len(seen) > 1:
         return [
             CoverageItem(
@@ -283,12 +359,43 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "owner_marks_disagree": (
+        "attention",
+        "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
+        "own entry and its chat disagree), so {them} {have} no direction; open each in {tool} "
+        "before reading who sent {them}.",
+    ),
+    "app_given_only_as_service_id": (
+        "attention",
+        "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so "
+        "{them} {be} under app unknown and no check reads {them} as that app; open each in "
+        "{tool} to see the app.",
+    ),
     "numbered_as_copy": (
         "attention",
         "{n} {be} numbered by the tool that made the report as a further copy of another row "
         "(such as '3(1)' after '3'), often the same database read at a second path. Each was "
         "imported as a record of its own, so a count of these messages may include one message "
         "twice; compare each with the row it copies before counting.",
+    ),
+    "may_be_held_twice": (
+        "attention",
+        "{n} {have} the same message id as another message, or {be} Google Messages' copy of a "
+        "row in the phone's message store, but say{s0} something else (text, time, sender, "
+        "recipients, attachments or record state). Both were imported, so a count over {them} "
+        "stays open; compare each with the other in {tool} before counting.",
+    ),
+    "held_twice_kept_in_another_chat": (
+        "attention",
+        "{n} {be} not imported in this chat because the same message was imported from another "
+        "chat; a search of this chat does not find {them}. Each is listed as held twice with "
+        "the message imported in its place.",
+    ),
+    "thread_holds_only_messages_held_twice": (
+        "attention",
+        "{n} {be} the first message of a chat whose every message repeats one imported from "
+        "another chat, so that chat shows no messages in Mabillon. Each is listed as held twice "
+        "with the message imported in its place; open the chat in {tool} to see it there.",
     ),
     "carved": (
         "attention",
@@ -985,7 +1092,10 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
                 "info",
                 "unmapped_direction_values",
                 (
-                    _t("Direction values Mabillon does not read: "),
+                    _t(
+                        "Direction values Mabillon does not read, or that disagree with another "
+                        "column of the same record: "
+                    ),
                     *_names(sorted(unmapped)),
                     _t("."),
                 ),
