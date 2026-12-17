@@ -376,6 +376,50 @@ def test_anthropic_log_never_writes_a_request_body_to_the_streams(level):
     assert "CASE-EXCERPT-MARKER-4471" not in proc.stdout + proc.stderr
 
 
+def test_an_error_answer_that_echoes_the_request_never_reaches_the_streams(capsys, caplog):
+    """A cloud error whose message quotes the request (here a 400 that repeats the excerpt) is
+    carried to the pause message, which the screen shows, but nothing writes it to stdout,
+    stderr or a log record: what the apps keep in Mabillon.log."""
+    anthropic = pytest.importorskip("anthropic")
+    base = anthropic._base_client
+    hx = getattr(base, "httpx2", None) or base.httpx
+    marker = "CASE-EXCERPT-MARKER-5523 the record text"
+
+    def transport(request: object) -> object:
+        body = json.loads(request.content)  # type: ignore[attr-defined]
+        echoed = body["messages"][0]["content"]
+        return hx.Response(
+            400,
+            json={"type": "error", "error": {"type": "invalid_request_error",
+                                             "message": f"could not read: {echoed}"}},
+        )  # fmt: skip
+
+    client = anthropic.Anthropic(
+        api_key="sk-ant-test",
+        base_url=cloud_llm.API_BASE_URL,
+        max_retries=0,
+        http_client=hx.Client(transport=hx.MockTransport(transport)),
+    )
+    model = cloud_llm.ClaudeModel(cloud_llm.CloudConfig(api_key="sk-ant-test"), client=client)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(cloud_llm.CloudError) as err:
+        model.generate_json(f"Label this record: {marker}", {"type": "object"})
+    assert marker in err.value.reason  # the echo did come back, so the check below can fail
+    out = capsys.readouterr()
+    assert marker not in out.out + out.err
+    assert all(marker not in r.getMessage() for r in caplog.records)
+
+
+def test_a_proxy_login_never_shows_in_the_pause_message():
+    """A proxy given as http://user:password@host (HTTPS_PROXY) can fail the client's setup or a
+    send; the message the screen shows keeps the host and drops the user name and password."""
+    shown = cloud_llm._error_text(
+        ValueError("Unknown scheme for proxy URL http://examiner:s3cret-pw@proxy.lab:8080")
+    )
+    assert "s3cret-pw" not in shown and "examiner" not in shown
+    assert shown == "ValueError: Unknown scheme for proxy URL http://proxy.lab:8080"
+
+
 # ---------------------------------------------------------------- a cloud case, byte for byte
 
 CANARY = "ostrich-ledger canary 7731: this record is in no claim's search"

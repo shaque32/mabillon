@@ -50,6 +50,10 @@ class _Handler(BaseHTTPRequestHandler):
     download_folder: Path | None = None  # in Mabillon's own window: where downloads are saved
     server_version = "Mabillon"
     sys_version = ""
+    # The screen answers one request at a time, so a connection that stops sending (another
+    # program, or another account, that never finishes its request) is dropped after this long
+    # rather than holding the screen. It bounds each wait for data, not a whole upload.
+    timeout = 30
 
     def _request(self, method: str) -> Request | None:
         parts = urlsplit(self.path)

@@ -34,7 +34,7 @@ from pathlib import Path
 
 from core import db as casedb
 from core import encryption
-from core.casework.cases import DB_NAME, UPLOAD_PREFIX, Case, _logged
+from core.casework.cases import DB_NAME, OWNER_ONLY_DIR, UPLOAD_PREFIX, Case, _logged, owner_only
 from core.casework.protect import TMP_SUFFIX
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
@@ -126,7 +126,8 @@ def back_up(
             ) from err
         root.mkdir(parents=True, exist_ok=True)
         try:
-            dest.mkdir()  # fails if another backup took the same name: never remove its folder
+            dest.mkdir(mode=OWNER_ONLY_DIR)  # fails if another backup took the name
+            owner_only(dest)  # a backup is as private as the case it copies
         except FileExistsError as err:
             raise ReviewError(f"{dest} already exists; wait a second and back up again") from err
         try:

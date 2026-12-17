@@ -90,8 +90,10 @@ Full design: `docs/encryption.md`.
   random name (`input-` and 24 hex digits) once its import is stored; its real name is then only
   in the encrypted database. While the import runs, or if Mabillon stops during it, the copy
   carries the name it was uploaded with. A reproducibility bundle exported from a plain case is a
-  plain zip; from an encrypted case it is encrypted. Still
-  not encrypted: the names of files under `inputs/` imported before the case was encrypted (they
+  plain zip; from an encrypted case it is encrypted. On a Mac or Linux, case folders and backups
+  are readable by this account only. On Windows, a case under the user's own folder (the default)
+  is protected by that folder's permissions; a cases folder placed elsewhere keeps the permissions
+  of where it is. Still not encrypted: the names of files under `inputs/` imported before the case was encrypted (they
   keep their original names, so rename files that identify a client or exhibit before uploading
   to a plain case), downloaded reports, and anything on screen while a case is unlocked.
 - **Hashes** are of the plain bytes, so a file's SHA-256 matches the original whether or not the

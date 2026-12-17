@@ -151,9 +151,10 @@ def create_case(
     while folder.exists():
         n += 1
         folder = home / f"{base}-{n}"
-    folder.mkdir()
+    folder.mkdir(mode=OWNER_ONLY_DIR)  # other accounts on this computer cannot list or read it
+    owner_only(folder)  # mkdir's mode is cut by the umask but never widened; chmod sets it
     case = Case(folder / DB_NAME)
-    case.inputs.mkdir()
+    case.inputs.mkdir(mode=OWNER_ONLY_DIR)
     now = _now(clock)
     if passphrase is not None:
         _new_recovery[case.db] = encryption.create_key(case.db, passphrase, kdf, now)
@@ -272,6 +273,20 @@ def input_writer(case: Case) -> Callable[[BinaryIO], BinaryIO] | None:
     return lambda f: encryption.EncryptedWriter(f, dek, key_id)  # type: ignore[return-value]
 
 
+OWNER_ONLY_DIR = 0o700
+
+
+def owner_only(folder: Path) -> None:
+    """Make a case folder (or a backup of one) this account's alone on Mac and Linux, so other
+    accounts on the computer cannot read a plain case or copy an encrypted case's key file.
+    Windows ignores the mode; there the user profile's own permissions keep other accounts out.
+    Best effort: a folder on a disk that takes no permissions keeps the ones it has."""
+    try:
+        folder.chmod(OWNER_ONLY_DIR)
+    except OSError:
+        pass
+
+
 def upload_path(case: Case) -> Path:
     case.inputs.mkdir(parents=True, exist_ok=True)
     return case.inputs / f"{UPLOAD_PREFIX}{secrets.token_hex(8)}"
@@ -299,7 +314,7 @@ def _place(case: Case, upload: Path, file_name: str) -> Path:
         n += 1
         target = case.inputs / f"{stem} ({n}){suffix}"
     os.replace(upload, target)
-    target.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+    target.chmod(stat.S_IRUSR)  # read-only, and for this account only
     return target
 
 
@@ -412,7 +427,13 @@ def import_upload(
         raise
     shown = path.name  # the name the case database keeps and the screen and report show
     if encryption.is_encrypted_case(case.db):
-        path = _hide_name(case, path)
+        hidden = _hide_name(case, path)
+        if hidden == path:  # the rename failed: say so, rather than let the name sit unseen
+            summary += (
+                f". The copy in the case's inputs folder kept its name ({path.name}): it could "
+                "not be given a random one, so anyone who can list that folder sees the name"
+            )
+        path = hidden
     _logged(
         conn,
         _now(clock),

@@ -808,6 +808,7 @@ def _serve_in_window(server: HTTPServer, key: ScreenKey, where: str) -> int:
 
     from ui import downloads, screen_key, window
     from ui.server import launch_url
+    from ui.server import url as _url
 
     app = server.app  # type: ignore[attr-defined]
     handler = server.RequestHandlerClass
@@ -837,7 +838,8 @@ def _serve_in_window(server: HTTPServer, key: ScreenKey, where: str) -> int:
             return 0
         print("No window here, and no console could be opened to run it in the browser.")
         return 1
-    print(f"Opening it in your browser instead: {launch_url(server)}")
+    # The app sends what it prints to a log file, so the address shown here carries no key.
+    print(f"Opening it in your browser instead ({_url(server)}).")
     print("Ctrl+C stops it.")
     _open_in_browser(launch_url(server))
     _serve_until_stopped(server, key)

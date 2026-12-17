@@ -336,6 +336,7 @@ class App:
             raise
         finally:
             conn.close()
+        cases.owner_only(case.folder)  # a case made before folders were made owner-only
         self.case = case
         self.last_check = None
 
