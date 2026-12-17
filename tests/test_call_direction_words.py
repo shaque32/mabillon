@@ -5,6 +5,7 @@ row alone, which passed on DIAZ's incoming call; the outgoing call was at 7:40 p
 Synthetic data only (case03 and case01 generators)."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -120,10 +121,29 @@ PROBE = {
     "UNTO": f"A call unto DIAZ was {_AT}.",
     "TOWARD": f"A call toward DIAZ was {_AT}.",
 }
+# overseer probe run 4 on 0fa1047: a word beside a side that is not a neutral link; some are
+# refused outright (no assumption made), the rest keep an event
+PROBE_4 = {
+    "DID_TELEPHONE": f"ORLOV did telephone DIAZ {_AT}.",
+    "DOES_TELEPHONE": f"ORLOV does telephone DIAZ {_AT}.",
+    "WHO_DID": f"It was ORLOV who did telephone DIAZ {_AT}.",
+    "DID_ALSO_PHONE": f"ORLOV did also phone DIAZ {_AT}.",
+    "DID_THEN_CALL": f"ORLOV did then call DIAZ {_AT}.",
+    "DID_CONTACT": f"ORLOV did also contact DIAZ by telephone {_AT}.",
+    "DID_SPLIT": f"ORLOV did, {_AT}, phone DIAZ.",
+    "THEN_PHONES": f"ORLOV then phones DIAZ {_AT}.",
+    "HAD_DIAZ": f"ORLOV had DIAZ telephone {_AT}.",
+    "DID_THE_CALL": f"ORLOV did the phone call with DIAZ {_AT}.",
+    "AT_SIDE": f"A call at DIAZ was {_AT}.",
+    "ON_SIDE": f"A call on DIAZ was {_AT}.",
+    "THROUGH_SIDE": f"A call through DIAZ was {_AT}.",
+    "THEN_SIDE": f"A phone call, ORLOV then DIAZ, was {_AT}.",
+}
 # direction-free forms that still stand beside the time row
 FREE = {
     "ON_THE_PHONE": f"ORLOV and DIAZ spoke on the phone {_AT}.",
     "THEY_SPOKE": f"ORLOV and DIAZ had a call {_AT} (EDT); they spoke by telephone.",
+    "HAD_A_CALL_WITH": f"ORLOV had a call with DIAZ {_AT}.",
 }
 
 
@@ -144,6 +164,7 @@ def case03(tmp_path_factory):
         "BETWEEN": "The call between ORLOV and DIAZ was at about 11:40 p.m. on March 9, 2026.",
         **GROK_1,
         **PROBE,
+        **PROBE_4,
         **FREE,
     }
     gold = out / "gold.jsonl"
@@ -210,6 +231,15 @@ def test_who_placed_the_call_said_anywhere_in_the_claim_holds_it(case03, claim_i
     # DIAZ's incoming call, so the claim must keep its event and stay unproven
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(PROBE_4))
+def test_a_word_beside_a_side_that_is_no_neutral_link_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert not made or [a for a in made if a.template_id == "event" and a.is_core], [
+        a.text for a in made
+    ]
     assert decision.verdict is Verdict.UNPROVEN
 
 
@@ -287,3 +317,29 @@ def test_a_kept_range_never_hides_a_sides_own_call(case03_ranges, claim_id):
     assert [r.outcome for r in checks if r.check_name == "time"] == [CheckOutcome.PASS]
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_only_a_neutral_link_stands_beside_a_side():
+    # overseer probe run 4 on 0fa1047: a structure, not a list of call verbs
+    from core.audit.assumption_filler import _unlinked_side_words
+
+    def words(text: str) -> list[str]:
+        sides = [(m.start(), m.end()) for m in re.finditer(r"ORLOV|DIAZ|REYES", text)]
+        return _unlinked_side_words(text, sides)
+
+    assert words("ORLOV did the phone call with DIAZ.") == ["did"]
+    assert words("A call at DIAZ was made.") == ["at"]
+    assert words("A call, ORLOV then DIAZ.") == ["then", "then"]
+    assert words("A call, ORLOV for DIAZ.") == ["for"]
+    assert words("ORLOV ran into DIAZ.") == ["ran", "into"]
+    for text in (
+        "ORLOV and DIAZ spoke by phone.",
+        "The call between ORLOV and DIAZ was short.",
+        "ORLOV had a call with DIAZ.",
+        "The call between ORLOV and DIAZ lasted about ten minutes.",
+        "The call between ORLOV and DIAZ for about ten minutes.",
+        "ORLOV's call log and his WhatsApp contact DIAZ.",
+        "A call (ORLOV, DIAZ).",
+        "The number DIAZ, with ORLOV.",
+    ):
+        assert words(text) == [], text

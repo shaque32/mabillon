@@ -4842,6 +4842,50 @@ _CALL_FREE_WORDS = frozenset(
     "username users utc was wednesday were which who whom whose with write writes writing "
     "written wrote zone".split()
 )
+# The words that may stand right beside a side in a call claim beside a call row with no caller
+# row (validation overseer probe on 0fa1047, #312): a word that only joins the two sides ("with",
+# "and", "between"), names what the side is ("number", "account"), starts what the two did
+# together ("spoke", "had"), or says how long the call ran ("lasted", "for"). A word between two
+# sides is read as the first side's after-word and the second's before-word, so "ORLOV for DIAZ"
+# still holds. "contact" before a side is the noun ("his WhatsApp contact REYES"): a verb
+# "contact" needs a word after the first side, and that word holds. Any other word right before
+# or after a side ("ORLOV did the phone call", "a call at DIAZ", "ORLOV then DIAZ") may say who
+# placed or got the call, so the claim keeps a part no check reads. Punctuation, the claim's
+# start or end, and a possessive ("'s") are neutral too. A structure, not a pattern list: a new
+# verb beside a side is held without a fix.
+_SIDE_LINK_BEFORE = frozenset(
+    "with and between both or & account handle id identifier name named number user username "
+    "accounts numbers users contact contacts".split()
+)
+_SIDE_LINK_AFTER = frozenset(
+    "and with or & both had has have spoke speak speaks talked talk talks were was is are on at "
+    "in during over around about lasted lasting lasts for".split()
+)
+_SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
+_SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
+
+
+def _unlinked_side_words(bare: str, sides: list[tuple[int, int]]) -> list[str]:
+    """The words right beside a side that are not neutral links (`_SIDE_LINK_BEFORE/AFTER`)."""
+    found: list[str] = []
+    inside = [(a, b) for a, b in sides]
+    for st, en in sides:
+        before = bare[:st].rstrip()
+        # another side right before ("+1 212 555 0122 ORLOV") is the same side written twice
+        if before and not any(a <= len(before) - 1 < b for a, b in inside):
+            m = _SIDE_WORD_BEFORE_RE.search(before)
+            if m is not None and m.group(1).casefold() not in _SIDE_LINK_BEFORE:
+                found.append(m.group(1).casefold())
+        rest = bare[en:]
+        after = rest.lstrip()
+        start = en + len(rest) - len(after)
+        if after and not any(a <= start < b for a, b in inside):
+            m = _SIDE_WORD_AFTER_RE.search(after)
+            if m is not None and m.group(1).casefold() not in _SIDE_LINK_AFTER:
+                found.append(m.group(1).casefold())
+    return found
+
+
 # A message's verbs ("ORLOV sent DIAZ a call", "texted"): read only beside a row that reads
 # messages ("message" in `tests`); beside call rows alone they are words no check reads,
 # whatever they point at (overseer probe on 5eb8860, #312).
@@ -5426,6 +5470,11 @@ class LocalAssumptionFiller:
             # the call, said away from the call word, which no row beside a time row reads
             # (Grok review on 3f4f197, #312)
             for w in _call_placed_by(bare, parties + phones):
+                if w not in extra:
+                    extra.append(w)
+            # a side with a word beside it that is not a neutral link may be who placed or got
+            # the call (validation overseer probe on 0fa1047, #312)
+            for w in _unlinked_side_words(bare, parties):
                 if w not in extra:
                     extra.append(w)
             # A side's own call, read on the claim's own words: a kept range is blanked when

@@ -115,6 +115,15 @@
     a length ("for about two minutes"). Tests: into, the call into, onto, for (3 fail on
     be8aeb3), plus in to, through to, over to, unto and toward, which already held; the
     closed-list test pins all of them. Free replay (663 claims) against be8aeb3: no change.
+  - Overseer probe run 4 on 0fa1047 (20 wordings through the real filler on case03): "ORLOV
+    did the phone call with DIAZ" and "a call at / on / through DIAZ" passed on the time row
+    alone. Fixed by structure, not by pattern: beside a call row with no caller row, the word
+    right before and right after each side must be a neutral link (with, and, between, a noun
+    such as number or account, a shared verb such as spoke or had, a length word such as
+    lasted or for), punctuation, a possessive or the claim's start or end; any other word
+    holds the claim. 14 probe tests (4 fail on 0fa1047, the rest already held) plus a unit
+    test of the link rule. Free replay (663 claims) against 0fa1047: no verdict, tier or
+    assumption change; `make eval` the same.
   - Free replay of stored filler answers (no model call): v5, Android 13 and iOS 15 development
     runs: one verdict changes, v5 V063 "The SECOND PHONE's call log records its outgoing call
     to (919) 579-4674 at 5:40 p.m. ..." supported to unproven (gold supported; right before only
