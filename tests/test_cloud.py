@@ -1305,3 +1305,16 @@ def test_saves_never_share_a_temporary_file(tmp_path, monkeypatch):
             name.unlink()
     cloud.save_key(KEY, path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cloud.json"]  # no temporary file left
+
+
+def test_a_failed_save_leaves_no_temporary_copy_of_the_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+
+    def broken(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cloud.os, "replace", broken)
+    with pytest.raises(OSError, match="disk full"):
+        cloud.save_key(KEY, path)
+    assert list(tmp_path.iterdir()) == []  # neither cloud.json nor a .tmp holding the key

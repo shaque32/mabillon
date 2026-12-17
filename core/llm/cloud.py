@@ -378,10 +378,7 @@ def remove_key(path: Path | None = None, case_db: Path | None = None) -> str | N
         path = path or config_path()
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("api_key", None)
-        fd, tmp = _new_owner_only(path)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, path)
+        _write_owner_only(path, data)
         return "file"
     return None
 
@@ -393,6 +390,19 @@ def _new_owner_only(path: Path) -> tuple[int, Path]:
     whatever mode it had."""
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     return fd, Path(name)
+
+
+def _write_owner_only(path: Path, data: dict[str, Any]) -> None:
+    """Replace path with data as JSON, through a new owner-only temporary file. A write that
+    fails part way removes that file, so no copy of the key is left beside the config."""
+    fd, tmp = _new_owner_only(path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def key_from_environment() -> bool:
@@ -443,10 +453,7 @@ def save_key(
             data = {}
     data["api_key"] = key
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = _new_owner_only(path)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, path)
+    _write_owner_only(path, data)
     if encrypted and case_db is not None:  # the new key is for this case too
         encryption.secret_path(case_db, CASE_SECRET).unlink(missing_ok=True)
     return path
