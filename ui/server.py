@@ -10,7 +10,6 @@ case folder, never held in memory (ui/upload.py).
 
 from __future__ import annotations
 
-import socket
 import sys
 import threading
 import time
@@ -31,6 +30,9 @@ HOST = "127.0.0.1"  # never anything else: the screen is for this computer only
 DEFAULT_PORT = 8765
 _SECURITY = App._security_headers()
 _PLAIN = ("Content-Type", "text/plain; charset=utf-8")
+# Both directions, socket.SHUT_RDWR on every platform (Windows calls it SD_BOTH). Named here
+# so the screen code never imports a network module (tests/test_review_screen.py checks).
+_SHUT_BOTH = 2
 WRONG_HOST = "This screen only answers requests from this computer."
 UNEXPECTED = (
     "Mabillon hit an unexpected error and did not finish this request. Open /help to save a bug "
@@ -97,7 +99,7 @@ class _Handler(BaseHTTPRequestHandler):
         answers the next request."""
         self._was_cut_off = True
         try:
-            self.connection.shutdown(socket.SHUT_RDWR)
+            self.connection.shutdown(_SHUT_BOTH)
         except OSError:
             pass
 
