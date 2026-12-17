@@ -4,7 +4,8 @@ Each fault is planted in a copy of one rendered page, in a place the tracer read
 from the source or the document gets one character changed, a message bubble's time moves one
 minute (both of its forms, so they still agree with each other), a shown UTC time or printed raw
 value moves by one, a bubble's party gets another number, a bubble's direction flips, an
-evidence card names another app. A fault counts as caught when the tracer reports a mismatch on
+evidence card names another app, and a Timeline row's call length, place, number or printed
+time changes. A fault counts as caught when the tracer reports a mismatch on
 that page that it did not report on the page as rendered. Like the tracer, this imports nothing
 from core/ or ui/.
 
@@ -153,6 +154,79 @@ def app_name(text: str, rng: random.Random) -> tuple[str, str] | None:
     return text[: m.start(2)] + new + text[m.end(2) :], f"app {m.group(2)} -> {new}"
 
 
+def _last_digit_up(s: str) -> str:
+    i = max(k for k, ch in enumerate(s) if ch.isdigit())
+    return s[:i] + str((int(s[i]) + 1) % 10) + s[i + 1 :]
+
+
+def _tl_rows(text: str) -> list[re.Match[str]]:
+    return list(tc._TL_ROW.finditer(text))
+
+
+def tl_length(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A Timeline call line's length changed by one (its last digit)."""
+    found = []
+    for m in _tl_rows(text):
+        length = tc._READ_LENGTH.search(tc._text(m.group("what")).strip())
+        if length is not None and re.search(r"\d", length.group(0)):
+            # the same words in the row's HTML: the length ends the cited span
+            at = m.group(0).find(html.escape(length.group(0), quote=False) + "</span>")
+            if at >= 0:
+                found.append((m.start() + at, len(html.escape(length.group(0), quote=False))))
+    if not found:
+        return None
+    at, n = rng.choice(found)
+    old = text[at : at + n]
+    new = _last_digit_up(old)
+    return text[:at] + new + text[at + n :], f"Timeline call length {old!r} -> {new!r}"
+
+
+def tl_place(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A Timeline row's place naming another locator (its last digit changed)."""
+    found = []
+    for m in _tl_rows(text):
+        loc = re.search(r"<span class='mono'>([^<]*\d[^<]*)</span>", m.group("place"))
+        if loc is not None:
+            found.append((m.start("place") + loc.start(1), m.start("place") + loc.end(1)))
+    if not found:
+        return None
+    a, b = rng.choice(found)
+    old = text[a:b]
+    new = _last_digit_up(old)
+    return text[:a] + new + text[b:], f"Timeline place {old} -> {new}"
+
+
+def tl_party(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A Timeline call line's number with its last digit changed."""
+    found = []
+    for m in _tl_rows(text):
+        for n in re.finditer(r"\+?\d[\d ().\-]{6,}\d", m.group("what")):
+            found.append((m.start("what") + n.start(), m.start("what") + n.end()))
+    if not found:
+        return None
+    a, b = rng.choice(found)
+    old = text[a:b]
+    new = _last_digit_up(old)
+    return text[:a] + new + text[b:], f"Timeline party {old} -> {new}"
+
+
+def tl_printed(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A Timeline row's printed time (a record with no usable time, or one its row's note
+    speaks of) with its last digit changed."""
+    found = []
+    for m in _tl_rows(text):
+        raw = tc._TL_PRINTED.search(m.group("lead"))
+        if raw is not None and re.search(r"\d", raw.group(1).split(" (")[0]):
+            found.append((m.start("lead") + raw.start(1), m.start("lead") + raw.end(1)))
+    if not found:
+        return None
+    a, b = rng.choice(found)
+    old = text[a:b]
+    head = old.split(" (")[0]
+    new = _last_digit_up(head) + old[len(head) :]
+    return text[:a] + new + text[b:], f"Timeline printed {old[:40]} -> {new[:40]}"
+
+
 PLANTERS: dict[str, Planter] = {
     "changed character in a cited span": quote_char,
     "bubble time one minute off": bubble_minute,
@@ -161,18 +235,19 @@ PLANTERS: dict[str, Planter] = {
     "party's number changed": party_number,
     "direction flipped": direction,
     "app name changed": app_name,
+    "Timeline call length changed": tl_length,
+    "Timeline place changed": tl_place,
+    "Timeline party's number changed": tl_party,
+    "Timeline printed time changed": tl_printed,
 }
 
 
 def mismatches(tracer: tc.Tracer, name: str, text: str, with_apps: bool) -> Counter:
     rep = tc.Report()
-    tracer.spans(name, text, rep)
-    tracer.bubbles(name, text, rep)
-    tracer.blocks(name, text, rep)
-    tracer.ev_recs(name, text, rep)
-    tracer.rec_tables(name, text, rep)
+    tracer.check_page(name, text, rep)
     if with_apps:
         tracer.labels.clear()
+        tracer.app_cards.clear()
         for p, t in tracer._pages.items():
             tracer.app_labels(p, text if p == name else t)
         tracer.app_report(rep)
@@ -208,11 +283,17 @@ def main(argv: list[str] | None = None) -> int:
         results = []
         for kind, plant in PLANTERS.items():
             apps = kind == "app name changed"
+            # only the pages this fault can be planted on (a Timeline fault: the Timeline)
+            able = [
+                n
+                for n in names
+                if plant(tracer._pages[n], random.Random(0)) is not None  # type: ignore[attr-defined]  # noqa: S311
+            ]
             tries = 0
             done = 0
-            while done < a.per_kind and tries < a.per_kind * 20:
+            while able and done < a.per_kind and tries < a.per_kind * 20:
                 tries += 1
-                name = rng.choice(names)
+                name = rng.choice(able)
                 text = tracer._pages[name]  # type: ignore[attr-defined]
                 planted = plant(text, rng)
                 if planted is None:
