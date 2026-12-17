@@ -2,8 +2,12 @@
 - Changed: the second part of the privacy validation (plan: `baker/plans/validate-privacy.md`
   in the project files), the local follow-up to #296.
   - Case folders, their `inputs/` and backups are made 0700, and imported copies 0400, on a Mac
-    or Linux (`core/casework/cases.py` `owner_only`, `backup.py`, `protect.py`). A case made
-    before this is tightened when the screen opens it (`ui/app.py`). `case.key` is written 0600
+    or Linux (`core/casework/cases.py` `owner_only`, `backup.py`, `protect.py`). Cases and
+    backups made before this, listed or never opened, are tightened when the screen starts
+    (`tighten_home`, `tighten_backups`, called from `ui/app.py`), and the cases folder itself is
+    made owner-only so other accounts cannot list case names. A folder Mabillon does not own
+    keeps its permissions: the folder `serve --db` names, a cases or backups folder that also
+    holds other files, and a backup folder the expert names. `case.key` is written 0600
     with `O_EXCL` (`core/encryption.py`). Windows ignores the modes; the user profile's own
     permissions keep other accounts out there.
   - `case.key` is read before anything in it is authenticated, so a key file asking for costlier
@@ -13,28 +17,33 @@
     program cannot hold the one-request-at-a-time screen.
   - With no window, the app prints the screen's address without the launch key
     (`cli/main.py`); what it prints goes to Mabillon.log. The browser still gets the keyed link.
-    (Grok, #296 round 1, note 2.)
+    The keyed link is printed only to a terminal, or when no browser could be started (then it
+    is the only way in, and in the packaged apps it lands in Mabillon.log; it dies when
+    Mabillon stops). (Grok, #296 round 1, note 2.)
   - In an encrypted case, if the random rename of an imported copy fails, the import still
     stands and its summary now tells the examiner the copy kept its uploaded name, instead of
     the name sitting in `inputs/` unseen (`core/casework/cases.py`).
   - Cloud pause messages drop any user name and password from URLs in the error text
     (`core/llm/cloud.py` `_error_text`), so a proxy set as `http://user:password@host` never
-    shows on the screen. The `cloud.py` docstring now names all the proxy settings the client
-    honors (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY). (Grok, #296 round 1, note 1, code
-    side only.)
+    shows on the screen. The `cloud.py` docstring now names the proxy settings the client
+    honors (HTTPS_PROXY or ALL_PROXY, NO_PROXY, and with none set the Mac or Windows system
+    proxy settings; HTTP_PROXY is not used for the https API). (Grok, #296 round 1, note 1,
+    code side only.)
   - `docs/SECURITY_PRIVACY.md` gets the last sentence of Arsh's approved edit 3 (owner-only case
     folders and backups on a Mac or Linux; Windows protected by the user folder's
     permissions), held back in #296 until this PR made it true.
 - Where: PR #326
 - Verified: `tests/test_local_hardening.py` (Linux, Python 3.13, 2026-12-17): every screen route
   refuses a request without the launch cookie; a stalled connection is dropped; folder, input,
-  key-file and backup modes; a costlier key file is refused unread; the recovery key and a saved
+  key-file and backup modes; older cases and backups tightened when the screen starts; folders
+  Mabillon does not own left alone; a costlier key file is refused unread; the recovery key and a saved
   API key appear in no stream, bug report, backup, bundle or case-folder file; a failed rename
   is reported; the no-window fallback prints no screen key. `tests/test_privacy_leaks.py` adds
   two: a 400 answer that echoes the request (the excerpt marker) reaches the pause message but
   no stream or log record, and a proxy login is dropped from a pause message (Grok, #296 round
   1, note 3). The rename, no-window and echo tests each fail on the code without their fix.
-- Open: Windows folder permissions are not changed; a cases folder placed outside the user's
+- Open: a case used only from the command line, before the screen has ever started on this
+  version, stays as an older version left it. Windows folder permissions are not changed; a cases folder placed outside the user's
   profile keeps the permissions of where it is (said in the doc). The SECURITY_PRIVACY.md proxy
   line still names only HTTPS_PROXY, and docs/SUPPORT.md still says Mabillon writes no log file;
   both are customer wording proposed to Arsh, not changed here. The leak scan of a packaged

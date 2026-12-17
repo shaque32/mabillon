@@ -141,12 +141,55 @@ def test_a_case_its_inputs_key_file_and_backup_are_this_accounts_alone(tmp_path,
         assert _mode(f) == 0o400, f.name
     made = backup.back_up(case, EXPERT, root=tmp_path / "backups", clock=lambda: NOW)
     assert _mode(made.folder) == 0o700
-    # A case made before this change is made owner-only when the screen opens it.
-    plain = cases.create_case(tmp_path / "cases", "Synthetic older case", EXPERT)
-    plain.folder.chmod(0o755)
-    app = App(home=tmp_path / "cases", port=8765, model_check=None)
-    app.open_case(plain)
-    assert _mode(plain.folder) == 0o700
+    assert _mode(tmp_path / "cases") == 0o700  # no other account lists the case names
+
+
+@POSIX
+def test_cases_and_backups_made_before_are_tightened_when_the_screen_starts(tmp_path, inputs):  # noqa: F811
+    """Cases and backups made before folders were owner-only, listed or never opened, are
+    tightened when the screen starts: folders 0700, key file 0600, inputs 0400."""
+    home = tmp_path / "Mabillon" / "cases"
+    case = cases.create_case(home, "Synthetic older case", EXPERT, passphrase=PASS)
+    _import(case, inputs["item1"], "report")
+    made = backup.back_up(case, EXPERT, clock=lambda: NOW)
+    key = encryption.key_path(case.db)
+    for folder in (home, case.folder, case.inputs, made.folder, made.folder.parent):
+        folder.chmod(0o755)  # as an older version left them
+    key.chmod(0o644)
+    for f in case.inputs.iterdir():
+        f.chmod(0o444)
+    App(home=home, port=8765, model_check=None)  # the screen starts; nothing is opened
+    for folder in (home, case.folder, case.inputs, made.folder, made.folder.parent):
+        assert _mode(folder) == 0o700, folder
+    assert _mode(key) == 0o600
+    assert all(_mode(f) == 0o400 for f in case.inputs.iterdir())
+
+
+@POSIX
+def test_folders_mabillon_does_not_own_keep_their_permissions(tmp_path, inputs):  # noqa: F811
+    """`serve --db` on a database in a shared folder, a cases folder that also holds other
+    files, and a backup folder the expert named are never made owner-only."""
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o755)
+    shared.chmod(0o755)
+    run_pipeline.build_case("case01", shared / "case01.db").close()
+    app = App(shared / "case01.db", port=8765, model_check=None)
+    assert app.case is not None and _mode(shared) == 0o755
+
+    home = tmp_path / "Documents"
+    home.mkdir()
+    (home / "notes.txt").write_text("not a case")
+    home.chmod(0o755)
+    case = cases.create_case(home, "Synthetic in documents", EXPERT)
+    App(home=home, port=8765, model_check=None)
+    assert _mode(home) == 0o755 and _mode(case.folder) == 0o700
+
+    named = tmp_path / "Desktop"
+    named.mkdir()
+    (named / "photo.jpg").write_bytes(b"synthetic")
+    named.chmod(0o755)
+    made = backup.back_up(case, EXPERT, root=named, clock=lambda: NOW)
+    assert _mode(named) == 0o755 and _mode(made.folder) == 0o700
 
 
 def test_an_encrypted_import_whose_copy_cannot_be_renamed_says_so(tmp_path, inputs, monkeypatch):  # noqa: F811
@@ -187,6 +230,26 @@ def test_the_no_window_fallback_prints_no_screen_key(tmp_path, monkeypatch, caps
     secret = server.key.value  # type: ignore[attr-defined]
     assert opened and secret in opened[0]
     assert secret not in out.out + out.err
+
+
+def test_the_no_window_fallback_prints_the_link_when_no_browser_opens(
+    tmp_path, monkeypatch, capsys
+):
+    """With no browser either (a headless or WSL session), the keyed link is the only way in,
+    so it is printed; an address without the key would only be refused."""
+    from cli import main as cli_main
+    from ui import window
+
+    server = make_server(home=tmp_path / "cases", port=0)
+    monkeypatch.setattr(window, "show", lambda *a, **kw: False)
+    monkeypatch.setattr(cli_main, "_no_console_on_windows", lambda: False)
+    monkeypatch.setattr(cli_main, "_open_in_browser", lambda link: False)
+    monkeypatch.setattr(cli_main, "_serve_until_stopped", lambda *a, **kw: None)
+    try:
+        assert cli_main._serve_in_window(server, server.key, "test") == 0  # type: ignore[attr-defined]
+    finally:
+        server.server_close()
+    assert server.key.value in capsys.readouterr().out  # type: ignore[attr-defined]
 
 
 def test_a_key_file_asking_for_costlier_key_derivation_is_refused_unread(tmp_path):

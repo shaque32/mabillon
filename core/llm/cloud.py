@@ -15,9 +15,11 @@ on a Mac or Windows PC, OpenSSL's compiled-in locations on Linux), never from SS
 SSL_CERT_DIR, which any program this account runs can set. That moves the choice of which
 inspecting proxy may read the requests from the user account to whoever administers the
 computer; it does not stop one the computer itself trusts (a managed lab PC with TLS
-inspection). The computer's proxy settings are still used: HTTPS_PROXY, HTTP_PROXY and
-ALL_PROXY, and NO_PROXY, which can send the call direct (tests/test_privacy_leaks.py checks the
-tunnel request); a plain tunnel carries the TLS connection to the API unread. A proxy's user name
+inspection). The computer's proxy settings are still used (the SDK reads them through
+urllib's getproxies): HTTPS_PROXY or ALL_PROXY, NO_PROXY, which can send the call direct, and,
+when none of those is set, the Mac or Windows system proxy settings. HTTP_PROXY is not used for
+the https API (tests/test_privacy_leaks.py checks the tunnel request); a plain tunnel carries the
+TLS connection to the API unread. A proxy's user name
 and password never show in a pause message (_error_text).
 
 The Anthropic SDK and its HTTP library log each request's body (case excerpts) when

@@ -146,12 +146,14 @@ def create_case(
         except (ValueError, encryption.EncryptionError) as err:
             raise ReviewError(str(err)) from err
     home.mkdir(parents=True, exist_ok=True)
+    if holds_only_cases(home):  # case folders are named after cases: no other account lists them
+        owner_only(home)
     base = _slug(name)
     folder, n = home / base, 1
     while folder.exists():
         n += 1
         folder = home / f"{base}-{n}"
-    folder.mkdir(mode=OWNER_ONLY_DIR)  # other accounts on this computer cannot list or read it
+    folder.mkdir(mode=OWNER_ONLY_DIR)  # other accounts on this computer cannot read it
     owner_only(folder)  # mkdir's mode is cut by the umask but never widened; chmod sets it
     case = Case(folder / DB_NAME)
     case.inputs.mkdir(mode=OWNER_ONLY_DIR)
@@ -285,6 +287,56 @@ def owner_only(folder: Path) -> None:
         folder.chmod(OWNER_ONLY_DIR)
     except OSError:
         pass
+
+
+def tighten_case_folder(folder: Path) -> None:
+    """A case folder, or a backup of one, made before folders were owner-only: the folder and
+    its inputs/ to 0700, the key file to 0600 and each input to 0400 (best effort, as
+    owner_only). Only a folder that holds a case database is touched."""
+    if not (folder / DB_NAME).is_file():
+        return
+    owner_only(folder)
+    key = encryption.key_path(folder / DB_NAME)
+    try:
+        if key.is_file():
+            key.chmod(0o600)
+    except OSError:
+        pass
+    inputs = folder / "inputs"
+    if inputs.is_dir():
+        owner_only(inputs)
+        for f in inputs.iterdir():
+            try:
+                if f.is_file() and not f.is_symlink():
+                    f.chmod(stat.S_IRUSR)
+            except OSError:
+                pass
+
+
+def holds_only_cases(folder: Path) -> bool:
+    """Whether every entry in `folder` (hidden ones aside, such as .DS_Store) is a case folder or
+    a backup of one: Mabillon's own folder, safe to make owner-only. A folder the expert pointed
+    Mabillon at that also holds other things keeps its permissions."""
+    try:
+        return all(
+            d.is_dir() and (d / DB_NAME).is_file()
+            for d in folder.iterdir()
+            if not d.name.startswith(".")
+        )
+    except OSError:
+        return False
+
+
+def tighten_home(home: Path) -> None:
+    """The cases folder itself (so other accounts cannot list case names) and every case in it,
+    when the screen starts: cases made before folders were owner-only, including ones only
+    listed and never opened."""
+    if not home.is_dir():
+        return
+    if holds_only_cases(home):
+        owner_only(home)
+    for case in list_cases(home):
+        tighten_case_folder(case.folder)
 
 
 def upload_path(case: Case) -> Path:
