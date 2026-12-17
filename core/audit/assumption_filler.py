@@ -238,7 +238,11 @@ MAX_PROPOSALS = 8
 #      alone, so it reads every app's calls with the number and no message. A verb, a side
 #      or a kind of call ("never called", "calls from", "missed calls") is still refused
 #      (v5 accuracy diagnosis, 2026-12-08).
-FILLER_VERSION = "18"
+#  19: the paragraph a claim is read with is the whole paragraph across a page break, not the
+#      stored row it names (its first page part): one part alone could hold another date's
+#      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
+#      claim's "May 7" was read in 2025 (Grok round 1 on #300).
+FILLER_VERSION = "19"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4789,10 +4793,12 @@ class LocalAssumptionFiller:
         return sorted(apps | {"call"}, key=str.lower)
 
     def paragraph_text(self, claim: Claim) -> str:
-        row = self.conn.execute(
-            "SELECT text FROM govdoc_paragraphs WHERE id = ?", (claim.paragraph_id,)
-        ).fetchone()
-        return row[0] if row else ""
+        """The claim's whole paragraph, every page part of it (core/ingest/govdoc.whole_text):
+        a claim from a paragraph across a page break is stored on its first part, and reading
+        that part alone could find another date's year (filler 19)."""
+        from core.ingest.govdoc import whole_text
+
+        return whole_text(self.conn, claim.paragraph_id) or ""
 
     # -- Filler
 

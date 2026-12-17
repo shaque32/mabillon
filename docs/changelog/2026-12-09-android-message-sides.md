@@ -11,7 +11,7 @@
   another importer's blank receiver is left as it is. A row of unknown direction is never read
   so. A row read as the owner's is judged by its own time and no longer also holds the check
   open as unplaced; any other row with no sender or receiver still holds it open, one-party
-  claims included. LEAPP importer 0.3.1 to 0.4.1 (`core/ingest/leapp.py`): a sent MMS's From is
+  claims included. LEAPP importer 0.3.2 to 0.4.1 (`core/ingest/leapp.py`): a sent MMS's From is
   marked as one of the phone's own accounts, as iLEAPP's Destination Caller ID already is for
   iOS, only when it is a number of 7 digits or more, no message on the phone names that number
   as a party (each SMS's Address in either direction, a received MMS's From, any MMS's To, Cc and

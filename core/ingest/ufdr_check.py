@@ -48,7 +48,8 @@ from core.ingest import ufdr
 from core.ingest.cellebrite_common import is_forwarded_label
 
 # 0.4.0: an incoming call whose Type or Status says it was not answered is checked as missed.
-CHECK_VERSION = "0.4.0"
+# 0.4.2: a message whose owner marks disagree for its sender is checked as direction unknown.
+CHECK_VERSION = "0.4.2"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -99,6 +100,7 @@ _ISO = re.compile(
 _TIMESPAN = re.compile(r"(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?")
 _SHAPE_WORDS = {"t", "z", "am", "pm", "utc", "gmt"}
 _TRUE = {"true", "1", "yes"}
+_FALSE = {"false", "0", "no"}
 
 
 # ---------------------------------------------------------------- content-free strings
@@ -181,6 +183,9 @@ class _Frame:
     embedded_seen: int = 0
     embedded_said: list[tuple[object, ...]] = field(default_factory=list)  # _said() of each
     labels: list[str] = field(default_factory=list)  # Labels values, and MessageExtraData's
+    # (holder, identifier, says owner) of each party with an identifier and IsPhoneOwner written
+    # true or false (not empty), for the owner-marks ruling
+    marks: list[tuple[str, str, bool]] = field(default_factory=list)
 
 
 @dataclass
@@ -228,6 +233,7 @@ class MessageRec:
     parties_written: tuple[object, ...] = ()
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
+    marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
     embedded_written: tuple[tuple[object, ...], ...] = ()  # _said() of each embedded message
     forwarded: bool = False  # a Forwarded label, as the importer reads one
     body_written: bool = False  # a body field is there, even an empty one
@@ -315,6 +321,8 @@ class Tally:
         self.related_records: dict[str, tuple[str, tuple[object, ...]]] = {}
         # what each chat (or copied chat) says around its messages: app, id, name, participants
         self.chat_context: dict[str, tuple[object, ...]] = {}
+        # each chat's members with IsPhoneOwner written true or false: (identifier, says owner)
+        self.chat_marks: dict[str, tuple[tuple[str, bool], ...]] = {}
         self._capture: tuple[_Frame, str, list[str]] | None = None
         self._label: tuple[_Frame, list[str]] | None = None  # a Labels value being read
         self._item: list[str] | None = None
@@ -550,8 +558,11 @@ class Tally:
             name = _text(f.fields.get("name"))
             if ident is not None or name is not None:
                 role = (_text(f.fields.get("role")) or "").lower()
-                owner = (_text(f.fields.get("isphoneowner")) or "").lower() in _TRUE
+                said = (_text(f.fields.get("isphoneowner")) or "").lower()
+                owner = said in _TRUE
                 parent.parties.setdefault(holder, []).append((ident, name, role, owner))
+                if ident is not None and (owner or said in _FALSE):
+                    parent.marks.append((holder, ident, owner))
             return
         if f.embedded:
             # part of what its message says; a record of its own only to its copies
@@ -564,6 +575,7 @@ class Tally:
         if f.locator is None:
             return
         if f.type == "Chat":
+            self.chat_marks[f.locator] = tuple((i, o) for h, i, o in f.marks if h == "participants")
             self.chat_context[f.locator] = (
                 _first_raw(f.fields, ("source",)),
                 _first_raw(f.fields, ufdr.CHAT_ID_FIELDS),
@@ -671,6 +683,7 @@ class Tally:
             meta_written=tuple(
                 _first_raw(f.fields, (n,)) for n in ("source", "direction", "folder", "status")
             ),
+            marks=tuple(f.marks),
         )
 
     def _finish(self) -> None:
@@ -853,27 +866,53 @@ _CALL_WORDS = {
 }
 
 
+# A call's kind written where a direction may be ('Voice', 'Video'), read separately from the
+# importer: skipped, it neither states nor contradicts a direction.
+_CALL_KIND_WORDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
+def _squeeze(v: str) -> str:
+    return re.sub(r"[\s_\-]+", "", v.lower())
+
+
+_CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
+
+
 def call_direction(x: CallRec) -> str | None:
-    """The direction a call's own fields state: Direction (else Type) Incoming or Received,
-    Outgoing or Dialed, or Missed; an Incoming call whose Type or Status says it was missed,
-    declined or never connected is missed; one they say was blocked, sent to voicemail or
-    answered elsewhere, or anything not in `_CONNECTED_WORDS`, states none. Rejected or
-    Declined alone states none. None when nothing states one."""
-    first = (x.direction or "").lower().split(" ")[0]
-    # the words the importer reads as a direction, Received and Dialed included (Claude review)
-    stated = _CALL_WORDS.get(first)
-    if stated is None:
+    """The direction a call's Direction, Type and Status state together, read separately from
+    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped.
+    Outgoing beside Incoming or Received states none (they disagree); Outgoing otherwise is
+    outgoing whatever its status. Missed, or Incoming with a status saying missed, declined or
+    never connected, is missed, unless a value says it connected (established, answered,
+    connected or accepted, not answered elsewhere): then none. Incoming blocked, sent to
+    voicemail or answered elsewhere, or with any value not in `_CONNECTED_WORDS`, states none.
+    None when nothing states one."""
+    written = [x.direction, *x.answered]
+    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
+    squeezed = [_squeeze(v) for v in values]
+    if "outgoing" in said:
+        return None if "incoming" in said else "outgoing"
+    connected = any(
+        v.startswith(_CONNECTED_PREFIXES) and not v.startswith(_NOT_PUT_THROUGH) for v in squeezed
+    )
+    if "missed" in said or (
+        "incoming" in said and any(v.startswith(_UNANSWERED_STATUS) for v in squeezed)
+    ):
+        return None if connected else "missed"
+    if "incoming" not in said:
         return None
-    if stated == "incoming":
-        squeezed = [re.sub(r"[\s_\-]+", "", (v or "").lower()) for v in x.answered]
-        if any(v.startswith(_UNANSWERED_STATUS) for v in squeezed):
-            return "missed"
-        if any(v.startswith(_NOT_PUT_THROUGH) for v in squeezed):
-            return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
-        written = [v for v, raw in zip(squeezed, x.answered, strict=True) if raw is not None]
-        if any(v not in _CONNECTED_WORDS for v in written):
-            return None  # a status or type not read as connected (Grok review on #297)
-    return stated
+    others = [v for v, d in zip(squeezed, said, strict=True) if d != "incoming"]
+    if any(v.startswith(_NOT_PUT_THROUGH) for v in others):
+        return None  # blocked, voicemail, answered elsewhere: no direction, as in LEAPP
+    if any(v not in _CONNECTED_WORDS for v in others):
+        return None  # a status or type not read as connected (Grok review on #297)
+    return "incoming"
 
 
 # Stated message directions, read separately from the importer: Direction, then Folder, then
@@ -1245,6 +1284,30 @@ def _loc_key(loc: str) -> tuple[object, ...]:
     return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", loc))
 
 
+def _owner_marks_disagree(t: Tally, x: MessageRec) -> bool:
+    """The importer's ruling, read apart from it: the sender's identifier is written
+    IsPhoneOwner true and false across the message's own From, To and Parties (a top-level SMS
+    or MMS also its Participants) and its chat's members, one number written two ways being one
+    identifier on the phone's own messaging (ufdr.party_key). Its direction is then unknown."""
+    if x.sender_ident is None:
+        return False
+    chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
+    # as the importer reads it: a top-level SMS or MMS (sms_row) also its Participants, its app
+    # its Source or SMS; any other message (message_row) its own Source, else its chat's, else
+    # unknown, an empty Source being none
+    sms = chat is None and x.type in ("SMS", "MMS")
+    app = (x.meta_written[0] if x.meta_written else None) or None
+    if app is None and chat is not None:
+        said_app = (t.chat_context.get(chat) or (None,))[0]
+        app = said_app if isinstance(said_app, str) and said_app else None
+    app = app or ("SMS" if sms else "unknown")
+    own = {"from", "to", "parties"} | ({"participants"} if sms else set())
+    key = ufdr.party_key(x.sender_ident, app)
+    marks = [(i, o) for h, i, o in x.marks if h in own] + list(t.chat_marks.get(chat or "", ()))
+    said = {o for i, o in marks if ufdr.party_key(i, app) == key}
+    return said == {True, False}
+
+
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
     checks: list[Check] = []
 
@@ -1321,6 +1384,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         stated = message_direction(x)
         if stated is not None:
             direction.see(dirn == stated, loc)
+        elif _owner_marks_disagree(t, x):
+            direction.see(dirn == "unknown", loc)  # the package contradicts itself
         elif x.sender is not None and (x.sender_owner or x.sender_ident in t.owner_ids):
             direction.see(dirn == "outgoing", loc)
         elif x.sender is not None and (
