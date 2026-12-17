@@ -1,14 +1,27 @@
-"""The one cloud model in core/: Claude as the stance labeler, on the expert's own key.
+"""The one cloud model in core/: Claude, on the expert's own key.
 
-This is the only file in core/ that makes a network call, and it is used only by the stance
-labeler (core/audit/stance.py), only for a case the expert attested may use cloud AI
-(core/casework/cloud.py). Everything else in core/ stays offline: the AI reviewer, claim
-proposal and assumption filling run on the local model.
+This is the only file in core/ that makes a network call, and only for a case the expert
+attested may use cloud AI (core/casework/cloud.py). Such a case runs every model job on it: the
+stance labeler, claim proposal, assumption filling, the AI reviewer and the testability step
+(core/audit/_local_model.py, open_cloud_run). Every other case sends nothing.
 
-What goes out: the filled-in stance prompt for one (assumption, record) pair, which holds the
-assumption, the record, its nearby messages and the claim. Never an input file or the case
+What goes out: one filled-in prompt per request, the text its signed prompt names (for stance:
+the assumption, one record, its nearby messages and the claim). Never an input file or the case
 database. What comes back is checked exactly like the local model's answer: strict JSON, and a
 quote that code verifies verbatim before anything is stored.
+
+Certificates come from the computer's own store (tls_context: the operating system's verifier
+on a Mac or Windows PC, OpenSSL's compiled-in locations on Linux), never from SSL_CERT_FILE or
+SSL_CERT_DIR, which any program this account runs can set. That moves the choice of which
+inspecting proxy may read the requests from the user account to whoever administers the
+computer; it does not stop one the computer itself trusts (a managed lab PC with TLS
+inspection). A proxy set in HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the
+tunnel request); a plain tunnel carries the TLS connection to the API unread.
+
+The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
+ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
+to its error stream in a plain Mabillon.log outside the case. So before a client is built their
+loggers are held at WARNING whatever the environment says (quiet_sdk_logs).
 
 The key is the expert's own Anthropic key (bring your own key; Mabillon runs no server). It is read
 from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case, from the key saved in that case,
@@ -29,7 +42,11 @@ the expert chooses to retry the cloud model or run the whole case locally.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import platform
+import re
+import ssl
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -114,6 +131,91 @@ class CloudError(RuntimeError):
 
 
 RETRY_STATUS = frozenset({408, 409, 429})
+# The loggers that can carry a request's or an answer's body: the SDK's own, and its HTTP
+# client's under either name (httpx, or httpx2 in newer SDKs) with the transport below it.
+SDK_LOGGERS = ("anthropic", "httpx", "httpx2", "httpcore", "httpcore2")
+
+
+# Where a Linux computer keeps its certificate authorities when OpenSSL's compiled-in paths are
+# missing or empty (in some Python builds, such as the standalone ones uv installs): truststore's
+# and httpx2's list of distribution bundles, plus the older Fedora/RHEL path.
+LINUX_CA_FILES = (
+    "/etc/ssl/cert.pem",  # Alpine, Arch
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora, RHEL 7+
+    "/etc/pki/tls/cert.pem",  # Fedora, RHEL
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt",  # older Fedora, RHEL
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+)
+
+
+def _nonempty_file(path: str) -> bool:
+    """An empty bundle file would make the load fail, so a later one is tried instead."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def _hashed_folder(folder: str) -> bool:
+    """OpenSSL reads a certificate folder only through hash-named links (such as 5ad8a5d6.0);
+    a folder of plain files gives it nothing."""
+    try:
+        return any(re.fullmatch(r"[0-9a-fA-F]{8}\.\d+", name) for name in os.listdir(folder))
+    except OSError:
+        return False
+
+
+def tls_context() -> ssl.SSLContext:
+    """The certificates the cloud connection trusts: the computer's own store, never a file or
+    folder named in SSL_CERT_FILE or SSL_CERT_DIR (any program on the account can set those to
+    let a proxy read the requests). Built here rather than left to the HTTP library, whose
+    choice differs between versions (certifi before httpx2 2.3; on Linux, truststore reads both
+    variables at every handshake)."""
+    if platform.system() in ("Windows", "Darwin"):
+        import truststore  # the operating system's verifier; comes with httpx2 2.3 and later
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # OpenSSL's compiled-in locations, not set_default_verify_paths(), which reads SSL_CERT_*;
+    # then each distribution bundle, in case those are missing, empty or unreadable.
+    paths = ssl.get_default_verify_paths()
+    cafile = paths.openssl_cafile if _nonempty_file(paths.openssl_cafile) else None
+    capath = paths.openssl_capath if _hashed_folder(paths.openssl_capath) else None
+    attempts = [(cafile, capath)] if cafile else []
+    attempts += [(f, capath) for f in LINUX_CA_FILES if _nonempty_file(f)]
+    if capath:
+        attempts.append((None, capath))
+    for bundle, folder in attempts:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
+        try:
+            context.load_verify_locations(bundle, folder)
+        except ssl.SSLError:
+            continue  # a bundle that holds no certificate: try the next one
+        return context
+    raise ssl.SSLError("no certificate store found on this computer")
+
+
+def _no_tracing(anthropic: Any) -> dict[str, Any]:
+    """SDKs from 1.14 record OpenTelemetry traces, and ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE
+    set to content puts the messages (case excerpts) on them, for any tracer the process has.
+    Turned off where the SDK has the option; older SDKs record no traces."""
+    import inspect
+
+    try:
+        params = inspect.signature(anthropic.Anthropic.__init__).parameters
+    except (TypeError, ValueError):  # a stand-in SDK with no readable signature
+        return {}
+    return {"open_telemetry": False} if "open_telemetry" in params else {}
+
+
+def quiet_sdk_logs() -> None:
+    """Hold the SDK's and its HTTP client's loggers at WARNING, so no request or answer body
+    (case excerpts) is ever written to the error stream, which the apps keep in Mabillon.log.
+    ANTHROPIC_LOG=debug or info lowers them when the SDK is imported; this undoes that."""
+    for name in SDK_LOGGERS:
+        logger = logging.getLogger(name)
+        if logger.level < logging.WARNING:  # NOTSET (0) too: never inherit a lower root level
+            logger.setLevel(logging.WARNING)
 
 
 def is_retryable(e: BaseException) -> bool:
@@ -324,12 +426,19 @@ class ClaudeModel:
                 raise CloudError(
                     'the Anthropic client is not installed (pip install ".[cloud]")', sticky=True
                 ) from e
+            quiet_sdk_logs()  # after the import, which reads ANTHROPIC_LOG
             try:
                 self._client = anthropic.Anthropic(
                     api_key=self.cfg.api_key,
                     base_url=self.cfg.base_url,
                     timeout=REQUEST_TIMEOUT_SECONDS,
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
+                    # Certificates from the computer's own store (tls_context), never
+                    # SSL_CERT_FILE or SSL_CERT_DIR; trust_env=False keeps the HTTP library
+                    # from reading them too. The SDK's client still takes HTTPS_PROXY (see the
+                    # module docstring).
+                    http_client=anthropic.DefaultHttpxClient(trust_env=False, verify=tls_context()),
+                    **_no_tracing(anthropic),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(
@@ -357,6 +466,7 @@ class ClaudeModel:
 
     def generate_json(self, prompt: str, schema: dict[str, Any], params: Any = None) -> ModelOutput:
         client = self._get_client()
+        quiet_sdk_logs()  # every send: a level lowered since the client was built is raised again
         start = time.perf_counter()
         try:
             resp = client.messages.create(**self.request(prompt, schema))
