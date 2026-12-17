@@ -14,7 +14,9 @@
     scrypt settings than Mabillon writes is refused before any derivation runs (`_check_kdf`):
     a changed file cannot make an unlock use gigabytes of memory or run for minutes.
   - The screen drops a connection that sends nothing for 30 seconds (`ui/server.py`), so another
-    program cannot hold the one-request-at-a-time screen.
+    program cannot hold the one-request-at-a-time screen. An upload that stalls that long is
+    treated as a browser that went away, not filed as a Mabillon error. Tightening is best
+    effort: a folder this account cannot read never stops the screen or a backup.
   - With no window, the app prints the screen's address without the launch key
     (`cli/main.py`); what it prints goes to Mabillon.log. The browser still gets the keyed link.
     The keyed link is printed only to a terminal, or when no browser could be started (then it
@@ -23,8 +25,8 @@
   - In an encrypted case, if the random rename of an imported copy fails, the import still
     stands and its summary now tells the examiner the copy kept its uploaded name, instead of
     the name sitting in `inputs/` unseen (`core/casework/cases.py`).
-  - Cloud pause messages drop any user name and password from URLs in the error text
-    (`core/llm/cloud.py` `_error_text`), so a proxy set as `http://user:password@host` never
+  - Cloud pause messages drop any user name and password from URLs in the error text, up to
+    the URL's last "@" (`core/llm/cloud.py` `_error_text`), so a proxy set as `http://user:password@host` never
     shows on the screen. The `cloud.py` docstring now names the proxy settings the client
     honors (HTTPS_PROXY or ALL_PROXY, NO_PROXY, and with none set the Mac or Windows system
     proxy settings; HTTP_PROXY is not used for the https API). (Grok, #296 round 1, note 1,

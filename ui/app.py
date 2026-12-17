@@ -2118,8 +2118,11 @@ def _lock_state(case: cases.Case) -> str:
 
 def _drain(stream: BinaryIO, n: int) -> None:
     """Read and drop the rest of a refused upload so the browser sees the answer, not a reset."""
-    while n > 0:
-        chunk = stream.read(min(n, 1 << 20))
-        if not chunk:
-            return
-        n -= len(chunk)
+    try:
+        while n > 0:
+            chunk = stream.read(min(n, 1 << 20))
+            if not chunk:
+                return
+            n -= len(chunk)
+    except OSError:
+        return  # the browser stopped sending (TimeoutError included): the answer still goes

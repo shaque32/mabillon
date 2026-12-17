@@ -127,6 +127,66 @@ def test_a_connection_that_stops_sending_cannot_hold_the_screen(tmp_path, monkey
         t.join(10)
 
 
+def test_an_upload_that_stalls_is_not_filed_as_a_mabillon_error(tmp_path, monkeypatch):
+    """An upload whose body stops coming for `timeout` seconds is a browser that went quiet,
+    not a Mabillon failure: nothing goes into the bug report's error list."""
+    from core.support import errors as support_errors
+
+    case = cases.create_case(tmp_path / "cases", "Synthetic stalled upload", EXPERT)
+    server = make_server(case.db, port=0, expert=EXPERT)  # an open case takes uploads
+    monkeypatch.setattr(server.RequestHandlerClass, "timeout", 1)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    support_errors.clear()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", f"{OPEN_PATH}?key={server.key.value}")  # type: ignore[attr-defined]
+        r = c.getresponse()
+        r.read()
+        cookie = r.getheader("Set-Cookie", "").split(";", 1)[0]
+        c.close()
+        raw = socket.create_connection(("127.0.0.1", port))
+        raw.settimeout(10)
+        raw.sendall(
+            b"POST /case/import HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nCookie: %s\r\n"
+            b"Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\n\r\n"
+            b'--b\r\nContent-Disposition: form-data; name="file"; filename="x.xlsx"\r\n\r\nPK'
+            % (port, cookie.encode())
+        )
+        start = time.monotonic()
+        try:
+            answer = raw.recv(65536)  # whatever the screen answers, once it gives up on the body
+        except OSError:
+            answer = b""
+        raw.close()
+        time.sleep(0.2)
+        assert time.monotonic() - start >= 0.9, answer[:200]  # it did wait for the body
+        assert support_errors.recent() == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        t.join(10)
+
+
+@POSIX
+def test_tightening_never_stops_the_screen_on_a_folder_it_cannot_read(tmp_path, monkeypatch):
+    """Tightening is best effort: a backups folder or case this account cannot read leaves the
+    screen starting as before."""
+    home = tmp_path / "Mabillon" / "cases"
+    cases.create_case(home, "Synthetic readable", EXPERT)
+    (tmp_path / "Mabillon" / "backups" / "x-backup-1").mkdir(parents=True)
+    real_is_file = Path.is_file
+
+    def refused(self: Path, *a, **kw) -> bool:  # noqa: ANN002, ANN003
+        if "backup" in self.name or self.parent.name.endswith("-backup-1"):
+            raise PermissionError("synthetic: this account cannot search it")
+        return real_is_file(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    App(home=home, port=8765, model_check=None)  # starts; nothing raised
+
+
 # ---------------------------------------------------------------- owner-only case folders
 
 

@@ -94,8 +94,9 @@ class _Handler(BaseHTTPRequestHandler):
         line, never its message) and the browser gets a plain 500 that says where to go."""
         try:
             answer()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            # The browser went away mid-answer: not a Mabillon failure, kept out of the report.
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            # The browser went away mid-answer, or stopped sending for `timeout` seconds: not a
+            # Mabillon failure, kept out of the report.
             return
         except Exception as err:  # noqa: BLE001 - one bad request never stops the screen
             event = support_errors.note(where, err)

@@ -293,24 +293,21 @@ def tighten_case_folder(folder: Path) -> None:
     """A case folder, or a backup of one, made before folders were owner-only: the folder and
     its inputs/ to 0700, the key file to 0600 and each input to 0400 (best effort, as
     owner_only). Only a folder that holds a case database is touched."""
-    if not (folder / DB_NAME).is_file():
-        return
-    owner_only(folder)
-    key = encryption.key_path(folder / DB_NAME)
     try:
+        if not (folder / DB_NAME).is_file():
+            return
+        owner_only(folder)
+        key = encryption.key_path(folder / DB_NAME)
         if key.is_file():
             key.chmod(0o600)
-    except OSError:
-        pass
-    inputs = folder / "inputs"
-    if inputs.is_dir():
-        owner_only(inputs)
-        for f in inputs.iterdir():
-            try:
+        inputs = folder / "inputs"
+        if inputs.is_dir():
+            owner_only(inputs)
+            for f in inputs.iterdir():
                 if f.is_file() and not f.is_symlink():
                     f.chmod(stat.S_IRUSR)
-            except OSError:
-                pass
+    except OSError:
+        pass  # a folder this account cannot read or change keeps what it has; never stop here
 
 
 def holds_only_cases(folder: Path) -> bool:
@@ -331,12 +328,15 @@ def tighten_home(home: Path) -> None:
     """The cases folder itself (so other accounts cannot list case names) and every case in it,
     when the screen starts: cases made before folders were owner-only, including ones only
     listed and never opened."""
-    if not home.is_dir():
-        return
-    if holds_only_cases(home):
-        owner_only(home)
-    for case in list_cases(home):
-        tighten_case_folder(case.folder)
+    try:
+        if not home.is_dir():
+            return
+        if holds_only_cases(home):
+            owner_only(home)
+        for case in list_cases(home):
+            tighten_case_folder(case.folder)
+    except OSError:
+        pass  # best effort: the screen starts whatever this account may not read
 
 
 def upload_path(case: Case) -> Path:

@@ -71,13 +71,16 @@ def tighten_backups(root: Path) -> None:
     """A backups folder and every backup in it made before backups were owner-only: each backup
     as a case folder (cases.tighten_case_folder), and the folder itself to 0700 when it holds
     nothing but backups. Best effort."""
-    if not root.is_dir():
-        return
-    if holds_only_cases(root):
-        owner_only(root)  # Mabillon's own backups folder; never one that holds other files
-    for d in root.iterdir():
-        if d.is_dir() and not d.is_symlink():
-            tighten_case_folder(d)
+    try:
+        if not root.is_dir():
+            return
+        if holds_only_cases(root):
+            owner_only(root)  # Mabillon's own backups folder; never one that holds other files
+        for d in root.iterdir():
+            if d.is_dir() and not d.is_symlink():
+                tighten_case_folder(d)
+    except OSError:
+        pass  # best effort: the screen starts, and a backup is made, whatever cannot be read
 
 
 def _stamp(at: datetime) -> str:

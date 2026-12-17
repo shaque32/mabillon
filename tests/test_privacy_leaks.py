@@ -418,6 +418,9 @@ def test_a_proxy_login_never_shows_in_the_pause_message():
     )
     assert "s3cret-pw" not in shown and "examiner" not in shown
     assert shown == "ValueError: Unknown scheme for proxy URL http://proxy.lab:8080"
+    for login in ("examiner:p@ss", "examiner:pa/ss", "examiner:a@b/c@d"):
+        shown = cloud_llm._error_text(OSError(f"proxy http://{login}@proxy.lab:8080 refused"))
+        assert shown == "OSError: proxy http://proxy.lab:8080 refused", login
 
 
 # ---------------------------------------------------------------- a cloud case, byte for byte

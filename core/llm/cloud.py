@@ -222,7 +222,9 @@ def quiet_sdk_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
-_URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@")
+# Up to the last "@" in the URL, so a password holding "@" or "/" goes too (over-removal, such
+# as an "@" later in a path, only shortens an error message).
+_URL_LOGIN = re.compile(r"""(?i)\b([a-z][a-z0-9+.-]*://)[^\s'"<>]*@""")
 
 
 def _error_text(e: BaseException) -> str:
