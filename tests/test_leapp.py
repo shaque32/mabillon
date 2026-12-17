@@ -745,6 +745,62 @@ def test_a_sent_mmss_from_that_may_not_be_the_phones_line_is_left_unmarked(
     assert "sent_mms_from_read_as_own" not in cov
 
 
+# Claude duet on cb5344a (#307): a messages table that may hold records but cannot be read
+# (missing a column the reader needs, or refused) leaves every sent MMS From unmarked.
+_UNREAD_TABLE = {
+    "google messages without its conversation name": (
+        "get_googleMessages",
+        "Other Participant/Conversation Name",
+        "+15550000021",
+        ("get_googleMessages",
+         {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+          "Message Sender": "+15550000021", "Message": "rcs hi",
+          "Message Type": "text/plain", "Conversation ID": "31"}),
+    ),
+    "google messages without its sender": (
+        "get_googleMessages",
+        "Message Sender",
+        "+15550000021",
+        ("get_googleMessages",
+         {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+          "Other Participant/Conversation Name": "Dee", "Message": "rcs hi",
+          "Message Type": "text/plain", "Conversation ID": "31"}),
+    ),
+    "sms without its type": (
+        "get_sms_mms",
+        "Type",
+        "+15550000009",
+        ("get_sms_mms",
+         {"Date": "2024-03-01T12:00:00Z", "Address": "(555) 000-0009",
+          "MSG ID": "905", "Thread ID": "9", "Body": "hi"}),
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(_UNREAD_TABLE))
+def test_a_messages_table_not_read_leaves_a_sent_mmss_from_unmarked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from eval.synthetic import leapp as synth
+
+    key, column, frm, (table, row) = _UNREAD_TABLE[case]
+    headers = tuple(h for h in synth.HEADERS[key] if (h if isinstance(h, str) else h[0]) != column)
+    monkeypatch.setitem(synth.HEADERS, key, headers)
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", frm, "+15550000003"))
+    lv.add(table, **row)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
 def test_sent_mms_that_give_more_than_two_froms_mark_none(tmp_path: Path) -> None:
     # Grok review on fcdd721 (#307): a dual-SIM phone has two lines; three or more Froms say
     # the column holds something else, so none is read as the phone's own.

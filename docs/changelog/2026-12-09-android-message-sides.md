@@ -20,7 +20,8 @@
   a 7 to 9 digit number matches the end of a longer one, both ways (a From or a party stored
   without its area code); `_native_correspondents`), and the
   phone's sent MMS give at most two such numbers (a dual-SIM phone). If one of those tables
-  cannot be read, no From is marked. Otherwise it is flagged (`sent_mms_from_not_a_number`,
+  cannot be read (it may hold records but is missing, refused, or lacks a column the reader
+  needs; Claude duet on cb5344a), no From is marked. Otherwise it is flagged (`sent_mms_from_not_a_number`,
   `sent_mms_from_is_also_a_correspondent`, `sent_mms_from_more_than_two_numbers`,
   `sent_mms_from_messages_not_read`) and left unmarked. Each From marked is counted as
   `sent_mms_from_read_as_own`, so the coverage shows the owner account was inferred; all five
@@ -58,6 +59,11 @@
   V161 and V015 gains above do not happen with this importer; the time check part stands.
   `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70, hostile PASS, case02
   aggregate 0.90).
+  Claude duet on cb5344a (Blocking 1): a messages table it could not read was skipped and the
+  From still marked. Three tests (Google Messages without its conversation name or its
+  sender, SMS without its type), each failing on cb5344a. Re-import of v5's Android 14 and
+  the Android 13 development package (cloud container, 2026-12-17): owner accounts, sent-MMS
+  flags and message counts identical to cb5344a.
 - Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them. A
   received MMS's To list still stores no receiver (the phone's own line is known only from sent
   MMS), so a group MMS is read as to the owner and never as to the other members. A phone whose

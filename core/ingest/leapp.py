@@ -1020,11 +1020,28 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
                 into.add(_same_number_key(k))
 
     gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
+    # the columns read from each table; a table that may hold records but is not there, was
+    # refused, or lacks one of them is a table not read, so no From is marked (Claude duet on
+    # cb5344a, #307)
+    reads = {
+        "get_sms_mms": ("Address",),
+        "get_sms_mms_mms": ("Direction", "From Address", "To Address", "Cc", "Bcc"),
+        "get_googleMessages": gm,
+    }
     try:
         for art in c.lava.artifacts:
-            if not c.lava.has_table(art) or id(art) in c.lava.refused:
+            cols = reads.get(art.key)
+            if cols is None:
                 continue
-            if art.key == "get_sms_mms" and "Address" in c.lava.headers(art):
+            if (
+                not c.lava.has_table(art)
+                or id(art) in c.lava.refused
+                or not set(cols) <= c.lava.headers(art)
+            ):
+                if _may_hold_records(c.lava, art):
+                    return None
+                continue
+            if art.key == "get_sms_mms":
                 for _, r in c.lava.rows(art):
                     add(out, _split(r.get("Address")))
             elif art.key == "get_sms_mms_mms":
@@ -1034,7 +1051,7 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
                     add(out, named)
                     if d is not MessageDirection.OUTGOING:
                         add(out, _split(r.get("From Address")))
-            elif art.key == "get_googleMessages" and set(gm) <= c.lava.headers(art):
+            elif art.key == "get_googleMessages":
                 for _, r in c.lava.rows(art):
                     convo = _text(r.get("Other Participant/Conversation Name"))
                     if convo and _IDENT_RE.match(convo):
