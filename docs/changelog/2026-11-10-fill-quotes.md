@@ -10,7 +10,7 @@
   refusal now says why there is no one quote (no quote, only a name quoted, two messages, no
   lead-in, model words outside a message quote). No meaning assumption is ever covered by a
   check, and no claim type changes.
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: `tests/test_fill_quotes.py` (synthetic case01: the widened cue and lead-ins that
   stay names; a nested quote; claims that complain, threaten or admit keep an uncovered core
   meaning and stay UNPROVEN with passing sender and time checks; a fragment that reverses its
@@ -31,6 +31,4 @@
   content_meaning stays UNPROVEN until an expert accepts it.
 - Affects: capabilities (more content_meaning claims are tested); no privacy, network or
   customer-facing change.
-- Status doc: pending: in section 5 (Assumptions) of the pipeline table, after "Code adds a
-  meaning assumption on the claim's one quoted message", add "(a message quote may follow its
-  recipient and app, 'wrote to Y on App'; none when the claim quotes two messages)".
+- Status doc: applied 2026-12-17

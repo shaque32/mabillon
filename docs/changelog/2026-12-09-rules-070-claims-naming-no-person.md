@@ -16,7 +16,7 @@
   `core/audit/invariants.py` accepts the same case (Claude review on #288: without it every 3d''
   SUPPORTED failed the invariant check, which rolls the claim back and stops the run), and
   `docs/METHODS.md` describes 3d''.
-- Where: PR #288
+- Where: main (#288, merged 2026-12-15)
 - Verified: free replay of stored filler answers and stored labels (no model call, $0, recount
   tool in baker/validation/coverage-recount, cloud container Linux x86_64, 2026-12-09), main
   `39e3fa8` against this branch: v5 V063 UNPROVEN -> SUPPORTED (gold SUPPORTED), v5 correct
@@ -39,14 +39,4 @@
   validation.
 - Affects: capabilities (a verdict path); customer-facing claims (a few more claims can show
   "Supported by the records (code checks)" with a model flag listed)
-- Status doc: pending: Header "Rule version" line: 0.7.0 on main (add "0.7.0 #288"). Section 4
-  bullet "Verdicts come from code or the expert": "rules 0.7.0". Section 4 "Opus's influence on
-  verdicts", rule 3d' sub-bullet: replace "on a code-checked claim with a core identity
-  assumption" with "on a code-checked claim with a core identity assumption, or whose core
-  assumptions have no person_ids (rule 3d'', rules 0.7.0, #288; it can pass when an account
-  belongs to a person the claim names, a known gap with a follow-up owed)". Pipeline table row 11: "applies
-  rules 0.7.0 (0.6.0 #275, 0.7.0 #288)". Outcome table heading: "(rules 0.7.0)", and in the
-  code-checked Supported row after "in a claim with a core identity assumption" add "or whose
-  core assumptions have no person_ids (rule 3d'', #288; an account that belongs to a named
-  person is not detected)". Claims table rows 1 and 8:
-  `RULE_VERSION = "0.7.0"`.
+- Status doc: applied 2026-12-17

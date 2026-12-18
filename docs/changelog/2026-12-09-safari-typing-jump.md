@@ -6,7 +6,7 @@
   which leaves no room, so it scrolled the window up. The padding now holds only while no input,
   textarea, select, button or fold title has focus (so Tab from the reason box to Accept does
   not bring it back). A focused link keeps it, because Chrome focuses a ledger link on click.
-- Where: PR #290
+- Where: main (#290, merged 2026-12-15)
 - Verified: packaging/safari_scroll.py step 5 (new) on the macos-15 runner, Safari 27.2: before
   the fix, typing moved the window from 400 to 108 px (D03) and from 855 to 456 px (C16). With
   the fix (commit 7ff6a77, run 2026-12-09) it stayed at 400 and 855 px, and Accept with no reason

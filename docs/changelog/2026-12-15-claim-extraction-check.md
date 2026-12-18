@@ -4,7 +4,7 @@
   a grading sheet that hides gold) and an affidavit read check
   (`eval/probe/govdoc_read_check.py`: the ingester against the author's text or pdfplumber).
   No product code changes. Part of the pre-pilot validation push.
-- Where: PR #298
+- Where: main (#298, merged 2026-12-15)
 - Verified: claude-opus-5-5 medium, signed prompt claims.md v1.0, main 5d9e6bf, 2026-12-15,
   cloud container, about $4.00. Five synthetic affidavits (case01, 03-06; bars judged on
   case03-06, 161 gold claims), two passes, plus two fresh affidavits written by a session with no
@@ -50,13 +50,4 @@
   re-measure set's PDFs must be added to `FRESH_DOCS` (by hash only) before its run.
 - Affects: customer-facing claims (claim proposal output needs examiner editing before audit;
   scanned affidavits need a manual Tesseract install); no capability, privacy or runtime change.
-- Status doc: pending: section 7, add under the claim proposal results: "Claim extraction check,
-  2026-12-15 (claude-opus-5-5 medium, claims.md v1.0, main 5d9e6bf, synthetic, two passes,
-  fresh graders): coverage 96.3% by the code matcher, 0 gold claims missing by graders; 0 made-up
-  quotes, numbers or names; but 24-27% of proposals name no record, 13-14% have a type that lets
-  code checks alone support a meaning, identity or event-relative claim, precision 88-90%. Bars
-  B1 and B3-B6 fail (baker/validation/claim-extraction/2026-12-15/RESULTS.md)." Section 9, add:
-  "The affidavit reader mis-reads pleading paper (margin line numbers go into paragraph text) and
-  footnotes (a marker line or footnote block splits a paragraph from its number or from its
-  next-page continuation); a scanned affidavit is refused unless Tesseract is installed by hand,
-  and no installer ships it."
+- Status doc: applied 2026-12-17
