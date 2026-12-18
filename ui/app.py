@@ -267,6 +267,11 @@ class App:
             raise FileNotFoundError(f"no case database at {db_path}")
         self.home = None if db_path is not None else Path(home)  # type: ignore[arg-type]
         self.single = None if db_path is None else cases.Case(Path(db_path))
+        if self.home is not None:
+            # Cases and backups made before folders were owner-only, listed or not, in
+            # Mabillon's own ~/Mabillon/cases and ~/Mabillon/backups only.
+            cases.tighten_home(self.home)
+            backup.tighten_backups(cases.paths.user_folder(backup.BACKUPS_FOLDER))
         self.case: cases.Case | None = None
         self.recovery: tuple[Path, str] | None = None  # a recovery key to show once
         self.token = secrets.token_urlsafe(32)
@@ -336,6 +341,12 @@ class App:
             raise
         finally:
             conn.close()
+        if (
+            self.home is not None
+            and cases.is_mabillons_own(self.home, "cases")
+            and case.folder.parent.resolve() == self.home.resolve()
+        ):  # a case made before folders were owner-only, in Mabillon's own folder only
+            cases.tighten_case_folder(case.folder)
         self.case = case
         self.last_check = None
 
@@ -2114,8 +2125,11 @@ def _lock_state(case: cases.Case) -> str:
 
 def _drain(stream: BinaryIO, n: int) -> None:
     """Read and drop the rest of a refused upload so the browser sees the answer, not a reset."""
-    while n > 0:
-        chunk = stream.read(min(n, 1 << 20))
-        if not chunk:
-            return
-        n -= len(chunk)
+    try:
+        while n > 0:
+            chunk = stream.read(min(n, 1 << 20))
+            if not chunk:
+                return
+            n -= len(chunk)
+    except OSError:
+        return  # the browser stopped sending (TimeoutError included): the answer still goes

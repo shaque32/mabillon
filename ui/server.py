@@ -11,6 +11,8 @@ case folder, never held in memory (ui/upload.py).
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -28,6 +30,9 @@ HOST = "127.0.0.1"  # never anything else: the screen is for this computer only
 DEFAULT_PORT = 8765
 _SECURITY = App._security_headers()
 _PLAIN = ("Content-Type", "text/plain; charset=utf-8")
+# Both directions, socket.SHUT_RDWR on every platform (Windows calls it SD_BOTH). Named here
+# so the screen code never imports a network module (tests/test_review_screen.py checks).
+_SHUT_BOTH = 2
 WRONG_HOST = "This screen only answers requests from this computer."
 UNEXPECTED = (
     "Mabillon hit an unexpected error and did not finish this request. Open /help to save a bug "
@@ -50,6 +55,53 @@ class _Handler(BaseHTTPRequestHandler):
     download_folder: Path | None = None  # in Mabillon's own window: where downloads are saved
     server_version = "Mabillon"
     sys_version = ""
+    # The screen answers one request at a time, so a connection that stops sending (another
+    # program, or another account, that never finishes its request) is dropped after this long
+    # rather than holding the screen. It bounds each wait for data, not a whole upload.
+    timeout = 30
+    # A request line and headers must arrive within this, however slowly they drip in (a byte
+    # every few seconds never trips `timeout`); a refused request's body likewise.
+    header_deadline = 60.0
+    refused_body_deadline = 10.0
+    refused_body_max = 64 * 1024
+
+    def handle_one_request(self) -> None:
+        self._was_cut_off = False
+        timer = threading.Timer(self.header_deadline, self._cut_off)
+        timer.daemon = True
+        self._header_timer = timer
+        timer.start()
+        try:
+            super().handle_one_request()
+        except OSError:
+            if not self._was_cut_off:
+                raise
+            self.close_connection = True  # the cut connection: nothing to answer, nothing to log
+        finally:
+            timer.cancel()
+
+    def parse_request(self) -> bool:
+        """A request whose line or headers were cut off at the deadline is never answered: what
+        was read before the cut is not a request."""
+        parsed = not getattr(self, "_was_cut_off", False) and super().parse_request()
+        if getattr(self, "_was_cut_off", False):  # also when the cut came while reading headers
+            self.close_connection = True
+            return False
+        return parsed
+
+    def _headers_read(self) -> None:
+        timer = getattr(self, "_header_timer", None)
+        if timer is not None:
+            timer.cancel()
+
+    def _cut_off(self) -> None:
+        """Past the deadline: end the connection, so the read in hand returns and the screen
+        answers the next request."""
+        self._was_cut_off = True
+        try:
+            self.connection.shutdown(_SHUT_BOTH)
+        except OSError:
+            pass
 
     def _request(self, method: str) -> Request | None:
         parts = urlsplit(self.path)
@@ -70,18 +122,26 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _send(self, resp: Response) -> None:
-        self.send_response(resp.status)
-        for k, v in resp.headers:
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(resp.body)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(resp.body)
+        # `timeout` bounds waiting for a request, not sending an answer: a browser that stops
+        # reading a large download for a while (a Save dialog) still gets all of it.
+        self.connection.settimeout(None)
+        try:
+            self.send_response(resp.status)
+            for k, v in resp.headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(resp.body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(resp.body)
+        finally:
+            self.connection.settimeout(self.timeout)  # the next request on this connection
 
     def do_GET(self) -> None:  # noqa: N802 - http.server naming
+        self._headers_read()
         self._guarded(self._get, "screen")
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
+        self._headers_read()
         multipart = (self.headers.get("Content-Type") or "").lower().startswith("multipart/")
         self._guarded(self._post, "upload" if multipart else "screen")
 
@@ -90,8 +150,9 @@ class _Handler(BaseHTTPRequestHandler):
         line, never its message) and the browser gets a plain 500 that says where to go."""
         try:
             answer()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            # The browser went away mid-answer: not a Mabillon failure, kept out of the report.
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            # The browser went away mid-answer, or stopped sending its request for `timeout`
+            # seconds: not a Mabillon failure, kept out of the report.
             return
         except Exception as err:  # noqa: BLE001 - one bad request never stops the screen
             event = support_errors.note(where, err)
@@ -164,10 +225,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _refuse(self, resp: Response) -> None:
         """Answer a refused request; a small body is read first, so the browser sees the answer
-        rather than a reset connection."""
+        rather than a reset connection. A body that is large or comes too slowly is not waited
+        for: the connection closes after the answer, so no program without the key holds the
+        screen."""
         raw = self.headers.get("Content-Length") or ""
-        if self.command == "POST" and raw.isdigit() and int(raw) <= MAX_BODY:
-            self.rfile.read(int(raw))
+        if self.command == "POST" and raw.isdigit() and int(raw):
+            left = int(raw)
+            stop = time.monotonic() + self.refused_body_deadline
+            while left > 0 and left <= self.refused_body_max and time.monotonic() < stop:
+                chunk = self.rfile.read1(min(left, 8192))  # type: ignore[attr-defined]
+                if not chunk:
+                    break
+                left -= len(chunk)
+            if left:
+                self.close_connection = True
         self._send(resp)
 
     def _get(self) -> None:
@@ -201,7 +272,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(self._deliver(self.app.handle(req)))
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        sys.stderr.write(f"mabillon serve: {self.command} {urlsplit(self.path).path}\n")
+        # Also called for a connection that timed out before its request line, when neither
+        # is set yet; one plain line then, never a traceback.
+        command = getattr(self, "command", None) or "-"
+        path = urlsplit(getattr(self, "path", "") or "").path
+        sys.stderr.write(f"mabillon serve: {command} {path}\n")
 
 
 class _Server(HTTPServer):
