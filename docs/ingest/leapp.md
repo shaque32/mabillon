@@ -319,6 +319,19 @@ an earlier record may be read in the wrong zone; the expert can set the zone. Th
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
 
+Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
+output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's
+`swellbeing.py` at ed1b63d: Timestamp, Previous Timezone, New Timezone, from dwbCommon.db) can
+give the zone. A change log names the zone it changed from and the zone it changed to, so it
+fails closed: the zone is set only when every value in both columns, over every row, is a zone
+name the standard library knows and they are all one zone. An empty log, a missing or unknown
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
+reads the log, and the log never joins the several-names check below. When it gives the zone,
+`zones_seen` holds its one entry (rows, first and last time, table).
+
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
 instant from the phone's earliest dated record to its latest (messages, calls, locations and the
