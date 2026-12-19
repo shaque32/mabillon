@@ -46,7 +46,9 @@ class CallerCheck(TemplateCheck):
     """
 
     name = "caller"
-    version = "1.0.0"
+    # 1.1.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`).
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

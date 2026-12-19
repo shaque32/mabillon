@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_for_accounts,
+    other_form_rows,
     owners_calls,
     parties,
     sentences,
@@ -37,7 +38,11 @@ class AbsenceCheck(TemplateCheck):
     # 1.1.0: a call on the phone that names only the other side is a call with the phone's
     # owner when the phone's one confirmed device_owner stipulation makes one party its owner,
     # as the time and caller checks read it (`owners_calls`): found, not left unplaced.
-    version = "1.1.0"
+    # 1.2.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`), and rows in a form not folded hold it open
+    # (`other_form_rows`); a recipient that writes the sender's own number is no receiver
+    # (`_receivers`, import check 2026-12-16 F1).
+    version = "1.2.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -110,6 +115,21 @@ class AbsenceCheck(TemplateCheck):
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
 
+        # A party's number written in a form the checks do not fold (seven digits, another
+        # country's prefix, a chat app): its rows may be contact, never "none found".
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            sources,
+            p.channels,
+            p.window,
+            messages=not calls_only,
+            skip=[r.id for r in unplaced + found],  # already found, or already held
+        )
+        unplaced += forms
+        if forms_line:
+            notes = [*notes, forms_line]
         if found:
             shown = "; ".join(
                 f"{r.id} ({r.kind} on {r.app}) at {local_str(data, r)}" for r in found

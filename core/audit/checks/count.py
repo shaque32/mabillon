@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     involves_all,
     may_be_between,
     messages_for_accounts,
+    other_form_rows,
     owners_calls,
     parties,
     sentences,
@@ -201,7 +202,11 @@ class CountCheck(TemplateCheck):
     # never counted (CodeRabbit on #265).
     # 1.4.0: a call on the phone that names only the other side is counted as a call with the
     # phone's owner (`owners_calls`), not left unplaced.
-    version = "1.4.0"
+    # 1.5.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`), and rows in a form not folded hold "at most" and
+    # "exactly" open (`other_form_rows`); a recipient that writes the sender's own number is
+    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    version = "1.5.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -256,6 +261,22 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A party's number written in a form the checks do not fold: its rows may be among
+        # them, so "at most" and "exactly" do not pass over them.
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            p.channels,
+            p.window,
+            calls=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
+        form_ids = {r.id for r in forms}
+        if forms_line:
+            notes = [*notes, forms_line]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         # Look-alikes are read over both sides, before a side is chosen, and beside the timed
         # rows that name no sender or no receiver: a row of the side counted may be a copy of
@@ -327,6 +348,8 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
                 or r.sender in mine
+                # a number in an unfolded form may be either side's (`other_form_rows`)
+                or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]
             searched += f" Only messages {side.describe()} sent."
@@ -523,6 +546,19 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            p.window,
+            messages=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced} | owner_rows]
+        if forms_line:
+            notes = [*notes, forms_line]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         no_time = [r for r in rows if r.ts_utc is None]
         n, want, op = len(counted), p.expected_count, p.count_op

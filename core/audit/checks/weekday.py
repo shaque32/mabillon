@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
     channel_ok,
+    form_accounts,
     incomplete,
     involves_all,
     local_str,
@@ -37,7 +38,10 @@ class WeekdayCheck(TemplateCheck):
     name = "weekday"
     # 1.0.2: curly quotes and runs of spaces fold (TEXT_MATCH). 1.0.3: a message with the words
     # that names no sender or no receiver keeps it from passing (Greptile on #264).
-    version = "1.0.3"
+    # 1.1.0: one North American number written two ways on phone apps is one party's
+    # (`number_of`, `_fold_numbers`); a recipient that writes the sender's own number is
+    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -91,12 +95,17 @@ class WeekdayCheck(TemplateCheck):
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
         ]
+        # a copy on an account that may write a party's number in a spelling the checks do
+        # not fold may be the message meant (Claude review on #323)
+        forms = form_accounts(data, found, party_ids)
+        unplaced += [r.id for r in rows if r.accounts & forms and r.id not in unplaced]
         if unplaced:
             # A LEAPP chat names a sender only: such a message may be the one meant, on
             # another day.
             return inconclusive(
-                f"{len(unplaced)} messages with the words name no sender or no receiver, so one"
-                f" may be the message meant: {', '.join(unplaced)}",
+                f"{len(unplaced)} messages with the words name no sender or no receiver, or a"
+                " spelling of a party's number the checks do not read as the same number, so"
+                f" one may be the message meant: {', '.join(unplaced)}",
                 tuple(unplaced),
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
