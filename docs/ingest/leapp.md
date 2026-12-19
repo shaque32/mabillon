@@ -315,11 +315,12 @@ read from each parser's query and headers at the pinned commits):
   each its Timezone with its time; Device Health Services `Turbo_Battery` and `Turbo_Bluetooth`
   (turbo.db, each row's Timezone with its time, 0.3.4); and a bug report's
   `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
-  report's UTC time, 0.3.4). A report whose zone is "none: the report records no usable time
-  zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
-  `persist.sys.timezone`, with no fallback). The parser prints the "none" sentence also when the
-property names a zone it does not know; the same report's getprop `persist.sys.timezone` row is
-then read as recorded (a name this reader knows, or a value it cannot read). A zone found only in
+  report's UTC time, 0.3.4). Only rows with Origin `derived` are read (the parser
+  writes this fact only so, from `persist.sys.timezone`, with no fallback). The parser prints
+  "none: the report records no usable time zone" both when the property is missing and when it
+  names a zone the parser does not know; the same report's getprop `persist.sys.timezone` row is
+  then read as recorded (a name this reader knows, or a value it cannot read), and with no such
+  row the sentence counts as a value that cannot be read, so the phone gets no zone. A zone found only in
 bug reports never sets the phone's zone on its own (`leapp.device.zone_only_from_report`,
 `leapp_zone_only_from_report`): a report is often taken at extraction, after the phone may have
 moved to the lab's zone. Beside another table naming the same zone it counts as usual.

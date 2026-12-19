@@ -1990,7 +1990,9 @@ class ZoneSource:
     in the same `group` (a column naming the report the two rows came from). `offset` is a
     column stating the phone's seconds from UTC beside the name: a row whose name does not have
     that offset at that time is a clash (counted, and the phone then gets no zone). A value in
-    `no_zone` states that the phone recorded none (not a zone, not a value that cannot be read)."""
+    `no_zone` states that the phone recorded none (not a zone, not a value that cannot be read);
+    with `raw_prop` it may also stand for a zone the parser could not name: the raw property
+    settles it, and when none does it is a value that cannot be read."""
 
     zone: str = "Timezone"
     time: str | None = "Timestamp"
@@ -2188,7 +2190,9 @@ def _zone_rows(
         if src.cut_event is not None and _text(r.get(src.cut_event[0])) != src.cut_event[1]:
             continue
         raw = CUT if src.cut_event is not None else _text(r.get(src.zone))
-        if raw is None:
+        trig = src.change_trigger
+        changed = trig is not None and _text(r.get(trig[0])) == trig[1]
+        if raw is None and not changed:
             continue
         if src.time is None or (src.time_needs and _text(r.get(src.time_needs)) is None):
             # (a table without the time_needs column reads None here too: undated)
@@ -2197,16 +2201,17 @@ def _zone_rows(
             when = _text_utc(r.get(src.time))
         else:
             when = _time(r.get(src.time)).utc
-        trig = src.change_trigger
-        if trig is not None and _text(r.get(trig[0])) == trig[1]:
-            # the zone changed just before this row, which records the new zone: the cut goes a
+        if changed:
+            # the zone changed just before this row (a change row with no zone name still cuts:
+            # Claude review on #336), which records the new zone: the cut goes a
             # microsecond earlier, so the row stays a point of its zone (Claude review on #336)
             try:
                 cut_at = when - _JUST_BEFORE if when is not None else None
             except OverflowError:  # a row at the calendar's very first instant
                 cut_at = None
             yield CUT, cut_at, None
-        yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
+        if raw is not None:
+            yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
 
 
 def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
@@ -2355,7 +2360,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             if src.alone_sets_no_zone:
                 report_tables.add(art.table)
             for raw, when, stated in zone_rows:
-                if raw in src.no_zone:
+                # a sentence saying the source recorded no zone is skipped; one that may also
+                # stand for a zone the parser could not name, and that its raw property did not
+                # settle, is a value that cannot be read (Claude review on #336)
+                if raw in src.no_zone and src.raw_prop is None:
                     continue
                 if raw == CUT:
                     # an undated change line is a change at some unknown moment: it blocks the

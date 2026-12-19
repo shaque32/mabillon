@@ -10,7 +10,8 @@
   why), and beside zones the tables recorded its rows of any other zone are changes that cut the
   spans and leave no one zone (before, a phone with table zones never read the log). An undated
   name gives no spans unless it is the one zone every dated record names. A bug report's "none"
-  zone reads the report's own getprop persist.sys.timezone value when it has one; a zone found
+  zone reads the report's own getprop persist.sys.timezone value when it has one, else counts as
+  a value not read (no zone); a zone found
   only in bug reports never sets the zone alone. A powerlog row written on the system's
   zone-change notification is a change (cut, no one zone). The coverage
   page tells the expert that one zone given for a phone that changed zone is read for every

@@ -105,15 +105,17 @@ def test_a_bug_reports_zone_is_read_at_the_reports_time(tmp_path: Path) -> None:
     assert device["zone_only_from_report"] is False
 
 
-def test_a_bug_report_that_records_no_zone_is_not_a_zone_or_an_unread_value(
-    tmp_path: Path,
-) -> None:
+def test_a_bug_reports_none_sentence_alone_is_a_value_not_read(tmp_path: Path) -> None:
+    # The parser prints the sentence both when persist.sys.timezone is missing and when it names
+    # a zone the parser does not know; with no getprop row to settle which, it fails closed
+    # (Claude review on #336).
     lv = Lava(leapp="ALEAPP")
-    _bugreport(lv, "r.zip", "none: the report records no usable time zone", "2024-03-01 15:00:00")
+    none = "none: the report records no usable time zone"
+    _bugreport(lv, "r.zip", none, "2024-03-01 15:00:00")
     lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
     conn, device = _import(tmp_path, lv)
-    assert _zone(conn) == NY
-    assert device["zones_not_read"] == {}
+    assert _zone(conn) is None
+    assert device["zones_not_read"] == {none: 1}
 
 
 def test_a_bug_reports_other_facts_are_not_zones(tmp_path: Path) -> None:
@@ -660,15 +662,17 @@ def test_a_bug_reports_none_sentence_reads_the_recorded_property(
         assert [z["zone"] for z in device["zones_seen"]] == [recorded, NY]
 
 
-def test_a_bug_report_with_no_zone_property_still_records_none(tmp_path: Path) -> None:
+def test_another_reports_zone_property_is_not_this_reports(tmp_path: Path) -> None:
     lv = Lava(leapp="ALEAPP")
     _bugreport(lv, "r.zip", "none: the report records no usable time zone", "2024-03-05 15:00:00")
     prop = {"Fact": "persist.sys.timezone", "Value": "Europe/Paris", "Origin": "getprop",
             "Source File": "other.zip"}  # fmt: skip
     lv.add("bugreport_device_facts", **prop)
     lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
-    conn, _device = _import(tmp_path, lv)
-    assert _zone(conn) == NY  # another report's property is not this report's zone
+    conn, device = _import(tmp_path, lv)
+    # another report's property is not this report's zone: this one stays a value not read
+    assert _zone(conn) is None
+    assert "Europe/Paris" not in [z["zone"] for z in device["zones_seen"]]
 
 
 def test_a_phone_that_changed_zone_is_not_told_one_zone_fixes_it(tmp_path: Path) -> None:
@@ -717,3 +721,16 @@ def test_powerlog_rows_all_on_the_change_trigger_keep_their_zone_points(tmp_path
     assert span_zone(spans, datetime(2024, 1, 5, tzinfo=UTC)) == NY
     assert span_zone(spans, datetime(2024, 1, 12, tzinfo=UTC)) == CHI
     assert span_zone(spans, datetime(2024, 1, 7, tzinfo=UTC)) is None
+
+
+def test_a_powerlog_change_row_with_no_zone_name_still_cuts(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for day, name, trigger in (("01", NY, "powerlog"),
+                               ("03", "", "kCFTimeZoneSystemTimeZoneDidChangeNotification"),
+                               ("05", NY, "powerlog")):  # fmt: skip
+        lv.add("powerlogTimeZone", **{"Timestamp": f"2024-03-{day}T00:00:00Z",
+                                      "Time Zone Name": name, "Trigger": trigger,
+                                      "Time Offset (seconds)": "0"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["count"] == 1
