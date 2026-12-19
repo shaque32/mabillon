@@ -15,8 +15,12 @@ on a Mac or Windows PC, OpenSSL's compiled-in locations on Linux), never from SS
 SSL_CERT_DIR, which any program this account runs can set. That moves the choice of which
 inspecting proxy may read the requests from the user account to whoever administers the
 computer; it does not stop one the computer itself trusts (a managed lab PC with TLS
-inspection). A proxy set in HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the
-tunnel request); a plain tunnel carries the TLS connection to the API unread.
+inspection). The computer's proxy settings are still used (the SDK reads them through
+urllib's getproxies): HTTPS_PROXY or ALL_PROXY, NO_PROXY, which can send the call direct, and,
+when none of those is set, the Mac or Windows system proxy settings. HTTP_PROXY is not used for
+the https API (tests/test_privacy_leaks.py checks the tunnel request); a plain tunnel carries the
+TLS connection to the API unread. A proxy's user name
+and password never show in a pause message (_error_text).
 
 The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
 ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
@@ -236,6 +240,20 @@ def quiet_sdk_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
+# A login in a URL, with or without a scheme ("http://user:pw@host", or "user:pw@host" as a
+# proxy variable may hold it): everything in a word up to its last "@" goes, keeping a leading
+# scheme, so a password holding any character but a space goes too. Over-removal (a word's
+# start, such as "URL('") only shortens an error message.
+_URL_LOGIN = re.compile(r"(?i)(^|\s)([a-z][a-z0-9+.-]*://)?\S*@(?=\S)")
+
+
+def _error_text(e: BaseException) -> str:
+    """An exception as the pause message shows it, with any user name and password removed from
+    the URLs in it: a proxy set as http://user:password@host must not land on the screen."""
+    text = _URL_LOGIN.sub(r"\1\2", str(e))
+    return f"{type(e).__name__}: {text}"
+
+
 ASK_KEY_GIVER = "ask whoever gave you the key (Mabillon, for a pilot key)"
 
 
@@ -270,7 +288,8 @@ def plain_failure(e: BaseException) -> str:
     elif "Connection" in name or "Timeout" in name:
         say = "Mabillon could not reach Anthropic; check the internet connection, then resume"
     else:
-        detail = _KEY_TEXT.sub("sk-ant-...", " ".join(str(e).split()))[:200]
+        clean = _KEY_TEXT.sub("sk-ant-...", _URL_LOGIN.sub(r"\1\2", str(e)))
+        detail = " ".join(clean.split())[:200]
         say = f"the cloud call failed: {detail}" if detail else "the cloud call failed"
     code = f", HTTP {status}" if isinstance(status, int) else ""
     rid = getattr(e, "request_id", None)
@@ -521,14 +540,14 @@ class ClaudeModel:
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
                     # Certificates from the computer's own store (tls_context), never
                     # SSL_CERT_FILE or SSL_CERT_DIR; trust_env=False keeps the HTTP library
-                    # from reading them too. The SDK's client still takes HTTPS_PROXY (see the
-                    # module docstring).
+                    # from reading them too. The SDK's client still takes the proxy settings
+                    # (see the module docstring).
                     http_client=anthropic.DefaultHttpxClient(trust_env=False, verify=tls_context()),
                     **_no_tracing(anthropic),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(
-                    f"the Anthropic client could not be set up ({type(e).__name__}: {e})",
+                    f"the Anthropic client could not be set up ({_error_text(e)})",
                     sticky=True,
                 ) from e
         return self._client
@@ -558,7 +577,7 @@ class ClaudeModel:
             resp = client.messages.create(**self.request(prompt, schema))
         except Exception as e:  # noqa: BLE001 - network, key, rate limit, server: all sticky
             raise CloudError(
-                f"{type(e).__name__}: {e}",
+                _error_text(e),
                 sticky=True,
                 retryable=is_retryable(e),
                 plain=plain_failure(e),

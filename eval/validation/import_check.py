@@ -84,7 +84,8 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.3.0"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.3.1"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+# 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -883,10 +884,13 @@ def _message_at(by_loc: dict[str, dict[str, Any]], loc: str) -> dict[str, Any] |
     return {"locator": loc, "fields": fields, "models": e.get("models") or {}}
 
 
-def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[str]]:
+def ufdr_written_so(
+    rows: Plain, own: rules.Owners | None = None
+) -> Callable[[dict[str, dict[str, str]]], set[str]]:
     """For a UFDR: the hits whose record itself names the stored party twice (a message's own
     To names its sender; a call's own From and To are one party), read from the plain rows of
-    those records only."""
+    those records only (`own`: the phone's accounts, for the call table)."""
+    apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
     chats = {r["locator"]: r for r in rows["chats"]}
 
     def twice(a: dict[str, Any] | None, b: dict[str, Any] | None, stored: str, app: str) -> bool:
@@ -917,7 +921,7 @@ def ufdr_written_so(rows: Plain) -> Callable[[dict[str, dict[str, str]]], set[st
             if row is None:
                 continue
             f = row.get("fields") or {}
-            caller, callee = rules._call_sides(row, rules.call_direction(f))
+            caller, callee = rules._call_sides(row, rules.call_direction(f), apps)
             if twice(caller, callee, stored, rules.text(f, "source") or "unknown"):
                 out.add(loc)
         return out
@@ -1051,7 +1055,11 @@ def check_message(
 
 
 def check_call(
-    conn: sqlite3.Connection, row: dict[str, Any], sha: tuple, want: dict[str, Any] | None = None
+    conn: sqlite3.Connection,
+    row: dict[str, Any],
+    sha: tuple,
+    want: dict[str, Any] | None = None,
+    own: rules.Owners | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
@@ -1064,7 +1072,7 @@ def check_call(
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
     cid, sid, app, frm, to, direction, ts_utc, off, ts_raw, dur = got[0]
-    want = rules.call(row) if want is None else want
+    want = rules.call(row, own) if want is None else want
     _compare("source_ref", (f"call:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (cid, sid, sha[1]), out)
     _compare("party", want["party"], {"caller": _ident(conn, frm), "callee": _ident(conn, to)},
              out)  # fmt: skip
@@ -1230,7 +1238,7 @@ def ufdr_sample(
         if kind == "message":
             return check_message(conn, row, _chat_of(row, chats), own, shas)
         if kind == "call":
-            return check_call(conn, row, shas)
+            return check_call(conn, row, shas, own=own)
         return check_contact(conn, row, shas)
 
     return walk(conn, order, skip, compare, n)
@@ -1279,7 +1287,7 @@ def check_ufdr(
         i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
         # shapes no mapping can make right, over every stored row: part of I2, so a sampled
         # field check can never pass with one of them in the case
-        i2["sweep"] = sweep(conn, ufdr_written_so(rows))
+        i2["sweep"] = sweep(conn, ufdr_written_so(rows, own))
         i2["pass"] = i2["pass"] and i2["sweep"]["pass"]
         i2["number_forms"] = number_forms(conn)  # a fact for the reader, not part of the pass
         version = _coverage(conn).get("importer_version")

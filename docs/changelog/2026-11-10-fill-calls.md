@@ -34,7 +34,7 @@
     it leaves the check inconclusive and never lets a fail stand; the caller is always scoped to
     the claim's app, even when the model wrote only "call"; an ordinal ("a second call") names
     no caller, since it states an earlier call no check reads.
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: `tests/test_fill_calls.py` (48 tests, synthetic case01 with invented calls).
   `tests/test_call_parties.py`'s helper now drops the caller assumption, because those tests
   are about the time range. The eval runs the signed assumption sheet, not the filler, so its
@@ -47,9 +47,4 @@
   two-party call row where the phone's own side is blank, so such claims stay inconclusive.
 - Affects: capabilities (a new identity check on calls; a new path to SUPPORTED (checked) and
   to CONTRADICTED for call claims), customer-facing claims
-- Status doc: pending: section 2, step 5: add "Code reads who placed a call from a claim's plain
-  wording ("placed a call to", "called", "received a call from", "missed a call from") as a
-  caller assumption (identity), with a core event assumption beside a missed call; a phone
-  written as one side of a plain call clause counts as a side for a call count".
-  Section 2, step 6: add "caller" to the list of checks. Header "Other versions": add
-  "caller 1.0.0 (`core/audit/checks/caller.py`)".
+- Status doc: applied 2026-12-17

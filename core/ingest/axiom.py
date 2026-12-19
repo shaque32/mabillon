@@ -80,8 +80,9 @@ IMPORTER_NAME = "axiom"
 # (stated_call_direction). 0.3.1: logs import.rows, a digest of the rows it wrote
 # (core/ingest/rows_digest.py). 0.3.2: a call kind is skipped, and direction columns that
 # disagree leave a call with no direction. 0.3.3: shared mapper (cellebrite 0.4.3): a chat
-# member with the sender's identifier is never a receiver.
-IMPORTER_VERSION = "0.3.3"
+# member with the sender's identifier is never a receiver. 0.3.4: shared mapper (cellebrite
+# 0.4.4): the sides table, docs/ingest/sides.md.
+IMPORTER_VERSION = "0.3.4"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -1295,7 +1296,12 @@ def _attach_copies(w: _Writer, mp: _Mapper) -> None:
 
 def _table_dict(tc: TableCoverage, mp: _Mapper) -> dict[str, object]:
     d = tc.as_dict()
-    d["flag_counts"] = dict(mp.flag_counts.get(tc.name, {}))
+    counts = dict(mp.flag_counts.get(tc.name, {}))
+    # the shared mapper's own listings (a record whose sides disagree, a forwarded label):
+    # counted past the listed locators (Claude review on #325)
+    for reason, n in tc.flag_counts.items():
+        counts[reason] = max(counts.get(reason, 0), n)
+    d["flag_counts"] = counts
     return d
 
 

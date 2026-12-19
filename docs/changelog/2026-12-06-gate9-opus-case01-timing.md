@@ -5,7 +5,7 @@
   for local mode, instead of a local run on the Mac and on a rented AWS g5. `docs/PILOT_GATES.md`
   records the new wording and the cloud half's numbers. The gate stays Not met until the Mac half
   is timed on current main.
-- Where: PR #284
+- Where: main (#284, merged 2026-12-07)
 - Verified: one run on 2026-12-06 (00:18:43Z to 00:34:10Z), main `dfee448`, from a 4-core Linux
   cloud container through the Anthropic API: `python -m eval.bench.cloud_steps` (Opus 5.5, medium
   effort), claim proposal, assumption filling and stance labeling on the cloud model, timed as two
@@ -28,11 +28,4 @@
 - Affects: performance (first timed case01 on current main with claim proposal and assumption
   filling also on the cloud model), customer-facing claims (pilot readiness); no capability or
   privacy change.
-- Status doc: pending: section 11, after the gate count sentence, add "Gate 9 was re-scoped for
-  Opus on 2026-12-06; its cloud half is timed (synthetic case01 on Opus 5.5: claim proposal 67 s,
-  audit on the gold claims 859 s, $4.39 for the whole command, main dfee448, one run from a cloud
-  container; it measures time, not accuracy: recall 75% and no-sheet accuracy 70% are below the
-  2026-10-15 bars); the Mac local half is open." Section 7, "case01, real pipeline, simulated
-  expert" table, add this row (one line) after the 2026-10-20 Opus row:
-  `| Opus 5.5 medium, no sheet (model fills the assumptions) | 70% | 0 | 14.3 min audit only (242 calls; claim proposal of 67 s not included) | $4.21 audit only | Anthropic API, from a cloud container | 2026-12-06 |`
-
+- Status doc: applied 2026-12-17

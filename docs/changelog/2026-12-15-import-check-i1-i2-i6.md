@@ -34,7 +34,7 @@
   `accounts.jsonl` either way. Direction words
   are read past zero-width marks, as the importer reads them. Service and call kind join FIELDS after contracts 0.10.0 (#289) lands; the result names importer and
   checker versions.
-- Where: PR #319
+- Where: main (#319, merged 2026-12-16)
 - Verified: tests/test_import_check.py on synthetic packages only (case01, Reader 7.48-shaped
   related copies, and a trap package: held twice, repeated ids, chat-only Source, recipients
   from participants, owner by flag and by UserAccount only, a message Type that is not its
