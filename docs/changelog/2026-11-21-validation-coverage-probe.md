@@ -56,7 +56,7 @@
     can still lose the last write; a Mac's internal disk takes it.
   - The PR also adds the signed v5 plan as `eval/validation/PREREGISTERED_v5.md`, with its dated
     corrections and clarifications.
-- Where: PR #272 (branch `claude/project-thread-ds0ify`).
+- Where: main (#272, merged 2026-11-21)
 - Verified: `tests/test_coverage_probe.py`, 16 tests, and the eight cap and write tests in
   `tests/test_validation_run.py`, cloud container, 2026-11-21, stand-in
   components on synthetic case01. Six checks were mutation-checked: each test fails with its fix

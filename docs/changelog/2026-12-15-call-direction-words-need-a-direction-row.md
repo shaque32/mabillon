@@ -67,6 +67,23 @@
     which says nothing of who placed it. Two tests (both fail on 628ede1), the closed-list test
     pins "whose", and one test pins a message row reading the message verbs. Free replay (663
     claims) against 628ede1: no change; `make eval` the same.
+  - Call verbs on the list (Claude duet on 162406d, overseer run 11): "The call ... was with
+    DIAZ, whom Item 1 also phones" and "..., whom the user phones" passed on DIAZ's incoming
+    call, as device sides ("Item 1") were not sides for the side-link rule and "phones" was on
+    the list. One pass over the list for words that can be call verbs: "phones" and "dm" are
+    off it (mostly verbs beside a call); "contact", "text", "message" and "line" stay as
+    nouns, and a call verb (call, phone, ring, dial, contact, text, message, dm, any form)
+    after a subject that is no side (who, whom, he, she, they, I, we, you, user, owner, with
+    up to two words such as "also" or "often" between) is read as saying who called; "which"
+    and "that" are left out, as they stand before nouns ("that call"). A device side is now a
+    side for the side-link rule, with its own neutral words: "the", "on", "in", "of" before it
+    ("the TARGET PHONE", "on Item 1") and record verbs after it ("logged", "recorded",
+    "shows"). The verb right after a blanked side may now have up to two such words before it.
+    Five probe wordings (four fail on 162406d), two device controls kept, a unit test each for
+    device sides and for "also calls" beside a count row (both fail on 162406d), and the
+    closed-list test pins the pass. Free replay (663 claims) against 162406d: no change (with
+    device sides but no device words, four already-unproven claims gained an event:
+    ios15 B05, B33, B39, v5 V081 "the TARGET PHONE had/logged ... calls"); `make eval` the same.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -181,7 +198,8 @@
   the device-owner stipulation while another message says someone else held the phone. A real
   model run of case03 (2026-12-15, one pass) held all three, C03 by luck. Nothing here changes
   them.
-- Affects: capabilities (fewer code-checked call claims, no wrong ones from this path);
+- Affects: capabilities (fewer code-checked call claims; none of the probed wordings passes
+  wrongly, though reviews kept finding new ones through 162406d);
   customer-facing claims unchanged; no privacy or performance change.
 - Status doc: pending: in the assumption filler section, change "filler 19" to "filler 20" and
   add "beside a call row with no caller row, words that say which way the call went keep a

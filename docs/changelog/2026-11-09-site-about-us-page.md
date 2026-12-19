@@ -6,7 +6,7 @@
   (2026-11-07); the photos are the deck's headshots, resized to 320 px JPEGs in `site/img/` and
   served from the site itself, so the privacy page's "fonts and images are served from this site"
   stays true. `styles.css` gains the `.people` rows and every page's `?v=` moves with it.
-- Where: PR #249
+- Where: main (#249, merged 2026-11-10)
 - Verified: `tests/test_site_assets.py` passes with the new `?v=`; page checked by screenshot at
   1280 px and 390 px wide in headless Chromium (2026-11-09, cloud container).
 - Open: Arsh approved the bio wording on 2026-11-09, with the LineupOptimization.com line

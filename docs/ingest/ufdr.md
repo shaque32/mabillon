@@ -163,8 +163,15 @@ refused: Mabillon imports one device per file and cannot attribute the records.
 
 Parties come with their own identifier, name, owner flag and role, so nothing is parsed out of a
 display string. From there the rules are the Excel importer's (docs/ingest/cellebrite_report.md):
-direction from a stated value first, else from the owner flag; recipients from `To`, else the
-chat's participants other than the sender; an SMS thread per counterpart; a name-only party is
+direction from a stated value first, else from the owner flag (none when the record and its
+chat mark the sender's identifier `IsPhoneOwner` both true and false); recipients from `To`
+(none when the record has a `To` that names no one readable, such as only `IsPhoneOwner`),
+else the chat's participants other than the sender (a member with the sender's identifier,
+whatever names the two carry; on the phone's own messaging `+19195550100` and `9195550100` are
+one number); a chat with no `Id` and no participants is one thread; a record with no `Source`
+but a `ServiceIdentifier` keeps app `unknown` and is counted (a top-level SMS or MMS is stored
+under `SMS`, so is not); an SMS thread per counterpart; a
+name-only party is
 scoped to its chat; first display name seen is kept; the phone's own accounts come from
 `UserAccount` and `IsPhoneOwner`. A `UserAccount` without a `Username` takes its first `UserID`
 entry, else its first other entry. Picture entries (`ProfilePicture`, `ContactPhoto`: any entry

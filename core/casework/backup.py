@@ -34,7 +34,16 @@ from pathlib import Path
 
 from core import db as casedb
 from core import encryption
-from core.casework.cases import DB_NAME, UPLOAD_PREFIX, Case, _logged
+from core.casework.cases import (
+    DB_NAME,
+    OWNER_ONLY_DIR,
+    UPLOAD_PREFIX,
+    Case,
+    _logged,
+    is_mabillons_own,
+    owner_only,
+    tighten_case_folder,
+)
 from core.casework.protect import TMP_SUFFIX
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
@@ -56,6 +65,23 @@ class BackedUp:
 def default_root(case: Case) -> Path:
     """`backups` beside the cases folder: ~/Mabillon/cases/x -> ~/Mabillon/backups."""
     return case.folder.parent.parent / BACKUPS_FOLDER
+
+
+def tighten_backups(root: Path) -> None:
+    """Mabillon's own ~/Mabillon/backups: the folder itself and every backup in it made before
+    backups were owner-only, each as a case folder (cases.tighten_case_folder). Any other
+    folder is left as it is. Best effort."""
+    if not is_mabillons_own(root, BACKUPS_FOLDER):
+        return  # never a folder the expert named, nor its backups
+    try:
+        if not root.is_dir():
+            return
+        owner_only(root)
+        for d in root.iterdir():
+            if d.is_dir() and not d.is_symlink():
+                tighten_case_folder(d)
+    except OSError:
+        pass  # best effort: the screen starts, and a backup is made, whatever cannot be read
 
 
 def _stamp(at: datetime) -> str:
@@ -125,8 +151,10 @@ def back_up(
                 "backup of a blocked case would be blocked too"
             ) from err
         root.mkdir(parents=True, exist_ok=True)
+        tighten_backups(root)  # Mabillon's own folder only (backups carry case names)
         try:
-            dest.mkdir()  # fails if another backup took the same name: never remove its folder
+            dest.mkdir(mode=OWNER_ONLY_DIR)  # fails if another backup took the name
+            owner_only(dest)  # a backup is as private as the case it copies
         except FileExistsError as err:
             raise ReviewError(f"{dest} already exists; wait a second and back up again") from err
         try:

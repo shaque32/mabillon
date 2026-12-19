@@ -80,7 +80,7 @@ core/
                       audit-log entries only, never touch verdicts; redacted summary and error log
   review/redecide.py  re-run the verdict rules after expert review, no model
   llm/                runtime.py: the local GGUF runtime; cloud.py: the cloud stance model
-                      (the only network call in core/), on the expert's own Anthropic key
+                      (the only network call in core/), on the Anthropic key the expert saved
   bundle/             reproducibility bundle: export.py writes one for a case (the examiner's
                       choice, never automatic); verify.py checks one offline and re-derives
                       every verdict from the recorded labels and decisions (docs/bundle.md)
@@ -142,8 +142,8 @@ Mabillon runs entirely on the expert's computer unless the expert opts a case in
 Stance labels come from Claude (Opus 5.5, medium effort by default) for a case where all hold:
 the expert attested at case setup that its protective order allows cloud AI; the case is not
 marked as concerning sexual material or conduct involving a minor (or someone presented as one);
-the expert's own Anthropic key is set up: `$MABILLON_ANTHROPIC_API_KEY`; or, in an encrypted case,
-the key saved in that case (`case.cloud-key`, AES-256-GCM under the case key, so it is unreadable
+an Anthropic key is set up (Mabillon's or the firm's own): `$MABILLON_ANTHROPIC_API_KEY`; or, in an
+encrypted case, the key saved for that case only (`case.cloud-key`, AES-256-GCM under the case key, so it is unreadable
 while the case is locked); or `~/.mabillon/cloud.json` (owner-only; `~/.baker/cloud.json` from before the rename), in that order; and the model
 passed the signed stance test at its configured effort with the cloud stance prompt (`PROBE_PASSED` in
 `core/llm/cloud.py`, which lists Opus 5.5 at medium effort, signed by Arsh 2026-10-20; an entry
@@ -179,8 +179,8 @@ quote), so a case that switches between cloud and local can produce the same ite
 row then names the model of the latest run that produced it, with that run's rationale; the
 expert's reviews of that content carry over, as on any re-run.
 
-Retention at Anthropic. Mabillon sends to the Claude API (`api.anthropic.com`) under the expert's
-own key, so Anthropic's terms for that account apply. Read them rather than our summary:
+Retention at Anthropic. Mabillon sends to the Claude API (`api.anthropic.com`) under the key the
+expert saved, so Anthropic's terms for that key's organization apply. Read them rather than our summary:
 [commercial data retention policy](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data),
 [API and data retention, including zero data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention),
 and the [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) ("Anthropic may not

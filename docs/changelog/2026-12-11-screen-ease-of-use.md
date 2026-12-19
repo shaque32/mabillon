@@ -31,7 +31,7 @@
     phone-width CSS inside the report, a "some verdicts are not current" line on the on-screen
     report (it pointed to a re-run the case page does not always offer), and removing "not
     applicable" from the government document's file row (docs/METHODS.md describes it).
-- Where: PR #293
+- Where: main (#293, merged 2026-12-15)
 - Verified: `tests/test_ease_*.py` (new, 46 tests) with the nearest screen tests, 467 passed and 2 skipped
   in the cloud container (encryption tests need sqlcipher3 and run in CI). Checked by eye at
   1440 px on the scripted demo; the phone-width changes are held by tests and not checked by eye

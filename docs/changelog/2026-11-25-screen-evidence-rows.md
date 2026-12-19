@@ -45,7 +45,7 @@
     message's.
   - `docs/review-screen.md` and `docs/flags.md` name the claim page's links as it prints them
     ("Messages around it"; "Flag this label" is in Details on a decided item).
-- Where: PR #280 (branch `claude/project-thread-4qhfdg`).
+- Where: main (#280, merged 2026-12-09)
 - Verified: `tests/test_screen_records.py` (60 tests, synthetic demo case, cloud container,
   2026-11-25; main has 51 after #277). New: every decided item on C03 is one row with stance,
   tier and Excel row in view and the review, the reopen form, the report's record line, the
