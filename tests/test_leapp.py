@@ -2615,3 +2615,126 @@ def test_the_samsung_zone_log_is_read_only_from_aleapp(tmp_path: Path) -> None:
     conn = _db()
     LeappImporter(source_id="ios").import_source(lv.write_zip(tmp_path / "i.zip"), conn)
     assert ("Asia/Tokyo",) not in conn.execute("SELECT timezone FROM devices").fetchall()
+
+
+# ---------------------------------------------------------------- one database read twice
+
+_MMSSMS = "data/user_de/0/com.android.providers.telephony/databases/mmssms.db"
+_CALLLOG = "data/data/com.android.providers.contacts/databases/calllog.db"
+
+
+def _read_twice_zip(tmp_path: Path, paths: dict[str, str], times: int = 2, once: int = 0) -> Path:
+    """The Android fixture as LEAPP writes it after reading each named table's database `times`
+    times (every row that many times, its manifest naming the paths given), but `once` rows of
+    the first named table, held only once."""
+    lv = _android()
+    for n, key in enumerate(paths):
+        rows = lv.tables[key]
+        lv.tables[key] = rows[:once] + rows * times if n == 0 else rows * times
+    manifest, data = lv.build()
+    for entries in manifest["artifacts"].values():
+        for e in entries:
+            if e["artifact_key"] in paths:
+                e["source_path"] = paths[e["artifact_key"]]
+    path = tmp_path / "twice.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("LEAPP_Reports_x/_lava_data.lava", json.dumps(manifest))
+        z.writestr("LEAPP_Reports_x/_lava_artifacts.db", data)
+    return path
+
+
+def _stored(conn: sqlite3.Connection) -> dict[str, int]:
+    return {
+        t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]  # noqa: S608  (fixed names)
+        for t in ("messages", "calls", "attachments", "message_recipients")
+    }
+
+
+def _coverage_payload(conn: sqlite3.Connection) -> dict:  # type: ignore[type-arg]
+    return json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
+
+
+@pytest.mark.parametrize(
+    "mirror",
+    [
+        "sbin/.magisk/mirror/",  # Magisk before 23
+        "/debug_ramdisk/.magisk/mirror/",  # a later Magisk root
+    ],
+)
+def test_a_database_read_again_through_a_magisk_mirror_stores_each_record_once(
+    tmp_path: Path, mirror: str
+) -> None:
+    # On main the SMS copies share their MSG ID locator and the import stops, and the calls and
+    # MMS parts are stored or joined twice. Each row is now kept once and every copy is listed.
+    want = _db()
+    LeappImporter(source_id="and").import_source(_android().write_zip(tmp_path / "a.zip"), want)
+    paths = {
+        "get_sms_mms": f"{_MMSSMS}\n{mirror}{_MMSSMS}",
+        "get_sms_mms_mms": f"{_MMSSMS}\n{mirror}{_MMSSMS}",
+        "get_calllog": f"{_CALLLOG}\n{mirror}{_CALLLOG}",
+    }
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert _stored(conn) == _stored(want)
+    assert (
+        conn.execute("SELECT body FROM messages ORDER BY id").fetchall()
+        == want.execute("SELECT body FROM messages ORDER BY id").fetchall()
+    )
+    p = _coverage_payload(conn)
+    tables = {t["name"]: t for t in p["tables"]}
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert calls["rows_skipped"] == {leapp.READ_TWICE: 3}
+    assert calls["skipped_locators"][leapp.READ_TWICE] == [
+        f"get_calllog/rowid={r}" for r in (4, 5, 6)
+    ]
+    assert not any(t.get("header_notes") for t in tables.values())
+    twice = {r["table"]: r for r in p["leapp"]["rows_read_twice"]}
+    assert twice["get_calllog"]["copies"] == {
+        "get_calllog/rowid=4": "get_calllog/rowid=1",
+        "get_calllog/rowid=5": "get_calllog/rowid=2",
+        "get_calllog/rowid=6": "get_calllog/rowid=3",
+    }
+    assert sum(len(r["copies"]) for r in twice.values()) == 3 + 3 + 3  # SMS, MMS parts, calls
+    assert "numbered_copy_records" not in p
+    s = coverage.summary(conn, "and")
+    assert s is not None
+    lines = [i for i in s.items if i.code == f"rows_skipped_{leapp.READ_TWICE}"]
+    assert len(lines) == 3 and {i.level for i in lines} == {"attention"}
+    assert "3 rows were not imported" in lines[0].plain and "Magisk mirror" in lines[0].plain
+
+
+def test_the_android_data_user_0_name_is_the_same_file_as_data_data(tmp_path: Path) -> None:
+    # The shape seen on the public Android 13 development phone's ALEAPP run: data/user/0/<app>
+    # listed beside data/data/<app> (Android's two names for one folder), every row twice.
+    tele = "com.android.providers.contacts/databases/calllog.db"
+    paths = {"get_calllog": f"data/user/0/{tele}\ndata/data/{tele}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+    assert leapp.times_read(paths["get_calllog"]) == 2
+
+
+def test_paths_that_name_different_files_set_nothing_aside(tmp_path: Path) -> None:
+    # Two databases (data/data and data/user_de are not one folder), or one path written twice
+    # the same way, are not one file read twice: nothing is set aside.
+    assert leapp.times_read(f"data/data/x/mmssms.db\n{_MMSSMS}") == 1
+    assert leapp.times_read(f"{_MMSSMS}\n{_MMSSMS}") == 1
+    assert leapp.times_read(None) == 1
+    assert leapp.times_read(f"{_MMSSMS}\r\nsbin/.magisk/mirror/{_MMSSMS}") == 2
+
+
+def test_rows_not_all_held_twice_are_kept_and_hold_a_count_open(tmp_path: Path) -> None:
+    # One call row held three times beside rows held twice: not the shape of one file read
+    # twice, so no row is set aside; each call stored from a row held more than once is listed
+    # as a possible copy, so a count over it is inconclusive.
+    paths = {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, once=1), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 7
+    p = _coverage_payload(conn)
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert leapp.READ_TWICE not in (calls.get("rows_skipped") or {})
+    # every row is held more than once (the first three times), so every call is listed
+    assert calls["flag_counts"]["may_be_read_twice"] == 7
+    copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
+    assert copies == {f"call:and:get_calllog/rowid={r}" for r in range(1, 8)}

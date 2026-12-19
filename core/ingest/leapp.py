@@ -114,7 +114,9 @@ IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
 # 0.3.3: an ALEAPP phone whose zone tables recorded no zone takes it from Samsung Digital
 # Wellbeing's zone change log when that log names one zone only (ZONE_CHANGE_LOGS).
-IMPORTER_VERSION = "0.3.3"
+# 0.3.4: a table LEAPP filled by reading one database twice, under two paths that name one file
+# (`times_read`), keeps one row of each set of copies (`Lava.copies`).
+IMPORTER_VERSION = "0.3.4"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -197,6 +199,57 @@ class Artifact:
     data_views: dict[str, Any] = field(default_factory=dict)
 
 
+# The prefix a rooted phone's Magisk mirror puts before a path it also holds at its own place
+# (/sbin/.magisk/mirror/data/..., or under another root on newer Magisk), and Android's own second
+# name for an app's private folder (data/user/0/<app> is data/data/<app>).
+_MIRROR = ".magisk/mirror/"
+_USER_0 = "data/user/0/"
+_DATA_DATA = "data/data/"
+
+
+def same_file(path: str) -> str:
+    """The file a path LEAPP lists names, whichever of its two names it was read under: the part
+    after a Magisk mirror prefix, with data/user/0/ written data/data/."""
+    p = path.strip().replace("\\", "/").lstrip("/")
+    at = p.rfind(_MIRROR)
+    if at >= 0:
+        p = p[at + len(_MIRROR) :].lstrip("/")
+    return _DATA_DATA + p[len(_USER_0) :] if p.startswith(_USER_0) else p
+
+
+def _as_file(v: object) -> object:
+    """A value as `copies` compares it: a path under either name (a source file column) as the
+    file it names, any other value as stored."""
+    if isinstance(v, str) and (_MIRROR in v or v.lstrip("/").startswith(_USER_0)):
+        return same_file(v)
+    return v
+
+
+def times_read(source_path: str | None) -> int:
+    """How many of the different paths an artifact lists (one per line) name one file, at most:
+    2 when LEAPP read a database at its own place and again through a second name for it. The
+    ALEAPP run on the public Android 13 development phone lists data/user/0/<app> beside
+    data/data/<app> for four tables (Google call screen, Session, a Kik FCM queue), each holding
+    every row twice; a Magisk mirror path is the same shape. One path written twice the same way
+    is one read."""
+    if not source_path:
+        return 1
+    paths = {p.strip() for p in re.split(r"[\r\n]+", source_path) if p.strip()}
+    return max(Counter(same_file(p) for p in paths).values(), default=1)
+
+
+@dataclass
+class ReadTwice:
+    """A table whose listed paths name one file `times` times. `copies` (copy rowid -> the rowid
+    kept) are set aside only when every distinct row is there a multiple of `times` times;
+    otherwise none is, and `unsure` lists the rowids of rows held more than once."""
+
+    table: str
+    times: int
+    copies: dict[int, int] = field(default_factory=dict)
+    unsure: list[int] = field(default_factory=list)
+
+
 @dataclass
 class Lava:
     manifest: dict[str, Any]
@@ -229,6 +282,8 @@ class Lava:
     extra_kinds: set[RecordKind] = field(default_factory=set)
     # the folder holding the temporary copy of a database too large for memory, else None
     temp_dir: Path | None = None
+    # each read table whose listed paths name one file twice (`times_read`), worked out once
+    read_twice: dict[str, ReadTwice] = field(default_factory=dict)
 
     @property
     def read_from(self) -> str:
@@ -250,11 +305,8 @@ class Lava:
             self._columns[art.table] = [r[1] for r in info]
         return {art.column_map.get(c, c) for c in self._columns[art.table]}
 
-    def rows(self, art: Artifact) -> Iterator[tuple[int, dict[str, Any]]]:
-        """(rowid, {header as LEAPP wrote it: value}) for each row of the artifact's table; none
-        when the table is missing (the importer lists such an artifact as not read)."""
-        if not self.has_table(art):
-            return
+    def _raw(self, art: Artifact) -> Iterator[tuple[int, list[str], tuple[Any, ...]]]:
+        """(rowid, column names as stored, values) for each row of the artifact's table."""
         quoted = art.table.replace(chr(34), chr(34) * 2)
         real = {r[1].lower() for r in self.db.execute(f'PRAGMA table_info("{quoted}")')}
         alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
@@ -263,9 +315,50 @@ class Lava:
             raise ValueError(f"LEAPP table {art.table} has columns that hide its row ids")
         cur = self.db.execute(f'SELECT {alias}, * FROM "{quoted}"')  # noqa: S608  (a table the manifest names, quoted)
         cols = [d[0] for d in cur.description][1:]
-        names = [art.column_map.get(c, c) for c in cols]
         for row in cur:
-            yield int(row[0]), dict(zip(names, row[1:], strict=True))
+            yield int(row[0]), cols, tuple(row[1:])
+
+    def copies(self, art: Artifact) -> ReadTwice | None:
+        """For a table LEAPP filled from one database read twice (`times_read`): its rows that
+        repeat another row in every value (a path value compared as the file it names,
+        `same_file`), each mapped to the row kept. Set aside only when every distinct row is held
+        a multiple of that many times, as reading one file twice leaves it; else nothing is set
+        aside and the rows held more than once are listed as unsure."""
+        times = times_read(art.source_path)
+        if times < 2 or not self.has_table(art):
+            return None
+        if art.table not in self.read_twice:
+            groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+            for rowid, _cols, vals in self._raw(art):
+                key = tuple(_as_file(v) for v in vals)
+                groups[key].append(rowid)
+            rt = ReadTwice(art.table, times)
+            if groups and all(len(g) % times == 0 for g in groups.values()):
+                for g in groups.values():
+                    g.sort()
+                    kept = len(g) // times
+                    for i, rowid in enumerate(g[kept:]):
+                        rt.copies[rowid] = g[i % kept]
+            else:
+                rt.unsure = sorted(r for g in groups.values() if len(g) > 1 for r in g)
+            self.read_twice[art.table] = rt
+        return self.read_twice[art.table]
+
+    def rows(self, art: Artifact) -> Iterator[tuple[int, dict[str, Any]]]:
+        """(rowid, {header as LEAPP wrote it: value}) for each row of the artifact's table, but a
+        copy left by reading one database twice (`copies`); none when the table is missing (the
+        importer lists such an artifact as not read)."""
+        if not self.has_table(art):
+            return
+        rt = self.copies(art)
+        skip = rt.copies if rt is not None else {}
+        names: list[str] | None = None
+        for rowid, cols, vals in self._raw(art):
+            if rowid in skip:
+                continue
+            if names is None:
+                names = [art.column_map.get(c, c) for c in cols]
+            yield rowid, dict(zip(names, vals, strict=True))
 
 
 def _member(names: list[str], wanted: tuple[str, ...]) -> list[str]:
@@ -2313,6 +2406,38 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z") if dt else None
 
 
+# rows_skipped reason for a copy left by LEAPP reading one database twice (`Lava.copies`)
+READ_TWICE = "same_database_read_twice"
+
+
+def _list_unsure_copies(
+    conn: sqlite3.Connection,
+    src: str,
+    cov: Coverage,
+    lava: Lava,
+    by_table: dict[str, TableCoverage],
+) -> None:
+    """A table whose listed paths name one file twice but whose rows are not all held that many
+    times keeps every row: each message or call stored from a row held more than once is flagged
+    `may_be_read_twice` and listed as a possible copy, so a count over it is inconclusive."""
+    for table, rt in sorted(lava.read_twice.items()):
+        tc = by_table.get(table)
+        if tc is None or not rt.unsure:
+            continue
+        locs = [f"{table}/rowid={r}" for r in rt.unsure]
+        for kind in ("messages", "calls"):
+            for i in range(0, len(locs), 500):
+                part = locs[i : i + 500]
+                for rid, loc in conn.execute(
+                    f"SELECT id, locator FROM {kind} WHERE source_id = ? AND locator IN "  # noqa: S608  (a fixed table name)
+                    f"({', '.join('?' * len(part))})",
+                    (src, *part),
+                ):
+                    tc.flag_counts["may_be_read_twice"] += 1
+                    _listed(tc.flagged_locators, "may_be_read_twice", loc)
+                    cov.numbered_copy_records.append(rid)
+
+
 class LeappImporter:
     """Implements core.contracts.EvidenceImporter for a zip of an iLEAPP or ALEAPP output
     folder. Format support is UNVERIFIED (module docstring); each import records that."""
@@ -2402,6 +2527,7 @@ class LeappImporter:
             # a chat view that names no text, direction or time, is listed as not read and its
             # app is not read in full.
             done: list[tuple[Spec, Artifact]] = []
+            by_table: dict[str, TableCoverage] = {}
             for kind in ORDER:
                 for spec, art in read:
                     if spec.kind is not kind:
@@ -2424,12 +2550,20 @@ class LeappImporter:
                         cov.not_imported.append(_not_read(lava, art, ctx.failed))
                         continue
                     done.append((spec, art))
-                    if art.record_count is not None and art.record_count != tc.rows_read:
+                    by_table[art.table] = tc
+                    rt = lava.read_twice.get(art.table)
+                    copies = rt.copies if rt is not None else {}
+                    for rowid in sorted(copies):
+                        tc.rows_skipped[READ_TWICE] += 1
+                        _listed(tc.skipped_locators, READ_TWICE, f"{art.table}/rowid={rowid}")
+                    held = tc.rows_read + len(copies)
+                    if art.record_count is not None and art.record_count != held:
                         tc.header_notes.append(
                             f"The manifest states {art.record_count} records; the table holds "
-                            f"{tc.rows_read} rows."
+                            f"{held} rows."
                         )
             w.flush()
+            _list_unsure_copies(conn, src, cov, lava, by_table)
             if _one_clock(conn, src, device):
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
@@ -2472,6 +2606,21 @@ class LeappImporter:
                     # every skipped Google Messages message: its locator, its part rows (LAVA
                     # rowids), the SMS or MMS it matched and how many seconds apart
                     "google_messages_skipped": lava.dropped,
+                    # each read table whose listed paths name one file twice: every copy set
+                    # aside (its row -> the row kept), and how many rows were unsure
+                    "rows_read_twice": [
+                        {
+                            "table": t,
+                            "times": rt.times,
+                            "copies": {
+                                f"{t}/rowid={c}": f"{t}/rowid={k}"
+                                for c, k in sorted(rt.copies.items())
+                            },
+                            "unsure": len(rt.unsure),
+                        }
+                        for t, rt in sorted(lava.read_twice.items())
+                        if t in by_table
+                    ],  # fmt: skip
                     # the device's zone and OS, and every zone its tables recorded
                     "device": device,
                 },

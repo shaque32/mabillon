@@ -1,0 +1,41 @@
+## 2026-12-19: LEAPP: one database read under two paths stores each record once (#PR)
+- Changed: LEAPP importer 0.3.4. When the paths an artifact's manifest entry lists name one
+  file more than once (`times_read`: the part after a rooted phone's `.magisk/mirror/` prefix,
+  with `data/user/0/` written `data/data/`), and every distinct row of its table is held a
+  multiple of that many times, the importer keeps one row per set of copies and sets the rest
+  aside (`rows_skipped` `same_database_read_twice`, on the attention line; copy -> kept row in
+  `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from a
+  row held more than once is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
+  so a count over it is inconclusive. Why: on main such a package's SMS (and any table keyed by
+  a message id) stops the import on a repeated id, its MMS parts are joined twice into one text,
+  and its calls and other row-keyed records are stored twice. Calls were already held open by
+  the count check's 60-second twin rule, and texted messages by its look-alike rule, but a
+  message with no text stored twice could pass an "at least N" count. The plain side of the
+  import check applies the same rule on its own (eval: `dump_lava` 1.1.0 `read_twice_copies`,
+  used by `leapp_rules.package_records` and `score_leapp` bar 8 and Google Messages pairing).
+  Evidence is from development data only: the public Android 13 development phone's ALEAPP run
+  (v5 dev-leapp a13.zip) lists `data/user/0/<app>` beside `data/data/<app>` for four tables
+  Mabillon does not read (`get_googlecallscreen` 62 rows, 31 distinct; `session_preferences`
+  60/30; `session_account` 2/1; `fcm_kik_blanks` 20/10), each every row exactly twice. That
+  phone is rooted with Magisk but lists no mirror path; a Magisk mirror is the same shape and is
+  covered by synthetic tests only: the Magisk part is unverified on a real package.
+- Where: branch claude/project-thread-jc9qvd (draft PR)
+- Verified: new tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
+  naming different files, rows not all held twice) fail on main (the Magisk case stops on
+  `UNIQUE constraint failed: messages.id`; the data/user/0 case stores 6 calls for 3) and pass
+  here; tests/test_import_check.py: a package with every table read twice through a mirror
+  passes I1 and I2 on the synthetic Android phone and app tables. LEAPP, import check, score,
+  dump_lava and coverage suites pass. On the dev Android 13 run no table Mabillon reads lists one
+  file twice, so its import is unchanged (unverified by a re-import here).
+- Open: the Magisk mirror shape is unverified on a real package (synthetic tests only). The
+  import check's plain side follows this PR's own reading of the shape, so a doubled package read
+  by it is no independent evidence; the frozen-commit LEAPP re-check builds its own. An artifact
+  whose listed paths name one file twice, but whose rows are not all held that multiple and are
+  keyed by a message id, still stops the import on the repeated id, as on main (its plain
+  sentence for the examiner is parked in PR L). The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
+  #289, #307 and #336 also bump the LEAPP importer and renumber after this.
+- Affects: capabilities (LEAPP packages that list a database twice now import once per record)
+- Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with
+  "iLEAPP and ALEAPP output `leapp` 0.3.4", and replace "names one zone only): phone messages"
+  with "names one zone only; 0.3.4 #PR: a database LEAPP read under two paths, such as a Magisk
+  mirror, stores each record once): phone messages".
