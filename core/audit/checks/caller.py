@@ -199,7 +199,8 @@ class CallerCheck(TemplateCheck):
             )
             lines.append(
                 f"{len(sideless)} calls in the window or with no usable time name neither side "
-                f"(they record no number), so any of them may be this call or one placed the "
+                f"(no account is stored on either side of the row, though the source row may "
+                f"state a number), so any of them may be this call or one placed the "
                 f"other way: {shown}{more}"
             )
         if own_only:

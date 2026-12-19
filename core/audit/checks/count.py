@@ -528,6 +528,10 @@ class CountCheck(TemplateCheck):
         ]
         # A call that names neither side (an Android voicemail row) may be one of theirs: it
         # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
+        # Unlike the caller check, only the claim's own apps are read here, not the "unknown"
+        # call log: a count on a chat app is never on a source whose call log holds another
+        # package's rows, since that takes every chat app off the read-in-full list
+        # (`apps_not_read`; Claude duet on acf65b2).
         pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
         sideless = [
             r
@@ -566,7 +570,8 @@ class CountCheck(TemplateCheck):
             )
             lines.append(
                 f"{len(sideless)} calls in the window or with no usable time name neither side "
-                f"(they record no number), so they may be among them: {shown}{more}"
+                f"(no account is stored on either side of the row, though the source row may "
+                f"state a number), so they may be among them: {shown}{more}"
             )
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".

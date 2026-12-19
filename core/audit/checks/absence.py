@@ -157,7 +157,8 @@ class AbsenceCheck(TemplateCheck):
             )
             lines.append(
                 f"{len(sideless)} calls in the searched sources, in the window or with no usable "
-                f"time, name neither side (they record no number), so any of them may be a call "
+                f"time, name neither side (no account is stored on either side of the row, "
+                f"though the source row may state a number), so any of them may be a call "
                 f"between the parties: {shown}{more}"
             )
         if not unplaced and not sideless and not gaps:

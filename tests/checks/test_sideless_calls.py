@@ -55,7 +55,7 @@ def test_an_absence_with_a_call_naming_neither_side_in_the_window_stays_open() -
     assert "call:p1:vm" in r.record_ids
     assert "Found none" not in r.detail
     assert "1 calls in the searched sources" in r.detail and "name neither side" in r.detail
-    assert "they record no number" in r.detail
+    assert "no account is stored on either side of the row" in r.detail
     # Of every kind too, and one with no usable time as well.
     r = check(conn, "no_contact", **{**common, "channels": []})
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
@@ -295,6 +295,9 @@ def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path:
               channels=["call"])  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert vm in r.record_ids and "name neither side" in r.detail
+    # the row states the partner's number: the finding never says it records none (Claude
+    # duet on acf65b2)
+    assert "record no number" not in r.detail
 
 
 def test_a_call_naming_neither_side_holds_the_caller_open() -> None:

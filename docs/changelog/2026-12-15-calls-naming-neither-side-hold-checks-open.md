@@ -7,8 +7,10 @@
   read calls only through the parties' accounts, so they never saw such a row.
   - Absence: a fitting row now holds the check open, whether it is a call-only absence or an
     absence of every kind, dated in the window or undated, on a searched source and a matching
-    channel. The finding names and cites the first ten rows, then gives a count, and says they
-    record no number. It no longer says "Found none" beside rows it could not place.
+    channel. The finding names and cites the first ten rows, then gives a count, and says no
+    account is stored on either side of the row, though the source row may state a number (an
+    Android voicemail or blocked row keeps its partner's number; Claude duet on acf65b2). It no
+    longer says "Found none" beside rows it could not place.
   - Count: a fitting row holds an "exactly" or "at most" count of calls open and is cited (the
     first ten). "At least" is unchanged, and its finding does not mention the rows.
   - Caller: a fitting row holds both a pass and a fail open, since it may be the claimed call or
