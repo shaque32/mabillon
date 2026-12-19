@@ -39,7 +39,7 @@ fields, never by copying and cleaning case data. Errors are kept in memory only
 (`core/support/errors.py`), as type names and Mabillon file and line, never the message. The Mac app
 and the Windows Start-menu app keep what Mabillon prints in a Mabillon.log: pages opened (by
 address, without record ids), error types, and start and stop lines, never case text. Before the report is shown or saved, it is checked again: if it holds a run of 32 or
-more hex characters (a hash or a key) or any of the open case's name, folder, file names or input
+more hex characters (a hash or a key), or what looks like an Anthropic key, or any of the open case's name, folder, file names or input
 hashes, it is withheld, not cleaned, and the Help tab says so. `tests/test_bug_report.py` builds a
 synthetic case with marked values in every one of those places and checks that none comes out.
 
