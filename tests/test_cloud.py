@@ -1278,6 +1278,8 @@ def test_an_unknown_failure_keeps_the_apis_message_with_any_key_blanked(monkeypa
     assert plain.endswith("(NotFoundError, HTTP 404, request req_011abc)")
     long = _named("BadRequestError", "x" * 500, 400)
     assert len(cloud.plain_failure(long)) < 300
+    proxy = _named("OddError", "via http://ana:hunter2@proxy.firm:8080 refused")
+    assert "hunter2" not in cloud.plain_failure(proxy)
 
 
 def test_a_rejected_key_from_the_environment_says_where_to_change_it(monkeypatch):
@@ -1318,3 +1320,94 @@ def test_a_failed_save_leaves_no_temporary_copy_of_the_key(tmp_path, monkeypatch
     with pytest.raises(OSError, match="disk full"):
         cloud.save_key(KEY, path)
     assert list(tmp_path.iterdir()) == []  # neither cloud.json nor a .tmp holding the key
+
+
+# ---------------------------------------------------------------- the command-line no-key hint
+
+
+def _cli_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None) -> Path:
+    """A synthetic case allowed on cloud AI, not marked, with no local model, and a key saved
+    (or none at all: no variable and no cloud.json)."""
+    from core.db import apply_schema, connect
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("MABILLON_MODEL_CONFIG", str(tmp_path / "no-model.json"))
+    config = tmp_path / "cloud.json"
+    if key is not None:
+        cloud.save_key(key, config)
+    monkeypatch.setenv(cloud.CONFIG_ENV, str(config))
+    db = tmp_path / "case.db"
+    conn = connect(str(db))
+    apply_schema(conn)
+    cloud_policy.set_cloud(conn, "expert:Ana", allowed=True, csam=False)
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.mark.parametrize("key", [None, "sk-ant-FAKE-cli-key-0000"], ids=["no key", "key"])
+@pytest.mark.parametrize("command", ["audit", "claims propose"])
+def test_the_command_line_names_the_key_variable_only_when_no_key_is_saved(
+    tmp_path, monkeypatch, capsys, key, command
+):
+    from cli.main import main as cli_main
+    from core import pipeline
+
+    db = _cli_case(tmp_path, monkeypatch, key)
+
+    def _stop(*a: object, **kw: object) -> object:
+        raise pipeline.ComponentsMissing("stopped by the test")
+
+    monkeypatch.setattr(pipeline, "real_components", _stop)  # never run a model
+    argv = ["audit", "--db", str(db)] if command == "audit" else [
+        "claims", "propose", "--db", str(db)
+    ]  # fmt: skip
+    assert cli_main(argv) == 2  # no local model, no paragraphs, or the stand-in stop
+    err = capsys.readouterr().err
+    if key is None:
+        assert cloud.NO_KEY in err
+        assert f"{command.split()[-1]}: {cloud.NO_KEY_CLI}" in err
+    else:
+        assert cloud.NO_KEY not in err and cloud.NO_KEY_CLI not in err
+
+
+def _hickman_cloud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_text: str | None) -> str:
+    """Run hickman_run --cloud on synthetic case01 with the given cloud.json (None: no file);
+    return the message it exits with."""
+    from eval.synthetic.generate import generate
+    from eval.synthetic.ufdr import write_case01
+    from eval.validation import hickman_run
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    config = tmp_path / "cloud.json"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    monkeypatch.setenv(cloud.CONFIG_ENV, str(config))
+    data = tmp_path / "case01"
+    generate(data)
+    ufdr = write_case01(data)[0]
+    claims = tmp_path / "claims.jsonl"
+    row = {"claim_id": "C01", "page": 1, "para_no": 1, "claim_type": "communication",
+           "text": "On April 28, 2023, the TARGET PHONE exchanged Signal messages."}  # fmt: skip
+    claims.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    argv = ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(tmp_path / "out"),
+            "--cloud", "claude-opus-5-5"]  # fmt: skip
+    with pytest.raises(SystemExit) as exit_:
+        hickman_run.main(argv)
+    return str(exit_.value.code)
+
+
+def test_hickman_run_cloud_with_no_key_exits_with_the_variable_hint(tmp_path, monkeypatch):
+    message = _hickman_cloud(tmp_path, monkeypatch, None)
+    assert message.startswith(f"--cloud: {cloud.NO_KEY}")
+    assert message.endswith(cloud.NO_KEY_CLI)
+
+
+def test_hickman_run_cloud_with_a_bad_saved_setting_exits_without_the_hint(tmp_path, monkeypatch):
+    bad = json.dumps({"api_key": "sk-ant-FAKE-hickman-0000", "effort": "maximum-please"})
+    message = _hickman_cloud(tmp_path, monkeypatch, bad)
+    assert message.startswith("--cloud: ")
+    assert cloud.NO_KEY_CLI not in message and cloud.NO_KEY not in message
+    assert "sk-ant-FAKE" not in message

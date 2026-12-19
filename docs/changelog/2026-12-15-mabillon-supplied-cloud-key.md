@@ -64,11 +64,16 @@
   "using the expert's own key from" with "using the key the expert saved (one Mabillon supplies,
   or the firm's own with zero data retention), from", and after "`~/.mabillon/cloud.json`
   (owner-only file)" add "; a key pasted in an encrypted case goes in that file for every case
-  unless the expert picks this case only (#302)". Models table, Claude Opus 5.5 row: "expert's own
-  key" becomes "key the expert saves (Mabillon-supplied or the firm's own)". Known gaps, item 8:
+  unless the expert picks this case only (#302)". Models table, Claude Opus 5.5 row: after "with a
+  key set up on the expert's computer" add " (Mabillon-supplied or the firm's own)". Known gaps, item 8:
   replace "a key saved for a plain (unencrypted) case, or before a case is open, is an owner-only
   plain file (an encrypted case seals its own key under the case key)" with "a key saved for
   every case (the default in an encrypted case too), or before a case is open, is an owner-only
   plain file; a key is sealed under the case key only when the expert picks Only this case
   (#302)". Item 10: replace "depends on the expert's own account" with "depends on the
-  organization of the key the expert saved (Mabillon's or the firm's)".
+  organization of the key the expert saved (Mabillon's or the firm's)". Section 11 (Pilot
+  readiness), the opt-in cloud item ("Opt-in cloud (#68) is available"): replace "the expert has
+  checked their Anthropic account's retention (ZDR or not)" with "the Anthropic organization of
+  the key the expert saved (Mabillon's or the firm's) has zero data retention in writing", and
+  replace "the key is saved into the encrypted case with" with "the key is saved in the encrypted
+  case with Use it for: Only this case, and with".
