@@ -242,7 +242,13 @@ MAX_PROPOSALS = 8
 #      stored row it names (its first page part): one part alone could hold another date's
 #      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
 #      claim's "May 7" was read in 2025 (Grok round 1 on #300).
-FILLER_VERSION = "19"
+#  20: beside a row that tests a call and no row that reads its direction (`caller`), the
+#      words that say which way the call went ("to", "from", "placed", "made", "called",
+#      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
+#      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
+#      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
+#      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
+FILLER_VERSION = "20"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4472,6 +4478,24 @@ _UNTESTED_LENGTH_RE = re.compile(
     r"(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b",
     re.IGNORECASE,
 )
+# A length's unit with no number before it ("spoke for hours", "for minutes and minutes", "an
+# hours-long call"), or "for days": a length no row tests, read as words no check reads. A bare
+# "second" ("DIAZ had it second") is an order no check reads too (validation overseer real-path
+# probe on 47377c6, #312; Supported on main as well).
+_BARE_UNIT_RE = re.compile(
+    r"\b(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b|"
+    r"\b(?:for|over|lasted|lasting|lasts|took|spent)\s+"
+    r"(?:(?:many|several|some|a\s+few|few|long|endless|countless)\s+)?(?:days|weeks)\b",
+    re.IGNORECASE,
+)
+# A span word the window's own kept text does not hold ("until morning", "through the night",
+# "since noon"): how long the act went on, which no row reads, whatever follows it (validation
+# overseer real-path probe on 4ca3555, #312). Inside the kept window ("March 9 through March 12")
+# the word is blanked with the window before this is read.
+_SPAN_WORD_RE = re.compile(
+    r"(?<![\w'\u2019])(?:until|untill|till|til|['\u2019]til|through|thru|throughout|since)\b",
+    re.IGNORECASE,
+)
 # "last" is never plain: "the last message", "PETROV last wrote" state that no later one
 # exists (Claude review on #265); "the call lasted" is a length's word.
 # "a second phone", "another number", "a different account": a party or a phone no check binds.
@@ -4709,6 +4733,239 @@ def connected_with_object(bare: str) -> bool:
     )
 
 
+# Words that say which way a call went: "the call from Item 1 to DIAZ was placed", "PETROV
+# called REYES", "an outgoing call". A time or length row on a call finds a call between the two
+# parties whichever side placed it, so beside a call row with no row that reads the direction
+# (`caller`) these words are a part no check reads, and the claim keeps the event an expert
+# carries (claim extraction X6, case03 R009: a call placed the other way passed). The call
+# words left plain then are the direction-free ones: "call", "spoke", "talked", "between",
+# "with" (validation overseer, 2026-12-15: a closed list of what may stand, not of what may not).
+_CALL_DIRECTION_WORDS = frozenset(
+    "to from placed place places placing made make makes making outgoing incoming called "
+    "calling phoned phoning dialed dialled rang contacted contacting answered".split()
+)
+# A side's own call ("ORLOV's call", "his call at 9:10 p.m.", "ORLOV's 9:05 p.m. phone call",
+# up to five words of any kind between, none of them "call") or a call "by" a side says who
+# placed it as well, and so does "whose call" ("ORLOV, whose call"; Claude duet on 628ede1);
+# "their call" (both sides') and the phone's call log do not.
+# A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
+# one that ends its clause ("the call was REYES's"), or any possessive a punctuation mark or
+# the end follows, wherever it stands ("A 9:05 p.m. call, ORLOV's, with DIAZ"; overseer probe
+# on 8ba3c38). A call verb after a helper ("PETROV did
+# call REYES") or right after a blanked side ("PETROV phones REYES") says who called too
+# (Claude review on #312).
+# words that may stand between a subject and its call verb: "whom Item 1 also phones"
+_VERB_ADVERBS = (
+    "also|then|later|again|often|frequently|regularly|routinely|repeatedly|usually|sometimes|"
+    "always|never|still|too|just|only|first|next|typically|reportedly|allegedly|normally|"
+    "generally|occasionally|constantly|soon|once|twice|really|actually|apparently"
+)
+# one word of a clause: no clause-ending mark (. ; : ! ?) but the dots of "a.m."/"p.m.", a
+# decimal point or a clock's colon, so a side's possessive reads its call anywhere in the clause
+# ("ORLOV's one late night Monday evening phone call", Claude duet on d5c08af, #312)
+_CLAUSE_WORD = r"(?:[^\s.;:!?]|(?<=\b[ap])\.(?=m\b)|(?<=\b[ap]\.m)\.|(?<=\d)[.:](?=\d))+"
+_CALL_DIRECTION_PHRASE_RE = re.compile(
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+"
+    rf"(?:(?!calls?\b){_CLAUSE_WORD}\s+)*?"
+    r"calls?\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)['\u2019]s?(?=\s*[)\]]*\s*(?:[.,;:!?)\]\-\u2013\u2014]|$))|"
+    r"\bcalls?\s+(?:(?!by\b)\S+\s+){0,5}?by\b"
+    r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
+    r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"
+    r"(?:n['\u2019]t)?\s+(?:not\s+)?(?:call|phone|ring|dial|contact|reach)\b|"
+    rf"(?:^|\s{{2,}})(?:(?:{_VERB_ADVERBS})\s+){{0,2}}(?:calls|phones|rings|dials)\b"
+    r"(?!\s+(?:between|with|log|logs|history|records?|list)\b)|"
+    # a call verb after a subject that is no side: "whom the user phones", "who they also
+    # call", "DIAZ, whom she contacts" (validation overseer run 11 and Claude duet on 162406d,
+    # #312); "which" and "that" are left out, as they also stand before a noun ("that call")
+    rf"\b(?:who|whom|he|she|they|i|we|you|user|users|owner|owners)\s+"
+    rf"(?:(?:{_VERB_ADVERBS})\s+){{0,2}}"
+    r"(?:calls?|phones?|rings?|dials?|contacts?|texts?|messages?|dms?)\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?|entry|entries)\b)",
+    re.IGNORECASE,
+)
+# Words with "to", "from" or "made" that say no direction ("prior to 7:58 p.m.", "calls were
+# made between them"): read as plain beside a call row (Claude review on #312).
+# "for" before a length, with an approximation word between at most ("for about")
+_FOR_BEFORE_LENGTH_RE = re.compile(
+    r"\bfor\b(?=(?:\s+(?:about|approximately|approx\.?|around|roughly|nearly|almost|just|"
+    r"over|under|only|some|circa|ca\.?))?\s*$)",
+    re.IGNORECASE,
+)
+_DIRECTION_FREE_CALL_RE = re.compile(
+    r"\b(?:prior|up|next|close|due|according)\s+to\b|"
+    # "for" only before a length ("for about two minutes"); "a call for DIAZ" names who it
+    # was for (Claude duet on be8aeb3, #312)
+    r"\bfor\b(?=\s+(?:\S+\s+){0,3}?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b)|"
+    r"\b(?:made|placed|logged|recorded)\b(?=\s+between\b)",
+    re.IGNORECASE,
+)
+
+
+# "by" a side or a pronoun, "call(s) of" a side, or an arrow between two sides: who placed the
+# call, said anywhere in the claim (Grok review on 3f4f197, #312). Each is read against where
+# the claim writes a side, so "by phone", "by WhatsApp" and "a call of two minutes" stay plain.
+_BY_PRONOUN_RE = re.compile(
+    r"\bby\s+(?:him|his|her|them|me|us|you|it|whom|himself|herself)\b", re.IGNORECASE
+)
+# "by the phone number of ORLOV", "the call of the cell phone of ORLOV": a side's line stands
+# for the side (Grok review on 3c3794a, #312)
+_SIDE_LINE_OF = (
+    r"(?:(?:the\s+)?(?:phone\s+number|cell\s*phone|mobile\s+phone|telephone|phone|mobile|"
+    r"handset|device|line|number)\s+of\s+)?(?:the\s+)?"
+)
+_BY_RE_BEFORE = re.compile(rf"\bby\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_CALL_OF_BEFORE = re.compile(rf"\bcalls?\s+of\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_ARROW_RE = re.compile(
+    r"\s*(?:->|=>|-->|<-|<=|<--|[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf<>])\s*\(?"
+)
+
+
+def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
+    """The words of a call claim that say who placed the call beside a side the claim names:
+    "by" right before a side ("had been by ORLOV", "was one by Item 1") or a pronoun ("by
+    him"), "call(s) of" right before a side ("the call of ORLOV with DIAZ"), and an arrow or
+    "<"/">" between two sides ("ORLOV -> DIAZ", "ORLOV\u2192DIAZ"). Casefolded, once each."""
+    out: list[str] = []
+    # a side's span may hold the space or "(" before it (" (718) 555-0111") or the space after
+    # it: read where its own characters start and end (Grok review on 3c3794a, #312)
+    trimmed = [
+        (st + len(bare[st:en]) - len(bare[st:en].lstrip(" \t(")), st + len(bare[st:en].rstrip()))
+        for st, en in sides
+    ]
+    starts = sorted({st for st, en in trimmed if st < en})
+    ends = {en for st, en in trimmed if st < en}
+    for st in starts:
+        before = bare[max(0, st - 40) : st]
+        for rx, word in ((_BY_RE_BEFORE, "by"), (_CALL_OF_BEFORE, "call of")):
+            if rx.search(before) and word not in out:
+                out.append(word)
+    if _BY_PRONOUN_RE.search(bare) and "by" not in out:
+        out.append("by")
+    for en in sorted(ends):
+        m = _ARROW_RE.match(bare, en)
+        if m and m.group(0).strip(" \t(") and any(st == m.end() for st in starts):
+            w = m.group(0).strip(" \t(")
+            if w not in out:
+                out.append(w)
+    return out
+
+
+# The closed list of words that may stand in a call claim beside a call row with no caller row
+# (validation overseer, 2026-12-15, after three Grok rounds on #312 each found new wordings that
+# name a side): words that say when, how long, how many, which record or app, never who. Any
+# other word ("by", "of", "his", "caller"), and any arrow, is a part no check reads, so the
+# claim keeps an event an expert carries. "by phone" and "on/over the
+# phone" are read as one form first. A word added to `_PLAIN_WORDS` later does not join this
+# list on its own.
+_CALL_FREE_WORDS = frozenset(
+    "a a.m about account accounts after afternoon almost also am an and app application approx "
+    "approximately apr april are around as at aug august be been before being between cdt cell "
+    "cellular central chat circa communication communications contact contain contained "
+    "contains cst ct date dates day daylight days dec december did do does during each early "
+    "eastern edt either entries entry est et evening feb february friday gmt had half "
+    "handle has have held hold holds hour hours hr hrs id identifier in is it it's its jan "
+    "january jul july jun june late line local log logged logs mar march may mdt message "
+    "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
+    "mountain mst mt name named names nearly night noon nov november number numbers oct october "
+    "on one or over p.m pacific pdt phone platform pm prior pst pt quarter record "
+    "recorded records roughly saturday sec second seconds secs send sending sends sent sep "
+    "sept september service since standard sunday telephone text texted texting that the their "
+    "them then these they this those thread through thursday till time tuesday under until user "
+    "username users utc was wednesday were which who whom with write writes writing "
+    "written wrote zone".split()
+)
+# The words that may stand right beside a side in a call claim beside a call row with no caller
+# row (validation overseer probe on 0fa1047, #312): a word that only joins the two sides ("with",
+# "and", "between"), names what the side is ("number", "account"), starts what the two did
+# together ("spoke", "had"), or says how long the call ran ("lasted", "for"). A word between two
+# sides is read as the first side's after-word and the second's before-word, so "ORLOV for DIAZ"
+# still holds. "contact" before a side is the noun ("his WhatsApp contact REYES"): a verb
+# "contact" needs a word after the first side, and that word holds. Any other word right before
+# or after a side ("ORLOV did the phone call", "a call at DIAZ", "ORLOV then DIAZ") may say who
+# placed or got the call, so the claim keeps a part no check reads. Punctuation, the claim's
+# start or end, and a possessive ("'s") are neutral too. A structure, not a pattern list: a new
+# verb beside a side is held without a fix.
+_SIDE_LINK_BEFORE = frozenset(
+    "with and between both or & account handle id identifier name named number user username "
+    "accounts numbers users contact contacts".split()
+)
+_SIDE_LINK_AFTER = frozenset(
+    "and with or & both had has have spoke speak speaks talked talk talks were was is are on at "
+    "in during over around about lasted lasting lasts for".split()
+)
+# a device side is also named where its records are ("on Item 1", "the TARGET PHONE", "in the
+# phone of"), and keeps records ("Item 1 logged", "the phone shows"); none says who placed a call
+_DEVICE_LINK_BEFORE = frozenset("the on in of this same device phone handset item".split())
+_DEVICE_LINK_AFTER = frozenset(
+    "logged logs log recorded records record shows showed show lists listed contains contained "
+    "stored holds held".split()
+)
+_SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
+_SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
+
+
+def _unlinked_side_words(
+    bare: str, sides: list[tuple[int, int]], devices: Collection[tuple[int, int]] = ()
+) -> list[str]:
+    """The words right beside a side that are not neutral links (`_SIDE_LINK_BEFORE/AFTER`).
+    A device side ("Item 1", "the TARGET PHONE") is a side too, with its own neutral words
+    (`_DEVICE_LINK_BEFORE/AFTER`): "whom Item 1 also phones" holds, "the TARGET PHONE logged
+    four calls" does not (Claude duet on 162406d, #312)."""
+    found: list[str] = []
+    inside = [*sides, *devices]
+    for st, en in inside:
+        device = (st, en) in devices
+        before = bare[:st].rstrip()
+        # another side right before ("+1 212 555 0122 ORLOV") is the same side written twice
+        if before and not any(a <= len(before) - 1 < b for a, b in inside):
+            m = _SIDE_WORD_BEFORE_RE.search(before)
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_BEFORE and not (device and w in _DEVICE_LINK_BEFORE):
+                found.append(w)
+        rest = bare[en:]
+        after = rest.lstrip()
+        start = en + len(rest) - len(after)
+        if after and not any(a <= start < b for a, b in inside):
+            m = _SIDE_WORD_AFTER_RE.search(after)
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_AFTER and not (device and w in _DEVICE_LINK_AFTER):
+                found.append(w)
+    return found
+
+
+# A message's verbs ("ORLOV sent DIAZ a call", "texted"): read only beside a row that reads
+# messages ("message" in `tests`); beside call rows alone they are words no check reads,
+# whatever they point at (overseer probe on 5eb8860, #312).
+_MESSAGE_ACT_WORDS = frozenset(
+    "send sends sending sent texted texting messaged wrote write writes writing written".split()
+)
+_MESSAGE_ACT_RE = re.compile(
+    rf"\b(?:{'|'.join(sorted(_MESSAGE_ACT_WORDS, key=len, reverse=True))})\b", re.IGNORECASE
+)
+_DIRECTION_FREE_FORM_RE = re.compile(
+    r"\bby\s+(?:tele)?phone\b|\b(?:on|over)\s+the\s+(?:tele)?phone\b", re.IGNORECASE
+)
+# a symbol that points from one side to the other: an arrow, "<", ">", a guillemet
+_SIDE_SYMBOL_RE = re.compile(r"[<>\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf\u00ab\u00bb]")
+
+
+# an apostrophe-like mark after a word, before "s", a space, closing punctuation or the end:
+# a left quote, acute accent, backtick, prime, fullwidth or modifier apostrophe written as one
+_APOSTROPHE_LIKE_RE = re.compile(
+    r"(?<=\w)[\u2018\u2019\u00b4\u0060\u2032\uff07\u02bc\u02b9](?=s\b|[\s.,;:!?)\]]|$)"
+)
+
+
+def _apostrophes(text: str) -> str:
+    """`text` with each apostrophe-like mark after a word as "'" (same length)."""
+    return _APOSTROPHE_LIKE_RE.sub("'", text)
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -4716,13 +4973,41 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     text before app names were blanked: "a second phone" on a case with an app called "Phone")
     when given."""
     tests = frozenset(tests)
+    words = _apostrophes(words)
+    phrases = _apostrophes(phrases) if phrases is not None else None
     plain = _PLAIN_WORDS.union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+    if "call" in tests and "direction" not in tests:
+        gated = set().union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+        plain = (plain & (_CALL_FREE_WORDS | gated)) - _CALL_DIRECTION_WORDS
+        if "message" not in tests:
+            plain -= _MESSAGE_ACT_WORDS
+        # only the closed list of direction-free forms may stand beside a call row with no
+        # caller row: "by phone" and "on/over the phone" are blanked as such; any other "by",
+        # "of", pronoun, party noun or symbol is read as possibly naming a side (overseer)
+        src = phrases if phrases is not None and len(phrases) == len(words) else words
+        spans = [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(src)]
+        words = _blank(words, spans)
+        if phrases is not None:
+            phrases = _blank(
+                phrases,
+                spans
+                if src is phrases
+                else [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(phrases)],
+            )
+        sym = [
+            m.group(0) for m in _SIDE_SYMBOL_RE.finditer(phrases if phrases is not None else words)
+        ]
     out: list[str] = []
     never = [_EACH_OTHER_RE, _UNPLAIN_PHRASES_RE, _OWNED_RE, _PASSIVE_TO_RE]
     if "both_ways" in tests:
         never.remove(_EACH_OTHER_RE)
     if "direction" in tests:
         never.remove(_PASSIVE_TO_RE)
+    elif "call" in tests:
+        never.append(_CALL_DIRECTION_PHRASE_RE)
+        words = _blank(words, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(words)])
+        if phrases is not None:
+            phrases = _blank(phrases, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(phrases)])
     rest = words
     # `phrases` blanks at its own offsets only when it is `words` before blanking (same
     # length); otherwise its phrases are still reported, and only `words`' own are blanked
@@ -4743,8 +5028,12 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
         gate = "length" if _UNIT_AFTER_RE.match(rest, m.end()) else "count"
         if gate not in tests and m.group(0) not in out:
             out.append(m.group(0))
+    if "call" in tests and "direction" not in tests:
+        for w in sym:
+            if w not in out:
+                out.append(w)
     for m in _WORD_RE.finditer(rest):
-        w = m.group(0).casefold().replace("’", "'")
+        w = m.group(0).casefold()
         w = re.sub(r"'s$", "", w).rstrip(".")
         if w and w not in plain and w not in out:
             out.append(w)
@@ -5021,7 +5310,9 @@ class LocalAssumptionFiller:
                         flat = flat[: m.start()] + " " * (m.end() - m.start()) + flat[m.end() :]
                 continue
             flat = rx.sub(lambda m: " " * len(m.group(0)), flat)
-        bare = _unquoted(flat)
+        # every apostrophe-like mark after a word ("ORLOV‘s", "DIAZ´s", "REYES` call") reads as
+        # an apostrophe, once, before anything reads the claim (Claude duet on d5c08af, #312)
+        bare = _apostrophes(_unquoted(flat))
         cut: list[tuple[int, int]] = []
         ranges: list[tuple[int, int]] = []  # every kept range's words, blanked or not
         for raw in raws:
@@ -5218,7 +5509,9 @@ class LocalAssumptionFiller:
             pass  # a name in lower case: its words stay, and read as words no check reads
         cut += [sp for sp in parties if " ".join(bare[slice(*sp)].casefold().split()) not in plural]
         parties += [m.span() for m in _HANDLE_RE.finditer(bare)]
+        phones: list[tuple[int, int]] = []
         for did, st, en in self._phone_spans(bare):
+            phones.append((st, en))
             if devices is None or did in devices:
                 cut.append((st, en))
             elif "a phone no row searches" not in extra:
@@ -5240,6 +5533,33 @@ class LocalAssumptionFiller:
         parties += [
             (a, a + len(bare[a:b].rstrip(" .,-"))) for a, b in named_numbers + phone_numbers
         ]
+        if "call" in tests and "direction" not in tests:
+            # "had been by ORLOV", "the call of ORLOV with DIAZ", "ORLOV -> DIAZ": who placed
+            # the call, said away from the call word, which no row beside a time row reads
+            # (Grok review on 3f4f197, #312)
+            for w in _call_placed_by(bare, parties + phones):
+                if w not in extra:
+                    extra.append(w)
+            # a side with a word beside it that is not a neutral link may be who placed or got
+            # the call (validation overseer probe on 0fa1047, #312)
+            for w in _unlinked_side_words(bare, parties, phones):
+                if w not in extra:
+                    extra.append(w)
+            # A side's own call, read on the claim's own words: a kept range is blanked when
+            # it holds nothing past what code reads, and a range a model keeps as "9:05 p.m.
+            # phone call with DIAZ" must not take the "call" away from "ORLOV's" before it
+            # (overseer probe on 5eb8860, #312).
+            for m in _CALL_DIRECTION_PHRASE_RE.finditer(bare):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in extra:
+                    extra.append(w)
+            if "message" not in tests:
+                # read before apps are blanked too: "texted" also names the phone's own
+                # messages app (APP_ALIASES)
+                for m in _MESSAGE_ACT_RE.finditer(bare):
+                    w = m.group(0).casefold()
+                    if w not in extra:
+                        extra.append(w)
         for m in _TIME_RE.finditer(bare):
             # "between 10 and 11 a.m.": the bare first hour is a time code reads
             if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None:
@@ -5252,6 +5572,13 @@ class LocalAssumptionFiller:
             # check reads (CodeRabbit and Claude review on #279)
             spans, untested = _tested_lengths_in(bare, tested_lengths)
             cut += spans
+            # "for" right before a tested length ("connected for about two minutes") says how
+            # long, not who the call was for (Claude duet on be8aeb3, #312)
+            cut += [
+                (m.start(), m.end())
+                for st, _ in spans
+                if (m := _FOR_BEFORE_LENGTH_RE.search(bare[:st])) is not None
+            ]
             extra += [w for w in untested if w not in extra]
         elif "length" in tests:
             # no tested length given (direct callers only; the filler always gives them): every
@@ -5268,6 +5595,20 @@ class LocalAssumptionFiller:
             w = " ".join(m.group(0).casefold().split())
             if w not in lengths:
                 lengths.append(w)
+        # a unit no number leads into is no length a row can test (`_BARE_UNIT_RE`)
+        blanked = _blank(bare, cut)
+        stated = [
+            m.span() for rx in (_UNTESTED_LENGTH_RE, _DIGIT_LENGTH_RE) for m in rx.finditer(blanked)
+        ]
+        for m in _BARE_UNIT_RE.finditer(blanked):
+            if not any(a <= m.start() < b for a, b in stated):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in lengths:
+                    lengths.append(w)
+        for m in _SPAN_WORD_RE.finditer(blanked):
+            w = m.group(0).casefold()
+            if w not in extra:
+                extra.append(w)
         phrases = _blank(bare, cut)
         # An account's or person's name in the case is read only where the claim writes it as
         # a name, not as a plain lower-case word: an account shown as "Photo" never hides
@@ -7123,6 +7464,18 @@ class LocalAssumptionFiller:
             tests.add("contact")
         if any(p.template_id == "caller" for p in core):
             tests.add("direction")
+        if any(
+            p.params.get("quoted_text")
+            or (
+                p.template_id in {"message_count", "no_contact"}
+                and CALL_CHANNEL
+                not in {str(c).strip().casefold() for c in p.params.get("channels") or ()}
+            )
+            for p in core
+        ):
+            # a row that reads messages: a quote's row, or a count or absence not on calls
+            # alone; beside call rows alone a message's verbs are read by none (#312)
+            tests.add("message")
         # the phones the kept rows search: a phone the claim names that none searches is a part
         # no check reads (Claude review on #265)
         # A phone counts as searched only when every row a check reads searches it: a sender

@@ -57,8 +57,10 @@ def build(conn, text: str, kind: ClaimType = ClaimType.COMMUNICATION, **change):
                               template="{claim} {paragraph} {templates} {channels}")  # fmt: skip
     assumptions = TemplateAssumptionBuilder(f).build(claim(text, kind))
     # The caller assumption code adds beside a plain "placed a call to" is tested in
-    # tests/test_fill_calls.py; these tests are about the time range's parties.
-    return [a for a in assumptions if a.template_id != "caller"], f
+    # tests/test_fill_calls.py, and the event code adds where no caller row reads the words
+    # that say which way the call went in tests/test_call_direction_words.py (filler 20);
+    # these tests are about the time range's parties.
+    return [a for a in assumptions if a.template_id not in ("caller", "event")], f
 
 
 @pytest.mark.parametrize(
