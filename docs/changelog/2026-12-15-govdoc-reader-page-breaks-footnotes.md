@@ -37,7 +37,7 @@
   paragraph (`assumption_filler.paragraph_text` now returns `govdoc.whole_text`, filler 19), so a
   claim stored on a paragraph's first page part is never dated by another part's year; report
   0.44.0.
-- Where: PR #300
+- Where: main (#300, merged 2026-12-15)
 - Verified: new tests/test_govdoc_layouts.py (22 tests; 5 added for the Claude review's
   findings, each failing before its fix; including a planted false join across a
   numbered paragraph and a join by layout guess that must be flagged; drawn PDFs: each failed before the fix,
@@ -78,7 +78,4 @@
   filler's paragraph (filler 19) and two screens (claim page, Timeline) plus the report (0.44.0)
   on affidavits with page breaks, footnotes or pleading line numbers; the import summary; no
   verdict rule, privacy or network change.
-- Status doc: pending: section 9, replace the affidavit reader limits line from the claim
-  extraction check (#298) with: "The affidavit reader keeps a paragraph whole across page breaks,
-  footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/4); on OCR pages it cannot
-  tell footnotes from body text."
+- Status doc: applied 2026-12-17

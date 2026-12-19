@@ -28,7 +28,7 @@
   from the phone's own call records (CallKit) that iLEAPP lists under no app. Why: the plan for
   the next held-out public test (`/mnt/project-files/baker/plans/leapp-chat-apps.md`); each
   table was added only after it matched Mabillon's UFDR import of the same development phone.
-- Where: PR #268
+- Where: main (#268, merged 2026-11-18)
 - Verified: `tests/test_leapp.py` 81 tests (27 new: app calls on each platform, Telegram recovered
   rows and call notices, iLEAPP Snapchat with a recovered row, a call log row from another app, a
   length that is not a finite number, ALEAPP WhatsApp never read in full, an outgoing call with an
@@ -58,8 +58,4 @@
   stays unverified.
 - Affects: capabilities (more apps' calls and messages read from LEAPP output; fewer apps can
   show absence on iOS)
-- Status doc: pending: in "Importers (main)", the LEAPP line becomes "iLEAPP and ALEAPP output
-  `leapp` 0.2.0 (`core/ingest/leapp.py`, #264, #268; `FORMAT_SUPPORT = "unverified"`; phone
-  messages, calls and contacts, the chat and app call tables that matched a UFDR of the same
-  public phone, every other artifact listed as not imported; a table missing a column it reads is
-  not read)". If the #264 edit is not applied yet, apply it with this wording.
+- Status doc: applied 2026-12-17

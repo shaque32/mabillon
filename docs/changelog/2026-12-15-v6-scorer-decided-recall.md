@@ -24,7 +24,7 @@
   those claims it now reads the opening part; the build logs them by id, records them in
   `built.ok` and `run.json` (`split_paragraphs`), and score.md prints them. The driver's SETUP
   is now 7, so a case built under setup 6 (last-row mapping) is refused on resume. Eval tooling and docs only: no file under `core/`.
-- Where: PR #294
+- Where: main (#294, merged 2026-12-15)
 - Verified: tests/test_validation_card.py, tests/test_validation_score.py,
   tests/test_validation_run.py and tests/test_score_leapp.py pass locally (276 tests); new tests cover decided recall, the
   baseline, bar 4's wording under v5 and v6, pass 2's errors in bars 1 and 3, bar 10 at its edge
@@ -41,8 +41,4 @@
   run with any examiner.
 - Affects: none (validation measurement and pilot procedure; no capability, privacy or
   customer-facing claim changes; no number is newly quotable)
-- Status doc: pending: header "Other versions": "validation scorer 1.6.0" (as the 2026-11-20
-  entry's pending edit sets it) becomes "validation scorer 1.7.0 (decided recall and the
-  always-Unproven baseline on the card, `--plan v5|v6` bars; #294)"; section 11 (Pilot
-  readiness), beside the onboarding and feedback form docs, add "closed-case comparison
-  protocol (`docs/validation/PILOT_CLOSED_CASE.md`, draft, not yet run with an examiner)".
+- Status doc: applied 2026-12-17

@@ -270,7 +270,7 @@ def test_the_identities_page_flow(conn):
     _post(app, "/identity/decide", id=lid, status="rejected", note="Saved as Sasha N.")
     assert app.flash and not app.flash[1]
     page = _get(app, "/identities").text
-    assert "Rejected by expert:Test Expert" in page
+    assert "Rejected by Test Expert" in page  # an expert by name; the log keeps the role
     assert "identity change(s) since the last audit" not in page  # no audit has run here
     check_report_text(page)
     assert "Open Identities" in _get(app, "/setup").text

@@ -302,8 +302,12 @@ def test_activity_page_csv_and_log_page(db, conn):
     hashes = dict(conn.execute("SELECT seq, hash FROM audit_log").fetchall())
     assert all(hashes[int(x["seq"])] == x["entry_hash"] for x in rows)
     log = get(app, "/log").text
-    assert "Shown (" in log and "<td>view</td>" not in log  # page views hidden by default
-    assert "<td>view</td>" in get(app, "/log", views="1").text
+    # page views are hidden by default; shown, each reads as a sentence with its stored action
+    # id in the row's fold
+    stored = "<div class='mono'>view · "
+    assert "Shown (" in log and stored not in log and "Opened the page" not in log
+    shown = get(app, "/log", views="1").text
+    assert stored in shown and "<td>Opened the page " in shown
 
 
 def test_csv_cells_a_spreadsheet_would_run_are_neutralised():
