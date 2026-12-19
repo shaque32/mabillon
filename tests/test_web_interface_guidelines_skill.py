@@ -32,3 +32,13 @@ def test_skill_frontmatter_scopes_it_to_app_and_report_ui() -> None:
 def test_skill_ships_only_text_and_runs_nothing() -> None:
     files = sorted(p.relative_to(SKILL).as_posix() for p in SKILL.rglob("*") if p.is_file())
     assert files == ["LICENSE", "SKILL.md", "references/command.md"]
+
+
+def test_skill_text_cannot_run_commands_or_widen_tools() -> None:
+    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    rules = (SKILL / "references" / "command.md").read_text(encoding="utf-8")
+    for text in (skill, rules):
+        assert "!`" not in text  # a bang-backtick line would run a shell command on load
+    front = re.match(r"---\n(.*?)\n---\n", skill, re.S)
+    assert front is not None
+    assert "allowed-tools" not in front.group(1)
