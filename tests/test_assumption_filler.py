@@ -2869,6 +2869,19 @@ def test_a_direction_is_not_read_past_a_limit_before_the_clause(conn, text, valu
     assert not any(a.params.each_way or a.params.sent_by for a in made), [a.params for a in made]
 
 
+def test_a_limit_before_the_clause_is_quoted_as_the_claim_writes_it(conn):
+    # The reason quoted the word lowercased ('spanish'); it now shows the claim's own case
+    # (fidelity validation, 2026-12-15, Android 13 D106 "'november'").
+    text = (
+        "On March 21, 2026 (Spanish only), on dev:item1, PETROV sent REYES exactly one Telegram"
+        " message."
+    )
+    made, filler = _count(conn, text, 1, phones=["dev:item1"])
+    reasons = " ".join(d.reason for d in filler.drops)
+    assert not made
+    assert "('Spanish')" in reasons and "'spanish'" not in reasons, reasons
+
+
 @pytest.mark.parametrize(
     "text",
     [

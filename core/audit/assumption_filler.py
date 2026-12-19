@@ -104,6 +104,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -242,7 +243,12 @@ MAX_PROPOSALS = 8
 #      stored row it names (its first page part): one part alone could hold another date's
 #      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
 #      claim's "May 7" was read in 2025 (Grok round 1 on #300).
-FILLER_VERSION = "19"
+#  21: an "after" or "before" clause with its own subject and past verb ('after SUBJECT-2
+#      requested a ride', '17 minutes after SUBJECT-2 left the group') is a second act, so a
+#      row with no quote keeps no clock time; a quote in the main clause around one such
+#      clause set off by commas keeps it, and the colon of "9:05" and the dots of "a.m." no
+#      longer end a quote's clause (fidelity validation, v5 V025, Android 13 D063, 2026-12-15).
+FILLER_VERSION = "21"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -567,6 +573,23 @@ def _verbatim(value: str, *texts: str) -> bool:
 
 def _words(text: str) -> str:
     return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()) + " "
+
+
+def _as_written(text: str, word: str) -> str:
+    """The text's own spelling of a word or phrase code read in lower case (`_words`,
+    casefold), for a refusal reason that quotes it; the word as given when the text does not
+    write it. A reason never shows the claim's words in a case the claim did not write
+    (fidelity validation, 2026-12-15: "'november'")."""
+    parts = re.findall(r"[^\W_]+", word)
+    if not parts:
+        return word
+    rx = re.compile(
+        r"(?<![^\W_])" + r"\W+".join(map(re.escape, parts)) + r"(?![^\W_])", re.IGNORECASE
+    )
+    # the claim's own words before a quoted message's: "NOVEMBER rain" in a quote is not
+    # the "november" code read outside it (Claude review on #303)
+    m = rx.search(_unquoted(text)) or rx.search(text)
+    return m.group(0) if m else word
 
 
 def _has_word(text: str, phrase: str) -> bool:
@@ -2113,6 +2136,68 @@ _SECOND_ACT_RE = re.compile(
     r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
+# A clause with its own subject and past verb after "after" or "before" is another act:
+# 'at about 4:00 p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received ...',
+# '"You there?" at 9:05 a.m., about 17 minutes after SUBJECT-2 left the group' (fidelity
+# validation, v5 V025 and Android 13 D063). The subject is a pronoun, a name or a "the"
+# phrase: a pronoun, up to four capitalized words ("SUBJECT-2", "the SECOND PHONE", "Mary
+# Lee"), or "the" and one word ("the call ended"), so 'after the meeting PETROV wrote'
+# is one act; the verb any past form ending in -ed or a common irregular one. "the day after
+# the RAID PETROV sent" dates the act; it names no other one. "Shortly after the RAID PETROV
+# wrote" and "after Mass PETROV wrote" read the main clause's subject and verb as the clause's,
+# so a match is a second act only where `_after_clause_act` finds its clause apart from the
+# main one (Claude review on #303).
+_AFTER_CLAUSE_RE = re.compile(
+    r"\b(?:after|before)\s+"
+    r"(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
+    r"(?:\s+(?-i:[A-Z][\w'\u2019-]*)){0,3}|the\s+[\w-]+)"
+    r"\s+(?:had\s+)?(?:[a-z]+ed|left|sent|got|made|took|"
+    r"came|went|spoke|wrote|told|said|saw|met|ran|rang|gave|found|heard|paid|sold|bought|"
+    r"brought|drove|rode|hung\s+up|shut|put|set|read|deleted|lost|kept|began|broke|"
+    r"threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
+    re.IGNORECASE,
+)
+
+
+def _after_clause_act(flat_claim: str, bare: str, m: re.Match[str]) -> bool:
+    """Whether an "after/before X verbed" match (`_AFTER_CLAUSE_RE`) is a clause of its own:
+    it trails an act verb the claim already wrote ('wrote "You there?" at 9:05 a.m., about 17
+    minutes after SUBJECT-2 left the group', Android 13 D063), or a comma ends it before any
+    quote or clock time (', after SUBJECT-2 requested a ride, the SECOND PHONE received',
+    v5 V025). Otherwise the matched subject and verb may be the main clause's ('Shortly after
+    the RAID PETROV wrote "ok"'), and the claim has one act (Claude review on #303)."""
+    if _SECOND_ACT_VERB_RE.search(bare, 0, m.start()):
+        return True
+    end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
+    if end is None:
+        return False
+    tail = slice(m.end(), end.end())
+    if _QUOTE_SPAN_RE.search(flat_claim[tail]) or _ANY_TIME_RE.search(bare[tail]):
+        return False
+    # the comma must open a main clause with its own act: "..., shortly after the RAID PETROV
+    # called REYES, his brother." sets off an appositive, not a clause (Claude review on #303)
+    main = _MAIN_AFTER_COMMA_RE.match(bare, end.end())
+    rest = bare[end.end() : end.end() + (len(main.group()) if main else 0)]
+    return bool(_SECOND_ACT_VERB_RE.search(rest) or _REPLY_VERB_RE.search(rest))
+
+
+# The words an after-clause runs to (`_after_clause_act`), and the clause after its comma.
+_AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
+_MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
+
+
+def _in_after_clause(flat_claim: str, span: tuple[int, int]) -> bool:
+    """Whether a quote sits inside an "after/before X verbed" clause that a comma closes ('At
+    4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'): the quoted message is
+    the clause's act, never the main clause's time (Claude review on #303)."""
+    bare = _unquoted(flat_claim)
+    for m in _AFTER_CLAUSE_RE.finditer(bare):
+        end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
+        if end is not None and m.start() < span[0] and span[1] <= end.end():
+            return True
+    return False
+
+
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
 # clock time in the claim, times the act it names, unless the words are a bare time ("After 9:10
 # p.m., ..."): 'After a conversation with REYES at about 9:10 p.m., PETROV wrote "..."', 'On
@@ -2343,6 +2428,9 @@ def _second_act_at(flat_claim: str) -> int | None:
         )
     ][:1]
     at += [
+        m.start() for m in _AFTER_CLAUSE_RE.finditer(bare) if _after_clause_act(flat_claim, bare, m)
+    ][:1]
+    at += [
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)
         if (first_time is None or m.start() < first_time.start())
@@ -2382,7 +2470,52 @@ _SAME_TIME_RE = re.compile(
 
 
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
-_CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
+# The colon of "9:05" and the dots of "a.m." and "p.m." end no clause ('wrote "You there?" at
+# 9:05 a.m. on ...'; fidelity validation, Android 13 D063).
+# A dot is part of "a.m." only where an "m" follows the letter: "Phone A." and "Exhibit A."
+# end their clause (Claude duet on 4f5c8a9). The period after "a.m." or "p.m." ends the clause
+# too, unless the same time phrase goes on right after it: a date or weekday ("on March 3",
+# "March 3", "Monday"), a zone ("EDT", "(ET)", "Eastern"), "in the evening" or "that night".
+# Anything else after it (a capital, a lowercase word, a dash, a bracket, a bare time, a line
+# break) starts the next clause ('wrote "ok" at 9:00 p.m. at 9:10 p.m. on March 3, 2026
+# REYES called him'; Claude review and Claude duet on #303).
+_AM_PM_GOES_ON = (
+    r"\s*(?:\(\s*)?(?:(?-i:on\b|in\s+the\s+(?:morning|afternoon|evening|night)\b|"
+    r"that\s+(?:day|night|morning|afternoon|evening)\b|local\b)|"
+    r"(?:eastern|central|mountain|pacific|atlantic)\b|[ecmp][sd]?t\b|utc\b|gmt\b|"
+    r"(?:january|february|march|april|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|may(?=\s+\d)|"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)"
+)
+_CLAUSE_END_RE = re.compile(
+    r"[,;]|(?<!\d):(?!\d)|(?!(?<=\b[ap])\.m\b)(?<!\b[ap]\.m)\.|"
+    rf"(?<=\b[ap]\.m\.)(?!{_AM_PM_GOES_ON})|"
+    r"\band\b|\bbut\b",
+    re.IGNORECASE,
+)
+
+
+_TIME_AS_MODIFIER_RE = re.compile(
+    r"(?:\b(?:the|a|an|this|that|these|those|his|her|their|its|my|your|our)|['\u2019]s?)\s+"
+    r"(?:(?:about|approximately|roughly|around)\s+)?$",
+    re.IGNORECASE,
+)
+
+
+_RANGE_JOIN_RE = re.compile(r"\s*(?:-|\u2013|\u2014|to|until|till|through|thru)\s*", re.IGNORECASE)
+_RANGE_AND_RE = re.compile(r"\s*and\s*", re.IGNORECASE)
+_BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+(?:about\s+|approximately\s+)?$", re.IGNORECASE)
+
+
+def _one_range(bare: str, first: re.Match[str], second: re.Match[str]) -> bool:
+    """Whether two clock times are the ends of one range: joined by a dash, "to", "until" or
+    "through", or by "and" after "between"."""
+    gap = bare[first.end() : second.start()]
+    if _RANGE_JOIN_RE.fullmatch(gap):
+        return True
+    return bool(_RANGE_AND_RE.fullmatch(gap)) and bool(
+        _BETWEEN_BEFORE_RE.search(bare, 0, first.start())
+    )
 
 
 def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
@@ -2392,6 +2525,22 @@ def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     rest = _CLAUSE_END_RE.search(bare, quote_end, at)
     cut = rest.start() if rest is not None else at
     times = list(_ANY_TIME_RE.finditer(bare))
+    # a time a determiner or a possessive opens names another record ('wrote "ok" to the 9:10
+    # p.m. message PETROV sent', 'an hour before the 9:10 p.m. call'): the clause ends there
+    # (Claude review on #303)
+    for t in times:
+        if quote_end <= t.start() < cut and _TIME_AS_MODIFIER_RE.search(bare, 0, t.start()):
+            cut = t.start()
+            break
+    # a second clock time after the quote, in the clause, belongs to another act unless the
+    # two are one range ("from 9:00 to 9:10 p.m.", "between 9:00 and 9:10 p.m.", "9:00-9:10")
+    # ('wrote "ok" at 9:00 p.m. on March 3 at 11:40 p.m. REYES called him'; Claude duet on
+    # 2db35a0, #303)
+    after = [t for t in times if quote_end <= t.start() < cut]
+    for first, second in pairwise(after):
+        if not _one_range(bare, first, second):
+            cut = second.start()
+            break
     return all(m.end() <= at for m in times) and all(
         m.end() <= cut or m.start() < quote_end for m in times
     )
@@ -2433,11 +2582,19 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     bare = _unquoted(flat)
     if _answers_a_quote(flat):
         return True
+    if (
+        quote.strip()
+        and (span := _quote_span(flat, quote)) is not None
+        and _in_after_clause(flat, span)
+    ):
+        return True
     at = _second_act_at(flat)
     if at is None:
         return False
     if quote.strip():
         span = _quote_span(flat, quote)
+        if span is not None and _main_clause_quote(flat, span):
+            return False
         return not (
             span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
         )
@@ -2446,6 +2603,39 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     # acts (Claude review rounds 8 to 15 on #283 and #285: each narrower rule left a wording
     # where a later call, picture or message got the first act's minute).
     return True
+
+
+# An act clause set off by commas after the clock time, before the main clause: 'at about 4:00
+# p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received the text "..."' (v5 V025).
+# The time is the main clause's; the clause's own act has none.
+_EMBEDDED_ACT_CLAUSE_RE = re.compile(
+    r",\s*(?P<w>after|before)\s+[^,;:.!?\"\u201c\u201d]*,", re.IGNORECASE
+)
+
+
+def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
+    """True when the claim's only second act is one comma-set "after/before X verbed" clause
+    that comes after every clock time, and the quoted row's quote is in the main clause after
+    it, with no other second act: blanking that clause leaves a claim of one act. A row with
+    no quote is still refused, since it may time the clause's act (fidelity validation on
+    v5 V025)."""
+    bare = _unquoted(flat_claim)
+    clauses = [
+        m
+        for m in _EMBEDDED_ACT_CLAUSE_RE.finditer(bare)
+        if (a := _AFTER_CLAUSE_RE.match(bare, m.start("w"))) is not None
+        and _after_clause_act(flat_claim, bare, a)
+    ]
+    if len(clauses) != 1:
+        return False
+    c = clauses[0]
+    times = list(_ANY_TIME_RE.finditer(bare))
+    if not times or any(t.end() > c.start() for t in times) or span[0] < c.end():
+        return False
+    blanked = (
+        flat_claim[: c.start()] + "," + " " * (c.end() - c.start() - 1) + flat_claim[c.end() :]
+    )
+    return _second_act_at(blanked) is None
 
 
 def _answers_a_quote(flat_claim: str) -> bool:
@@ -5663,8 +5853,9 @@ class LocalAssumptionFiller:
             for app in sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower):
                 said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
                 if app.casefold() in WIDER_APPS and said:
+                    shown = _as_written(claim.text, said[0])
                     raise Reject(
-                        f"{app!r} holds more than the claim's {said[0]!r} names, so no count or"
+                        f"{app!r} holds more than the claim's {shown!r} names, so no count or"
                         " absence is read on its accounts"
                     )
 
@@ -5744,7 +5935,8 @@ class LocalAssumptionFiller:
                 # "exchanged Telegram messages in Spanish": the check reads no language,
                 # content or attachment, so it would count every message (Codex on #172)
                 raise Reject(
-                    f"the exchange is limited by words the check does not read ({extra!r})"
+                    "the exchange is limited by words the check does not read"
+                    f" ({_as_written(claim.text, extra)!r})"
                 )
             params["each_way"] = True
             code_made = True
@@ -5959,7 +6151,8 @@ class LocalAssumptionFiller:
             prefix[start:end] = " " * (end - start)
         for w in _words("".join(prefix)).split():
             if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
-                raise Reject(f"the claim limits the messages before the count ({w!r})")
+                shown = _as_written(claim_text, w)
+                raise Reject(f"the claim limits the messages before the count ({shown!r})")
 
     def _phones_kept(self, claim_text: str, params: dict[str, Any]) -> None:
         """Raises Reject when the claim writes a phone the count does not search: "exchanged
@@ -6144,7 +6337,10 @@ class LocalAssumptionFiller:
         if extra:
             # "sent REYES one message about the delivery": the check reads no subject or other
             # limit on the messages, so it would count them all (Codex on #172)
-            raise Reject(f"the count is limited by words the check does not read ({extra[0]!r})")
+            raise Reject(
+                "the count is limited by words the check does not read"
+                f" ({_as_written(rest, extra[0])!r})"
+            )
         (side,) = sender
         return sorted(accounts) if side == "accounts" else [side]
 
@@ -6865,9 +7061,10 @@ class LocalAssumptionFiller:
                 )
             chosen = list(p.params.get("channels") or ()) or apps
             if bad := [a for a in chosen if plain_word(a)]:
+                shown = _as_written(claim.text, bad[0])
                 raise Reject(
-                    f"the claim's {bad[0].casefold()!r} may be a plain word, not the app, so"
-                    " no count or absence is read on it"
+                    f"the claim's {shown!r} may be a plain word, not the app, so no count or"
+                    " absence is read on it"
                 )
             # "exactly 2 messages on Telegram and Viber" is never counted on Telegram alone
             # (CodeRabbit on #265)
@@ -7191,7 +7388,8 @@ class LocalAssumptionFiller:
         if not words:
             return out
         if "event" not in allowed_ids:
-            raise Reject(f"the claim states more than its checks read ({', '.join(words)})")
+            shown = ", ".join(_as_written(claim.text, w) for w in words)
+            raise Reject(f"the claim states more than its checks read ({shown})")
         return [*out, self._unread_event(out)]
 
     @staticmethod
@@ -7758,7 +7956,7 @@ class LocalAssumptionFiller:
         # that holds only Wickr Pro: it means that app, not this one (Codex on #150).
         for k, words in APP_ALIASES.items():
             if k != canon.casefold() and set(words) & set(said) and _has_word(claim_text, k):
-                raise Reject(f"the claim names {k.title()!r}, not {canon!r}")
+                raise Reject(f"the claim names {_as_written(claim_text, k)!r}, not {canon!r}")
         for w in said:
             others = sorted(
                 c
@@ -7771,12 +7969,14 @@ class LocalAssumptionFiller:
                 )
             )
             if others:
+                shown = _as_written(claim_text, w)
                 raise Reject(
-                    f"the claim's {w!r} could be {canon!r} or {', '.join(map(repr, others))}"
+                    f"the claim's {shown!r} could be {canon!r} or {', '.join(map(repr, others))}"
                 )
         if canon.casefold() in WIDER_APPS and template_id in WHOLE_APP_TEMPLATES:
+            shown = _as_written(claim_text, said[0])
             raise Reject(
-                f"{canon!r} holds more than the claim's {said[0]!r} names, so no count or"
+                f"{canon!r} holds more than the claim's {shown!r} names, so no count or"
                 " absence is read on it"
             )
 
@@ -8686,8 +8886,9 @@ class LocalAssumptionFiller:
             # absence there would fail on messages the claim does not name.
             said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
             if app.casefold() in WIDER_APPS and said:
+                shown = _as_written(claim.text, said[0])
                 raise Reject(
-                    f"{app!r} holds more than the claim's {said[0]!r} names, so no absence is"
+                    f"{app!r} holds more than the claim's {shown!r} names, so no absence is"
                     " read on it"
                 )
         mine = person_party(self.data, owner).keys

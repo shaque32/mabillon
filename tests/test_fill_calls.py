@@ -17,6 +17,7 @@ from core.audit.assumption_filler import (
     LocalAssumptionFiller,
     Reject,
     _Account,
+    _as_written,
 )
 from core.audit.assumptions import (
     CODE_MADE_NOTE,
@@ -2167,3 +2168,14 @@ def test_a_person_not_written_as_the_number_s_holder_stays_a_party(
 ) -> None:
     made, f = fill(conn, f"{AT2} {words}", items=items)
     assert REYES in made["record_time"].params.person_ids, [d.reason for d in f.drops]
+
+
+def test_a_word_code_read_in_lower_case_is_shown_as_the_claim_writes_it() -> None:
+    # The fidelity validation (2026-12-15) found reasons that quoted a claim's word lowercased
+    # ("'november'"): code reads words in lower case, and a reason now shows them as written.
+    assert _as_written("On November 3, 2021, PETROV wrote", "november") == "November"
+    assert _as_written("at 5 o’clock", "o clock") == "o’clock"
+    assert _as_written("no such word", "november") == "november"
+    assert _as_written("NOVEMBERS", "november") == "november"  # whole words only
+    # the claim's own word before one inside a quoted message (Claude review on #303)
+    assert _as_written('PETROV wrote "NOVEMBER rain" in november', "november") == "november"

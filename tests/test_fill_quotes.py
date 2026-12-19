@@ -1511,3 +1511,161 @@ def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'
     _, made, filler = build(conn, text, ClaimType.COMMUNICATION, _reply_props())
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
+
+
+V025 = (
+    "On July 22, 2024, at approximately 4:00 p.m., after SUBJECT-2 requested a ride, the"
+    ' SECOND PHONE received the text "Your Uber code is 8550."'
+)
+D063 = (
+    'SUBJECT-3 wrote "You there?" at 9:05 a.m. on November 9, 2022, about 17 minutes after'
+    ' SUBJECT-2 left "Our Test Group," the group chat.'
+)
+
+
+def test_an_after_clause_with_its_own_subject_and_verb_is_another_act():
+    # 'after SUBJECT-2 requested a ride': the request is an earlier, untimed act, so a row with
+    # no quote (the request) keeps no clock time (fidelity validation, v5 V025, Android 13 D063)
+    assert _clock_time_of_another_act(V025, "at approximately 4:00 p.m.", "")
+    assert _clock_time_of_another_act(D063, "at 9:05 a.m.", "")
+    for text in (
+        'At 9:10 p.m., after the call ended, PETROV wrote "ok".',
+        'At 9:10 p.m., before he hung up, PETROV wrote "ok".',
+        'At 9:10 p.m., after the SECOND PHONE received it, REYES wrote "ok".',
+    ):
+        assert _clock_time_of_another_act(text, AT_910, ""), text
+
+
+def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clause():
+    # the time and the quote belong to the main clause around the set-off clause (V025); in
+    # D063 the quote and time come before the second act
+    assert not _clock_time_of_another_act(
+        V025, "at approximately 4:00 p.m.", "Your Uber code is 8550."
+    )
+    assert not _clock_time_of_another_act(D063, "at 9:05 a.m.", "You there?")
+    # a time inside the clause, or another act after the main clause, still refuses
+    text = (
+        "After SUBJECT-2 requested a ride at 4:00 p.m., the SECOND PHONE received the text"
+        ' "code 1".'
+    )
+    assert _clock_time_of_another_act(text, "at 4:00 p.m.", "code 1")
+    text = 'At 9:10 p.m., after the call ended, PETROV wrote "ok" and then REYES wrote "fine".'
+    assert _clock_time_of_another_act(text, AT_910, "fine")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'At 9:10 p.m. after the meeting PETROV wrote "ok".',
+        'After the call, at 9:10 p.m., PETROV wrote "ok".',
+        'At 9:10 p.m. on March 7, after March 1 PETROV wrote "ok".',
+    ],
+)
+def test_an_after_phrase_without_its_own_verb_stays_one_act(text):
+    assert not _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the act before "after which" ends on a verb no act list holds (Claude review on #303)
+        'At 9:10 p.m. the call with REYES ended, after which, PETROV wrote "ok".',
+        'At 9:10 p.m., REYES hung up, after that, PETROV wrote "ok".',
+        # a period after "p.m." still ends the quote's sentence
+        'PETROV wrote "ok" at 9:00 p.m. At 9:10 p.m., REYES called him.',
+        # a one-letter name's period is no "a.m." (Claude duet on 4f5c8a9)
+        'PETROV wrote "ok" from Phone A. At 9:10 p.m., REYES called him.',
+        'PETROV wrote "ok" to Line P. At 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" on Exhibit A. Later at 9:10 p.m. REYES called him.',
+        # after "p.m." only the same time phrase goes on (Claude duet on 4f5c8a9)
+        'PETROV wrote "ok" at 9:00 p.m. at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. (at 9:10 p.m. REYES called him).',
+        'PETROV wrote "ok" at 9:00 p.m. - at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m.\nthen at 9:10 p.m. REYES called him.',
+        # a second clock time ends the clause unless the two are one range, and "On", "In the",
+        # "That" opening a sentence end it too (Claude duet on 2db35a0)
+        'PETROV wrote "ok" at 9:00 p.m. On March 4 at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. on March 3 at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 7:00 a.m. That night at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. In the evening at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. Monday at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. EDT at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. (On March 4 at 9:10 p.m. REYES called him.)',
+    ],
+)
+def test_a_comma_set_joining_word_or_a_new_sentence_is_still_another_act(text):
+    assert _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words"),
+    [
+        (
+            'PETROV wrote "ok" between 9:00 and 9:10 p.m. on March 3, 2026.',
+            "between 9:00 and 9:10 p.m.",
+        ),
+        ('PETROV wrote "ok" from 9:00 to 9:10 p.m. on March 3, 2026.', "from 9:00 to 9:10 p.m."),
+        ('PETROV wrote "ok" at 9:00-9:10 p.m. on March 3, 2026.', "9:00-9:10 p.m."),
+    ],
+)
+def test_two_clock_times_of_one_range_stay_the_quotes(text, range_words):
+    # the second-time cut (Claude duet on 2db35a0) never splits one range
+    assert not _clock_time_of_another_act(text, range_words, "ok")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # "after" leads into the main clause's own subject and verb (Claude review on #303)
+        'Shortly after the RAID PETROV wrote "ok" at 9:10 p.m.',
+        'Two days after the RAID PETROV wrote "ok" at 9:10 p.m.',
+        'At 9:10 p.m. after Christmas PETROV wrote "ok".',
+        'At 9:10 p.m. after Mass PETROV wrote "ok".',
+    ],
+)
+def test_an_after_phrase_before_the_main_clause_s_subject_stays_one_act(text):
+    assert not _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words", "quote"),
+    [
+        # a time a determiner opens names another record (Claude review round 2 on #303)
+        ('REYES wrote "ok" to the 9:10 p.m. message PETROV sent.', "9:10 p.m.", "ok"),
+        ('REYES wrote "ok" an hour before the 9:10 p.m. call PETROV placed.', "9:10 p.m.", "ok"),
+        (
+            'SUBJECT-3 wrote "Got it" under the 9:10 p.m. picture SUBJECT-2 sent.',
+            "9:10 p.m.",
+            "Got it",
+        ),  # fmt: skip
+        # "the day after X verbed, ..." is another act, a day before
+        (
+            'The day after SUBJECT-2 left the group, SUBJECT-3 wrote "You there?" at 9:05 a.m.',
+            "at 9:05 a.m.",
+            "",
+        ),  # fmt: skip
+        # a quote inside the comma-set after-clause is that clause's act
+        (
+            'At 4:00 p.m., after REYES wrote "where are you", PETROV wrote "here".',
+            "At 4:00 p.m.",
+            "where are you",
+        ),  # fmt: skip
+    ],
+)
+def test_a_time_or_quote_of_another_record_is_not_the_row_s(text, range_words, quote):
+    assert _clock_time_of_another_act(text, range_words, quote)
+
+
+@pytest.mark.parametrize(
+    ("text", "quote"),
+    [
+        # an appositive after the comma opens no main clause (Claude review round 2 on #303)
+        ("At 9:10 p.m., shortly after the RAID PETROV called REYES, his brother.", ""),
+        ("At 9:10 p.m. two days after the RAID PETROV called REYES, his brother.", ""),
+        ('At 9:10 p.m. after Mass PETROV wrote to REYES, his brother, "ok".', "ok"),
+        ('PETROV wrote "ok" at 9:10 p.m. to REYES.', "ok"),
+    ],
+)
+def test_one_act_beside_an_appositive_keeps_its_time(text, quote):
+    assert not _clock_time_of_another_act(text, AT_910, quote)
