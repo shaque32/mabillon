@@ -324,8 +324,9 @@ bug reports never sets the phone's zone on its own (`leapp.device.zone_only_from
 `leapp_zone_only_from_report`): a report is often taken at extraction, after the phone may have
 moved to the lab's zone. Beside another table naming the same zone it counts as usual.
 A powerlog row whose Trigger is `kCFTimeZoneSystemTimeZoneDidChangeNotification` is a zone point
-and also a zone change at its time, counted and cut like a logd line; an older shape without the
-Trigger column has no such cut.
+and also a zone change just before its time (the row records the new zone and stays its point),
+counted and cut like a logd line; an older shape without the Trigger column has no such cut.
+Unverified on real powerlog output how often this Trigger appears; each one blocks the one zone.
 
 iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.4). Each cuts the
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a

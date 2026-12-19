@@ -2125,6 +2125,7 @@ def _text_utc(v: object) -> datetime | None:
 
 # What _zone_rows yields for a row that only says the zone changed at its time (cut_event).
 CUT = "\x00zone changed"
+_JUST_BEFORE = timedelta(microseconds=1)
 
 
 def _zone_rows(
@@ -2198,7 +2199,13 @@ def _zone_rows(
             when = _time(r.get(src.time)).utc
         trig = src.change_trigger
         if trig is not None and _text(r.get(trig[0])) == trig[1]:
-            yield CUT, when, None  # the zone changed here; the row's zone is the new one
+            # the zone changed just before this row, which records the new zone: the cut goes a
+            # microsecond earlier, so the row stays a point of its zone (Claude review on #336)
+            try:
+                cut_at = when - _JUST_BEFORE if when is not None else None
+            except OverflowError:  # a row at the calendar's very first instant
+                cut_at = None
+            yield CUT, cut_at, None
         yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
 
 

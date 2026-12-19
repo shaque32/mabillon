@@ -2487,3 +2487,38 @@ def test_a_given_zone_must_match_a_zone_change_log_that_set_no_zone(tmp_path):
             ["--phone", f"log={pkg2}", "--claims", claims, "--out", str(tmp_path / "out"),
              "--fake", "--definitions", str(_defs(tmp_path, defs))]
         )  # fmt: skip
+
+
+def test_a_zone_found_only_in_a_bug_report_is_never_forced_by_the_driver(tmp_path):
+    # Claude review on #336: a report's zone may be the lab's; the given zone is taken, and with
+    # none given the run stops without pointing at the report's zone as the one to give
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    for fact, value in (("Report time (UTC)", "2024-03-09 15:00:00"),
+                        ("Time zone used for UTC values", "America/Chicago")):  # fmt: skip
+        lv.add("bugreport_device_facts", **{"Fact": fact, "Value": value, "Origin": "derived",
+                                            "Source File": "r.zip"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "rep.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+
+    def run(defs: dict, out: str) -> int:
+        return hickman_run.main(
+            ["--phone", f"rep={pkg}", "--claims", claims, "--out", str(tmp_path / out),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip
+
+    with pytest.raises(SystemExit, match="found only in a bug report"):
+        run({"phones": {"rep": PHONES["item1"]}}, "out")
+    given = {"phones": {"rep": PHONES["item1"]}, "phone_time_zone": "America/New_York"}
+    assert run(given, "o2") == 0

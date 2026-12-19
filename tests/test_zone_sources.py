@@ -698,5 +698,22 @@ def test_a_powerlog_zone_change_trigger_cuts_and_sets_no_one_zone(tmp_path: Path
     assert _zone(conn) is None
     assert device["zone_changes_logged"]["count"] == 1
     assert device["zone_changes_logged"]["tables"] == ["powerlogtimezone"]
+    # the cut falls just before the row, which stays a point of its zone
     spans = device["zone_spans"]
-    assert spans == [{"zone": NY, "from": "2024-03-02T00:00:00Z", "to": "2024-03-03T00:00:00Z"}]
+    assert spans == [{"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-03T00:00:00Z"}]
+
+
+def test_powerlog_rows_all_on_the_change_trigger_keep_their_zone_points(tmp_path: Path) -> None:
+    from core.zones import span_zone
+
+    lv = Lava(leapp="iLEAPP")
+    for day, z in (("01", NY), ("05", NY), ("09", CHI), ("12", CHI)):
+        lv.add("powerlogTimeZone", **{"Timestamp": f"2024-01-{day}T00:00:00Z", "Time Zone Name": z,
+                                      "Trigger": "kCFTimeZoneSystemTimeZoneDidChangeNotification",
+                                      "Time Offset (seconds)": "0"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    spans = device["zone_spans"]
+    assert span_zone(spans, datetime(2024, 1, 5, tzinfo=UTC)) == NY
+    assert span_zone(spans, datetime(2024, 1, 12, tzinfo=UTC)) == CHI
+    assert span_zone(spans, datetime(2024, 1, 7, tzinfo=UTC)) is None

@@ -482,7 +482,8 @@ def build(  # noqa: ANN001
                     f"--phone-zone: {ph.source_id} {changed}, so no one zone can be given for it"
                 )
             elif ph.zone:
-                if seen and resolve_zone(seen[0]) != resolve_zone(ph.zone):
+                report_only = zone_only_from_report(conn, ph.source_id)
+                if seen and not report_only and resolve_zone(seen[0]) != resolve_zone(ph.zone):
                     # One zone in the phone's tables, left unrecorded because a zone value or table
                     # could not be read or a stated offset clashed (never because the phone logged
                     # a change, above): the given zone must still say the same (Claude review).
@@ -505,6 +506,14 @@ def build(  # noqa: ANN001
                     raise SystemExit(f"--phone-zone: {e}") from None
                 rec["zone_set_by_examiner"] = True
                 log(f"{ph.source_id}: the phone's zone, as the examiner gives it: {ph.zone}")
+            elif seen and not recorded and zone_only_from_report(conn, ph.source_id):
+                # The only zone found is a bug report's, which may be the lab's zone: never the
+                # zone to give unchecked (Claude review on #336)
+                raise SystemExit(
+                    f"--phone-zone: {ph.source_id}'s zone was found only in a bug report"
+                    f" ({seen[0]}), which may be where the report was taken; give the phone's"
+                    " zone with --phone-zone or in the header"
+                )
             elif seen and not recorded:
                 # One zone in the phone's tables, unrecorded only because some zone values could
                 # not be read, and none given: every stated window on it would be refused, as
@@ -639,6 +648,16 @@ def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
         # the importer found the phone did not keep one zone (spans recorded, even empty)
         return "is known not to have kept one zone (leapp.device.zone_spans)"
     return None
+
+
+def zone_only_from_report(conn, source_id: str) -> bool:  # noqa: ANN001
+    """True when a LEAPP import found the phone's zone only in bug reports
+    (leapp.device.zone_only_from_report, LEAPP 0.3.4)."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    return bool(device.get("zone_only_from_report"))
 
 
 def change_log_zone(conn, source_id: str) -> str | None:  # noqa: ANN001
