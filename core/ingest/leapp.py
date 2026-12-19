@@ -304,7 +304,9 @@ def _key_spellings(leapp: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for k in NATIVE_CALL_KEYS:
         out.setdefault(k.lower(), k)
-    for lp, k in (*SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS):
+    # the zone and OS tables too, so a zone table keyed in another case is still read (Claude
+    # review on #336)
+    for lp, k in (*SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS, *ZONE_SOURCES, *OS_SOURCES):
         if lp == leapp:
             out.setdefault(k.lower(), k)
     return out
@@ -1996,16 +1998,30 @@ class ZoneSource:
     no_zone: tuple[str, ...] = ()
     # property tables: (column, value) every row read must hold, e.g. the bug report's Origin
     origin: tuple[str, str] | None = None
+    # a column that must hold a value for the row's time to be used: else the row is undated
+    time_needs: str | None = None
+    # (column, value): rows that only say the zone changed at their time, naming no zone; each
+    # cuts the spans at its time and never counts as a zone or a value that cannot be read
+    cut_event: tuple[str, str] | None = None
 
 
 # Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
 # phone's own zone. Zones that are not the phone's clock are never read: a weather or world
 # clock city, a calendar's or an app account's zone, a fitness app's activity zone. Samsung's
-# ContextLog `time_zone` column is not read either: its form is not stated by its parser.
+# ContextLog `time_zone` column is not read either: its form is not stated by its parser. ALEAPP
+# powerOffReset's Timezone Offset is an offset, not a zone, and is not read. iLEAPP's
+# Ph087UFEDdevcievaluesplist TimeZone is not read: its parser reads any file named
+# device_values.plist, whatever its origin, so nothing ties it to the phone. Samsung Digital
+# Wellbeing's zone changes are read by their own change (#337), not here.
 ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
     # PowerLog's PLLocaleAgent_EventForward_TimeZone, with the offset the phone stated
+    # A row's time is the log's clock corrected by its time-offset entries; with none, Time
+    # Offset (seconds) is empty and the time is the uncorrected clock, so the row is undated
+    # (powerlog.py _corrected_utc at fb05694; Claude review on #336).
     ("iLEAPP", "powerlogTimeZone"): ZoneSource(
-        zone="Time Zone Name", offset="Seconds From GMT (as stored)"
+        zone="Time Zone Name",
+        offset="Seconds From GMT (as stored)",
+        time_needs="Time Offset (seconds)",
     ),
     # Biome Device.TimeZone stream: the zone with its SEGB record time
     ("iLEAPP", "get_biomeDevTimeZone"): ZoneSource(time="SEGB Timestamp"),
@@ -2016,6 +2032,11 @@ ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
         prop=("Property", "Property Value"),
         prop_name="Last Bootstrap Timezone",
     ),  # fmt: skip
+    # diagnostics logd: a "Time zone changed" line says the zone changed at its time and names
+    # no zone; it only cuts spans
+    ("iLEAPP", "diagnosticLogdEvents"): ZoneSource(
+        zone="Event", time="Timestamp (UTC)", cut_event=("Event", "Time zone changed")
+    ),
     ("ALEAPP", "get_battery_usage_v4"): ZoneSource(),
     # Android 14 keeps battery usage in com.android.settings' battery-usage-db-v9; ALEAPP
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
@@ -2050,12 +2071,14 @@ OS_SOURCES: dict[tuple[str, str], tuple[str, str, tuple[str, ...]]] = {
 
 
 def _zone(name: str | None) -> str | None:
-    """A zone name the standard library knows ("America/New_York", "UTC"), else None."""
+    """A zone name the standard library knows ("America/New_York", "UTC"), else None. A value
+    that names a folder of the zone database ("America") or is too long for a file name is no
+    zone either (it raises OSError, not ZoneInfoNotFoundError: Claude review on #336)."""
     if not name or not name.strip() or name != name.strip():
         return None
     try:
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
     return name
 
@@ -2069,6 +2092,10 @@ def _text_utc(v: object) -> datetime | None:
         return None
 
 
+# What _zone_rows yields for a row that only says the zone changed at its time (cut_event).
+CUT = "\x00zone changed"
+
+
 def _zone_rows(
     lava: Lava, art: Artifact, src: ZoneSource
 ) -> Iterator[tuple[str, datetime | None, str | None]]:
@@ -2078,7 +2105,7 @@ def _zone_rows(
     # column reads as empty on every row): it is refused here and listed as not read (Claude
     # review on #336).
     if lava.has_table(art):
-        named = (src.zone, src.time, src.offset, src.group, *(src.prop or ()))
+        named = (src.zone, src.time, src.offset, src.group, src.time_needs, *(src.prop or ()))
         wanted = {c for c in (*named, *(src.origin[:1] if src.origin else ())) if c}
         missing = sorted(wanted - lava.headers(art))
         if missing and next(lava.rows(art), None) is not None:
@@ -2109,10 +2136,12 @@ def _zone_rows(
             yield raw, (next(iter(at)) if len(at) == 1 else None), None
         return
     for _rowid, r in lava.rows(art):
-        raw = _text(r.get(src.zone))
+        if src.cut_event is not None and _text(r.get(src.cut_event[0])) != src.cut_event[1]:
+            continue
+        raw = CUT if src.cut_event is not None else _text(r.get(src.zone))
         if raw is None:
             continue
-        if src.time is None:
+        if src.time is None or (src.time_needs and _text(r.get(src.time_needs)) is None):
             when = None
         elif src.time_text:
             when = _text_utc(r.get(src.time))
@@ -2206,6 +2235,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 zone_rows = []
             for raw, when, stated in zone_rows:
                 if raw in src.no_zone:
+                    continue
+                if raw == CUT:
+                    if when is not None:
+                        found.append((art.table, None, when))
                     continue
                 name = _zone(raw)
                 if name is None:

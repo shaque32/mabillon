@@ -308,7 +308,8 @@ ordinary ranges are stored exactly as before.
 read from each parser's query and headers at the pinned commits):
 
 - iLEAPP `powerlogTimeZone` (Time Zone Name, with its time and the phone's stated Seconds From
-  GMT), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.3.3) and
+  GMT; a row whose Time Offset (seconds) is empty is on the log's uncorrected clock, so it is
+  undated, 0.3.3), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.3.3) and
   `timezone_info` (the `Last Bootstrap Timezone` property, no time).
 - ALEAPP `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14),
   each its Timezone with its time; Device Health Services `Turbo_Battery` and `Turbo_Bluetooth`
@@ -318,9 +319,17 @@ read from each parser's query and headers at the pinned commits):
   zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
   `persist.sys.timezone`, with no fallback).
 
+iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone: each only cuts the spans
+at its time (below), and never counts as a zone or a value that cannot be read (0.3.3).
+
 Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
 or an app account's zone, a fitness app's activity zone. Samsung's ContextLog `time_zone` column
-is not read either, since its parser does not state its form.
+is not read either, since its parser does not state its form; nor ALEAPP `powerOffReset`'s
+Timezone Offset (an offset, not a zone), nor iLEAPP `Ph087UFEDdevcievaluesplist`'s TimeZone (its
+parser reads any file named device_values.plist, so nothing ties it to the phone). Samsung
+Digital Wellbeing's zone changes are read by their own change (#337). A zone artifact keyed in
+another case (`turbo_battery`) is read as its own key. A value naming a folder of the zone
+database ("America") or too long for a file name is a value that cannot be read.
 
 A powerlog row whose name does not have the offset the phone stated beside it at that time is a
 clash (0.3.3): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an

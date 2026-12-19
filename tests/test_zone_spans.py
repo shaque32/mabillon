@@ -258,7 +258,8 @@ def test_a_one_name_phone_with_a_clash_gets_no_spans(tmp_path: Path) -> None:
     lv = Lava(leapp="iLEAPP")
     for at, sec in (("2024-01-10T12:00:00Z", "-18000"), ("2024-01-11T12:00:00Z", "-21600")):
         lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": NY,
-                                      "Seconds From GMT (as stored)": sec})  # fmt: skip
+                                      "Seconds From GMT (as stored)": sec,
+                                      "Time Offset (seconds)": "0"})  # fmt: skip
     _conn, device = _import(tmp_path, lv)
     assert "zone_spans" not in device
 
@@ -272,7 +273,8 @@ def test_an_experts_zone_is_read_for_a_one_name_phone_with_a_clash(tmp_path: Pat
     lv = Lava(leapp="iLEAPP")
     for at, sec in (("2024-01-10T12:00:00Z", "-18000"), ("2024-01-11T12:00:00Z", "-21600")):
         lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": NY,
-                                      "Seconds From GMT (as stored)": sec})  # fmt: skip
+                                      "Seconds From GMT (as stored)": sec,
+                                      "Time Offset (seconds)": "0"})  # fmt: skip
     conn, device = _import(tmp_path, lv)
     assert "zone_spans" not in device
     (dev,) = conn.execute("SELECT id FROM devices").fetchone()
@@ -283,8 +285,8 @@ def test_an_experts_zone_is_read_for_a_one_name_phone_with_a_clash(tmp_path: Pat
 def test_why_a_two_zone_phone_has_no_spans_is_kept(tmp_path: Path) -> None:
     lv = Lava(leapp="iLEAPP")
     for day, z in (("01", NY), ("02", NY), ("05", CHI), ("06", CHI)):
-        lv.add("powerlogTimeZone", **{"Timestamp": f"2024-03-{day}T00:00:00Z",
-                                      "Time Zone Name": z})  # fmt: skip
+        row = {"Timestamp": f"2024-03-{day}T00:00:00Z", "Time Zone Name": z}
+        lv.add("powerlogTimeZone", **row, **{"Time Offset (seconds)": "0"})
     lv.add("timezone_info", **{"Property": "Last Bootstrap Timezone",
                                "Property Value": "Europe/London"})  # fmt: skip
     conn, device = _import(tmp_path, lv)

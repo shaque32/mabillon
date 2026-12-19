@@ -113,7 +113,8 @@ def test_a_bug_reports_other_facts_are_not_zones(tmp_path: Path) -> None:
 
 def _powerlog(lv: Lava, at: str, name: str, seconds: str) -> None:
     lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": name,
-                                  "Seconds From GMT (as stored)": seconds})  # fmt: skip
+                                  "Seconds From GMT (as stored)": seconds,
+                                  "Time Offset (seconds)": "0"})  # fmt: skip
 
 
 def test_powerlog_rows_whose_offset_fits_the_zone_set_it(tmp_path: Path) -> None:
@@ -337,3 +338,87 @@ def test_a_zone_table_the_manifest_lists_with_rows_but_the_database_lacks_is_lis
     assert _zone(conn) is None
     assert device["zone_tables_not_read"] == {"turbo_battery": "its table is not in the database"}
     assert "leapp_zone_table_not_read" in _codes(conn)
+
+
+def test_a_powerlog_row_on_the_uncorrected_clock_is_undated(tmp_path: Path) -> None:
+    # powerlog.py _corrected_utc at fb05694: with no time-offset entries the Time Offset column
+    # is empty and the time is the log's own clock (Claude review on #336)
+    lv = Lava(leapp="iLEAPP")
+    lv.add("powerlogTimeZone", **{"Timestamp": "2024-01-10T12:00:00Z", "Time Zone Name": NY,
+                                  "Seconds From GMT (as stored)": "-21600"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert device["zones_seen"][0]["first"] is None
+    assert device["zone_offset_clashes"] == {}  # not checked: no time to check it at
+    assert _zone(conn) == NY
+
+
+@pytest.mark.parametrize("key", ["turbo_battery", "TURBO_BATTERY"])
+def test_a_zone_table_keyed_in_another_case_is_read(tmp_path: Path, key: str) -> None:
+    import json
+    import zipfile
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-05T00:00:00Z", "Timezone": CHI})
+    src = lv.write_zip(tmp_path / "a.zip")
+    out = tmp_path / "p.zip"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename.endswith(".json"):
+                data = json.dumps(json.loads(data)).replace('"Turbo_Battery"', f'"{key}"').encode()
+            zout.writestr(item, data)
+    conn = _db()
+    LeappImporter(source_id="p").import_source(out, conn)
+    assert _zone(conn) is None
+    device = coverage.load(conn, "p").payload["leapp"]["device"]
+    assert [z["zone"] for z in device["zones_seen"]] == [CHI, NY]
+
+
+@pytest.mark.parametrize("value", ["America", "US", "x" * 300])
+def test_a_zone_value_naming_a_folder_or_too_long_is_not_read_and_never_stops_the_import(
+    tmp_path: Path, value: str
+) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": value})
+    lv.add("get_sms_mms", **{"Date": "2024-03-01T12:00:00Z", "Type": "Received",
+                             "Address": "+19195550100", "Body": "hi", "MSG ID": "1",
+                             "Thread ID": "1"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (1,)
+    assert device["zones_not_read"] == {value: 1}
+
+
+def test_a_ufed_device_values_zone_is_not_read(tmp_path: Path) -> None:
+    # its parser reads any file named device_values.plist, so nothing ties it to the phone
+    lv = Lava(leapp="iLEAPP")
+    lv.add("Ph087UFEDdevcievaluesplist", **{"Property": "TimeZone", "Property Value": NY})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zones_seen"] == []
+
+
+def test_a_logd_zone_change_line_cuts_spans_and_is_no_zone(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for day, z in (("01", NY), ("03", NY), ("05", CHI)):
+        lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": f"2024-03-{day}T00:00:00Z",
+                                          "Timezone": z})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-02T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-02T06:00:00Z",
+                                      "Event": "Shutdown-related log entry"})  # fmt: skip
+    _conn, device = _import(tmp_path, lv)
+    assert device["zones_not_read"] == {}
+    assert [(s["zone"], s["from"][:10], s["to"][:10]) for s in device["zone_spans"]] == [
+        (NY, "2024-03-01", "2024-03-01"), (NY, "2024-03-03", "2024-03-03"),
+        (CHI, "2024-03-05", "2024-03-05"),
+    ]  # fmt: skip
+
+
+def test_a_logd_zone_change_alone_leaves_a_one_zone_phone_its_zone(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-02T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    conn, _device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
