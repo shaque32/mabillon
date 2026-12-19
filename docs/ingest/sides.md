@@ -113,11 +113,14 @@ and the row that now decides each:
 - **TikTok clash** (a13 `Chat[151]`, 15: From says not the owner, the chat says the owner): M2,
   as before. GroupMe (every member marked not the owner) and Snapchat `Chat[157]/Messages[2]`
   stay unknown, as before.
-- **Direction lost although stated:** a13 WhatsApp `Chat[165]/Messages[1-4]` (From
-  `0@s.whatsapp.net` marked not the owner) and Wickr `Chat[135]/Messages[1]` (name-only From
-  marked not the owner, no owner named for the app): M12', unknown and listed (overseer,
-  2026-12-16: a tool may write false on every party it has not identified). ios
-  `InstantMessage[1]` (From marked the owner, no id): M11, outgoing.
+- **From marked not the owner, stored with no direction before:** a13 WhatsApp
+  `Chat[165]/Messages[1-4]` (From `0@s.whatsapp.net` marked not the owner; a WhatsApp
+  UserAccount names the owner) and Wickr `Chat[135]/Messages[1]` (name-only From marked not
+  the owner; the chat marks thisisdfir@gmail.com as the owner's): the owner is known for both
+  apps, so M12, incoming, as written (import check run 3, commit 45ffb96, read the same). Had no
+  owner been known for the app, M12' would hold them unknown and listed (overseer, 2026-12-16: a
+  tool may write false on every party it has not identified). ios `InstantMessage[1]` (From
+  marked the owner, no id): M11, outgoing.
 
 ## Calls
 
