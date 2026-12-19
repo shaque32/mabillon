@@ -18,6 +18,18 @@ The gate (a pack is dropped if any part fails):
    mutated, once with the time moved six hours and once (for a claim about who placed a call)
    with the direction flipped.
 
+Rule 3c'' (rules 0.8.0) is set aside here. SUBJECT-1 holds the TARGET LINE by a confirmed
+phone-owner stipulation, and under 0.8.0 that alone never lets code checks carry a claim
+naming SUBJECT-1: the claim waits for an expert to accept its supporting record. That rule is
+not a property of any pack, and with it every true claim and every trap would stop at
+UNPROVEN, so the gate could no longer tell a good pack from a bad one. The harness therefore
+measures what the pack's checks and guards alone would carry: confirmed phone-owner
+stipulations are left out of the verdict (the checks still read them from the case database).
+That is not what the product shows; there each such claim waits for an expert, and is
+confirmed, not checked, once one accepts its record. `decide(..., owner_rule=True)` keeps the
+stipulations, as the product does, and every report states on its face that the rule was set
+aside and how many claims code would carry with it (`owner_rule`).
+
 Layout mistakes are reported beside the gate: each plausible one (a wrong zone, a flipped
 direction map) must change some claim's verdict from the pack's own result, so the mistake
 shows. One that changes nothing is a gap in the claim set.
@@ -40,7 +52,15 @@ from pathlib import Path
 from core.audit.assumptions import instantiate
 from core.audit.checks import run_checks
 from core.audit.rules import RULE_VERSION, decide_verdict
-from core.contracts import CheckOutcome, CheckResult, Claim, ClaimStatus, Verdict
+from core.contracts import (
+    CheckOutcome,
+    CheckResult,
+    Claim,
+    ClaimStatus,
+    StipulationKind,
+    StipulationStatus,
+    Verdict,
+)
 from core.pipeline import load_stipulations
 from eval.rulepacks import carrier, reader
 from eval.rulepacks.carrier_claims import CLAIMS
@@ -82,7 +102,12 @@ def guarded(r: CheckResult, guards: tuple[Guard, ...], types: dict[str, str]) ->
 
 
 def decide(
-    claim: GoldClaim, conn: sqlite3.Connection, guards: tuple[Guard, ...], types: dict[str, str]
+    claim: GoldClaim,
+    conn: sqlite3.Connection,
+    guards: tuple[Guard, ...],
+    types: dict[str, str],
+    *,
+    owner_rule: bool = False,
 ) -> Outcome:
     c = Claim(
         id=claim.id,
@@ -93,7 +118,16 @@ def decide(
     )
     assumptions = [instantiate(c.id, t, p) for t, p in claim.assumptions]
     checks = [guarded(r, guards, types) for a in assumptions for r in run_checks(a, conn)]
-    d = decide_verdict(c, assumptions, [], checks, load_stipulations(conn), RUN_ID)
+    stipulations = load_stipulations(conn)
+    if not owner_rule:  # rule 3c'' set aside: see the module docstring
+        stipulations = [
+            s
+            for s in stipulations
+            if not (
+                s.kind is StipulationKind.DEVICE_OWNER and s.status is StipulationStatus.CONFIRMED
+            )
+        ]
+    d = decide_verdict(c, assumptions, [], checks, stipulations, RUN_ID)
     cited = tuple(
         sorted({rid for r in checks if r.id in d.cited_check_ids for rid in r.record_ids})
     )
@@ -106,10 +140,11 @@ def run_case(
     *,
     guards: tuple[Guard, ...] | None = None,
     claims: tuple[GoldClaim, ...] = CLAIMS,
+    owner_rule: bool = False,
 ) -> list[Outcome]:
     loaded = carrier.load_case(pack, layout_id)
     g = pack.guards if guards is None else guards
-    return [decide(c, loaded.conn, g, loaded.record_types) for c in claims]
+    return [decide(c, loaded.conn, g, loaded.record_types, owner_rule=owner_rule) for c in claims]
 
 
 MUTATIONS = ("time", "direction")
@@ -150,6 +185,9 @@ class Report:
     # layout mistake -> claims whose verdict it changes, and those it makes false supported
     trap_strength: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     gaps: list[str] = field(default_factory=list)
+    # rules 0.8.0: the harness sets rule 3c'' aside (module docstring); this says so, and how
+    # many claims code would carry with it
+    owner_rule: str = ""
 
     @property
     def passed(self) -> bool:
@@ -188,6 +226,14 @@ def evaluate(pack: RulePack, claims: tuple[GoldClaim, ...] = CLAIMS) -> Report:
     if rep.layout_errors or rep.template_errors:
         return rep
     by_layout = {x.id: run_case(pack, x.id, claims=claims) for x in pack.layouts}
+    with_rule = [
+        o for x in pack.layouts for o in run_case(pack, x.id, claims=claims, owner_rule=True)
+    ]
+    carried = sum(o.got is Verdict.SUPPORTED for o in with_rule)
+    rep.owner_rule = (
+        "rule 3c'' set aside (phone-owner stipulations left out of the verdict); with it, "
+        f"{carried} of {len(with_rule)} claim runs are Supported by code"
+    )
     for lid, outs in by_layout.items():
         # a wrong row carries why: the round 2 drafter gets a reference-only run's report and
         # needs the reasons (DRAFTING.md); a blind result is passed on as a count only
@@ -333,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2, sort_keys=True))
         return 0 if rep.passed else 1
     print(f"pack {rep.pack} sha256 {rep.pack_sha256[:12]} rules {rep.rule_version}")
+    print(f"  {rep.owner_rule}")
     if rep.layout_errors:
         print(f"  layouts not matching the synthetic files: {rep.layout_errors}")
     if rep.template_errors:
