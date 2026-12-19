@@ -27,6 +27,7 @@ def _db() -> sqlite3.Connection:
 
 
 def _import(tmp_path: Path, lv: Lava) -> tuple[sqlite3.Connection, dict[str, Any]]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     conn = _db()
     LeappImporter(source_id="p").import_source(lv.write_zip(tmp_path / "p.zip"), conn)
     return conn, coverage.load(conn, "p").payload["leapp"]["device"]
@@ -88,10 +89,20 @@ def test_a_bug_reports_zone_is_read_at_the_reports_time(tmp_path: Path) -> None:
     lv = Lava(leapp="ALEAPP")
     _bugreport(lv, "bugreport-a.zip", NY, "2024-03-01 15:00:00")
     _bugreport(lv, "bugreport-b.zip", NY, "2024-03-09 15:00:00")
-    conn, device = _import(tmp_path, lv)
-    assert _zone(conn) == NY
+    conn, device = _import(tmp_path / "a", lv)
     assert device["zones_seen"][0]["first"] == "2024-03-01T15:00:00Z"
     assert device["zones_seen"][0]["last"] == "2024-03-09T15:00:00Z"
+    # a zone found only in bug reports never sets the phone's zone alone: a report is often
+    # taken at extraction, after the phone may have moved to the lab's zone (Claude review)
+    assert _zone(conn) is None
+    assert device["zone_only_from_report"] is True
+    assert "leapp_zone_only_from_report" in _codes(conn)
+    assert "leapp_no_timezone" not in _codes(conn)
+    # beside another table naming the same zone, it does
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-02T00:00:00Z", "Timezone": NY})
+    conn, device = _import(tmp_path / "b", lv)
+    assert _zone(conn) == NY
+    assert device["zone_only_from_report"] is False
 
 
 def test_a_bug_report_that_records_no_zone_is_not_a_zone_or_an_unread_value(
@@ -672,3 +683,20 @@ def test_a_phone_that_changed_zone_is_not_told_one_zone_fixes_it(tmp_path: Path)
     text = " ".join(i.plain for i in s.items)
     assert "until the phone's zone is set" not in text
     assert "may misread some of them" in text
+
+
+def test_a_powerlog_zone_change_trigger_cuts_and_sets_no_one_zone(tmp_path: Path) -> None:
+    # Claude review on #336: a row PowerLog wrote on the system's zone-change notification is a
+    # change, like a logd line: the phone that moved gets no one zone
+    lv = Lava(leapp="iLEAPP")
+    for day, trigger in (("01", "kCFTimeZoneSystemTimeZoneDidChangeNotification"),
+                         ("02", "powerlog"), ("03", "powerlog")):  # fmt: skip
+        lv.add("powerlogTimeZone", **{"Timestamp": f"2024-03-{day}T00:00:00Z",
+                                      "Time Zone Name": NY, "Trigger": trigger,
+                                      "Time Offset (seconds)": "0"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["count"] == 1
+    assert device["zone_changes_logged"]["tables"] == ["powerlogtimezone"]
+    spans = device["zone_spans"]
+    assert spans == [{"zone": NY, "from": "2024-03-02T00:00:00Z", "to": "2024-03-03T00:00:00Z"}]

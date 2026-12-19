@@ -2011,6 +2011,13 @@ class ZoneSource:
     # property tables: (property, origin) of the raw value read in place of a `no_zone` value
     # of the same group, since the parser writes that sentence also for a value it cannot name
     raw_prop: tuple[str, str] | None = None
+    # (column, value): a row that holds it records the zone right after a change: it is a zone
+    # point and also a cut at its time, like a logd change line
+    change_trigger: tuple[str, str] | None = None
+    # a zone recorded only at one moment late in the phone's life (a bug report, often taken at
+    # extraction, where the phone may have changed zone to the lab's): it never sets the phone's
+    # one zone on its own
+    alone_sets_no_zone: bool = False
 
 
 # Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
@@ -2030,6 +2037,9 @@ ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
         zone="Time Zone Name",
         offset="Seconds From GMT (as stored)",
         time_needs="Time Offset (seconds)",
+        # a row PowerLog wrote on the system's zone-change notification (powerlog.py at
+        # fb05694 writes Trigger as stored; Claude review on #336)
+        change_trigger=("Trigger", "kCFTimeZoneSystemTimeZoneDidChangeNotification"),
     ),
     # Biome Device.TimeZone stream: the zone with its SEGB record time
     ("iLEAPP", "get_biomeDevTimeZone"): ZoneSource(time="SEGB Timestamp"),
@@ -2072,6 +2082,7 @@ ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
         # zone the parser does not know (bugreportDevice.py at ed1b63d): the same report's
         # getprop persist.sys.timezone row then holds the value as recorded (Claude review)
         raw_prop=("persist.sys.timezone", "getprop"),
+        alone_sets_no_zone=True,
     ),
 }
 # A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
@@ -2185,6 +2196,9 @@ def _zone_rows(
             when = _text_utc(r.get(src.time))
         else:
             when = _time(r.get(src.time)).utc
+        trig = src.change_trigger
+        if trig is not None and _text(r.get(trig[0])) == trig[1]:
+            yield CUT, when, None  # the zone changed here; the row's zone is the new one
         yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
 
 
@@ -2295,6 +2309,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     cuts: list[datetime] = []
     cuts_undated = 0
     cut_tables: set[str] = set()
+    report_tables: set[str] = set()
     found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
@@ -2330,6 +2345,8 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 tables_failed[art.table] = str(e)
                 found.append((art.table, None, None))
                 zone_rows = []
+            if src.alone_sets_no_zone:
+                report_tables.add(art.table)
             for raw, when, stated in zone_rows:
                 if raw in src.no_zone:
                     continue
@@ -2413,6 +2430,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             cut_tables.add(table)
             found.append((table, None, when))
     found_names = sorted(zones)
+    # every zone named only by a source that never sets the zone alone (a bug report)
+    only_report = bool(found_names) and all(
+        set(zones[n]["tables"]) <= report_tables for n in found_names
+    )
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
@@ -2426,9 +2447,12 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             and not tables_failed
             and not cuts
             and not cuts_undated
+            and not only_report
             else None
         ),
         "zones_seen": [zones[n] for n in found_names],
+        # a zone found only in a bug report, at its time: never the phone's one zone alone
+        "zone_only_from_report": only_report,
         "zones_not_read": dict(invalid),
         "zone_offset_clashes": dict(clashes),
         "zone_tables_not_read": tables_failed,
@@ -2489,6 +2513,7 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
         or device.get("zone_offset_clashes")
         or device.get("zone_tables_not_read")
         or device.get("zone_changes_logged")
+        or device.get("zone_only_from_report")
     ):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]

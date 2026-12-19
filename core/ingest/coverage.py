@@ -419,6 +419,22 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         )
+    elif device.get("zone_only_from_report") and seen:
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_zone_only_from_report",
+                (
+                    _t(
+                        "The phone's time zone was found only in a bug report, as it stood when "
+                        "the report was taken: "
+                        + "; ".join(span(z) for z in seen)
+                        + ". A phone may change zone to where the report was taken, so no zone "
+                        "was set." + fix
+                    ),
+                ),
+            )
+        )
     elif log := device.get("zone_change_log"):
         # core/ingest/leapp._zone_from_change_log: the log named zones but set none
         zones = list(log.get("zones") or [])

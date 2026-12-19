@@ -319,7 +319,13 @@ read from each parser's query and headers at the pinned commits):
   zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
   `persist.sys.timezone`, with no fallback). The parser prints the "none" sentence also when the
 property names a zone it does not know; the same report's getprop `persist.sys.timezone` row is
-then read as recorded (a name this reader knows, or a value it cannot read).
+then read as recorded (a name this reader knows, or a value it cannot read). A zone found only in
+bug reports never sets the phone's zone on its own (`leapp.device.zone_only_from_report`,
+`leapp_zone_only_from_report`): a report is often taken at extraction, after the phone may have
+moved to the lab's zone. Beside another table naming the same zone it counts as usual.
+A powerlog row whose Trigger is `kCFTimeZoneSystemTimeZoneDidChangeNotification` is a zone point
+and also a zone change at its time, counted and cut like a logd line; an older shape without the
+Trigger column has no such cut.
 
 iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.4). Each cuts the
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a
