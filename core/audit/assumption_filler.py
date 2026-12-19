@@ -104,6 +104,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -2479,8 +2480,8 @@ _SAME_TIME_RE = re.compile(
 # break) starts the next clause ('wrote "ok" at 9:00 p.m. at 9:10 p.m. on March 3, 2026
 # REYES called him'; Claude review and Claude duet on #303).
 _AM_PM_GOES_ON = (
-    r"\s*\(?\s*(?:on\b|in\s+the\s+(?:morning|afternoon|evening|night)\b|"
-    r"that\s+(?:day|night|morning|afternoon|evening)\b|local\b|"
+    r"\s*(?:\(\s*)?(?:(?-i:on\b|in\s+the\s+(?:morning|afternoon|evening|night)\b|"
+    r"that\s+(?:day|night|morning|afternoon|evening)\b|local\b)|"
     r"(?:eastern|central|mountain|pacific|atlantic)\b|[ecmp][sd]?t\b|utc\b|gmt\b|"
     r"(?:january|february|march|april|june|july|august|september|october|november|december|"
     r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|may(?=\s+\d)|"
@@ -2501,6 +2502,22 @@ _TIME_AS_MODIFIER_RE = re.compile(
 )
 
 
+_RANGE_JOIN_RE = re.compile(r"\s*(?:-|\u2013|\u2014|to|until|till|through|thru)\s*", re.IGNORECASE)
+_RANGE_AND_RE = re.compile(r"\s*and\s*", re.IGNORECASE)
+_BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+(?:about\s+|approximately\s+)?$", re.IGNORECASE)
+
+
+def _one_range(bare: str, first: re.Match[str], second: re.Match[str]) -> bool:
+    """Whether two clock times are the ends of one range: joined by a dash, "to", "until" or
+    "through", or by "and" after "between"."""
+    gap = bare[first.end() : second.start()]
+    if _RANGE_JOIN_RE.fullmatch(gap):
+        return True
+    return bool(_RANGE_AND_RE.fullmatch(gap)) and bool(
+        _BETWEEN_BEFORE_RE.search(bare, 0, first.start())
+    )
+
+
 def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     """Whether every clock time comes before the second act and before the end of the quoted
     message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
@@ -2514,6 +2531,15 @@ def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     for t in times:
         if quote_end <= t.start() < cut and _TIME_AS_MODIFIER_RE.search(bare, 0, t.start()):
             cut = t.start()
+            break
+    # a second clock time after the quote, in the clause, belongs to another act unless the
+    # two are one range ("from 9:00 to 9:10 p.m.", "between 9:00 and 9:10 p.m.", "9:00-9:10")
+    # ('wrote "ok" at 9:00 p.m. on March 3 at 11:40 p.m. REYES called him'; Claude duet on
+    # 2db35a0, #303)
+    after = [t for t in times if quote_end <= t.start() < cut]
+    for first, second in pairwise(after):
+        if not _one_range(bare, first, second):
+            cut = second.start()
             break
     return all(m.end() <= at for m in times) and all(
         m.end() <= cut or m.start() < quote_end for m in times

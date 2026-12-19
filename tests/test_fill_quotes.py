@@ -1583,10 +1583,35 @@ def test_an_after_phrase_without_its_own_verb_stays_one_act(text):
         'PETROV wrote "ok" at 9:00 p.m. - at 9:10 p.m. REYES called him.',
         'PETROV wrote "ok" at 9:00 p.m. 9:10 p.m. REYES called him.',
         'PETROV wrote "ok" at 9:00 p.m.\nthen at 9:10 p.m. REYES called him.',
+        # a second clock time ends the clause unless the two are one range, and "On", "In the",
+        # "That" opening a sentence end it too (Claude duet on 2db35a0)
+        'PETROV wrote "ok" at 9:00 p.m. On March 4 at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. on March 3 at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 7:00 a.m. That night at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. In the evening at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. Monday at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. EDT at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. (On March 4 at 9:10 p.m. REYES called him.)',
     ],
 )
 def test_a_comma_set_joining_word_or_a_new_sentence_is_still_another_act(text):
     assert _clock_time_of_another_act(text, AT_910, "ok")
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words"),
+    [
+        (
+            'PETROV wrote "ok" between 9:00 and 9:10 p.m. on March 3, 2026.',
+            "between 9:00 and 9:10 p.m.",
+        ),
+        ('PETROV wrote "ok" from 9:00 to 9:10 p.m. on March 3, 2026.', "from 9:00 to 9:10 p.m."),
+        ('PETROV wrote "ok" at 9:00-9:10 p.m. on March 3, 2026.', "9:00-9:10 p.m."),
+    ],
+)
+def test_two_clock_times_of_one_range_stay_the_quotes(text, range_words):
+    # the second-time cut (Claude duet on 2db35a0) never splits one range
+    assert not _clock_time_of_another_act(text, range_words, "ok")
 
 
 @pytest.mark.parametrize(

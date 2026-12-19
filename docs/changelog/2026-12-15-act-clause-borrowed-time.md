@@ -20,11 +20,16 @@
   keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
   "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
   clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
-  a zone ("EDT", "(ET)", "Eastern"), "in the evening" or "that night". A capital, a lowercase
+  a zone ("EDT", "(ET)", "Eastern"), or, in lower case only, "on", "in the evening", "that
+  night" or "local" (a sentence that opens "On" or "That night" ends the clause). Any other
   word, a dash, a bracket, a bare time or a line break after it starts the next clause
   (Claude duet on 4f5c8a9: seven wordings that kept the other act's time now refuse it). A
-  time a determiner or possessive opens ends the clause too ("to the 9:10 p.m. message PETROV
-  sent", `_TIME_AS_MODIFIER_RE`).
+  second clock time after the quote ends the clause too, unless the two are one range (joined
+  by a dash, "to", "until" or "through", or by "and" after "between"; `_one_range`): 'wrote
+  "ok" at 9:00 p.m. on March 3 at 11:40 p.m. REYES called him' keeps 11:40 for the call
+  (Claude duet on 2db35a0: seven such wordings now refuse it; three range wordings still
+  keep their time). A time a determiner or possessive opens ends the clause too ("to the
+  9:10 p.m. message PETROV sent", `_TIME_AS_MODIFIER_RE`).
   Also from the fidelity validation: a refusal reason that quotes a word code read in lower case
   now shows it as the claim writes it outside quoted words (`_as_written`), not re-cased
   ("'november'" for "November", Android 13 D106). It covers the words before a count's clause,
