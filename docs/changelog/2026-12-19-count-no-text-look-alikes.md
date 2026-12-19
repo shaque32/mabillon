@@ -9,7 +9,7 @@
   passes or fails it, so the change can only move a count to inconclusive. When such rows hold
   a count, the check's line says why: the rows "have no words beside another row with none (a
   picture or attachment alone, which may be one message stored twice)".
-- Where: PR #334 (on the v6 freeze list, validation overseer).
+- Where: main (#334, merged 2026-12-19)
 - Verified: in the cloud container, 2026-12-19. tests/test_count_look_alike.py: one picture
   message stored twice holds "at least 2" (fails before the change), rows with no words far
   apart or beside a worded row stay apart; tests/checks/test_unit.py runs the same shape
@@ -24,5 +24,4 @@
   on the checks' rows, so they cannot split such a burst.
 - Affects: capabilities (fewer code-checked counts over no-text duplicates); no privacy or
   performance effect; customer claims unchanged.
-- Status doc: pending: in the checks section, set count to 1.4.1 and add "rows with no words
-  within 2 seconds may be one message and hold a count open".
+- Status doc: applied 2026-12-19

@@ -9,7 +9,7 @@
   (eval/fidelity/plant_faults.py) gains "tool-stored time one minute off" (title and words
   moved together). Test and validation code only: no product code, display or verdict
   changes.
-- Where: branch claude/project-thread-burnig (PR pending)
+- Where: main (#331, merged 2026-12-19)
 - Verified: tests/test_fidelity_tracer.py (60; 4 new). Interim trace on main 199e05c (has #310
   and #326; free replays, $0, no model calls, cloud container, 2026-12-19): results in the PR.
 - Open: the Audit log and Activity pages (where most stored times show) are not among the

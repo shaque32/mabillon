@@ -15,7 +15,7 @@
   held-out data-gate failure in the v6 validation, before any v6 claim was written, per
   amendment 3 to the signed v6 plan (approved by Arsh 2026-12-19 08:30Z). It was built only from
   ALEAPP's public source and a synthetic fixture; no held-out package was opened.
-- Where: PR #337 (branch claude/project-thread-tuili6)
+- Where: main (#337, merged 2026-12-19)
 - Verified: tests/test_leapp.py: a log naming one zone sets it (fails on main, where the table
   is not read); empty, two zones in one row, two across rows, a value that is not a zone name,
   and a missing value each set no zone, the empty log with `leapp_no_timezone` and the others with
@@ -34,8 +34,4 @@
   (multi-zone support is a later thread's work). Version: #289, #307 and the read-twice PR also
   bump the LEAPP importer; the later lander renumbers.
 - Affects: capabilities (a Samsung Android phone with no battery-table zone can get its zone)
-- Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.2
-  (`core/ingest/leapp.py`; 0.1.0 #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299)" with
-  "iLEAPP and ALEAPP output `leapp` 0.3.3 (`core/ingest/leapp.py`; 0.1.0 #264, 0.2.0 #268, 0.3.0
-  #274, 0.3.1 #297, 0.3.2 #299, 0.3.3 #337: an ALEAPP phone with no battery-table zone takes it
-  from Samsung Digital Wellbeing's zone change log when that log names one zone only)".
+- Status doc: applied 2026-12-19
