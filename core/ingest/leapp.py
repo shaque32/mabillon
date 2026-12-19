@@ -2007,13 +2007,17 @@ def _zone(name: str | None) -> str | None:
     return name
 
 
-def _zone_from_change_log(lava: Lava) -> dict[str, Any] | None:
-    """The one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
-    else None. A change log names a zone it changed from and one it changed to, so it fails
-    closed: no zone when no log row is there, when any value in either column is missing or not
-    a zone name `_zone` reads, or when more than one zone appears across both columns."""
+def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
+    else None; what the logs read when they named a zone but set none, else None). A change log
+    names a zone it changed from and one it changed to, so it fails closed: no zone when no log
+    row is there, when any value in either column is missing or not a zone name `_zone` reads,
+    or when more than one zone appears across both columns. The second value says which (the
+    tables, every zone name read and how many values were not read), so the coverage line says
+    what was found instead of that nothing was; it never sets a zone."""
     found: dict[str, Any] | None = None
     names: set[str] = set()
+    not_read = 0
     for art in lava.artifacts:
         src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
         if src is None:
@@ -2022,8 +2026,9 @@ def _zone_from_change_log(lava: Lava) -> dict[str, Any] | None:
             for col in src[1:]:
                 name = _zone(_text(r.get(col)))
                 if name is None:
-                    return None
-                names.add(name)
+                    not_read += 1
+                else:
+                    names.add(name)
             when = _time(r.get(src[0])).utc
             if found is None:
                 found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
@@ -2034,10 +2039,14 @@ def _zone_from_change_log(lava: Lava) -> dict[str, Any] | None:
                 w = _iso(when)
                 found["first"] = min(filter(None, (found["first"], w)))
                 found["last"] = max(filter(None, (found["last"], w)))
-    if found is None or len(names) != 1:
-        return None
+    if found is None:
+        return None, None
+    if not_read or len(names) != 1:
+        log = {"tables": found["tables"], "rows": found["rows"], "zones": sorted(names),
+               "values_not_read": not_read}  # fmt: skip
+        return None, log
     found["zone"] = next(iter(names))
-    return found
+    return found, None
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2083,9 +2092,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    change_log: dict[str, Any] | None = None
     if not zones and not invalid:
         # no zone source recorded any value: a change log that names one zone only gives it
-        logged = _zone_from_change_log(lava)
+        logged, change_log = _zone_from_change_log(lava)
         if logged is not None:
             zones[logged["zone"]] = logged
     found = sorted(zones)
@@ -2093,13 +2103,18 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
-    return {
+    facts = {
         "timezone": found[0] if len(found) == 1 and not invalid else None,
         "zones_seen": [zones[n] for n in found],
         "zones_not_read": dict(invalid),
         "os_version": os_version,
         "os_version_table": os_from,
     }
+    if change_log is not None:
+        # a change log that named zones but set none, for the coverage line only: it is never
+        # in zones_seen, so _one_clock never reads it
+        facts["zone_change_log"] = change_log
+    return facts
 
 
 def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:

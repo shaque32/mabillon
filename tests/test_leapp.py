@@ -2491,12 +2491,14 @@ _SAMSUNG = "samsung_wellbeing_timezone"
 
 def _samsung_zone(tmp_path: Path, rows: list[tuple[str, str | None, str | None]], **extra) -> tuple:  # noqa: ANN003
     """(the device's zone, its zones_seen, the coverage notice codes) for the Android fixture
-    with these zone change rows (time, previous zone, new zone) and any other tables given."""
+    with these zone change rows (time, previous zone, new zone) and any other tables given.
+    With full=True: (zone, the whole device payload, the codes, the notice text)."""
     lv = _android()
     for when, prev, new in rows:
         lv.add(_SAMSUNG, **{"Timestamp": when, "Previous Timezone": prev, "New Timezone": new})
     for key, values in extra.items():
-        lv.add(key, **values)
+        if key != "full":
+            lv.add(key, **values)
     tmp_path.mkdir(parents=True, exist_ok=True)
     conn = _db()
     LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "s.zip"), conn)
@@ -2504,7 +2506,11 @@ def _samsung_zone(tmp_path: Path, rows: list[tuple[str, str | None, str | None]]
     device = coverage.load(conn, "and").payload["leapp"]["device"]
     s = coverage.summary(conn, "and")
     assert s is not None
-    return zone, device["zones_seen"], {i.code for i in s.items if "timezone" in i.code}
+    codes = {i.code for i in s.items if "timezone" in i.code or "zone_change" in i.code}
+    if not extra.get("full"):
+        return zone, device["zones_seen"], codes
+    lines = [i for i in s.items if i.code in codes]
+    return zone, device, codes, " ".join(i.plain for i in lines)
 
 
 def test_a_samsung_zone_change_log_naming_one_zone_gives_the_phone_its_zone(
@@ -2525,22 +2531,66 @@ def test_a_samsung_zone_change_log_naming_one_zone_gives_the_phone_its_zone(
     assert codes == {"leapp_timezone"}
 
 
+def test_an_empty_samsung_zone_change_log_keeps_the_no_zone_notice(tmp_path: Path) -> None:
+    zone, device, codes, _ = _samsung_zone(tmp_path, [], full=True)
+    assert (zone, device["zones_seen"], codes) == (None, [], {"leapp_no_timezone"})
+    assert "zone_change_log" not in device
+
+
+_NY, _CHI, _TOKYO = "America/New_York", "America/Chicago", "Asia/Tokyo"
+
+
 @pytest.mark.parametrize(
-    "rows",
+    ("rows", "zones", "not_read", "words"),
     [
-        [],  # an empty log
-        [("2024-03-01T00:00:00Z", "America/Chicago", "America/New_York")],  # two zones
-        [("2024-03-01T00:00:00Z", "America/New_York", "America/New_York"),
-         ("2024-03-02T00:00:00Z", "America/New_York", "Asia/Tokyo")],  # two across rows
-        [("2024-03-01T00:00:00Z", "America/New_York", "GMT-05:00")],  # not a zone name
-        [("2024-03-01T00:00:00Z", "America/New_York", None)],  # a value missing
+        ([("2024-03-01T00:00:00Z", _CHI, _NY)], [_CHI, _NY], 0,
+         "names 2 zones (America/Chicago, America/New_York)."),  # two zones in a row
+        ([("2024-03-01T00:00:00Z", _NY, _NY), ("2024-03-02T00:00:00Z", _NY, _TOKYO)],
+         [_NY, _TOKYO], 0, "names 2 zones (America/New_York, Asia/Tokyo)."),  # across rows
+        ([("2024-03-01T00:00:00Z", _NY, "GMT-05:00")], [_NY], 1,
+         "names the zone America/New_York, and 1 value in it is missing or not a zone name"),
+        ([("2024-03-01T00:00:00Z", _NY, None)], [_NY], 1,
+         "names the zone America/New_York, and 1 value in it is missing"),  # a value missing
+        ([("2024-03-01T00:00:00Z", None, "GMT-05:00")], [], 2,
+         "names no zone name this reader knows, and 2 values in it are missing"),
     ],
 )  # fmt: skip
-def test_a_samsung_zone_change_log_fails_closed(tmp_path: Path, rows: list) -> None:  # type: ignore[type-arg]
-    # A change log that is empty, names two zones, or holds a value that is not a zone name sets
-    # no zone, with the notice a phone with no zone gets today.
-    zone, seen, codes = _samsung_zone(tmp_path, rows)
-    assert (zone, seen, codes) == (None, [], {"leapp_no_timezone"})
+def test_a_samsung_zone_change_log_fails_closed(
+    tmp_path: Path,
+    rows: list,  # type: ignore[type-arg]
+    zones: list[str],
+    not_read: int,
+    words: str,
+) -> None:
+    # A change log that names two zones, or holds a value that is missing or not a zone name, sets
+    # no zone. Its notice says what the log named instead of that no zone was found; the stored
+    # zone, zones_seen and zones_not_read are what they are with no log at all.
+    zone, device, codes, text = _samsung_zone(tmp_path, rows, full=True)
+    assert (zone, device["zones_seen"], device["zones_not_read"]) == (None, [], {})
+    assert codes == {"leapp_zone_change_log_not_used"}
+    assert device["zone_change_log"] == {
+        "tables": [_SAMSUNG], "rows": len(rows), "zones": zones, "values_not_read": not_read,
+    }  # fmt: skip
+    assert words in text
+    assert "No time zone for the phone was found" not in text
+
+
+def test_two_names_for_one_clock_in_the_samsung_log_still_set_no_zone(tmp_path: Path) -> None:
+    # Asia/Calcutta and Asia/Kolkata are one clock, but the log's rule is one NAME: the same-clock
+    # rule (_one_clock) reads zones_seen only, and the log's names never enter it.
+    rows = [("2024-03-01T00:00:00Z", "Asia/Calcutta", "Asia/Kolkata")]
+    zone, device, codes, text = _samsung_zone(tmp_path, rows, full=True)
+    assert (zone, device["zones_seen"], device["zones_not_read"]) == (None, [], {})
+    assert codes == {"leapp_zone_change_log_not_used"}
+    assert device["zone_change_log"]["zones"] == ["Asia/Calcutta", "Asia/Kolkata"]
+    assert "2 zones (Asia/Calcutta, Asia/Kolkata)" in text
+
+
+def test_a_phone_given_its_zone_by_the_samsung_log_has_no_change_log_note(tmp_path: Path) -> None:
+    rows = [("2024-03-01T00:00:00Z", _NY, _NY)]
+    zone, device, codes, _ = _samsung_zone(tmp_path, rows, full=True)
+    assert (zone, codes) == (_NY, {"leapp_timezone"})
+    assert "zone_change_log" not in device
 
 
 def test_a_zone_from_the_zone_tables_is_not_changed_by_the_samsung_log(tmp_path: Path) -> None:

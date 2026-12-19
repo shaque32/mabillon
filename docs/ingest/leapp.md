@@ -325,8 +325,10 @@ output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Cha
 give the zone. A change log names the zone it changed from and the zone it changed to, so it
 fails closed: the zone is set only when every value in both columns, over every row, is a zone
 name the standard library knows and they are all one zone. An empty log, a missing or unknown
-value, or two zones anywhere in it sets no zone, and the phone gets the attention item a phone
-with no zone gets. A phone whose tables above recorded a zone value, readable or not, never
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
 reads the log, and the log never joins the several-names check below. When it gives the zone,
 `zones_seen` holds its one entry (rows, first and last time, table).
 
