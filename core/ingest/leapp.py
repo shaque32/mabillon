@@ -2307,6 +2307,21 @@ def _change_log_rows(
         )
 
 
+def _one_clock_at(names: set[str | None], when: datetime | None) -> bool:
+    """True when the names are one zone, or (for a dated row) one clock from a day before
+    `when` to a day after; a name that could not be read is never one clock with anything."""
+    if None in names:
+        return False
+    if len(names) == 1:
+        return True
+    if when is None:
+        return False
+    try:
+        return same_clock(sorted(n for n in names if n), when - _DAY, when + _DAY)
+    except OverflowError:  # a row at the very edge of the calendar
+        return False
+
+
 def device_facts(lava: Lava) -> dict[str, Any]:
     """The phone's time zone and OS as LEAPP's device tables state them. The zone is set only
     when every zone the phone recorded is the same one; a phone that recorded two or more gets
@@ -2409,13 +2424,15 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             tables_failed[t["name"]] = "the manifest names no table for it"
             found.append((t["name"], None, None))
     change_log: dict[str, Any] | None = None
-    log_names = {n for _t, _w, *names in log_rows for n in names}
-    # A log whose every value reads as one zone, the one the zone tables name (or with no zone
-    # table naming any), says no more than that zone; any other log row is a change of zone at
-    # its time, cut like a logd line, so a travelling phone's spans never run over a trip its
-    # log records (Claude review on #336).
-    one_zone_log = len(log_names) == 1 and None not in log_names
-    log_changed = bool(log_rows) and not (one_zone_log and (not zones or set(zones) == log_names))
+    # A log row whose names, with every zone the tables name, are one clock around its time (one
+    # zone, or a tzdata rename such as Asia/Calcutta and Asia/Kolkata) says no more than that
+    # zone; any other log row is a change of zone at its time, cut like a logd line, so a
+    # travelling phone's spans never run over a trip its log records (Claude review on #336).
+    table_zones = set(zones)
+    change_rows = [
+        row for row in log_rows if not _one_clock_at({row[2], row[3], *table_zones}, row[1])
+    ]
+    log_changed = bool(change_rows)
     logged, change_log = _zone_from_change_log(log_rows)
     if logged is not None and not zones:
         # no zone source named a zone: a change log that names one zone only gives it, unless
@@ -2437,7 +2454,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     elif zones:
         change_log = None  # beside the tables' own zones the log is read as changes only
     if log_changed and (zones or invalid):
-        for table, when, *_names in log_rows:
+        for table, when, *_names in change_rows:
             if when is not None:
                 cuts.append(when)
             else:

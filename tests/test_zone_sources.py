@@ -734,3 +734,18 @@ def test_a_powerlog_change_row_with_no_zone_name_still_cuts(tmp_path: Path) -> N
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) is None
     assert device["zone_changes_logged"]["count"] == 1
+
+
+def test_a_change_log_renaming_the_tables_zone_is_no_change(tmp_path: Path) -> None:
+    # Claude review on #336: a tzdata rename in the log (Asia/Calcutta -> Asia/Kolkata) beside
+    # tables naming Asia/Kolkata is one clock, not a change: the phone keeps its zone
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_battery_usage_v9", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "Asia/Kolkata"}
+    )
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": "Asia/Calcutta",
+           "New Timezone": "Asia/Kolkata"}  # fmt: skip
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == "Asia/Kolkata"
+    assert device["zone_changes_logged"] is None
