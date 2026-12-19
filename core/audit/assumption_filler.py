@@ -4746,7 +4746,8 @@ _CALL_DIRECTION_WORDS = frozenset(
 )
 # A side's own call ("ORLOV's call", "his call at 9:10 p.m.", "ORLOV's 9:05 p.m. phone call",
 # up to five words of any kind between, none of them "call") or a call "by" a side says who
-# placed it as well; "their call" (both sides') and the phone's call log do not.
+# placed it as well, and so does "whose call" ("ORLOV, whose call"; Claude duet on 628ede1);
+# "their call" (both sides') and the phone's call log do not.
 # A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
 # one that ends its clause ("the call was REYES's"), or any possessive a punctuation mark or
 # the end follows, wherever it stands ("A 9:05 p.m. call, ORLOV's, with DIAZ"; overseer probe
@@ -4755,7 +4756,7 @@ _CALL_DIRECTION_WORDS = frozenset(
 # (Claude review on #312).
 _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
-    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our))\s+(?:(?!calls?\b)\S+\s+){0,5}?"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+(?:(?!calls?\b)\S+\s+){0,5}?"
     r"calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
     r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
@@ -4857,7 +4858,7 @@ _CALL_FREE_WORDS = frozenset(
     "recorded records roughly s saturday sec second seconds secs send sending sends sent sep "
     "sept september service since standard sunday telephone text texted texting that the their "
     "them then these they this those thread through thursday till time tuesday under until user "
-    "username users utc was wednesday were which who whom whose with write writes writing "
+    "username users utc was wednesday were which who whom with write writes writing "
     "written wrote zone".split()
 )
 # The words that may stand right beside a side in a call claim beside a call row with no caller

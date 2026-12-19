@@ -120,6 +120,9 @@ PROBE = {
     "OVER_TO": f"A call over to DIAZ was {_AT}.",
     "UNTO": f"A call unto DIAZ was {_AT}.",
     "TOWARD": f"A call toward DIAZ was {_AT}.",
+    # Claude duet on 628ede1: "whose call" is a side's own call
+    "WHOSE_ONE": f"ORLOV is the one whose call with DIAZ was {_AT}.",
+    "WHOSE_COMMA": f"ORLOV, whose phone call with DIAZ was {_AT}.",
 }
 # overseer probe run 4 on 0fa1047: a word beside a side that is not a neutral link; some are
 # refused outright (no assumption made), the rest keep an event
@@ -274,6 +277,8 @@ def test_the_direction_free_list_is_closed():
     assert not f._CALL_FREE_WORDS & {"by", "of", "his", "her", "him", "he", "she", "own", "caller"}
     # words that can name who received the call (Claude duet on be8aeb3)
     assert not f._CALL_FREE_WORDS & {"into", "onto", "for", "unto", "toward", "towards"}
+    # a relative pronoun that owns the call (Claude duet on 628ede1)
+    assert "whose" not in f._CALL_FREE_WORDS
     # "for" stays plain only before a length
     assert f._DIRECTION_FREE_CALL_RE.search("they spoke for about two minutes")
     assert not f._DIRECTION_FREE_CALL_RE.search("a call for DIAZ at 9 p.m.")
@@ -381,3 +386,16 @@ def test_a_span_word_is_read_only_inside_the_kept_window(case03):
         (f"ORLOV and DIAZ spoke on the phone {_AT}, since then nightly.", "since"),
     ):
         assert word in f.unread_words(text, [_AT.removeprefix("at ")], {"call"}), text
+
+
+def test_message_verbs_are_plain_only_beside_a_row_that_reads_messages(case03):
+    # Claude duet on 628ede1: a quote or message-count row reads a message's verbs; beside
+    # call rows alone they are words no check reads
+    f = LocalAssumptionFiller(FakeModel(json.dumps({"assumptions": []})), case03, template=DRAFT)
+    text = f'"On my way" was texted between ORLOV and DIAZ, who spoke by phone {_AT}.'
+    raws = [_AT.removeprefix("at ")]
+    assert "texted" in f.unread_words(text, raws, {"call"})
+    assert "texted" not in f.unread_words(text, raws, {"call", "message"})
+    # a message verb right beside a side is still held by the side-link rule
+    beside = f'ORLOV texted DIAZ "on my way" and they spoke by phone {_AT}.'
+    assert "texted" in f.unread_words(beside, raws, {"call", "message"})

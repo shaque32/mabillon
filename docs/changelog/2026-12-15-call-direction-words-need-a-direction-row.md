@@ -58,6 +58,15 @@
     row. Never plain, so they already kept an event: returned, back, missed, declined,
     rejected, tried, attempted, reached, got, took, picked (up), voicemail, left, hung (up),
     ended, failed, unanswered.
+  - Relative pronouns and side nouns (Claude duet on 628ede1): "whose" is off the list and
+    read as a possessive ("ORLOV, whose call with DIAZ" and "the one whose call" passed on the
+    time row alone). A pass over the rest: who, whom, which, that, one, line and contact stay,
+    since none owns the call, and a verb or preposition right beside a side is held by the
+    side-link rule (`_unlinked_side_words`) whatever word it follows. Twelve relative-pronoun
+    wordings run on case03: all hold but "ORLOV was the one that had the call with DIAZ",
+    which says nothing of who placed it. Two tests (both fail on 628ede1), the closed-list test
+    pins "whose", and one test pins a message row reading the message verbs. Free replay (663
+    claims) against 628ede1: no change; `make eval` the same.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -177,7 +186,9 @@
 - Status doc: pending: in the assumption filler section, change "filler 19" to "filler 20" and
   add "beside a call row with no caller row, words that say which way the call went keep a
   core event (an expert carries the direction); beside such a row only a closed list of
-  direction-free words may stand (`_CALL_FREE_WORDS`)". In "Merge gate (model-free, `make eval`)",
+  direction-free words may stand (`_CALL_FREE_WORDS`), and a word beside a side must be a
+  neutral link; in every claim, a length unit with no number, a bare "second" and a span word
+  (until, through, since) outside the kept window are words no check reads". In "Merge gate (model-free, `make eval`)",
   after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
   with no expert, report only (not gated); case03 reports 3 false supported (C03, C04, C17),
   case04 to case06 0."
