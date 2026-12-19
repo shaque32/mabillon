@@ -89,6 +89,8 @@ HEADERS: dict[str, tuple[Header, ...]] = {
         "Battery Health (existing interpretation)", "Drain Type",
     ),
     "usagestatsVersion": ("Property", "Property Value"),
+    # ALEAPP swellbeing.py at ed1b63d: Samsung Digital Wellbeing's zone change log
+    "samsung_wellbeing_timezone": (("Timestamp", "datetime"), "Previous Timezone", "New Timezone"),
     # chat apps, read through LEAPP's conversation view
     "whatsAppMessages": (
         ("Timestamp", "datetime"), "Direction", "From ID", "Chat Name", "Message",
@@ -183,6 +185,10 @@ NAMES = {
         "Settings Services - Battery Usages v9 - Battery States",
     ),
     "usagestatsVersion": ("Device Information", "OS Version"),
+    "samsung_wellbeing_timezone": (
+        "Digital Wellbeing",
+        "Samsung Digital Wellbeing - Timezone Changes",
+    ),
     "whatsAppMessages": ("WhatsApp", "WhatsApp - Messages"),
     "instagramDirectMessages": ("Instagram", "Instagram - Direct Messages"),
     "get_telegramMessages": ("Telegram", "Telegram - Messages"),
