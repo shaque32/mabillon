@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from core.audit._llm_json import prompt_body
 from core.claims.extract import CLAIMS_SCHEMA, LocalClaimExtractor
 from core.contracts import ClaimExtractor, ClaimStatus, ClaimType, GovDocParagraph
@@ -362,3 +364,92 @@ def test_a_quote_cut_from_a_contraction_is_dropped_and_contractions_are_checked(
     )
     assert [c.text for c in ex.extract([para])] == kept
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3
+
+
+# ---------------------------------------------------------------- Claude duet review of 1c36772
+
+EDGES = NAMED.model_copy(
+    update={
+        "id": "para:gd1:13",
+        "text": '13. At 9:14 p.m. PETROV sent REYES a message from Phone B reading "the price is '
+        "non-negotiable, no-show means no deal, I can’t, well—known, 2023–24, and/or v2.1, "
+        'my_bad ok...yes".',
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "negotiable",  # hyphen
+        "the price is non",
+        "show means no deal",
+        "I can",  # apostrophe
+        "t",
+        "known",  # em dash
+        "well",
+        "24",  # en dash
+        "or",  # slash
+        "and",
+        "v2",  # period between alphanumerics
+        "1",
+        "my",  # underscore
+        "bad",
+    ],
+)
+def test_a_quote_joined_to_a_longer_word_on_either_side_is_dropped(quote):
+    """The class, not one edge (Claude duet review on 1c36772): a quote matches only where
+    neither side is joined to a longer word by a letter, digit, underscore, apostrophe, hyphen
+    or dash, or a period or slash between alphanumerics."""
+    ex, _ = extractor(_claims(f'PETROV sent REYES a message reading "{quote}" at 9:14 p.m.'))
+    assert ex.extract([EDGES]) == []
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "non-negotiable",
+        "no-show means no deal",
+        "I can’t",
+        "well—known",
+        "2023–24",
+        "and/or v2.1",
+        "my_bad",
+        "ok",  # an ellipsis is not a joiner: no word character on its far side
+        "yes",
+        "the price is non-negotiable",
+    ],
+)
+def test_a_quote_of_whole_words_is_kept(quote):
+    claim = f'PETROV sent REYES a message reading "{quote}" at 9:14 p.m.'
+    ex, _ = extractor(_claims(claim))
+    assert [c.text for c in ex.extract([EDGES])] == [claim]
+    assert ex.drops == []
+
+
+def test_a_wrong_phone_letter_or_item_number_is_dropped():
+    """A one-letter label was never checked ("Phone C" against "Phone B"), and a label's
+    number is checked with its label (Claude duet review on 1c36772)."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:14",
+            "text": "14. At 9:14 p.m. PETROV sent REYES a message from Phone B and Item 1.",
+        }
+    )
+    kept = [
+        "PETROV sent REYES a message from Phone B at 9:14 p.m.",
+        "PETROV sent REYES a message from Item 1 at 9:14 p.m.",
+    ]
+    ex, _ = extractor(
+        _claims(
+            "PETROV sent REYES a message from Phone C at 9:14 p.m.",
+            "PETROV sent REYES a message from Item 2 at 9:14 p.m.",
+            *kept,
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == kept
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['Phone C']",
+        "name not in paragraph: ['Item 2']",
+    ]

@@ -40,9 +40,16 @@
   word, so a quote cut from a contraction ("I can" from "I can't") is dropped, and a
   single-quoted span holding a contraction ('I don't get it') is now found and checked; on the
   same 1,026 proposals the quote check drops 0 and the name check the same 4.
+  After the third Claude duet review, the quote rule covers the whole class: a quote matches
+  only where neither side joins a longer word through a letter, digit, underscore, combining
+  mark, apostrophe, hyphen or dash, or a period or slash between alphanumerics ("negotiable"
+  from "non-negotiable", "or" from "and/or"). The name check now checks a one-letter label with
+  the word before it ("Phone C" against "Phone B") and a short number with its device or item
+  label ("Item 2" against "Item 1"). On the same 1,026 proposals: quote drops 0, name drops the
+  same 4.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 90 passed,
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 115 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
   kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.
@@ -50,7 +57,9 @@
   the eval's scored path). No model call, $0. Cloud container, Linux x86_64, 2026-12-15.
 - Open: the name check reads only words with an upper-case letter, so an invented lower-case
   app name or handle without "@" ("via signal from dave"), or a name in a script with no letter
-  case, is not checked (Claude duet and Grok notes; follow-up after the re-measure). Unmeasured: v1.1 has not been run on any document; whether it meets bars B1-B6 is
+  case, is not checked; it compares case-insensitively, so "Signal" passes against "a weak
+  signal"; a number after a device word that is not a label ("called the phone 3 times") is
+  read as a label and dropped unless the paragraph writes it (safe side) (Claude duet and Grok notes; follow-up after the re-measure). Unmeasured: v1.1 has not been run on any document; whether it meets bars B1-B6 is
   measured once, on the sealed re-measure set, after the reader fix (#300) and the Accept all
   guard (#301) merge, with Arsh's separate spend OK. case03-06 are spent for B3-B6. The guard
   (#301) stays the code-side protection whatever the prompt does. Wording caveats from the

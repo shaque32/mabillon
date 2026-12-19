@@ -46,7 +46,9 @@ _TYPES = [t.value for t in ClaimType]
 
 
 _CLAIM_QUOTE = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
-_APOSTROPHES = str.maketrans({"’": "'", "‘": "'"})
+_APOSTROPHES = str.maketrans(
+    {"’": "'", "‘": "'", "ʼ": "'", "′": "'", "\u2010": "-", "\u2011": "-", "\u00ad": "-"}
+)
 
 
 def _plain(s: str) -> str:
@@ -63,9 +65,43 @@ _SINGLE_QUOTE = re.compile(
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
 
 
+# Characters that make a quote's edge part of a longer word in the paragraph (Claude duet
+# reviews on #305: "no" in "not now", "I can" in "I can't", "negotiable" in "non-negotiable"):
+# a word character or combining mark always; an apostrophe, hyphen or dash, period or slash
+# only when a word character sits on its far side ("can't", "no-show", "well—known", "p.m",
+# "and/or"). A quote matches only where neither side of it joins a word.
+_JOINERS = frozenset("'`´-‒–—―./\\")
+
+
+def _wordish(c: str) -> bool:
+    return c.isalnum() or c == "_" or unicodedata.category(c).startswith("M")
+
+
+def _joins(para: str, at: int, away: int) -> bool:
+    """True if the paragraph character at `at` (just outside a quote) joins the quote's edge
+    to a longer word; `away` is -1 on the left side, +1 on the right."""
+    if not 0 <= at < len(para):
+        return False
+    c = para[at]
+    if _wordish(c):
+        return True
+    far = at + away
+    return c in _JOINERS and 0 <= far < len(para) and _wordish(para[far])
+
+
+def _whole_at(para: str, start: int, length: int) -> bool:
+    """True if para[start:start + length] stands as whole words: an edge of the quote that is
+    a word character is not joined to a longer word on that side."""
+    end = start + length
+    head = _wordish(para[start]) and _joins(para, start - 1, -1)
+    tail = _wordish(para[end - 1]) and _joins(para, end, +1)
+    return not head and not tail
+
+
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every quoted span in the claim appears in the paragraph character for character
-    and as whole words, never as the inside of a longer word (line breaks, spacing and
+    and as whole words, never as the inside of a longer word joined by an apostrophe, hyphen,
+    dash, period or slash (`_whole_at`) (line breaks, spacing and
     apostrophe style aside, and the case of its first letter, which a claim opening on the
     quote capitalizes): a claim never quotes words the document did not write. Double quotes
     must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
@@ -73,15 +109,11 @@ def quotes_in(text: str, paragraph: str) -> bool:
     para = _plain(paragraph)
 
     def found(q: str) -> bool:
-        # whole words only: "no" is not in "not now", "ok" is not in "okay" (Claude duet
-        # review on #305); an edge that is not a letter or digit needs no boundary
-        def at_word_edges(v: str) -> bool:
-            # an apostrophe between letters joins a word: "I can" is not in "I can't"
-            head = r"(?<!\w)(?<!\w')" if v[:1].isalnum() or v[:1] == "_" else ""
-            tail = r"(?!\w|'\w)" if v[-1:].isalnum() or v[-1:] == "_" else ""
-            return re.search(head + re.escape(v) + tail, para) is not None
-
-        return at_word_edges(q) or at_word_edges(q[:1].swapcase() + q[1:])
+        return any(
+            _whole_at(para, i, len(v))
+            for v in dict.fromkeys((q, q[:1].swapcase() + q[1:]))
+            for i in (m.start() for m in re.finditer(f"(?={re.escape(v)})", para))
+        )
 
     if len(_DOUBLE_MARKS.findall(text)) % 2:
         return False
@@ -106,6 +138,24 @@ _OPENERS = frozenset(
 )
 
 
+# a device or item label with a short number ("Item 2", "Phone 1", "Exhibit 12"): the
+# number is checked with its label, so "Item 2" is not matched by a paragraph's "Item 1 ... 2"
+_LABELED_NUMBER = re.compile(
+    r"(?<![\w-])((?i:phone|item|device|exhibit|handset|tablet|laptop|computer|sim|line|"
+    r"target|subject|cell|mobile|telephone)s?)[\s-]*(\d{1,2})(?![\w]|[-.:/,]\d)"
+)
+
+
+def _label_written(label: str, mark: str, para: str) -> bool:
+    """True if the casefolded paragraph writes the label and its letter or number together
+    ("Phone C", "phone-C", "Item 2"), as whole words."""
+    lab = re.escape(_plain(label).casefold())
+    return (
+        re.search(rf"(?<![\w-]){lab}[\s-]*{re.escape(mark.casefold())}(?![\w]|-\w)", para)
+        is not None
+    )
+
+
 def names_not_in(text: str, paragraph: str) -> list[str]:
     """The names a claim writes that its paragraph does not: handles, email addresses,
     underscore accounts and file names (every account or file anchor the Accept all guard
@@ -115,7 +165,8 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
     compared case-insensitively with spacing folded; quoted words are left to quotes_in. A
     claim never names a party, account, app or file the document did not write (Grok review
     of #305, rounds 1 and 2: an invented name passed extraction and the Accept all guard)."""
-    para = _plain(unicodedata.normalize("NFKC", paragraph)).casefold()
+    plain = _plain(unicodedata.normalize("NFKC", paragraph))
+    para = plain.casefold()
     text = unicodedata.normalize("NFKC", text)
     rest = _SINGLE_QUOTE.sub(" ", _CLAIM_QUOTE.sub(" ", text))
 
@@ -134,9 +185,25 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
             if not guard._labels_only(m.group(0)) and not written(m.group(0)):
                 out.append(m.group(0))
         rest = pat.sub(lambda m: m.group(0) if guard._labels_only(m.group(0)) else " ", rest)
+    for m in _LABELED_NUMBER.finditer(rest):
+        if not _label_written(m.group(1), m.group(2), para):
+            out.append(f"{m.group(1)} {m.group(2)}")
     for m in _WORD.finditer(rest):
         word = re.sub(r"['’]s$", "", m.group(0)).rstrip(".")
-        if len(word) < 2 or not any(ch.isupper() for ch in word):
+        if not any(ch.isupper() for ch in word):
+            continue
+        if len(word) == 1:
+            # a one-letter label ("Phone C", "Item B") is checked with the word before it, so
+            # a wrong letter is never matched by the article "a" or another phone's letter
+            # (Claude duet review on 1c36772); "I" and a sentence-opening "A" are words
+            if word == "I" or (word == "A" and _SENTENCE_START.search(rest[: m.start()])):
+                continue
+            before = re.search(r"([^\W\d_][\w'’-]*)[\s-]+$", rest[: m.start()])
+            if before is None:
+                if not re.search(rf"(?<!\w){word}(?!\w)", plain):
+                    out.append(word)
+            elif not _label_written(before.group(1), word, para):
+                out.append(f"{before.group(1)} {word}")
             continue
         if word.casefold() in _OPENERS and _SENTENCE_START.search(rest[: m.start()]):
             continue
