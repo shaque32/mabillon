@@ -281,6 +281,9 @@ class App:
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._added: str | None = None
+        # the claims whose verdict the last re-run changed, for the next page only, so their
+        # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
+        self._changed: tuple[str, frozenset[str]] | None = None
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
@@ -595,6 +598,12 @@ class App:
 
     def _page(self) -> pages.Page:
         flash, self.flash = self.flash, None
+        marked, self._changed = self._changed, None
+        changed = (
+            marked[1]
+            if marked is not None and self.case is not None and marked[0] == str(self.case.db)
+            else frozenset()
+        )
         notice, busy = "", False
         job = self._job()
         if job is not None and job.running:
@@ -620,6 +629,7 @@ class App:
             case_key="" if self.case is None else _case_key(self.case),
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
+            changed=changed,
         )
 
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:
@@ -1896,8 +1906,18 @@ class App:
         )
 
     def _redecide(self, conn: sqlite3.Connection) -> str:
+        before = _shown_verdicts(conn)
         result = redecide(conn, self.actor)
         msg = f"Verdicts re-run with the rules ({len(result.decisions)} claims)."
+        after = _shown_verdicts(conn)
+        # a claim the re-run left out (edited or added since the audit) was not decided again:
+        # its status moves to not audited, which is no verdict change
+        changed = (
+            frozenset(cid for cid, label in after.items() if before.get(cid) != label)
+            - set(result.skipped)
+            if before is not None and after is not None
+            else frozenset()
+        )
         if result.carried:
             n = len(result.carried)
             msg += f" Your verdict decision{'s' if n > 1 else ''} on {n} unchanged claim" + (
@@ -1912,6 +1932,14 @@ class App:
             )
         if result.skipped:
             msg += " Needs a full audit: " + ", ".join(claim_names(conn, result.skipped)) + "."
+        if changed - set(result.lapsed):  # in words too: the row's mark fades
+            msg += (
+                " Verdict changed on "
+                + ", ".join(claim_names(conn, sorted(changed - set(result.lapsed))))
+                + "."
+            )
+        if changed and self.case is not None:
+            self._changed = (str(self.case.db), changed)
         return msg
 
     # -- help and the bug report
@@ -2046,6 +2074,17 @@ class App:
             message.encode("utf-8"),
             [("Content-Type", "text/plain; charset=utf-8"), *self._security_headers()],
         )
+
+
+def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
+    """Each claim's status as the screen shows it, to tell which ones a verdict re-run changed.
+    None when the statuses cannot be read (the stored verdicts the re-run repairs, or any other
+    error): nothing is marked then. The mark is best effort, so a failure here never blocks a
+    re-run or makes one that committed read as not run."""
+    try:
+        return {st.claim.id: st.label for st in claim_states_now(conn)}
+    except Exception:  # noqa: BLE001 - only the mark is lost
+        return None
 
 
 def _chain_problem(case: cases.Case) -> str | None:
