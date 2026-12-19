@@ -123,6 +123,13 @@ PROBE = {
     # Claude duet on 628ede1: "whose call" is a side's own call
     "WHOSE_ONE": f"ORLOV is the one whose call with DIAZ was {_AT}.",
     "WHOSE_COMMA": f"ORLOV, whose phone call with DIAZ was {_AT}.",
+    # Claude duet on 162406d: a call verb with a word between it and a device side, and
+    # overseer run 11: a call verb after a subject that is no side
+    "ALSO_PHONES_WHOM": f"The call {_AT} was with DIAZ, whom Item 1 also phones.",
+    "ALSO_PHONES_WHO": f"The call {_AT} was with DIAZ, who Item 1 also phones.",
+    "WHOM_THE_USER_PHONES": f"A call {_AT} was with DIAZ, whom the user phones.",
+    "WHOM_THE_OWNER_CALLS": f"The call {_AT} was with DIAZ, whom the owner also calls.",
+    "WHOM_THEY_DM": f"The call {_AT} was with DIAZ, whom they dm.",
 }
 # overseer probe run 4 on 0fa1047: a word beside a side that is not a neutral link; some are
 # refused outright (no assumption made), the rest keep an event
@@ -158,6 +165,9 @@ FREE = {
     "ON_THE_PHONE": f"ORLOV and DIAZ spoke on the phone {_AT}.",
     "THEY_SPOKE": f"ORLOV and DIAZ had a call {_AT} (EDT); they spoke by telephone.",
     "HAD_A_CALL_WITH": f"ORLOV had a call with DIAZ {_AT}.",
+    # a device side's own neutral words: where its records are, and that it keeps them
+    "DEVICE_LOGGED": f"Item 1 logged a call with DIAZ {_AT}.",
+    "ON_DEVICE": f"On Item 1, a call with DIAZ was logged {_AT}.",
 }
 
 
@@ -279,6 +289,14 @@ def test_the_direction_free_list_is_closed():
     assert not f._CALL_FREE_WORDS & {"into", "onto", "for", "unto", "toward", "towards"}
     # a relative pronoun that owns the call (Claude duet on 628ede1)
     assert "whose" not in f._CALL_FREE_WORDS
+    # list pass after the Claude duet on 162406d: a word that is mostly a call verb is off
+    # the list; the nouns kept ("contact", "text", "message", "line") are read as verbs
+    # after a subject (`_CALL_DIRECTION_PHRASE_RE`)
+    assert not f._CALL_FREE_WORDS & {"phones", "dm", "dms", "calls", "rings", "dials"}
+    for verb in ("contact", "text", "message", "call", "phone"):
+        assert f._CALL_DIRECTION_PHRASE_RE.search(f"DIAZ, whom they {verb}."), verb
+    for noun in ("that call", "which call", "their contact", "the user's text", "user call logs"):
+        assert not f._CALL_DIRECTION_PHRASE_RE.search(noun), noun
     # "for" stays plain only before a length
     assert f._DIRECTION_FREE_CALL_RE.search("they spoke for about two minutes")
     assert not f._DIRECTION_FREE_CALL_RE.search("a call for DIAZ at 9 p.m.")
@@ -359,6 +377,37 @@ def test_only_a_neutral_link_stands_beside_a_side():
         "The number DIAZ, with ORLOV.",
     ):
         assert words(text) == [], text
+
+
+def test_a_device_side_is_a_side_with_its_own_neutral_words():
+    # Claude duet on 162406d: "whom Item 1 also phones" passed, as device sides were not read
+    from core.audit.assumption_filler import _unlinked_side_words
+
+    def words(text: str) -> list[str]:
+        sides = [(m.start(), m.end()) for m in re.finditer(r"DIAZ", text)]
+        devices = [(m.start(), m.end()) for m in re.finditer(r"Item 1|TARGET PHONE", text)]
+        return _unlinked_side_words(text, sides, devices)
+
+    assert words("A call with DIAZ, whom Item 1 also phones.") == ["whom", "also"]
+    assert words("Item 1 then called DIAZ.") == ["called", "then"]
+    for text in (
+        "The TARGET PHONE logged four calls with DIAZ.",
+        "On Item 1, a call with DIAZ.",
+        "The TARGET PHONE had five calls with DIAZ.",
+        "Item 1's call log shows a call with DIAZ.",
+    ):
+        assert words(text) == [], text
+
+
+def test_a_call_verb_after_a_word_beside_a_count_row_is_unread():
+    # Claude duet on 162406d: "calls" stays plain beside a count row ("three calls"), but not
+    # as a verb after a side and "also"
+    from core.audit.assumption_filler import plain_tokens
+
+    count = {"call", "count"}
+    assert plain_tokens("was with      , whom        also calls.", None, count)
+    assert plain_tokens("had three calls with       .", None, count) == []
+    assert plain_tokens("the calls between them", None, count) == []
 
 
 def test_a_unit_with_no_number_is_no_length_a_row_tests():

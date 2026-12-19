@@ -4754,6 +4754,12 @@ _CALL_DIRECTION_WORDS = frozenset(
 # on 8ba3c38). A call verb after a helper ("PETROV did
 # call REYES") or right after a blanked side ("PETROV phones REYES") says who called too
 # (Claude review on #312).
+# words that may stand between a subject and its call verb: "whom Item 1 also phones"
+_VERB_ADVERBS = (
+    "also|then|later|again|often|frequently|regularly|routinely|repeatedly|usually|sometimes|"
+    "always|never|still|too|just|only|first|next|typically|reportedly|allegedly|normally|"
+    "generally|occasionally|constantly|soon|once|twice|really|actually|apparently"
+)
 _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
     r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+(?:(?!calls?\b)\S+\s+){0,5}?"
@@ -4766,8 +4772,15 @@ _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
     r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"
     r"(?:n['\u2019]t)?\s+(?:not\s+)?(?:call|phone|ring|dial|contact|reach)\b|"
-    r"(?:^|\s{2,})(?:calls|phones|rings|dials)\b"
-    r"(?!\s+(?:between|with|log|logs|history|records?|list)\b)",
+    rf"(?:^|\s{{2,}})(?:(?:{_VERB_ADVERBS})\s+){{0,2}}(?:calls|phones|rings|dials)\b"
+    r"(?!\s+(?:between|with|log|logs|history|records?|list)\b)|"
+    # a call verb after a subject that is no side: "whom the user phones", "who they also
+    # call", "DIAZ, whom she contacts" (validation overseer run 11 and Claude duet on 162406d,
+    # #312); "which" and "that" are left out, as they also stand before a noun ("that call")
+    rf"\b(?:who|whom|he|she|they|i|we|you|user|users|owner|owners)\s+"
+    rf"(?:(?:{_VERB_ADVERBS})\s+){{0,2}}"
+    r"(?:calls?|phones?|rings?|dials?|contacts?|texts?|messages?|dms?)\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?|entry|entries)\b)",
     re.IGNORECASE,
 )
 # Words with "to", "from" or "made" that say no direction ("prior to 7:58 p.m.", "calls were
@@ -4848,13 +4861,13 @@ _CALL_FREE_WORDS = frozenset(
     "a a.m about account accounts after afternoon almost also am an and app application approx "
     "approximately apr april are around as at aug august be been before being between cdt cell "
     "cellular central chat circa communication communications contact contain contained "
-    "contains cst ct date dates day daylight days dec december did dm do does during each early "
+    "contains cst ct date dates day daylight days dec december did do does during each early "
     "eastern edt either entries entry est et evening feb february friday gmt had half "
     "handle has have held hold holds hour hours hr hrs id identifier in is it it's its jan "
     "january jul july jun june late line local log logged logs mar march may mdt message "
     "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
     "mountain mst mt name named names nearly night noon nov november number numbers oct october "
-    "on one or over p.m pacific pdt phone phones platform pm prior pst pt quarter record "
+    "on one or over p.m pacific pdt phone platform pm prior pst pt quarter record "
     "recorded records roughly s saturday sec second seconds secs send sending sends sent sep "
     "sept september service since standard sunday telephone text texted texting that the their "
     "them then these they this those thread through thursday till time tuesday under until user "
@@ -4880,28 +4893,43 @@ _SIDE_LINK_AFTER = frozenset(
     "and with or & both had has have spoke speak speaks talked talk talks were was is are on at "
     "in during over around about lasted lasting lasts for".split()
 )
+# a device side is also named where its records are ("on Item 1", "the TARGET PHONE", "in the
+# phone of"), and keeps records ("Item 1 logged", "the phone shows"); none says who placed a call
+_DEVICE_LINK_BEFORE = frozenset("the on in of this same device phone handset item".split())
+_DEVICE_LINK_AFTER = frozenset(
+    "logged logs log recorded records record shows showed show lists listed contains contained "
+    "stored holds held".split()
+)
 _SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
 _SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
 
 
-def _unlinked_side_words(bare: str, sides: list[tuple[int, int]]) -> list[str]:
-    """The words right beside a side that are not neutral links (`_SIDE_LINK_BEFORE/AFTER`)."""
+def _unlinked_side_words(
+    bare: str, sides: list[tuple[int, int]], devices: Collection[tuple[int, int]] = ()
+) -> list[str]:
+    """The words right beside a side that are not neutral links (`_SIDE_LINK_BEFORE/AFTER`).
+    A device side ("Item 1", "the TARGET PHONE") is a side too, with its own neutral words
+    (`_DEVICE_LINK_BEFORE/AFTER`): "whom Item 1 also phones" holds, "the TARGET PHONE logged
+    four calls" does not (Claude duet on 162406d, #312)."""
     found: list[str] = []
-    inside = [(a, b) for a, b in sides]
-    for st, en in sides:
+    inside = [*sides, *devices]
+    for st, en in inside:
+        device = (st, en) in devices
         before = bare[:st].rstrip()
         # another side right before ("+1 212 555 0122 ORLOV") is the same side written twice
         if before and not any(a <= len(before) - 1 < b for a, b in inside):
             m = _SIDE_WORD_BEFORE_RE.search(before)
-            if m is not None and m.group(1).casefold() not in _SIDE_LINK_BEFORE:
-                found.append(m.group(1).casefold())
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_BEFORE and not (device and w in _DEVICE_LINK_BEFORE):
+                found.append(w)
         rest = bare[en:]
         after = rest.lstrip()
         start = en + len(rest) - len(after)
         if after and not any(a <= start < b for a, b in inside):
             m = _SIDE_WORD_AFTER_RE.search(after)
-            if m is not None and m.group(1).casefold() not in _SIDE_LINK_AFTER:
-                found.append(m.group(1).casefold())
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_AFTER and not (device and w in _DEVICE_LINK_AFTER):
+                found.append(w)
     return found
 
 
@@ -5493,7 +5521,7 @@ class LocalAssumptionFiller:
                     extra.append(w)
             # a side with a word beside it that is not a neutral link may be who placed or got
             # the call (validation overseer probe on 0fa1047, #312)
-            for w in _unlinked_side_words(bare, parties):
+            for w in _unlinked_side_words(bare, parties, phones):
                 if w not in extra:
                     extra.append(w)
             # A side's own call, read on the claim's own words: a kept range is blanked when
