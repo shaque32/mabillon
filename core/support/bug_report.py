@@ -89,6 +89,9 @@ WITHHELD = (
     "hashes of inputs, records, the model file and the audit log; API keys",
 )
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{32,}")
+# A cloud key (sk-ant-...) is never in a report: the report is built from an allowlist and
+# leaves the key out, so this is a second line of defense against one slipping in.
+_API_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,63}")
 
 
@@ -420,6 +423,8 @@ def sensitive_values(case: cases.Case | None, conn: sqlite3.Connection | None) -
 def check_clean(text: str, sensitive: set[str]) -> None:
     if _HEX_RUN.search(text):
         raise NotClean("it contains a long hex value, which may be a hash or a key")
+    if _API_KEY.search(text):
+        raise NotClean("it contains what looks like an Anthropic API key")
     # Only the values Mabillon filled in are checked, not the report's own keys: a case named
     # "Pipeline" must not match the "pipeline" key. Text that is not JSON is checked whole.
     try:

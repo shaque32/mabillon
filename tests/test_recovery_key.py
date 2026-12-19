@@ -90,13 +90,66 @@ def test_the_cloud_key_line_names_where_the_key_is_and_it_can_be_removed(tmp_pat
     post(app, "/case/new", name="Sealed case", encrypt="1", passphrase=PASS, passphrase2=PASS)
     post(app, "/case/recovery/done", next="/setup")
     page = get(app, "/setup").text
-    assert "not encrypted" in page and "seal one in this case instead" in page
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-sealed-00000000000")
+    assert "not encrypted" in page and "seal a key in this case instead" in page
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-sealed-00000000000", scope="case")
     assert "saved in this case, encrypted" in get(app, "/setup").text
     post(app, "/cloud/key/remove")
     assert "saved on this computer, not encrypted" in get(app, "/setup").text  # the file's
     post(app, "/cloud/key/remove")
     assert (
         "No cloud key yet" in get(app, "/setup").text
-        and "Paste your firm" in get(app, "/setup").text
+        and "Paste the key Mabillon gave you" in get(app, "/setup").text
     )
+
+
+def test_a_key_pasted_in_an_encrypted_case_serves_every_case_by_default(tmp_path, monkeypatch):
+    """A pilot examiner pastes the key Mabillon gave them once: saved from an encrypted case it
+    goes on this computer, replaces a key sealed in that case, and the next case uses it too."""
+    from core import encryption
+    from core.llm import cloud
+    from ui.app import App
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    config = tmp_path / "cloud.json"
+    app = App(home=tmp_path / "cases", port=8765, model_check=None, cloud_config=config)
+    post(app, "/expert", name="Test Expert")
+    post(app, "/case/new", name="First case", encrypt="1", passphrase=PASS, passphrase2=PASS)
+    post(app, "/case/recovery/done", next="/setup")
+    page = get(app, "/setup").text
+    assert "Every case on this computer" in page and "value='computer' checked" in page
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-first-0000000000000")  # default: every case
+    sealed = encryption.secret_path(app.case.db, cloud.CASE_SECRET)
+    assert config.exists() and not sealed.exists()
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-old-sealed-000000000", scope="case")
+    assert sealed.exists()
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-pilot-0000000000000", scope="computer")
+    assert not sealed.exists()  # the case's own key would otherwise win over the new one
+    assert cloud.load_config(config, case_db=app.case.db).api_key.startswith("sk-ant-FAKE-pilot")
+    assert "saved on this computer, not encrypted" in get(app, "/setup").text
+    post(app, "/case/new", name="Second case", encrypt="1", passphrase=PASS, passphrase2=PASS)
+    post(app, "/case/recovery/done", next="/setup")
+    assert cloud.load_config(config, case_db=app.case.db).api_key.startswith("sk-ant-FAKE-pilot")
+
+
+def test_replacing_a_sealed_key_keeps_it_sealed_unless_every_case_is_chosen(tmp_path, monkeypatch):
+    """A case that already holds a sealed key pre-selects Only this case, and a form sent
+    without a choice seals the new key too: it never moves out of the case's encryption."""
+    from core import encryption
+    from core.llm import cloud
+    from ui.app import App
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    config = tmp_path / "cloud.json"
+    app = App(home=tmp_path / "cases", port=8765, model_check=None, cloud_config=config)
+    post(app, "/expert", name="Test Expert")
+    post(app, "/case/new", name="Sealed case", encrypt="1", passphrase=PASS, passphrase2=PASS)
+    post(app, "/case/recovery/done", next="/setup")
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-first-sealed-0000000", scope="case")
+    page = get(app, "/setup").text
+    assert "value='case' checked" in page and "value='computer' checked" not in page
+    post(app, "/cloud/key", api_key="sk-ant-FAKE-second-sealed-000000")  # no choice sent
+    sealed = encryption.secret_path(app.case.db, cloud.CASE_SECRET)
+    assert sealed.exists() and not config.exists()
+    assert cloud.load_config(config, case_db=app.case.db).api_key.startswith("sk-ant-FAKE-second")
