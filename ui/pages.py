@@ -125,8 +125,12 @@ class Page:
         case_key: str = "",
         stand_in: str = "",
         account: bool = False,
+        changed: frozenset[str] = frozenset(),
     ):
         self.token = token
+        # claims whose verdict the re-run just before this page changed: their rows are marked
+        # once (ui/theme.py, .changed)
+        self.changed = changed
         self.account = account  # sign-in is on: the header links the Account page
         self.case_key = case_key  # names the open case in every form, so a stale tab's post
         # for another case is refused (ui/app.py, App._stale_case)
@@ -848,13 +852,18 @@ def _ledger_anchor(claim_id: str) -> str:
     return "lg-" + urlquote(claim_id, safe="")
 
 
-def _ledger(states: list[ClaimState], current: str | None = None) -> str:
+def _ledger(
+    states: list[ClaimState], current: str | None = None, changed: frozenset[str] = frozenset()
+) -> str:
     """The claims beside a claim page: each claim's name and status, then its text."""
     rows = []
     for st in states:
         anchor = _ledger_anchor(st.claim.id)
+        cls = " class=on" if st.claim.id == current else ""
+        if st.claim.id in changed:  # its verdict changed in the re-run just before
+            cls = f" class='{'on ' if cls else ''}changed'"
         rows.append(
-            f"<li id='{e(anchor)}'{' class=on' if st.claim.id == current else ''}>"
+            f"<li id='{e(anchor)}'{cls}>"
             "<div class='row'><div class='head'><span class='meta'>"
             f"<a href='{e(link('/claim', id=st.claim.id))}#{e(anchor)}'>{e(st.name)}</a></span>"
             f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
@@ -908,7 +917,7 @@ def _verdict_group(st: ClaimState) -> str:
     return "unp"
 
 
-def _claim_row(st: ClaimState, group: str) -> str:
+def _claim_row(st: ClaimState, group: str, changed: bool = False) -> str:
     """One claim on the overview, laid out like the site's ledger: its name, the claim, its status
     at the right, then small lines saying where it is, the one thing it needs from the expert and
     the topics that leave it unproven. A status that repeats its group's heading word for word is
@@ -926,7 +935,7 @@ def _claim_row(st: ClaimState, group: str) -> str:
     same = group != "you" and st.label == dict(GROUPS)[group]
     pill = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
     return (
-        "<li><div class='row'><span class='cid'>"
+        f"<li{' class=changed' if changed else ''}><div class='row'><span class='cid'>"
         f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a></span>"
         f"<div class='text'>{q(st.claim.text)}</div>"
         # the heading says it on screen; the words stay for a screen reader and for tools
@@ -975,14 +984,22 @@ def _next_up(st: ClaimState) -> str:
     )
 
 
-def _group_rows(rows: list[ClaimState], g: str, folded: bool) -> str:
-    """A group's claims; settled groups fold while claims still wait on the expert."""
-    ul = f"<ul class='ledger'>{''.join(_claim_row(st, g) for st in rows)}</ul>"
+def _group_rows(
+    rows: list[ClaimState], g: str, folded: bool, changed: frozenset[str] = frozenset()
+) -> str:
+    """A group's claims; settled groups fold while claims still wait on the expert. A fold
+    holding a claim whose verdict the re-run just changed opens, so the change is in view."""
+    ul = (
+        "<ul class='ledger'>"
+        + "".join(_claim_row(st, g, st.claim.id in changed) for st in rows)
+        + "</ul>"
+    )
     if not folded:
         return ul
     n = len(rows)
     show = f"Show {n} claim{'s' if n != 1 else ''}"
-    return f"<details class='fold'><summary>{show}</summary>{ul}</details>"
+    opened = " open" if any(st.claim.id in changed for st in rows) else ""
+    return f"<details class='fold'{opened}><summary>{show}</summary>{ul}</details>"
 
 
 def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = None) -> str:
@@ -1040,7 +1057,7 @@ def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = N
             f"<section class='group' id='{g}'><div class='ghead'><h2>{e(title)}</h2>"
             + (f"<span class='muted'>{count}</span>" if count else "")
             + "</div>"
-            + _group_rows(rows, g, folded=folded)
+            + _group_rows(rows, g, folded=folded, changed=page.changed)
             + "</section>"
         )
     removed = [c for c in pipeline.load_claims(conn, include_removed=True) if c.status == "removed"]
@@ -2019,7 +2036,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
 
     out.append(_edit_claim_form(page, st, back))
     states = claim_states(conn)
-    side = f"<aside class='side'>{_ledger(states, c.id)}</aside>"
+    side = f"<aside class='side'>{_ledger(states, c.id, page.changed)}</aside>"
     # The run banner sits in the claim's column, so the ledger starts at the top of the page and
     # fits the window: its last rows, and the open claim's row pinned to its edge, stay on screen.
     main = run_banner(conn, page, back) + "".join(out)
@@ -4317,6 +4334,13 @@ def run_page(
                 f"<p><strong>Running: {getattr(job, 'done', 0)} of {getattr(job, 'total', 0)} "
                 f"claims finished.</strong> {e(getattr(job, 'message', ''))} {e(left)}</p>"
             )
+            total = int(getattr(job, "total", 0) or 0)
+            if total > 0:  # the same count as a bar; it moves on each refresh of this page
+                done = min(int(getattr(job, "done", 0) or 0), total)
+                out.append(
+                    f"<progress class='run' max='{total}' value='{done}' "
+                    f"aria-label='Claims finished'>{done} of {total}</progress>"
+                )
             hashed = getattr(job, "hashed", None)
             if hashed and getattr(job, "components", None) is None:
                 out.append(

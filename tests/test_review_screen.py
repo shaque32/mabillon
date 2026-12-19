@@ -223,6 +223,11 @@ def test_expert_flow_on_the_screen_reaches_expert_confirmed_supported(db, conn):
     assert claim_state(conn, "C05").decision.verdict == Verdict.UNPROVEN  # rules have not run
     r = post(app, "/redecide", next="/claims")
     assert r.status == 303 and r.header("Location") == "/claims"
+    # the page after the re-run marks the claim whose verdict it changed, and says so in words;
+    # the mark is for that page only (ui/theme.py, li.changed)
+    claims = get(app, "/claims").text
+    assert claims.count("<li class=changed>") >= 1 and "Verdict changed on C05" in claims
+    assert "class=changed" not in get(app, "/claims").text
     st = claim_state(conn, "C05")
     assert st.decision.verdict == Verdict.SUPPORTED
     assert st.decision.supported_basis == SupportedBasis.CONFIRMED
