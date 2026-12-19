@@ -1,0 +1,35 @@
+## 2026-12-19: A weekday, zone or app word no row reads keeps the claim's event
+- Changed: assumption filler 21 to 22 (`core/audit/assumption_filler.py`; 21 is #303). The
+  validation overseer's real-path probe on #312 (162406d, case03, a scripted time row in the
+  phone's zone, no weekday row, no app) found five wordings code-SUPPORTED on the time row
+  alone, on main as well: "..., a Friday" and "on a Sunday night, ..." (March 9, 2026 is a
+  Monday), "... March 9, 2026 Pacific time", and "had a messaging app call" (the row is the
+  native call log). Message claims behave the same: "On March 7, 2026, a Friday, ORLOV texted
+  DIAZ ..." passed its sender and time rows. Now each of these, written outside the kept
+  window, is a word no check reads, so the claim keeps a code-made core event
+  (`_weekday_zone_app_words`):
+  - a weekday, unless a weekday row stands beside it (`tests` "weekday") or it stands right
+    before a date ("Saturday, March 7, 2026"), whose weekday code already checks;
+  - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it: right
+    after a clock time, or right after a date in brackets or capitals ("March 9, 2026 (UTC)",
+    which puts the range in UTC). "Eastern time" after a date is held too, even where it is the
+    phone's zone, since no code reads it;
+  - beside a call row, an app word (app, application, messaging, messenger, platform, service,
+    VoIP, internet, online, Wi-Fi, data), unless a row on an app stands beside it (`tests`
+    "app").
+- Where: branch local/weekday-zone-app, a draft PR stacked on #312 (merge after #312 and #303).
+- Verified: in the cloud container, 2026-12-19. tests/test_fill_weekday_zone_app.py: nine held
+  wordings (seven calls, two texts) and four kept ones ("(UTC)" read after the date, a weekday
+  before its date, two plain controls), plus a test that no zone is read inside a word
+  ("least", "SUBJECT"); ten fail before the change. Filler-area suite passes. Free replay of
+  663 stored claims (a13, iOS 15, v5, X6) against #312's 162406d: no verdict, tier or
+  assumption change, 0 false. `make eval` the same.
+- Open: "(UTC)" after the date is read, and on case03 the range then lands on another real call
+  between the two (Call Log!8), so that wording still passes, correctly read. A zone name
+  written as two capitalized words and "Time" ("Mass Time") is held as a zone (safe side).
+  Abbreviated weekdays ("Fri.") are not read as weekdays.
+- Affects: capabilities (fewer code-checked claims when such a word stands outside the
+  window); no privacy or performance effect; customer claims unchanged.
+- Status doc: pending: in the assumption filler section, set the filler to 22 and add "a
+  weekday, a time zone or (beside a call row) an app word outside the kept window that no row
+  reads keeps a core event".
