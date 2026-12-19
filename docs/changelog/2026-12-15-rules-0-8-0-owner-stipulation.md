@@ -34,6 +34,13 @@
   product's behaviour, and a new test shows every true reference claim then waits on 3c''.
   Its printed report and JSON (`owner_rule`) say on their face that 3c'' was set aside and how
   many claim runs code would carry with it (0 of 20 on the reference pack).
+  Claude duet on e764eda (display only, not the signed file): the screen's "Phone owner, not
+  user" line and the report's 3c'' plain line said the claim waits for an expert to accept a
+  supporting record whenever a 3c'' reason stood, also when rule 3e or 3d held it too, which an
+  accepted record does not lift. Both now show that promise only when 3c'' (beside the generic
+  3c line) is the only rule holding it (`core/review/owner_rule.py`); otherwise the screen shows
+  "Other verdict rule" and the report says its checks alone cannot make it supported. Tests:
+  tests/test_owner_rule_display.py (the 3e case).
 - Where: PR #316 (branch `claude/project-thread-9m4mxv`, from main `9ad7db67`), unmerged.
 - Verified: `make eval` (cloud container Linux x86_64, 2026-12-15): case01 gated 1.00 PASS, 0
   false supported (unchanged); case01 unreviewed 0.70 -> 0.55, 0 false supported (report only;

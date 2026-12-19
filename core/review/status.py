@@ -60,6 +60,7 @@ from core.contracts import (
 from core.ingest.govdoc import page_break_note, whole_text
 from core.review import account_names, device_names
 from core.review import withheld as withheld_rationales
+from core.review.owner_rule import owner_rule_alone
 from core.review.withheld import Withheld
 
 
@@ -303,11 +304,11 @@ class ClaimState:
 
     @property
     def owner_only(self) -> bool:
-        """Rule 3c'' (rules 0.8.0) holds this unproven verdict: its checks pass, but it names a
-        person only through a phone-owner stipulation."""
-        return self._explainable() and any(
-            str(r).startswith("Rule 3c'':")
-            for r in self.decision.reasons  # type: ignore[union-attr]
+        """Rule 3c'' (rules 0.8.0) alone holds this unproven verdict: its checks pass, but it
+        names a person only through a phone-owner stipulation, and no other rule (3e, 3d) holds
+        it too, since an accepted record would not lift that one (Claude duet on e764eda)."""
+        return self._explainable() and owner_rule_alone(
+            self.decision.reasons  # type: ignore[union-attr]
         )
 
     @property
