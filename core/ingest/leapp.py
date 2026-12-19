@@ -2233,7 +2233,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             # #336).
             try:
                 zone_rows = list(_zone_rows(lava, art, src))
-            except (sqlite3.DatabaseError, ValueError) as e:
+            except (db_errors.DatabaseError, ValueError) as e:
                 # a change-log table may hold a change, a zone table another zone: both leave
                 # the phone with no one zone
                 tables_failed[art.table] = str(e)
