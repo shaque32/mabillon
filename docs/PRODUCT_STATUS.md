@@ -4,14 +4,15 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-19 (status refresh after #302)
-- **main:** `18b68c6` (merge of #302, 2026-12-19). Everything merged through #302 is covered.
+- **As of:** 2026-12-19 (status refresh after #329)
+- **main:** `7d45f92` (merge of #329, 2026-12-19). Everything merged through #329 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit;
-  the two PRs merged since (#326, #302) change no version constant (checked against main
-  `18b68c6`). The 2026-12-17 refresh applied the 52 pending `docs/changelog/` edits of the PRs
-  merged from #248 to #325, set `Where:` to main on the 77 entries of the PRs merged from #246 to
-  #325, and took each PR's merge date from GitHub; the 2026-12-19 refresh applied the pending
-  edits of #326 and #302. Neither re-ran `make check` or `make eval` (section 10 is
+  the PRs merged since (#327, #326, #302, #333, #328, #329) change no version constant (checked
+  against main `7d45f92`). The 2026-12-17 refresh applied the 52 pending `docs/changelog/` edits
+  of the PRs merged from #248 to #325, set `Where:` to main on the 77 entries of the PRs merged
+  from #246 to #325, and took each PR's merge date from GitHub; the 2026-12-19 refreshes applied
+  the pending edits of #326, #302 and #329 (#328 adds a developer review skill and has no entry).
+  None re-ran `make check` or `make eval` (section 10 is
   still the 2026-11-08 run), re-ran any timing, benchmark or validation figure (each is
   marked reported, with its hardware and date), or re-checked line numbers outside section 12
   rows 1, 2, 6 and 8.
@@ -580,6 +581,10 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    confirmation or override when the verdict is unchanged (logged as verdict.carry); a wrong
    file can be removed before the first audit, logged with its SHA-256 and reason; a new
    recovery key can be made (screen and `mabillon recovery-key`); forms are bound to their case.
+   After a verdict re-run the next page marks the claims whose status
+   changed and the notice names them; the item an action or link lands on is briefly
+   highlighted, folds slide open, and Audit progress shows a bar while an audit runs; all
+   motion stops under reduced motion (#329).
    Installers (#132): the Mac installer is "Install Mabillon.command", installing to
    ~/Mabillon/app and ~/Mabillon/models with Desktop launchers "Mabillon" and "Mabillon demo";
    the Windows installer is Mabillon-Setup-<version>.exe (signed by builds of main, Artifact
@@ -680,17 +685,17 @@ LEAPP import fixes (#297, #318); claim extraction check (#298); citation tracer 
 (#299, #320); affidavit reader (#300); "Accept all" guard (#301); v6 pre-registration hashes
 (#317); import check, eval only (#319, #321, #324); receivers never the sender (#322); sides
 table (#325); Dependabot actions update (#236).
-Merged 2026-12-17 to 2026-12-19: status refresh (#327); local hardening (#326); cloud key once for
-every case (#302).
+Merged 2026-12-17 to 2026-12-19: status refreshes (#327, #333); local hardening (#326); cloud key
+once for every case (#302); web interface guidelines review skill (#328); screen motion that
+explains a change (#329).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-19: #289 (contracts and schema 0.10.0),
 #303, #311 and #312 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
-0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0), #328 (a review skill for web
-interface guidelines), #329 (screen motion that explains a change); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
-eval only), #244 (plan C model server pieces), #323 (phone number forms), #330 (sides doc), #331 (citation
-tracer 0.3.0), #332 (filler 22); Dependabot #242. None
+0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0), #330 (sides doc), #331 (citation tracer 0.3.0), #334 (count 1.4.1);
+drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
+eval only), #244 (plan C model server pieces), #323 (phone number forms), #332 (filler 22), #335 (rules 0.8.1), #336 and #337 (LEAPP 0.3.3); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
