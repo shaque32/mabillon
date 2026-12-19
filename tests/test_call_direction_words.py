@@ -130,6 +130,18 @@ PROBE = {
     "WHOM_THE_USER_PHONES": f"A call {_AT} was with DIAZ, whom the user phones.",
     "WHOM_THE_OWNER_CALLS": f"The call {_AT} was with DIAZ, whom the owner also calls.",
     "WHOM_THEY_DM": f"The call {_AT} was with DIAZ, whom they dm.",
+    # Claude duet on d5c08af: other apostrophe marks, and a possessive far from its "call"
+    "OWN_LEFT_QUOTE": f"ORLOV\u2018s call with DIAZ was {_AT}.",
+    "OWN_ACUTE": f"ORLOV\u00b4s call with DIAZ was {_AT}.",
+    "OWN_BACKTICK": f"ORLOV\u0060s call with DIAZ was {_AT}.",
+    "OWN_PRIME": f"DIAZ\u2032s call with ORLOV was {_AT}.",
+    "OWN_FULLWIDTH": f"ORLOV\uff07s call with DIAZ was {_AT}.",
+    "OWN_LEFT_QUOTE_PLURAL": f"REYES\u2018 call with DIAZ was {_AT}.",
+    "OWN_SIX_WORDS": (
+        "At about 11:40 p.m. on March 9, 2026, ORLOV's late night eastern time cell phone call "
+        "with DIAZ was logged."
+    ),
+    "OWN_SIX_WORDS_B": f"ORLOV's one late night Monday evening phone call with DIAZ was {_AT}.",
 }
 # overseer probe run 4 on 0fa1047: a word beside a side that is not a neutral link; some are
 # refused outright (no assumption made), the rest keep an event
@@ -293,6 +305,16 @@ def test_the_direction_free_list_is_closed():
     # the list; the nouns kept ("contact", "text", "message", "line") are read as verbs
     # after a subject (`_CALL_DIRECTION_PHRASE_RE`)
     assert not f._CALL_FREE_WORDS & {"phones", "dm", "dms", "calls", "rings", "dials"}
+    # a detached possessive "s" is never plain (Claude duet on d5c08af); no other contraction
+    # leftover is on the list
+    assert not f._CALL_FREE_WORDS & {"s", "t", "d", "ll", "re", "ve", "m"}
+    for mark in "\u2018\u00b4\u0060\u2032\uff07\u02bc":
+        assert f._apostrophes(f"ORLOV{mark}s call") == "ORLOV's call", mark
+    assert f._apostrophes("\u2018ok\u2019 O\u2018Brien") == "\u2018ok' O\u2018Brien"
+    # a possessive reads its call anywhere in the clause, never past its end
+    assert f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's one late night Monday evening phone call")
+    assert f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's 11:40 p.m. late call")
+    assert not f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's phone. A call with DIAZ")
     for verb in ("contact", "text", "message", "call", "phone"):
         assert f._CALL_DIRECTION_PHRASE_RE.search(f"DIAZ, whom they {verb}."), verb
     for noun in ("that call", "which call", "their contact", "the user's text", "user call logs"):

@@ -4760,9 +4760,14 @@ _VERB_ADVERBS = (
     "always|never|still|too|just|only|first|next|typically|reportedly|allegedly|normally|"
     "generally|occasionally|constantly|soon|once|twice|really|actually|apparently"
 )
+# one word of a clause: no clause-ending mark (. ; : ! ?) but the dots of "a.m."/"p.m.", a
+# decimal point or a clock's colon, so a side's possessive reads its call anywhere in the clause
+# ("ORLOV's one late night Monday evening phone call", Claude duet on d5c08af, #312)
+_CLAUSE_WORD = r"(?:[^\s.;:!?]|(?<=\b[ap])\.(?=m\b)|(?<=\b[ap]\.m)\.|(?<=\d)[.:](?=\d))+"
 _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
-    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+(?:(?!calls?\b)\S+\s+){0,5}?"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+"
+    rf"(?:(?!calls?\b){_CLAUSE_WORD}\s+)*?"
     r"calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
     r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
@@ -4868,7 +4873,7 @@ _CALL_FREE_WORDS = frozenset(
     "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
     "mountain mst mt name named names nearly night noon nov november number numbers oct october "
     "on one or over p.m pacific pdt phone platform pm prior pst pt quarter record "
-    "recorded records roughly s saturday sec second seconds secs send sending sends sent sep "
+    "recorded records roughly saturday sec second seconds secs send sending sends sent sep "
     "sept september service since standard sunday telephone text texted texting that the their "
     "them then these they this those thread through thursday till time tuesday under until user "
     "username users utc was wednesday were which who whom with write writes writing "
@@ -4949,6 +4954,18 @@ _DIRECTION_FREE_FORM_RE = re.compile(
 _SIDE_SYMBOL_RE = re.compile(r"[<>\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf\u00ab\u00bb]")
 
 
+# an apostrophe-like mark after a word, before "s", a space, closing punctuation or the end:
+# a left quote, acute accent, backtick, prime, fullwidth or modifier apostrophe written as one
+_APOSTROPHE_LIKE_RE = re.compile(
+    r"(?<=\w)[\u2018\u2019\u00b4\u0060\u2032\uff07\u02bc\u02b9](?=s\b|[\s.,;:!?)\]]|$)"
+)
+
+
+def _apostrophes(text: str) -> str:
+    """`text` with each apostrophe-like mark after a word as "'" (same length)."""
+    return _APOSTROPHE_LIKE_RE.sub("'", text)
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -4956,6 +4973,8 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     text before app names were blanked: "a second phone" on a case with an app called "Phone")
     when given."""
     tests = frozenset(tests)
+    words = _apostrophes(words)
+    phrases = _apostrophes(phrases) if phrases is not None else None
     plain = _PLAIN_WORDS.union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
     if "call" in tests and "direction" not in tests:
         gated = set().union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
@@ -5014,7 +5033,7 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
             if w not in out:
                 out.append(w)
     for m in _WORD_RE.finditer(rest):
-        w = m.group(0).casefold().replace("’", "'")
+        w = m.group(0).casefold()
         w = re.sub(r"'s$", "", w).rstrip(".")
         if w and w not in plain and w not in out:
             out.append(w)
@@ -5291,7 +5310,9 @@ class LocalAssumptionFiller:
                         flat = flat[: m.start()] + " " * (m.end() - m.start()) + flat[m.end() :]
                 continue
             flat = rx.sub(lambda m: " " * len(m.group(0)), flat)
-        bare = _unquoted(flat)
+        # every apostrophe-like mark after a word ("ORLOV‘s", "DIAZ´s", "REYES` call") reads as
+        # an apostrophe, once, before anything reads the claim (Claude duet on d5c08af, #312)
+        bare = _apostrophes(_unquoted(flat))
         cut: list[tuple[int, int]] = []
         ranges: list[tuple[int, int]] = []  # every kept range's words, blanked or not
         for raw in raws:
