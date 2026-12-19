@@ -14,6 +14,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
@@ -27,14 +28,27 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
 # 0.3.1: devices.timezone holds only the summary's Device time zone, never the report's display
 # zone (with none, the phone's zone is unknown). 0.3.2: records the format check
-# (core/ingest/tested.py).
-IMPORTER_VERSION = "0.3.2"
+# (core/ingest/tested.py). 0.4.0: an incoming call whose type or status says missed, declined
+# or never connected imports as missed, not incoming, and one whose other columns say anything
+# not read as connected has no direction (stated_call_direction, `_CONNECTED`). 0.4.1: logs
+# import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2: a call kind
+# in Type (Voice, Video) is skipped, and direction columns that disagree (Outgoing with
+# Incoming, Missed with Established) leave the call with no direction. 0.4.3: a To that names
+# no readable party stores no receivers (never the chat's other members), and a chat member
+# with the sender's identifier (party_key) is never a receiver; a message whose record and chat
+# mark its sender both as the owner and as not has no direction; a chat record with no id and no
+# members is one thread.
+# 0.4.4: the sides table (docs/ingest/sides.md): a record whose statements about its sides
+# disagree is stored with direction unknown and no side, and counted; a Status alone sets a
+# direction only beside an owner mark saying the same; a sender marked not the owner's makes
+# the message incoming; parties with no role are placed by the owner's mark (G1).
+IMPORTER_VERSION = "0.4.4"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -561,35 +575,280 @@ def _first_word(value: str) -> str:
 
 
 def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | None]:
-    """Direction from the Direction, Type, Folder or Status column, in that order.
-    Returns (direction, unmapped raw value)."""
+    """Direction from the Direction, Type, Folder and Status columns, read together
+    (docs/ingest/sides.md): columns saying both sent and received disagree, UNKNOWN; else the
+    one direction they state; else None. Returns (direction, the first value not read as a
+    direction, Status aside: a status that is no direction is not listed)."""
     unmapped = None
+    ins = outs = False
     for f in ("direction", "type", "folder", "status"):
         v = row.text(f)
         if v is None:
             continue
         w = _first_word(v)
-        ins, outs = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
-        if w in ins:
-            return MessageDirection.INCOMING, None
-        if w in outs:
-            return MessageDirection.OUTGOING, None
-        if f != "status":
+        words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
+        if w in words_in:
+            ins = True
+        elif w in words_out:
+            outs = True
+        elif f != "status":
             unmapped = unmapped or v
+    if ins and outs:
+        return MessageDirection.UNKNOWN, None
+    if ins or outs:
+        return (MessageDirection.INCOMING if ins else MessageDirection.OUTGOING), None
     return None, unmapped
+
+
+# What a record says about whether its sender is the phone's owner (docs/ingest/sides.md):
+# "yes", "no" (marked not the owner), "other" (not marked, while the record or its chat marks
+# another identifier as the owner's: an inference, so it only makes a stated Sent disagree, row
+# M4, and never sets a direction; Claude review on #325), "both" (marked both ways) or None
+# (nothing said). A UFDR row states it (`sender_owner`); in
+# an Excel or AXIOM row only an owner mark on the sender says "yes".
+SENDER_OWNER = ("yes", "no", "other", "both")
+
+
+def sender_owner(row: Row, app: str | None = None) -> str | None:
+    said = row.text("sender_owner")
+    if said in SENDER_OWNER:
+        return said
+    senders = row.parties("from")
+    if not senders:
+        return None
+    s = senders[0]
+    # the sender's own mark, or the owner's mark on the chat member that is the sender (as a
+    # UFDR's members are read; Claude review on #325)
+    app = app or row.text("app") or "unknown"
+    members = [p for p in row.parties("participants") if p.owner and p.identifier is not None]
+    if s.owner or (s.identifier is not None and any(same_party(p, s, app) for p in members)):
+        return "yes"
+    return None
+
+
+def status_only(row: Row) -> bool:
+    """True when only the Status column states the message's direction (docs/ingest/sides.md:
+    on the public packages Status Sent was written on 32 received messages, so a Status alone
+    sets no direction; it counts only beside an owner mark that says the same)."""
+    if row.text("status") is None or stated_message_direction(row)[0] is None:
+        return False
+    for f in ("direction", "type", "folder"):
+        v = row.text(f)
+        if v is not None and _first_word(v) in _MSG_IN | _MSG_OUT:
+            return False
+    return True
+
+
+def _sender_among_receivers(row: Row, app: str) -> bool:
+    senders = row.parties("from")
+    if not senders or senders[0].identifier is None:
+        return False
+    s = senders[0]
+    return any(p.identifier is not None and same_party(p, s, app) for p in row.parties("to"))
+
+
+def message_sides_disagree(
+    row: Row, app: str | None = None, account_known: bool = False
+) -> str | None:
+    """Why a message's statements about its sides and direction disagree, or None
+    (docs/ingest/sides.md, the message table). When they disagree the message is stored with
+    direction unknown and neither its sender nor its receivers: no side is guessed. A sender
+    marked not the owner's disagrees with a stated Sent only where the owner is known for the
+    app (a party of the record or its chat marked true, or a UserAccount: `account_known`), as
+    in M12: a tool may mark every party it has not identified false (Claude review, #325)."""
+    stated, _ = stated_message_direction(row)
+    if stated is MessageDirection.UNKNOWN:
+        return "direction_columns_disagree"
+    owner = sender_owner(row, app)
+    if owner == "both":
+        return "owner_marks_disagree"
+    if _sender_among_receivers(row, app or row.text("app") or "unknown"):
+        return "sender_also_receiver"
+    to_owner = row.marked_owner("to")
+    named = account_known or row.text("owner_named") == "yes"
+    if stated is MessageDirection.OUTGOING and (
+        (owner == "no" and named) or owner == "other" or (to_owner and owner != "yes")
+    ):
+        return "direction_disagrees_with_owner_marks"
+    if stated is MessageDirection.INCOMING and owner == "yes" and not to_owner:
+        return "direction_disagrees_with_owner_marks"
+    return None
+
+
+# A call's status or type saying it came in but was never answered: missed, declined on the
+# phone, or never connected. Cellebrite writes these beside Direction 'Incoming' (UFDR 7.48:
+# Status 'Missed', 'Rejected', 'NotEstablishedUnknownReason'), so the direction alone reads
+# them as answered incoming calls. Compared on the value with spaces, dashes and underscores
+# removed, so 'Not Established' and 'NotEstablishedUnknownReason' both match by prefix.
+_NOT_ANSWERED = (
+    "missed",
+    "rejected",
+    "declined",
+    "notestablished",
+    "unanswered",
+    "notanswered",
+    "noanswer",
+)
+
+
+# An incoming call the phone never put through to its owner: blocked, sent to voicemail or
+# answered on another device. LEAPP imports these with direction unknown (core/ingest/leapp.py),
+# and so does this mapper: the value is listed as unmapped.
+_NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
+
+
+# What an Incoming call's other columns may say for it to stay an answered incoming call: the
+# same direction again, or a status that it connected (UFDR 7.48 writes 'Established'). Any
+# other value (Cancelled, Busy, Failed, Unknown, Hung up, an Outgoing type...) leaves the call's
+# direction UNKNOWN and listed as unread: an allow-list, so a status Mabillon does not know never
+# reads as a connected call (Grok review on #297). Compared with spaces, dashes and underscores
+# removed.
+_CONNECTED = frozenset({"incoming", "received", "established", "answered", "connected", "accepted"})
+# A status saying the call connected, matched by prefix ('Established (Wi-Fi)', 'Answered on
+# this device'), never one in _NOT_PUT_THROUGH ('Answered elsewhere'): beside a Missed column it
+# means the columns disagree (Claude review on #318).
+_CONNECTED_STATUS = ("established", "answered", "connected", "accepted")
+
+
+def _says_connected(value: str) -> bool:
+    v = _squeezed(value)
+    return v.startswith(_CONNECTED_STATUS) and not v.startswith(_NOT_PUT_THROUGH)
+
+
+# A call's kind, not its direction, as some exports write it in the Type column ('Voice',
+# 'Video', 'FaceTime Audio'): skipped when the direction is read, so it neither states nor
+# contradicts one (overseer on #297: clearing the direction for it would leave most calls of
+# such an export with none). Compared whole, with spaces, dashes and underscores removed, so
+# 'Wi-Fi Call Missed' is not a kind. Not yet stored: call kinds wait for contracts/schema
+# 0.10.0 (#289).
+_CALL_KINDS = frozenset(
+    {
+        "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
+        "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
+def _squeezed(value: str) -> str:
+    return re.sub(r"[\s_\-]+", "", value.lower())
+
+
+def _not_answered(value: str) -> bool:
+    return _squeezed(value).startswith(_NOT_ANSWERED)
+
+
+def not_put_through(row: Row) -> bool:
+    """An Incoming call whose other columns say blocked, voicemail or answered elsewhere."""
+    values = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    return any(_CALL_DIR.get(_first_word(v)) is CallDirection.INCOMING for v in values) and any(
+        _squeezed(v).startswith(_NOT_PUT_THROUGH) for v in values
+    )
 
 
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
-    unmapped = None
-    for f in ("direction", "type", "status"):
-        v = row.text(f)
-        if v is None:
-            continue
-        d = _CALL_DIR.get(_first_word(v))
-        if d is not None:
-            return d, None
-        unmapped = unmapped or v
-    return None, unmapped
+    """A call's direction from its Direction, Type and Status columns, read together so the
+    result never depends on which column holds which value. A call kind such as Voice or Video
+    (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction.
+    - Columns saying both Outgoing and Incoming (or Received) disagree: UNKNOWN.
+    - Outgoing: OUTGOING whatever its status (the phone placed it; 'Missed' then means the other
+      side did not answer).
+    - A Missed column, or an Incoming call whose other columns say missed, declined or never
+      connected, is MISSED, unless a column says it connected (`_says_connected`): then the
+      columns disagree, UNKNOWN. LEAPP reads Android's types 3 and 5 the same way.
+    - Incoming: blocked, sent to voicemail or answered elsewhere is UNKNOWN, as in LEAPP (counted
+      apart by `not_put_through`, never as an unread value); any other column not in
+      `_CONNECTED` leaves it UNKNOWN with that value returned as unread (an allow-list); else
+      INCOMING.
+    - Nothing stating a direction: None, the first value returned as unread (a kind included,
+      so the coverage page still names it). 'Rejected' or 'Declined' alone stays unread: an
+      export could use it for an outgoing call the other side declined.
+    Returns (direction, an unread or disagreeing raw value)."""
+    every = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    values = [v for v in every if _squeezed(v) not in _CALL_KINDS]
+    stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
+    ins = [v for v in values if stated[v] is CallDirection.INCOMING]
+    outs = [v for v in values if stated[v] is CallDirection.OUTGOING]
+    if outs and ins:
+        # name the value that disagrees with the first column stating a direction
+        first = next(v for v in values if stated[v] is not None)
+        return CallDirection.UNKNOWN, ins[0] if first in outs else outs[0]
+    if outs:
+        return CallDirection.OUTGOING, None
+    missed = [v for v in values if stated[v] is CallDirection.MISSED or (ins and _not_answered(v))]
+    if missed:
+        connected = [v for v in values if _says_connected(v)]
+        return (CallDirection.UNKNOWN, connected[0]) if connected else (CallDirection.MISSED, None)
+    if ins:
+        others = [v for v in values if stated[v] is not CallDirection.INCOMING]
+        if any(_squeezed(o).startswith(_NOT_PUT_THROUGH) for o in others):
+            return CallDirection.UNKNOWN, None  # read, and left unknown on purpose
+        unread = [o for o in others if _squeezed(o) not in _CONNECTED]
+        if unread:
+            # a status this mapper does not know
+            return CallDirection.UNKNOWN, unread[0]
+        return CallDirection.INCOMING, None
+    return None, (values or every or [None])[0]
+
+
+def call_sides_disagree(
+    direction: CallDirection | None,
+    frm: list[Party],
+    to: list[Party],
+    unroled: list[Party],
+    columns_disagree: bool,
+    account_known: bool = False,
+) -> str | None:
+    """Why a call's statements about its sides and direction disagree, or None
+    (docs/ingest/sides.md, the call table): its direction columns disagree; the owner's mark is
+    on both sides, or on more than one party with no role; one identifier is both caller and
+    callee; or the owner's marks contradict the direction (the caller marked the owner's, or the
+    every callee marked not, on an incoming or missed call; the reverse on an outgoing one). A
+    party marked not the owner's says so only where the owner is known for the call's app: a
+    party of the call marked the owner's, or a UserAccount for the app (`account_known`), as
+    for messages (row M12; a tool may mark every party it has not identified false)."""
+    if columns_disagree:
+        return "direction_columns_disagree"
+    from_owner = any(p.owner for p in frm)
+    to_owner = any(p.owner for p in to)
+    if (from_owner and to_owner) or (not frm and not to and sum(p.owner for p in unroled) > 1):
+        return "owner_marks_disagree"
+    if frm and to and frm[0].identifier is not None and frm[0].identifier == to[0].identifier:
+        return "one_party_both_sides"
+    known = account_known or any(p.owner for p in frm + to + unroled)
+    received = direction in (CallDirection.INCOMING, CallDirection.MISSED)
+    if received and (from_owner or (known and to and all(p.not_owner for p in to))):
+        return "direction_disagrees_with_owner_marks"
+    placed = direction is CallDirection.OUTGOING
+    if placed and (to_owner or (known and frm and all(p.not_owner for p in frm))):
+        return "direction_disagrees_with_owner_marks"
+    return None
+
+
+def call_columns_disagree(row: Row) -> bool:
+    """Row C1 of docs/ingest/sides.md: the call's Direction, Type and Status state two
+    directions (Outgoing beside Incoming or Received), or say missed (or an Incoming call not
+    answered) beside a status saying it connected. An Incoming call beside a status this mapper
+    does not read ('Established (Wi-Fi)') is not C1: its sides are kept, its direction unknown
+    (`incoming_calls_status_not_read`). Claude review on #325."""
+    values = [
+        v
+        for f in ("direction", "type", "status")
+        if (v := row.text(f)) is not None and _squeezed(v) not in _CALL_KINDS
+    ]
+    stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
+    ins = any(s is CallDirection.INCOMING for s in stated.values())
+    outs = any(s is CallDirection.OUTGOING for s in stated.values())
+    if outs:
+        return ins
+    missed = any(s is CallDirection.MISSED or (ins and _not_answered(v)) for v, s in stated.items())
+    return missed and any(_says_connected(v) for v in values)
+
+
+def direction_columns_disagree(value: str) -> bool:
+    """Whether a value `stated_call_direction` returned with UNKNOWN is one it reads (a
+    direction, or a status saying the call connected) that another column of the call
+    contradicts, rather than one it does not read."""
+    return _CALL_DIR.get(_first_word(value)) is not None or _says_connected(value)
 
 
 def parse_duration(cell: Cell) -> int | None:
@@ -628,6 +887,8 @@ class Party:
     name: str | None
     owner: bool
     role: str | None  # 'from' / 'to' when a Parties cell prefixed it
+    # marked as not the phone's owner (UFDR IsPhoneOwner false); False when not said
+    not_owner: bool = False
 
 
 def _starts_party(line: str) -> bool:
@@ -995,6 +1256,17 @@ class Row:
     def parties(self, f: str) -> list[Party]:
         return parse_parties(self.get(f), self.reflowed)
 
+    def written(self, f: str) -> bool:
+        """True when the record writes something under this party field, even something that
+        names no party Mabillon can read (a To that is only the phone owner's mark)."""
+        return text(self.get(f)) is not None
+
+    def marked_owner(self, f: str) -> bool:
+        """True when this party field carries the phone owner's mark, even on a party it names
+        no one by (a To cell of '(owner)' alone)."""
+        t = text(self.get(f))
+        return t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
+
     def empty(self) -> bool:
         return all(text(c) is None for c in self.cells)
 
@@ -1146,12 +1418,48 @@ class _Writer:
         self.account_names: dict[str, list[str]] = defaultdict(list)
         self.owner_accounts: set[str] = set()
         self.owner_idents: set[tuple[str, str]] = set()  # (app slug, identifier)
+        self.account_apps: set[str] = set()  # apps a UserAccount names the owner on (row M12)
         self.threads: dict[str, tuple[str, str, str | None]] = {}
         self.messages: list[tuple[object, ...]] = []
         self.recipients: list[tuple[str, str]] = []
         self.attachments: list[tuple[object, ...]] = []
         self.calls: list[tuple[object, ...]] = []
         self.contacts: list[tuple[object, ...]] = []
+        self.owner_pending: list[_OwnerPending] = []
+        self.table_cov: dict[str, TableCoverage] = {}
+        # an importer that lists its own records (a UFDR: so a copy dropped as held twice is
+        # taken back out) routes listings here: (table, reason, locator)
+        self.flag_hook: Callable[[str, str, str], None] | None = None
+        # a UFDR lists a message whose sides disagree as it reads the record (_flag_sides)
+        self.lists_message_sides = False
+        # a UFDR matches held-twice copies: what a record states about its sides, for each
+        # message stored with no side or waiting on the owner's accounts (copy_signature)
+        self.keeps_copy_sig = False
+        self.copy_sig: dict[str, tuple[object, ...]] = {}
+        # a top-level SMS's role-less parties (party_key), for matching a copy (UFDR): two SMS
+        # to different numbers are two messages, whatever else they hold (Claude review, #325)
+        self.copy_others: dict[str, frozenset[str]] = {}
+        # row M2: the owner marks a message gives while marking its sender not the owner's, held
+        # until every record is read (apply_deferred_owner_marks): (app slug, sender account,
+        # owner named) -> how many messages gave each (account, identifier); grouped, so memory
+        # follows the parties, not the messages
+        self.owner_deferred: dict[
+            tuple[str, str | None, bool], Counter[tuple[str, str | None]]
+        ] = {}
+        # a UFDR takes back what a copy dropped as held twice gave: (key, marks) per message
+        # the keys of owner_deferred whose messages the phone contradicts (row M2): set by
+        # apply_deferred_owner_marks, read by settle_owner_directions
+        self.owner_withheld: set[tuple[str, str | None, bool]] = set()
+        self.deferred_journal: list[tuple[tuple[str, str | None, bool], tuple]] | None = None
+
+    def flag(self, tc: TableCoverage, reason: str, locator: str) -> None:
+        """List a record the examiner should open, counted per table (coverage attention)."""
+        self.table_cov.setdefault(tc.name, tc)
+        if self.flag_hook is not None:
+            self.flag_hook(tc.name, reason, locator)
+        else:
+            tc.flag_counts[reason] += 1
+            _listed(tc.flagged_locators, reason, locator)
 
     # accounts ------------------------------------------------------------
 
@@ -1176,9 +1484,14 @@ class _Writer:
             )
         if party.name and party.name not in self.account_names[aid]:
             self.account_names[aid].append(party.name)
+            self.name_added(aid, party.name)
         if party.owner or (slug, party.identifier) in self.owner_idents:
             self.mark_owner(aid)
         return aid
+
+    def name_added(self, aid: str, name: str) -> None:
+        """Called when a display name is first seen for an account (UFDR undoes it for a
+        message dropped as held twice)."""
 
     def mark_owner(self, aid: str) -> None:
         loc, app, ident, _dev, name = self.accounts[aid]
@@ -1208,6 +1521,7 @@ class _Writer:
                 "Some accounts appear with more than one display name; the first one seen is "
                 "stored. Ids: " + ", ".join(sorted(multi)[:MAX_LISTED])
             )
+        apply_deferred_owner_marks(self)
         c = self.conn
         c.executemany(
             "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier,"
@@ -1248,11 +1562,12 @@ class _Writer:
             " VALUES (?, ?, ?, ?, ?, ?)",
             self.contacts,
         )
+        net = settle_owner_directions(self)
         counts = self.cov.counters
         counts["accounts"] = len(self.accounts)
         counts["threads"] = len(self.threads)
         counts["messages"] = len(self.messages)
-        counts["message_recipients"] = len(set(self.recipients))
+        counts["message_recipients"] = len(set(self.recipients)) + net
         counts["attachments"] = len(self.attachments)
         counts["calls"] = len(self.calls)
         counts["contacts"] = len(self.contacts)
@@ -1382,6 +1697,354 @@ def _app(row: Row, default: str) -> str:
     return row.text("app") or default
 
 
+_PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,}")
+# The phone's own messaging, where an identifier is a phone number or an Apple ID e-mail. Any
+# other app's identifiers are opaque ids, compared exactly as written (CodeRabbit on #297).
+PHONE_TEXT_APPS = frozenset({"native messages", "sms", "mms", "imessage", "messages"})
+
+
+def party_key(ident: str | None, app: str | None = None) -> str | None:
+    """An identifier as two parties of one record are compared. On the phone's own messaging
+    (PHONE_TEXT_APPS): a phone number by its digits, with the country code dropped from a
+    number written +1 and ten digits ('+19195550100' and '9195550100' are one number; the two
+    stores of one Android phone write them both ways), an e-mail address in lower case.
+    Anything else, and any other app's identifier, exactly as written. Only parties are
+    compared this way: the two accounts stay apart, and no identity link is made."""
+    if ident is None:
+        return None
+    if (app or "").strip().lower() not in PHONE_TEXT_APPS:
+        return ident
+    if "@" in ident:
+        return ident.strip().lower()
+    if _PHONE_RE.fullmatch(ident.strip()):
+        digits = re.sub(r"\D", "", ident)
+        # only a North American number written with its country code (+1) and without it is
+        # one number; an 11-digit number written with no + (a Chinese mobile number, say) keeps
+        # every digit, and two numbers that merely end alike never match (Claude review on #297)
+        plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
+        return digits[1:] if plus_one else digits
+    return ident
+
+
+def same_party(a: Party, b: Party, app: str | None) -> bool:
+    """Whether a chat member is the message's sender, so not one of its receivers: the same
+    identifier (party_key), whatever names the two carry; with no identifier on either, the
+    same name. A member named only by a name the sender also carries is not taken as the
+    sender (that would be an identity link by name)."""
+    if a.identifier is not None and b.identifier is not None:
+        return party_key(a.identifier, app) == party_key(b.identifier, app)
+    if a.identifier is None and b.identifier is None:
+        return a.name == b.name
+    return False
+
+
+@dataclass(frozen=True)
+class _OwnerPending:
+    """A message whose direction the phone's own accounts settle (rows M7 and M11-M14 of
+    docs/ingest/sides.md): decided again once every record has been read (`settle_owner_
+    directions`), so where a record sits in the file never changes what is stored."""
+
+    mid: str
+    table: str  # the record type or sheet, to list it once settled
+    locator: str
+    sender: str | None
+    recipients: tuple[str, ...]
+    counterpart: str | None  # a top-level SMS's role-less party, placed by the direction
+    owner_said: str | None
+    to_owner: bool
+    status_out: bool  # only Status states it, and says sent (row M7)
+    direction: MessageDirection
+    counter: str
+    # a top-level SMS with no role-less party: its app, title and the thread key it takes when
+    # settled sent (its written To) or received (its written sender); None for any other
+    sms_app: str | None = None
+    sms_title: str | None = None
+    sms_out: str | None = None
+    sms_in: str | None = None
+    owner_named: bool = True  # a party of the record or its chat is marked the owner's
+    app_slug: str | None = None
+    status_in: bool = False  # only Status states it, and says received (row M8)
+
+
+def _sms_key(parties: list[Party], locator: str) -> str:
+    """A top-level SMS's thread key: its first party not marked the owner's, by identifier (a
+    name-only one, or none: a thread of its own)."""
+    other = [p for p in parties if not p.owner]
+    if not other:
+        return f"row:{locator}"
+    if other[0].identifier is None:
+        return f"sms:row:{locator}"  # name-only counterpart: no grouping
+    return "sms:" + other[0].identifier
+
+
+_OWNER_CLASH = "messages_owner_marks_disagree"
+_OWNER_UNNAMED = "messages_not_owner_mark_without_known_owner"
+# counters of rows settled after the last record whose records are listed, with their flag
+_SETTLED_LISTED = {
+    "messages_direction_only_in_status": "direction_only_in_status",
+    _OWNER_CLASH: "owner_marks_disagree",
+    _OWNER_UNNAMED: "not_owner_mark_without_known_owner",
+}
+
+
+def _owner_known_for(w: _Writer, app_slug: str | None) -> bool:
+    """A UserAccount names the phone's owner on this app. Only a UserAccount: an owner mark on
+    another record's party says nothing about this record (row M12 of docs/ingest/sides.md;
+    Claude review on #325)."""
+    return app_slug is not None and app_slug in w.account_apps
+
+
+def _owner_direction(
+    w: _Writer, owner_said: str | None, to_owner: bool, status_out: bool,
+    sender: str | None, recipients: tuple[str, ...] | list[str],
+    owner_named: bool = True, app_slug: str | None = None, status_in: bool = False,
+) -> tuple[MessageDirection, str]:  # fmt: skip
+    """Rows M7 and M11-M14 of docs/ingest/sides.md, with the owner's accounts as `w` holds
+    them: (direction, the counter it is counted under). A sender marked not the owner's counts
+    only where the owner is known for the app (`owner_named`: a party of the record or its chat
+    marked the owner's; or a UserAccount for the app): a tool may write false on every party it
+    has not identified, so otherwise it is unknown, counted and listed (overseer on #325). Such
+    a sender the phone's accounts hold as the owner's is a disagreement (row M2's counter):
+    stored with no side (Claude review on #325). With `status_in` (only Status says received,
+    row M8) the direction is incoming only beside a mark saying the same: the sender marked not
+    the owner's where the owner is known, a To this record marks the owner's, or a receiver
+    that is a known owner account while the sender is none; else unknown, counted and listed."""
+    if status_in:
+        alone = MessageDirection.UNKNOWN, "messages_direction_only_in_status"
+        if owner_said == "no":
+            if not (owner_named or _owner_known_for(w, app_slug)):
+                return alone
+            if w.is_owner(sender):
+                return MessageDirection.UNKNOWN, _OWNER_CLASH
+            return MessageDirection.INCOMING, "direction_stated"
+        if to_owner:  # a To this record marks the owner's (as before #325)
+            return MessageDirection.INCOMING, "direction_stated"
+        if owner_said == "yes" or w.is_owner(sender):
+            return alone
+        if any(w.is_owner(a) for a in recipients):  # a known owner account receives it
+            return MessageDirection.INCOMING, "direction_stated"
+        return alone
+    if owner_said == "no":
+        if not (owner_named or _owner_known_for(w, app_slug)):
+            # with only Status saying sent, that is row M7's (M4 needs the owner known)
+            return MessageDirection.UNKNOWN, (
+                "messages_direction_only_in_status" if status_out else _OWNER_UNNAMED
+            )
+        if w.is_owner(sender):
+            return MessageDirection.UNKNOWN, _OWNER_CLASH
+    if owner_said == "yes" or w.is_owner(sender):
+        return MessageDirection.OUTGOING, (
+            "direction_stated" if status_out else "direction_derived_from_owner")  # fmt: skip
+    if status_out:
+        return MessageDirection.UNKNOWN, "messages_direction_only_in_status"
+    if owner_said == "no" or (sender and (to_owner or any(w.is_owner(a) for a in recipients))):
+        # marked not the owner's: the phone did not send it, so it received it
+        return MessageDirection.INCOMING, "direction_derived_from_owner"
+    return MessageDirection.UNKNOWN, "direction_unknown"
+
+
+def _placed(
+    direction: MessageDirection, sender: str | None, recipients: list[str], counterpart: str | None
+) -> tuple[str | None, list[str]]:
+    """Sender and receivers once a top-level SMS's counterpart is placed by the direction."""
+    recipients = list(recipients)
+    if counterpart is not None:
+        if direction is MessageDirection.OUTGOING and counterpart not in recipients:
+            recipients.append(counterpart)
+        elif direction is MessageDirection.INCOMING and sender is None:
+            sender = counterpart
+    return sender, recipients
+
+
+_PENDING_TABLE = "temp.mabillon_owner_pending"
+_SEP = "\x1f"  # between account ids in one stashed cell (never in an id)
+
+
+def stash_owner_pending(w: _Writer) -> None:
+    """Move the messages waiting on the phone's own accounts (_OwnerPending) out of memory into
+    a temporary table of the import's connection, for an importer that writes as it reads (a
+    UFDR): memory then follows one batch, not the package. The case database never holds it."""
+    if not w.owner_pending:
+        return
+    w.conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {_PENDING_TABLE} (mid TEXT, tbl TEXT, locator TEXT,"
+        " sender TEXT, recipients TEXT, counterpart TEXT, owner_said TEXT, to_owner INTEGER,"
+        " status_out INTEGER, direction TEXT, counter TEXT, sms_app TEXT, sms_title TEXT,"
+        " sms_out TEXT, sms_in TEXT, owner_named INTEGER, app_slug TEXT, status_in INTEGER)"
+    )
+    w.conn.executemany(
+        f"INSERT INTO {_PENDING_TABLE} VALUES"  # noqa: S608
+        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                p.mid,
+                p.table,
+                p.locator,
+                p.sender,
+                _SEP.join(p.recipients),
+                p.counterpart,
+                p.owner_said,
+                p.to_owner,
+                p.status_out,
+                p.direction.value,
+                p.counter,
+                p.sms_app,
+                p.sms_title,
+                p.sms_out,
+                p.sms_in,
+                p.owner_named,
+                p.app_slug,
+                p.status_in,
+            )
+            for p in w.owner_pending
+        ],  # fmt: skip
+    )
+    w.owner_pending.clear()
+
+
+def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
+    yield from w.owner_pending
+    stashed = w.conn.execute(
+        "SELECT 1 FROM temp.sqlite_master WHERE name = 'mabillon_owner_pending'"
+    ).fetchone()
+    if stashed is None:
+        return
+    # read as a stream (the updates below touch other tables only)
+    for row in w.conn.execute(f"SELECT * FROM {_PENDING_TABLE}"):  # noqa: S608
+        (mid, tbl, loc, sender, recips, counterpart, said, to_owner, status_out, way, counter,
+         *sms, named, slug, status_in) = row  # fmt: skip
+        yield _OwnerPending(mid, tbl, loc, sender, tuple(r for r in recips.split(_SEP) if r),
+                            counterpart, said, bool(to_owner), bool(status_out),
+                            MessageDirection(way), counter, *sms, bool(named), slug,
+                            bool(status_in))  # fmt: skip
+
+
+def apply_deferred_owner_marks(w: _Writer) -> None:
+    """Give the owner marks of each message that marks its sender not the owner's, unless the
+    phone's accounts hold that sender as the owner's (row M2 of docs/ingest/sides.md: the
+    record and the phone disagree, so it names no owner). Judged once every record is read,
+    against the owners every other mark and UserAccount names and every other such message's
+    waiting marks, all at once: no mark given can then make a kept message's sender an owner,
+    and where a record sits never changes it (Claude review on #325). Those withheld are
+    settled as row M2 (`owner_withheld`). Call before the accounts are written."""
+    groups = {key: +marks for key, marks in w.owner_deferred.items()}  # messages still stored
+    # how many groups' waiting marks name each account
+    giving: Counter[str] = Counter(a for marks in groups.values() for a in {x for x, _i in marks})
+    w.owner_withheld = {
+        (slug, sender, named)
+        for (slug, sender, named), marks in groups.items()
+        if (named or slug in w.account_apps)
+        and (
+            w.is_owner(sender)
+            or giving[sender or ""] > any(a == sender for a, _i in marks)  # another group's
+        )
+    }
+    for key, marks in groups.items():
+        if key in w.owner_withheld:
+            continue
+        slug = key[0]
+        for aid, ident in marks:
+            if ident is not None:
+                w.owner_idents.add((slug, ident))
+            if aid in w.accounts:
+                w.mark_owner(aid)
+    w.owner_deferred.clear()
+
+
+def settle_owner_directions(w: _Writer) -> int:
+    """Decide again, with the phone's own accounts every record has named, each message whose
+    direction they settle (_OwnerPending), and update the stored rows that change. Call after
+    every message is written. Returns the change in the number of receiver rows."""
+    net = 0
+    for p in _all_pending(w):
+        direction, counter = _owner_direction(
+            w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients,
+            p.owner_named, p.app_slug, p.status_in,
+        )  # fmt: skip
+        if p.owner_said == "no" and (p.app_slug, p.sender, p.owner_named) in w.owner_withheld:
+            direction, counter = MessageDirection.UNKNOWN, _OWNER_CLASH  # row M2
+        same = direction is p.direction and counter == p.counter
+        if same and counter not in _SETTLED_LISTED:
+            continue
+        if w.conn.execute("SELECT 1 FROM messages WHERE id = ?", (p.mid,)).fetchone() is None:
+            continue  # a copy dropped as held twice: never stored
+        if counter in _SETTLED_LISTED:
+            w.flag(w.table_cov[p.table], _SETTLED_LISTED[counter], p.locator)  # rows M7, M2, M12
+        if same and counter != _OWNER_CLASH:
+            continue
+        if counter != p.counter:
+            w.cov.counters[p.counter] -= 1
+            w.cov.counters[counter] += 1
+        sender, recips = _placed(direction, p.sender, list(p.recipients), p.counterpart)
+        if counter == _OWNER_CLASH:
+            sender, recips = None, []  # the record and the phone's accounts disagree: no side
+        w.conn.execute(
+            "UPDATE messages SET direction = ?, sender_account_id = ? WHERE id = ?",
+            (direction.value, sender, p.mid),
+        )
+        n = w.conn.total_changes
+        w.conn.execute("DELETE FROM message_recipients WHERE message_id = ?", (p.mid,))
+        net -= w.conn.total_changes - n
+        n = w.conn.total_changes
+        w.conn.executemany(
+            "INSERT OR IGNORE INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+            [(p.mid, a) for a in dict.fromkeys(recips)],
+        )
+        net += w.conn.total_changes - n
+        if p.sms_app is not None:
+            _rethread(w, p, direction)
+    w.owner_pending.clear()
+    w.conn.execute(f"DROP TABLE IF EXISTS {_PENDING_TABLE}")
+    return net
+
+
+def _rethread(w: _Writer, p: _OwnerPending, direction: MessageDirection) -> None:
+    """Move a settled top-level SMS to the thread its settled direction gives (its written To
+    when sent, its written sender when received), as one read with that direction would be:
+    where a record sits never changes its thread either (Claude review on #325). A thread left
+    with no message is taken out."""
+    key = {MessageDirection.OUTGOING: p.sms_out, MessageDirection.INCOMING: p.sms_in}.get(direction)
+    if key is None or p.sms_app is None or forwarded.COPY_STEP in p.locator:
+        return  # a message embedded in another stays in its parent's thread (moved with it)
+    tid = f"thr:{w.src}:{_slug(p.sms_app)}:{key}"
+    (old,) = w.conn.execute("SELECT thread_id FROM messages WHERE id = ?", (p.mid,)).fetchone()
+    if old == tid:
+        return
+    if tid not in w.threads:
+        w.threads[tid] = (p.locator, p.sms_app, p.sms_title)
+    w.conn.execute(
+        "INSERT OR IGNORE INTO threads (id, source_id, locator, device_id, app, title)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (tid, w.src, *w.threads[tid][:1], w.dev, *w.threads[tid][1:]),
+    )
+    w.conn.execute("UPDATE messages SET thread_id = ? WHERE id = ?", (tid, p.mid))
+    # the copies embedded in it go with it (Claude review on #325: an AXIOM quoted copy)
+    step = p.locator + forwarded.COPY_STEP
+    w.conn.execute(
+        "UPDATE messages SET thread_id = ? WHERE source_id = ? AND thread_id = ?"
+        " AND substr(locator, 1, ?) = ?",
+        (tid, w.src, old, len(step), step),
+    )
+    if w.conn.execute("SELECT 1 FROM messages WHERE thread_id = ?", (old,)).fetchone() is None:
+        w.conn.execute("DELETE FROM threads WHERE id = ?", (old,))
+        w.threads.pop(old, None)
+
+
+def _side_account(
+    w: _Writer, app: str, p: Party, locator: str, scope: str,
+    disagree: bool, defer: bool, deferred: list[tuple[str, str | None]],
+) -> str:  # fmt: skip
+    """The account of a message's side: with no owner mark when the record contradicts itself,
+    its owner mark held back (`deferred`) when the record marks its sender not the owner's
+    (row M2, apply_deferred_owner_marks)."""
+    if disagree or (defer and p.owner):
+        aid = w.account(app, replace(p, owner=False), locator, scope)
+        if defer and p.owner:
+            deferred.append((aid, p.identifier))
+        return aid
+    return w.account(app, p, locator, scope)
+
+
 def _messages(
     w: _Writer, kind: RecordKind, rows: list[Row], tctx: TimeContext, app_hint: str | None
 ) -> None:
@@ -1398,6 +2061,11 @@ def _messages(
         # thread key
         if kind is RecordKind.CHATS:
             chat_key = r.text("chat_id")
+            if chat_key is None and not participants and r.text("chat_record"):
+                # one chat record with no id and no members (a UFDR's iOS Threema chat): its
+                # messages are one thread, keyed by the chat record's place in the package
+                chat_key = f"chat_record:{r.text('chat_record')}"
+                cov.counters["threads_keyed_by_chat_record"] += 1
             if chat_key is None:
                 ids = sorted(
                     p.identifier or f"name:{p.name}" for p in (participants or senders + to_parties)
@@ -1411,52 +2079,129 @@ def _messages(
         for p in owner_acct_parties:
             w.account(app, replace(p, owner=True), r.locator, scope)
 
-        sender_id = w.account(app, senders[0], r.locator, scope) if senders else None
+        # the record's statements about its sides disagree: stored with direction unknown and
+        # no side, each party's account still recorded (docs/ingest/sides.md)
+        why = message_sides_disagree(r, app, _slug(app) in w.account_apps)
+        disagree = why is not None
+        owner_said = sender_owner(r, app)
+        # a record marking its sender not the owner's gives its other owner marks only if the
+        # phone's accounts do not hold that sender as the owner's (row M2), known once every
+        # record is read: they wait (apply_deferred_owner_marks; Claude review on #325)
+        defer = not disagree and owner_said == "no"
+        deferred: list[tuple[str, str | None]] = []
+        held = (disagree, defer, deferred)
+        if senders:
+            # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
+            first = replace(senders[0], owner=False) if disagree else senders[0]
+            sender_id = w.account(app, first, r.locator, scope)
+        else:
+            sender_id = None
         if len(senders) > 1:
             cov.counters["messages_with_multiple_senders_first_kept"] += 1
 
         if to_parties:
             recips = to_parties
+        elif r.written("to"):
+            # The record writes a To that names no one Mabillon can read (the phone owner's mark
+            # with no identifier): its receivers are stated but not known, so none are stored
+            # and the checks hold the message open as possibly to anyone. Never the chat's
+            # other members instead: in a two-person chat that is the sender again (F1 of the
+            # scored import check, 2026-12-16). The owner's mark still says the phone received
+            # it, for the direction below.
+            recips = []
+            cov.counters["recipients_written_without_identifier"] += 1
+            # the chat's members are not its receivers, but their owner marks still name the
+            # phone's own accounts, as when they were read as receivers
+            for p in participants if not disagree else ():
+                if p.owner and p.identifier and not (senders and same_party(p, senders[0], app)):
+                    aid = f"acct:{w.src}:{_slug(app)}:{p.identifier}"
+                    if defer:
+                        deferred.append((aid, p.identifier))
+                        continue
+                    w.owner_idents.add((_slug(app), p.identifier))
+                    if aid in w.accounts:
+                        w.mark_owner(aid)
         elif participants and senders:
             s = senders[0]
-            recips = [p for p in participants if (p.identifier, p.name) != (s.identifier, s.name)]
+            recips = []
+            # a record whose statements disagree gives no owner mark from the member that is
+            # its sender (overseer's ruling, 2026-12-16)
+            for p in participants:
+                if not same_party(p, s, app):
+                    recips.append(p)
+                elif p.identifier == s.identifier:
+                    # the sender's own account: its name and owner mark are kept, as before
+                    _side_account(w, app, p, r.locator, scope, *held)
+                elif p.owner and sender_id is not None and not disagree:
+                    # the same number written another way, marked as the owner's
+                    if defer:
+                        deferred.append((sender_id, None))
+                    else:
+                        w.mark_owner(sender_id)
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
-        recip_ids = [w.account(app, p, r.locator, scope) for p in recips]
+        # the phone received it when a receiver it writes carries the owner's mark, stored or not
+        to_owner = r.marked_owner("to")
+        recip_ids = [_side_account(w, app, p, r.locator, scope, *held) for p in recips]
 
         direction, unmapped = stated_message_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
-        if direction is None:
-            if w.is_owner(sender_id):
-                direction = MessageDirection.OUTGOING
-                cov.counters["direction_derived_from_owner"] += 1
-            elif sender_id and any(w.is_owner(a) for a in recip_ids):
-                direction = MessageDirection.INCOMING
-                cov.counters["direction_derived_from_owner"] += 1
-            else:
-                direction = MessageDirection.UNKNOWN
-                cov.counters["direction_unknown"] += 1
+        # a UFDR says whether the record or its chat marks anyone as the owner; another format
+        # gives no "not the owner" mark, so it never needs it
+        owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
+        written_sender, written_recips = sender_id, tuple(recip_ids)
+        alone = not disagree and direction is not None and status_only(r)
+        status_out = alone and direction is MessageDirection.OUTGOING
+        pending: tuple[MessageDirection, str] | None = None
+        if disagree:
+            # the package contradicts itself on who sent it or which way it went: direction
+            # unknown, and neither side stored (overseer's ruling, 2026-12-16)
+            direction = MessageDirection.UNKNOWN
+            cov.counters[f"messages_{why}"] += 1
+            if not w.lists_message_sides:  # a UFDR lists it as it reads it (_flag_sides)
+                w.flag(tc, why, r.locator)
+            sender_id, recip_ids = None, []
+        elif direction is None or alone:
+            # rows M7, M8, M11-M14: the phone's own accounts settle it, decided again once
+            # every record is read (settle_owner_directions); a Status alone saying received
+            # too, beside a receiver the owner's (Claude review on #325)
+            direction, counter = _owner_direction(
+                w, owner_said, to_owner, status_out, sender_id, recip_ids,
+                owner_named, _slug(app), alone and not status_out,
+            )  # fmt: skip
+            cov.counters[counter] += 1
+            pending = (direction, counter)
         else:
             cov.counters["direction_stated"] += 1
+        base_sender, base_recips = sender_id, list(recip_ids)
+        counterpart_id: str | None = None
 
+        sms_keys: tuple[str, str | None, str, str] | None = None
         if kind is RecordKind.SMS:
             other = counterpart or (
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
             other = [p for p in other if not p.owner]
+            if not other and not counterpart and direction is not MessageDirection.INCOMING:
+                # a direction not known when read (row M7 waiting on the owner's accounts, or
+                # no side): grouped by the written To when no sender is written (Claude review
+                # on #325: a Status-only SMS with no From went to a thread of its own)
+                other = [p for p in to_parties if not p.owner]
+            if not counterpart:
+                # the keys a direction settled after the last record gives (_rethread)
+                title0 = r.text("chat_name") or r.text("participants")
+                out_key, in_key = _sms_key(to_parties, r.locator), _sms_key(senders, r.locator)
+                sms_keys = (app, title0, out_key, in_key)
             if other:
                 p = other[0]
                 chat_key = "sms:" + (p.identifier or f"name:{p.name}")
                 if p.identifier is None:
                     chat_key = f"sms:row:{r.locator}"  # name-only counterpart: no grouping
                 if counterpart:
-                    acct = w.account(app, p, r.locator, scope)
-                    if direction is MessageDirection.OUTGOING and acct not in recip_ids:
-                        recip_ids.append(acct)
-                    elif direction is MessageDirection.INCOMING and sender_id is None:
-                        sender_id = acct
+                    counterpart_id = w.account(app, p, r.locator, scope)
+                    sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
 
@@ -1464,6 +2209,30 @@ def _messages(
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
+        others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
+            party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
+        )
+        if w.keeps_copy_sig and others:
+            w.copy_others[mid] = others
+        if w.keeps_copy_sig and (disagree or pending is not None):
+            # a copy is matched on what the record states, not on a side or direction stored
+            # before every record is read, or left out because the record contradicts itself
+            # (with its role-less parties: two SMS to different numbers are two messages)
+            w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
+                               status_only(r), owner_said, to_owner, disagree, others,
+                               owner_named, _slug(app))  # fmt: skip
+        if deferred:
+            dkey = (_slug(app), base_sender, owner_named)
+            w.owner_deferred.setdefault(dkey, Counter()).update(deferred)
+            if w.deferred_journal is not None:
+                w.deferred_journal.append((dkey, tuple(deferred)))
+        if pending is not None:
+            w.table_cov.setdefault(tc.name, tc)
+            w.owner_pending.append(_OwnerPending(
+                mid, tc.name, r.locator, base_sender, tuple(base_recips), counterpart_id,
+                owner_said, to_owner, status_out, *pending,
+                *(sms_keys or (None, None, None, None)), owner_named, _slug(app),
+                alone and not status_out))  # fmt: skip
         if r.locator in tc.numbered_copies:
             cov.numbered_copy_records.append(mid)
         if is_forwarded_label(r.text("label")):
@@ -1513,6 +2282,15 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         direction, unmapped = stated_call_direction(r)
         if unmapped:
             cov.unmapped_direction_values[unmapped] += 1
+        columns_disagree = direction is CallDirection.UNKNOWN and call_columns_disagree(r)
+        if direction is CallDirection.UNKNOWN and not_put_through(r):
+            cov.counters["incoming_calls_blocked_or_sent_elsewhere"] += 1
+        elif columns_disagree:
+            # e.g. Direction Outgoing with Type Incoming, or Missed with Status Established
+            cov.counters["calls_direction_columns_disagree"] += 1
+        elif direction is CallDirection.UNKNOWN and unmapped:
+            # stated Incoming, with a status or type not read as connected
+            cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
         frm = r.parties("from")
         to = r.parties("to")
@@ -1526,8 +2304,32 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             elif p.role == "to":
                 to.append(p)
         unroled = [p for p in parties if p.role is None]
-        if unroled and not frm and not to:
-            if direction in (CallDirection.INCOMING, CallDirection.MISSED):
+        # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
+        # write no "not the owner" mark), so this is the same wherever the call sits
+        why = call_sides_disagree(
+            direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps
+        )
+        unattributed = False
+        if why is not None:
+            # the record contradicts itself on who called whom: direction unknown, no side
+            # stored, each party's account recorded with no owner mark (docs/ingest/sides.md)
+            if why != "direction_columns_disagree":  # counted above, with its values
+                cov.counters[f"calls_{why}"] += 1
+            w.flag(tctx.tc, "call_sides_disagree", r.locator)
+            direction = CallDirection.UNKNOWN
+            for p in (*frm, *to, *unroled):
+                w.account(app, replace(p, owner=False), r.locator, scope)
+            frm, to, unattributed = [], [], True
+        elif unroled and not frm and not to:
+            owners = [p for p in unroled if p.owner]
+            others = [p for p in unroled if not p.owner]
+            if owners and direction is CallDirection.OUTGOING:
+                # the phone's owner is marked among parties with no role (UFDR Role General):
+                # the owner placed it, the others received it (G1 of the scored import check)
+                frm, to = owners, others
+            elif owners and direction in (CallDirection.INCOMING, CallDirection.MISSED):
+                frm, to = others, owners
+            elif direction in (CallDirection.INCOMING, CallDirection.MISSED):
                 frm = unroled
             elif direction is CallDirection.OUTGOING:
                 to = unroled
@@ -1535,8 +2337,14 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 for p in unroled:
                     w.account(app, p, r.locator, scope)
                 cov.counters["calls_party_unattributed"] += 1
+                w.flag(tctx.tc, "call_party_unattributed", r.locator)
+                unattributed = True
         from_id = w.account(app, frm[0], r.locator, scope) if frm else None
         to_id = w.account(app, to[0], r.locator, scope) if to else None
+        if from_id is None and to_id is None and not unattributed:
+            # No caller or callee at all (an iOS Teams call with no Party element): kept, but no
+            # check can tie it to anyone, so the expert is told (overseer 12-15).
+            cov.counters["calls_with_no_party"] += 1
         if len(frm) > 1 or len(to) > 1:
             cov.counters["calls_with_extra_parties_dropped"] += 1
         ts = _row_time(r, tctx, cov)
@@ -1601,6 +2409,7 @@ def _accounts(w: _Writer, rows: list[Row], tc: TableCoverage, app_hint: str | No
             continue
         aid = w.account(app, Party(idents[0], r.text("name"), True, None), r.locator, "")
         w.owner_idents.add((_slug(app), idents[0]))
+        w.account_apps.add(_slug(app))
         w.mark_owner(aid)
 
 
@@ -1898,6 +2707,7 @@ def write_report(
         )
         audit_log.append(conn, imported_at, "system", "import", payload)
         audit_log.append(conn, imported_at, "system", tested.ACTION, check.payload())
+        rows_digest.log(conn, imported_at, source.id)  # after the last write
     return source
 
 

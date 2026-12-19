@@ -1,0 +1,184 @@
+# Who sent it, who received it, which way it went (UFDR, Cellebrite Excel, AXIOM)
+
+A record can say several things about its sides and direction: who is in From and To (or a
+party's Role), which of them carries the phone owner's mark (IsPhoneOwner, or "(owner)" in an
+Excel or AXIOM cell), what its chat's members are marked, and what its Direction, Type, Folder
+and Status columns say. Each is a statement. The rule (overseer, 2026-12-16):
+
+- When the statements agree, Mabillon stores what they say.
+- When any two disagree, the record is stored with direction **unknown** and **no side** (no
+  sender or receivers, no caller or callee). Each party's account is still recorded, with no owner
+  mark taken from that record. The record is counted on the attention line and listed, so the
+  examiner opens it in the tool. No side is guessed.
+
+The tables below are the rules. The importer follows them (core/ingest/cellebrite_common.py:
+`message_sides_disagree`, `status_only`, `_messages`, `call_sides_disagree`, `_calls`; the UFDR
+inputs in core/ingest/ufdr.py, `_sender_owner`). ufdr-check (core/ingest/ufdr_check.py) and the
+import check's rules (eval/validation/import_rules.py) are restated from this page, not from the
+importer. tests/test_sides_table.py imports every combination in both tables. LEAPP has its own
+rules (docs/ingest/leapp.md). Rows are checked in table order: the first row that matches
+decides.
+
+## Inputs
+
+- **Stated direction (S):** Direction, Type, Folder and Status, each read alone, then together.
+  - Direction, Type and Folder count when their first word (lower case) is incoming, received,
+    inbox or in (received), or outgoing, sent, outbox or out (sent). (The import check's plain
+    reader, like ufdr-check, does not read a message's Type: on a UFDR it names the kind, Sms or
+    Mms.)
+  - Status counts only when it is received or incoming, or sent or outgoing.
+  - For a call, row C1 needs two columns that really disagree. An Incoming call beside a
+    status that says it connected in words the importer does not read as a direction
+    ("Established (Wi-Fi)") is not C1: its sides are kept, its direction is unknown and it is
+    counted under `incoming_calls_status_not_read`.
+  - Read together, S is **Both** when one column says sent and another received; else **Sent**
+    or **Received**; else **None**.
+  - **Status alone:** S comes only from Status (Direction, Type and Folder state nothing).
+- **Sender owner (O):** what the record says about whether its sender is the phone's owner.
+  - The marks read: the IsPhoneOwner of every From model (and every Parties model with role
+    From; a top-level SMS or MMS also its Participants), even one that names no one; when the
+    sender (the first From) is named by an identifier, only a From naming that identifier, or
+    a lone From naming none, counts (a second From's mark is another identifier's); and the
+    marks on the sender's identifier across the record's own From, To and Parties and its
+    chat's members. On the phone's own messaging apps (Native Messages, SMS, MMS, iMessage,
+    Messages) one number written two ways is one identifier (+1 and ten digits are the ten
+    digits; an e-mail in any case); on any other app identifiers are compared as written.
+  - **Yes:** marked true only. **No:** marked false only. **The owner known for the app:** a
+    party of the record or a member of its chat is marked true, or a UserAccount names the
+    owner on the message's app; without it, No says only "not identified as the owner" (M12'),
+    and a known-owner sender marked No is no clash (M2 needs the owner known for the app).
+    When several Froms are written, only the sender's own From (by identifier, or by name
+    when the sender has none) gives its mark. **Other:** not marked (a sender named only by
+    name too), while another identifier there is marked as the owner's (not on the phone's own messaging apps, where
+    the owner writes from a number and an Apple ID e-mail alike). Other is an inference, not a
+    statement: it makes a stated Sent disagree (M4) and nothing else; for every other row it
+    counts as None. **Both:** marked true and false. **None:** nothing said.
+  - An Excel or AXIOM row gives only Yes (an owner mark on its sender) or None.
+- **Receiver owner (R):** a written To (or a party with role To, Cc or Bcc) carries the owner's
+  mark, even one that names no one.
+- **Sender also receiver:** the sender's identifier is the identifier of a written To party
+  (compared as for O).
+- **Known owner:** an account the importer holds as the phone's own once every record is read:
+  a UserAccount, or an owner mark on a side of any record whose statements agree (a copy
+  dropped as held twice gives none). A record marking its sender No gives its marks only if,
+  once every record is read, neither the owners every other mark and UserAccount name nor the
+  waiting marks of any other such record include that sender (row M2: the record and the
+  phone disagree, so it names no owner, and it is stored as M2). The rows that use it (M7, M11-M14) are decided again after
+  the last record (`settle_owner_directions`), so where a record sits in the file never changes
+  what is stored (tests/test_sides_table.py imports the same records in reverse order). While
+  a UFDR is read, those records wait in a temporary table of the import's connection, never in
+  the case database.
+
+## Messages
+
+| Row | S | O | R, other | Stored direction | Stored sides | Counter (attention line), flag |
+|---|---|---|---|---|---|---|
+| M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
+| M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
+| M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
+| M4 | Sent | No with the owner known for the app, or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
+| M5 | Sent | None | R yes | unknown | none | same as M4 |
+| M6 | Received | Yes | R no | unknown | none | same as M4 |
+| M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
+| M8 | Received, by Status alone | not No with the owner known for the app | R no, and no receiver a known owner (with the sender none) | unknown | as written | same as M7 |
+| M9 | Sent | any left | | outgoing | as written | `direction_stated` |
+| M10 | Received | any left | | incoming | as written | `direction_stated` |
+| M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
+| M12 | None | No, the owner known for the app | | incoming | as written | `direction_derived_from_owner` |
+| M12' | None | No, no owner known for the app | | unknown | as written | `messages_not_owner_mark_without_known_owner`, flag `not_owner_mark_without_known_owner` |
+| M13 | None | None | a sender, and R yes or a receiver a known owner | incoming | as written | `direction_derived_from_owner` |
+| M14 | None | None | otherwise | unknown | as written | `direction_unknown` |
+
+"As written" means the following:
+- The sender is the first From (or Parties with role From).
+- The receivers are the To parties (and Parties with role To, Cc or Bcc). A To that names no one
+  gives no receivers. With no To at all, the receivers are the chat's members other than the
+  sender.
+- A top-level SMS or MMS adds its counterpart (a party with no role, not marked the owner's) on
+  the side its direction gives: a receiver of an outgoing message, the sender of an incoming one
+  that names none.
+
+Shapes from the scored import check of 2026-12-16 (run 2, SHAPES_BASELINE.md in project files)
+and the row that now decides each:
+- **G2** (a12 Line `Chat[28]`-`[30]`, Telegram `Chat[24]/Messages[1]`; a13 Line `Chat[163]`,
+  `Chat[164]`; ios Facebook Messenger `Chat[3]`, 32 messages): received messages whose Status
+  says Sent, while the chat marks another member as the owner's. M4: unknown, no side (they were
+  stored outgoing). The written sender is not stored either. Open question: whether Line and
+  Telegram write Status Sent on received messages as a rule; if an examiner or the image's
+  public documentation settles it, this row can change, with that evidence.
+- **Status alone** (ios Threema `Chat[99]`, 12, no From, To or members; a12 Telegram
+  `Chat[23]/Messages[1]`): M7, unknown (they were stored outgoing).
+- **imo `Chat[40]`** (ios, 8; the sender is also in To): M3 (the sender was also stored as a
+  receiver).
+- **TikTok clash** (a13 `Chat[151]`, 15: From says not the owner, the chat says the owner): M2,
+  as before. GroupMe (every member marked not the owner) and Snapchat `Chat[157]/Messages[2]`
+  stay unknown, as before.
+- **Direction lost although stated:** a13 WhatsApp `Chat[165]/Messages[1-4]` (From
+  `0@s.whatsapp.net` marked not the owner) and Wickr `Chat[135]/Messages[1]` (name-only From
+  marked not the owner, no owner named for the app): M12', unknown and listed (overseer,
+  2026-12-16: a tool may write false on every party it has not identified). ios
+  `InstantMessage[1]` (From marked the owner, no id): M11, outgoing.
+
+## Calls
+
+The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
+a call kind such as Voice is skipped). "Owner's mark" is IsPhoneOwner true; "marked not" is
+IsPhoneOwner false. "Owner known": a party of the call carries the owner's mark, or a
+UserAccount names the owner on the call's app (read before any call); without it, "marked not"
+says only "not identified as the owner", as for messages (M12').
+
+| Row | Direction columns | Parties | Stored direction | Stored caller, callee | Counter, flag |
+|---|---|---|---|---|---|
+| C1 | disagree (Outgoing and Incoming, or missed and connected) | any | unknown | none | `calls_direction_columns_disagree` (info line, with the values), flag `call_sides_disagree` |
+| C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
+| C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
+| C4 | any | the first caller and first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
+| C5 | incoming or missed | the owner's mark on a caller, or every callee marked not (owner known) | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
+| C6 | outgoing | the owner's mark on a callee, or every caller marked not (owner known) | unknown | none | same as C5 |
+| C7 | as read | From or To roles written | as read | the first of each, as written | |
+| C8 | outgoing | no role; one marked the owner's | outgoing | the owner, the first other party | |
+| C9 | incoming or missed | no role; one marked the owner's | as read | the first other party, the owner | |
+| C10 | outgoing | no role; none marked the owner's | outgoing | none, the first party | |
+| C11 | incoming or missed | no role; none marked the owner's | as read | the first party, none | |
+| C12 | unknown or none | no role | unknown | none | `calls_party_unattributed`, flag `call_party_unattributed` |
+
+Every counter shows on the import's coverage with its count (attention, except C1's, an info
+line listing the values), and every flag lists the records to open, in each format (one test
+per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
+
+Only a callee side whose every party is marked not the owner's disagrees (C5): a group call
+lists other callees marked not, beside the owner.
+
+Shapes from the scored import check and the row that now decides each:
+- **G1** (a12 Instagram `Call[31]`, `Call[33]`: Role General, Direction Outgoing, one party
+  marked the owner's): C8. Mabillon had stored the owner as the callee and dropped the other
+  party.
+- **Wickr** (a12 `Call[78]`; a13 `Call[6]`, `Call[8]`: Direction Incoming with the owner as
+  From): C5 (they were stored incoming).
+- **Discord** (ios `Call[96]`, `[98]`, `[99]`, `[101]`: Incoming, one id on both sides, To marked
+  not the owner's): C4 (they were stored incoming with one account on both sides).
+- **Instagram Status Unknown** (a12 `Call[32]`; a13 `Call[38]`, `[40]`, `[42]`, `[44]`: Direction
+  Incoming with Status Unknown): unknown by the call-column rule of #297 (an Incoming call whose
+  other column is not one read as connected: `incoming_calls_status_not_read`). The package does
+  not say it connected, so "incoming" (answered) is not stored.
+
+## What it does to a verdict
+
+Before this change the G1 and G2 rows were stored with a definite side or direction the package
+did not state. After it they, and every other row above that disagrees, hold no side. What each
+check then does (read in code on main 404aa89; the accuracy thread is tracing the claims of the
+three phones):
+- Sender check (core/audit/checks/sender.py): a message with no sender is listed "has no
+  recorded sender" and the check stays inconclusive; it never passes or fails on it.
+- Message absences and counts: `incomplete_beside` (core/audit/checks/_common.py) holds them open
+  on a message with no sender or no receiver in a chat with a message the party sent or
+  received, or in a chat where no message names a side.
+- Call absences and "at most" counts need a full extraction (absence.py, count.py); a UFDR
+  (fidelity unknown) and an Excel or AXIOM report (curated) are not, so those stay inconclusive
+  whatever the sides. An "exactly N" count never carries a claim to supported by code alone
+  (rule 3c'). An "at least N" count can only lose rows, so it can only stop passing.
+
+So a disagreeing record can move a verdict from supported or contradicted toward unproven; no
+path found in the code moves one toward supported or contradicted. Before the change, a G2 row
+could put a received message on the owner's outgoing side, and a G1 row could put the owner as
+the callee of a call the owner placed (and drop the other party).

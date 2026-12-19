@@ -30,7 +30,7 @@
   letter; `str.capitalize()` had lowercased the rest, so the claim's quote and the parties were
   shown, and cited, in words the claim never wrote (fidelity validation; text only, no outcome
   changes). No verdict rule, prompt, contract or schema changed.
-- Where: PR #287 (branch claude/project-thread-ftbgdp)
+- Where: main (#287, merged 2026-12-15)
 - Verified: new tests in tests/test_fill_absence.py, tests/test_assumption_filler.py and
   tests/checks/test_unit.py (a call-only absence never reads the day's texts; it fails on the
   call; thirty-three wordings with a quote, a side (also "from", "to" or "by" away from the word "calls": "no call record from X to the TARGET PHONE", "four calls, all from X") or a kind (quoted too), a second kind of contact, a
@@ -50,7 +50,4 @@
   app with calls, as `_absence_parties` already does for an absence that names no app.
 - Affects: capabilities (more absence and count claims tested); no privacy, performance or
   customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the absence check to 1.1.0 and the count
-  check to 1.4.0, and the assumption filler to 18 (`FILLER_VERSION`); in the "6. Checks" row
-  of section 2 (Pipeline), add "absences scoped to calls alone are tested on every app's calls,
-  and call counts with no app named on the phone's own call log (filler 18)".
+- Status doc: applied 2026-12-17

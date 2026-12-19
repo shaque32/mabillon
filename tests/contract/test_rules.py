@@ -219,7 +219,7 @@ def agent(assumptions, evidence=(), checks=(), proposed=(), confirmed=(), claim=
 
 
 def test_version():
-    assert rules.RULE_VERSION == "0.6.0"
+    assert rules.RULE_VERSION == "0.7.0"
 
 
 def test_a_failed_check_on_an_agents_assumption_waits_for_the_expert():

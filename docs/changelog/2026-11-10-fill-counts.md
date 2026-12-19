@@ -28,7 +28,7 @@
     record_time cannot take an unquoted message, so the count is the template.
   Why: practice claims written in these plain forms were left untested only because the model
   picked the event template or named the phone as a place.
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: on this container, 2026-11-10, no model call.
   - New tests in `tests/test_fill_counts.py` (synthetic case01, 34). 11 fail without the
     change. They cover:
@@ -54,8 +54,4 @@
   with the other account, so it stays refused, a follow-up.
 - Affects: capabilities (more plain message counts are tested; quoted limits now refuse a
   direction count); no privacy change; no customer-facing claim change
-- Status doc: pending: in "2. Pipeline (main)", row "5. Assumptions", after "or "exchanged" messages
-  (at least one each way, never failed on one side's silence; #172) are filled", add: "; a
-  phone the claim writes as one side of such a count is its exact owner, an "exchanged" claim
-  the model gave as one event is read as that count, and a direction count whose claim quotes
-  anything but a side's name is refused (fill-counts)"
+- Status doc: applied 2026-12-17

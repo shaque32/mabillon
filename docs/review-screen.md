@@ -36,11 +36,14 @@ except `core/llm/cloud.py` (tests enforce it).
    hashes must match or nothing is stored. The expert's original is never touched. The table
    shows each source's SHA-256, its coverage (curated report or full extraction) and its record
    count. The same file twice is refused, and a file that fails to import leaves nothing behind.
-2. **Claims.** "Propose claims with the local model" runs `claims propose` in the background, one
+2. **Claims.** "Propose claims" (the button names the case's model, and waits for the choice
+   of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
    up or down: the audit runs them in that order. The audit cannot start while a proposal is
-   undecided.
+   undecided. After a finished audit with nothing left to decide, the claims table folds under
+   one line ("23 claims: reword, reorder or remove one"); a change made inside it brings the
+   page back with the table open (`/setup?claims=1`).
 3. **Who used each phone.** Stipulate each device's user before the audit, so the sender checks
    decide instead of coming back inconclusive. The expert may go on without one, after ticking
    that they accept inconclusive sender checks.
@@ -93,8 +96,12 @@ eval or re-decided.
    the report list what the case holds (each imported extraction file, the devices in it, its
    kind, coverage and SHA-256), so a claim about the case's own material, such as "based on
    extraction reports for two phones", can be compared at a glance.
-3. **Claim page.** The claim, its paragraph as printed, the verdict and the rules' reasons, the
-   assumptions and what each check searched, and every evidence item grouped by review state.
+3. **Claim page.** The claim, its paragraph as printed, the verdict with its reasons in plain
+   words under it (a reason that only says a part is backed, and by what, folds under "How each
+   part is shown"; the rules' own text under "Technical details"), then "What has to be true":
+   one line per assumption, written once, with that assumption's evidence under it, grouped by
+   review state, and the records a failed check cites under the line it failed on. Evidence
+   that names no assumption on the list, and an untested claim's search, stay under Evidence.
    Accept, dismiss or reopen each item with a one-sentence reason. "Messages around it" opens
    the item's own page, with the conversation around the record in the phone's local time. A
    record reads as
@@ -120,9 +127,19 @@ eval or re-decided.
    states beside the phone records' own timestamps and lists the differences first; the Gaps tab
    lists stretches with no messages or calls on each phone, app and thread. Both are derived by
    code, change no verdict, and appear in the report. Their two case settings (time tolerance,
-   shortest quiet stretch) are logged with your name. See [timeline.md](timeline.md).
+   shortest quiet stretch) are logged with your name. On the Timeline each record reads in the
+   phone's local time with its file and Excel row; that time as the report prints it, the UTC
+   value Mabillon stores, the time as the source printed it and the record id are in the row's
+   "Exported values" fold. A Gaps card shows the stretch, its times and what was searched; the
+   records on either side, with their file and Excel rows and the same exported values, are in
+   the card's "Read more". A card inside "Quiet stretches inside single threads" shows every
+   row once that fold is open, with its exported values in an "Exported values" fold.
+   See [timeline.md](timeline.md).
 8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
-   the browser; the print layout is built in. **Audit log** verifies the hash chain.
+   the browser; the print layout is built in. **Audit log** verifies the hash chain. Each
+   entry reads as one sentence ("Accepted an evidence item on claim C05: ..."); the stored
+   entry, which the hash chain covers, is in the row's "Full entry" fold with its action id
+   and its time in full. An action the screen has no sentence for shows its action id.
 9. **Activity.** Every case page you open is written to the audit log as a page view: the time
    (UTC), your name, the page, the claim or evidence item it was opened on, the evidence items
    it listed, and for an evidence item its record and where that record sits in its source

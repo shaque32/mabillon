@@ -42,7 +42,7 @@
     "agreed"): "attended a meeting on June 2" keeps the meeting's own time. Code's own
     fallback reading (`_stated`) applies the same rule after it picks the model's day, so a
     refused meeting time never comes back through it; with no other range that day, it refuses.
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: new `tests/test_fill_windows.py` (67 tests, synthetic case01), covering:
     - the bounds of every approximate form, at their boundary instants, for record_time,
       no_contact and message_count;
@@ -73,8 +73,4 @@
 - Affects: verdict path (more ranges read by code; some model windows are refused; a claim
   dated only by a month or a year now needs a time range). Fails closed. No privacy, network
   or customer-facing change.
-- Status doc: pending: in "Other gaps" (section 8, assumption filler limits), replace
-  '"between approximately X and Y", 24-hour times and zones other than US and UTC are left to
-  the model (#150)' with '"between approximately X and Y" is read by code as 8 minutes wider at
-  each approximate end, and whole stated months are read; 24-hour times and zones other than US
-  and UTC are left to the model; a count or an absence never takes the model's open edge'.
+- Status doc: applied 2026-12-17

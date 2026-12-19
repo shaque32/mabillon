@@ -1,10 +1,10 @@
 """Audit log (/log).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). A long technical table made
-scannable: the chain status as one line with a dot, the flags tool as one quiet panel, the
-filters as a row of segmented links, then the entries with the sequence number, time and action
-on one line each and the payload folded to a short monospace preview. On a phone each entry
-stacks into a few short lines instead of squeezing five columns.
+scannable: the chain status as one line with a dot, the filters as a row of segmented links,
+then the entries with the sequence number, time and action on one line each and the payload
+folded to a short monospace preview, and last the flags tool as one quiet panel. On a phone
+each entry stacks into a few short lines instead of squeezing five columns.
 """
 
 CSS = """
@@ -17,7 +17,9 @@ CSS = """
 .pg-log p.chainmeta { margin: 0 0 0 var(--s4); max-width: none; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
 
-/* The flags tool: count and how to flag, then the download on one line with its note */
+/* The flags tool, under the entries: count and how to flag, then the download on one line
+   with its note */
+.pg-log .logflags { margin-top: var(--s6); }
 .pg-log .logflags > p { margin: 0 0 var(--s3); color: var(--muted); }
 .pg-log .logflags > p strong { color: var(--ink); }
 .pg-log .logflags > p.short { margin-bottom: var(--s1); }
@@ -34,15 +36,17 @@ CSS = """
 .pg-log .seg .on { font-weight: 600; }
 .pg-log .logbar > .muted { font-size: var(--t1); line-height: var(--l1); }
 
-/* Entries: number, time and action never wrap; ids and payloads are the only monospace */
+/* Entries: number and time never wrap; what happened reads as a sentence; the stored entry
+   (action id, full time, payload) is the only monospace, and it is folded */
 .pg-log .logtable th:first-child, .pg-log .logtable td:first-child { width: 1%;
   text-align: right; white-space: nowrap; color: var(--muted); }
-.pg-log .logtable td.when { width: 1%; }
+.pg-log .logtable td.when { width: 1%; white-space: nowrap; }
 .pg-log .logtable td:nth-child(3) { width: 22%; }
 .pg-log .logtable .kind { color: var(--muted); }
-.pg-log .logtable td:nth-child(4) { width: 1%; white-space: nowrap; font-weight: 600; }
-.pg-log .logtable td.payload > .mono { display: block; }
-.pg-log .logtable td.payload details { margin: var(--s1) 0 0; }
+.pg-log .logtable .mono.short { overflow-wrap: anywhere; color: var(--muted); }
+.pg-log .logtable td.payload { width: 20%; }
+.pg-log .logtable td.payload details { margin: 0; }
+.pg-log .logtable td.payload details[open] { min-width: 28ch; }
 .pg-log .logtable td.payload summary { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 .pg-log .logtable td.payload details .mono { display: block; margin: var(--s1) 0;
@@ -61,7 +65,7 @@ CSS = """
     padding: 0; border: 0; text-align: left; }
   .pg-log .logtable td:nth-child(1) { grid-area: 1 / 1; }
   .pg-log .logtable td.when { grid-area: 1 / 2; }
-  .pg-log .logtable td:nth-child(4) { grid-area: 2 / 1 / 3 / 3; white-space: normal; }
+  .pg-log .logtable td:nth-child(4) { grid-area: 2 / 1 / 3 / 3; }
   .pg-log .logtable td:nth-child(3) { grid-area: 3 / 1 / 4 / 3; color: var(--muted); }
   .pg-log .logtable td.payload { grid-area: 4 / 1 / 5 / 3; margin-top: var(--s1); }
 }

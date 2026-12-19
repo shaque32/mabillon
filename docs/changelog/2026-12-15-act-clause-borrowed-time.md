@@ -1,5 +1,5 @@
 ## 2026-12-15: An "after X verbed" clause is a second act, so no row borrows its clock time (#303)
-- Changed: assumption filler 18 to 19 (`core/audit/assumption_filler.py`). The fidelity
+- Changed: assumption filler 19 to 21 (20 is #312) (`core/audit/assumption_filler.py`). The fidelity
   validation thread found a borrowed clock time on filler 17: a clause with its own subject and
   past verb after "after" or "before" ('at about 4:00 p.m., after SUBJECT-2 requested a ride,
   the SECOND PHONE received ...', v5 V025; '"You there?" at 9:05 a.m. ..., about 17 minutes
@@ -42,6 +42,6 @@
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read
   as one act, so the quote keeps 9:10.
 - Affects: performance (fidelity: fewer borrowed clock times; one v5 claim loses coverage)
-- Status doc: pending: in the assumption filler section, change "filler 18" to "filler 19" and
+- Status doc: pending: in the assumption filler section, change "filler 19" (or 20, once #312 merges) to "filler 21" and
   add "an 'after/before X verbed' clause is a second act, so a row with no quote keeps no
   clock time".

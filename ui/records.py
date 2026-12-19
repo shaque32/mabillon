@@ -81,6 +81,39 @@ def when(local: str, date: bool = True) -> str:
     )
 
 
+# what a stored actor that is not an expert starts with or is ("system", "ai:...", "counsel:...")
+ROLE_WORDS = frozenset({"system", "ai", "counsel", "expert"})
+
+
+def by(actor: str | None) -> str:
+    """Who did something, as the screen names them (plain text, not HTML): an expert by name
+    alone ("Demo expert" for the stored "expert:Demo expert"). Any other actor keeps its role
+    (counsel, the system, an unnamed viewer), so counsel never reads as an expert. The stored
+    actor, role and all, is what the Audit log shows."""
+    actor = actor or ""
+    name = actor.removeprefix("expert:")
+    # a name that is itself a role word, or holds a colon, would read as that role: such an
+    # expert keeps the stored form
+    if ":" in name or name.strip().casefold() in ROLE_WORDS:
+        return actor
+    return name
+
+
+def stamp(at_utc: str | None) -> str:
+    """A UTC time the tool itself stored (a run's start, a log entry) as HTML in reading words,
+    to the second: "Nov 25, 2026, 9:29:01 AM UTC". The stored value, with its full precision,
+    is the hover title. A value that is not a time prints as stored."""
+    try:
+        dt = parse_utc(at_utc)
+    except UNREAD:
+        dt = None
+    if dt is None:
+        return e(at_utc or "")
+    clock = f"{dt.hour % 12 or 12}:{dt:%M:%S} {'AM' if dt.hour < 12 else 'PM'} UTC"
+    words = f"{MONTHS[dt.month - 1]} {dt.day}, {dt.year}, {clock}"
+    return f"<span class='lt' title='{e(at_utc or '')}'>{e(words)}</span>"
+
+
 def zone_names(sources: Sources, devices: Iterable[str] | None = None) -> str:
     """The time zones the phones are read in, by their full names, as HTML for the note on
     times: "America/New_York", or each phone and its file with its zone when they differ
@@ -105,11 +138,11 @@ def zone_names(sources: Sources, devices: Iterable[str] | None = None) -> str:
     return "; ".join(parts)
 
 
-def time_note(locals_: Iterable[str], zones: str = "") -> str:
+def time_note(locals_: Iterable[str], zones: str = "", unknown: str = "device zone unknown") -> str:
     """How to read the times of a set of rows, said once above them, as HTML: the phone's
     local time, UTC where the phone's zone is unknown, or both; "" when no row has a time in
     either form. zones: zone_names(...) (HTML), named once so a short zone name in a row is
-    not ambiguous."""
+    not ambiguous. unknown: the mark the rows put on a time whose phone states no zone."""
     readings = [r for r in (reading(x) for x in locals_ if x) if r is not None]
     if not readings:
         return ""
@@ -123,7 +156,7 @@ def time_note(locals_: Iterable[str], zones: str = "") -> str:
         return f"{local}."
     if zoned == 0:
         return e("Times are UTC: the phone's time zone is unknown.")
-    return f"{local}, except those marked device zone unknown, which are UTC."
+    return f"{local}, except those marked {e(unknown)}, which are UTC."
 
 
 def local_day(sources: Sources, ts_utc: str | None, device_id: str | None) -> str:
