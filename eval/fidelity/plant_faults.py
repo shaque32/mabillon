@@ -5,7 +5,8 @@ from the source or the document gets one character changed, a message bubble's t
 minute (both of its forms, so they still agree with each other), a shown UTC time or printed raw
 value moves by one, a bubble's party gets another number, a bubble's direction flips, an
 evidence card names another app, and a Timeline row's call length, place, number or printed
-time changes. A fault counts as caught when the tracer reports a mismatch on
+time changes, and a time the tool stored (a run's start, a decision) moves one minute. A
+fault counts as caught when the tracer reports a mismatch on
 that page that it did not report on the page as rendered. Like the tracer, this imports nothing
 from core/ or ui/.
 
@@ -26,7 +27,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
@@ -154,6 +155,25 @@ def app_name(text: str, rng: random.Random) -> tuple[str, str] | None:
     return text[: m.start(2)] + new + text[m.end(2) :], f"app {m.group(2)} -> {new}"
 
 
+def tool_minute(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A time the tool stored (a run's start, a decision) moved by one minute, its words and its
+    title together, so it still reads as itself."""
+    found = [
+        m
+        for m in tc._LT_RE.finditer(text)
+        if not tc._LOCAL_RE.search(html.unescape(m.group(1)))
+        and tc._ISO_STAMP.fullmatch(m.group(1))
+    ]
+    if not found:
+        return None
+    m = rng.choice(found)
+    t = datetime.fromisoformat(m.group(1).replace("Z", "+00:00")) + timedelta(minutes=1)
+    title = t.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    words = tc.reading_text(t.astimezone(UTC).replace(tzinfo=None), "UTC")
+    new = f"<span class='lt' title='{title}'>{words}</span>"
+    return text[: m.start()] + new + text[m.end() :], f"tool time {m.group(1)} -> {title}"
+
+
 def _last_digit_up(s: str) -> str:
     i = max(k for k, ch in enumerate(s) if ch.isdigit())
     return s[:i] + str((int(s[i]) + 1) % 10) + s[i + 1 :]
@@ -239,6 +259,7 @@ PLANTERS: dict[str, Planter] = {
     "Timeline place changed": tl_place,
     "Timeline party's number changed": tl_party,
     "Timeline printed time changed": tl_printed,
+    "tool-stored time one minute off": tool_minute,
 }
 
 
