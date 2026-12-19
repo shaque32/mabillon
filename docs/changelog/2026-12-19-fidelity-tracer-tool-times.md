@@ -10,7 +10,7 @@
   moved together). Test and validation code only: no product code, display or verdict
   changes.
 - Where: branch claude/project-thread-burnig (PR pending)
-- Verified: tests/test_fidelity_tracer.py (59; 3 new). Interim trace on main 199e05c (has #310
+- Verified: tests/test_fidelity_tracer.py (60; 4 new). Interim trace on main 199e05c (has #310
   and #326; free replays, $0, no model calls, cloud container, 2026-12-19): results in the PR.
 - Open: the Audit log and Activity pages (where most stored times show) are not among the
   pages the fidelity runs render; the check applies there the same way once they are.

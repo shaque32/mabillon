@@ -77,8 +77,9 @@ def _reading(title: str) -> str:
 
 
 def bubble_minute(text: str, rng: random.Random) -> tuple[str, str] | None:
-    """A message bubble's time one minute later, in both of its forms."""
-    found = list(tc._LT_RE.finditer(text))
+    """A message bubble's time one minute later, in both of its forms. Only a phone-local time:
+    a time the tool stored has its own fault (tool_minute)."""
+    found = [m for m in tc._LT_RE.finditer(text) if tc._LOCAL_RE.fullmatch(m.group(1))]
     if not found:
         return None
     m = rng.choice(found)

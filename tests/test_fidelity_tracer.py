@@ -703,3 +703,11 @@ def test_the_planter_moves_a_tool_stored_time_and_it_is_caught(tracer):
     assert planted is not None and "7:36:50 AM UTC" in planted[0]
     base = plant_faults.mismatches(tracer, "p.html", page, False)
     assert plant_faults.mismatches(tracer, "p.html", planted[0], False) - base
+
+
+def test_a_bubble_time_fault_is_never_planted_on_a_tool_stored_time():
+    # home.html holds only tool-stored times since #310: the bubble planter raised on them
+    import random
+
+    page = _timeline(STAMP.format(t=STORED, w="Dec 19, 2026, 7:35:50 AM UTC"))
+    assert plant_faults.bubble_minute(page, random.Random(0)) is None  # noqa: S311
