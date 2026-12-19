@@ -223,6 +223,11 @@ def test_expert_flow_on_the_screen_reaches_expert_confirmed_supported(db, conn):
     assert claim_state(conn, "C05").decision.verdict == Verdict.UNPROVEN  # rules have not run
     r = post(app, "/redecide", next="/claims")
     assert r.status == 303 and r.header("Location") == "/claims"
+    # the page after the re-run marks the claim whose verdict it changed, and says so in words;
+    # the mark is for that page only (ui/theme.py, li.changed)
+    claims = get(app, "/claims").text
+    assert claims.count("<li class=changed>") >= 1 and "Verdict changed on C05" in claims
+    assert "class=changed" not in get(app, "/claims").text
     st = claim_state(conn, "C05")
     assert st.decision.verdict == Verdict.SUPPORTED
     assert st.decision.supported_basis == SupportedBasis.CONFIRMED
@@ -242,6 +247,29 @@ def test_expert_flow_on_the_screen_reaches_expert_confirmed_supported(db, conn):
     assert actions_logged.count("evidence.decide") == len(key_items(conn, "C05"))
     assert "verdict.confirm" in actions_logged and "verdict.override" in actions_logged
     assert audit_log.verify_chain(conn)
+
+
+def test_a_rerun_marks_only_claims_it_decided_again(db, conn, monkeypatch):
+    """A claim the re-run leaves out (its text edited since the audit) goes to not audited: no
+    verdict changed, so its row is not marked. Reading the statuses for the mark is best
+    effort: if it fails, the re-run still stands and says so."""
+    app = App(db, expert="Test Expert", port=PORT)
+    post(app, "/claim/edit", claim="C02", status="edited", text="New wording.")
+    post(app, "/redecide", next="/claims")
+    page = get(app, "/claims").text
+    assert "Needs a full audit: C02" in page
+    assert "Verdict changed on" not in page and "class=changed" not in page
+
+    import ui.app as ui_app
+
+    def broken(conn):  # noqa: ANN001, ANN202
+        raise RuntimeError("status read failed")
+
+    monkeypatch.setattr(ui_app, "claim_states_now", broken)
+    post(app, "/redecide", next="/claims")
+    monkeypatch.undo()
+    page = get(app, "/claims").text
+    assert "Verdicts re-run with the rules" in page and "Not recorded" not in page
 
 
 def test_claims_and_stipulations_from_the_screen(db, conn):

@@ -2409,3 +2409,32 @@ def test_a_leapp_phone_that_logged_a_zone_change_gets_no_one_zone(tmp_path):
                 ["--phone", f"trip={pkg}", "--claims", claims, "--out", str(tmp_path / out),
                  "--fake", "--definitions", str(_defs(tmp_path, defs))]
             )  # fmt: skip
+
+
+def test_a_leapp_phone_whose_zone_change_log_names_two_zones_gets_no_one_zone(tmp_path):
+    # Verdicts thread ask: a Samsung zone change log naming two or more zones is treated like
+    # two zone names, so the driver gives the phone no one zone.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "America/Chicago",
+                                            "New Timezone": "America/New_York"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "log.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"log": PHONES["item1"]}, "phone_time_zone": "America/New_York"}
+    with pytest.raises(SystemExit, match="log has a zone change log naming 2 zones"):
+        hickman_run.main(
+            ["--phone", f"log={pkg}", "--claims", claims, "--out", str(tmp_path / "out"),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip

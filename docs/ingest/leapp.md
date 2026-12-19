@@ -309,17 +309,17 @@ read from each parser's query and headers at the pinned commits):
 
 - iLEAPP `powerlogTimeZone` (Time Zone Name, with its time and the phone's stated Seconds From
   GMT; a row whose Time Offset (seconds) is empty is on the log's uncorrected clock, so it is
-  undated, 0.3.3), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.3.3) and
+  undated, 0.3.4), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.3.4) and
   `timezone_info` (the `Last Bootstrap Timezone` property, no time).
 - ALEAPP `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14),
   each its Timezone with its time; Device Health Services `Turbo_Battery` and `Turbo_Bluetooth`
-  (turbo.db, each row's Timezone with its time, 0.3.3); and a bug report's
+  (turbo.db, each row's Timezone with its time, 0.3.4); and a bug report's
   `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
-  report's UTC time, 0.3.3). A report whose zone is "none: the report records no usable time
+  report's UTC time, 0.3.4). A report whose zone is "none: the report records no usable time
   zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
   `persist.sys.timezone`, with no fallback).
 
-iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.3). Each cuts the
+iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.4). Each cuts the
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a
 phone with such a line is not known to have kept one zone, so even with one zone name it gets
 no one zone, gets spans, and an attention item says so (`leapp.device.zone_changes_logged`,
@@ -340,7 +340,7 @@ another case (`turbo_battery`) is read as its own key. A value naming a folder o
 database ("America") or too long for a file name is a value that cannot be read.
 
 A powerlog row whose name does not have the offset the phone stated beside it at that time is a
-clash (0.3.3): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
+clash (0.3.4): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
 attention item lists it (`leapp_timezone_offset_clash`), since either the name or the offset may
 be wrong. The name still counts among the zones the phone recorded. The offset may be the zone's
 at the row's time or within an hour of it (a row logged as the clock changed for daylight time).
@@ -366,6 +366,20 @@ an earlier record may be read in the wrong zone; the expert can set the zone. Th
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
 
+Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
+output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's
+`swellbeing.py` at ed1b63d: Timestamp, Previous Timezone, New Timezone, from dwbCommon.db) can
+give the zone. A change log names the zone it changed from and the zone it changed to, so it
+fails closed: the zone is set only when every value in both columns, over every row, is a zone
+name the standard library knows and they are all one zone. An empty log, a missing or unknown
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
+reads the log, and the log never joins the several-names check below. When it gives the zone,
+`zones_seen` holds its one entry (rows, first and last time, table). Since 0.3.4 a log naming one zone gives no zone either when a zone table could not be
+read or a zone change was logged (diagnostics logd): either may be another zone.
+
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
 instant from the phone's earliest dated record to its latest (messages, calls, locations and the
@@ -386,7 +400,7 @@ how the name was chosen, and the coverage page shows an info item naming every n
 record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a
 phone in that zone, and a zone given for it may be any of its names.
 
-A phone that changed zone (0.3.3). A phone that recorded two or more zone names, and is not one
+A phone that changed zone (0.3.4). A phone that recorded two or more zone names, and is not one
 clock under them, gets `leapp.device.zone_spans` (`core.zones.zone_spans`): the spans of time it
 is known to have kept one zone, `[]` when none can be known (the key's presence says the phone
 did not keep one zone). Every dated zone row of every table is a point; two

@@ -1,5 +1,5 @@
 ## 2026-12-19: LEAPP import reads every zone source of the pinned parsers (#336)
-- Changed: the LEAPP importer (0.3.3) reads the phone's zone from every artifact of the pinned
+- Changed: the LEAPP importer (0.3.4) reads the phone's zone from every artifact of the pinned
   ALEAPP (ed1b63d) and iLEAPP (fb05694) parsers that records it, not only powerlog, the App
   Store property and battery usage: iLEAPP Biome Device.TimeZone, ALEAPP Device Health Services
   (Turbo_Battery, Turbo_Bluetooth) and a bug report's zone at the report's time; iLEAPP
@@ -40,9 +40,9 @@
   that logged a change, as it does for two names.
 - Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
   zone change or an unreadable zone table gets none, which a phone that got one before may now)
-- Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.2 to 0.3.3
-  (add "0.3.3 #336" to its version list) and after "the Android zone is read from ALEAPP battery
-  usage v4 and v9" add "; since 0.3.3 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
+- Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.3 to 0.3.4
+  (add "0.3.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
+  usage v4 and v9" add "; since 0.3.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
   Health Services battery tables and a bug report's zone, and a powerlog name whose stated
   offset it lacks sets no zone; a phone with no one zone has its known zone spans recorded and
   listed on the coverage page, not yet read by checks (#336)".

@@ -108,6 +108,8 @@ HEADERS: dict[str, tuple[Header, ...]] = {
     ),
     # ALEAPP bugreportDevice.py at ed1b63d (facts as text rows)
     "bugreport_device_facts": ("Fact", "Value", "Origin", "Source Line", "Source File"),
+    # ALEAPP swellbeing.py at ed1b63d: Samsung Digital Wellbeing's zone change log
+    "samsung_wellbeing_timezone": (("Timestamp", "datetime"), "Previous Timezone", "New Timezone"),
     # chat apps, read through LEAPP's conversation view
     "whatsAppMessages": (
         ("Timestamp", "datetime"), "Direction", "From ID", "Chat Name", "Message",
@@ -211,6 +213,10 @@ NAMES = {
         "Android Bug Report - Device and Build",
         "Bug Report - Device Facts",
     ),  # fmt: skip
+    "samsung_wellbeing_timezone": (
+        "Digital Wellbeing",
+        "Samsung Digital Wellbeing - Timezone Changes",
+    ),
     "whatsAppMessages": ("WhatsApp", "WhatsApp - Messages"),
     "instagramDirectMessages": ("Instagram", "Instagram - Direct Messages"),
     "get_telegramMessages": ("Telegram", "Telegram - Messages"),

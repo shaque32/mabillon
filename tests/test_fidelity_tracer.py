@@ -652,3 +652,62 @@ def test_a_timeline_line_in_a_lead_form_no_pattern_knows_is_reported(tracer):
     odd = TL_MSG.replace("EST</span>: ", "EST</span> (a new note): ")
     rep = _check(tracer, _timeline(odd))
     assert any("no check reads" in f.detail for f in rep.findings), rep.findings
+
+
+# A time the tool itself stored, as the screen shows it since #310 (ui/records.py stamp): reading
+# words in UTC to the second, the stored value as the hover title
+STORED = "2026-12-19T07:35:50.132134Z"
+STAMP = "<p>Audit run <span class='lt' title='{t}'>{w}</span></p>"
+
+
+def test_tool_times_are_read_from_the_columns_the_tool_stores(tmp_path):
+    db = tmp_path / "c.db"
+    c = sqlite3.connect(db)
+    c.executescript(
+        "CREATE TABLE pipeline_runs (started_at_utc TEXT, finished_at_utc TEXT);"
+        "CREATE TABLE audit_log (at_utc TEXT, payload_json TEXT);"
+        "CREATE TABLE messages (ts_utc TEXT);"
+        f"INSERT INTO pipeline_runs VALUES ('{STORED}', NULL);"
+        "INSERT INTO audit_log VALUES ('2026-12-19T07:40:00Z',"
+        ' \'{"finished_at_utc": "2026-12-19T07:41:02.5Z"}\');'
+        "INSERT INTO messages VALUES ('2024-01-15T19:14:03Z');"
+    )
+    c.commit()
+    c.close()
+    # a record's own time (ts_utc) is not a tool time
+    assert tc.tool_times(db) == {STORED, "2026-12-19T07:40:00Z", "2026-12-19T07:41:02.5Z"}
+
+
+def test_a_tool_stored_time_is_checked_against_the_case_and_its_words(tracer):
+    # #310 shows times the tool stored in reading words; the tracer read none of them
+    tracer.stored_times = {STORED}
+    good = STAMP.format(t=STORED, w="Dec 19, 2026, 7:35:50 AM UTC")
+    rep = _check(tracer, _timeline(good))
+    assert not _kinds(rep), rep.findings
+    assert rep.counts["tool-stored times shown"] == 1
+    for bad, what in (
+        (STAMP.format(t="2026-12-19T07:36:50.132134Z", w="Dec 19, 2026, 7:36:50 AM UTC"), "store"),
+        (STAMP.format(t=STORED, w="Dec 19, 2026, 7:36:50 AM UTC"), "reads"),
+        (STAMP.format(t="yesterday", w="Dec 18, 2026"), "neither"),
+    ):
+        rep = _check(tracer, _timeline(bad))
+        assert any(what in f.detail for f in rep.findings), (what, rep.findings)
+
+
+def test_the_planter_moves_a_tool_stored_time_and_it_is_caught(tracer):
+    import random
+
+    tracer.stored_times = {STORED}
+    page = _timeline(STAMP.format(t=STORED, w="Dec 19, 2026, 7:35:50 AM UTC"))
+    planted = plant_faults.tool_minute(page, random.Random(1))  # noqa: S311
+    assert planted is not None and "7:36:50 AM UTC" in planted[0]
+    base = plant_faults.mismatches(tracer, "p.html", page, False)
+    assert plant_faults.mismatches(tracer, "p.html", planted[0], False) - base
+
+
+def test_a_bubble_time_fault_is_never_planted_on_a_tool_stored_time():
+    # home.html holds only tool-stored times since #310: the bubble planter raised on them
+    import random
+
+    page = _timeline(STAMP.format(t=STORED, w="Dec 19, 2026, 7:35:50 AM UTC"))
+    assert plant_faults.bubble_minute(page, random.Random(0)) is None  # noqa: S311

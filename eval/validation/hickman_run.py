@@ -473,13 +473,13 @@ def build(  # noqa: ANN001
                     f"--phone-zone: {ph.source_id} recorded {len(seen)} zones"
                     f" ({', '.join(seen)}), so no one zone can be given for it"
                 )
-            elif not recorded and (changes := zone_changes_logged(conn, ph.source_id)):
-                # One zone name, but the phone logged zone changes (LEAPP 0.3.3
-                # leapp.device.zone_changes_logged): it may have spent time in a zone no table
-                # names, so one given zone could misread part of its times, as with two names.
+            elif not recorded and (changed := zone_changes(conn, ph.source_id)):
+                # The phone logged zone changes (LEAPP 0.3.4 leapp.device.zone_changes_logged),
+                # or its zone change log (Samsung Digital Wellbeing, leapp.device.zone_change_log)
+                # names two or more zones: it may have spent time in another zone, so one given
+                # zone could misread part of its times, as with two names.
                 raise SystemExit(
-                    f"--phone-zone: {ph.source_id} logged {changes} zone change(s), so no one"
-                    " zone can be given for it"
+                    f"--phone-zone: {ph.source_id} {changed}, so no one zone can be given for it"
                 )
             elif ph.zone:
                 if seen and resolve_zone(seen[0]) != resolve_zone(ph.zone):
@@ -612,15 +612,22 @@ def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
     return sorted({z["zone"] for z in device.get("zones_seen", [])})
 
 
-def zone_changes_logged(conn, source_id: str) -> int:  # noqa: ANN001
-    """How many zone changes a LEAPP import found logged for the phone, dated or not
-    (leapp.device.zone_changes_logged, LEAPP 0.3.3); 0 for another importer or none logged."""
+def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
+    """What a LEAPP import found that says the phone changed zone, beside the zone names its
+    tables recorded: zone changes logged, dated or not (leapp.device.zone_changes_logged,
+    LEAPP 0.3.4), or a zone change log naming two or more zones (leapp.device.zone_change_log);
+    None for another importer or neither."""
     from core.ingest import coverage
 
     cov = coverage.load(conn, source_id)
     device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
-    logged = device.get("zone_changes_logged") or {}
-    return int(logged.get("count") or 0)  # count already holds the undated lines
+    logged = int((device.get("zone_changes_logged") or {}).get("count") or 0)  # undated included
+    if logged:
+        return f"logged {logged} zone change(s)"
+    named = (device.get("zone_change_log") or {}).get("zones") or []
+    if len(named) > 1:
+        return f"has a zone change log naming {len(named)} zones ({', '.join(named)})"
+    return None
 
 
 def _one_line(value: object) -> str:
