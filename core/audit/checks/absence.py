@@ -11,9 +11,11 @@ from __future__ import annotations
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SIDELESS_SHOWN,
     CaseData,
     Row,
     calls_for_accounts,
+    calls_with_no_side,
     channel_ok,
     in_window,
     incomplete,
@@ -37,7 +39,8 @@ class AbsenceCheck(TemplateCheck):
     # 1.1.0: a call on the phone that names only the other side is a call with the phone's
     # owner when the phone's one confirmed device_owner stipulation makes one party its owner,
     # as the time and caller checks read it (`owners_calls`): found, not left unplaced.
-    version = "1.1.0"
+    # 1.1.1: a call that names neither side holds it open (overseer, 2026-12-15).
+    version = "1.1.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -110,6 +113,16 @@ class AbsenceCheck(TemplateCheck):
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
 
+        # A call that names neither side (an Android voicemail row, a withheld number with no
+        # line of the phone's own) may be a call between the two parties: it is never read as
+        # absent, so the absence stays open and the rows are named (overseer, 2026-12-15).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        sideless = [
+            r
+            for r in calls_with_no_side(data, sources, p.device_ids, pids)
+            if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+
         if found:
             shown = "; ".join(
                 f"{r.id} ({r.kind} on {r.app}) at {local_str(data, r)}" for r in found
@@ -125,13 +138,30 @@ class AbsenceCheck(TemplateCheck):
 
         gaps = _coverage_gaps(data, p.window, p.channels, sources)
         gaps += _party_gaps(data, p.channels, sources, [(a.label, a_ids), (b.label, b_ids)])
-        lines = ["Found none"]
+        lines = (
+            ["No record inside the window names both parties"]
+            if unplaced or sideless
+            else ["Found none"]
+        )
         if unplaced:
             lines.append(
                 f"{len(unplaced)} rows could not be placed in the window or tied to both "
                 f"parties: {', '.join(r.id for r in unplaced)}"
             )
-        if not unplaced and not gaps:
+        if sideless:
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(sideless)} calls in the searched sources, in the window or with no usable "
+                f"time, name neither side (no account is stored on either side of the row, "
+                f"though the source row may state a number), so any of them may be a call "
+                f"between the parties: {shown}{more}"
+            )
+        if not unplaced and not sideless and not gaps:
             lines.append("Every source is a full extraction whose records span the window")
             return self.done(
                 assumption_id, CheckOutcome.PASS, searched, sentences(lines, notes), [], sources
@@ -143,7 +173,7 @@ class AbsenceCheck(TemplateCheck):
             CheckOutcome.INCONCLUSIVE,
             searched,
             sentences(lines, notes),
-            [r.id for r in unplaced],
+            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN]],
             sources,
         )
 

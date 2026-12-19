@@ -465,6 +465,29 @@ def test_a_call_only_absence_never_reads_a_message_whose_app_is_named_call(conn)
     assert r.outcome is CheckOutcome.PASS, text(r)
 
 
+def test_a_call_only_absence_stays_open_on_a_call_naming_neither_side(
+    conn: sqlite3.Connection,
+) -> None:
+    # A call on the TARGET PHONE that names no number (a voicemail row) may be the call the
+    # claim says never happened: the absence stays open and names it (overseer, 2026-12-15).
+    claim = "There were no calls between the TARGET PHONE and (212) 555-0144 on March 7, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_7)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    full_extraction(conn)
+    assert run(conn, a).outcome is CheckOutcome.PASS
+    (sid,) = conn.execute("SELECT source_id FROM devices WHERE id = 'dev:item1'").fetchone()
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:item1:vm', ?, 'vm',"
+        " 'dev:item1', 'Phone', NULL, NULL, 'unknown', '2026-03-07T15:00:00Z', 21)",
+        (sid,),
+    )
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "call:item1:vm" in r.record_ids and "Found none" not in r.detail
+
+
 def test_a_call_only_absence_fails_on_the_call(conn):
     # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
     claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."

@@ -634,6 +634,63 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ]
 
 
+SIDELESS_SHOWN = 10  # calls naming neither side that a finding names and cites
+
+
+def calls_with_no_side(
+    data: CaseData,
+    source_ids: Iterable[str],
+    device_ids: Iterable[str] = (),
+    pids: Iterable[str | None] = (),
+) -> list[Row]:
+    """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
+    export names no number): it may be a call between any two parties. Only on the devices
+    named, if any; and when every party is a person (`pids` holds no None), not on a phone
+    whose one confirmed device_owner is none of them and none of whose own accounts a
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
+    ids = json.dumps(sorted(set(source_ids)))
+    wanted = set(device_ids)
+    people = list(pids)
+    owners: dict[str, set[str]] = {}
+    for _stip, device_id, person_id, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device_id, set()).add(person_id)
+
+    def elsewhere(device_id: str | None) -> bool:
+        mine = owners.get(device_id or "", set())
+        if not (bool(people) and None not in people and len(mine) == 1 and not mine & set(people)):
+            return False
+        own = {a.id for a in data.accounts.values() if a.device_id == device_id}
+        return not any(acc in own and pid in people for _, acc, pid in data.links)
+
+    rows = [
+        (cid, sid, app, ts, raw, dur, deleted)
+        for cid, sid, dev, app, ts, raw, dur, deleted in data.conn.execute(
+            "SELECT id, source_id, device_id, app, ts_utc, ts_raw, duration_s, deleted_flag"
+            " FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+            " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (ids,),
+        )
+        if (not wanted or dev in wanted) and not elsewhere(dev)
+    ]
+    return [
+        Row(
+            id=cid,
+            kind="call",
+            source_id=sid,
+            app=app,
+            sender=None,
+            recipients=(),
+            ts_utc=_ts(ts),
+            ts_raw=raw,
+            text=None,
+            duration_s=dur,
+            deleted=None if deleted is None else bool(deleted),
+        )
+        for cid, sid, app, ts, raw, dur, deleted in rows
+    ]
+
+
 def phone_side(data: CaseData, device_id: str | None, pids: list[str | None]) -> int | None:
     """Which side (0 or 1) is the phone's owner by the one confirmed device_owner stipulation
     on the device; None when the device has no one confirmed owner, or it is not exactly one
