@@ -177,7 +177,7 @@ def _encrypt_inputs(case: Case, key_id: str, dek: bytes) -> int:
         except BaseException:
             discard(tmp)
             raise
-        f.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        f.chmod(stat.S_IRUSR)  # read-only, and for this account only
         n += 1
     return n
 

@@ -51,7 +51,7 @@ def _db() -> sqlite3.Connection:
 
 def _call(direction: str | None, status: str | None, kind: str | None = None) -> str:
     """A phone call as a Reader 7.48 package writes it: Direction, then Status."""
-    caller, callee = (OWNER, SAM) if direction == "Outgoing" else (SAM, OWNER)
+    caller, callee = (OWNER, SAM) if direction in ("Outgoing", "Dialed") else (SAM, OWNER)
     return model(
         "Call",
         field("Direction", direction),
@@ -155,12 +155,14 @@ def _text(
     )
 
 
-def _native_chat(key: str, *messages: str, app: str = "Native Messages") -> str:
+def _native_chat(
+    key: str, *messages: str, app: str = "Native Messages", members: tuple = (OWNER, JO)
+) -> str:
     return model(
         "Chat",
         field("Source", app),
         field("Id", key),
-        many("Participants", [party(*OWNER), party(*JO)]),
+        many("Participants", [party(*m) for m in members]),
         many("Messages", messages, "InstantMessage"),
         id=f"c{next(_ids)}",
     )
@@ -751,8 +753,10 @@ def _guid_att_msg(
 
 
 def test_a_dropped_copy_never_marks_an_account_as_the_phone_owner(tmp_path):
-    """The copy says Jo is the phone's owner; it is dropped, so Jo stays a non-owner and a
-    later message from Jo with no stated direction is not read as sent by the phone."""
+    """The copy says Jo is the phone's owner on a message it says was received: its statements
+    disagree (docs/ingest/sides.md), so it is kept with no side and listed, never dropped as a
+    copy, and gives no owner mark: Jo stays a non-owner and a later message from Jo with no
+    stated direction is not read as sent by the phone."""
     guid = "FCC6E2AA-C913-4988-9A00-000000000011"
     jo_owner = (JO[0], JO[1], True)
     later = model(
@@ -768,7 +772,9 @@ def test_a_dropped_copy_never_marks_an_account_as_the_phone_owner(tmp_path):
         _native_chat("a", _guid_att_msg(guid, T1, direction="Incoming")),
         _native_chat("b", _guid_att_msg(guid, T1B, frm=jo_owner, direction="Incoming"), later),
     )
-    assert p["ufdr"]["held_twice"] == {"Chat[2]/Messages[1]": "Chat[1]/Messages[1]"}
+    assert p["ufdr"]["held_twice"] == {}
+    flagged = _table(p, "Chat")["flagged_locators"]
+    assert flagged["owner_marks_disagree"] == ["Chat[2]/Messages[1]"]  # its member says not
     (dev,) = conn.execute(
         "SELECT device_id FROM accounts WHERE identifier = ? AND app = 'Native Messages'",
         (JO[0],),
@@ -919,14 +925,24 @@ def test_ufdr_check_counts_a_listed_copy_that_was_imported_as_a_difference(tmp_p
 
 
 def _owner_case(tmp_path, kept_frm, copy_frm, name="o"):
+    """Chats that list only the owner as a member, so the copy's own owner mark on its sender
+    is not contradicted by a member's (that would make its statements disagree)."""
     guid = "FCC6E2AA-C913-4988-9A00-000000000031"
     path = write_package(
         tmp_path / f"{name}.ufdr",
         report_xml(
             {
                 "Chat": [
-                    _native_chat("a", _guid_att_msg(guid, T1, frm=kept_frm, direction="Incoming")),
-                    _native_chat("b", _guid_att_msg(guid, T1B, frm=copy_frm, direction="Incoming")),
+                    _native_chat(
+                        "a",
+                        _guid_att_msg(guid, T1, frm=kept_frm, direction="Incoming"),
+                        members=(OWNER,),
+                    ),
+                    _native_chat(
+                        "b",
+                        _guid_att_msg(guid, T1B, frm=copy_frm, direction="Incoming"),
+                        members=(OWNER,),
+                    ),
                 ]
             }
         ),
@@ -1144,7 +1160,9 @@ def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_p
     d = ufdr_check.run(path).shareable
     assert d["differences"] == 0
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
-    assert check["compared"] == 1 and check["differ"] == 0  # the four state no direction
+    # the three unread statuses state no direction; the Type Outgoing one disagrees, so it is
+    # checked as unknown with no side (docs/ingest/sides.md)
+    assert check["compared"] == 2 and check["differ"] == 0
 
 
 # ------------------------------------ follow-up to #297: call kinds, disagreeing direction columns
@@ -1204,7 +1222,7 @@ def test_a_voice_call_keeps_its_direction_and_ufdr_check_agrees(tmp_path):
     d = ufdr_check.run(path).shareable
     assert d["differences"] == 0
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]
-    assert check["compared"] == 2 and check["differ"] == 0
+    assert check["compared"] == 3 and check["differ"] == 0  # the disagreeing one as unknown
 
 
 def test_a_call_stating_only_its_kind_still_names_the_value_not_read():
@@ -1353,17 +1371,24 @@ def test_a_top_level_sms_marked_owner_and_not_owner_has_no_direction(tmp_path):
     assert p["counts"]["messages_owner_marks_disagree"] == 1
 
 
-def test_other_apps_ids_stay_exact_and_a_stated_to_is_kept_as_written(tmp_path):
+def test_other_apps_ids_stay_exact_and_a_to_naming_the_sender_stores_no_side(tmp_path):
     """Only the phone's own messaging reads +1 numbers as one; a WhatsApp member '19195550111'
-    is not the sender '+19195550111'. A To that names the sender (imo writes From = To) is kept
-    as the package writes it."""
+    is not the sender '+19195550111'. A To that names the sender (ios imo Chat[40] writes
+    From = To) makes the message's statements disagree (docs/ingest/sides.md, row M7): no
+    direction, no side, counted and listed."""
     chat = _chat("w", "WhatsApp", [OWNER, ("19195550111", None, False)],
                  _app_msg("a", ("+19195550111", None, False), source="WhatsApp"),
                  _app_msg("b", ("(919) 888-7386", "Two", False), to=(("(919) 888-7386", "Two",
                           False),), source="WhatsApp"))  # fmt: skip
-    conn, _path, _p = _import(tmp_path, chat)
+    conn, _path, p = _import(tmp_path, chat)
     assert _recipients(conn, "Chat[1]/Messages[1]") == ["+15550100001", "19195550111"]
-    assert _recipients(conn, "Chat[1]/Messages[2]") == ["(919) 888-7386"]
+    assert _recipients(conn, "Chat[1]/Messages[2]") == []
+    row = conn.execute(
+        "SELECT direction, sender_account_id FROM messages WHERE locator = 'Chat[1]/Messages[2]'"
+    ).fetchone()
+    assert row == ("unknown", None)
+    assert p["counts"]["messages_sender_also_receiver"] == 1
+    assert _table(p, "Chat")["flagged_locators"]["sender_also_receiver"] == ["Chat[1]/Messages[2]"]
 
 
 def test_a_sender_marked_owner_and_not_owner_has_no_direction(tmp_path):

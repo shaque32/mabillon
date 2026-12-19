@@ -71,7 +71,7 @@
   number called PETROV" is the call's verb, and so is "to contact Marc Garage". Written inside
   a quoted message, these words stay the message's, as in filler 14. The words found are named
   in the drop reason; each kind is now listed, where filler 14 stopped at the first.
-- Where: PR #282
+- Where: main (#282, merged 2026-12-05)
 - Verified: `tests/test_fill_calls.py`: `test_more_ways_to_name_a_contact_or_number_keep_the_event`
   (35 wordings, communication and timing; 27 fail on filler 14, and the other 8, which filler
   14 already caught, guard against regressions the reviews found; claims
@@ -109,8 +109,4 @@
   code frozen at tag `validation-v5`, as #279 did: v5 needs a new tag and a redone freeze
   addendum.
 - Affects: capabilities (which call claims code can test)
-- Status doc: pending: section 2 table, step 5 (Assumptions): add "Filler 15 keeps a core event
-  for more ways to name a call's other side as a saved contact or a phone number ('the phone
-  number "X"', '"X" (a number)', '"X", who is his contact'), so such a claim stays Unproven
-  until an expert accepts that part (follow-up to #279)." Header "Other versions": assumption
-  filler 15.
+- Status doc: applied 2026-12-17
