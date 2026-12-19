@@ -425,6 +425,7 @@ def test_a_logd_zone_change_beside_one_zone_name_sets_no_one_zone(tmp_path: Path
     assert _zone(conn) is None
     assert device["zone_changes_logged"] == {
         "count": 1,
+        "undated": 0,
         "first": "2024-03-03T00:00:00Z",
         "last": "2024-03-03T00:00:00Z",
     }
@@ -448,3 +449,17 @@ def test_an_older_powerlog_shape_without_offset_columns_still_gives_its_zone(
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) == NY
     assert device["zones_seen"][0]["first"] is None  # undated: no time-offset column
+
+
+def test_an_undated_logd_zone_change_sets_no_zone_and_no_spans(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for day in ("01", "02"):
+        lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": f"2024-03-{day}T00:00:00Z",
+                                          "Timezone": NY})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Event": "Time zone changed"})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["undated"] == 1
+    assert device["zone_spans"] == []
+    assert device["zone_spans_none_because"] == {"why": "unusable_undated"}
+    assert "leapp_zone_changes_logged" in _codes(conn)

@@ -323,7 +323,8 @@ iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.3). Ea
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a
 phone with such a line is not known to have kept one zone, so even with one zone name it gets
 no one zone, gets spans, and an attention item says so (`leapp.device.zone_changes_logged`,
-`leapp_zone_changes_logged`). The powerlog offset and time-offset columns are optional: an
+`leapp_zone_changes_logged`). A change line with no time is counted too (`undated`) and gives
+no spans at all, since the change may fall at any moment. The powerlog offset and time-offset columns are optional: an
 older shape without them has no clash check and undated rows.
 
 Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
@@ -396,8 +397,8 @@ spans beside it. Before the first point and after the last nothing is known: a p
 change zone is never read in a zone outside what it recorded. Two neighbouring records more than
 31 days apart are never joined (a chosen bound, not a measured one: a long stretch with no zone
 record may hide a trip, and a record dated decades off is a bad time). An undated value that
-could not be used, an undated name that no dated record names, or a zone table that could not
-be read gives no spans at all (each may be the zone at any moment); an undated name a dated
+could not be used, an undated zone change line, an undated name that no dated record names, or a
+zone table that could not be read gives no spans at all (each may be the zone at any moment); an undated name a dated
 record also names is listed, never placed in time. Why a phone has no spans is kept
 (`leapp.device.zone_spans_none_because`) and said on the coverage page. A phone that recorded
 one zone name beside a clash, a value that could not be read or a table that could not be read

@@ -4,7 +4,7 @@
   Store property and battery usage: iLEAPP Biome Device.TimeZone, ALEAPP Device Health Services
   (Turbo_Battery, Turbo_Bluetooth) and a bug report's zone at the report's time; iLEAPP
   diagnostics logd "Time zone changed" lines cut spans and leave even a one-name phone with no
-  one zone (it may have moved to a zone no table names). A powerlog row on the log's
+  one zone (it may have moved to a zone no table names); an undated change line gives no spans. A powerlog row on the log's
   uncorrected clock (no time-offset entry) is undated. A powerlog name
   beside a stated offset that zone does not have at that time is a clash: the phone gets no
   zone and an attention item lists it. Each table's zones are kept in time order

@@ -319,8 +319,9 @@ def _spans_words(device: dict[str, Any], known: str) -> str:
         )
     if why.get("why") == "unusable_undated":
         return (
-            "A zone value or zone table that could not be used has no time, so it may have been "
-            "the zone at any moment: no span of time is known in which the phone kept one zone."
+            "A zone value or zone table that could not be used, or a logged zone change, has no "
+            "time, so it may fall at any moment: no span of time is known in which the phone kept "
+            "one zone."
         )
     if why.get("why") == "no_dated":
         return "None of its zone records has a time, so no span of time is known for any zone."
@@ -465,8 +466,18 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 (
                     _t(
                         f"The phone's diagnostics log records that its time zone changed "
-                        f"{_n(int(changes['count']), 'times')} ({changes['first']} to "
-                        f"{changes['last']}), naming no zone, so no one zone was set.{read}{fix}"
+                        f"{_n(int(changes['count']), 'times')}"
+                        + (
+                            f" ({changes['first']} to {changes['last']})"
+                            if changes.get("first")
+                            else ""
+                        )
+                        + (
+                            f", {changes['undated']} of them with no time"
+                            if changes.get("undated")
+                            else ""
+                        )
+                        + f", naming no zone, so no one zone was set.{read}{fix}"
                     ),
                 ),
             )

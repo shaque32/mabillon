@@ -2217,6 +2217,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     clashes: Counter[str] = Counter()
     tables_failed: dict[str, str] = {}
     cuts: list[datetime] = []
+    cuts_undated = 0
     found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
@@ -2243,9 +2244,13 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if raw in src.no_zone:
                     continue
                 if raw == CUT:
+                    # an undated change line is a change at some unknown moment: it blocks the
+                    # one zone and every span (Claude review on #336)
                     if when is not None:
                         cuts.append(when)
-                        found.append((art.table, None, when))
+                    else:
+                        cuts_undated += 1
+                    found.append((art.table, None, when))
                     continue
                 name = _zone(raw)
                 if name is None:
@@ -2292,6 +2297,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             and not clashes
             and not tables_failed
             and not cuts
+            and not cuts_undated
             else None
         ),
         "zones_seen": [zones[n] for n in found_names],
@@ -2300,15 +2306,20 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         "zone_tables_not_read": tables_failed,
         # dated lines saying the zone changed, naming no zone (diagnostics logd)
         "zone_changes_logged": (
-            {"count": len(cuts), "first": _iso(min(cuts)), "last": _iso(max(cuts))}
-            if cuts
+            {
+                "count": len(cuts) + cuts_undated,
+                "undated": cuts_undated,
+                "first": _iso(min(cuts)) if cuts else None,
+                "last": _iso(max(cuts)) if cuts else None,
+            }
+            if cuts or cuts_undated
             else None
         ),
         "zone_runs": _zone_runs(found),
         "os_version": os_version,
         "os_version_table": os_from,
     }
-    if len(found_names) > 1 or (found_names and cuts):
+    if len(found_names) > 1 or (found_names and (cuts or cuts_undated)):
         # A phone that recorded two or more zones, or one zone and a logged zone change,
         # changed zone (or recorded one clock under two names, which _one_clock settles
         # later): the spans it is known to have kept one zone in, from every dated row. []
