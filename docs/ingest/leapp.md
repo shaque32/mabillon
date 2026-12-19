@@ -323,7 +323,10 @@ iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.3). Ea
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a
 phone with such a line is not known to have kept one zone, so even with one zone name it gets
 no one zone, gets spans, and an attention item says so (`leapp.device.zone_changes_logged`,
-`leapp_zone_changes_logged`). A change line with no time is counted too (`undated`) and gives
+`leapp_zone_changes_logged`). The line's own offset is not read: it may be the offset before or
+after the change, and a change between two zones with one offset that day can still differ on
+another, so every such line counts (unverified on real logs whether logd writes it when the same
+zone is set again; if so, a one-zone iPhone loses its zone, and none is misread). A change line with no time is counted too (`undated`) and gives
 no spans at all, since the change may fall at any moment. The powerlog offset and time-offset columns are optional: an
 older shape without them has no clash check and undated rows.
 

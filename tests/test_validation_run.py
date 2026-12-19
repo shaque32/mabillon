@@ -2382,3 +2382,30 @@ def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole(
     assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
     cut = {**claim, "text": claim["text"] + " And more the reader lost."}
     assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])
+
+
+def test_a_leapp_phone_that_logged_a_zone_change_gets_no_one_zone(tmp_path):
+    # Claude review on #336: one zone name plus a logged zone change leaves the phone with no
+    # recorded zone; one given zone could misread part of its times, as with two names.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="iLEAPP")
+    lv.add("callHistory", **{"Starting Timestamp": "2024-03-01T15:00:00Z",
+                             "Service Provider": "com.apple.Telephony",
+                             "Call Direction": "Incoming", "Phone Number": "+19195550111",
+                             "Answered": "Yes"})  # fmt: skip
+    lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z",
+                                      "Timezone": "America/Chicago"})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "trip.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    for zone, out in (("America/Chicago", "out"), (None, "out2")):
+        defs = {"phones": {"trip": PHONES["item1"]}}
+        if zone:
+            defs["phone_time_zone"] = zone
+        with pytest.raises(SystemExit, match="trip logged 1 zone change"):
+            hickman_run.main(
+                ["--phone", f"trip={pkg}", "--claims", claims, "--out", str(tmp_path / out),
+                 "--fake", "--definitions", str(_defs(tmp_path, defs))]
+            )  # fmt: skip

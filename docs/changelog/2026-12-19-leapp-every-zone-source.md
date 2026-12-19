@@ -33,7 +33,11 @@
   between them is not seen). An undated name no dated record names (such as an iPhone's Last
   Bootstrap Timezone) gives no spans at all. A powerlog offset may match the zone within an
   hour of the row, for rows logged at a daylight-time change. A malformed zone table is listed
-  and the phone then gets no zone; its records still import.
+  and the phone then gets no zone; its records still import. Unverified on real iOS logs:
+  whether logd writes "Time zone changed" only on a real change; if it also writes it when the
+  same zone is set again, a one-zone iPhone loses its zone (claims stay untested, none misread).
+  The validation driver (eval/validation/hickman_run.py) now refuses to give one zone to a phone
+  that logged a change, as it does for two names.
 - Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
   zone change or an unreadable zone table gets none, which a phone that got one before may now)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.2 to 0.3.3

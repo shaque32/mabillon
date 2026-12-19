@@ -473,10 +473,19 @@ def build(  # noqa: ANN001
                     f"--phone-zone: {ph.source_id} recorded {len(seen)} zones"
                     f" ({', '.join(seen)}), so no one zone can be given for it"
                 )
+            elif not recorded and (changes := zone_changes_logged(conn, ph.source_id)):
+                # One zone name, but the phone logged zone changes (LEAPP 0.3.3
+                # leapp.device.zone_changes_logged): it may have spent time in a zone no table
+                # names, so one given zone could misread part of its times, as with two names.
+                raise SystemExit(
+                    f"--phone-zone: {ph.source_id} logged {changes} zone change(s), so no one"
+                    " zone can be given for it"
+                )
             elif ph.zone:
                 if seen and resolve_zone(seen[0]) != resolve_zone(ph.zone):
-                    # One zone in the phone's tables, left unrecorded only because some zone values
-                    # could not be read: the given zone must still say the same (Claude review).
+                    # One zone in the phone's tables, left unrecorded because a zone value or table
+                    # could not be read or a stated offset clashed (never because the phone logged
+                    # a change, above): the given zone must still say the same (Claude review).
                     raise SystemExit(
                         f"--phone-zone: {ph.source_id}'s own tables name the zone {seen[0]},"
                         f" not {ph.zone}"
@@ -601,6 +610,17 @@ def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
     cov = coverage.load(conn, source_id)
     device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
     return sorted({z["zone"] for z in device.get("zones_seen", [])})
+
+
+def zone_changes_logged(conn, source_id: str) -> int:  # noqa: ANN001
+    """How many zone changes a LEAPP import found logged for the phone, dated or not
+    (leapp.device.zone_changes_logged, LEAPP 0.3.3); 0 for another importer or none logged."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    logged = device.get("zone_changes_logged") or {}
+    return int(logged.get("count") or 0) + int(logged.get("undated") or 0)
 
 
 def _one_line(value: object) -> str:
