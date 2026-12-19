@@ -58,9 +58,11 @@ After this sheet was signed, two check changes moved the rows below. Sender 1.1.
 counts a copy as someone else's only when a record or a confirmed fact says so: a
 number that no confirmed link ties to anyone may be the expected person's. Sender
 1.2.0 and time 1.1.0 never judge words that are only part of a sentence of a message.
+Time 1.4.0 (policy P1, 2026-12-09) fails a stated call length that no call between
+the two sides in the window has.
 Re-sign these rows and verdicts.
 
-Verdicts changed: C03 (contradicted to unproven), C12 (contradicted to unproven).
+Verdicts changed: C03 (contradicted to unproven), C12 (contradicted to unproven), C45 (unproven to contradicted).
 
 | Claim | Row | Was | Now |
 |---|---|---|---|
@@ -69,6 +71,7 @@ Verdicts changed: C03 (contradicted to unproven), C12 (contradicted to unproven)
 | C20 | sender | pass | inconclusive |
 | C46 | sender | pass | inconclusive |
 | C46 | record_time | pass | inconclusive |
+| C45 | record_time | inconclusive | fail |
 
 ## Aliases inside quotes
 
@@ -95,8 +98,8 @@ Check where each one points.
 | count | 4 | 1 | 1 | 6 |
 | absence | 0 | 3 | 3 | 6 |
 | role | 2 | 2 | 2 | 6 |
-| event | 4 | 1 | 1 | 6 |
-| **all** | **23** | **10** | **15** | **48** |
+| event | 4 | 2 | 0 | 6 |
+| **all** | **23** | **11** | **14** | **48** |
 
 ### Claim type x wording
 
@@ -116,14 +119,14 @@ Check where each one points.
 
 | Wording | supported | contradicted | unproven |
 |---|---|---|---|
-| plain | 11 | 7 | 6 |
+| plain | 11 | 8 | 5 |
 | affidavit | 12 | 3 | 9 |
 
 ### Hazards by kind
 
 | Hazard | What the wrong reading is | Claims | supported | contradicted | unproven |
 |---|---|---|---|---|---|
-| same_name | a second person with the same first name or nickname | 6 | 1 | 1 | 4 |
+| same_name | a second person with the same first name or nickname | 6 | 1 | 2 | 3 |
 | second_number | a second number or account for the same person | 8 | 4 | 2 | 2 |
 | second_phone | a second phone that could be meant | 7 | 4 | 1 | 2 |
 | near_window | a near-miss window: UTC against local time across midnight, the hour that came twice when the clocks went back, an adjacent day, or Item 3's fixed UTC-7 print | 11 | 6 | 4 | 1 |
@@ -193,7 +196,7 @@ covers them:
 | C42 | role | affidavit | same_name | **unproven** | 'staff all gone' went to Item 2's 'Cal'; no watch shown. | [ ] |
 | C43 | event | plain | similar_quote | **supported** | Proposal and 'bet' on Oct 28; Thursday is Oct 30. | [ ] |
 | C44 | event | plain | same_name | **supported** | Request and 'ok ill move them tonight' on Nov 18. | [ ] |
-| C45 | event | plain | same_name | **unproven** | Only a 50 s call; the eight-minute call is with Item 2's 'Cal'. | [ ] |
+| C45 | event | plain | same_name | **contradicted** | Only a 50 s call; the eight-minute call is with Item 2's 'Cal'. | [ ] |
 | C46 | event | affidavit | second_phone | **supported** | 5:48 a.m. MST Nov 2, on Item 3 only. | [ ] |
 | C47 | event | affidavit | similar_quote | **supported** | Message and 'got the 400, thx' on Nov 16; 'paid' rests on reading those words. | [ ] |
 | C48 | event | affidavit | second_phone | **contradicted** | VARGA called ODUM on Nov 23, on Item 3's log only. | [ ] |
@@ -284,7 +287,7 @@ One table for the whole sheet; the claim texts are in `affidavit_draft.md` and
 | C44 | `sender` | yes | quoted_text: need the road bikes out of unit 41 by thurs<br>person_ids: person:varga<br>channels: SMS | pass | Outgoing on Item 2. | [ ] |
 |  | `sender` | yes | quoted_text: ok ill move them tonight<br>person_ids: person:merrow<br>channels: SMS | pass | MERROW's answer, outgoing on Item 1. |  |
 |  | `record_time` | yes | quoted_text: need the road bikes out of unit 41 by thurs<br>person_ids: person:varga, person:merrow<br>channels: SMS<br>window: "On November 18, 2025" (America/Denver, local wall clock) | pass | 10:30 a.m. MST Nov 18. |  |
-| C45 | `record_time` | yes | person_ids: person:varga, person:odum<br>channels: call<br>duration_s: 420, 540<br>window: "On November 4, 2025" (America/Denver, local wall clock) | inconclusive | Their only call that day lasted 50 s; the 482 s call is with Item 2's 'Cal'. | [ ] |
+| C45 | `record_time` | yes | person_ids: person:varga, person:odum<br>channels: call<br>duration_s: 420, 540<br>window: "On November 4, 2025" (America/Denver, local wall clock) | fail | Their only call that day lasted 50 s; the 482 s call is with Item 2's 'Cal'. | [ ] |
 | C46 | `sender` | yes | quoted_text: back at the yard<br>person_ids: person:odum<br>channels: WhatsApp | inconclusive | The COURIER's WhatsApp, outgoing on Item 3. No phone named. The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). | [ ] |
 |  | `record_time` | yes | quoted_text: back at the yard<br>person_ids: person:odum, person:varga<br>channels: WhatsApp<br>window: "Shortly before 6 a.m. that morning (November 2, 2025, 5:30 to 6 a.m.)" (America/Denver, local wall clock) | inconclusive | 5:48:20 a.m. MST; 'that morning' follows C05's November 2. The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). |  |
 | C47 | `sender` | yes | quoted_text: sent u 400 for friday, check ur bank<br>person_ids: person:merrow<br>channels: Telegram | pass | Outgoing on Item 1. | [ ] |

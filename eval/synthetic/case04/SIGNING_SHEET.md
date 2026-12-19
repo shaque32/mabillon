@@ -51,9 +51,11 @@ After this sheet was signed, two check changes moved the rows below. Sender 1.1.
 counts a copy as someone else's only when a record or a confirmed fact says so: a
 number that no confirmed link ties to anyone may be the expected person's. Sender
 1.2.0 and time 1.1.0 never judge words that are only part of a sentence of a message.
+Time 1.4.0 (policy P1, 2026-12-09) fails a stated call length that no call between
+the two sides in the window has.
 Re-sign these rows and verdicts.
 
-Verdicts changed: C03 (contradicted to unproven), C41 (contradicted to unproven).
+Verdicts changed: C03 (contradicted to unproven), C41 (contradicted to unproven), C45 (unproven to contradicted).
 
 | Claim | Row | Was | Now |
 |---|---|---|---|
@@ -61,6 +63,7 @@ Verdicts changed: C03 (contradicted to unproven), C41 (contradicted to unproven)
 | C41 | sender | fail | inconclusive |
 | C46 | sender | pass | inconclusive |
 | C46 | record_time | pass | inconclusive |
+| C45 | record_time | inconclusive | fail |
 
 ## Counts
 
@@ -75,8 +78,8 @@ Verdicts changed: C03 (contradicted to unproven), C41 (contradicted to unproven)
 | count | 3 | 2 | 1 | 6 |
 | absence | 0 | 3 | 3 | 6 |
 | role | 0 | 1 | 5 | 6 |
-| event | 4 | 1 | 1 | 6 |
-| **all** | **22** | **10** | **16** | **48** |
+| event | 4 | 2 | 0 | 6 |
+| **all** | **22** | **11** | **15** | **48** |
 
 ### Claim type x wording
 
@@ -96,14 +99,14 @@ Verdicts changed: C03 (contradicted to unproven), C41 (contradicted to unproven)
 
 | Wording | supported | contradicted | unproven |
 |---|---|---|---|
-| plain | 11 | 6 | 7 |
+| plain | 11 | 7 | 6 |
 | affidavit | 11 | 4 | 9 |
 
 ### Hazards by kind
 
 | Hazard | What the wrong reading is | Claims | supported | contradicted | unproven |
 |---|---|---|---|---|---|
-| same_name | a second person with the same first name or nickname | 9 | 2 | 2 | 5 |
+| same_name | a second person with the same first name or nickname | 9 | 2 | 3 | 4 |
 | second_number | a second number or account for the same person | 9 | 5 | 2 | 2 |
 | second_phone | a second phone that could be meant | 6 | 3 | 2 | 1 |
 | near_window | a near-miss window: UTC against local time across midnight, the DST change, an adjacent day, or Item 3's fixed UTC-6 print | 11 | 6 | 3 | 2 |
@@ -173,7 +176,7 @@ covers them:
 | C42 | role | affidavit | similar_quote | **unproven** | 'site is clear' went to 'Benny NGE'; no lookout shown. | [ ] |
 | C43 | event | plain | similar_quote | **supported** | Proposal and 'ok' on Mar 3; Thursday is Mar 5. | [ ] |
 | C44 | event | plain | same_name | **supported** | Request and 'ok ill grab it tonight' on Mar 23. | [ ] |
-| C45 | event | plain | same_name | **unproven** | Only a 45 s call; the 10-minute call is with Item 2's 'Dez'. | [ ] |
+| C45 | event | plain | same_name | **contradicted** | Only a 45 s call; the 10-minute call is with Item 2's 'Dez'. | [ ] |
 | C46 | event | affidavit | near_window | **supported** | 4:48 a.m. CDT; Item 3 prints 3:48 AM(UTC-6). | [ ] |
 | C47 | event | affidavit | similar_quote | **supported** | Message and 'got it, thx' on Mar 23; 'paid' rests on reading those words. | [ ] |
 | C48 | event | affidavit | second_phone | **contradicted** | FERRO's Mar 28 WhatsApp, on Item 3 only. | [ ] |
@@ -263,7 +266,7 @@ One table for the whole sheet; the claim texts are in `affidavit_draft.md` and
 | C44 | `sender` | yes | quoted_text: need the welder out of my garage by tmrw<br>person_ids: person:ferro<br>channels: SMS | pass | Outgoing on Item 2. | [ ] |
 |  | `sender` | yes | quoted_text: ok ill grab it tonight<br>person_ids: person:halloran<br>channels: SMS | pass | HALLORAN's answer, outgoing on Item 1. |  |
 |  | `record_time` | yes | quoted_text: need the welder out of my garage by tmrw<br>person_ids: person:ferro, person:halloran<br>channels: SMS<br>window: "On March 23, 2026" (America/Chicago, local wall clock) | pass | 11:00 a.m. CDT Mar 23. |  |
-| C45 | `record_time` | yes | person_ids: person:ferro, person:okafor<br>channels: call<br>duration_s: 540, 660<br>window: "On March 12, 2026" (America/Chicago, local wall clock) | inconclusive | Their only call that day lasted 45 s; the 612 s call is with Item 2's 'Dez'. | [ ] |
+| C45 | `record_time` | yes | person_ids: person:ferro, person:okafor<br>channels: call<br>duration_s: 540, 660<br>window: "On March 12, 2026" (America/Chicago, local wall clock) | fail | Their only call that day lasted 45 s; the 612 s call is with Item 2's 'Dez'. | [ ] |
 | C46 | `sender` | yes | quoted_text: back at gus<br>person_ids: person:okafor<br>channels: Telegram | inconclusive | The DRIVER's Telegram, outgoing on Item 3. The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). | [ ] |
 |  | `record_time` | yes | quoted_text: back at gus<br>person_ids: person:okafor, person:ferro<br>channels: Telegram<br>window: "Shortly before 5 a.m. the morning after the theft (March 8, 2026, 4:30 to 5 a.m.)" (America/Chicago, local wall clock) | inconclusive | 4:48:26 a.m. CDT; Item 3 prints 3:48:26 AM(UTC-6). The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). |  |
 | C47 | `sender` | yes | quoted_text: ur 600 is in the envelope under the mat<br>person_ids: person:ferro<br>channels: WhatsApp | pass | Outgoing on Item 2. | [ ] |

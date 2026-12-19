@@ -634,6 +634,34 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ]
 
 
+def calls_with_no_side(data: CaseData, source_ids: Iterable[str]) -> list[Row]:
+    """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
+    export names no number): it may be a call between any two parties."""
+    ids = json.dumps(sorted(set(source_ids)))
+    rows = data.conn.execute(
+        "SELECT id, source_id, app, ts_utc, ts_raw, duration_s, deleted_flag FROM calls"
+        " WHERE from_account_id IS NULL AND to_account_id IS NULL"
+        " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (ids,),
+    )
+    return [
+        Row(
+            id=cid,
+            kind="call",
+            source_id=sid,
+            app=app,
+            sender=None,
+            recipients=(),
+            ts_utc=_ts(ts),
+            ts_raw=raw,
+            text=None,
+            duration_s=dur,
+            deleted=None if deleted is None else bool(deleted),
+        )
+        for cid, sid, app, ts, raw, dur, deleted in rows
+    ]
+
+
 def phone_side(data: CaseData, device_id: str | None, pids: list[str | None]) -> int | None:
     """Which side (0 or 1) is the phone's owner by the one confirmed device_owner stipulation
     on the device; None when the device has no one confirmed owner, or it is not exactly one

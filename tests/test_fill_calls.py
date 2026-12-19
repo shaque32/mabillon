@@ -13,10 +13,12 @@ from pathlib import Path
 import pytest
 
 from core.audit.assumption_filler import (
+    ANSWERED_S,
     CallForm,
     LocalAssumptionFiller,
     Reject,
     _Account,
+    answered_call,
 )
 from core.audit.assumptions import (
     CODE_MADE_NOTE,
@@ -2167,3 +2169,70 @@ def test_a_person_not_written_as_the_number_s_holder_stays_a_party(
 ) -> None:
     made, f = fill(conn, f"{AT2} {words}", items=items)
     assert REYES in made["record_time"].params.person_ids, [d.reason for d in f.drops]
+
+
+# ---------------------------------------------------------------- filler 20 (policy P1)
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("SUBJECT-2 answered a call on the SECOND PHONE from (919) 752-3033.", True),
+        ("Item 1 answered the incoming call from (212) 555-0199.", True),
+        ("Item 1 picked up a phone call from (212) 555-0199.", True),
+        ("A call that was answered came from (212) 555-0199.", True),
+        # "was answered" away from its call noun is not read: the words between may be another
+        # act's ("a call came in after the message was answered")
+        ("A call from (212) 555-0199 to Item 1 was answered.", False),
+        ("Item 1 did not answer a call from (212) 555-0199.", False),
+        ("Item 1 never answered a call from (212) 555-0199.", False),
+        ("Item 1 answered a call from (212) 555-0199 that lasted two minutes.", False),
+        ("Item 1 answered a 30 second call from (212) 555-0199.", False),
+        ("Item 1 answered a video call from (212) 555-0199.", False),
+        ("Item 1 answered two calls from (212) 555-0199.", False),
+        ("Item 1 missed a call, then answered a call from (212) 555-0199.", False),
+        ("Item 1 answered a call from (212) 555-0199 and called back.", False),
+        ('Item 1 wrote "answered a call" to (212) 555-0199.', False),
+        ("Item 1 answered a text from (212) 555-0199.", False),
+    ],
+)
+def test_a_claim_reads_as_its_one_call_answered_only_in_the_plain_forms(text, read) -> None:
+    assert answered_call(text) is read
+
+
+def test_an_answered_call_is_a_call_of_at_least_one_second(conn: sqlite3.Connection) -> None:
+    # June 2, 9:00 p.m. EDT: the number called the phone (100 s).
+    june2 = W("June 2, 2026", "2026-06-02T20:52", "2026-06-02T21:09")
+    text = "On June 2, 2026, at about 9:00 p.m. EDT, Item 1 answered a call from (212) 555-0199."
+    made, f = fill(conn, text, window=june2)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    (r,) = run_checks(made["record_time"], conn)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    # June 5: logged missed with no length: that may still be the call, so never a fail.
+    june5 = W("June 5, 2026", "2026-06-05T20:52", "2026-06-05T21:09")
+    made, f = fill(conn, text.replace("June 2", "June 5"), window=june5)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    (r,) = run_checks(made["record_time"], conn)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_answered_with_no_caller_row_keeps_its_event_row(conn: sqlite3.Connection) -> None:
+    # Claude review 2 on #304: "answered" says who took the call. Read as a length alone it
+    # dropped the event row, so a call Item 1 placed passed and rule 3c' could carry the claim.
+    june2 = W("June 2, 2026", "2026-06-02T20:52", "2026-06-02T21:09")
+    text = "On June 2, 2026, at about 9:00 p.m. EDT, Item 1 answered a call from (212) 555-0199."
+    made, f = fill(conn, text, window=june2)
+    assert tuple(made["record_time"].params.duration_s) == ANSWERED_S, f.drops
+    assert "caller" not in made
+    assert made["event"].is_core, f.drops
+    assert "answered" in f.unread_words(text, tests={"call"})
+    # the same call placed by Item 1: the time row still passes, but the claim is not carried
+    flipped = conn.execute(
+        "UPDATE calls SET direction = 'outgoing' WHERE ts_utc LIKE '2026-06-02T%' AND"
+        " duration_s = 100"
+    )
+    assert flipped.rowcount == 1
+    assumptions = list(made.values())
+    checks = [r for a in assumptions for r in run_checks(a, conn)]
+    v = decide_verdict(claim(text), assumptions, [], checks, load_stipulations(conn), "run")
+    assert v.verdict is not Verdict.SUPPORTED, v.reasons

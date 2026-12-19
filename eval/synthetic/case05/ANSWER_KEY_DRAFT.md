@@ -9,7 +9,7 @@ case05 is a second held-out set for the testability step, built blind to case04'
 design so the two are comparable. It was written without reading the testability
 step's code, prompt, tests or demo. Its builder wired it into no gate.
 
-Draft split: 23 supported, 10 contradicted, 15 unproven; 2 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-10-31) changed C04 (supported to unproven); see `SIGNING_SHEET.md`.
+Draft split: 23 supported, 11 contradicted, 14 unproven; 2 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-10-31) changed C04 (supported to unproven); see `SIGNING_SHEET.md`.
 
 Shared assumption: Item 1 is used by MERROW, Item 2 by VARGA and Item 3 by ODUM, so each phone's own accounts speak for its owner. The key treats this as given, as the affidavit does; it is not proven by the data. Paragraph 3 says the BURNER is MERROW's, and the number writes 'its toby. new number, use this one for work stuff' to ODUM and 'its toby, new number. save it' to VARGA (Item 2 saves it as 'T2', Item 3 as 'Toby work'). No record from his own phone shows it, and the key does not take a number's self-identification as a tie: the Telegram account shown as 'T.M.' also writes 'its toby', and the data holds a second Toby (Toby Rusk, +13035550139). So C04, the one claim that rests on the BURNER being his, is unproven. C09 is about accounts, not people.
 
@@ -96,7 +96,7 @@ America/Denver (MDT, then MST from 2 a.m. on 2025-11-02, when the clocks went ba
 | C42 | p4 ¶17 | role | affidavit | **unproven** | same_name | [ ] |
 | C43 | p2 ¶11 | event | plain | **supported** | similar_quote | [ ] |
 | C44 | p4 ¶18 | event | plain | **supported** | same_name | [ ] |
-| C45 | p3 ¶14 | event | plain | **unproven** | same_name | [ ] |
+| C45 | p3 ¶14 | event | plain | **contradicted** | same_name | [ ] |
 | C46 | p3 ¶13 | event | affidavit | **supported** | second_phone | [ ] |
 | C47 | p4 ¶17 | event | affidavit | **supported** | similar_quote | [ ] |
 | C48 | p4 ¶18 | event | affidavit | **contradicted** | second_phone | [ ] |
@@ -972,13 +972,13 @@ Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
 Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
-## C45: draft **unproven** (event, plain wording)
+## C45: draft **contradicted** (event, plain wording)
 
 > On November 4, 2025, VARGA and ODUM spoke by phone for about eight minutes.
 
 - Type: event. Page 3, paragraph 14. Wording: plain.
 - Core assumptions: A call of about eight minutes between VARGA and ODUM on Nov 4
-- Why: Their only call that day lasted 50 s. The eight-minute call (482 s) is with Item 2's 'Cal' (+13035550161). No such call between them is in the reports; not shown.
+- Why: Their only call that day lasted 50 s. The eight-minute call (482 s) is with Item 2's 'Cal' (+13035550161). No such call between them is in the reports, and under time 1.4.0 (policy P1, Arsh, 2026-12-09) a stated length no call between them that day has fails.
 - Hazard: `same_name`. Taking Item 2's 'Cal' for CAL (ODUM) passes on that call; the sheet names ODUM.
 - Key evidence (and the wrong reading's records, which are not key evidence unless
   marked so):
