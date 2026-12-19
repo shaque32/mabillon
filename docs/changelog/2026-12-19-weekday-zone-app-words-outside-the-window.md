@@ -17,7 +17,7 @@
   - beside a call row, an app word (app, application, messaging, messenger, platform, service,
     VoIP, internet, online, Wi-Fi, data), unless a row on an app stands beside it (`tests`
     "app").
-- Where: branch local/weekday-zone-app, a draft PR stacked on #312 (merge after #312 and #303).
+- Where: PR #332 (branch claude/project-thread-s9m04q), stacked on #312.
 - Verified: in the cloud container, 2026-12-19. tests/test_fill_weekday_zone_app.py: nine held
   wordings (seven calls, two texts) and four kept ones ("(UTC)" read after the date, a weekday
   before its date, two plain controls), plus a test that no zone is read inside a word
