@@ -383,7 +383,9 @@ kept with why (`zone_change_log.not_used_because`) and said on the coverage page
 names the tables recorded, a log naming only that one zone changes nothing; any other log row is
 a change of zone at its time, counted and cut like a logd line (`zone_changes_logged`, with the
 tables it came from), so the phone gets no one zone and its spans never run over a trip the log
-records. A phone whose tables name no zone and whose log names several gets empty spans.
+records. A phone whose tables name no zone and whose log names several gets empty spans. The log
+is read once, like the zone tables: one keyed in another case is read, and one that cannot be
+read, or that the manifest lists with rows but the database lacks, is listed as a table not read.
 
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every

@@ -536,3 +536,90 @@ def test_a_one_zone_change_log_set_aside_is_kept_with_why(tmp_path: Path) -> Non
     assert s is not None
     text = " ".join(i.plain for i in s.items if i.code == "leapp_zone_change_log_not_used")
     assert "It was not used because a zone table could not be read." in text
+
+
+def _travel_log(lv: Lava) -> None:
+    row = {"Timestamp": "2024-03-03T00:00:00Z", "Previous Timezone": CHI,
+           "New Timezone": "Asia/Tokyo"}  # fmt: skip
+    lv.add("samsung_wellbeing_timezone", **row)
+
+
+def test_a_change_log_that_cannot_be_read_is_listed_and_the_import_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Claude review on #336: the log is read once, inside the guard
+    from core.ingest import leapp
+
+    lv = Lava(leapp="ALEAPP")
+    _travel_log(lv)
+    real = leapp.Lava.rows
+
+    def rows(self, art):  # noqa: ANN001, ANN202
+        if art.key == "samsung_wellbeing_timezone":
+            raise ValueError("has columns that hide its row ids")
+        return real(self, art)
+
+    monkeypatch.setattr(leapp.Lava, "rows", rows)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert "samsung_wellbeing_timezone" in device["zone_tables_not_read"]
+
+
+def test_a_change_log_the_manifest_lists_but_the_database_lacks_is_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.ingest import leapp
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": CHI})
+    _travel_log(lv)
+    real = leapp.Lava.has_table
+    monkeypatch.setattr(
+        leapp.Lava,
+        "has_table",
+        lambda self, art: art.key != "samsung_wellbeing_timezone" and real(self, art),
+    )
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_tables_not_read"] == {
+        "samsung_wellbeing_timezone": "its table is not in the database"
+    }
+
+
+def test_a_change_log_keyed_in_another_case_is_read(tmp_path: Path) -> None:
+    import json
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": CHI})
+    _travel_log(lv)
+    src = lv.write_zip(tmp_path / "a.zip")
+    out = tmp_path / "p.zip"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename.endswith(".json"):
+                data = (
+                    json.dumps(json.loads(data))
+                    .replace('"samsung_wellbeing_timezone"', '"Samsung_Wellbeing_Timezone"')
+                    .encode()
+                )
+            zout.writestr(item, data)
+    conn = _db()
+    LeappImporter(source_id="p").import_source(out, conn)
+    assert _zone(conn) is None
+    device = coverage.load(conn, "p").payload["leapp"]["device"]
+    assert device["zone_changes_logged"]["count"] == 1
+
+
+def test_a_change_log_beside_an_unreadable_zone_value_is_kept_and_cut(tmp_path: Path) -> None:
+    # Claude review on #336: a Turbo value this reader cannot read and a log naming two zones:
+    # the log is listed and its row is a change, so no expert zone fills the phone
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "-0500"})
+    _travel_log(lv)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_change_log"]["zones"] == [CHI, "Asia/Tokyo"]
+    assert device["zone_changes_logged"]["count"] == 1
+    assert device["zone_spans"] == []
+    assert {"leapp_zone_change_log_not_used", "leapp_zone_changes_logged"} <= _codes(conn)

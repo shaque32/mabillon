@@ -635,6 +635,9 @@ def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
     named = (device.get("zone_change_log") or {}).get("zones") or []
     if len(named) > 1:
         return f"has a zone change log naming {len(named)} zones ({', '.join(named)})"
+    if "zone_spans" in device:
+        # the importer found the phone did not keep one zone (spans recorded, even empty)
+        return "is known not to have kept one zone (leapp.device.zone_spans)"
     return None
 
 

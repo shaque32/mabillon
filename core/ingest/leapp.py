@@ -308,7 +308,10 @@ def _key_spellings(leapp: str) -> dict[str, str]:
         out.setdefault(k.lower(), k)
     # the zone and OS tables too, so a zone table keyed in another case is still read (Claude
     # review on #336)
-    for lp, k in (*SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS, *ZONE_SOURCES, *OS_SOURCES):
+    for lp, k in (
+        *SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS, *ZONE_SOURCES, *ZONE_CHANGE_LOGS,
+        *OS_SOURCES,
+    ):  # fmt: skip
         if lp == leapp:
             out.setdefault(k.lower(), k)
     return out
@@ -2215,62 +2218,45 @@ def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dic
     return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"] or ""))
 
 
-def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _zone_from_change_log(
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
-    else None; what the logs read when they named a zone but set none, else None). A change log
-    names a zone it changed from and one it changed to, so it fails closed: no zone when no log
-    row is there, when any value in either column is missing or not a zone name `_zone` reads,
-    or when more than one zone appears across both columns. The second value says which (the
-    tables, every zone name read and how many values were not read), so the coverage line says
-    what was found instead of that nothing was; it never sets a zone."""
-    found: dict[str, Any] | None = None
-    names: set[str] = set()
-    not_read = 0
-    for art in lava.artifacts:
-        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
-        if src is None:
-            continue
-        for _rowid, r in lava.rows(art):
-            for col in src[1:]:
-                name = _zone(_text(r.get(col)))
-                if name is None:
-                    not_read += 1
-                else:
-                    names.add(name)
-            when = _time(r.get(src[0])).utc
-            if found is None:
-                found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
-            found["rows"] += 1
-            if art.table not in found["tables"]:
-                found["tables"].append(art.table)
-            if when is not None:
-                w = _iso(when)
-                found["first"] = min(filter(None, (found["first"], w)))
-                found["last"] = max(filter(None, (found["last"], w)))
-    if found is None:
+    else None; what the logs read when they named a zone but set none, else None), from the
+    log rows `_change_log_rows` read. A change log names a zone it changed from and one it
+    changed to, so it fails closed: no zone when no log row is there, when any value in either
+    column is missing or not a zone name `_zone` reads, or when more than one zone appears across
+    both columns. The second value says which (the tables, every zone name read and how many
+    values were not read), so the coverage line says what was found instead of that nothing
+    was; it never sets a zone."""
+    if not log_rows:
         return None, None
+    names = {n for _t, _w, *pair in log_rows for n in pair if n is not None}
+    not_read = sum(1 for _t, _w, *pair in log_rows for n in pair if n is None)
+    tables = list(dict.fromkeys(t for t, *_rest in log_rows))
+    dated = [_iso(w) for _t, w, *_pair in log_rows if w is not None]
     if not_read or len(names) != 1:
-        log = {"tables": found["tables"], "rows": found["rows"], "zones": sorted(names),
+        log = {"tables": tables, "rows": len(log_rows), "zones": sorted(names),
                "values_not_read": not_read}  # fmt: skip
         return None, log
-    found["zone"] = next(iter(names))
+    found = {"zone": next(iter(names)), "rows": len(log_rows),
+             "first": min(dated) if dated else None, "last": max(dated) if dated else None,
+             "tables": tables}  # fmt: skip
     return found, None
 
 
-def _change_log_rows(lava: Lava) -> Iterator[tuple[str, datetime | None, str | None, str | None]]:
-    """(table, UTC time or None, zone changed from, zone changed to) for every row of the
-    phone's zone change logs (ZONE_CHANGE_LOGS); a name `_zone` cannot read is None."""
-    for art in lava.artifacts:
-        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
-        if src is None:
-            continue
-        for _rowid, r in lava.rows(art):
-            yield (
-                art.table,
-                _time(r.get(src[0])).utc,
-                _zone(_text(r.get(src[1]))),
-                _zone(_text(r.get(src[2]))),
-            )
+def _change_log_rows(
+    lava: Lava, art: Artifact, src: tuple[str, str, str]
+) -> Iterator[tuple[str, datetime | None, str | None, str | None]]:
+    """(table, UTC time or None, zone changed from, zone changed to) for every row of one zone
+    change log (ZONE_CHANGE_LOGS); a value `_zone` cannot read, or a missing one, is None."""
+    for _rowid, r in lava.rows(art):
+        yield (
+            art.table,
+            _time(r.get(src[0])).utc,
+            _zone(_text(r.get(src[1]))),
+            _zone(_text(r.get(src[2]))),
+        )
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2290,7 +2276,20 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]] = []
     for art in lava.artifacts:
+        lsrc = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if lsrc is not None and not lava.has_table(art):
+            if _may_hold_records(lava, art):
+                # listed with rows but not in the database: it may hold a change of zone
+                tables_failed[art.table] = "its table is not in the database"
+                found.append((art.table, None, None))
+        elif lsrc is not None:
+            try:
+                log_rows += list(_change_log_rows(lava, art, lsrc))
+            except (*db_errors.DatabaseError, ValueError) as e:
+                tables_failed[art.table] = str(e)
+                found.append((art.table, None, None))
         src = ZONE_SOURCES.get((lava.leapp_name, art.key))
         if src is not None and not lava.has_table(art) and _may_hold_records(lava, art):
             # listed with rows but not in the database: it may hold another zone
@@ -2351,46 +2350,39 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                     os_parts[prop] = value
                     os_from = art.table
     for t in lava.tableless:
-        if (lava.leapp_name, t["key"]) in ZONE_SOURCES and t["records"] != 0:
+        key = (lava.leapp_name, t["key"])
+        if (key in ZONE_SOURCES or key in ZONE_CHANGE_LOGS) and t["records"] != 0:
             tables_failed[t["name"]] = "the manifest names no table for it"
             found.append((t["name"], None, None))
     change_log: dict[str, Any] | None = None
-    try:
-        log_rows = list(_change_log_rows(lava))
-    except (*db_errors.DatabaseError, ValueError) as e:
-        tables_failed["zone change log"] = str(e)
-        found.append(("zone change log", None, None))
-        log_rows = []
     log_names = {n for _t, _w, *names in log_rows for n in names}
     # A log whose every value reads as one zone, the one the zone tables name (or with no zone
     # table naming any), says no more than that zone; any other log row is a change of zone at
     # its time, cut like a logd line, so a travelling phone's spans never run over a trip its
     # log records (Claude review on #336).
     one_zone_log = len(log_names) == 1 and None not in log_names
-    if not zones and not invalid:
-        # no zone source recorded any value: a change log that names one zone only gives it,
-        # unless a zone table could not be read or a zone change was logged (either may be
-        # another zone: the log's one zone is then not the phone's one zone)
-        logged, change_log = _zone_from_change_log(lava)
-        if logged is not None and not tables_failed and not cuts and not cuts_undated:
-            zones[logged["zone"]] = logged
-        elif logged is not None:
-            # kept, with why it set no zone, for the coverage page and the validation driver
-            change_log = {
-                "tables": logged["tables"],
-                "rows": logged["rows"],
-                "zones": [logged["zone"]],
-                "values_not_read": 0,
-                "not_used_because": (
-                    "a zone table could not be read"
-                    if tables_failed
-                    else "a zone change was logged"
-                ),
-            }
-    # A phone with no zone table naming a zone and a log that names more than one zone already
-    # has the log's own notice (zone_change_log); it is cut nowhere, but still gets spans [] below.
     log_changed = bool(log_rows) and not (one_zone_log and (not zones or set(zones) == log_names))
-    if log_changed and zones:
+    logged, change_log = _zone_from_change_log(log_rows)
+    if logged is not None and not zones:
+        # no zone source named a zone: a change log that names one zone only gives it, unless
+        # a zone value or table could not be read or a zone change was logged (each may be
+        # another zone: the log's one zone is then not the phone's one zone)
+        why = (
+            "a zone table could not be read" if tables_failed
+            else "a zone table recorded a value this reader cannot read" if invalid
+            else "a zone change was logged" if cuts or cuts_undated
+            else None
+        )  # fmt: skip
+        if why is None:
+            zones[logged["zone"]] = logged
+        else:
+            # kept, with why it set no zone, for the coverage page and the validation driver
+            change_log = {"tables": logged["tables"], "rows": logged["rows"],
+                          "zones": [logged["zone"]], "values_not_read": 0,
+                          "not_used_because": why}  # fmt: skip
+    elif zones:
+        change_log = None  # beside the tables' own zones the log is read as changes only
+    if log_changed and (zones or invalid):
         for table, when, *_names in log_rows:
             if when is not None:
                 cuts.append(when)

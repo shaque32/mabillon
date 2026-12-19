@@ -2611,7 +2611,9 @@ def test_a_zone_from_the_zone_tables_is_not_changed_by_the_samsung_log(tmp_path:
     # a zone table that recorded a value it cannot read keeps the zone unset, log or not
     bad = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "-0500"}
     zone, seen, codes = _samsung_zone(tmp_path / "c", tokyo, get_battery_usage_v9=bad)
-    assert (zone, seen, codes) == (None, [], {"leapp_timezone_not_read"})
+    # (#336: the log is then kept, and its notice says why it set no zone)
+    assert (zone, seen) == (None, [])
+    assert codes == {"leapp_timezone_not_read", "leapp_zone_change_log_not_used"}
 
 
 def test_the_samsung_zone_log_is_read_only_from_aleapp(tmp_path: Path) -> None:

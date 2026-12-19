@@ -411,7 +411,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         )
-    elif (log := device.get("zone_change_log")) and not unread:
+    elif log := device.get("zone_change_log"):
         # core/ingest/leapp._zone_from_change_log: the log named zones but set none
         zones = list(log.get("zones") or [])
         missed = int(log.get("values_not_read") or 0)
