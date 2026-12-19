@@ -40,7 +40,7 @@
     longer says Mabillon writes no log file (what it prints goes to Mabillon.log) and names the
     key check. After #296 merged, its section 4 line says `cloud.json` is used when the
     expert saves a key "for every case (or outside a case)" (same approval).
-- Where: PR #302
+- Where: main (#302, merged 2026-12-19)
 - Verified: new `tests/test_key_sweep.py` plants one key and searches every output for it: a full
   cloud run of synthetic case01 through `eval/validation/hickman_run.py` that finishes (case
   database, audit log, report, results zip, run.json, progress log) and one that pauses on an
@@ -60,20 +60,4 @@
 - Affects: privacy (a key pasted in an encrypted case is now stored on the computer, not sealed in
   the case, unless the examiner picks "Only this case"); customer-facing claims (who supplies the
   key).
-- Status doc: pending: section on what Opus does (line starting "- **What Opus does"): replace
-  "using the expert's own key from" with "using the key the expert saved (one Mabillon supplies,
-  or the firm's own with zero data retention), from", and after "`~/.mabillon/cloud.json`
-  (owner-only file)" add "; a key pasted in an encrypted case goes in that file for every case
-  unless the expert picks this case only (#302)". Models table, Claude Opus 5.5 row: after "with a
-  key set up on the expert's computer" add " (Mabillon-supplied or the firm's own)". Known gaps, item 8:
-  replace "a key saved for a plain (unencrypted) case, or before a case is open, is an owner-only
-  plain file (an encrypted case seals its own key under the case key)" with "a key saved for
-  every case (the default in an encrypted case too), or before a case is open, is an owner-only
-  plain file; a key is sealed under the case key only when the expert picks Only this case
-  (#302)". Item 10: replace "depends on the expert's own account" with "depends on the
-  organization of the key the expert saved (Mabillon's or the firm's)". Section 11 (Pilot
-  readiness), the opt-in cloud item ("Opt-in cloud (#68) is available"): replace "the expert has
-  checked their Anthropic account's retention (ZDR or not)" with "the Anthropic organization of
-  the key the expert saved (Mabillon's or the firm's) has zero data retention in writing", and
-  replace "the key is saved into the encrypted case with" with "the key is saved in the encrypted
-  case with Use it for: Only this case, and with".
+- Status doc: applied 2026-12-19
