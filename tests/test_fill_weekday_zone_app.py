@@ -28,6 +28,13 @@ HELD_CALLS = {
     "ZONE_SAME_UNREAD": f"ORLOV and DIAZ spoke by phone {_AT} Eastern time.",
     "MESSAGING_APP": f"ORLOV and DIAZ had a messaging app call {_AT}.",
     "APP_CALL": f"ORLOV and DIAZ had an app call {_AT}.",
+    # a lone zone word `written_zone` does not read, whatever follows it (overseer probe run 9)
+    "LONE_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.",
+    "LONE_PACIFIC_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
+    "LONE_MOUNTAIN": f"ORLOV and DIAZ spoke by phone {_AT} Mountain.",
+    "LONE_CENTRAL": f"ORLOV and DIAZ spoke by phone {_AT}, Central.",
+    "LONE_LOCAL": f"ORLOV and DIAZ spoke by phone {_AT}, local time.",
+    "LONE_PT": f"ORLOV and DIAZ spoke by phone {_AT}, pt.",
 }
 HELD_TEXTS = {
     "TEXT_WEEKDAY_WRONG": f'On March 7, 2026, a Friday, ORLOV texted DIAZ "{Q}".',
@@ -37,6 +44,9 @@ KEPT = {
     # "(UTC)" right after the date is read: the range is in UTC, and Call Log!8 is there
     "ZONE_READ": (f"ORLOV and DIAZ spoke by phone {_AT} (UTC).", BOTH),
     "PLAIN_CALL": (f"ORLOV and DIAZ spoke by phone {_AT}.", BOTH),
+    # a lone region word naming the zone the window was read in (Eastern, as a13 D122 writes
+    # "8:41 a.m. Eastern") says nothing the rows do not read
+    "LONE_SAME_ZONE": (f"ORLOV and DIAZ spoke by phone {_AT}, Eastern.", BOTH),
     "TEXT_PLAIN": (f'On March 7, 2026, ORLOV texted DIAZ "{Q}".', TEXTED),
     # a weekday right before its date is checked against it (`weekday_mismatch`)
     "TEXT_WEEKDAY_BEFORE_DATE": (f'On Saturday, March 7, 2026, ORLOV texted DIAZ "{Q}".', TEXTED),
@@ -89,3 +99,17 @@ def test_no_zone_is_read_inside_another_word():
 
     text = "at least five messages between SUBJECT-1 and SUBJECT-3"
     assert not list(_ZONE_WORD_RE.finditer(text))
+
+
+def test_a_lone_region_word_passes_only_when_every_window_is_in_that_zone():
+    from core.audit.assumption_filler import _weekday_zone_app_words
+
+    bare = "SUBJECT-1 wrote at 8:41 a.m. Eastern"
+    eastern = {"tz:America/New_York"}
+    assert _weekday_zone_app_words(bare, bare, eastern) == []
+    assert _weekday_zone_app_words(bare, bare, {"tz:America/Chicago"}) == ["eastern"]
+    assert _weekday_zone_app_words(bare, bare, eastern | {"tz:America/Chicago"}) == ["eastern"]
+    assert _weekday_zone_app_words(bare, bare, set()) == ["eastern"]
+    # "standard", "daylight", "zone" and "local" name no one zone: always held
+    local = "SUBJECT-1 wrote at 8:41 a.m. local"
+    assert _weekday_zone_app_words(local, local, eastern) == ["local"]

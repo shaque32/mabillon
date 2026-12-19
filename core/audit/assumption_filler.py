@@ -4514,7 +4514,29 @@ _SPAN_WORD_RE = re.compile(
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
 _WEEKDAY_BEFORE_DATE_RE = re.compile(r",?\s+")
 _ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+# a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
+# held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
+_ZONE_LONE_WORD_RE = re.compile(
+    r"(?<![\w'\u2019-])(?:pacific|mountain|central|eastern|atlantic|alaska|alaskan|hawaii|"
+    r"hawaiian|standard|daylight|zones?|local|et|ct|mt|pt|est|edt|cst|cdt|mst|mdt|pst|pdt|"
+    r"utc|gmt|akst|akdt|hst)\b",
+    re.IGNORECASE,
+)
 _ZONE_AFTER_CLOCK_RE = re.compile(rf"{_CLOCK_END}\s*\(?\s*$", re.IGNORECASE)
+# a lone region word that names the zone every core window was resolved in ("8:41 a.m.
+# Eastern" on a phone read in Eastern time) says nothing the rows do not already read
+_LONE_ZONE_TZ = {
+    "eastern": "America/New_York",
+    "et": "America/New_York",
+    "central": "America/Chicago",
+    "ct": "America/Chicago",
+    "mountain": "America/Denver",
+    "mt": "America/Denver",
+    "pacific": "America/Los_Angeles",
+    "pt": "America/Los_Angeles",
+    "utc": "UTC",
+    "gmt": "UTC",
+}
 _APP_WORD_RE = re.compile(
     r"\b(?:apps?|applications?|messaging|messenger|platforms?|services?|voip|internet|online|"
     r"wi-?fi|data)\b",
@@ -4918,7 +4940,16 @@ def _weekday_zone_app_words(bare: str, blanked: str, tests: Collection[str]) -> 
             gap = _WEEKDAY_BEFORE_DATE_RE.match(bare, m.end())
             if gap is None or gap.end() not in dates:
                 out.append(m.group(0).casefold())
-    for m in _ZONE_WORD_RE.finditer(blanked):
+    named = list(_ZONE_WORD_RE.finditer(blanked))
+    lone = [
+        m
+        for m in _ZONE_LONE_WORD_RE.finditer(blanked)
+        if not any(z.start() <= m.start() < z.end() for z in named)
+    ]
+    window_tz = {t[3:] for t in tests if t.startswith("tz:")}
+    for m in named + lone:
+        if m in lone and window_tz == {_LONE_ZONE_TZ.get(m.group(0).casefold())}:
+            continue  # "8:41 a.m. Eastern" when every core window is in Eastern time
         before = bare[: m.start()]
         if re.fullmatch(_ZONE, m.group(0), re.IGNORECASE) and _ZONE_AFTER_CLOCK_RE.search(before):
             continue  # "11:40 p.m. EDT": `written_zone` reads it
@@ -7472,6 +7503,9 @@ class LocalAssumptionFiller:
             tests.add("direction")
         if any(p.template_id == "weekday_date" for p in core):
             tests.add("weekday")
+        for p in core:
+            if (w := p.params.get("window")) is not None and getattr(w, "tz", None):
+                tests.add(f"tz:{w.tz}")
         if any(
             str(c).strip().casefold() != CALL_CHANNEL
             for p in core

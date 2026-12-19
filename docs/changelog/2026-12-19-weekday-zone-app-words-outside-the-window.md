@@ -13,7 +13,14 @@
   - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it: right
     after a clock time, or right after a date in brackets or capitals ("March 9, 2026 (UTC)",
     which puts the range in UTC). "Eastern time" after a date is held too, even where it is the
-    phone's zone, since no code reads it;
+    phone's zone, since no code reads it. A lone zone word (Pacific, Mountain, Central,
+    Eastern, Atlantic, Alaska, Hawaii, standard, daylight, zone, local, and the abbreviations
+    such as PT, EST, PDT, UTC, GMT, HST) is held too, whatever follows it ("..., Pacific.", "in
+    the Pacific zone", "Mountain"; overseer probe run 9 on ff6ed80). One exception: a lone
+    region word (Eastern/ET, Central/CT, Mountain/MT, Pacific/PT, UTC/GMT) passes when every
+    core window was resolved in that zone, so "8:41 a.m. Eastern" on an Eastern phone (a13
+    D122, gold supported) keeps its check. "standard", "daylight", "zone" and "local" are
+    always held;
   - beside a call row, an app word (app, application, messaging, messenger, platform, service,
     VoIP, internet, online, Wi-Fi, data), unless a row on an app stands beside it (`tests`
     "app").
@@ -21,7 +28,10 @@
 - Verified: in the cloud container, 2026-12-19. tests/test_fill_weekday_zone_app.py: nine held
   wordings (seven calls, two texts) and four kept ones ("(UTC)" read after the date, a weekday
   before its date, two plain controls), plus a test that no zone is read inside a word
-  ("least", "SUBJECT"); ten fail before the change. Filler-area suite passes. Free replay of
+  ("least", "SUBJECT"); ten fail before the change. Run 9 commit: six more held lone-zone
+  wordings, one kept ("..., Eastern." on the Eastern row) and a unit test of the window-zone
+  exception; seven fail before it. Without the exception the 663 replay lost a13 D122 (S to
+  U); "local" and "central" cost nothing there. Filler-area suite passes. Free replay of
   663 stored claims (a13, iOS 15, v5, X6) against #312's 162406d: no verdict, tier or
   assumption change, 0 false. `make eval` the same.
 - Open: "(UTC)" after the date is read, and on case03 the range then lands on another real call
