@@ -1,4 +1,4 @@
-## 2026-12-19: Motion that explains a change: arrival highlight, folds, changed verdicts, audit bar (#PRNUM)
+## 2026-12-19: Motion that explains a change: arrival highlight, folds, changed verdicts, audit bar (#329)
 - Changed: Arsh asked whether animation could help the app convey information; he approved four
   motions that each explain a change, and nothing decorative. Still no script (the CSP is
   unchanged), so all of it is CSS plus one server-side mark.
@@ -25,7 +25,7 @@
     appears.
   - `packaging/safari_scroll.py` step 7 reports, in the Mac CI job, whether Safari runs the fold
     transition and the arrival highlight (report only).
-- Where: branch claude/project-thread-tnizvg
+- Where: PR #329
 - Verified: new and updated tests (run page bar, changed-row mark shown once, reduced-motion
   rule); the design-system tests pass. Before/after clips recorded in headless Chromium 1243 in
   the cloud container on the synthetic demo case, 2026-12-19. The run-page clip is the real
@@ -40,4 +40,4 @@
   add after that sentence: "After a verdict re-run the next page marks the claims whose status
   changed and the notice names them; the item an action or link lands on is briefly
   highlighted, folds slide open, and Audit progress shows a bar while an audit runs; all
-  motion stops under reduced motion (#PRNUM)."
+  motion stops under reduced motion (#329)."
