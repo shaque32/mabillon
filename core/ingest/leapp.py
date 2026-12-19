@@ -52,8 +52,10 @@ What the tables say, and how it is read:
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
   on sent rows), from ALEAPP's `Phone Account Address` and from a sent ALEAPP MMS's `From
-  Address` (unless that number is also a receiver on the row or sent the phone an MMS, which is
-  flagged), and marked as the owner's.
+  Address`, and marked as the owner's. A sent MMS's From is read so only when it is a number of
+  7 or more digits, no SMS, MMS or Google Messages row names it as a party (the same number
+  however it is written), the sent MMS give at most two such numbers, and every messages table
+  and manifest entry that may hold records was read; otherwise it is flagged and left unmarked.
 
 A message, call or contact's locator is `<table>/<column>=<value>`: the LAVA table and the
 row id that ties it to the phone's database (iLEAPP's message row id, ALEAPP's message id), or
@@ -1011,8 +1013,8 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
     receivers leaves that line unmarked: the safe side, since a group member's number sits in
     the same columns. None when the phone's messages are not read in full: one of these tables
     could not be read, or a manifest entry for the phone's messages names no table and may hold
-    records (a key of `_NATIVE_MESSAGE_KEYS`, or no key in the category of one of these
-    tables). No From is then read as the phone's own."""
+    records (a key of `_NATIVE_MESSAGE_KEYS` or of these tables, or no key at all). No From is
+    then read as the phone's own."""
     out: set[str] = set()
     probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
 
@@ -1031,12 +1033,12 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
         "get_googleMessages": gm,
     }
     # an entry with no table to read: unless the manifest counts it empty, it may hold the
-    # very message that names the From as a correspondent (Claude duet on 855aeb7, #307)
-    categories = {a.category.casefold() for a in c.lava.artifacts if a.key in reads}
+    # very message that names the From as a correspondent (Claude duet on 855aeb7, #307). An
+    # entry with no key cannot be told apart from a messages entry, whatever its category, so
+    # it counts as one (Claude duet on e89d864, #307).
     for t in c.lava.tableless:
         if t["records"] != 0 and (
-            t["key"] in _NATIVE_MESSAGE_KEYS | set(reads)
-            or (t["key"] is None and t["category"].casefold() in categories)
+            t["key"] is None or t["key"] in _NATIVE_MESSAGE_KEYS | set(reads)
         ):
             return None
     try:

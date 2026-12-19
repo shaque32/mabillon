@@ -67,12 +67,18 @@
   flags and message counts identical to cb5344a.
   Claude duet on 855aeb7 (Needs Shayan, the same class): a manifest entry naming no table
   goes to the tableless list, which `_native_correspondents` never read. It now returns None
-  when such an entry may hold records (an SMS, MMS or Google Messages key, or no key in one of
-  their categories), so the phone's messages are read in full before any From is marked. Five
+  when such an entry may hold records (an SMS, MMS or Google Messages key, or, since e89d864, no
+  key at all), so the phone's messages are read in full before any From is marked. Five
   tests (both keys with a count and with none, and a keyless entry), each failing on 855aeb7,
   and a control counted empty. A time-check test for the pass side (a received message inside
   the window passes; a source holding two phones does not read it as to the owner). Re-import
   of v5's Android 14 and the Android 13 development package (2026-12-19): identical to 855aeb7.
+  Claude duet on e89d864 (Needs Shayan, the same class): a keyless tableless entry counted only
+  in the category of a messages table that has a table, so a Google Messages entry with neither
+  key nor table, alone in its category, was skipped. Now any tableless entry with no key that
+  may hold records makes `_native_correspondents` return None, whatever its category (the safe
+  side); keyed entries are unchanged. One test (a keyless Google Messages entry whose sender is
+  the From), failing on e89d864.
 - Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them. A
   received MMS's To list still stores no receiver (the phone's own line is known only from sent
   MMS), so a group MMS is read as to the owner and never as to the other members. A phone whose

@@ -855,6 +855,40 @@ def test_a_messages_entry_with_no_table_leaves_a_sent_mmss_from_unmarked(
     assert "sent_mms_from_read_as_own" not in cov
 
 
+def test_a_keyless_messages_entry_with_no_table_alone_in_its_category_leaves_the_from_unmarked(
+    tmp_path: Path,
+) -> None:
+    # Claude duet on e89d864 (#307): a Google Messages entry with neither key nor table, and no
+    # other Google Messages entry with a table, was skipped, so its unread sender (the From)
+    # never counted and the From was marked as the phone's own. Any keyless entry that may hold
+    # records now means the phone's messages were not read in full.
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+    lv.add(
+        "get_googleMessages",
+        **{"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15550000009", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"},
+    )  # fmt: skip
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, "get_googleMessages")
+        entry["tablename"] = ""
+        entry["record_count"] = 4
+        entry.pop("artifact_key")
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
 def test_a_messages_entry_with_no_table_counted_empty_still_reads_the_from(
     tmp_path: Path,
 ) -> None:
