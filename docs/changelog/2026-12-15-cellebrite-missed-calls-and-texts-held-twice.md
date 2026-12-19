@@ -37,7 +37,7 @@
   a party with no side (`calls_party_unattributed`: Android 13 38, Android 12 9 voicemail
   calls); both stay with no side, never a guessed one. Cellebrite importer 0.4.0, UFDR importer 0.4.0,
   AXIOM importer 0.3.0, ufdr-check 0.4.0. Plan: baker/plans/ingestion-solid.md (project files).
-- Where: PR #297
+- Where: main (#297, merged 2026-12-15)
 - Verified: Public packages, cloud container 2026-12-15: Android 13, 63 of 101 phone calls now
   missed (33 Missed, 30 Rejected), 4 with Status Unknown now no direction, 159 texts imported once, 36 flagged; Android 12, 14 calls
   missed, 1 Unknown status now no direction, 6 once, 3 flagged; iOS 15.3.1, 10 calls missed, 0 once, 38 flagged (its 30 two-chat
@@ -61,8 +61,4 @@
   performance (UFDR import keeps one small entry per SMS, MMS or GUID/content:// message for the
   whole import, and maps each such message on its own: memory and time unmeasured, to be
   measured by the I6 run); none on privacy or customer-facing claims.
-- Status doc: pending: in the import section, add "An incoming call the export marks missed,
-  declined or never connected imports as missed (Cellebrite importer 0.4.0, as LEAPP). A phone
-  text a UFDR holds twice (Google Messages' copy, the same message id in two chats) is imported
-  once, every copy listed; one that may be a copy but differs is flagged and holds a count open
-  (UFDR importer 0.4.0, measured on the three public Reader 7.48 packages)."
+- Status doc: applied 2026-12-17

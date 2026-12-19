@@ -936,7 +936,9 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
     assert "<a href='/help' class='help'>Help</a>" in home  # Help sits in the sidebar's foot
     assert nav.count("class='sep'") >= 2 and "class=on>Case</a>" in nav
     assert home.index("<div class='casestatus'>") < home.index("<details class='custody'>")
-    custody = home.split("<details class='custody'>", 1)[1].split("</details>", 1)[0]
+    # the Record line's own fold (run, versions) comes first; the hashes are in the next one
+    custody = home.split("<details class='custody'><summary>Files and their SHA-256", 1)[1]
+    custody = custody.split("</details>", 1)[0]
     assert "<h2>Sources</h2>" in custody and "SHA-256" in custody
     assert "needs you</a>" in home or "need you</a>" in home
     from core.review.status import claim_states

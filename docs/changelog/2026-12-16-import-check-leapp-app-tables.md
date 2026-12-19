@@ -22,7 +22,7 @@
   guard against the rules sharing the importer's reading). The LEAPP tables the importer does
   not import are listed beside the verdict from its coverage (`i2.not_imported_by_importer`), a
   coverage fact and never part of I2 (both asked by the overseer).
-- Where: branch claude/project-thread-jc9qvd (PR to be opened)
+- Where: main (#324, merged 2026-12-16)
 - Verified: tests/test_import_check.py on synthetic LAVA only: clean ALEAPP and iLEAPP packages
   with Telegram (live and recovered rows, notices answered, missed, recovered, with no sender
   and not in the whole form, a trailing space), Instagram through LEAPP's view, WhatsApp, Viber

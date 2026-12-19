@@ -16,7 +16,7 @@
   raises KeyError on an item counsel reviewed (core/report/html.review_label; no screen creates
   counsel reviews yet), and its verdict trace no longer shows a counsel acceptance as the AI
   reviewer's dismissal. Report 0.43.0.
-- Where: PR #299
+- Where: main (#299, merged 2026-12-15)
 - Verified: tests/test_fidelity_tracer.py, tests/test_report_review_label.py and new cases in
   tests/test_report_names.py, test_timeline_stated.py, test_timeline_case01.py. Free replays on
   main 5d9e6bf plus this branch (no model calls, $0; cloud container, 2026-12-15): v5 two-phone
@@ -41,7 +41,4 @@
 - Affects: customer-facing claims (what the screens and report cite is the source's text, and
   the report's version moves to 0.43.0); capabilities (a fidelity tracer under eval/); privacy
   and performance: none.
-- Status doc: pending: in the report section, report version 0.43.0 (cited names and Timeline
-  sentences kept whole; counsel reviews shown as counsel's); in the validation section, add
-  "Citation tracer (eval/fidelity, 2026-12-15): v5 LEAPP, A13 and iOS 15 UFDR free replays, 0
-  wrong times or values; 175/175 planted display faults caught".
+- Status doc: applied 2026-12-17

@@ -17,7 +17,7 @@
   matching gives again (core/restore/store.derived_rows, now shared with matching).
   A source with no import in the log at all (neither its import entry nor its digest) now fails, where it was noted like a source imported before digests; only a source holding nothing but a government document and its paragraphs (read before documents were logged) is still noted, and NOT_BOUND lists it. Bundle JSONL is split only at "\n", so a text holding U+2028, U+2029 or U+0085 exports and verifies (export raised JSONDecodeError before; also on main). Versions: importers axiom 0.3.1, cellebrite 0.4.1, leapp 0.3.2, ufdr 0.4.1 and pipeline 0.2.1 name the new log entries; the document parser keeps govdoc-pdf/3, since the digest changes no paragraph it reads. verify.NOT_BOUND lists what no check binds (translations, which no released step writes; a
   left-out log entry's time, actor and action; a withheld item's exact part). Bundle format 1.3.0 (METHOD.md names the import check).
-- Where: PR #299
+- Where: main (#299, merged 2026-12-15)
 - Verified: new tests/test_bundle_fields.py edits every column of every schema table in a full
   case01 bundle (with an alias, a defined event and a pasted exhibit) and the hosted bundle: each
   edit fails, except NOT_BOUND and the two tables no fixture fills (locations, bound by the
@@ -38,6 +38,4 @@
   source's rows at import, about 5 microseconds a row (0.01 s for the v5 iOS 17 LEAPP package
   whose LAVA database is 5.58 GB, 0.10 s for iOS 15 UFDR's 19,295 rows; cloud container,
   2026-12-15).
-- Status doc: pending: in the bundle section, bundle format 1.3.0; verify-bundle binds each
-  import's rows (import.rows), claim progress rows, time format, verdict JSON and exhibit
-  matches, and lists what it does not bind (docs/bundle.md "What no check binds").
+- Status doc: applied 2026-12-17
