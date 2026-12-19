@@ -4,14 +4,16 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-17 (status refresh after #325)
-- **main:** `45ffb96` (merge of #325, 2026-12-17). Everything merged through #325 is covered.
-- **Verified on:** main `45ffb96`: every version below was read from the code at that commit.
-  This refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to
-  #325, set `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took
-  each PR's merge date from GitHub. It did not re-run `make check` or `make eval` (section 10 is
-  still the 2026-11-08 run), did not re-run any timing, benchmark or validation figure (each is
-  marked reported, with its hardware and date), and re-checked line numbers only in section 12
+- **As of:** 2026-12-19 (status refresh after #302)
+- **main:** `18b68c6` (merge of #302, 2026-12-19). Everything merged through #302 is covered.
+- **Verified on:** main `45ffb96` for every version below, read from the code at that commit;
+  the two PRs merged since (#326, #302) change no version constant (checked against main
+  `18b68c6`). The 2026-12-17 refresh applied the 52 pending `docs/changelog/` edits of the PRs
+  merged from #248 to #325, set `Where:` to main on the 77 entries of the PRs merged from #246 to
+  #325, and took each PR's merge date from GitHub; the 2026-12-19 refresh applied the pending
+  edits of #326 and #302. Neither re-ran `make check` or `make eval` (section 10 is
+  still the 2026-11-08 run), re-ran any timing, benchmark or validation figure (each is
+  marked reported, with its hardware and date), or re-checked line numbers outside section 12
   rows 1, 2, 6 and 8.
 - **Source labels:** **main** (merged, checked in code), **open PR #N** (not merged),
   **reported** (a run recorded in a changelog entry or project record, not re-run here),
@@ -161,7 +163,7 @@ screen in `ui/`.
 | Model | Where it runs | Jobs | Status |
 |---|---|---|---|
 | Qwen3-14B Q4_K_M (GGUF, Apache-2.0, sha256 `500a8806…81f0`, n_ctx 8192) | Expert's computer, llama-cpp-python, `flash` runtime | Every model job (claim proposal, assumption filling, stance labels, optional AI review, testability step) of every case not opted in to cloud | main |
-| Claude Opus 5.5, medium effort | Anthropic API, with a key set up on the expert's computer | Every model job (claim proposal, assumption filling, stance labels with the cloud prompt v1.2, AI review, testability step) for cases the expert opted in; stance gated by `PROBE_PASSED` (signed 2026-10-20), which gates the whole case's cloud use | main (#68; entry #101; every job #254) |
+| Claude Opus 5.5, medium effort | Anthropic API, with a key set up on the expert's computer (Mabillon-supplied or the firm's own) | Every model job (claim proposal, assumption filling, stance labels with the cloud prompt v1.2, AI review, testability step) for cases the expert opted in; stance gated by `PROBE_PASSED` (signed 2026-10-20), which gates the whole case's cloud use | main (#68; entry #101; every job #254) |
 | mDeBERTa-v3-base classifier | Training on cloud CPU | Candidate small stance model | branch only (#50, closed unmerged); runs 5 to 7 (2026-10-15 and 16) trained on data from #79's generators and #87's (both merged), and none is a candidate on dev; run 8's data, a fresh draw of run 7's generator, is delivered; runs 1 to 4 did not pass the go bar |
 | Claude Sonnet 5.5, Haiku 5.5, Opus 5.5 | Anthropic API | Benchmarks only, in `eval/bench/` | main (eval only) |
 | DeepSeek V4.1 Flash, Kimi K3.1 Pro and nine other open-weight models | OpenRouter (hosted) | Benchmarks only, in `eval/bench/open_bench.py`; stance on the signed probe set, and case01 for the two that passed (section 7) | main (eval only, #225). Plan C would have hosted DeepSeek V4.1 Flash for every job (section 5); not built, and superseded by #250 |
@@ -194,9 +196,11 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
   that prompt names. As the stance labeler, for one (assumption, record) pair it returns a
   label, a quote and a rationale. It is a remote HTTPS call to
   `api.anthropic.com` (`core/llm/cloud.py`), pinned so a stray `ANTHROPIC_BASE_URL` cannot
-  redirect it, using the expert's own key from `$MABILLON_ANTHROPIC_API_KEY` (`$BAKER_ANTHROPIC_API_KEY` still read); in an encrypted
+  redirect it, using the key the expert saved (one Mabillon supplies,
+  or the firm's own with zero data retention), from `$MABILLON_ANTHROPIC_API_KEY` (`$BAKER_ANTHROPIC_API_KEY` still read); in an encrypted
   case, the key saved in the case, encrypted under the case key (`case.cloud-key`); else
-  `~/.mabillon/cloud.json` (owner-only file). For stance, only the filled-in stance prompt is sent: assumption,
+  `~/.mabillon/cloud.json` (owner-only file); a key pasted in an encrypted case goes in that file for every case
+  unless the expert picks this case only (#302). For stance, only the filled-in stance prompt is sent: assumption,
   record, nearby messages, claim text and a group chat's member list. That is up to 20
   messages either side of the record with device-local times, senders' handles, numbers, saved
   names and confirmed people, and the record's full text (an attachment's file name, never the
@@ -270,7 +274,10 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
 
 - **main:** `core/` makes no network calls except for a case the expert opted in to cloud AI (below). No telemetry. The UI serves only 127.0.0.1. Each launch makes a random screen key held in an
   HttpOnly cookie; requests without it are refused, so other accounts on the computer cannot read
-  an open case (`ui/screen_key.py`, #215). The
+  an open case (`ui/screen_key.py`, #215). On a Mac or Linux, case folders, their inputs and backups
+  are owner-only (0700, inputs 0400, case.key 0600); a key file asking for costlier key derivation
+  than Mabillon writes is refused unread; the screen drops a connection idle for 30 seconds (#326,
+  `tests/test_local_hardening.py`). The
   installers download the pinned model file once at install time (`packaging/`).
 - **#68 (on main; used for opted-in cases since #101; every job since #254):** one network integration in `core/`: one HTTPS request (up to three with retries) to the Anthropic API per
   model call of an opted-in case: per (assumption, record) stance pair (493 requests in the
@@ -673,14 +680,17 @@ LEAPP import fixes (#297, #318); claim extraction check (#298); citation tracer 
 (#299, #320); affidavit reader (#300); "Accept all" guard (#301); v6 pre-registration hashes
 (#317); import check, eval only (#319, #321, #324); receivers never the sender (#322); sides
 table (#325); Dependabot actions update (#236).
+Merged 2026-12-17 to 2026-12-19: status refresh (#327); local hardening (#326); cloud key once for
+every case (#302).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
-Open on 2026-12-17: #289 (contracts and schema 0.10.0), #302 (cloud key once for every case),
+Open on 2026-12-19: #289 (contracts and schema 0.10.0),
 #303, #311 and #312 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
-0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0),
-#326 (local hardening); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
-eval only), #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
+0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0), #328 (a review skill for web
+interface guidelines), #329 (screen motion that explains a change); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
+eval only), #244 (plan C model server pieces), #323 (phone number forms), #330 (sides doc), #331 (citation
+tracer 0.3.0), #332 (filler 22); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
@@ -753,8 +763,9 @@ PRs, never merged.
    fail-closed rules are strict: a few report records not found hold back most nearby records as
    "may be in the report", and under 95% found lists nothing (`docs/selection-audit.md`).
 8. **Other gaps:** no translation in the pipeline; no embeddings; with
-   cloud (#68) a key saved for a plain (unencrypted) case, or before a case is open, is an owner-only plain
-   file (an encrypted case seals its own key under the case key); a case on Fast needs no local
+   cloud (#68) a key saved for every case (the default in an encrypted case too), or before a case is open, is an
+   owner-only plain file; a key is sealed under the case key only when the expert picks Only this case
+   (#302); a case on Fast needs no local
    model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
    across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/4,
    #300); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
@@ -773,7 +784,7 @@ PRs, never merged.
    check's detail read "N of them are flagged deleted" when counted messages carried the source's
    deletion flag, which breaks the rule that Mabillon never says "deleted". It now reads "N of them
    carry the source's deletion flag" (count check 1.0.1; 1.0.2 since #107; 1.0.3 since #129). Since 1.1.0 (#169) it also counts calls, and since 1.2.0 (#172) one side's messages ("X sent Y three messages") and "exchanged" messages (at least one each way, never failed on one side's silence). Since 1.3.0, rows repeating another row's words within 2 seconds, on any app and from any sender, make the count inconclusive when merging them could change the answer; since 1.3.1 they are read over both sides before a count of one side's messages, and beside timed rows just outside the window, which are never counted (#265). Count 1.4.0 (#287) counts call-only claims with no app named on the phone's own call log.
-10. **Cloud caveats (opted-in case).** Retention at Anthropic depends on the expert's own account
+10. **Cloud caveats (opted-in case).** Retention at Anthropic depends on the organization of the key the expert saved (Mabillon's or the firm's)
    and is not verified by Mabillon; the per-case attestation is self-certified (Mabillon records
    who, when and the exact words, but cannot check the order or consents); hosted labels cannot
    be regenerated, only the recorded labels and rules re-checked (#133).
@@ -853,10 +864,11 @@ Before a first real case (the full list is the gates file):
    tested" notice for every other format and version exists (#145).
 2. Opt-in cloud (#68) is available for a case whose protective order allows it: `PROBE_PASSED`
    lists Opus 5.5 at medium (#101, signed 2026-10-20). Conditions before a first real case uses
-   it: the expert has checked their Anthropic account's retention (ZDR or not), the key is saved
-   into the encrypted case with `$MABILLON_ANTHROPIC_API_KEY` and `~/.mabillon/cloud.json` unset,
+   it: the Anthropic organization of the key the expert saved (Mabillon's or the firm's) has zero data
+   retention in writing, the key is saved in the encrypted case with Use it for: Only this case, and with `$MABILLON_ANTHROPIC_API_KEY` and `~/.mabillon/cloud.json` unset,
    and counsel has confirmed the protective order and the client's consent behind the
-   attestation. Where the tool's reliability may be challenged in court, run the case locally.
+   attestation. Mabillon's own company, Anthropic organization and written zero data
+   retention, which the supplied key needs, are not in place yet (#302 entry, Open). Where the tool's reliability may be challenged in court, run the case locally.
 
 Measuring errors in a pilot: experts can flag wrong labels, missed records and verdicts they
 disagree with; a redacted summary they choose to share feeds a per-pilot error log. Rates from it
@@ -879,7 +891,7 @@ Since #101 the last clause needs the opt-in qualifier for cloud cases; use row 6
 | 3 | "Not found" says what was searched | **True for absence and count findings** | The absence check states what it searched and why the sources can or cannot show an absence (`core/audit/checks/absence.py:1-6`, `:40`, `:112-135`); a curated report can never pass an absence (`core/audit/checks/absence.py:123`); the report has a "Searches and coverage" section (`core/report/html.py:489-519`). An UNPROVEN claim with no evidence names the uncovered assumptions, not a search log. | "When Mabillon finds no contact or counts records, it says what it searched and what the source could show" |
 | 4 | The selection audit shows what was left out around each quote | **Partly true** | Shows each quoted, exhibit or examiner-tagged message in its exchange, with the messages not picked (`core/selection/audit.py:1-29`). Limits: a quote is placed only when its words fit one message, otherwise it is listed as found N times and nothing around it is counted as left out (`core/selection/picks.py:17-23`); names and quotes under two words are not looked up (`core/selection/picks.py:5-11`); messages an examiner left out of a curated report are not in the case to show (`core/selection/audit.py:27-29`), unless the case also holds a larger source of the same phone: then the paired selection audit (#78, `core/selection/paired.py`, `docs/selection-audit.md`; tested on synthetic pairs only) lists that source's records the report does not hold near each claim, failing closed when matching is uncertain (section 9). | "...around each quote it can place in the extraction" |
 | 5 | Every report has an audit packet: source hashes, model, prompt and rule versions, tamper-evident log | **True, with one nuance** | Page views (time, examiner, page, items) are in the same hash-chained log; time on page is not proof of reading (#111). A reproducibility bundle carries what the verdicts rest on (the whole case on request), and `mabillon verify-bundle` re-derives the verdicts offline (#104). Sources with SHA-256 (`core/report/html.py:678-688`), versions and model runs with model SHA-256, prompt version, parameters and seed (`core/report/html.py:690-691`, `:557-593`, `:723-737`), Mabillon build (release and git commit), pipeline, rule and quote-check versions in the report's top line and its Run section (`core/report/html.py:612-623`, `:709-713`; PR #91 for the build, the top line and the seed in the versions table), audit-log summary with hash-chain result, last hash and expert actions (`core/report/html.py:738-764`, `core/review/audit_log.py:47-225`). Nuance: the report shows a summary and the expert entries, not every log entry. The chain detects edits to entries; anchors (`case.db.anchors.jsonl`, the newest entry's number and hash, written when a case opens and when a report is built) detect entries cut from the end back to the newest anchor. Evidence decisions log the expert's typed reason, and a stored reason or status that no longer matches its log entry, or an expert review added or removed without one, blocks the case (PR #86, merged; decisions logged before it carry no reason and are not compared). Neither catches a change to the database and the anchor file together, or entries added and cut between two anchors; there is no signature or external anchor beyond a saved report's last hash. The log is checked when a case opens, on every page while it is open (report and download included), and before encrypting or changing the passphrase; a failed check blocks review and reporting in the screen and the CLI (fail closed; `core/review/audit_log.py` `require_intact`, `ui/app.py` `open_case` and `/report`, `cli/main.py` `_open`; #74). | "A hash-chained audit log; the report prints its last hash" |
-| 6 | Runs locally with no network calls | **True for every case not opted in to cloud** | main: true for every case not opted in; `PROBE_PASSED` lists Opus 5.5 at medium (#101). `core/` makes no network calls, the screen binds only 127.0.0.1 (`ui/server.py:27`); the installers download the pinned model once at install. #68 (merged 2026-10-15) adds the opt-in Opus integration, one HTTPS request per model call (up to three with retries) to api.anthropic.com (`core/llm/cloud.py`), stance only until #254 and every model job since, used only for a case the expert opts in. "No network calls" would not be true for opted-in cases. Since #254 cloud AI is the recommended choice at setup, so "local by default" is no longer true. | "Nothing goes out the door unlogged": your files stay on your computer; with cloud AI, questions go out one at a time, each logged before it is sent (site, 2026-11-25; the site no longer names the provider) |
+| 6 | Runs locally with no network calls | **True for every case not opted in to cloud** | main: true for every case not opted in; `PROBE_PASSED` lists Opus 5.5 at medium (#101). `core/` makes no network calls, the screen binds only 127.0.0.1 (`ui/server.py:29`); the installers download the pinned model once at install. #68 (merged 2026-10-15) adds the opt-in Opus integration, one HTTPS request per model call (up to three with retries) to api.anthropic.com (`core/llm/cloud.py`), stance only until #254 and every model job since, used only for a case the expert opts in. "No network calls" would not be true for opted-in cases. Since #254 cloud AI is the recommended choice at setup, so "local by default" is no longer true. | "Nothing goes out the door unlogged": your files stay on your computer; with cloud AI, questions go out one at a time, each logged before it is sent (site, 2026-11-25; the site no longer names the provider) |
 | 7 | UFDR tested on real-format exports | **Not yet claimable** (true after #117 and gate 5a sign-off; 5a is not met) | #117, #130, Baker Eval re-run (reported) | "Tested on real-format Cellebrite UFDR exports from public test phones (Reader 7.48); other versions not yet tested" |
 | 8 | The rule that sets each status is published | **True** | The verdict rules are one file in the public repository (`core/audit/rules.py`, `RULE_VERSION = "0.7.0"`); each decided claim in the report traces its verdict per core assumption to what the rules relied on (#131), and `mabillon verify-bundle` re-derives verdicts offline (#104). Used for the positioning line against Longeye (project records, 2026-11-07). | "Longeye shows its sources; we also show the rule" |
 

@@ -113,11 +113,13 @@ Full design: `docs/encryption.md`.
 - **Passphrase entry.** The command line asks for it in the terminal. It is never read from an
   option or an environment variable, so it stays out of shell history.
 - **Lost both passphrase and recovery key.** Nobody can open the case, Mabillon included.
-- **Cloud API key (Fast case).** The expert's own Anthropic key; Mabillon runs no server and holds no key of
-  its own. It is read from `$MABILLON_ANTHROPIC_API_KEY`; or, in an encrypted case, from the key saved
-  in that case, sealed with AES-256-GCM under the case key, so it is unreadable while the case is
+- **Cloud API key (Fast case).** The Anthropic key the expert saves: one Mabillon supplies from its own
+  Anthropic organization, which has zero data retention in writing, or the firm's own key if its
+  organization has the same. Mabillon runs no server and never sees the requests: they go from this
+  computer straight to Anthropic. It is read from `$MABILLON_ANTHROPIC_API_KEY`; or, in an encrypted
+  case where the expert chose Only this case, from the key saved in that case, sealed with AES-256-GCM under the case key, so it is unreadable while the case is
   locked; or from `~/.mabillon/cloud.json` (`~/.baker/cloud.json` on a computer set up before the
-  rename), an owner-only (0600) plain file. The key travels in a
+  rename), an owner-only (0600) plain file, where a key saved for every case goes. The key travels in a
   request header and is never written to the audit log.
 
 ## 4. Retention and deletion
@@ -133,7 +135,7 @@ Mabillon writes:
   Baker): `model.json` (which model file to use), `model-check.json` (the model file's checked
   hash), `speed.json` (seconds per model call), `reviewer.json` (the examiner's name, so it is not
   asked again), `screen/<port>.key` (the running screen's key, owner-only, removed when Mabillon
-  stops) and, if the expert saves an Anthropic key outside a case, `cloud.json`, which holds the
+  stops) and, if the expert saves an Anthropic key for every case (or outside a case), `cloud.json`, which holds the
   key;
 - a log, `Mabillon.log`, when Mabillon runs as the Mac app (`~/Library/Logs/Mabillon.log`) or from
   the Windows Start menu (`%LOCALAPPDATA%\Mabillon\Mabillon.log`): the pages opened (by address,
@@ -252,7 +254,8 @@ each answer's API request id, message id and the model the API says answered are
    `~/.mabillon/cloud.json` (owner-only but unencrypted, used when the case holds no key of its
    own) is not, even when the case itself is encrypted. A machine set up before the rename may
    still use `$BAKER_ANTHROPIC_API_KEY` or `~/.baker/cloud.json` the same way. To keep the key
-   sealed, save it into the encrypted case and leave the variable and the file unset.
+   sealed, save it in the encrypted case with **Use it for: Only this case**, and leave the
+   variable and the file unset.
 3. **The attestation is self-certified.** Mabillon records who attested, when and the exact words,
    but cannot check the protective order, the government's consent or the client's consent.
 4. **Hosted labels cannot be regenerated.** The same request to the same model can answer
@@ -260,6 +263,12 @@ each answer's API request id, message id and the model the API says answered are
    (the reproducibility bundle, `docs/bundle.md`). The report says so in its "What can be checked
    again" section.
 5. **A proxy the computer trusts can read requests.** See Pinned endpoint above.
+6. **On Windows the saved key is protected only by the user account.** A key saved for every case
+   sits in a plain file in the user's profile folder. Windows' folder permissions keep other
+   non-administrator accounts out, but any program running as this user, and any administrator,
+   can read it. Mabillon limits the harm: each pilot examiner gets their own key with a spending
+   cap, and it is turned off when the pilot ends. Encrypting it with Windows' own key protection
+   (DPAPI) is not done yet.
 
 **For a case where the tool's reliability may be challenged in court,** running on this computer is the
 safer choice: the local model's file is pinned by SHA-256 and run with a fixed seed, nothing
