@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -605,6 +606,355 @@ def test_an_mms_keeps_every_receiver_it_names(tmp_path: Path) -> None:
         " JOIN accounts a ON a.id = r.account_id WHERE m.locator LIKE '%msg_id=77' ORDER BY 1"
     ).fetchall()
     assert [g[0][-4:] for g in got] == ["0003", "0004", "0005"]
+
+
+def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
+    # importer 0.4.0: Android writes the phone's own line as a sent MMS's From, so that account
+    # (since 0.4.1, a number no other message names as a party) is one of the phone's own
+    # (device_id set), as a received MMS's From never is.
+    lv = _android()
+    for msg_id, direction, frm in (
+        ("78", "Sent", "+15550000009"),
+        ("79", "Received", "+15550000006"),
+    ):
+        lv.add(
+            "get_sms_mms_mms",
+            **{"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+               "Direction": direction, "From Address": frm, "To Address": "+15550000003",
+               "Body": "pic"},
+        )  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    got = dict(
+        conn.execute(
+            "SELECT m.direction, a.device_id FROM messages m JOIN accounts a"
+            " ON a.id = m.sender_account_id WHERE m.locator LIKE '%msg_id=7_'"
+        ).fetchall()
+    )
+    dev = conn.execute("SELECT id FROM devices").fetchone()[0]
+    assert got == {"outgoing": dev, "incoming": None}
+    # the owner account is inferred from the From, and the coverage says so (Grok on #307)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_read_as_own" in cov
+
+
+def _mms(msg_id: str, direction: str, frm: str, to: str, **more: str) -> dict[str, str]:
+    return {"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+            "Direction": direction, "From Address": frm, "To Address": to, "Body": "pic",
+            **more}  # fmt: skip
+
+
+# Grok review on fcdd721 (#307): each of these leaves the sent MMS's From unmarked, flagged.
+_NOT_OWN = {
+    # a display name is no number
+    "display name": ([_mms("78", "Sent", "Mom", "+15550000003")], [], "not_a_number"),
+    # the same number written two ways: a receiver of another sent MMS
+    "two formats": (
+        [_mms("78", "Sent", "+15550000003", "+15550000004"),
+         _mms("80", "Sent", "insert-address-token", "5550000003")],
+        [], "is_also_a_correspondent",
+    ),
+    # the From sent the phone a plain SMS
+    "sent an sms": (
+        [_mms("78", "Sent", "+15550000009", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
+           "MSG ID": "905", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    # Grok review on 82d1cbb: the From sent the phone a Google Messages (RCS) message ...
+    "sent a google message": (
+        [_mms("78", "Sent", "+15550000021", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15550000021", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"})],
+        "is_also_a_correspondent",
+    ),
+    # ... or the phone sent one to it
+    "got a google message": (
+        [_mms("78", "Sent", "+15550000021", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Outgoing",
+           "Message Sender": "+15550000099",
+           "Other Participant/Conversation Name": "(555) 000-0021",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"})],
+        "is_also_a_correspondent",
+    ),
+    # Grok review on 495a8b6: a From without its area code, a correspondent with it
+    "from without area code": (
+        [_mms("78", "Sent", "123-0031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "+15551230031",
+           "MSG ID": "907", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    "eight digit from": (
+        [_mms("78", "Sent", "51230031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "5551230031",
+           "MSG ID": "908", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    "nine digit from, google sender": (
+        [_mms("78", "Sent", "551230031", "+15550000003")],
+        [("get_googleMessages",
+          {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15551230031", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "32"})],
+        "is_also_a_correspondent",
+    ),
+    # a short code is no phone line
+    "short code": ([_mms("78", "Sent", "72345", "+15550000003")], [], "not_a_number"),
+    # a correspondent stored without its area code
+    "no area code": (
+        [_mms("78", "Sent", "+15551230031", "+15550000003")],
+        [("get_sms_mms",
+          {"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "123-0031",
+           "MSG ID": "906", "Thread ID": "9", "Body": "hi"})],
+        "is_also_a_correspondent",
+    ),
+    # a group MMS: the From is another member, listed as a receiver of a received group MMS
+    "group mms": (
+        [_mms("79", "Received", "+15550000006", "+15550000001,+15550000007"),
+         _mms("78", "Sent", "+15550000007", "+15550000006,+15550000001")],
+        [], "is_also_a_correspondent",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(_NOT_OWN))
+def test_a_sent_mmss_from_that_may_not_be_the_phones_line_is_left_unmarked(
+    tmp_path: Path, case: str
+) -> None:
+    mms, more, flag = _NOT_OWN[case]
+    lv = _android()
+    for row in mms:
+        lv.add("get_sms_mms_mms", **row)
+    for table, row in more:
+        lv.add(table, **row)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert f"sent_mms_from_{flag}" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+# Claude duet on cb5344a (#307): a messages table that may hold records but cannot be read
+# (missing a column the reader needs, or refused) leaves every sent MMS From unmarked.
+_UNREAD_TABLE = {
+    "google messages without its conversation name": (
+        "get_googleMessages",
+        "Other Participant/Conversation Name",
+        "+15550000021",
+        ("get_googleMessages",
+         {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+          "Message Sender": "+15550000021", "Message": "rcs hi",
+          "Message Type": "text/plain", "Conversation ID": "31"}),
+    ),
+    "google messages without its sender": (
+        "get_googleMessages",
+        "Message Sender",
+        "+15550000021",
+        ("get_googleMessages",
+         {"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+          "Other Participant/Conversation Name": "Dee", "Message": "rcs hi",
+          "Message Type": "text/plain", "Conversation ID": "31"}),
+    ),
+    "sms without its type": (
+        "get_sms_mms",
+        "Type",
+        "+15550000009",
+        ("get_sms_mms",
+         {"Date": "2024-03-01T12:00:00Z", "Address": "(555) 000-0009",
+          "MSG ID": "905", "Thread ID": "9", "Body": "hi"}),
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(_UNREAD_TABLE))
+def test_a_messages_table_not_read_leaves_a_sent_mmss_from_unmarked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from eval.synthetic import leapp as synth
+
+    key, column, frm, (table, row) = _UNREAD_TABLE[case]
+    headers = tuple(h for h in synth.HEADERS[key] if (h if isinstance(h, str) else h[0]) != column)
+    monkeypatch.setitem(synth.HEADERS, key, headers)
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", frm, "+15550000003"))
+    lv.add(table, **row)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+@pytest.mark.parametrize(
+    ("key", "count", "no_key"),
+    [
+        ("get_sms_mms", 4, False),
+        ("get_sms_mms", None, False),
+        ("get_googleMessages", 4, False),
+        ("get_googleMessages", None, False),
+        # an entry with no key, in the category of the SMS table
+        ("get_sms_mms", 4, True),
+    ],
+)
+def test_a_messages_entry_with_no_table_leaves_a_sent_mmss_from_unmarked(
+    tmp_path: Path, key: str, count: int | None, no_key: bool
+) -> None:
+    # Claude duet on 855aeb7 (#307): a manifest entry naming no table goes to the tableless
+    # list, never to the artifacts read, and it may hold the message that names the From as a
+    # correspondent; the phone's messages are then not read in full, so no From is marked.
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+    lv.add(
+        "get_sms_mms",
+        **{"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
+           "MSG ID": "905", "Thread ID": "9", "Body": "hi"},
+    )  # fmt: skip
+    if key == "get_googleMessages":
+        lv.add(
+            key,
+            **{"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+               "Message Sender": "+15550000021", "Other Participant/Conversation Name": "Dee",
+               "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"},
+        )  # fmt: skip
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, key)
+        entry["tablename"] = ""
+        if count is None:
+            entry.pop("record_count", None)
+        else:
+            entry["record_count"] = count
+        if no_key:
+            entry.pop("artifact_key")
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+def test_a_keyless_messages_entry_with_no_table_alone_in_its_category_leaves_the_from_unmarked(
+    tmp_path: Path,
+) -> None:
+    # Claude duet on e89d864 (#307): a Google Messages entry with neither key nor table, and no
+    # other Google Messages entry with a table, was skipped, so its unread sender (the From)
+    # never counted and the From was marked as the phone's own. Any keyless entry that may hold
+    # records now means the phone's messages were not read in full.
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+    lv.add(
+        "get_googleMessages",
+        **{"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+           "Message Sender": "+15550000009", "Other Participant/Conversation Name": "Dee",
+           "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"},
+    )  # fmt: skip
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, "get_googleMessages")
+        entry["tablename"] = ""
+        entry["record_count"] = 4
+        entry.pop("artifact_key")
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+def test_a_messages_entry_with_no_table_counted_empty_still_reads_the_from(
+    tmp_path: Path,
+) -> None:
+    # the control: an entry the manifest counts empty holds nothing, so the From is read
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, "get_googleMessages")
+        entry["tablename"] = ""
+        entry["record_count"] = 0
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" not in cov
+    assert "sent_mms_from_read_as_own" in cov
+
+
+def test_sent_mms_that_give_more_than_two_froms_mark_none(tmp_path: Path) -> None:
+    # Grok review on fcdd721 (#307): a dual-SIM phone has two lines; three or more Froms say
+    # the column holds something else, so none is read as the phone's own.
+    lv = _android()
+    for i, frm in enumerate(("+15550000011", "+15550000012", "+15550000013")):
+        lv.add("get_sms_mms_mms", **_mms(f"7{i}", "Sent", frm, "+15550000003"))
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    assert conn.execute(
+        "SELECT count(*) FROM accounts"
+        " WHERE identifier LIKE '%555000001_' AND device_id IS NOT NULL"
+    ).fetchone() == (0,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_more_than_two_numbers" in cov
+
+
+@pytest.mark.parametrize(
+    ("frm", "to"),
+    [
+        ("+15550000003", "+15550000003"),  # the From is also a receiver on the row
+        ("+15550000006", "+15550000003"),  # the From also sent the phone an MMS
+    ],
+)
+def test_a_sent_mmss_from_that_is_also_a_correspondent_is_not_the_phones_own(
+    tmp_path: Path, frm: str, to: str
+) -> None:
+    # Claude review on #307: such a From may be a correspondent's, so it is flagged, not marked.
+    lv = _android()
+    for msg_id, direction, sender, receiver in (
+        ("78", "Sent", frm, to),
+        ("79", "Received", "+15550000006", "+15550000009"),
+    ):
+        lv.add(
+            "get_sms_mms_mms",
+            **{"Date": "2024-03-02T10:00:00Z", "MSG ID": msg_id, "Thread ID": "9",
+               "Direction": direction, "From Address": sender, "To Address": receiver,
+               "Body": "pic"},
+        )  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_is_also_a_correspondent" in cov
 
 
 @pytest.mark.parametrize(
@@ -2481,3 +2831,49 @@ def test_a_temporary_copy_sqlite_cannot_open_is_not_called_a_bad_database(
         leapp.read_lava(f, z.name)
     assert "not a SQLite database" not in str(got.value)
     assert list(temp.iterdir()) == []
+
+
+def test_every_sent_mms_from_flag_has_words_on_the_coverage_page() -> None:
+    # Grok review on 82d1cbb (#307): the reasons were only in the coverage payload
+    from core.ingest.coverage import _FLAG_WORDS
+
+    src = Path(leapp.__file__).read_text("utf-8")
+    flags = set(re.findall(r'"(sent_mms_from_[a-z_]+)"', src))
+    assert len(flags) == 5, flags
+    assert flags <= set(_FLAG_WORDS)
+
+
+def test_a_message_table_that_cannot_be_read_marks_no_sent_mms_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Grok review on 495a8b6 (#307): fail closed when the correspondents cannot be read
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000041", "+15550000003"))
+    rows = leapp.Lava.rows
+
+    def broken(self: leapp.Lava, art: leapp.Artifact):  # type: ignore[no-untyped-def]
+        if art.key == "get_googleMessages" and broken.armed:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        return rows(self, art)
+
+    broken.armed = False  # type: ignore[attr-defined]
+    real = leapp._native_correspondents
+
+    def armed(c):  # type: ignore[no-untyped-def]
+        broken.armed = True  # type: ignore[attr-defined]
+        try:
+            return real(c)
+        finally:
+            broken.armed = False  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(leapp.Lava, "rows", broken)
+    monkeypatch.setattr(leapp, "_native_correspondents", armed)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov

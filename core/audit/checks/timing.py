@@ -21,6 +21,7 @@ from core.audit.checks._common import (
     local_str,
     messages_with_text,
     owners_calls,
+    owners_messages,
     parties,
     sentence_aligned,
     sentences,
@@ -40,7 +41,9 @@ class TimeCheck(TemplateCheck):
     that app only; "call" alone admits every app's calls. A call row that leaves the phone's
     own side blank (an iOS call log, or a UFDR's, names only the other side) is a call between
     the phone's owner and that side when the phone's one confirmed device_owner stipulation
-    makes one of the two parties its owner, as the caller check reads it."""
+    makes one of the two parties its owner, as the caller check reads it. A received message
+    that stores no receiver (LEAPP's received SMS and MMS) is to the phone's owner on the
+    same terms."""
 
     name = "time"
     # 1.0.2: a call is on the app named beside "call". 1.0.3: the text match folds (TEXT_MATCH).
@@ -49,7 +52,11 @@ class TimeCheck(TemplateCheck):
     # 1.1.1: a message with the words that names no sender or no receiver keeps it from failing
     # (Greptile on #264).
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
-    version = "1.2.1"
+    # 1.2.1: the searched line keeps the claim's case (fidelity validation on #287).
+    # 1.3.0: a received message that stores no receiver is read as to the phone's owner
+    # (`owners_messages`), and a row already placed between the parties is judged by its own
+    # time, never held open as unplaced.
+    version = "1.3.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -79,30 +86,51 @@ class TimeCheck(TemplateCheck):
             and channel_ok(r, p.channels)
             and (by_text or not apps or r.app.strip().lower() in apps)
         ]
+        rows_before = rows
         everyone = set().union(*party_ids) if party_ids else set()
+        owner_calls = (
+            set() if by_text or len(party_ids) != 2 else owners_calls(data, p, rows, party_ids)
+        )
+        # 1.3.0: a received message that stores no receiver is to the phone's owner
+        # (`owners_messages`), as a call naming only the other side is (`owners_calls`)
+        owner_msgs = owners_messages(data, p, rows, party_ids) if len(party_ids) == 2 else set()
+        owner_rows = owner_calls | owner_msgs
+        owner_note = " ".join(
+            n
+            for n in (
+                f"{', '.join(sorted(owner_calls))} "
+                f"{'names' if len(owner_calls) == 1 else 'name'} only the other side; each is "
+                "read as a "
+                "call with the phone's owner by the phone's one confirmed device_owner "
+                "stipulation, not by an account on the row."
+                if owner_calls
+                else "",
+                f"{', '.join(sorted(owner_msgs))} "
+                f"{'stores' if len(owner_msgs) == 1 else 'store'} no receiver; each was received "
+                "on the phone, so it is read as to the phone's owner by the phone's one confirmed "
+                "device_owner stipulation, not by an account on the row."
+                if owner_msgs
+                else "",
+            )
+            if n
+        ).rstrip(".")
+        rows = [
+            r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
+        ]
         # A message with the words that names no sender or no receiver (a LEAPP chat names a
         # sender only) may be the one the claim describes, so it keeps the check from failing.
+        # A row read as the phone owner's (1.3.0) is judged by its own time instead; any other
+        # incomplete row, one-party claims included, still holds it open (Claude review on
+        # #307).
         unplaced = [
             r
-            for r in rows
+            for r in rows_before
             if party_ids
+            and r.id not in owner_rows
             and incomplete(r)
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
-        ]
-        owner_rows = (
-            set() if by_text or len(party_ids) != 2 else owners_calls(data, p, rows, party_ids)
-        )
-        owner_note = (
-            f"{', '.join(sorted(owner_rows))} name only the other side; each is read as a call "
-            "with the phone's owner by the phone's one confirmed device_owner stipulation, not "
-            "by an account on the row"
-            if owner_rows
-            else ""
-        )
-        rows = [
-            r for r in rows if not party_ids or involves_all(r, party_ids) or r.id in owner_rows
         ]
         # first letter only: str.capitalize() lowercased the claim's quote and the parties
         # (fidelity validation on #287)
