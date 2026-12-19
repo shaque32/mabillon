@@ -2568,7 +2568,9 @@ def test_a_samsung_zone_change_log_fails_closed(
     zone, device, codes, text = _samsung_zone(tmp_path, rows, full=True)
     assert (zone, device["zones_seen"], device["zones_not_read"]) == (None, [], {})
     assert codes == {"leapp_zone_change_log_not_used"}
-    assert device["zone_change_log"] == {
+    log = dict(device["zone_change_log"])
+    assert log.pop("one_clock", False) is False  # (#336: none of these names one clock)
+    assert log == {
         "tables": [_SAMSUNG], "rows": len(rows), "zones": zones, "values_not_read": not_read,
     }  # fmt: skip
     assert words in text
@@ -2594,18 +2596,28 @@ def test_a_phone_given_its_zone_by_the_samsung_log_has_no_change_log_note(tmp_pa
 
 
 def test_a_zone_from_the_zone_tables_is_not_changed_by_the_samsung_log(tmp_path: Path) -> None:
-    # The log is read only when the phone's zone tables recorded no zone value: a phone that
-    # recorded one keeps it, and its zones_seen, exactly as before.
+    # The log gives a zone only when the phone's zone tables recorded no zone value. Beside a
+    # zone the tables recorded, a log naming only that zone changes nothing; any other log row
+    # is a change of zone at its time (#336, Claude review): the phone gets no one zone, its
+    # zones_seen stay the tables' own, and the change is listed.
     ny = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/New_York"}
+    same = [("2024-03-01T00:00:00Z", "America/New_York", "America/New_York")]
+    with_log = _samsung_zone(tmp_path / "a", same, get_battery_usage_v9=ny)
+    without = _samsung_zone(tmp_path / "b", [], get_battery_usage_v9=ny)
+    assert with_log[0] == without[0] == "America/New_York"
+    assert [z["zone"] for z in with_log[1]] == [z["zone"] for z in without[1]]
+    # (#336: the agreeing log is listed among the zone's sources)
+    assert with_log[1][0]["tables"] == ["get_battery_usage_v9", _SAMSUNG]
     tokyo = [("2024-03-01T00:00:00Z", "Asia/Tokyo", "Asia/Tokyo")]
-    assert (
-        _samsung_zone(tmp_path / "a", tokyo, get_battery_usage_v9=ny)[:2]
-        == _samsung_zone(tmp_path / "b", [], get_battery_usage_v9=ny)[:2]
-    )
+    zone, seen, codes = _samsung_zone(tmp_path / "t", tokyo, get_battery_usage_v9=ny)
+    assert (zone, [z["zone"] for z in seen]) == (None, ["America/New_York"])
+    assert "leapp_zone_changes_logged" in codes
     # a zone table that recorded a value it cannot read keeps the zone unset, log or not
     bad = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "-0500"}
     zone, seen, codes = _samsung_zone(tmp_path / "c", tokyo, get_battery_usage_v9=bad)
-    assert (zone, seen, codes) == (None, [], {"leapp_timezone_not_read"})
+    # (#336: the log is then kept, and its notice says why it set no zone)
+    assert (zone, seen) == (None, [])
+    assert codes == {"leapp_timezone_not_read", "leapp_zone_change_log_not_used"}
 
 
 def test_the_samsung_zone_log_is_read_only_from_aleapp(tmp_path: Path) -> None:

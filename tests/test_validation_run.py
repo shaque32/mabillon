@@ -2382,3 +2382,170 @@ def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole(
     assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
     cut = {**claim, "text": claim["text"] + " And more the reader lost."}
     assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])
+
+
+def test_a_leapp_phone_that_logged_a_zone_change_gets_no_one_zone(tmp_path):
+    # Claude review on #336: one zone name plus a logged zone change leaves the phone with no
+    # recorded zone; one given zone could misread part of its times, as with two names.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="iLEAPP")
+    lv.add("callHistory", **{"Starting Timestamp": "2024-03-01T15:00:00Z",
+                             "Service Provider": "com.apple.Telephony",
+                             "Call Direction": "Incoming", "Phone Number": "+19195550111",
+                             "Answered": "Yes"})  # fmt: skip
+    lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z",
+                                      "Timezone": "America/Chicago"})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "trip.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    for zone, out in (("America/Chicago", "out"), (None, "out2")):
+        defs = {"phones": {"trip": PHONES["item1"]}}
+        if zone:
+            defs["phone_time_zone"] = zone
+        with pytest.raises(SystemExit, match="trip logged 1 zone change"):
+            hickman_run.main(
+                ["--phone", f"trip={pkg}", "--claims", claims, "--out", str(tmp_path / out),
+                 "--fake", "--definitions", str(_defs(tmp_path, defs))]
+            )  # fmt: skip
+
+
+def test_a_leapp_phone_whose_zone_change_log_names_two_zones_gets_no_one_zone(tmp_path):
+    # Verdicts thread ask: a Samsung zone change log naming two or more zones is treated like
+    # two zone names, so the driver gives the phone no one zone.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "America/Chicago",
+                                            "New Timezone": "America/New_York"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "log.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"log": PHONES["item1"]}, "phone_time_zone": "America/New_York"}
+    with pytest.raises(SystemExit, match="log has a zone change log naming 2 zones"):
+        hickman_run.main(
+            ["--phone", f"log={pkg}", "--claims", claims, "--out", str(tmp_path / "out"),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip
+
+
+def test_a_given_zone_must_match_a_zone_change_log_that_set_no_zone(tmp_path):
+    # Claude review on #336: a log naming one zone, unused because a zone table could not be
+    # read, still names the phone's zone; a given zone must say the same.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "America/Chicago",
+                                            "New Timezone": "America/Chicago"})  # fmt: skip
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/Chicago"})
+    pkg = lv.write_zip(tmp_path / "log.zip")
+    # the Turbo table without its Timezone column: a zone table that could not be read
+    import sqlite3
+    import zipfile
+
+    work = tmp_path / "w"
+    with zipfile.ZipFile(pkg) as z:
+        z.extractall(work)
+    db = next(work.rglob("*.db"))
+    with sqlite3.connect(db) as c:
+        table = next(
+            n for (n,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            if n.lower() == "turbo_battery"
+        )  # fmt: skip
+        c.execute(f'ALTER TABLE "{table}" DROP COLUMN "Timezone"')
+    pkg2 = tmp_path / "log2.zip"
+    with zipfile.ZipFile(pkg2, "w") as z:
+        for f in work.rglob("*"):
+            if f.is_file():
+                z.write(f, f.relative_to(work))
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"log": PHONES["item1"]}, "phone_time_zone": "Asia/Tokyo"}
+    with pytest.raises(SystemExit, match="zone change log names the zone America/Chicago"):
+        hickman_run.main(
+            ["--phone", f"log={pkg2}", "--claims", claims, "--out", str(tmp_path / "out"),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip
+
+
+def test_a_zone_found_only_in_a_bug_report_is_never_forced_by_the_driver(tmp_path):
+    # Claude review on #336: a report's zone may be the lab's; the given zone is taken, and with
+    # none given the run stops without pointing at the report's zone as the one to give
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    for fact, value in (("Report time (UTC)", "2024-03-09 15:00:00"),
+                        ("Time zone used for UTC values", "America/Chicago")):  # fmt: skip
+        lv.add("bugreport_device_facts", **{"Fact": fact, "Value": value, "Origin": "derived",
+                                            "Source File": "r.zip"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "rep.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+
+    def run(defs: dict, out: str) -> int:
+        return hickman_run.main(
+            ["--phone", f"rep={pkg}", "--claims", claims, "--out", str(tmp_path / out),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip
+
+    with pytest.raises(SystemExit, match="found only in a bug report"):
+        run({"phones": {"rep": PHONES["item1"]}}, "out")
+    given = {"phones": {"rep": PHONES["item1"]}, "phone_time_zone": "America/New_York"}
+    assert run(given, "o2") == 0
+
+
+def test_a_renaming_zone_change_log_does_not_stop_the_driver(tmp_path):
+    # Claude review on #336: Asia/Calcutta -> Asia/Kolkata is one clock, not two zones
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "Asia/Calcutta",
+                                            "New Timezone": "Asia/Kolkata"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "ren.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"ren": PHONES["item1"]}, "phone_time_zone": "Asia/Kolkata"}
+    assert hickman_run.main(
+        ["--phone", f"ren={pkg}", "--claims", claims, "--out", str(tmp_path / "out"),
+         "--fake", "--definitions", str(_defs(tmp_path, defs))]
+    ) == 0  # fmt: skip

@@ -1,0 +1,61 @@
+## 2026-12-19: LEAPP import reads every zone source of the pinned parsers (#336)
+- Changed: the LEAPP importer (0.3.4) reads the phone's zone from every artifact of the pinned
+  ALEAPP (ed1b63d) and iLEAPP (fb05694) parsers that records it, not only powerlog, the App
+  Store property and battery usage: iLEAPP Biome Device.TimeZone, ALEAPP Device Health Services
+  (Turbo_Battery, Turbo_Bluetooth) and a bug report's zone at the report's time; iLEAPP
+  diagnostics logd "Time zone changed" lines cut spans and leave even a one-name phone with no
+  one zone (it may have moved to a zone no table names); an undated change line gives no spans. A powerlog row on the log's
+  uncorrected clock (no time-offset entry) is undated. Samsung's zone change log (#337, 0.3.3)
+  now gives no zone when a zone table could not be read or a zone change was logged (kept with
+  why), and beside zones the tables recorded its rows of any other zone are changes that cut the
+  spans and leave no one zone (before, a phone with table zones never read the log). An undated
+  name gives no spans unless it is the one zone every dated record names. A bug report's "none"
+  zone reads the report's own getprop persist.sys.timezone value when it has one, else counts as
+  a value not read (no zone); a zone found
+  only in bug reports never sets the zone alone. A powerlog row written on the system's
+  zone-change notification is a change (cut, no one zone). The coverage
+  page tells the expert that one zone given for a phone that changed zone is read for every
+  record and may misread some. A powerlog name
+  beside a stated offset that zone does not have at that time is a clash: the phone gets no
+  zone and an attention item lists it. Each table's zones are kept in time order
+  (`leapp.device.zone_runs`). A phone with no one zone gets `leapp.device.zone_spans`: the
+  spans of time its dated zone records show it kept one zone, with every change instant it did
+  not record left unknown, and nothing known before its first or after its last record
+  (`core.zones.zone_spans`); `core.zones.zone_reader` answers a phone's zone at an instant
+  (one recorded zone, else its span's zone or None, else the expert's). Look-alike zones
+  (weather, world clock, calendar, app accounts) are never read. Why: Arsh asked that the import
+  learn every zone source (2026-12-19).
+- Where: PR #336 (holds until the validation-v6 tag)
+- Verified: tests/test_zone_sources.py (synthetic LAVA cases: each new source, disagreement,
+  bug report with no zone, offset clash, runs, change logs, calendar-edge rows, tableless zone
+  entries, and the Claude review cases); tests/test_zone_spans.py (two zones, two
+  tables joined, daylight time, same-instant disagreement, a zone inside another table's run,
+  unusable dated and undated values, undated names, one clock under two names, fractional
+  seconds, a travelling synthetic Android, the reader with and without an expert's zone); test_zone_same_clock.py unchanged
+  and passing; tests/test_leapp.py (#337's log tests, updated to the gated log) and
+  test_validation_run.py (driver cases for logged changes and report-only zones) changed and
+  passing. Not run on any real LEAPP output: the new tables'
+  value forms come from parser code only (unverified on real phones).
+- Open: Device Health Services' Timezone text form is not stated by its parser; if a real phone
+  writes an offset or another form there, that phone now gets no zone (a value this reader
+  cannot read), never a wrong one. The spans are recorded and listed but not yet read: checks,
+  the timeline and claim windows still read only the phone's one zone, so a travelling phone's
+  timed claims stay untested; moving them to `zone_reader` is the next PR (plan
+  baker/plans/zones-and-copies.md). The spans assume the phone stayed in one zone between two
+  records of that zone up to 31 days apart (a chosen bound, not measured; a trip there and back
+  between them is not seen). An undated name no dated record names (such as an iPhone's Last
+  Bootstrap Timezone) gives no spans at all. A powerlog offset may match the zone within an
+  hour of the row, for rows logged at a daylight-time change. A malformed zone table is listed
+  and the phone then gets no zone; its records still import. Unverified on real iOS logs:
+  whether logd writes "Time zone changed" only on a real change; if it also writes it when the
+  same zone is set again, a one-zone iPhone loses its zone (claims stay untested, none misread).
+  The validation driver (eval/validation/hickman_run.py) now refuses to give one zone to a phone
+  that logged a change, as it does for two names.
+- Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
+  zone change or an unreadable zone table gets none, which a phone that got one before may now)
+- Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.3 to 0.3.4
+  (add "0.3.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
+  usage v4 and v9" add "; since 0.3.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
+  Health Services battery tables and a bug report's zone, and a powerlog name whose stated
+  offset it lacks sets no zone; a phone with no one zone has its known zone spans recorded and
+  listed on the coverage page, not yet read by checks (#336)".
