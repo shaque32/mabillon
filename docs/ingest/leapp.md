@@ -304,10 +304,29 @@ ordinary ranges are stored exactly as before.
 
 ## The phone's time zone and OS
 
-`devices.timezone` is the IANA zone the phone's own tables recorded: iLEAPP's `powerlogTimeZone`
-(Time Zone Name, with its time) and `timezone_info` (the `Last Bootstrap Timezone` property),
-ALEAPP's `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14,
-ALEAPP's `battery_usage_v9.py`), each its Timezone with its time. It is set only when every zone those
+`devices.timezone` is the IANA zone the phone's own tables recorded (`leapp.ZONE_SOURCES`,
+read from each parser's query and headers at the pinned commits):
+
+- iLEAPP `powerlogTimeZone` (Time Zone Name, with its time and the phone's stated Seconds From
+  GMT), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.3.3) and
+  `timezone_info` (the `Last Bootstrap Timezone` property, no time).
+- ALEAPP `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14),
+  each its Timezone with its time; Device Health Services `Turbo_Battery` and `Turbo_Bluetooth`
+  (turbo.db, each row's Timezone with its time, 0.3.3); and a bug report's
+  `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
+  report's UTC time, 0.3.3). A report whose zone is "none: the report records no usable time
+  zone" records no zone, and is neither a zone nor a value that cannot be read.
+
+Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
+or an app account's zone, a fitness app's activity zone. Samsung's ContextLog `time_zone` column
+is not read either, since its parser does not state its form.
+
+A powerlog row whose name does not have the offset the phone stated beside it at that time is a
+clash (0.3.3): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
+attention item lists it (`leapp_timezone_offset_clash`), since either the name or the offset may
+be wrong. `leapp.device.zone_runs` keeps each table's zones in time order, cut where the zone
+changes (table, zone, first, last, rows; undated rows as one run per table and zone), so a later
+reader can tell which zone the phone was in when. The zone is set only when every zone those
 tables recorded is the same one. A phone that recorded two or more zones, or none, gets no zone
 and an attention item saying so, and a claim with a time window is not tested until the expert
 sets the zone (case screen, or `mabillon set-device-zone`). Any name the standard library knows

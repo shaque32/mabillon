@@ -370,6 +370,22 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    clashes = device.get("zone_offset_clashes") or {}
+    if clashes:
+        rows = "; ".join(f"{v} ({_n(int(n), 'records')})" for v, n in sorted(clashes.items()))
+        read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
+        return [
+            CoverageItem(
+                "attention",
+                "leapp_timezone_offset_clash",
+                (
+                    _t(
+                        "The phone recorded a time zone name beside a UTC offset that zone does "
+                        f"not have at that time, so no zone was set: {rows}.{read}{fix}"
+                    ),
+                ),
+            )
+        ]
     unread = device.get("zones_not_read") or {}
     if unread:
         values = "; ".join(f"{v!r} ({_n(int(n), 'records')})" for v, n in sorted(unread.items()))

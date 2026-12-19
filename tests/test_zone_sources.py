@@ -1,0 +1,167 @@
+"""Every LEAPP artifact that records the phone's own time zone (core/ingest/leapp.ZONE_SOURCES),
+read on synthetic LAVA output only."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from core.db import apply_schema
+from core.ingest import coverage
+from core.ingest.leapp import LeappImporter
+from eval.synthetic.leapp import Lava
+
+NY, CHI = "America/New_York", "America/Chicago"
+
+
+def _db() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA foreign_keys = ON")
+    apply_schema(conn)
+    return conn
+
+
+def _import(tmp_path: Path, lv: Lava) -> tuple[sqlite3.Connection, dict[str, Any]]:
+    conn = _db()
+    LeappImporter(source_id="p").import_source(lv.write_zip(tmp_path / "p.zip"), conn)
+    return conn, coverage.load(conn, "p").payload["leapp"]["device"]
+
+
+def _zone(conn: sqlite3.Connection) -> str | None:
+    return conn.execute("SELECT timezone FROM devices").fetchone()[0]
+
+
+def _codes(conn: sqlite3.Connection) -> set[str]:
+    s = coverage.summary(conn, "p")
+    assert s is not None
+    return {i.code for i in s.items}
+
+
+def test_biome_device_time_zone_sets_an_iphones_zone(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for day in ("01", "05"):
+        lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": f"2024-03-{day}T00:00:00Z",
+                                          "Timezone": NY, "Filename": "1"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zones_seen"][0]["tables"] == ["get_biomedevtimezone"]
+    assert device["zone_runs"] == [
+        {"table": "get_biomedevtimezone", "zone": NY, "first": "2024-03-01T00:00:00Z",
+         "last": "2024-03-05T00:00:00Z", "rows": 2},
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("key", ["Turbo_Battery", "Turbo_Bluetooth"])
+def test_device_health_battery_rows_set_an_android_zone(tmp_path: Path, key: str) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add(key, **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    conn, _device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+
+
+def test_device_health_disagreeing_with_battery_usage_sets_no_zone(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-02T00:00:00Z", "Timezone": CHI})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert [z["zone"] for z in device["zones_seen"]] == [CHI, NY]
+    assert "leapp_timezones_differ" in _codes(conn)
+
+
+def _bugreport(lv: Lava, report: str, zone: str, at: str) -> None:
+    lv.add("bugreport_device_facts", **{"Fact": "Build", "Value": "x", "Source File": report})
+    lv.add(
+        "bugreport_device_facts",
+        **{"Fact": "Report time (UTC)", "Value": at, "Origin": "derived", "Source File": report},
+    )
+    lv.add("bugreport_device_facts", **{"Fact": "Time zone used for UTC values", "Value": zone,
+                                        "Origin": "derived", "Source File": report})  # fmt: skip
+
+
+def test_a_bug_reports_zone_is_read_at_the_reports_time(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "bugreport-a.zip", NY, "2024-03-01 15:00:00")
+    _bugreport(lv, "bugreport-b.zip", NY, "2024-03-09 15:00:00")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zones_seen"][0]["first"] == "2024-03-01T15:00:00Z"
+    assert device["zones_seen"][0]["last"] == "2024-03-09T15:00:00Z"
+
+
+def test_a_bug_report_that_records_no_zone_is_not_a_zone_or_an_unread_value(
+    tmp_path: Path,
+) -> None:
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "r.zip", "none: the report records no usable time zone", "2024-03-01 15:00:00")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zones_not_read"] == {}
+
+
+def test_a_bug_reports_other_facts_are_not_zones(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add("bugreport_device_facts", **{"Fact": "Build", "Value": "Europe/Paris"})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zones_seen"] == []
+
+
+def _powerlog(lv: Lava, at: str, name: str, seconds: str) -> None:
+    lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": name,
+                                  "Seconds From GMT (as stored)": seconds})  # fmt: skip
+
+
+def test_powerlog_rows_whose_offset_fits_the_zone_set_it(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "-18000")  # winter
+    _powerlog(lv, "2024-07-10T12:00:00Z", NY, "-14400")  # summer
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zone_offset_clashes"] == {}
+
+
+def test_a_powerlog_name_beside_an_offset_it_lacks_sets_no_zone(tmp_path: Path) -> None:
+    # The name says New York but the phone states Chicago's offset: either may be wrong, so the
+    # phone gets no zone and the clash is listed.
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "-18000")
+    _powerlog(lv, "2024-01-11T12:00:00Z", NY, "-21600")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_offset_clashes"] == {
+        f"{NY} at 2024-01-11T12:00:00Z, stated -21600 s from UTC": 1
+    }
+    assert "leapp_timezone_offset_clash" in _codes(conn)
+
+
+def test_an_offset_that_is_not_a_number_is_not_checked(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "")
+    _powerlog(lv, "2024-01-11T12:00:00Z", NY, "minus five")
+    conn, _device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+
+
+def test_zone_runs_keep_each_tables_zones_in_time_order(tmp_path: Path) -> None:
+    # New York, then Chicago, then New York again, on one table; an undated name on another.
+    lv = Lava(leapp="iLEAPP")
+    for day, z in (("01", NY), ("02", NY), ("03", CHI), ("04", CHI), ("05", NY)):
+        lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": f"2024-03-{day}T00:00:00Z",
+                                          "Timezone": z})  # fmt: skip
+    lv.add("timezone_info", **{"Property": "Last Bootstrap Timezone", "Property Value": NY})
+    _conn, device = _import(tmp_path, lv)
+    t = "get_biomedevtimezone"
+    assert device["zone_runs"] == [
+        {"table": "timezone_info", "zone": NY, "first": None, "last": None, "rows": 1},
+        {"table": t, "zone": NY, "first": "2024-03-01T00:00:00Z",
+         "last": "2024-03-02T00:00:00Z", "rows": 2},
+        {"table": t, "zone": CHI, "first": "2024-03-03T00:00:00Z",
+         "last": "2024-03-04T00:00:00Z", "rows": 2},
+        {"table": t, "zone": NY, "first": "2024-03-05T00:00:00Z",
+         "last": "2024-03-05T00:00:00Z", "rows": 1},
+    ]  # fmt: skip

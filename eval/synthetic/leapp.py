@@ -89,6 +89,19 @@ HEADERS: dict[str, tuple[Header, ...]] = {
         "Battery Health (existing interpretation)", "Drain Type",
     ),
     "usagestatsVersion": ("Property", "Property Value"),
+    # iLEAPP biomeDevTimeZone.py at fb05694
+    "get_biomeDevTimeZone": (("SEGB Timestamp", "datetime"), "Timezone", "Filename"),
+    # ALEAPP deviceHealthServices_Battery.py at ed1b63d
+    "Turbo_Battery": (
+        ("Timestamp", "datetime"), "Battery Level", "Charge Type (as stored)",
+        "Battery Saver (as stored)", "Timezone", "Source",
+    ),
+    "Turbo_Bluetooth": (
+        ("Timestamp", "datetime"), "BT Device MAC Address", "BT Device ID", "Battery Level",
+        "Volume Level", "Timezone", "Source",
+    ),
+    # ALEAPP bugreportDevice.py at ed1b63d (facts as text rows)
+    "bugreport_device_facts": ("Fact", "Value", "Origin", "Source Line", "Source File"),
     # chat apps, read through LEAPP's conversation view
     "whatsAppMessages": (
         ("Timestamp", "datetime"), "Direction", "From ID", "Chat Name", "Message",
@@ -183,6 +196,13 @@ NAMES = {
         "Settings Services - Battery Usages v9 - Battery States",
     ),
     "usagestatsVersion": ("Device Information", "OS Version"),
+    "get_biomeDevTimeZone": ("Biome", "Biome - Device TimeZone"),
+    "Turbo_Battery": ("Device Health Services", "Turbo - Phone Battery"),
+    "Turbo_Bluetooth": ("Device Health Services", "Turbo - Bluetooth Device Info"),
+    "bugreport_device_facts": (
+        "Android Bug Report - Device and Build",
+        "Bug Report - Device Facts",
+    ),  # fmt: skip
     "whatsAppMessages": ("WhatsApp", "WhatsApp - Messages"),
     "instagramDirectMessages": ("Instagram", "Instagram - Direct Messages"),
     "get_telegramMessages": ("Telegram", "Telegram - Messages"),

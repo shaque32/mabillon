@@ -112,7 +112,9 @@ from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
-IMPORTER_VERSION = "0.3.2"
+# 0.3.3: reads every zone source of the pinned LEAPP commits (Biome Device.TimeZone, Device
+# Health Services, bug reports), checks powerlog's stated offset, keeps zone_runs.
+IMPORTER_VERSION = "0.3.3"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -1968,15 +1970,69 @@ ORDER = [RecordKind.CONTACTS, RecordKind.CHATS, RecordKind.SMS, RecordKind.CALLS
 # ---------------------------------------------------------------- the device
 
 
-# Where LEAPP writes the phone's time zone: (tool, artifact) -> (time header, zone header), or
-# (property header, value header, property) for a property table.
-ZONE_SOURCES: dict[tuple[str, str], tuple[str, str] | tuple[str, str, str]] = {
-    ("iLEAPP", "powerlogTimeZone"): ("Timestamp", "Time Zone Name"),
-    ("iLEAPP", "timezone_info"): ("Property", "Property Value", "Last Bootstrap Timezone"),
-    ("ALEAPP", "get_battery_usage_v4"): ("Timestamp", "Timezone"),
+@dataclass(frozen=True)
+class ZoneSource:
+    """Where a LEAPP artifact writes the phone's time zone, as its parser at the pinned commit
+    writes it (only the parser's query and headers are read, never its notes).
+
+    A row table holds one zone per row in `zone`, with the time the phone recorded it in `time`
+    (LEAPP's UTC epoch, or `time_text`: a 'YYYY-MM-DD HH:MM:SS' UTC text). A property table
+    holds the zone as the value of one property (`prop` names the property header and the
+    value header, `prop_name` the property); `time_prop` names the property holding its time,
+    in the same `group` (a column naming the report the two rows came from). `offset` is a
+    column stating the phone's seconds from UTC beside the name: a row whose name does not have
+    that offset at that time is a clash (counted, and the phone then gets no zone). A value in
+    `no_zone` states that the phone recorded none (not a zone, not a value that cannot be read)."""
+
+    zone: str = "Timezone"
+    time: str | None = "Timestamp"
+    time_text: bool = False
+    prop: tuple[str, str] | None = None
+    prop_name: str | None = None
+    time_prop: str | None = None
+    group: str | None = None
+    offset: str | None = None
+    no_zone: tuple[str, ...] = ()
+
+
+# Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
+# phone's own zone. Zones that are not the phone's clock are never read: a weather or world
+# clock city, a calendar's or an app account's zone, a fitness app's activity zone. Samsung's
+# ContextLog `time_zone` column is not read either: its form is not stated by its parser.
+ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
+    # PowerLog's PLLocaleAgent_EventForward_TimeZone, with the offset the phone stated
+    ("iLEAPP", "powerlogTimeZone"): ZoneSource(
+        zone="Time Zone Name", offset="Seconds From GMT (as stored)"
+    ),
+    # Biome Device.TimeZone stream: the zone with its SEGB record time
+    ("iLEAPP", "get_biomeDevTimeZone"): ZoneSource(time="SEGB Timestamp"),
+    # com.apple.AppStore.plist lastBootstrapTimeZone (no time)
+    ("iLEAPP", "timezone_info"): ZoneSource(
+        zone="Property Value",
+        time=None,
+        prop=("Property", "Property Value"),
+        prop_name="Last Bootstrap Timezone",
+    ),  # fmt: skip
+    ("ALEAPP", "get_battery_usage_v4"): ZoneSource(),
     # Android 14 keeps battery usage in com.android.settings' battery-usage-db-v9; ALEAPP
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
-    ("ALEAPP", "get_battery_usage_v9"): ("Timestamp", "Timezone"),
+    ("ALEAPP", "get_battery_usage_v9"): ZoneSource(),
+    # Device Health Services (turbo.db): battery_event and the Bluetooth battery table, each row
+    # with the zone text it was stored with
+    ("ALEAPP", "Turbo_Battery"): ZoneSource(),
+    ("ALEAPP", "Turbo_Bluetooth"): ZoneSource(),
+    # An Android bug report's persist.sys.timezone, as the zone the report's clock was read in,
+    # at the report's time
+    ("ALEAPP", "bugreport_device_facts"): ZoneSource(
+        zone="Value",
+        time=None,
+        prop=("Fact", "Value"),
+        prop_name="Time zone used for UTC values",
+        time_prop="Report time (UTC)",
+        group="Source File",
+        time_text=True,
+        no_zone=("none: the report records no usable time zone",),
+    ),  # fmt: skip
 }
 # Where LEAPP writes the phone's OS version: (tool, artifact) -> (property header, value header,
 # properties joined in order).
@@ -1997,32 +2053,111 @@ def _zone(name: str | None) -> str | None:
     return name
 
 
+def _text_utc(v: object) -> datetime | None:
+    """A 'YYYY-MM-DD HH:MM:SS' text read as UTC, else None."""
+    s = _text(v)
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC) if s else None
+    except ValueError:
+        return None
+
+
+def _zone_rows(
+    lava: Lava, art: Artifact, src: ZoneSource
+) -> Iterator[tuple[str, datetime | None, str | None]]:
+    """(zone text as stored, its UTC time or None, offset text or None) for each row of the
+    artifact that records the phone's zone."""
+    rows = list(lava.rows(art))
+    if src.prop is not None:
+        times: dict[str | None, datetime | None] = {}
+        if src.time_prop is not None:
+            for _rowid, r in rows:
+                if _text(r.get(src.prop[0])) == src.time_prop:
+                    times[_text(r.get(src.group)) if src.group else None] = _text_utc(
+                        r.get(src.prop[1])
+                    )
+        for _rowid, r in rows:
+            if _text(r.get(src.prop[0])) != src.prop_name:
+                continue
+            raw = _text(r.get(src.prop[1]))
+            if raw is not None:
+                yield raw, times.get(_text(r.get(src.group)) if src.group else None), None
+        return
+    for _rowid, r in rows:
+        raw = _text(r.get(src.zone))
+        if raw is None:
+            continue
+        if src.time is None:
+            when = None
+        elif src.time_text:
+            when = _text_utc(r.get(src.time))
+        else:
+            when = _time(r.get(src.time)).utc
+        yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
+
+
+def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
+    """True when the row states a whole number of seconds from UTC that the named zone does not
+    have at the row's time. A row with no time or no readable offset is not checked."""
+    if when is None or stated is None:
+        return False
+    try:
+        seconds = int(stated)
+    except ValueError:
+        return False
+    return when.astimezone(ZoneInfo(name)).utcoffset() != timedelta(seconds=seconds)
+
+
+def _zone_runs(found: list[tuple[str, str, datetime | None]]) -> list[dict[str, Any]]:
+    """Each table's rows in time order, cut where the zone changes: (table, zone, first, last,
+    rows) runs, undated rows as one run per table and zone with no times. The order a phone's
+    zones came in, for reading a phone that changed zone; core.zones reads it."""
+    runs: list[dict[str, Any]] = []
+    by_table: dict[str, list[tuple[datetime | None, str]]] = defaultdict(list)
+    for table, name, when in found:
+        by_table[table].append((when, name))
+    for table, rows in sorted(by_table.items()):
+        undated = Counter(name for when, name in rows if when is None)
+        for name, n in sorted(undated.items()):
+            runs.append({"table": table, "zone": name, "first": None, "last": None, "rows": n})
+        cur: dict[str, Any] | None = None
+        for when, name in sorted(((w, n) for w, n in rows if w is not None)):
+            w = _iso(when)
+            if cur is None or cur["zone"] != name:
+                cur = {"table": table, "zone": name, "first": w, "last": w, "rows": 0}
+                runs.append(cur)
+            cur["last"] = w
+            cur["rows"] += 1
+    return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"]))
+
+
 def device_facts(lava: Lava) -> dict[str, Any]:
     """The phone's time zone and OS as LEAPP's device tables state them. The zone is set only
     when every zone the phone recorded is the same one; a phone that recorded two or more gets
     none, since no one zone places all its records, and the expert enters it. So does a phone
     that recorded a zone value this reader cannot read beside the one it can (Greptile on
-    #264): that value may be another zone."""
+    #264), or a name beside an offset it does not have at that time: either may be another
+    zone. zone_runs keeps every table's zones in time order."""
     zones: dict[str, dict[str, Any]] = {}
     invalid: Counter[str] = Counter()
+    clashes: Counter[str] = Counter()
+    found: list[tuple[str, str, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
     for art in lava.artifacts:
         src = ZONE_SOURCES.get((lava.leapp_name, art.key))
         if src is not None:
-            for _rowid, r in lava.rows(art):
-                if len(src) == 3:
-                    if _text(r.get(src[0])) != src[2]:
-                        continue
-                    raw, when = _text(r.get(src[1])), None
-                else:
-                    raw, when = _text(r.get(src[1])), _time(r.get(src[0])).utc
-                if raw is None:
+            for raw, when, stated in _zone_rows(lava, art, src):
+                if raw in src.no_zone:
                     continue
                 name = _zone(raw)
                 if name is None:
                     invalid[raw] += 1
                     continue
+                if _offset_clashes(name, when, stated):
+                    clashes[f"{name} at {_iso(when)}, stated {stated} s from UTC"] += 1
+                    continue
+                found.append((art.table, name, when))
                 z = zones.setdefault(
                     name, {"zone": name, "rows": 0, "first": None, "last": None, "tables": []}
                 )
@@ -2040,15 +2175,19 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
-    found = sorted(zones)
+    found_names = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
     return {
-        "timezone": found[0] if len(found) == 1 and not invalid else None,
-        "zones_seen": [zones[n] for n in found],
+        "timezone": (
+            found_names[0] if len(found_names) == 1 and not invalid and not clashes else None
+        ),
+        "zones_seen": [zones[n] for n in found_names],
         "zones_not_read": dict(invalid),
+        "zone_offset_clashes": dict(clashes),
+        "zone_runs": _zone_runs(found),
         "os_version": os_version,
         "os_version_table": os_from,
     }
@@ -2067,7 +2206,12 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
     True when the zone was set."""
     names = [z["zone"] for z in device["zones_seen"]]
-    if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
+    if (
+        device["timezone"] is not None
+        or len(names) < 2
+        or device["zones_not_read"]
+        or device.get("zone_offset_clashes")
+    ):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
     for table in _DATED_TABLES:
