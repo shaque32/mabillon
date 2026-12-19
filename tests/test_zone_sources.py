@@ -810,3 +810,65 @@ def test_the_log_clock_test_reads_an_overflow_as_not_one_clock(
     monkeypatch.setattr(leapp, "same_clock", boom)
     rows = [("t", datetime(2024, 3, 2, tzinfo=UTC), "Asia/Calcutta", "Asia/Kolkata")]
     assert leapp._log_one_clock(rows)({"Asia/Calcutta", "Asia/Kolkata"}) is False
+
+
+@pytest.mark.parametrize(
+    ("at", "prev", "new"),
+    [("0002-02-05T00:30:00Z", NY, "America/Los_Angeles"),
+     ("9998-11-26T20:00:00Z", "Asia/Tokyo", "Asia/Seoul")],
+)  # fmt: skip
+@pytest.mark.parametrize("with_table", [False, True])
+def test_a_change_log_row_at_the_calendars_edge_is_a_change(
+    tmp_path: Path, at: str, prev: str, new: str, with_table: bool
+) -> None:
+    # Claude duet on c169129: same_clock overflowed on these windows and stopped the import.
+    lv = Lava(leapp="ALEAPP")
+    if with_table:
+        lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("samsung_wellbeing_timezone",
+           **{"Timestamp": at, "Previous Timezone": prev, "New Timezone": new})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    if with_table:
+        assert device["zone_changes_logged"]["count"] == 1
+    else:
+        assert device["zone_change_log"]["one_clock"] is False
+
+
+def _zip_with_tableless(tmp_path: Path, lv: Lava, entry: dict[str, Any]) -> Path:
+    import io
+    import json
+    import zipfile
+
+    manifest, data = lv.build()
+    next(v for v in manifest["artifacts"].values() if v).append(entry)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("LEAPP_Reports_x/_lava_data.lava", json.dumps(manifest))
+        z.writestr("LEAPP_Reports_x/_lava_artifacts.db", data)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "t.zip"
+    path.write_bytes(buf.getvalue())
+    return path
+
+
+@pytest.mark.parametrize("key", ["Turbo_Battery", "samsung_wellbeing_timezone"])
+@pytest.mark.parametrize("count", [3, None, 0])
+def test_a_zone_source_the_manifest_names_no_table_for_blocks_the_zone(
+    tmp_path: Path, key: str, count: int | None
+) -> None:
+    # Claude duet on 5fbc0d3, ba27e67, c169129: a zone source listed with records but no table
+    # may hold another zone, so the phone gets none; one counted empty holds nothing.
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    entry = {"name": "X", "artifact_key": key, "record_count": count}
+    conn = _db()
+    LeappImporter(source_id="p").import_source(_zip_with_tableless(tmp_path, lv, entry), conn)
+    device = coverage.load(conn, "p").payload["leapp"]["device"]
+    if count == 0:
+        assert _zone(conn) == NY
+        assert device.get("zone_tables_not_read", {}) == {}
+    else:
+        assert _zone(conn) is None
+        assert device["zone_tables_not_read"] == {"X": "the manifest names no table for it"}
+        assert "leapp_zone_table_not_read" in _codes(conn)

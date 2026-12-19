@@ -26,12 +26,15 @@
   (weather, world clock, calendar, app accounts) are never read. Why: Arsh asked that the import
   learn every zone source (2026-12-19).
 - Where: PR #336 (holds until the validation-v6 tag)
-- Verified: tests/test_zone_sources.py (11 synthetic LAVA cases: each new source, disagreement,
-  bug report with no zone, offset clash, runs, and the Claude review cases); tests/test_zone_spans.py (two zones, two
+- Verified: tests/test_zone_sources.py (synthetic LAVA cases: each new source, disagreement,
+  bug report with no zone, offset clash, runs, change logs, calendar-edge rows, tableless zone
+  entries, and the Claude review cases); tests/test_zone_spans.py (two zones, two
   tables joined, daylight time, same-instant disagreement, a zone inside another table's run,
   unusable dated and undated values, undated names, one clock under two names, fractional
-  seconds, a travelling synthetic Android, the reader with and without an expert's zone); tests/test_leapp.py, test_zone_same_clock.py,
-  test_validation_run.py unchanged and passing. Not run on any real LEAPP output: the new tables'
+  seconds, a travelling synthetic Android, the reader with and without an expert's zone); test_zone_same_clock.py unchanged
+  and passing; tests/test_leapp.py (#337's log tests, updated to the gated log) and
+  test_validation_run.py (driver cases for logged changes and report-only zones) changed and
+  passing. Not run on any real LEAPP output: the new tables'
   value forms come from parser code only (unverified on real phones).
 - Open: Device Health Services' Timezone text form is not stated by its parser; if a real phone
   writes an offset or another form there, that phone now gets no zone (a value this reader
