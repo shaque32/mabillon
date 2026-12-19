@@ -490,7 +490,7 @@ class CloudPort:
             return self.cloud.port.generate(prompt, json_schema)
         except CloudError as e:
             if e.sticky:
-                raise CloudPaused(f"the cloud model stopped answering ({e.reason})") from e
+                raise CloudPaused(f"the cloud model stopped answering: {e.plain}") from e
             raise  # recorded as an error; the label is dropped
 
 

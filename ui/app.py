@@ -1631,18 +1631,29 @@ class App:
         if len(key) < 20 or any(c.isspace() for c in key):
             raise ReviewError("that key is too short or has a space in it: paste the whole key")
         case_db = self.case.db if self.case is not None else None
+        # An encrypted case asks where the key goes; every case on this computer is the default,
+        # so a pilot examiner pastes the key Mabillon gave them once, not once per case. A case
+        # that already holds a sealed key keeps sealing unless "every case" is chosen, so a key
+        # replaced without a choice never moves out of the case's encryption.
+        sealed_now = self._cloud_key_source() == "case"
+        every_case = f.get("scope", "case" if sealed_now else "computer") == "computer"
         try:
-            where = cloud_llm.save_key(key, self.cloud_config, case_db=case_db)
+            where = cloud_llm.save_key(
+                key, self.cloud_config, case_db=case_db, every_case=every_case
+            )
         except cloud_llm.CloudConfigError as err:
             raise ReviewError(str(err)) from err
         if case_db is not None and where == encryption.secret_path(
             Path(case_db), cloud_llm.CASE_SECRET
         ):
             return (
-                "Saved your Anthropic key in this case, encrypted with the case's key: it can be"
-                " read only while the case is unlocked."
+                "Saved the key in this case only, encrypted with the case's key: it can be read"
+                " only while the case is unlocked."
             )
-        return "Saved your Anthropic key on this computer, readable by your user account only."
+        return (
+            "Saved the key on this computer, readable by your user account only. Every case"
+            " without a key of its own uses it."
+        )
 
     def _start_audit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         case = self._open()
