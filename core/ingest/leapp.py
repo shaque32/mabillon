@@ -2319,16 +2319,19 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         "os_version": os_version,
         "os_version_table": os_from,
     }
-    if len(found_names) > 1 or (found_names and (cuts or cuts_undated)):
-        # A phone that recorded two or more zones, or one zone and a logged zone change,
+    if len(found_names) > 1 or cuts or cuts_undated:
+        # A phone that recorded two or more zones, or that logged a zone change,
         # changed zone (or recorded one clock under two names, which _one_clock settles
         # later): the spans it is known to have kept one zone in, from every dated row. []
         # when none can be known; the key's presence says the phone is known not to have kept
         # one zone, so an expert's one zone never fills it.
         points = [(when, name) for _t, name, when in found]
-        spans = zone_spans(points)
+        spans = zone_spans(points) if found_names else None
         device["zone_spans"] = spans or []
-        if spans is None:
+        if not found_names:
+            # logged changes and no zone name: nothing to place in time (Grok review on #336)
+            device["zone_spans_none_because"] = {"why": "no_names"}
+        elif spans is None:
             device["zone_spans_none_because"] = no_spans_reason(points)
     return device
 
@@ -2659,6 +2662,7 @@ class LeappImporter:
                 )
                 # one clock under several names: one zone at every instant, no spans
                 device.pop("zone_spans", None)
+                device.pop("zone_spans_none_because", None)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

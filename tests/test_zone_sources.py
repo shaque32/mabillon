@@ -463,3 +463,18 @@ def test_an_undated_logd_zone_change_sets_no_zone_and_no_spans(tmp_path: Path) -
     assert device["zone_spans"] == []
     assert device["zone_spans_none_because"] == {"why": "unusable_undated"}
     assert "leapp_zone_changes_logged" in _codes(conn)
+
+
+def test_a_logd_zone_change_with_no_zone_name_still_gets_empty_spans(tmp_path: Path) -> None:
+    # Grok review on #336: a phone that logged a change but names no zone is known not to have
+    # kept one zone, so an expert's one zone must never fill it (the key's presence says so)
+    lv = Lava(leapp="iLEAPP")
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    lv.add("diagnosticLogdEvents", **{"Event": "Time zone changed"})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["count"] == 2
+    assert device["zone_spans"] == []
+    assert device["zone_spans_none_because"] == {"why": "no_names"}
+    assert "leapp_zone_spans" in _codes(conn)

@@ -620,7 +620,7 @@ def zone_changes_logged(conn, source_id: str) -> int:  # noqa: ANN001
     cov = coverage.load(conn, source_id)
     device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
     logged = device.get("zone_changes_logged") or {}
-    return int(logged.get("count") or 0) + int(logged.get("undated") or 0)
+    return int(logged.get("count") or 0)  # count already holds the undated lines
 
 
 def _one_line(value: object) -> str:

@@ -306,8 +306,9 @@ def _spans_words(device: dict[str, Any], known: str) -> str:
     if device.get("zone_spans"):
         return (
             "From its dated zone records, the phone is known to have kept one zone in these "
-            f"spans: {known}. Between and outside them the zone is not known, since the phone "
-            "changed zone at an instant it did not record."
+            f"spans: {known}. Between and outside them the zone is not known: a change of zone, "
+            "a logged change, a record that could not be used or more than 31 days with no zone "
+            "record may fall there."
         )
     why = device.get("zone_spans_none_because") or {}
     if why.get("why") == "undated_other_name":
@@ -322,6 +323,11 @@ def _spans_words(device: dict[str, Any], known: str) -> str:
             "A zone value or zone table that could not be used, or a logged zone change, has no "
             "time, so it may fall at any moment: no span of time is known in which the phone kept "
             "one zone."
+        )
+    if why.get("why") == "no_names":
+        return (
+            "The phone logged a zone change, but none of its records names a zone, so no span "
+            "of time is known for any zone."
         )
     if why.get("why") == "no_dated":
         return "None of its zone records has a time, so no span of time is known for any zone."
