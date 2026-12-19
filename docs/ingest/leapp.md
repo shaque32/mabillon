@@ -358,6 +358,25 @@ how the name was chosen, and the coverage page shows an info item naming every n
 record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a
 phone in that zone, and a zone given for it may be any of its names.
 
+A phone that changed zone (0.3.3). A phone that still has no one zone after the checks above,
+but recorded dated zones, gets `leapp.device.zone_spans` (`core.zones.zone_spans`): the spans of
+time it is known to have kept one zone. Every dated zone record of every table is a point; two
+neighbouring points (in time, across tables) with the same zone, or two names that are one clock
+between them, make a span from the first to the second, so the phone is read as having stayed in
+that zone between them (a trip there and back between two records is not seen). Between two
+neighbours that differ, the change happened at an instant the phone did not record, so that
+stretch is in no span. A point where tables disagree at the same instant, or where a value could
+not be used (a name this reader does not know, a powerlog clash), is in no span and cuts the
+spans beside it. Before the first point and after the last nothing is known: a phone known to
+change zone is never read in a zone outside what it recorded. An undated value that could not be
+used gives no spans at all (it may be a zone at any moment); undated names are listed, never
+placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
+recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
+fills them), else the expert's zone. The coverage page lists the spans
+(`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read
+only the phone's one zone, so a travelling phone's timed claims stay untested as before; the
+readers move to `zone_reader` in the next change.
+
 UFDR and Cellebrite Excel give one device zone field, so a phone cannot record two names there;
 nothing changed for them.
 

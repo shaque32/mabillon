@@ -108,12 +108,13 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
-from core.zones import same_clock
+from core.zones import same_clock, zone_spans
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
 # 0.3.3: reads every zone source of the pinned LEAPP commits (Biome Device.TimeZone, Device
-# Health Services, bug reports), checks powerlog's stated offset, keeps zone_runs.
+# Health Services, bug reports), checks powerlog's stated offset, keeps zone_runs, and records
+# the zone spans of a phone with no one zone (core.zones.zone_spans).
 IMPORTER_VERSION = "0.3.3"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
@@ -2108,27 +2109,30 @@ def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> boo
     return when.astimezone(ZoneInfo(name)).utcoffset() != timedelta(seconds=seconds)
 
 
-def _zone_runs(found: list[tuple[str, str, datetime | None]]) -> list[dict[str, Any]]:
+def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dict[str, Any]]:
     """Each table's rows in time order, cut where the zone changes: (table, zone, first, last,
-    rows) runs, undated rows as one run per table and zone with no times. The order a phone's
-    zones came in, for reading a phone that changed zone; core.zones reads it."""
+    rows) runs, undated rows as one run per table and zone with no times. A zone of None is a
+    row this reader could not use (a value it cannot read, or a name beside an offset it lacks):
+    it cuts the runs around it. The order a phone's zones came in, for reading a phone that
+    changed zone (core.zones.zone_spans)."""
     runs: list[dict[str, Any]] = []
-    by_table: dict[str, list[tuple[datetime | None, str]]] = defaultdict(list)
+    by_table: dict[str, list[tuple[datetime | None, str | None]]] = defaultdict(list)
     for table, name, when in found:
         by_table[table].append((when, name))
     for table, rows in sorted(by_table.items()):
         undated = Counter(name for when, name in rows if when is None)
-        for name, n in sorted(undated.items()):
+        for name, n in sorted(undated.items(), key=lambda x: x[0] or ""):
             runs.append({"table": table, "zone": name, "first": None, "last": None, "rows": n})
         cur: dict[str, Any] | None = None
-        for when, name in sorted(((w, n) for w, n in rows if w is not None)):
+        dated = sorted(((w, n) for w, n in rows if w is not None), key=lambda x: (x[0], x[1] or ""))
+        for when, name in dated:
             w = _iso(when)
-            if cur is None or cur["zone"] != name:
+            if cur is None or cur["zone"] != name or name is None:
                 cur = {"table": table, "zone": name, "first": w, "last": w, "rows": 0}
                 runs.append(cur)
             cur["last"] = w
             cur["rows"] += 1
-    return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"]))
+    return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"] or ""))
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2153,9 +2157,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 name = _zone(raw)
                 if name is None:
                     invalid[raw] += 1
+                    found.append((art.table, None, when))
                     continue
                 if _offset_clashes(name, when, stated):
                     clashes[f"{name} at {_iso(when)}, stated {stated} s from UTC"] += 1
+                    found.append((art.table, None, when))
                     continue
                 found.append((art.table, name, when))
                 z = zones.setdefault(
@@ -2515,6 +2521,9 @@ class LeappImporter:
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
                 )
+            elif device["timezone"] is None and device["zones_seen"]:
+                # a phone with no one zone: the spans it is known to have kept one zone in
+                device["zone_spans"] = zone_spans(device["zone_runs"])
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

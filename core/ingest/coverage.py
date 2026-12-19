@@ -356,7 +356,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
             )
         ]
     if len(seen) > 1:
-        return [
+        items = [
             CoverageItem(
                 "attention",
                 "leapp_timezones_differ",
@@ -370,6 +370,29 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+        spans = device.get("zone_spans")
+        if spans:
+            # core.zones.zone_spans: when the phone is known to have kept one zone
+            known = "; ".join(
+                f"{s['zone']} at {s['from']}" if s["from"] == s["to"]
+                else f"{s['zone']} from {s['from']} to {s['to']}"
+                for s in spans
+            )  # fmt: skip
+            items.append(
+                CoverageItem(
+                    "info",
+                    "leapp_zone_spans",
+                    (
+                        _t(
+                            "From its dated zone records, the phone is known to have kept one "
+                            f"zone in these spans: {known}. Between and outside them the zone "
+                            "is not known, since the phone changed zone at an instant it did "
+                            "not record. Claims are not yet read by these spans."
+                        ),
+                    ),
+                )
+            )
+        return items
     clashes = device.get("zone_offset_clashes") or {}
     if clashes:
         rows = "; ".join(f"{v} ({_n(int(n), 'records')})" for v, n in sorted(clashes.items()))
