@@ -301,6 +301,35 @@ def reader_words(importer: str) -> tuple[str, str, str]:
     return READERS.get(importer, READERS["ufdr"])
 
 
+def _spans_words(device: dict[str, Any], known: str) -> str:
+    """What a phone's zone spans say, or why it has none (core.zones.no_spans_reason)."""
+    if device.get("zone_spans"):
+        return (
+            "From its dated zone records, the phone is known to have kept one zone in these "
+            f"spans: {known}. Between and outside them the zone is not known, since the phone "
+            "changed zone at an instant it did not record."
+        )
+    why = device.get("zone_spans_none_because") or {}
+    if why.get("why") == "undated_other_name":
+        names = " and ".join(why.get("names") or [])
+        return (
+            f"The phone also recorded {names} with no time, a zone none of its dated records "
+            "names, so it may have been the zone at any moment: no span of time is known in "
+            "which the phone kept one zone."
+        )
+    if why.get("why") == "unusable_undated":
+        return (
+            "A zone value or zone table that could not be used has no time, so it may have been "
+            "the zone at any moment: no span of time is known in which the phone kept one zone."
+        )
+    if why.get("why") == "no_dated":
+        return "None of its zone records has a time, so no span of time is known for any zone."
+    return (
+        "Its dated zone records show no span of time in which the phone is known to have kept "
+        "one zone (they disagree at the instants they share, or could not be used)."
+    )
+
+
 def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
     """What a LEAPP import read of the phone's time zone (core/ingest/leapp.device_facts)."""
     seen = device.get("zones_seen") or []
@@ -395,19 +424,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
             CoverageItem(
                 "info",
                 "leapp_zone_spans",
-                (
-                    _t(
-                        (
-                            "From its dated zone records, the phone is known to have kept one "
-                            f"zone in these spans: {known}. Between and outside them"
-                            if spans
-                            else "Its dated zone records show no span of time in which the "
-                            "phone is known to have kept one zone, so at every time"
-                        )
-                        + " the zone is not known, since the phone changed zone at an instant "
-                        "it did not record. Claims are not yet read by these spans."
-                    ),
-                ),
+                (_t(_spans_words(device, known) + " Claims are not yet read by these spans."),),
             )
         )
     read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""

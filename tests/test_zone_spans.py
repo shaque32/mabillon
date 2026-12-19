@@ -263,6 +263,42 @@ def test_a_one_name_phone_with_a_clash_gets_no_spans(tmp_path: Path) -> None:
     assert "zone_spans" not in device
 
 
+def test_an_experts_zone_is_read_for_a_one_name_phone_with_a_clash(tmp_path: Path) -> None:
+    # Deliberate (Claude review on #336): a phone that recorded one zone name, beside a clash or
+    # a value that could not be read, is not known to have changed zone. It gets no spans, its
+    # problems are listed for the expert, and the zone the expert gives is read, as theirs.
+    from core.review import actions
+
+    lv = Lava(leapp="iLEAPP")
+    for at, sec in (("2024-01-10T12:00:00Z", "-18000"), ("2024-01-11T12:00:00Z", "-21600")):
+        lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": NY,
+                                      "Seconds From GMT (as stored)": sec})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert "zone_spans" not in device
+    (dev,) = conn.execute("SELECT id FROM devices").fetchone()
+    actions.set_device_zone(conn, dev, NY, "expert:test")
+    assert zone_reader(conn)(dev, _t("2024-01-11T12:00:00Z")) == NY
+
+
+def test_why_a_two_zone_phone_has_no_spans_is_kept(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for day, z in (("01", NY), ("02", NY), ("05", CHI), ("06", CHI)):
+        lv.add("powerlogTimeZone", **{"Timestamp": f"2024-03-{day}T00:00:00Z",
+                                      "Time Zone Name": z})  # fmt: skip
+    lv.add("timezone_info", **{"Property": "Last Bootstrap Timezone",
+                               "Property Value": "Europe/London"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert device["zone_spans"] == []
+    assert device["zone_spans_none_because"] == {
+        "why": "undated_other_name",
+        "names": ["Europe/London"],
+    }
+    s = coverage.summary(conn, "p")
+    assert s is not None
+    text = "".join(t for i in s.items if i.code == "leapp_zone_spans" for t, _q in i.parts)
+    assert "Europe/London" in text and "with no time" in text
+
+
 def test_a_one_zone_phone_reads_its_zone_at_every_instant(tmp_path: Path) -> None:
     lv = Lava(leapp="ALEAPP")
     lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T12:00:00Z", "Timezone": NY})

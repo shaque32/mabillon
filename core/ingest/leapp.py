@@ -108,7 +108,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
-from core.zones import same_clock, zone_spans
+from core.zones import no_spans_reason, same_clock, zone_spans
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
@@ -1994,6 +1994,8 @@ class ZoneSource:
     group: str | None = None
     offset: str | None = None
     no_zone: tuple[str, ...] = ()
+    # property tables: (column, value) every row read must hold, e.g. the bug report's Origin
+    origin: tuple[str, str] | None = None
 
 
 # Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
@@ -2033,7 +2035,11 @@ ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
         group="Source File",
         time_text=True,
         no_zone=("none: the report records no usable time zone",),
-    ),  # fmt: skip
+        # bugreportDevice.py writes both rows with Origin 'derived', the zone from
+        # dumpstate_reader's persist.sys.timezone only (no fallback): any other origin is not
+        # this fact as that parser writes it, and is not read
+        origin=("Origin", "derived"),
+    ),
 }
 # Where LEAPP writes the phone's OS version: (tool, artifact) -> (property header, value header,
 # properties joined in order).
@@ -2072,7 +2078,8 @@ def _zone_rows(
     # column reads as empty on every row): it is refused here and listed as not read (Claude
     # review on #336).
     if lava.has_table(art):
-        wanted = {c for c in (src.zone, src.time, src.offset, src.group, *(src.prop or ())) if c}
+        named = (src.zone, src.time, src.offset, src.group, *(src.prop or ()))
+        wanted = {c for c in (*named, *(src.origin[:1] if src.origin else ())) if c}
         missing = sorted(wanted - lava.headers(art))
         if missing and next(lava.rows(art), None) is not None:
             raise ValueError(
@@ -2085,10 +2092,14 @@ def _zone_rows(
         if src.time_prop is not None and src.group is not None:
             for _rowid, r in lava.rows(art):
                 g = _text(r.get(src.group))
+                if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
+                    continue
                 if g is not None and _text(r.get(src.prop[0])) == src.time_prop:
                     times[g].add(_text_utc(r.get(src.prop[1])))
         for _rowid, r in lava.rows(art):
             if _text(r.get(src.prop[0])) != src.prop_name:
+                continue
+            if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
                 continue
             raw = _text(r.get(src.prop[1]))
             if raw is None:
@@ -2178,6 +2189,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     os_from: str | None = None
     for art in lava.artifacts:
         src = ZONE_SOURCES.get((lava.leapp_name, art.key))
+        if src is not None and not lava.has_table(art) and _may_hold_records(lava, art):
+            # listed with rows but not in the database: it may hold another zone
+            tables_failed[art.table] = "its table is not in the database"
+            found.append((art.table, None, None))
+            src = None
         if src is not None:
             # A zone table that cannot be read is listed and may hold another zone, so the
             # phone then gets no zone; the import of its records goes on (Claude review on
@@ -2219,6 +2235,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    for t in lava.tableless:
+        if (lava.leapp_name, t["key"]) in ZONE_SOURCES and t["records"] != 0:
+            tables_failed[t["name"]] = "the manifest names no table for it"
+            found.append((t["name"], None, None))
     found_names = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
@@ -2243,7 +2263,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         # names, which _one_clock settles later): the spans it is known to have kept one zone
         # in, from every dated row. [] when none can be known; the key's presence says the
         # phone is known not to have kept one zone, so an expert's one zone never fills it.
-        device["zone_spans"] = zone_spans([(when, name) for _t, name, when in found]) or []
+        points = [(when, name) for _t, name, when in found]
+        spans = zone_spans(points)
+        device["zone_spans"] = spans or []
+        if spans is None:
+            device["zone_spans_none_because"] = no_spans_reason(points)
     return device
 
 

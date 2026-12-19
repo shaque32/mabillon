@@ -23,6 +23,7 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
@@ -267,6 +268,21 @@ def zone_spans(
         elif not (spans and spans[-1][2] == t):
             spans.append((z, t, t))
     return [{"zone": z, "from": _iso(a), "to": _iso(b)} for z, a, b in spans]
+
+
+def no_spans_reason(points: Iterable[tuple[datetime | None, str | None]]) -> dict[str, Any]:
+    """Why zone_spans gives no timeline for these points, for the coverage page: {"why":
+    "unusable_undated"} (a value or table that could not be used, with no time), {"why":
+    "undated_other_name", "names": [...]} (names recorded with no time that no dated record
+    names), or {"why": "no_dated"} (no dated record)."""
+    pts = list(points)
+    if any(w is None and z is None for w, z in pts):
+        return {"why": "unusable_undated"}
+    dated = {z for w, z in pts if w is not None}
+    if not dated:
+        return {"why": "no_dated"}
+    other = {z for w, z in pts if w is None and z is not None and z not in dated}
+    return {"why": "undated_other_name", "names": sorted(other)}
 
 
 def span_zone(spans: list[dict[str, str]], t: datetime) -> str | None:

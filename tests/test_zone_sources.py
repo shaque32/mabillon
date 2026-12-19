@@ -210,9 +210,10 @@ def test_a_two_zone_phone_also_lists_its_clashes(tmp_path: Path) -> None:
 def test_bug_reports_with_no_report_name_leave_their_zones_undated(tmp_path: Path) -> None:
     lv = Lava(leapp="ALEAPP")
     for at, z in (("2024-03-01 15:00:00", NY), ("2024-03-09 15:00:00", CHI)):
-        lv.add("bugreport_device_facts", **{"Fact": "Report time (UTC)", "Value": at})
-        lv.add("bugreport_device_facts", **{"Fact": "Time zone used for UTC values", "Value": z})
+        for fact, v in (("Report time (UTC)", at), ("Time zone used for UTC values", z)):
+            lv.add("bugreport_device_facts", **{"Fact": fact, "Value": v, "Origin": "derived"})
     _conn, device = _import(tmp_path, lv)
+    assert [z["zone"] for z in device["zones_seen"]] == [CHI, NY]
     assert all(z["first"] is None for z in device["zones_seen"])
 
 
@@ -308,3 +309,31 @@ def test_an_empty_zone_table_of_another_shape_is_no_problem(
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) == NY
     assert device["zone_tables_not_read"] == {}
+
+
+def test_a_bug_report_zone_of_another_origin_is_not_read(tmp_path: Path) -> None:
+    # bugreportDevice.py at ed1b63d writes this fact only as 'derived' (persist.sys.timezone)
+    lv = Lava(leapp="ALEAPP")
+    lv.add("bugreport_device_facts", **{"Fact": "Time zone used for UTC values", "Value": "UTC",
+                                        "Origin": "assumed", "Source File": "r.zip"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zones_seen"] == []
+
+
+def test_a_zone_table_the_manifest_lists_with_rows_but_the_database_lacks_is_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.ingest import leapp
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": CHI})
+    real = leapp.Lava.has_table
+    monkeypatch.setattr(
+        leapp.Lava, "has_table", lambda self, art: art.key != "Turbo_Battery" and real(self, art)
+    )
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_tables_not_read"] == {"turbo_battery": "its table is not in the database"}
+    assert "leapp_zone_table_not_read" in _codes(conn)

@@ -315,7 +315,8 @@ read from each parser's query and headers at the pinned commits):
   (turbo.db, each row's Timezone with its time, 0.3.3); and a bug report's
   `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
   report's UTC time, 0.3.3). A report whose zone is "none: the report records no usable time
-  zone" records no zone, and is neither a zone nor a value that cannot be read.
+  zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
+  `persist.sys.timezone`, with no fallback).
 
 Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
 or an app account's zone, a fitness app's activity zone. Samsung's ContextLog `time_zone` column
@@ -329,7 +330,8 @@ at the row's time or within an hour of it (a row logged as the clock changed for
 An offset written as a whole real ("-18000.0") is checked like an integer; one that is not a
 whole number, or a row at the calendar's edge, is not checked. A zone table that cannot be read
 (a malformed table) is listed (`leapp.device.zone_tables_not_read`,
-`leapp_zone_table_not_read`); it may hold another zone, so the phone gets no zone, and its
+`leapp_zone_table_not_read`), and so is a zone artifact the manifest lists, not counted empty,
+whose table is missing or not named; it may hold another zone, so the phone gets no zone, and its
 messages, calls and contacts still import. So is a zone table with rows that lacks a column its
 source names (never read in part). A stated offset over 18 hours is not checked. A bug report's zone takes the time of its own report (the
 `Source File` column); a report with no name, or with two times, leaves its zone undated.
@@ -383,7 +385,11 @@ change zone is never read in a zone outside what it recorded. Two neighbouring r
 record may hide a trip, and a record dated decades off is a bad time). An undated value that
 could not be used, an undated name that no dated record names, or a zone table that could not
 be read gives no spans at all (each may be the zone at any moment); an undated name a dated
-record also names is listed, never placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
+record also names is listed, never placed in time. Why a phone has no spans is kept
+(`leapp.device.zone_spans_none_because`) and said on the coverage page. A phone that recorded
+one zone name beside a clash, a value that could not be read or a table that could not be read
+is not known to have changed zone: it gets no spans, and a zone the expert gives for it is read
+(as the expert's statement). `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
 recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
 fills them), else the expert's zone. The coverage page lists the spans
 (`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read
