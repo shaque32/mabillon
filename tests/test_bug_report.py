@@ -428,3 +428,9 @@ def test_a_case_name_that_is_a_report_key_is_not_a_leak():
 def test_a_cloud_stance_run_counts_as_the_shipped_prompt():
     shipped = bug_report.shipped_prompts()
     assert shipped["stance_cloud"] and shipped["stance_cloud"] != shipped["stance"]
+
+
+def test_a_report_holding_a_cloud_key_is_withheld():
+    with pytest.raises(bug_report.NotClean, match="Anthropic API key"):
+        bug_report.check_clean('{"x": "sk-ant-api03-FAKE_key-0123"}', set())
+    bug_report.check_clean('{"x": "the key starts sk-ant-"}', set())  # the bare prefix is fine

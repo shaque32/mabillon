@@ -33,7 +33,7 @@ local = [
     "llama-cpp-python>=0.3.16",  # local GGUF runtime (MIT); install the CUDA build on the GPU PC
 ]
 cloud = [
-    "anthropic>=1.0,<2",  # the cloud stance labeler (core/llm/cloud.py), the expert's own key (MIT)
+    "anthropic>=1.0,<2",  # the cloud stance labeler (core/llm/cloud.py), with the key the expert saves (MIT)
     # the SDK's HTTP library from 2.3, the first that brings truststore (BSD-3)
     "httpx2>=2.3,<3",
     # the operating system's certificate verifier on a Mac or Windows PC (core/llm/cloud.py
