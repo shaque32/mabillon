@@ -57,7 +57,7 @@
   support, per claim); (2) when 3c'' takes away the checked basis, the generic "Rule 3c': code
   checks alone do not cover every core assumption, or an exact count needs an expert" line
   still prints beside it, though every core assumption is covered (the plain-language "why"
-  line gives the 3c'' reason). 3c'' fires on any core assumption naming a covered person, including a person who also
+  line gives the 3c'' reason). Arsh ruled on both on 2026-12-19 08:21:26Z ("Keep the rule, fix the false line" on the overseer's card cmsg_01Tcd6eEyYCVzMTtqNQCETjWFFBcriPK3Gc5EYExXZUdRC: "316 merges as signed. A small 0.8.1 diff removes one untrue reason sentence from report trails; you approve its exact wording before the v6 tag."): point (1) is kept as signed by his decision; point (2) is fixed in a separate signed rules 0.8.1 change after #316. rules.py here stays byte-exact as signed. 3c'' fires on any core assumption naming a covered person, including a person who also
   has a confirmed identity link to the account used (expert acceptance of the record clears it).
   Code-checked SUPPORTED now comes almost only from claims naming accounts, numbers or the phone.
   v5 replay numbers are regression evidence only (v5 is development data); v6 measures. Synthetic
