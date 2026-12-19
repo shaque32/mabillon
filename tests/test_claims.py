@@ -333,3 +333,32 @@ def test_a_quote_that_is_only_part_of_a_word_is_dropped():
     )
     assert [c.text for c in ex.extract([para])] == [kept]
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3
+
+
+def test_a_quote_cut_from_a_contraction_is_dropped_and_contractions_are_checked():
+    """Claude duet review on 2fcb36a: "I can" from "I can’t" passed the whole-word check (an
+    apostrophe counted as a word edge), and a single-quoted span holding a contraction was
+    never checked. Both are dropped; faithful quotes with contractions are kept."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:12",
+            "text": "12. PETROV wrote \"I can’t get it tonight\" and 'I don’t have it now'"
+            " to REYES.",
+        }
+    )
+    kept = [
+        'PETROV wrote "I can’t get it" to REYES.',
+        "PETROV wrote 'I don’t have it now' to REYES.",
+        "PETROV wrote 'I don't have it' to REYES.",  # apostrophe style aside
+    ]
+    ex, _ = extractor(
+        _claims(
+            'PETROV wrote "I can" to REYES.',
+            'PETROV wrote "t get it" to REYES.',
+            "PETROV wrote 'I don’t get it' to REYES.",
+            *kept,
+            span="PETROV wrote",
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == kept
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3

@@ -55,7 +55,11 @@ def _plain(s: str) -> str:
 
 # a single-quoted span of three or more words; an apostrophe inside a word ("REYES's") is
 # not a quote mark, so a mark counts only with no letter or digit on its outer side
-_SINGLE_QUOTE = re.compile(r"(?<![\w])['‘]([^'‘’\n]*?\s[^'‘’\n]*?\s[^'‘’\n]*?)['’](?![\w])")
+# an apostrophe between two letters inside the span ("don’t") is part of a word, not a mark
+_IN_QUOTE = r"(?:[^'‘’\n]|(?<=\w)['’](?=\w))"
+_SINGLE_QUOTE = re.compile(
+    rf"(?<![\w])['‘]({_IN_QUOTE}*?\s{_IN_QUOTE}*?\s{_IN_QUOTE}*?)['’](?![\w])"
+)
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
 
 
@@ -72,8 +76,9 @@ def quotes_in(text: str, paragraph: str) -> bool:
         # whole words only: "no" is not in "not now", "ok" is not in "okay" (Claude duet
         # review on #305); an edge that is not a letter or digit needs no boundary
         def at_word_edges(v: str) -> bool:
-            head = r"(?<!\w)" if v[:1].isalnum() or v[:1] == "_" else ""
-            tail = r"(?!\w)" if v[-1:].isalnum() or v[-1:] == "_" else ""
+            # an apostrophe between letters joins a word: "I can" is not in "I can't"
+            head = r"(?<!\w)(?<!\w')" if v[:1].isalnum() or v[:1] == "_" else ""
+            tail = r"(?!\w|'\w)" if v[-1:].isalnum() or v[-1:] == "_" else ""
             return re.search(head + re.escape(v) + tail, para) is not None
 
         return at_word_edges(q) or at_word_edges(q[:1].swapcase() + q[1:])

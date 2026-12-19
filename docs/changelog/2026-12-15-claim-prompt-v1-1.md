@@ -36,10 +36,13 @@
   proposals it drops the same 4 and nothing more.
   After the Claude duet review: (1) matches a quote only as whole words, never as the inside of
   a longer word ("no" is not in "not now", "ok" is not in "okay"); on the same 1,026 proposals
-  it still drops 0.
+  it still drops 0. After the second Claude duet review: an apostrophe between letters joins a
+  word, so a quote cut from a contraction ("I can" from "I can't") is dropped, and a
+  single-quoted span holding a contraction ('I don't get it') is now found and checked; on the
+  same 1,026 proposals the quote check drops 0 and the name check the same 4.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 89 passed,
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 90 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
   kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.
