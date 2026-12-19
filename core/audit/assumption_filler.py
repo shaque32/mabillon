@@ -248,7 +248,12 @@ MAX_PROPOSALS = 8
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
 #      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
 #      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
-FILLER_VERSION = "20"
+#  22: a weekday, a time zone or (beside a call row) an app word the claim writes outside the
+#      kept window, which no row reads, keeps a core event: "..., a Friday", "... Pacific
+#      time", "a messaging app call" (validation overseer real-path probe on #312 162406d). A
+#      weekday right before its date, and a zone `written_zone` reads, still stand. (21 is
+#      #303.)
+FILLER_VERSION = "22"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4496,6 +4501,47 @@ _SPAN_WORD_RE = re.compile(
     r"(?<![\w'\u2019])(?:until|untill|till|til|['\u2019]til|through|thru|throughout|since)\b",
     re.IGNORECASE,
 )
+# A weekday, a time zone or an app word the claim writes outside the kept window that no row
+# reads (validation overseer real-path probe on 162406d, #312: "..., a Friday", "... Pacific
+# time" and "a messaging app call" passed on a time row alone, on main too):
+# - a weekday is read only by a weekday row, or where it stands right before a date ("Monday,
+#   March 9, 2026"), whose weekday code checks (`weekday_mismatch`);
+# - a zone is read only where `written_zone` reads it: right after a clock time, or right after
+#   a date in brackets or in capitals ("March 9, 2026 (UTC)"); "March 9, 2026 Pacific time" is
+#   read by none, so the range stays in the phone's zone and the zone is a word no check reads;
+# - beside a call row, an app word ("app", "messaging", "service") is read only by a row on an
+#   app (`tests` "app"): the call log is no app.
+_WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
+_WEEKDAY_BEFORE_DATE_RE = re.compile(r",?\s+")
+_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+# a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
+# held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
+_ZONE_LONE_WORD_RE = re.compile(
+    r"(?<![\w'\u2019-])(?:pacific|mountain|central|eastern|atlantic|alaska|alaskan|hawaii|"
+    r"hawaiian|standard|daylight|zones?|local|et|ct|mt|pt|est|edt|cst|cdt|mst|mdt|pst|pdt|"
+    r"utc|gmt|akst|akdt|hst)\b",
+    re.IGNORECASE,
+)
+_ZONE_AFTER_CLOCK_RE = re.compile(rf"{_CLOCK_END}\s*\(?\s*$", re.IGNORECASE)
+# a lone region word that names the zone every core window was resolved in ("8:41 a.m.
+# Eastern" on a phone read in Eastern time) says nothing the rows do not already read
+_LONE_ZONE_TZ = {
+    "eastern": "America/New_York",
+    "et": "America/New_York",
+    "central": "America/Chicago",
+    "ct": "America/Chicago",
+    "mountain": "America/Denver",
+    "mt": "America/Denver",
+    "pacific": "America/Los_Angeles",
+    "pt": "America/Los_Angeles",
+    "utc": "UTC",
+    "gmt": "UTC",
+}
+_APP_WORD_RE = re.compile(
+    r"\b(?:apps?|applications?|messaging|messenger|platforms?|services?|voip|internet|online|"
+    r"wi-?fi|data)\b",
+    re.IGNORECASE,
+)
 # "last" is never plain: "the last message", "PETROV last wrote" state that no later one
 # exists (Claude review on #265); "the call lasted" is a length's word.
 # "a second phone", "another number", "a different account": a party or a phone no check binds.
@@ -4907,6 +4953,43 @@ _DEVICE_LINK_AFTER = frozenset(
 )
 _SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
 _SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
+
+
+def _weekday_zone_app_words(bare: str, blanked: str, tests: Collection[str]) -> list[str]:
+    """The weekdays, time zones and (beside a call row) app words in `blanked` (the claim's own
+    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`)."""
+    out: list[str] = []
+    if "weekday" not in tests:
+        dates = [m.start() for m in _DATE_RE.finditer(bare)]
+        for m in _WEEKDAY_WORD_RE.finditer(blanked):
+            gap = _WEEKDAY_BEFORE_DATE_RE.match(bare, m.end())
+            if gap is None or gap.end() not in dates:
+                out.append(m.group(0).casefold())
+    named = list(_ZONE_WORD_RE.finditer(blanked))
+    lone = [
+        m
+        for m in _ZONE_LONE_WORD_RE.finditer(blanked)
+        if not any(z.start() <= m.start() < z.end() for z in named)
+    ]
+    window_tz = {t[3:] for t in tests if t.startswith("tz:")}
+    for m in named + lone:
+        if m in lone and window_tz == {_LONE_ZONE_TZ.get(m.group(0).casefold())}:
+            continue  # "8:41 a.m. Eastern" when every core window is in Eastern time
+        before = bare[: m.start()]
+        if re.fullmatch(_ZONE, m.group(0), re.IGNORECASE) and _ZONE_AFTER_CLOCK_RE.search(before):
+            continue  # "11:40 p.m. EDT": `written_zone` reads it
+        dated = [d for d in _DATE_RE.finditer(bare) if d.end() <= m.start()]
+        zm = _DATE_ZONE_RE.match(bare, dated[-1].end()) if dated else None
+        if (
+            zm is not None
+            and zm.end() >= m.end()
+            and not bare[dated[-1].end() : m.start()].strip(" ,(")
+        ):
+            continue  # "March 9, 2026 (UTC)": `written_zone` reads it
+        out.append(" ".join(m.group(0).casefold().split()))
+    if "call" in tests and "app" not in tests:
+        out += [m.group(0).casefold() for m in _APP_WORD_RE.finditer(blanked)]
+    return out
 
 
 def _unlinked_side_words(
@@ -5607,6 +5690,9 @@ class LocalAssumptionFiller:
                     lengths.append(w)
         for m in _SPAN_WORD_RE.finditer(blanked):
             w = m.group(0).casefold()
+            if w not in extra:
+                extra.append(w)
+        for w in _weekday_zone_app_words(bare, blanked, tests):
             if w not in extra:
                 extra.append(w)
         phrases = _blank(bare, cut)
@@ -7464,6 +7550,18 @@ class LocalAssumptionFiller:
             tests.add("contact")
         if any(p.template_id == "caller" for p in core):
             tests.add("direction")
+        if any(p.template_id == "weekday_date" for p in core):
+            tests.add("weekday")
+        for p in core:
+            if (w := p.params.get("window")) is not None and getattr(w, "tz", None):
+                tests.add(f"tz:{w.tz}")
+        if any(
+            str(c).strip().casefold() != CALL_CHANNEL
+            for p in core
+            for c in p.params.get("channels") or ()
+        ):
+            # a row on an app reads an app word: "his WhatsApp app", "the messaging service"
+            tests.add("app")
         if any(
             p.params.get("quoted_text")
             or (
