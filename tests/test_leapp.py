@@ -801,6 +801,79 @@ def test_a_messages_table_not_read_leaves_a_sent_mmss_from_unmarked(
     assert "sent_mms_from_read_as_own" not in cov
 
 
+@pytest.mark.parametrize(
+    ("key", "count", "no_key"),
+    [
+        ("get_sms_mms", 4, False),
+        ("get_sms_mms", None, False),
+        ("get_googleMessages", 4, False),
+        ("get_googleMessages", None, False),
+        # an entry with no key, in the category of the SMS table
+        ("get_sms_mms", 4, True),
+    ],
+)
+def test_a_messages_entry_with_no_table_leaves_a_sent_mmss_from_unmarked(
+    tmp_path: Path, key: str, count: int | None, no_key: bool
+) -> None:
+    # Claude duet on 855aeb7 (#307): a manifest entry naming no table goes to the tableless
+    # list, never to the artifacts read, and it may hold the message that names the From as a
+    # correspondent; the phone's messages are then not read in full, so no From is marked.
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+    lv.add(
+        "get_sms_mms",
+        **{"Date": "2024-03-01T12:00:00Z", "Type": "Received", "Address": "(555) 000-0009",
+           "MSG ID": "905", "Thread ID": "9", "Body": "hi"},
+    )  # fmt: skip
+    if key == "get_googleMessages":
+        lv.add(
+            key,
+            **{"Message Timestamp": "2024-03-04T08:00:00Z", "Direction": "Incoming",
+               "Message Sender": "+15550000021", "Other Participant/Conversation Name": "Dee",
+               "Message": "rcs hi", "Message Type": "text/plain", "Conversation ID": "31"},
+        )  # fmt: skip
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, key)
+        entry["tablename"] = ""
+        if count is None:
+            entry.pop("record_count", None)
+        else:
+            entry["record_count"] = count
+        if no_key:
+            entry.pop("artifact_key")
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    owned = conn.execute(
+        "SELECT a.device_id FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE m.locator LIKE '%msg_id=78'"
+    ).fetchone()
+    assert owned == (None,)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" in cov
+    assert "sent_mms_from_read_as_own" not in cov
+
+
+def test_a_messages_entry_with_no_table_counted_empty_still_reads_the_from(
+    tmp_path: Path,
+) -> None:
+    # the control: an entry the manifest counts empty holds nothing, so the From is read
+    lv = _android()
+    lv.add("get_sms_mms_mms", **_mms("78", "Sent", "+15550000009", "+15550000003"))
+
+    def change(manifest: dict) -> None:
+        entry = _artifact(manifest, "get_googleMessages")
+        entry["tablename"] = ""
+        entry["record_count"] = 0
+
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_zip_with(tmp_path, lv, change), conn)
+    cov = "".join(r[0] for r in conn.execute("SELECT payload_json FROM source_coverage"))
+    assert "sent_mms_from_messages_not_read" not in cov
+    assert "sent_mms_from_read_as_own" in cov
+
+
 def test_sent_mms_that_give_more_than_two_froms_mark_none(tmp_path: Path) -> None:
     # Grok review on fcdd721 (#307): a dual-SIM phone has two lines; three or more Froms say
     # the column holds something else, so none is read as the phone's own.

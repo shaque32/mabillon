@@ -277,7 +277,10 @@ Direction and parties:
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
   (`not_sent_or_received`), so none counts as sent. A received SMS or MMS is stored with no
   receivers: ALEAPP does not say which number is the phone's own line, so the numbers an MMS
-  names may leave it out, and the checks hold such a row open as possibly to anyone.
+  names may leave it out. The time check reads such a row as to the phone's owner when the
+  source holds one phone, its one confirmed device_owner stipulation makes one party the owner,
+  and the sender is an account of the other party only; otherwise the checks hold the row open
+  as possibly to anyone.
 - iLEAPP incoming calls with `Answered` No are missed. ALEAPP call types 1, 2 and 3 are
   incoming, outgoing and missed, and 5 (rejected on the phone) is missed too, since the other side
   placed it and it was not answered; any other (voicemail, blocked, answered elsewhere), and an

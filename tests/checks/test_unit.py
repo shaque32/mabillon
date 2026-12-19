@@ -1155,6 +1155,26 @@ def test_time_reads_a_received_message_with_no_receiver_as_to_the_phones_owner()
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:r1" not in r.record_ids, r.detail
 
 
+def test_time_passes_on_a_received_message_read_as_to_the_phones_owner() -> None:
+    # Claude duet on 855aeb7 (#307): the pass side. Bee's LEAPP message received on Ay's phone
+    # inside the window passes; on a source that holds two phones it is not read as to Ay.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r2', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T15:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.PASS and r.record_ids == ("msg:p1:r2",), r.detail
+    conn.execute("INSERT INTO devices VALUES ('dev:p1b', 'p1', 'y', 'phone', NULL, NULL, NULL)")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.PASS, r.detail
+
+
 def test_time_never_reads_a_message_of_unknown_direction_as_to_the_phones_owner() -> None:
     # A row whose direction the source did not give may be the phone's own: no receiver is read.
     w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")

@@ -1009,8 +1009,10 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
     received message and its Other Participant/Conversation Name when that is a number or an
     email (Grok review on 82d1cbb). A received MMS that lists the phone's own line among its
     receivers leaves that line unmarked: the safe side, since a group member's number sits in
-    the same columns. None when one of these tables could not be read: no From is then read as
-    the phone's own."""
+    the same columns. None when the phone's messages are not read in full: one of these tables
+    could not be read, or a manifest entry for the phone's messages names no table and may hold
+    records (a key of `_NATIVE_MESSAGE_KEYS`, or no key in the category of one of these
+    tables). No From is then read as the phone's own."""
     out: set[str] = set()
     probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
 
@@ -1028,6 +1030,15 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
         "get_sms_mms_mms": ("Direction", "From Address", "To Address", "Cc", "Bcc"),
         "get_googleMessages": gm,
     }
+    # an entry with no table to read: unless the manifest counts it empty, it may hold the
+    # very message that names the From as a correspondent (Claude duet on 855aeb7, #307)
+    categories = {a.category.casefold() for a in c.lava.artifacts if a.key in reads}
+    for t in c.lava.tableless:
+        if t["records"] != 0 and (
+            t["key"] in _NATIVE_MESSAGE_KEYS | set(reads)
+            or (t["key"] is None and t["category"].casefold() in categories)
+        ):
+            return None
     try:
         for art in c.lava.artifacts:
             cols = reads.get(art.key)

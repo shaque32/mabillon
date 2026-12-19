@@ -21,7 +21,8 @@
   without its area code); `_native_correspondents`), and the
   phone's sent MMS give at most two such numbers (a dual-SIM phone). If one of those tables
   cannot be read (it may hold records but is missing, refused, or lacks a column the reader
-  needs; Claude duet on cb5344a), no From is marked. Otherwise it is flagged (`sent_mms_from_not_a_number`,
+  needs; Claude duet on cb5344a), or a manifest entry for the phone's messages names no table
+  and may hold records (Claude duet on 855aeb7), no From is marked. Otherwise it is flagged (`sent_mms_from_not_a_number`,
   `sent_mms_from_is_also_a_correspondent`, `sent_mms_from_more_than_two_numbers`,
   `sent_mms_from_messages_not_read`) and left unmarked. Each From marked is counted as
   `sent_mms_from_read_as_own`, so the coverage shows the owner account was inferred; all five
@@ -64,6 +65,14 @@
   sender, SMS without its type), each failing on cb5344a. Re-import of v5's Android 14 and
   the Android 13 development package (cloud container, 2026-12-17): owner accounts, sent-MMS
   flags and message counts identical to cb5344a.
+  Claude duet on 855aeb7 (Needs Shayan, the same class): a manifest entry naming no table
+  goes to the tableless list, which `_native_correspondents` never read. It now returns None
+  when such an entry may hold records (an SMS, MMS or Google Messages key, or no key in one of
+  their categories), so the phone's messages are read in full before any From is marked. Five
+  tests (both keys with a count and with none, and a keyless entry), each failing on 855aeb7,
+  and a control counted empty. A time-check test for the pass side (a received message inside
+  the window passes; a source holding two phones does not read it as to the owner). Re-import
+  of v5's Android 14 and the Android 13 development package (2026-12-19): identical to 855aeb7.
 - Open: the gains were found on v5's key, so they overstate a fresh set; v6 measures them. A
   received MMS's To list still stores no receiver (the phone's own line is known only from sent
   MMS), so a group MMS is read as to the owner and never as to the other members. A phone whose
