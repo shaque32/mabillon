@@ -208,6 +208,31 @@ main:target, section:target, h2:target, h3:target, tr:target, details:target { o
 tr:target td, tr.target td { background: var(--line); }
 tr.target td { font-weight: 600; }
 
+/* ---- motion that explains a change, and nothing else. It never delays reading: a status is
+   on screen at once, and the motion only draws the eye to it.
+   - Arriving: the item a form acted on, the record a link jumped to and a claim whose verdict
+     the re-run just changed (.changed, written for one page only) light up in the accent wash,
+     which fades to their resting look. Not the side ledger's row: it marks where you are, not
+     what changed. Sections and headings stay still: a whole block flashing says nothing.
+   - Folds: the content slides in as a fold opens, so the eye keeps its place; closing is
+     instant.
+   Under reduced motion nothing moves: the arrival keeps a still wash, the folds just open. */
+:target:not(main, section, h1, h2, h3, details, tr, .ledger li),
+tr:target td, tr.target td, .msg.target, li.changed {
+  animation: arrive 1.6s var(--ease); }
+@keyframes arrive { from { background-color: var(--accent-wash); } }
+details > summary::before { transition: transform 0.15s var(--ease); }
+details::details-content { opacity: 0; translate: 0 calc(-1 * var(--s2));
+  transition: opacity 0.2s var(--ease), translate 0.2s var(--ease); }
+details[open]::details-content { opacity: 1; translate: none; }
+@media (prefers-reduced-motion: reduce) {
+  :target:not(main, section, h1, h2, h3, details, tr, .ledger li),
+  tr:target td, tr.target td, .msg.target, li.changed { animation: none; }
+  li.changed { background: var(--accent-wash); }
+  details > summary::before { transition: none; }
+  details::details-content { transition: none; }
+}
+
 /* ---- tables: a ruled ledger. No frame and no fill; the header sits on an ink rule, rows on
    hairlines, and the first column starts at the page's text edge. */
 table { border-collapse: collapse; width: 100%; margin: var(--s2) 0 var(--s5);
