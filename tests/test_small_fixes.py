@@ -117,6 +117,20 @@ def test_the_run_page_never_says_no_audit_under_a_running_one(app):
     assert text.count("No usable model is set up") == 1 and "No audit has run" not in text
 
 
+def test_the_run_page_shows_a_running_audit_as_a_bar(app):
+    """The count of claims finished, also as a plain bar (ui/css/setup.py, progress.run); none
+    while nothing is counted yet, and none once the audit is over."""
+    conn = connect(app.case.db)  # type: ignore[union-attr]
+    page = app._page()
+    job = SimpleNamespace(running=True, done=2, total=3, message="", hashed=None, awake="")
+    text = pages.run_page(conn, page, run=None, rows=[], job=job, left="")
+    assert "<progress class='run' max='3' value='2' aria-label='Claims finished'>" in text
+    job.total = 0
+    assert "<progress" not in pages.run_page(conn, page, run=None, rows=[], job=job, left="")
+    over = SimpleNamespace(running=False, state="done", message="Finished.", check=None)
+    assert "<progress" not in pages.run_page(conn, page, run=None, rows=[], job=over, left="")
+
+
 def _db(tmp_path: Path):  # noqa: ANN202
     conn = connect(tmp_path / "v.db")
     apply_schema(conn)

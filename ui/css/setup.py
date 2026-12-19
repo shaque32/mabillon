@@ -97,6 +97,15 @@ ul.ready li.todo::before { border-color: var(--accent); }
 details.options { margin: 0 0 var(--s3); }
 details.options > summary { color: var(--muted); }
 
+/* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
+   the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
+progress.run { display: block; width: 100%; max-width: var(--measure); height: var(--s2);
+  margin: 0 0 var(--s4); border: 0; border-radius: var(--radius); background: var(--line);
+  color: var(--accent); -webkit-appearance: none; appearance: none; overflow: hidden; }
+progress.run::-webkit-progress-bar { background: var(--line); }
+progress.run::-webkit-progress-value { background: var(--accent); }
+progress.run::-moz-progress-bar { background: var(--accent); }
+
 /* On a phone the set-up tables stack: each row is a short block, its cells one under another,
    and the header row stays for screen readers only. */
 @media (max-width: 600px) {
