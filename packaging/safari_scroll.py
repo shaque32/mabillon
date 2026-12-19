@@ -341,7 +341,9 @@ def main() -> int:
             " return v && {animation: getComputedStyle(v).animationName,"
             " background: getComputedStyle(v).backgroundColor}"
         )
-        print(json.dumps({"step": "C09#verdict lights up (report only)", **(lit or {})}), flush=True)
+        print(
+            json.dumps({"step": "C09#verdict lights up (report only)", **(lit or {})}), flush=True
+        )
     finally:
         d.quit()
     print(json.dumps({"summary": {"steps": len(out), "landed_wrong": bad}}), flush=True)
