@@ -17,9 +17,14 @@
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
   the clause's act and keeps no time (`_in_after_clause`). The colon of "9:05" and the dots of
   "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
-  keeps its own time; a period after "p.m." that ends a sentence still does, and so does a time
-  a determiner or possessive opens ("to the 9:10 p.m. message PETROV sent",
-  `_TIME_AS_MODIFIER_RE`).
+  keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
+  "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
+  clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
+  a zone ("EDT", "(ET)", "Eastern"), "in the evening" or "that night". A capital, a lowercase
+  word, a dash, a bracket, a bare time or a line break after it starts the next clause
+  (Claude duet on 4f5c8a9: seven wordings that kept the other act's time now refuse it). A
+  time a determiner or possessive opens ends the clause too ("to the 9:10 p.m. message PETROV
+  sent", `_TIME_AS_MODIFIER_RE`).
   Also from the fidelity validation: a refusal reason that quotes a word code read in lower case
   now shows it as the claim writes it outside quoted words (`_as_written`), not re-cased
   ("'november'" for "November", Android 13 D106). It covers the words before a count's clause,
@@ -36,6 +41,9 @@
   SUBJECT-2 is tied to nothing and the claim is dropped. Verdict stays unproven, as gold says.
   0 false supported or contradicted on all three phones. `make eval` identical to main. Replay
   gains and losses on v5 are regression evidence only; v6 is the first honest measure.
+  Claude duet on 4f5c8a9 (after the merge of main, filler 21): eight refused wordings in
+  test_fill_quotes.py (seven fail before the fix); free replay of 663 stored claims (a13, iOS 15,
+  v5, X6) against the merge: no change, 0 false; `make eval` the same.
 - Open: the subject and verb lists are fail-open for other wordings (a lowercase subject of
   two or more words, an irregular verb not on the list); an "until", "since" or "while" clause
   is not read; an after-clause whose verb is on no act list, with no comma before the main

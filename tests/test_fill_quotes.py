@@ -1573,6 +1573,16 @@ def test_an_after_phrase_without_its_own_verb_stays_one_act(text):
         'At 9:10 p.m., REYES hung up, after that, PETROV wrote "ok".',
         # a period after "p.m." still ends the quote's sentence
         'PETROV wrote "ok" at 9:00 p.m. At 9:10 p.m., REYES called him.',
+        # a one-letter name's period is no "a.m." (Claude duet on 4f5c8a9)
+        'PETROV wrote "ok" from Phone A. At 9:10 p.m., REYES called him.',
+        'PETROV wrote "ok" to Line P. At 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" on Exhibit A. Later at 9:10 p.m. REYES called him.',
+        # after "p.m." only the same time phrase goes on (Claude duet on 4f5c8a9)
+        'PETROV wrote "ok" at 9:00 p.m. at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. (at 9:10 p.m. REYES called him).',
+        'PETROV wrote "ok" at 9:00 p.m. - at 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m. 9:10 p.m. REYES called him.',
+        'PETROV wrote "ok" at 9:00 p.m.\nthen at 9:10 p.m. REYES called him.',
     ],
 )
 def test_a_comma_set_joining_word_or_a_new_sentence_is_still_another_act(text):

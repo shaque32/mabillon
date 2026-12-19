@@ -2471,11 +2471,24 @@ _SAME_TIME_RE = re.compile(
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
 # The colon of "9:05" and the dots of "a.m." and "p.m." end no clause ('wrote "You there?" at
 # 9:05 a.m. on ...'; fidelity validation, Android 13 D063).
-# A sentence's own period after "a.m." or "p.m." still ends it: the space before the next
-# sentence's capital ('wrote "ok" at 9:00 p.m. At 9:10 p.m., REYES called'; Claude review on
-# #303).
+# A dot is part of "a.m." only where an "m" follows the letter: "Phone A." and "Exhibit A."
+# end their clause (Claude duet on 4f5c8a9). The period after "a.m." or "p.m." ends the clause
+# too, unless the same time phrase goes on right after it: a date or weekday ("on March 3",
+# "March 3", "Monday"), a zone ("EDT", "(ET)", "Eastern"), "in the evening" or "that night".
+# Anything else after it (a capital, a lowercase word, a dash, a bracket, a bare time, a line
+# break) starts the next clause ('wrote "ok" at 9:00 p.m. at 9:10 p.m. on March 3, 2026
+# REYES called him'; Claude review and Claude duet on #303).
+_AM_PM_GOES_ON = (
+    r"\s*\(?\s*(?:on\b|in\s+the\s+(?:morning|afternoon|evening|night)\b|"
+    r"that\s+(?:day|night|morning|afternoon|evening)\b|local\b|"
+    r"(?:eastern|central|mountain|pacific|atlantic)\b|[ecmp][sd]?t\b|utc\b|gmt\b|"
+    r"(?:january|february|march|april|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|may(?=\s+\d)|"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)"
+)
 _CLAUSE_END_RE = re.compile(
-    r"[,;]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.|(?<=\b[ap]\.m\.)\s+(?=(?-i:[A-Z]))|"
+    r"[,;]|(?<!\d):(?!\d)|(?!(?<=\b[ap])\.m\b)(?<!\b[ap]\.m)\.|"
+    rf"(?<=\b[ap]\.m\.)(?!{_AM_PM_GOES_ON})|"
     r"\band\b|\bbut\b",
     re.IGNORECASE,
 )
