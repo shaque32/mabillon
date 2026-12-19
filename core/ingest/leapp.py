@@ -2337,8 +2337,13 @@ def _log_one_clock(
                 seen[key] = False
             elif len(key) == 1:
                 seen[key] = True
+            elif window is None:
+                seen[key] = False
             else:
-                seen[key] = window is not None and same_clock(sorted(n for n in key if n), *window)
+                try:
+                    seen[key] = same_clock(sorted(n for n in key if n), *window)
+                except (OverflowError, ValueError):  # a window at the calendar's very edge
+                    seen[key] = False
         return seen[key]
 
     return one

@@ -787,3 +787,26 @@ def test_a_renaming_log_with_no_zone_table_is_one_clock(tmp_path: Path) -> None:
     assert _zone(conn) is None  # one name only sets a zone (#337)
     assert device["zone_change_log"]["one_clock"] is True
     assert "zone_spans" not in device
+
+
+def test_a_log_row_near_the_calendars_end_never_stops_the_import(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    row = {"Timestamp": "9998-11-26T00:00:00Z", "Previous Timezone": "Asia/Calcutta",
+           "New Timezone": "Asia/Kolkata"}  # fmt: skip
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert isinstance(device["zone_change_log"]["one_clock"], bool)  # read, never a crash
+
+
+def test_the_log_clock_test_reads_an_overflow_as_not_one_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.ingest import leapp
+
+    def boom(*_a: object) -> bool:
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(leapp, "same_clock", boom)
+    rows = [("t", datetime(2024, 3, 2, tzinfo=UTC), "Asia/Calcutta", "Asia/Kolkata")]
+    assert leapp._log_one_clock(rows)({"Asia/Calcutta", "Asia/Kolkata"}) is False
