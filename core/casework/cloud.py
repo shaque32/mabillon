@@ -13,7 +13,7 @@ when all of these hold, and otherwise on the local model:
    stays in the government's control (18 U.S.C. 3509(m)), and a provider that learns of apparent
    CSAM, enticement of a minor or child sex trafficking must report it to NCMEC (18 U.S.C.
    2258A), so a marked case never uses cloud, whatever (1) says.
-3. An Anthropic key is set up on this computer (the expert's own; Mabillon runs no server).
+3. An Anthropic key is set up on this computer (Mabillon's or the firm's; Mabillon runs no server).
 4. The configured model, at its configured effort, passed Mabillon's signed stance test with the
    cloud stance prompt it would read (core/audit/prompts/stance_cloud.md; core/llm/cloud.py,
    PROBE_PASSED). Opus 5.5 at medium effort is listed (signed by Arsh 2026-10-20).

@@ -48,7 +48,7 @@
     as they were. The same set names every proxy setting in the doc's pinned-endpoint line
     (`HTTPS_PROXY` or `ALL_PROXY`, the Mac or Windows proxy settings, `NO_PROXY`), and replaces
     `docs/SUPPORT.md`'s false "Mabillon writes no log file" with what Mabillon.log holds.
-- Where: PR #326
+- Where: main (#326, merged 2026-12-18)
 - Verified: `tests/test_local_hardening.py` (Linux, Python 3.13, 2026-12-17): every screen route
   refuses a request without the launch cookie; a stalled connection is dropped; folder, input,
   key-file and backup modes; older cases and backups tightened when the screen starts; folders
@@ -69,8 +69,4 @@
 - Affects: privacy; customer-facing claims (SECURITY_PRIVACY.md owner-only sentence, approved
   by Arsh 2026-12-15, scope and proxy line approved 2026-12-17; SUPPORT.md log line approved
   2026-12-17)
-- Status doc: pending: section 5 (External services), after "so other accounts on the computer
-  cannot read an open case (`ui/screen_key.py`, #215)." add: "On a Mac or Linux, case folders,
-  their inputs and backups are owner-only (0700, inputs 0400, case.key 0600); a key file asking
-  for costlier key derivation than Mabillon writes is refused unread; the screen drops a
-  connection idle for 30 seconds (#326, `tests/test_local_hardening.py`)."
+- Status doc: applied 2026-12-19
