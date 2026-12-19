@@ -15,7 +15,7 @@
   counts the neighbours only, a repeated contact is called a contact (core's KIND_BY_PREFIX),
   and the sentence over a contradicted claim's cited records no longer says "that check" when
   several checks failed.
-- Where: PR #306
+- Where: main (#306, merged 2026-12-15)
 - Verified: tests/test_screen_records.py (6 new tests), test_demo.py, test_review_screen.py,
   test_first_read_fixes.py, test_flags.py, test_withheld_rationale.py, test_why_lines.py,
   test_design_system.py, test_report_consistency.py pass locally; full `make check` in CI
@@ -37,5 +37,4 @@
 - Affects: the report (version 0.42.0, the fix above); otherwise screen layout and wording.
   Verdicts and the audit log are unchanged. As with every report bump, verify-bundle on a bundle
   exported with 0.41.0 fails its report check and names the commit to verify it with.
-- Status doc: pending: Report version line: 0.42.0 on main (a Why line names the tier after the
-  assumption's quoted text).
+- Status doc: applied 2026-12-17

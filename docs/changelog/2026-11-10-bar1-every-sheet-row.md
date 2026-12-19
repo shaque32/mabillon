@@ -14,7 +14,7 @@
   2026-11-10 Opus recheck on spent case05, C04's repair tested only that the BURNER's account
   sent the message. It left out that SUBJECT-1 used the BURNER and the day, still counted
   toward bar 1, and went false supported.
-- Where: PR #258
+- Where: main (#258, merged 2026-11-11)
 - Verified: unit tests (`left_out` names each uncovered row and compares row by row, a meaning
   row needs only its template, and `both_passes` counts a full set but counts case01's C16
   without its authorship row and C05 without its day only beside the bar) and make check.

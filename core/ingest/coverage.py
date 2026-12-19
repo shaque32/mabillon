@@ -135,8 +135,46 @@ _ATTENTION_COUNTERS = {
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
     "messages_owner_marks_disagree": (
-        "Messages whose record and chat mark the sender both as the phone owner and as not, "
-        "imported with no direction (the package contradicts itself, so no side is guessed)"
+        "Messages whose sender the package marks both as the phone owner and as not (in the "
+        "record and its chat, or in the record and the phone's own accounts), imported with no "
+        "direction and no sender or receiver (the package contradicts itself, so no side is "
+        "guessed)"
+    ),
+    "messages_not_owner_mark_without_known_owner": (
+        "Messages whose sender is marked not the phone owner on an app where the package names "
+        "no owner (no account of the phone's and no party marked as the owner's), imported with "
+        "no direction: a tool may mark every party it has not identified that way"
+    ),
+    "messages_direction_columns_disagree": (
+        "Messages whose direction columns disagree (one says sent, another received), imported "
+        "with no direction and no sender or receiver"
+    ),
+    "messages_direction_disagrees_with_owner_marks": (
+        "Messages whose stated direction disagrees with the phone owner's marks (for example "
+        "Status Sent on a message whose sender is not the owner), imported with no direction "
+        "and no sender or receiver"
+    ),
+    "calls_owner_marks_disagree": (
+        "Calls that mark the phone's owner on both sides, imported with no direction and no "
+        "caller or callee"
+    ),
+    "calls_direction_disagrees_with_owner_marks": (
+        "Calls whose stated direction disagrees with the phone owner's marks (for example an "
+        "Incoming call whose caller is marked as the owner), imported with no direction and no "
+        "caller or callee"
+    ),
+    "messages_sender_also_receiver": (
+        "Messages whose sender is also listed among their receivers, imported with no "
+        "direction and no sender or receiver (the package contradicts itself on who sent them)"
+    ),
+    "messages_direction_only_in_status": (
+        "Messages whose direction only the Status column states, with no owner mark saying the "
+        "same, imported with no direction (on the public test phones Status Sent was written on "
+        "messages the phone received)"
+    ),
+    "calls_one_party_both_sides": (
+        "Calls naming one party as both caller and callee, imported with no direction and no "
+        "caller or callee"
     ),
     "records_app_given_only_as_service_id": (
         "Messages and calls that name no app but give a service id (such as "
@@ -150,7 +188,8 @@ _ATTENTION_COUNTERS = {
 _INFO_COUNTERS = {
     "calls_direction_columns_disagree": (
         "Calls whose direction columns disagree (for example Direction Outgoing with Type "
-        "Incoming, or Missed with Status Established), imported with no direction; each "
+        "Incoming, or Missed with Status Established), imported with no direction and no caller "
+        "or callee; each "
         "disagreeing value is listed with the direction values not read"
     ),
     "incoming_calls_status_not_read": (
@@ -359,11 +398,52 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "not_owner_mark_without_known_owner": (
+        "attention",
+        "{n} {be} marked as not sent by the phone's owner on an app where the package names no "
+        "owner, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
+    ),
     "owner_marks_disagree": (
         "attention",
         "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
-        "own entry and its chat disagree), so {them} {have} no direction; open each in {tool} "
-        "before reading who sent {them}.",
+        "own entry disagrees with its chat or the phone's own accounts), so {them} {have} no "
+        "direction and no sender or receiver; open each in {tool} before reading who sent "
+        "{them}.",
+    ),
+    "direction_columns_disagree": (
+        "attention",
+        "{n} {have} direction columns that disagree (one says sent, another received), so "
+        "{them} {have} no direction and no sender or receiver; open each in {tool}.",
+    ),
+    "direction_disagrees_with_owner_marks": (
+        "attention",
+        "{n} {have} a stated direction that disagrees with the phone owner's marks (such as "
+        "Status Sent on a message the owner did not send), so {them} {have} no direction and "
+        "no sender or receiver; open each in {tool} before reading who sent {them}.",
+    ),
+    "sender_also_receiver": (
+        "attention",
+        "{n} {be} written with the sender also among the receivers, so {them} {have} no "
+        "direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
+    ),
+    "call_sides_disagree": (
+        "attention",
+        "{n} {have} statements that disagree on who called whom (direction columns that "
+        "disagree, owner marks against the stated direction, the owner on both sides, or one "
+        "party on both sides), so {them} {have} no direction and no caller or callee; open "
+        "each in {tool}.",
+    ),
+    "call_party_unattributed": (
+        "attention",
+        "{n} {have} parties with no caller or callee role and no stated direction, so {them} "
+        "{have} no caller or callee; open each in {tool}.",
+    ),
+    "direction_only_in_status": (
+        "attention",
+        "{n} {have} a direction only the Status column states, with no owner mark saying the "
+        "same, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
     ),
     "app_given_only_as_service_id": (
         "attention",

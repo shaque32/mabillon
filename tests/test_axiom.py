@@ -587,7 +587,7 @@ def test_a_hit_marked_forwarded_is_marked_with_its_original_author_as_written(tm
     assert _codes(s)["forwarded"]
     payload = json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
     assert payload["forwarded_records"] == {"forwarded": [mid]}
-    assert payload["importer_version"] == "0.3.3"
+    assert payload["importer_version"] == "0.3.4"
     # never credited to the forwarder: the note names the author as the extraction's text
     assert forwarded.record_note_text(conn, mid, "forwarded") == (
         'Forwarded: shown as sent by whoever forwarded it; the extraction names "Jo (old #)" as '
@@ -713,9 +713,9 @@ def test_a_check_on_quoted_words_rests_on_the_copy_and_is_inconclusive(tmp_path)
 
 def test_the_report_names_the_axiom_importer_version(tmp_path):
     conn, _s = _fwd_case(tmp_path, "xml", **{"Quoted Message": "SYNTHETIC hi"})
-    assert axiom.IMPORTER_VERSION == "0.3.3"
+    assert axiom.IMPORTER_VERSION == "0.3.4"
     html_ = render_report(conn)
-    assert "axiom 0.3.3</td>" in html_
+    assert "axiom 0.3.4</td>" in html_
 
 
 @pytest.mark.parametrize("ext", ["xml", "xlsx"])
@@ -864,3 +864,17 @@ def test_a_recipient_cell_naming_no_one_readable_stores_no_receivers(tmp_path, e
     conn, _s = _import(path)
     assert conn.execute("SELECT COUNT(*) FROM message_recipients").fetchone() == (0,)
     assert conn.execute("SELECT direction FROM messages").fetchone() == ("incoming",)
+
+
+def test_more_disagreeing_rows_than_are_listed_are_all_counted(tmp_path):
+    """Claude review on #325: the shared mapper's flags count past the 50 listed locators."""
+    hits = [_msg(f"self {i}", "3/5/2026 9:31:00 PM", sender="15550100009@wa",
+                 to="15550100009@wa") for i in range(60)]  # fmt: skip
+    for path in _both(tmp_path, [_wa(*hits)]):
+        conn, _s = _import(path)
+        (payload,) = conn.execute("SELECT payload_json FROM source_coverage").fetchone()
+        p = json.loads(payload)
+        assert p["counts"]["messages_sender_also_receiver"] == 60
+        (table,) = [t for t in p["tables"] if t["flag_counts"].get("sender_also_receiver")]
+        assert table["flag_counts"]["sender_also_receiver"] == 60
+        assert len(table["flagged_locators"]["sender_also_receiver"]) == 50

@@ -60,7 +60,14 @@ CSS = """
 .pg-overview dl.record dt, .pg-overview dl.record dd { padding: var(--s2) 0; max-width: none;
   border-bottom: 1px solid var(--line); }
 
-/* the folds under the record: chain of custody and the reviewer */
+/* the record in one line; the run id, its stored start and the versions are in the fold */
+.pg-overview .rec-line { margin: 0; padding: var(--s2) 0; max-width: none;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pg-overview details.custody dl.record { border-top: 0; margin: var(--s1) 0 0; }
+.pg-overview details.custody dl.record dt:last-of-type,
+.pg-overview details.custody dl.record dd:last-of-type { border-bottom: 0; }
+
+/* the folds under the record: its details, chain of custody and the reviewer */
 .pg-overview details.custody { margin: 0; padding: var(--s2) 0;
   border-bottom: 1px solid var(--line); }
 .pg-overview details.custody[open] { overflow-x: auto; }
