@@ -84,6 +84,15 @@
     closed-list test pins the pass. Free replay (663 claims) against 162406d: no change (with
     device sides but no device words, four already-unproven claims gained an event:
     ios15 B05, B33, B39, v5 V081 "the TARGET PHONE had/logged ... calls"); `make eval` the same.
+  - A side's own call as a possessive, as a class (Claude duet on d5c08af, overseer run 14):
+    "ORLOV‘s call" (left quote), "ORLOV´s" (acute), backtick, prime and fullwidth
+    apostrophes passed, and so did six list words between the possessive and "call" ("ORLOV's
+    late night eastern time cell phone call"). Every apostrophe-like mark right after a word now
+    reads as an apostrophe, once, before anything reads the claim (`_apostrophes`); the bare
+    "s" left by a possessive is off the list (no other contraction leftover is on it); and a
+    possessive reads its call anywhere in its clause, up to a clause-ending mark (not the dots
+    of "a.m."/"p.m."), with no word cap. Eight probe wordings (all fail on d5c08af), the closed
+    list pins "s". Free replay (663 claims) against d5c08af: no change; `make eval` the same.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -184,7 +193,9 @@
     C17, gold unproven, the same as main); case04 0.69, case05 0.67, case06 0.62, 0 false
     supported each.
 - Open: "of" before a length ("a call of two minutes") is now unread beside a call row with no
-  caller row (safe side; no replayed claim used it). Under rules 0.8.0 rev 2 (unsigned) every
+  caller row (safe side; no replayed claim used it). A span word outside the kept window holds every
+  claim, so "spoke through WhatsApp" now keeps an event (safe side, a lost code check; no
+  replayed claim used it). Under rules 0.8.0 rev 2 (unsigned) every
   call claim naming a stipulated owner already needs an expert's acceptance; the closed list is
   what holds claims that name only phones, numbers or people with no device_owner stipulation.
   Claims about a call that state its direction now need a caller row to be code-checked;
