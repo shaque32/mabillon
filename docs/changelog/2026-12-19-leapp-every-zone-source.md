@@ -9,7 +9,10 @@
   now gives no zone when a zone table could not be read or a zone change was logged (kept with
   why), and beside zones the tables recorded its rows of any other zone are changes that cut the
   spans and leave no one zone (before, a phone with table zones never read the log). An undated
-  name gives no spans unless it is the one zone every dated record names. A powerlog name
+  name gives no spans unless it is the one zone every dated record names. A bug report's "none"
+  zone reads the report's own getprop persist.sys.timezone value when it has one. The coverage
+  page tells the expert that one zone given for a phone that changed zone is read for every
+  record and may misread some. A powerlog name
   beside a stated offset that zone does not have at that time is a clash: the phone gets no
   zone and an attention item lists it. Each table's zones are kept in time order
   (`leapp.device.zone_runs`). A phone with no one zone gets `leapp.device.zone_spans`: the

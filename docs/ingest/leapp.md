@@ -317,7 +317,9 @@ read from each parser's query and headers at the pinned commits):
   `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
   report's UTC time, 0.3.4). A report whose zone is "none: the report records no usable time
   zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
-  `persist.sys.timezone`, with no fallback).
+  `persist.sys.timezone`, with no fallback). The parser prints the "none" sentence also when the
+property names a zone it does not know; the same report's getprop `persist.sys.timezone` row is
+then read as recorded (a name this reader knows, or a value it cannot read).
 
 iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.4). Each cuts the
 spans at its time (below) and never counts as a zone or a value that cannot be read; but a

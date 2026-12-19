@@ -623,3 +623,52 @@ def test_a_change_log_beside_an_unreadable_zone_value_is_kept_and_cut(tmp_path: 
     assert device["zone_changes_logged"]["count"] == 1
     assert device["zone_spans"] == []
     assert {"leapp_zone_change_log_not_used", "leapp_zone_changes_logged"} <= _codes(conn)
+
+
+@pytest.mark.parametrize(
+    ("recorded", "zone", "not_read"),
+    [
+        ("America/Denver", None, {}),  # a zone the parser could not name but this reader knows
+        ("Mars/Olympus", None, {"Mars/Olympus": 1}),  # a value no reader knows
+    ],
+)
+def test_a_bug_reports_none_sentence_reads_the_recorded_property(
+    tmp_path: Path, recorded: str, zone: str | None, not_read: dict[str, int]
+) -> None:
+    # Claude review on #336: the "none" sentence is also printed for a zone the parser does not
+    # know; the report's getprop persist.sys.timezone row then holds what the phone recorded
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "r.zip", "none: the report records no usable time zone", "2024-03-05 15:00:00")
+    lv.add("bugreport_device_facts", **{"Fact": "persist.sys.timezone", "Value": recorded,
+                                        "Origin": "getprop", "Source File": "r.zip"})  # fmt: skip
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == zone
+    assert device["zones_not_read"] == not_read
+    if not not_read:
+        assert [z["zone"] for z in device["zones_seen"]] == [recorded, NY]
+
+
+def test_a_bug_report_with_no_zone_property_still_records_none(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "r.zip", "none: the report records no usable time zone", "2024-03-05 15:00:00")
+    prop = {"Fact": "persist.sys.timezone", "Value": "Europe/Paris", "Origin": "getprop",
+            "Source File": "other.zip"}  # fmt: skip
+    lv.add("bugreport_device_facts", **prop)
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    conn, _device = _import(tmp_path, lv)
+    assert _zone(conn) == NY  # another report's property is not this report's zone
+
+
+def test_a_phone_that_changed_zone_is_not_told_one_zone_fixes_it(tmp_path: Path) -> None:
+    # Claude review on #336: the coverage page never invites one zone for a travelling phone
+    lv = Lava(leapp="iLEAPP")
+    lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    conn, _device = _import(tmp_path, lv)
+    s = coverage.summary(conn, "p")
+    assert s is not None
+    text = " ".join(i.plain for i in s.items)
+    assert "until the phone's zone is set" not in text
+    assert "may misread some of them" in text

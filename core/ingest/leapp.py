@@ -2008,6 +2008,9 @@ class ZoneSource:
     # (column, value): rows that only say the zone changed at their time, naming no zone; each
     # cuts the spans at its time and never counts as a zone or a value that cannot be read
     cut_event: tuple[str, str] | None = None
+    # property tables: (property, origin) of the raw value read in place of a `no_zone` value
+    # of the same group, since the parser writes that sentence also for a value it cannot name
+    raw_prop: tuple[str, str] | None = None
 
 
 # Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
@@ -2065,6 +2068,10 @@ ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
         # dumpstate_reader's persist.sys.timezone only (no fallback): any other origin is not
         # this fact as that parser writes it, and is not read
         origin=("Origin", "derived"),
+        # the "none" sentence is printed both when the property is missing and when it names a
+        # zone the parser does not know (bugreportDevice.py at ed1b63d): the same report's
+        # getprop persist.sys.timezone row then holds the value as recorded (Claude review)
+        raw_prop=("persist.sys.timezone", "getprop"),
     ),
 }
 # A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
@@ -2131,12 +2138,20 @@ def _zone_rows(
         # A zone takes its time only from the one time row of its own group (the report it
         # came from): a group with no name, or with two times, leaves its zones undated.
         times: dict[str, set[datetime | None]] = defaultdict(set)
-        if src.time_prop is not None and src.group is not None:
+        raw_values: dict[str | None, list[str]] = defaultdict(list)
+        if (src.time_prop is not None and src.group is not None) or src.raw_prop is not None:
             for _rowid, r in lava.rows(art):
-                g = _text(r.get(src.group))
+                g = _text(r.get(src.group)) if src.group else None
+                prop = _text(r.get(src.prop[0]))
+                if src.raw_prop is not None and prop == src.raw_prop[0]:
+                    if _text(r.get(src.origin[0] if src.origin else "")) == src.raw_prop[1]:
+                        value = _text(r.get(src.prop[1]))
+                        if value is not None:
+                            raw_values[g].append(value)
+                    continue
                 if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
                     continue
-                if g is not None and _text(r.get(src.prop[0])) == src.time_prop:
+                if g is not None and prop == src.time_prop:
                     times[g].add(_text_utc(r.get(src.prop[1])))
         for _rowid, r in lava.rows(art):
             if _text(r.get(src.prop[0])) != src.prop_name:
@@ -2148,7 +2163,14 @@ def _zone_rows(
                 continue
             g = _text(r.get(src.group)) if src.group else None
             at = times.get(g, set()) if g is not None else set()
-            yield raw, (next(iter(at)) if len(at) == 1 else None), None
+            when = next(iter(at)) if len(at) == 1 else None
+            if raw in src.no_zone and raw_values.get(g):
+                # the report recorded a zone the parser could not name: read the value as
+                # recorded (a name this reader knows, or a value it cannot read)
+                for value in raw_values[g]:
+                    yield value, when, None
+                continue
+            yield raw, when, None
         return
     for _rowid, r in lava.rows(art):
         if src.cut_event is not None and _text(r.get(src.cut_event[0])) != src.cut_event[1]:
