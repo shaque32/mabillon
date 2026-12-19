@@ -749,3 +749,41 @@ def test_a_change_log_renaming_the_tables_zone_is_no_change(tmp_path: Path) -> N
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) == "Asia/Kolkata"
     assert device["zone_changes_logged"] is None
+
+
+def test_a_log_move_between_zones_of_one_winter_offset_is_a_change(tmp_path: Path) -> None:
+    # Claude review on #336: Denver -> Phoenix in January share an offset that day but not in
+    # summer: a change, not a rename
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_battery_usage_v9",
+        **{"Timestamp": "2024-01-05T00:00:00Z", "Timezone": "America/Denver"},
+    )
+    row = {"Timestamp": "2024-01-10T00:00:00Z", "Previous Timezone": "America/Denver",
+           "New Timezone": "America/Phoenix"}  # fmt: skip
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["count"] == 1
+
+
+def test_a_log_agreeing_with_a_bug_report_zone_sets_it(tmp_path: Path) -> None:
+    # Claude review on #336: the log is then a second source of that zone
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "r.zip", CHI, "2024-03-09 15:00:00")
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": CHI, "New Timezone": CHI}
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == CHI
+    assert device["zone_only_from_report"] is False
+
+
+def test_a_renaming_log_with_no_zone_table_is_one_clock(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": "Asia/Calcutta",
+           "New Timezone": "Asia/Kolkata"}  # fmt: skip
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None  # one name only sets a zone (#337)
+    assert device["zone_change_log"]["one_clock"] is True
+    assert "zone_spans" not in device

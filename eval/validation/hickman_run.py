@@ -641,8 +641,9 @@ def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
     logged = int((device.get("zone_changes_logged") or {}).get("count") or 0)  # undated included
     if logged:
         return f"logged {logged} zone change(s)"
-    named = (device.get("zone_change_log") or {}).get("zones") or []
-    if len(named) > 1:
+    log = device.get("zone_change_log") or {}
+    named = log.get("zones") or []
+    if len(named) > 1 and not log.get("one_clock"):
         return f"has a zone change log naming {len(named)} zones ({', '.join(named)})"
     if "zone_spans" in device:
         # the importer found the phone did not keep one zone (spans recorded, even empty)

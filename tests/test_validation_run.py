@@ -2522,3 +2522,30 @@ def test_a_zone_found_only_in_a_bug_report_is_never_forced_by_the_driver(tmp_pat
         run({"phones": {"rep": PHONES["item1"]}}, "out")
     given = {"phones": {"rep": PHONES["item1"]}, "phone_time_zone": "America/New_York"}
     assert run(given, "o2") == 0
+
+
+def test_a_renaming_zone_change_log_does_not_stop_the_driver(tmp_path):
+    # Claude review on #336: Asia/Calcutta -> Asia/Kolkata is one clock, not two zones
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "Asia/Calcutta",
+                                            "New Timezone": "Asia/Kolkata"})  # fmt: skip
+    pkg = lv.write_zip(tmp_path / "ren.zip")
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"ren": PHONES["item1"]}, "phone_time_zone": "Asia/Kolkata"}
+    assert hickman_run.main(
+        ["--phone", f"ren={pkg}", "--claims", claims, "--out", str(tmp_path / "out"),
+         "--fake", "--definitions", str(_defs(tmp_path, defs))]
+    ) == 0  # fmt: skip

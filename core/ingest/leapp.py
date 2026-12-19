@@ -2307,19 +2307,41 @@ def _change_log_rows(
         )
 
 
-def _one_clock_at(names: set[str | None], when: datetime | None) -> bool:
-    """True when the names are one zone, or (for a dated row) one clock from a day before
-    `when` to a day after; a name that could not be read is never one clock with anything."""
-    if None in names:
-        return False
-    if len(names) == 1:
-        return True
-    if when is None:
-        return False
-    try:
-        return same_clock(sorted(n for n in names if n), when - _DAY, when + _DAY)
-    except OverflowError:  # a row at the very edge of the calendar
-        return False
+# How far either side of a zone change log's dated rows two names must keep one clock to be
+# read as one zone (a tzdata rename): over a year, so zones that differ only in summer (Denver
+# and Phoenix, London and Reykjavik) are told apart in any season (Claude review on #336).
+_LOG_CLOCK_MARGIN = timedelta(days=400)
+
+
+def _log_one_clock(
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]],
+) -> Callable[[set[str | None]], bool]:
+    """A test, for sets of zone names, of whether they are one zone, or one clock from a year
+    before the log's first dated row to a year after its last (never for a name that could
+    not be read, and never over more than _LONGEST_SPAN). Results are kept per set."""
+    dated = [w for _t, w, *_pair in log_rows if w is not None]
+    window: tuple[datetime, datetime] | None = None
+    if dated:
+        try:
+            window = (min(dated) - _LOG_CLOCK_MARGIN, max(dated) + _LOG_CLOCK_MARGIN)
+        except OverflowError:  # a row at the very edge of the calendar
+            window = None
+    if window is not None and window[1] - window[0] > _LONGEST_SPAN:
+        window = None
+    seen: dict[frozenset[str | None], bool] = {}
+
+    def one(names: set[str | None]) -> bool:
+        key = frozenset(names)
+        if key not in seen:
+            if None in key:
+                seen[key] = False
+            elif len(key) == 1:
+                seen[key] = True
+            else:
+                seen[key] = window is not None and same_clock(sorted(n for n in key if n), *window)
+        return seen[key]
+
+    return one
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2429,11 +2451,15 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     # zone; any other log row is a change of zone at its time, cut like a logd line, so a
     # travelling phone's spans never run over a trip its log records (Claude review on #336).
     table_zones = set(zones)
-    change_rows = [
-        row for row in log_rows if not _one_clock_at({row[2], row[3], *table_zones}, row[1])
-    ]
+    one_clock = _log_one_clock(log_rows)
+    change_rows = [row for row in log_rows if not one_clock({row[2], row[3], *table_zones})]
     log_changed = bool(change_rows)
     logged, change_log = _zone_from_change_log(log_rows)
+    if change_log is not None and change_log["zones"]:
+        # whether the log's names are one clock (a rename), for the validation driver
+        change_log["one_clock"] = not change_log["values_not_read"] and one_clock(
+            set(change_log["zones"])
+        )
     if logged is not None and not zones:
         # no zone source named a zone: a change log that names one zone only gives it, unless
         # a zone value or table could not be read or a zone change was logged (each may be
@@ -2453,6 +2479,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                           "not_used_because": why}  # fmt: skip
     elif zones:
         change_log = None  # beside the tables' own zones the log is read as changes only
+        if logged is not None and table_zones == {logged["zone"]}:
+            # the log agrees with the tables' one zone: it is one of that zone's sources (so a
+            # bug report beside it is no longer the zone's only source: Claude review on #336)
+            z = zones[logged["zone"]]
+            z["tables"] += [t for t in logged["tables"] if t not in z["tables"]]
     if log_changed and (zones or invalid):
         for table, when, *_names in change_rows:
             if when is not None:

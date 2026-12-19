@@ -390,8 +390,10 @@ reads the log, and the log never joins the several-names check below. When it gi
 `zones_seen` holds its one entry (rows, first and last time, table). Since 0.3.4 a log naming one zone gives no zone either when a zone table could not be
 read or a zone change was logged (diagnostics logd): either may be another zone; the log is then
 kept with why (`zone_change_log.not_used_because`) and said on the coverage page. Beside zone
-names the tables recorded, a log row whose names are that zone (or one clock with it around the
-row's time, such as a tzdata rename) changes nothing; any other log row is a change of zone at
+names the tables recorded, a log row whose names are that zone (or one clock with it from a year
+before the log's first row to a year after its last, such as a tzdata rename; zones that differ
+only in summer are told apart) changes nothing, and a log agreeing with the tables' one zone is
+listed among its sources; any other log row is a change of zone at
 its time, counted and cut like a logd line (`zone_changes_logged`, with the
 tables it came from), so the phone gets no one zone and its spans never run over a trip the log
 records. A phone whose tables name no zone and whose log names several gets empty spans. The log
