@@ -386,6 +386,37 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    log = device.get("zone_change_log")
+    if log:
+        # core/ingest/leapp._zone_from_change_log: the log named zones but set none
+        zones = list(log.get("zones") or [])
+        missed = int(log.get("values_not_read") or 0)
+        if len(zones) == 1:
+            named = f"the zone {zones[0]}"
+        elif zones:
+            named = f"{len(zones)} zones ({', '.join(zones)})"
+        else:
+            named = "no zone name this reader knows"
+        if missed:
+            named += (
+                f", and {_n(missed, 'values')} in it "
+                + ("is" if missed == 1 else "are")
+                + " missing or not a zone name this reader knows"
+            )
+        return [
+            CoverageItem(
+                "attention",
+                "leapp_zone_change_log_not_used",
+                (
+                    _t(
+                        "The phone's zone change log ("
+                        + ", ".join(log.get("tables") or [])
+                        + f") was read but set no zone: it names {named}. A log of zone "
+                        "changes gives the zone only when every value in it is the same zone." + fix
+                    ),
+                ),
+            )
+        ]
     return [
         CoverageItem(
             "attention",
