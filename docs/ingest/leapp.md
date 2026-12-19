@@ -330,7 +330,8 @@ An offset written as a whole real ("-18000.0") is checked like an integer; one t
 whole number, or a row at the calendar's edge, is not checked. A zone table that cannot be read
 (a malformed table) is listed (`leapp.device.zone_tables_not_read`,
 `leapp_zone_table_not_read`); it may hold another zone, so the phone gets no zone, and its
-messages, calls and contacts still import. A bug report's zone takes the time of its own report (the
+messages, calls and contacts still import. So is a zone table with rows that lacks a column its
+source names (never read in part). A stated offset over 18 hours is not checked. A bug report's zone takes the time of its own report (the
 `Source File` column); a report with no name, or with two times, leaves its zone undated.
 `leapp.device.zone_runs` lists each table's zones in time order, cut where the zone changes
 (table, zone, first, last, rows; undated rows as one run per table and zone; a zone of null is a

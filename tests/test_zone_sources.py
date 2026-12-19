@@ -267,3 +267,44 @@ def test_a_zone_table_that_cannot_be_read_is_listed_and_the_records_still_import
     assert device["zone_tables_not_read"] == {"turbo_bluetooth": "database disk image is malformed"}
     assert "leapp_zone_table_not_read" in _codes(conn)
     assert "leapp_no_timezone" not in _codes(conn)
+
+
+def test_a_huge_stated_offset_is_not_checked_and_never_stops_the_import(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "99999999999999")
+    _powerlog(lv, "2024-01-11T12:00:00Z", NY, "1e20")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zone_offset_clashes"] == {}
+
+
+def test_a_zone_table_missing_a_column_it_names_is_listed_not_read_in_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eval.synthetic import leapp as synth
+
+    # a LEAPP build that writes Turbo_Battery's zone under another header
+    monkeypatch.setitem(
+        synth.HEADERS, "Turbo_Battery", (("Timestamp", "datetime"), "Battery Level", "Time Zone")
+    )
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Time Zone": CHI})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert "Timezone" in device["zone_tables_not_read"]["turbo_battery"]
+    assert "leapp_zone_table_not_read" in _codes(conn)
+
+
+def test_an_empty_zone_table_of_another_shape_is_no_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eval.synthetic import leapp as synth
+
+    monkeypatch.setitem(synth.HEADERS, "Turbo_Battery", (("Timestamp", "datetime"), "Other"))
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.tables["Turbo_Battery"] = []
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zone_tables_not_read"] == {}

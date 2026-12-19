@@ -2068,6 +2068,16 @@ def _zone_rows(
 ) -> Iterator[tuple[str, datetime | None, str | None]]:
     """(zone text as stored, its UTC time or None, offset text or None) for each row of the
     artifact that records the phone's zone."""
+    # A table with rows that lacks a column its source names is never read in part (a missing
+    # column reads as empty on every row): it is refused here and listed as not read (Claude
+    # review on #336).
+    if lava.has_table(art):
+        wanted = {c for c in (src.zone, src.time, src.offset, src.group, *(src.prop or ())) if c}
+        missing = sorted(wanted - lava.headers(art))
+        if missing and next(lava.rows(art), None) is not None:
+            raise ValueError(
+                f"its table has no column {', '.join(missing)}, a shape Mabillon has not checked"
+            )
     if src.prop is not None:
         # A zone takes its time only from the one time row of its own group (the report it
         # came from): a group with no name, or with two times, leaves its zones undated.
@@ -2102,8 +2112,8 @@ def _zone_rows(
 
 def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
     """True when the row states a whole number of seconds from UTC (written as an integer or a
-    whole real, "-18000" or "-18000.0") that the named zone has neither at the row's time nor
-    within an hour of it. A
+    whole real, "-18000" or "-18000.0", at most 18 hours) that the named zone has neither at the
+    row's time nor within an hour of it. A
     row with no time, an offset that is not a whole number, or a time at the calendar's edge
     (where no offset can be computed) is not checked."""
     if when is None or stated is None:
@@ -2112,7 +2122,9 @@ def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> boo
         seconds = float(stated)
     except ValueError:
         return False
-    if not math.isfinite(seconds) or seconds != int(seconds):
+    # no zone is more than 18 hours from UTC: a larger stated offset is not an offset to check
+    # (and too large for a timedelta: Claude review on #336)
+    if not math.isfinite(seconds) or seconds != int(seconds) or abs(seconds) > 18 * 3600:
         return False
     # The zone's offset at the row's time or within an hour of it: a row logged as the clock
     # changed for daylight time may state the offset of either side (Claude review on #336).
