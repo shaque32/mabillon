@@ -693,10 +693,9 @@ counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.m
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-19: #289 (contracts and schema 0.10.0),
 #303, #311 and #312 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0, LEAPP
-0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0), #334 (count 1.4.1);
+0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #316 (rules 0.8.0), #330 (sides doc), #331 (citation tracer 0.3.0), #334 (count 1.4.1);
 drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench,
-eval only), #244 (plan C model server pieces), #323 (phone number forms), #330 (sides doc), #331 (citation
-tracer 0.3.0), #332 (filler 22), #335 (rules 0.8.1), #336 and #337 (LEAPP 0.3.3); Dependabot #242. None
+eval only), #244 (plan C model server pieces), #323 (phone number forms), #332 (filler 22), #335 (rules 0.8.1), #336 and #337 (LEAPP 0.3.3); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
