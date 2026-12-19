@@ -3388,6 +3388,64 @@ def test_no_identity_row_is_added_when_the_claim_is_already_guarded(conn, extra)
     assert not any(p.template_id == "person_identity" for p in out)
 
 
+TO_REYES = (
+    "PETROV sent a message from the Instagram account dp_garage to REYES at 9:05 p.m. on"
+    " March 12, 2026."
+)
+
+
+@pytest.mark.parametrize("claim_type", [ClaimType.TIMING, ClaimType.COMMUNICATION])
+def test_an_identity_row_about_others_needs_the_row_even_with_a_recipient_named(conn, claim_type):
+    # Claude duet and Grok on #311 (eeef040, Needs Shayan): code_fills names REYES, the
+    # recipient, on the time row, and a same_account row about unrelated handles is a core
+    # identity row, so rule 3d' (any core identity row) frees an open "complicates" on the
+    # time even with REYES in person_ids. PETROV, tied to dp_garage only by his owner
+    # stipulation, still needs the person_identity row; without it the claim was a checked
+    # SUPPORTED with his use of dp_garage untested.
+    from core.audit.assumptions import from_proposal
+    from core.contracts import EvidenceStatus as S
+    from core.contracts import Stance, Verdict
+    from tests.contract.test_rules import claim_of, decide, ev
+    from tests.contract.test_rules_050 import chk
+
+    c = Claim(
+        id="X1",
+        paragraph_id=claim("C05").paragraph_id,
+        text=TO_REYES,
+        claim_type=claim_type,
+        status=ClaimStatus.ACCEPTED,
+    )
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    rows = [
+        Proposal(
+            "record_time",
+            {"account_ids": [DP_GARAGE_ID], "window": AT_905, "quoted_text": QUOTE16},
+        ),
+        Proposal("same_account", {"channels": ["Instagram"], "handles": ["@a", "@b"]}),
+    ]
+    allowed = {t.id for t in TEMPLATES.values() if claim_type in t.claim_types}
+    out = filler.code_fills(c, TO_REYES, rows, allowed, None)
+    timed = [p for p in out if p.template_id == "record_time"]
+    assert timed and REYES in timed[0].params["person_ids"]  # code named the recipient
+    ties = [p for p in out if p.template_id == "person_identity"]
+    assert [(p.is_core, p.params["person_ids"]) for p in ties] == [(True, [PETROV])]
+    assert filler.gap(c, out) is None
+
+    base = claim_of(claim_type)
+    made = [from_proposal(base.id, p) for p in out]
+    (time_row,) = [a for a in made if a.template_id == "record_time"]
+    checks = [chk(a, name=a.template_id) for a in made if TEMPLATES[a.template_id].checks]
+    flag = ev(2, time_row, Stance.COMPLICATES, S.OPEN)
+    assert decide(made, [flag], checks, claim=base).verdict is Verdict.UNPROVEN
+    failed = [
+        chk(a, outcome=CheckOutcome.FAIL if a is time_row else CheckOutcome.PASS,
+            name=a.template_id)
+        for a in made
+        if TEMPLATES[a.template_id].checks
+    ]  # fmt: skip
+    assert decide(made, [], failed, claim=base).verdict is Verdict.CONTRADICTED
+
+
 def test_a_count_claim_without_a_time_row_gets_no_identity_row(conn):
     # rule 3d'' only frees a "complicates" on a core time row (Claude review on #311)
     c = _owner_bound_claim(ClaimType.COUNT)

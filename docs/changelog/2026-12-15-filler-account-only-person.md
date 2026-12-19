@@ -6,8 +6,12 @@
   a time row; every core row has checks; and the claim names a person (outside quoted words, as
   `unbound_person` reads names) whom no core row names in `person_ids` and no core identity row
   ties, but whom a core row ties through an account it names by id or handle, by an expert's
-  confirmed identity link or device_owner stipulation. Nothing is added when any core row names
-  someone in `person_ids`, since 3d'' cannot apply then. Why: rule 3d'' (rules 0.7.0, #288) reads
+  confirmed identity link or device_owner stipulation. Nothing is added when a core row names
+  someone in `person_ids` and no core row is an identity row, since neither 3d'' nor 3d' can
+  free the label then; with any core identity row (3d' applies whoever it ties) the row is still
+  added, even when code has put the recipient in the time row's `person_ids` (Claude duet and
+  Grok on eeef040: "PETROV sent a message from ... dp_garage to REYES" with a `same_account` row
+  about other handles was a checked SUPPORTED). Why: rule 3d'' (rules 0.7.0, #288) reads
   `person_ids` only, so such a claim counted as naming no person and an open model
   "complicates" on its checked time did not block a code-checked SUPPORTED, with the person's
   use of the account untested (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix
@@ -25,7 +29,9 @@
   container Linux x86_64, 2026-12-15), main `87153df` against this branch: v5 (150 claims),
   Android 13 (150) and iOS 15 (106) unchanged in rows, tiers and verdicts; checked SUPPORTED
   turned UNPROVEN: 0 on each; 0 false Supported and 0 false Contradicted. Re-run 2026-12-17 after merging main `34a5f70`
-  (this change renumbered filler 20): again unchanged, 0 false. `make eval` on the
+  (this change renumbered filler 20): again unchanged, 0 false. After the 12-19 fix (identity row
+  with a named recipient), replay against `eeef040`: unchanged on all three, 0 false; the new
+  `code_fills` test fails on `eeef040`. `make eval` on the
   same container and date, main and branch identical: case01 model-free 1.00 (PASS, 0 false
   supported), unreviewed 0.70 (report only), hostile PASS, case02 aggregate 0.90 with 0 false
   supported. Model-free pipeline on case03 to case06, main and branch: no verdict changes

@@ -5003,15 +5003,17 @@ class LocalAssumptionFiller:
 
     def _tie_account_people(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
         """Filler 20 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
-        later"). Rule 3d'' (rules 0.7.0) lets an open "complicates" on a checked core time
-        through when no core assumption names a person in person_ids. A person the claim
-        names whom only an account ties to its rows has no person_ids there, so such a claim
-        read as naming no person. When a core row names anyone in person_ids, 3d'' cannot
-        apply and nothing is added. For a communication, timing or count claim with a core time
-        row and checks on every core row, each such person, unless a core identity row binds
-        them, gets a core person_identity row ("the account belongs to PETROV") that no check
-        reads: the claim keeps its checks, so a failed one still contradicts, but a SUPPORTED
-        needs the expert to accept that row."""
+        later"). Rules 3d' and 3d'' (0.6.0, 0.7.0) let an open "complicates" on a checked core
+        time through when a core identity row exists, whoever it ties (3d'), or when no core
+        assumption names a person in person_ids (3d''). A person the claim names whom only an
+        account ties to its rows is in no person_ids, so such a claim read as naming no
+        person. For a communication, timing or count claim with a core time row and checks on
+        every core row, each such person, unless a core row names them in person_ids or a core
+        identity row ties them, gets a core person_identity row ("the account belongs to
+        PETROV") that no check reads: the claim keeps its checks, so a failed one still
+        contradicts, but a SUPPORTED needs the expert to accept that row. Nothing is added
+        when a core row names someone in person_ids and no core row is an identity row, since
+        neither rule can free the label then."""
         if claim.claim_type not in _CHECKED_TYPES:
             return out
         core = [(i, p, TEMPLATES.get(p.template_id)) for i, p in enumerate(out) if p.is_core]
@@ -5036,10 +5038,13 @@ class LocalAssumptionFiller:
                 acc_ids, handles = ties.setdefault(pid, (set(), set()))
                 acc_ids |= ids
                 handles |= hs
-        if by_name:
-            return out  # a core row names a person in person_ids: rule 3d'' cannot apply
+        identity = any(t is not None and t.kind is AssumptionKind.IDENTITY for _, _, t in core)
+        if by_name and not identity:
+            # a core row names a person in person_ids and none is an identity row: neither
+            # 3d'' (a person is named) nor 3d' (no identity row) can free the label
+            return out
         added = list(out)
-        for pid in sorted(named - by_identity):
+        for pid in sorted(named - by_identity - by_name):
             if pid not in ties:
                 continue  # not bound at all: unbound_person reports it
             acc_ids, handles = ties[pid]
