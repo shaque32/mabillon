@@ -388,6 +388,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
     clashes = device.get("zone_offset_clashes") or {}
     unread = device.get("zones_not_read") or {}
     failed = device.get("zone_tables_not_read") or {}
+    changes = device.get("zone_changes_logged")
     if len(seen) > 1:
         items.append(
             CoverageItem(
@@ -403,7 +404,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         )
-    elif not clashes and not unread and not failed:
+    elif not clashes and not unread and not failed and not changes:
         items.append(
             CoverageItem(
                 "attention",
@@ -456,6 +457,20 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         )
+    if changes:
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_zone_changes_logged",
+                (
+                    _t(
+                        f"The phone's diagnostics log records that its time zone changed "
+                        f"{_n(int(changes['count']), 'times')} ({changes['first']} to "
+                        f"{changes['last']}), naming no zone, so no one zone was set.{read}{fix}"
+                    ),
+                ),
+            )
+        )
     if failed:
         tables = "; ".join(f"{t} ({why})" for t, why in sorted(failed.items()))
         items.append(
@@ -464,8 +479,9 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 "leapp_zone_table_not_read",
                 (
                     _t(
-                        "A table that records the phone's time zone could not be read, and it "
-                        f"may hold another zone, so no zone was set: {tables}.{read}{fix}"
+                        "A table that records the phone's time zone, or its zone changes, could "
+                        "not be read, and it may hold another zone or a change, so no zone was "
+                        f"set: {tables}.{read}{fix}"
                     ),
                 ),
             )

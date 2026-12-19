@@ -415,10 +415,36 @@ def test_a_logd_zone_change_line_cuts_spans_and_is_no_zone(tmp_path: Path) -> No
     ]  # fmt: skip
 
 
-def test_a_logd_zone_change_alone_leaves_a_one_zone_phone_its_zone(tmp_path: Path) -> None:
+def test_a_logd_zone_change_beside_one_zone_name_sets_no_one_zone(tmp_path: Path) -> None:
+    # Claude review on #336: after a logged change the phone may be in a zone no table names
     lv = Lava(leapp="iLEAPP")
     lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
-    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-02T00:00:00Z",
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
                                       "Event": "Time zone changed"})  # fmt: skip
-    conn, _device = _import(tmp_path, lv)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"] == {
+        "count": 1,
+        "first": "2024-03-03T00:00:00Z",
+        "last": "2024-03-03T00:00:00Z",
+    }
+    assert device["zone_spans"] == [
+        {"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-01T00:00:00Z"}
+    ]
+    assert "leapp_zone_changes_logged" in _codes(conn)
+    assert "leapp_no_timezone" not in _codes(conn)
+
+
+def test_an_older_powerlog_shape_without_offset_columns_still_gives_its_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eval.synthetic import leapp as synth
+
+    monkeypatch.setitem(
+        synth.HEADERS, "powerlogTimeZone", (("Timestamp", "datetime"), "Time Zone Name")
+    )
+    lv = Lava(leapp="iLEAPP")
+    lv.add("powerlogTimeZone", **{"Timestamp": "2024-01-10T12:00:00Z", "Time Zone Name": NY})
+    conn, device = _import(tmp_path, lv)
     assert _zone(conn) == NY
+    assert device["zones_seen"][0]["first"] is None  # undated: no time-offset column

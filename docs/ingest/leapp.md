@@ -319,8 +319,12 @@ read from each parser's query and headers at the pinned commits):
   zone" records no zone, and is neither a zone nor a value that cannot be read. Only rows with Origin `derived` are read (the parser writes this fact only so, from
   `persist.sys.timezone`, with no fallback).
 
-iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone: each only cuts the spans
-at its time (below), and never counts as a zone or a value that cannot be read (0.3.3).
+iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.3.3). Each cuts the
+spans at its time (below) and never counts as a zone or a value that cannot be read; but a
+phone with such a line is not known to have kept one zone, so even with one zone name it gets
+no one zone, gets spans, and an attention item says so (`leapp.device.zone_changes_logged`,
+`leapp_zone_changes_logged`). The powerlog offset and time-offset columns are optional: an
+older shape without them has no clash check and undated rows.
 
 Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
 or an app account's zone, a fitness app's activity zone. Samsung's ContextLog `time_zone` column

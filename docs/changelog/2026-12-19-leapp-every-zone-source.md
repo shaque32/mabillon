@@ -3,7 +3,8 @@
   ALEAPP (ed1b63d) and iLEAPP (fb05694) parsers that records it, not only powerlog, the App
   Store property and battery usage: iLEAPP Biome Device.TimeZone, ALEAPP Device Health Services
   (Turbo_Battery, Turbo_Bluetooth) and a bug report's zone at the report's time; iLEAPP
-  diagnostics logd "Time zone changed" lines only cut spans. A powerlog row on the log's
+  diagnostics logd "Time zone changed" lines cut spans and leave even a one-name phone with no
+  one zone (it may have moved to a zone no table names). A powerlog row on the log's
   uncorrected clock (no time-offset entry) is undated. A powerlog name
   beside a stated offset that zone does not have at that time is a clash: the phone gets no
   zone and an attention item lists it. Each table's zones are kept in time order
@@ -33,7 +34,8 @@
   Bootstrap Timezone) gives no spans at all. A powerlog offset may match the zone within an
   hour of the row, for rows logged at a daylight-time change. A malformed zone table is listed
   and the phone then gets no zone; its records still import.
-- Affects: capabilities (more phones get their recorded zone; a clashing phone gets none)
+- Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
+  zone change or an unreadable zone table gets none, which a phone that got one before may now)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.2 to 0.3.3
   (add "0.3.3 #336" to its version list) and after "the Android zone is read from ALEAPP battery
   usage v4 and v9" add "; since 0.3.3 also from iLEAPP Biome Device.TimeZone, ALEAPP Device

@@ -2105,7 +2105,9 @@ def _zone_rows(
     # column reads as empty on every row): it is refused here and listed as not read (Claude
     # review on #336).
     if lava.has_table(art):
-        named = (src.zone, src.time, src.offset, src.group, src.time_needs, *(src.prop or ()))
+        # the offset and the time-offset columns are optional: an older shape without them has
+        # no clash check and undated rows (Claude review on #336)
+        named = (src.zone, src.time, src.group, *(src.prop or ()))
         wanted = {c for c in (*named, *(src.origin[:1] if src.origin else ())) if c}
         missing = sorted(wanted - lava.headers(art))
         if missing and next(lava.rows(art), None) is not None:
@@ -2142,6 +2144,7 @@ def _zone_rows(
         if raw is None:
             continue
         if src.time is None or (src.time_needs and _text(r.get(src.time_needs)) is None):
+            # (a table without the time_needs column reads None here too: undated)
             when = None
         elif src.time_text:
             when = _text_utc(r.get(src.time))
@@ -2213,6 +2216,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     invalid: Counter[str] = Counter()
     clashes: Counter[str] = Counter()
     tables_failed: dict[str, str] = {}
+    cuts: list[datetime] = []
     found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
@@ -2230,6 +2234,8 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             try:
                 zone_rows = list(_zone_rows(lava, art, src))
             except (sqlite3.DatabaseError, ValueError) as e:
+                # a change-log table may hold a change, a zone table another zone: both leave
+                # the phone with no one zone
                 tables_failed[art.table] = str(e)
                 found.append((art.table, None, None))
                 zone_rows = []
@@ -2238,6 +2244,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                     continue
                 if raw == CUT:
                     if when is not None:
+                        cuts.append(when)
                         found.append((art.table, None, when))
                     continue
                 name = _zone(raw)
@@ -2280,22 +2287,33 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     device: dict[str, Any] = {
         "timezone": (
             found_names[0]
-            if len(found_names) == 1 and not invalid and not clashes and not tables_failed
+            if len(found_names) == 1
+            and not invalid
+            and not clashes
+            and not tables_failed
+            and not cuts
             else None
         ),
         "zones_seen": [zones[n] for n in found_names],
         "zones_not_read": dict(invalid),
         "zone_offset_clashes": dict(clashes),
         "zone_tables_not_read": tables_failed,
+        # dated lines saying the zone changed, naming no zone (diagnostics logd)
+        "zone_changes_logged": (
+            {"count": len(cuts), "first": _iso(min(cuts)), "last": _iso(max(cuts))}
+            if cuts
+            else None
+        ),
         "zone_runs": _zone_runs(found),
         "os_version": os_version,
         "os_version_table": os_from,
     }
-    if len(found_names) > 1:
-        # A phone that recorded two or more zones changed zone (or recorded one clock under two
-        # names, which _one_clock settles later): the spans it is known to have kept one zone
-        # in, from every dated row. [] when none can be known; the key's presence says the
-        # phone is known not to have kept one zone, so an expert's one zone never fills it.
+    if len(found_names) > 1 or (found_names and cuts):
+        # A phone that recorded two or more zones, or one zone and a logged zone change,
+        # changed zone (or recorded one clock under two names, which _one_clock settles
+        # later): the spans it is known to have kept one zone in, from every dated row. []
+        # when none can be known; the key's presence says the phone is known not to have kept
+        # one zone, so an expert's one zone never fills it.
         points = [(when, name) for _t, name, when in found]
         spans = zone_spans(points)
         device["zone_spans"] = spans or []
@@ -2323,6 +2341,7 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
         or device["zones_not_read"]
         or device.get("zone_offset_clashes")
         or device.get("zone_tables_not_read")
+        or device.get("zone_changes_logged")
     ):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
