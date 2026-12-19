@@ -249,6 +249,29 @@ def test_expert_flow_on_the_screen_reaches_expert_confirmed_supported(db, conn):
     assert audit_log.verify_chain(conn)
 
 
+def test_a_rerun_marks_only_claims_it_decided_again(db, conn, monkeypatch):
+    """A claim the re-run leaves out (its text edited since the audit) goes to not audited: no
+    verdict changed, so its row is not marked. Reading the statuses for the mark is best
+    effort: if it fails, the re-run still stands and says so."""
+    app = App(db, expert="Test Expert", port=PORT)
+    post(app, "/claim/edit", claim="C02", status="edited", text="New wording.")
+    post(app, "/redecide", next="/claims")
+    page = get(app, "/claims").text
+    assert "Needs a full audit: C02" in page
+    assert "Verdict changed on" not in page and "class=changed" not in page
+
+    import ui.app as ui_app
+
+    def broken(conn):  # noqa: ANN001, ANN202
+        raise RuntimeError("status read failed")
+
+    monkeypatch.setattr(ui_app, "claim_states_now", broken)
+    post(app, "/redecide", next="/claims")
+    monkeypatch.undo()
+    page = get(app, "/claims").text
+    assert "Verdicts re-run with the rules" in page and "Not recorded" not in page
+
+
 def test_claims_and_stipulations_from_the_screen(db, conn):
     app = App(db, expert="Test Expert", port=PORT)
     para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C01'").fetchone()[0]

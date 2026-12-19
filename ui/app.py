@@ -1899,8 +1899,11 @@ class App:
         result = redecide(conn, self.actor)
         msg = f"Verdicts re-run with the rules ({len(result.decisions)} claims)."
         after = _shown_verdicts(conn)
+        # a claim the re-run left out (edited or added since the audit) was not decided again:
+        # its status moves to not audited, which is no verdict change
         changed = (
             frozenset(cid for cid, label in after.items() if before.get(cid) != label)
+            - set(result.skipped)
             if before is not None and after is not None
             else frozenset()
         )
@@ -2064,11 +2067,12 @@ class App:
 
 def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
     """Each claim's status as the screen shows it, to tell which ones a verdict re-run changed.
-    None when the stored verdicts cannot be read (the re-run that repairs them): nothing is
-    marked then."""
+    None when the statuses cannot be read (the stored verdicts the re-run repairs, or any other
+    error): nothing is marked then. The mark is best effort, so a failure here never blocks a
+    re-run or makes one that committed read as not run."""
     try:
         return {st.claim.id: st.label for st in claim_states_now(conn)}
-    except (InvariantViolation, ValueError):
+    except Exception:  # noqa: BLE001 - only the mark is lost
         return None
 
 
