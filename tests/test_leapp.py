@@ -2481,3 +2481,87 @@ def test_a_temporary_copy_sqlite_cannot_open_is_not_called_a_bad_database(
         leapp.read_lava(f, z.name)
     assert "not a SQLite database" not in str(got.value)
     assert list(temp.iterdir()) == []
+
+
+# ---------------------------------------------------------------- Samsung zone change log
+
+
+_SAMSUNG = "samsung_wellbeing_timezone"
+
+
+def _samsung_zone(tmp_path: Path, rows: list[tuple[str, str | None, str | None]], **extra) -> tuple:  # noqa: ANN003
+    """(the device's zone, its zones_seen, the coverage notice codes) for the Android fixture
+    with these zone change rows (time, previous zone, new zone) and any other tables given."""
+    lv = _android()
+    for when, prev, new in rows:
+        lv.add(_SAMSUNG, **{"Timestamp": when, "Previous Timezone": prev, "New Timezone": new})
+    for key, values in extra.items():
+        lv.add(key, **values)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "s.zip"), conn)
+    (zone,) = conn.execute("SELECT timezone FROM devices").fetchone()
+    device = coverage.load(conn, "and").payload["leapp"]["device"]
+    s = coverage.summary(conn, "and")
+    assert s is not None
+    return zone, device["zones_seen"], {i.code for i in s.items if "timezone" in i.code}
+
+
+def test_a_samsung_zone_change_log_naming_one_zone_gives_the_phone_its_zone(
+    tmp_path: Path,
+) -> None:
+    # ALEAPP swellbeing.py at ed1b63d writes Samsung Digital Wellbeing's zone changes; on main the
+    # table is not read, so a phone whose zone tables recorded nothing gets no zone.
+    ny = "America/New_York"
+    zone, seen, codes = _samsung_zone(
+        tmp_path,
+        [("2024-03-01T00:00:00Z", ny, ny), ("2024-03-02T00:00:00Z", ny, ny)],
+    )
+    assert zone == ny
+    assert seen == [
+        {"zone": ny, "rows": 2, "first": "2024-03-01T00:00:00Z",
+         "last": "2024-03-02T00:00:00Z", "tables": [_SAMSUNG]}
+    ]  # fmt: skip
+    assert codes == {"leapp_timezone"}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],  # an empty log
+        [("2024-03-01T00:00:00Z", "America/Chicago", "America/New_York")],  # two zones
+        [("2024-03-01T00:00:00Z", "America/New_York", "America/New_York"),
+         ("2024-03-02T00:00:00Z", "America/New_York", "Asia/Tokyo")],  # two across rows
+        [("2024-03-01T00:00:00Z", "America/New_York", "GMT-05:00")],  # not a zone name
+        [("2024-03-01T00:00:00Z", "America/New_York", None)],  # a value missing
+    ],
+)  # fmt: skip
+def test_a_samsung_zone_change_log_fails_closed(tmp_path: Path, rows: list) -> None:  # type: ignore[type-arg]
+    # A change log that is empty, names two zones, or holds a value that is not a zone name sets
+    # no zone, with the notice a phone with no zone gets today.
+    zone, seen, codes = _samsung_zone(tmp_path, rows)
+    assert (zone, seen, codes) == (None, [], {"leapp_no_timezone"})
+
+
+def test_a_zone_from_the_zone_tables_is_not_changed_by_the_samsung_log(tmp_path: Path) -> None:
+    # The log is read only when the phone's zone tables recorded no zone value: a phone that
+    # recorded one keeps it, and its zones_seen, exactly as before.
+    ny = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/New_York"}
+    tokyo = [("2024-03-01T00:00:00Z", "Asia/Tokyo", "Asia/Tokyo")]
+    assert (
+        _samsung_zone(tmp_path / "a", tokyo, get_battery_usage_v9=ny)[:2]
+        == _samsung_zone(tmp_path / "b", [], get_battery_usage_v9=ny)[:2]
+    )
+    # a zone table that recorded a value it cannot read keeps the zone unset, log or not
+    bad = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "-0500"}
+    zone, seen, codes = _samsung_zone(tmp_path / "c", tokyo, get_battery_usage_v9=bad)
+    assert (zone, seen, codes) == (None, [], {"leapp_timezone_not_read"})
+
+
+def test_the_samsung_zone_log_is_read_only_from_aleapp(tmp_path: Path) -> None:
+    lv = _ios()
+    lv.add(_SAMSUNG, **{"Timestamp": "2024-03-01T00:00:00Z", "Previous Timezone": "Asia/Tokyo",
+                        "New Timezone": "Asia/Tokyo"})  # fmt: skip
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(lv.write_zip(tmp_path / "i.zip"), conn)
+    assert ("Asia/Tokyo",) not in conn.execute("SELECT timezone FROM devices").fetchall()

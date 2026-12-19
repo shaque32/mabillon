@@ -112,7 +112,9 @@ from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
-IMPORTER_VERSION = "0.3.2"
+# 0.3.3: an ALEAPP phone whose zone tables recorded no zone takes it from Samsung Digital
+# Wellbeing's zone change log when that log names one zone only (ZONE_CHANGE_LOGS).
+IMPORTER_VERSION = "0.3.3"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -1978,6 +1980,14 @@ ZONE_SOURCES: dict[tuple[str, str], tuple[str, str] | tuple[str, str, str]] = {
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
     ("ALEAPP", "get_battery_usage_v9"): ("Timestamp", "Timezone"),
 }
+# A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
+# zone header). ALEAPP swellbeing.py at ed1b63d writes `samsung_wellbeing_timezone` ("Samsung
+# Digital Wellbeing - Timezone Changes") from dwbCommon.db's Logging rows for
+# UsageDataManager::timeZoneChanged(). Read only when ZONE_SOURCES recorded no zone value at all
+# (`_zone_from_change_log`).
+ZONE_CHANGE_LOGS: dict[tuple[str, str], tuple[str, str, str]] = {
+    ("ALEAPP", "samsung_wellbeing_timezone"): ("Timestamp", "Previous Timezone", "New Timezone"),
+}
 # Where LEAPP writes the phone's OS version: (tool, artifact) -> (property header, value header,
 # properties joined in order).
 OS_SOURCES: dict[tuple[str, str], tuple[str, str, tuple[str, ...]]] = {
@@ -1995,6 +2005,39 @@ def _zone(name: str | None) -> str | None:
     except (ZoneInfoNotFoundError, ValueError):
         return None
     return name
+
+
+def _zone_from_change_log(lava: Lava) -> dict[str, Any] | None:
+    """The one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
+    else None. A change log names a zone it changed from and one it changed to, so it fails
+    closed: no zone when no log row is there, when any value in either column is missing or not
+    a zone name `_zone` reads, or when more than one zone appears across both columns."""
+    found: dict[str, Any] | None = None
+    names: set[str] = set()
+    for art in lava.artifacts:
+        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if src is None:
+            continue
+        for _rowid, r in lava.rows(art):
+            for col in src[1:]:
+                name = _zone(_text(r.get(col)))
+                if name is None:
+                    return None
+                names.add(name)
+            when = _time(r.get(src[0])).utc
+            if found is None:
+                found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
+            found["rows"] += 1
+            if art.table not in found["tables"]:
+                found["tables"].append(art.table)
+            if when is not None:
+                w = _iso(when)
+                found["first"] = min(filter(None, (found["first"], w)))
+                found["last"] = max(filter(None, (found["last"], w)))
+    if found is None or len(names) != 1:
+        return None
+    found["zone"] = next(iter(names))
+    return found
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2040,6 +2083,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    if not zones and not invalid:
+        # no zone source recorded any value: a change log that names one zone only gives it
+        logged = _zone_from_change_log(lava)
+        if logged is not None:
+            zones[logged["zone"]] = logged
     found = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
