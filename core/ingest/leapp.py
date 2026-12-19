@@ -2070,19 +2070,23 @@ def _zone_rows(
     artifact that records the phone's zone."""
     rows = list(lava.rows(art))
     if src.prop is not None:
-        times: dict[str | None, datetime | None] = {}
-        if src.time_prop is not None:
+        # A zone takes its time only from the one time row of its own group (the report it
+        # came from): a group with no name, or with two times, leaves its zones undated.
+        times: dict[str, set[datetime | None]] = defaultdict(set)
+        if src.time_prop is not None and src.group is not None:
             for _rowid, r in rows:
-                if _text(r.get(src.prop[0])) == src.time_prop:
-                    times[_text(r.get(src.group)) if src.group else None] = _text_utc(
-                        r.get(src.prop[1])
-                    )
+                g = _text(r.get(src.group))
+                if g is not None and _text(r.get(src.prop[0])) == src.time_prop:
+                    times[g].add(_text_utc(r.get(src.prop[1])))
         for _rowid, r in rows:
             if _text(r.get(src.prop[0])) != src.prop_name:
                 continue
             raw = _text(r.get(src.prop[1]))
-            if raw is not None:
-                yield raw, times.get(_text(r.get(src.group)) if src.group else None), None
+            if raw is None:
+                continue
+            g = _text(r.get(src.group)) if src.group else None
+            at = times.get(g, set()) if g is not None else set()
+            yield raw, (next(iter(at)) if len(at) == 1 else None), None
         return
     for _rowid, r in rows:
         raw = _text(r.get(src.zone))
@@ -2098,23 +2102,30 @@ def _zone_rows(
 
 
 def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
-    """True when the row states a whole number of seconds from UTC that the named zone does not
-    have at the row's time. A row with no time or no readable offset is not checked."""
+    """True when the row states a whole number of seconds from UTC (written as an integer or a
+    whole real, "-18000" or "-18000.0") that the named zone does not have at the row's time. A
+    row with no time, an offset that is not a whole number, or a time at the calendar's edge
+    (where no offset can be computed) is not checked."""
     if when is None or stated is None:
         return False
     try:
-        seconds = int(stated)
+        seconds = float(stated)
     except ValueError:
         return False
-    return when.astimezone(ZoneInfo(name)).utcoffset() != timedelta(seconds=seconds)
+    if not math.isfinite(seconds) or seconds != int(seconds):
+        return False
+    try:
+        return when.astimezone(ZoneInfo(name)).utcoffset() != timedelta(seconds=int(seconds))
+    except (OverflowError, ValueError):
+        return False
 
 
 def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dict[str, Any]]:
     """Each table's rows in time order, cut where the zone changes: (table, zone, first, last,
     rows) runs, undated rows as one run per table and zone with no times. A zone of None is a
     row this reader could not use (a value it cannot read, or a name beside an offset it lacks):
-    it cuts the runs around it. The order a phone's zones came in, for reading a phone that
-    changed zone (core.zones.zone_spans)."""
+    it cuts the runs around it. The order a phone's zones came in, listed for the reader; the
+    spans are built from every row (core.zones.zone_spans), not from these runs."""
     runs: list[dict[str, Any]] = []
     by_table: dict[str, list[tuple[datetime | None, str | None]]] = defaultdict(list)
     for table, name, when in found:
@@ -2127,7 +2138,7 @@ def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dic
         dated = sorted(((w, n) for w, n in rows if w is not None), key=lambda x: (x[0], x[1] or ""))
         for when, name in dated:
             w = _iso(when)
-            if cur is None or cur["zone"] != name or name is None:
+            if cur is None or cur["zone"] != name:
                 cur = {"table": table, "zone": name, "first": w, "last": w, "rows": 0}
                 runs.append(cur)
             cur["last"] = w
@@ -2159,11 +2170,12 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                     invalid[raw] += 1
                     found.append((art.table, None, when))
                     continue
-                if _offset_clashes(name, when, stated):
+                clash = _offset_clashes(name, when, stated)
+                if clash:
                     clashes[f"{name} at {_iso(when)}, stated {stated} s from UTC"] += 1
-                    found.append((art.table, None, when))
-                    continue
-                found.append((art.table, name, when))
+                # a clashing row is no point in time a zone can be read from, but the phone did
+                # record that name: it stays among the zones seen
+                found.append((art.table, None if clash else name, when))
                 z = zones.setdefault(
                     name, {"zone": name, "rows": 0, "first": None, "last": None, "tables": []}
                 )
@@ -2186,7 +2198,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
-    return {
+    device: dict[str, Any] = {
         "timezone": (
             found_names[0] if len(found_names) == 1 and not invalid and not clashes else None
         ),
@@ -2197,6 +2209,13 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         "os_version": os_version,
         "os_version_table": os_from,
     }
+    if len(found_names) > 1:
+        # A phone that recorded two or more zones changed zone (or recorded one clock under two
+        # names, which _one_clock settles later): the spans it is known to have kept one zone
+        # in, from every dated row. [] when none can be known; the key's presence says the
+        # phone is known not to have kept one zone, so an expert's one zone never fills it.
+        device["zone_spans"] = zone_spans([(when, name) for _t, name, when in found]) or []
+    return device
 
 
 def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
@@ -2521,9 +2540,8 @@ class LeappImporter:
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
                 )
-            elif device["timezone"] is None and device["zones_seen"]:
-                # a phone with no one zone: the spans it is known to have kept one zone in
-                device["zone_spans"] = zone_spans(device["zone_runs"])
+                # one clock under several names: one zone at every instant, no spans
+                device.pop("zone_spans", None)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

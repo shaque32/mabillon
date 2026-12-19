@@ -20,10 +20,9 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
@@ -194,43 +193,63 @@ def _iso(t: datetime) -> str:
     return t.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def zone_spans(runs: list[dict[str, Any]]) -> list[dict[str, str]] | None:
-    """The spans of time in which a phone that recorded several zones is known to have been in
-    one zone, from its dated zone records (runs as core/ingest/leapp._zone_runs keeps them:
-    table, zone, first, last, rows; a zone of None is a value that could not be used).
+# The longest gap between two records that same_clock is asked to join (as leapp._one_clock):
+# a longer one holds a bad time, not a stretch to read zones over.
+_LONGEST_GAP = timedelta(days=100 * 366)
 
-    Every dated record of every table is a point: the zone the phone recorded at that instant.
-    Two neighbouring points (in time, across all tables) with the same zone, or with two names
-    that are one clock between them (same_clock), make a span from the first to the second: the
+
+def _one_clock_between(a: str, b: str, start: datetime, end: datetime) -> bool:
+    """True when zone names a and b are the same name, or one clock from start to end."""
+    if a == b:
+        return True
+    if end - start > _LONGEST_GAP:
+        return False
+    try:
+        return same_clock([a, b], start, end)
+    except (OverflowError, ValueError):  # a time at the calendar's edge
+        return False
+
+
+def zone_spans(
+    points: Iterable[tuple[datetime | None, str | None]],
+) -> list[dict[str, str]] | None:
+    """The spans of time in which a phone that recorded several zones is known to have been in
+    one zone, from every one of its zone records: (UTC time or None, zone name, or None for a
+    value that could not be used: a name this reader does not know, or a name beside an offset
+    it lacks).
+
+    Every dated record is a point: the zone the phone recorded at that instant. Two
+    neighbouring points (in time, across all tables) with the same zone, or with two names that
+    are one clock between them (same_clock), make a span from the first to the second: the
     phone is read as having stayed in that zone between them. Between two neighbours that
     differ, the change happened at some unknown instant, so that stretch is in no span and its
-    records are not read in any zone. A point where tables disagree at the same instant, or
+    records are not read in any zone. A point where records disagree at the same instant, or
     where a value could not be used, is in no span and cuts the spans beside it. Before the
     first point and after the last nothing is known either: a phone known to change zone is
     never read in a zone outside what it recorded.
 
     None when no timeline can be made: a value that could not be used and has no time (it may be
-    a zone at any moment), or no dated point at all. Spans are (zone, from, to) with UTC times,
-    both ends included, in time order; a span of one point has from == to."""
-    if any(r["zone"] is None and r["first"] is None for r in runs):
+    a zone at any moment), or no dated point at all. Undated names are never placed in time.
+    Spans are (zone, from, to) with UTC times, both ends included, in time order; a span of one
+    point has from == to."""
+    at: dict[datetime, set[str | None]] = {}
+    for when, zone in points:
+        if when is None:
+            if zone is None:
+                return None
+            continue
+        at.setdefault(when.astimezone(UTC), set()).add(zone)
+    if not at:
         return None
-    points: dict[datetime, set[str | None]] = {}
-    for r in runs:
-        if r["first"] is None:
-            continue  # an undated name: listed, never placed in time
-        for w in {r["first"], r["last"]}:
-            points.setdefault(_utc(w), set()).add(r["zone"])
-    if not points:
-        return None
-    times = sorted(points)
-    zone_of = [next(iter(points[t])) if len(points[t]) == 1 else None for t in times]
+    times = sorted(at)
+    zone_of = [next(iter(at[t])) if len(at[t]) == 1 else None for t in times]
     spans: list[tuple[str, datetime, datetime]] = []
     for i, t in enumerate(times):
         z = zone_of[i]
         if z is None:
             continue
         nxt = zone_of[i + 1] if i + 1 < len(times) else None
-        if nxt is not None and (nxt == z or same_clock([z, nxt], t, times[i + 1])):
+        if nxt is not None and _one_clock_between(z, nxt, t, times[i + 1]):
             if spans and spans[-1][0] == z and spans[-1][2] == t:
                 spans[-1] = (z, spans[-1][1], times[i + 1])
             else:
@@ -250,8 +269,9 @@ def span_zone(spans: list[dict[str, str]], t: datetime) -> str | None:
 
 
 def recorded_spans(conn: sqlite3.Connection) -> dict[str, list[dict[str, str]]]:
-    """Device id -> the zone spans its import recorded for a phone that changed zone (a LEAPP
-    import's device.zone_spans). Phones with one zone, or none, are not listed."""
+    """Device id -> the zone spans its import recorded for a phone that recorded several zones
+    (a LEAPP import's device.zone_spans), [] when none could be known. Phones that recorded one
+    zone, or none, are not listed."""
     out: dict[str, list[dict[str, str]]] = {}
     try:
         rows = conn.execute(
@@ -262,7 +282,7 @@ def recorded_spans(conn: sqlite3.Connection) -> dict[str, list[dict[str, str]]]:
         return {}
     for did, payload in rows:
         device = (json.loads(payload).get("leapp") or {}).get("device") or {}
-        if device.get("zone_spans"):
+        if device.get("zone_spans") is not None:
             out[did] = device["zone_spans"]
     return out
 

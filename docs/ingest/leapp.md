@@ -324,9 +324,13 @@ is not read either, since its parser does not state its form.
 A powerlog row whose name does not have the offset the phone stated beside it at that time is a
 clash (0.3.3): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
 attention item lists it (`leapp_timezone_offset_clash`), since either the name or the offset may
-be wrong. `leapp.device.zone_runs` keeps each table's zones in time order, cut where the zone
-changes (table, zone, first, last, rows; undated rows as one run per table and zone), so a later
-reader can tell which zone the phone was in when. The zone is set only when every zone those
+be wrong. The name still counts among the zones the phone recorded. An offset written as a whole
+real ("-18000.0") is checked like an integer; one that is not a whole number, or a row at the
+calendar's edge, is not checked. A bug report's zone takes the time of its own report (the
+`Source File` column); a report with no name, or with two times, leaves its zone undated.
+`leapp.device.zone_runs` lists each table's zones in time order, cut where the zone changes
+(table, zone, first, last, rows; undated rows as one run per table and zone; a zone of null is a
+run of rows that could not be used). The zone is set only when every zone those
 tables recorded is the same one. A phone that recorded two or more zones, or none, gets no zone
 and an attention item saying so, and a claim with a time window is not tested until the expert
 sets the zone (case screen, or `mabillon set-device-zone`). Any name the standard library knows
@@ -358,9 +362,10 @@ how the name was chosen, and the coverage page shows an info item naming every n
 record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a
 phone in that zone, and a zone given for it may be any of its names.
 
-A phone that changed zone (0.3.3). A phone that still has no one zone after the checks above,
-but recorded dated zones, gets `leapp.device.zone_spans` (`core.zones.zone_spans`): the spans of
-time it is known to have kept one zone. Every dated zone record of every table is a point; two
+A phone that changed zone (0.3.3). A phone that recorded two or more zone names, and is not one
+clock under them, gets `leapp.device.zone_spans` (`core.zones.zone_spans`): the spans of time it
+is known to have kept one zone, `[]` when none can be known (the key's presence says the phone
+did not keep one zone). Every dated zone row of every table is a point; two
 neighbouring points (in time, across tables) with the same zone, or two names that are one clock
 between them, make a span from the first to the second, so the phone is read as having stayed in
 that zone between them (a trip there and back between two records is not seen). Between two
@@ -368,9 +373,9 @@ neighbours that differ, the change happened at an instant the phone did not reco
 stretch is in no span. A point where tables disagree at the same instant, or where a value could
 not be used (a name this reader does not know, a powerlog clash), is in no span and cuts the
 spans beside it. Before the first point and after the last nothing is known: a phone known to
-change zone is never read in a zone outside what it recorded. An undated value that could not be
-used gives no spans at all (it may be a zone at any moment); undated names are listed, never
-placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
+change zone is never read in a zone outside what it recorded. Two names more than 100 years apart
+are never joined. An undated value that could not be used gives no spans at all (it may be a zone
+at any moment); undated names are listed, never placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
 recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
 fills them), else the expert's zone. The coverage page lists the spans
 (`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read

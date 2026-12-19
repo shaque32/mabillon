@@ -165,3 +165,63 @@ def test_zone_runs_keep_each_tables_zones_in_time_order(tmp_path: Path) -> None:
         {"table": t, "zone": NY, "first": "2024-03-05T00:00:00Z",
          "last": "2024-03-05T00:00:00Z", "rows": 1},
     ]  # fmt: skip
+
+
+# ---------------------------------------------------------------- Claude review on #336
+
+
+def test_a_row_at_the_calendars_edge_is_not_checked_and_never_stops_the_import() -> None:
+    from datetime import UTC, datetime
+
+    from core.ingest.leapp import _offset_clashes
+
+    assert _offset_clashes(NY, datetime(1, 1, 1, tzinfo=UTC), "-18000") is False
+    assert _offset_clashes(NY, datetime(9999, 12, 31, 23, 59, tzinfo=UTC), "-18000") is False
+
+
+def test_an_offset_written_as_a_whole_real_is_checked(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "-18000.0")
+    _powerlog(lv, "2024-01-11T12:00:00Z", NY, "-21600.0")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert len(device["zone_offset_clashes"]) == 1
+
+
+def test_clashes_and_unread_values_are_both_listed(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "-21600")
+    _powerlog(lv, "2024-01-11T12:00:00Z", "Not/AZone", "-18000")
+    conn, _device = _import(tmp_path, lv)
+    assert {"leapp_timezone_offset_clash", "leapp_timezone_not_read"} <= _codes(conn)
+    assert "leapp_no_timezone" not in _codes(conn)
+
+
+def test_a_two_zone_phone_also_lists_its_clashes(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-01-10T12:00:00Z", NY, "-21600")
+    lv.add("timezone_info", **{"Property": "Last Bootstrap Timezone", "Property Value": CHI})
+    conn, device = _import(tmp_path, lv)
+    # the clashing name is still a zone the phone recorded
+    assert [z["zone"] for z in device["zones_seen"]] == [CHI, NY]
+    assert {"leapp_timezones_differ", "leapp_timezone_offset_clash"} <= _codes(conn)
+
+
+def test_bug_reports_with_no_report_name_leave_their_zones_undated(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    for at, z in (("2024-03-01 15:00:00", NY), ("2024-03-09 15:00:00", CHI)):
+        lv.add("bugreport_device_facts", **{"Fact": "Report time (UTC)", "Value": at})
+        lv.add("bugreport_device_facts", **{"Fact": "Time zone used for UTC values", "Value": z})
+    _conn, device = _import(tmp_path, lv)
+    assert all(z["first"] is None for z in device["zones_seen"])
+
+
+def test_unusable_rows_in_a_row_are_one_run(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    for day in ("01", "02", "03"):
+        lv.add("Turbo_Battery", **{"Timestamp": f"2024-03-{day}T00:00:00Z", "Timezone": "-05:00"})
+    _conn, device = _import(tmp_path, lv)
+    assert device["zone_runs"] == [
+        {"table": "turbo_battery", "zone": None, "first": "2024-03-01T00:00:00Z",
+         "last": "2024-03-03T00:00:00Z", "rows": 3},
+    ]  # fmt: skip

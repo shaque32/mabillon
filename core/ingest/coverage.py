@@ -355,8 +355,11 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    items: list[CoverageItem] = []
+    clashes = device.get("zone_offset_clashes") or {}
+    unread = device.get("zones_not_read") or {}
     if len(seen) > 1:
-        items = [
+        items.append(
             CoverageItem(
                 "attention",
                 "leapp_timezones_differ",
@@ -369,35 +372,47 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     ),
                 ),
             )
-        ]
-        spans = device.get("zone_spans")
-        if spans:
-            # core.zones.zone_spans: when the phone is known to have kept one zone
-            known = "; ".join(
-                f"{s['zone']} at {s['from']}" if s["from"] == s["to"]
-                else f"{s['zone']} from {s['from']} to {s['to']}"
-                for s in spans
-            )  # fmt: skip
-            items.append(
-                CoverageItem(
-                    "info",
-                    "leapp_zone_spans",
-                    (
-                        _t(
-                            "From its dated zone records, the phone is known to have kept one "
-                            f"zone in these spans: {known}. Between and outside them the zone "
-                            "is not known, since the phone changed zone at an instant it did "
-                            "not record. Claims are not yet read by these spans."
-                        ),
-                    ),
-                )
+        )
+    elif not clashes and not unread:
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_no_timezone",
+                (_t("No time zone for the phone was found in the LEAPP output." + fix),),
             )
-        return items
-    clashes = device.get("zone_offset_clashes") or {}
+        )
+    # several names and one clock was handled above; any other phone that recorded several
+    # zones carries spans (core.zones.zone_spans), [] when none could be known
+    spans = device.get("zone_spans")
+    if spans is not None:
+        known = "; ".join(
+            f"{s['zone']} at {s['from']}" if s["from"] == s["to"]
+            else f"{s['zone']} from {s['from']} to {s['to']}"
+            for s in spans
+        )  # fmt: skip
+        items.append(
+            CoverageItem(
+                "info",
+                "leapp_zone_spans",
+                (
+                    _t(
+                        (
+                            "From its dated zone records, the phone is known to have kept one "
+                            f"zone in these spans: {known}. Between and outside them"
+                            if spans
+                            else "Its dated zone records show no span of time in which the "
+                            "phone is known to have kept one zone, so at every time"
+                        )
+                        + " the zone is not known, since the phone changed zone at an instant "
+                        "it did not record. Claims are not yet read by these spans."
+                    ),
+                ),
+            )
+        )
+    read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
     if clashes:
         rows = "; ".join(f"{v} ({_n(int(n), 'records')})" for v, n in sorted(clashes.items()))
-        read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
-        return [
+        items.append(
             CoverageItem(
                 "attention",
                 "leapp_timezone_offset_clash",
@@ -408,12 +423,10 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     ),
                 ),
             )
-        ]
-    unread = device.get("zones_not_read") or {}
+        )
     if unread:
         values = "; ".join(f"{v!r} ({_n(int(n), 'records')})" for v, n in sorted(unread.items()))
-        read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
-        return [
+        items.append(
             CoverageItem(
                 "attention",
                 "leapp_timezone_not_read",
@@ -424,14 +437,8 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     ),
                 ),
             )
-        ]
-    return [
-        CoverageItem(
-            "attention",
-            "leapp_no_timezone",
-            (_t("No time zone for the phone was found in the LEAPP output." + fix),),
         )
-    ]
+    return items
 
 
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;

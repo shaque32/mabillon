@@ -17,8 +17,17 @@ from eval.synthetic.leapp import Lava
 NY, CHI, LA = "America/New_York", "America/Chicago", "America/Los_Angeles"
 
 
-def _run(zone: str | None, first: str | None, last: str | None = None, table: str = "t") -> dict:
-    return {"table": table, "zone": zone, "first": first, "last": last or first, "rows": 1}
+def _run(
+    zone: str | None, first: str | None, last: str | None = None, table: str = "t"
+) -> list[tuple[datetime | None, str | None]]:
+    """Records of one table: one at first and one at last (the table name is not read)."""
+    if first is None:
+        return [(None, zone)]
+    return [(_t(first), zone), (_t(last or first), zone)]
+
+
+def _spans(*runs: list[tuple[datetime | None, str | None]]) -> list[dict[str, str]] | None:
+    return zone_spans([p for r in runs for p in r])
 
 
 def _t(s: str) -> datetime:
@@ -26,10 +35,10 @@ def _t(s: str) -> datetime:
 
 
 def test_two_zones_give_two_spans_and_the_change_stays_unknown() -> None:
-    spans = zone_spans(
-        [_run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"),
-         _run(CHI, "2024-03-03T00:00:00Z", "2024-03-04T00:00:00Z")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"),
+        _run(CHI, "2024-03-03T00:00:00Z", "2024-03-04T00:00:00Z"),
+    )
     assert spans == [
         {"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-02T00:00:00Z"},
         {"zone": CHI, "from": "2024-03-03T00:00:00Z", "to": "2024-03-04T00:00:00Z"},
@@ -42,10 +51,12 @@ def test_two_zones_give_two_spans_and_the_change_stays_unknown() -> None:
 
 
 def test_records_of_two_tables_join_into_one_timeline() -> None:
-    spans = zone_spans(
-        [_run(NY, "2024-03-01T00:00:00Z", table="a"), _run(NY, "2024-03-02T00:00:00Z", table="b"),
-         _run(LA, "2024-03-05T00:00:00Z", table="a"), _run(LA, "2024-03-06T00:00:00Z", table="b")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(NY, "2024-03-01T00:00:00Z", table="a"),
+        _run(NY, "2024-03-02T00:00:00Z", table="b"),
+        _run(LA, "2024-03-05T00:00:00Z", table="a"),
+        _run(LA, "2024-03-06T00:00:00Z", table="b"),
+    )
     assert [(s["zone"], s["from"][:10], s["to"][:10]) for s in spans] == [
         (NY, "2024-03-01", "2024-03-02"),
         (LA, "2024-03-05", "2024-03-06"),
@@ -53,15 +64,16 @@ def test_records_of_two_tables_join_into_one_timeline() -> None:
 
 
 def test_a_daylight_saving_change_is_no_zone_change() -> None:
-    spans = zone_spans([_run(NY, "2024-03-09T12:00:00Z", "2024-03-11T12:00:00Z")])
+    spans = _spans(_run(NY, "2024-03-09T12:00:00Z", "2024-03-11T12:00:00Z"))
     assert spans == [{"zone": NY, "from": "2024-03-09T12:00:00Z", "to": "2024-03-11T12:00:00Z"}]
 
 
 def test_tables_that_disagree_at_one_instant_cut_the_timeline_there() -> None:
-    spans = zone_spans(
-        [_run(NY, "2024-03-01T00:00:00Z", "2024-03-03T00:00:00Z", table="a"),
-         _run(CHI, "2024-03-02T00:00:00Z", table="b"), _run(NY, "2024-03-02T00:00:00Z", table="c")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(NY, "2024-03-01T00:00:00Z", "2024-03-03T00:00:00Z", table="a"),
+        _run(CHI, "2024-03-02T00:00:00Z", table="b"),
+        _run(NY, "2024-03-02T00:00:00Z", table="c"),
+    )
     # 03-01 and 03-03 are New York, 03-02 is both: nothing between them is known
     assert spans == [
         {"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-01T00:00:00Z"},
@@ -71,20 +83,21 @@ def test_tables_that_disagree_at_one_instant_cut_the_timeline_there() -> None:
 
 def test_another_tables_zone_inside_a_run_cuts_it() -> None:
     # Table a says New York on 03-01 and 03-05 (one run); table b says Chicago on 03-03.
-    spans = zone_spans(
-        [_run(NY, "2024-03-01T00:00:00Z", "2024-03-05T00:00:00Z", table="a"),
-         _run(CHI, "2024-03-03T00:00:00Z", table="b")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(NY, "2024-03-01T00:00:00Z", "2024-03-05T00:00:00Z", table="a"),
+        _run(CHI, "2024-03-03T00:00:00Z", table="b"),
+    )
     assert span_zone(spans, _t("2024-03-02T00:00:00Z")) is None
     assert span_zone(spans, _t("2024-03-03T00:00:00Z")) == CHI
     assert span_zone(spans, _t("2024-03-04T00:00:00Z")) is None
 
 
 def test_a_dated_value_that_could_not_be_used_cuts_the_spans_beside_it() -> None:
-    spans = zone_spans(
-        [_run(NY, "2024-03-01T00:00:00Z"), _run(None, "2024-03-02T00:00:00Z"),
-         _run(NY, "2024-03-03T00:00:00Z")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(NY, "2024-03-01T00:00:00Z"),
+        _run(None, "2024-03-02T00:00:00Z"),
+        _run(NY, "2024-03-03T00:00:00Z"),
+    )
     assert span_zone(spans, _t("2024-03-01T00:00:00Z")) == NY
     assert span_zone(spans, _t("2024-03-01T12:00:00Z")) is None
     assert span_zone(spans, _t("2024-03-02T12:00:00Z")) is None
@@ -93,27 +106,51 @@ def test_a_dated_value_that_could_not_be_used_cuts_the_spans_beside_it() -> None
 
 def test_an_undated_value_that_could_not_be_used_gives_no_timeline() -> None:
     # It may be a zone at any moment, so no span can be trusted.
-    assert zone_spans([_run(NY, "2024-03-01T00:00:00Z"), _run(None, None)]) is None
+    assert _spans(_run(NY, "2024-03-01T00:00:00Z"), _run(None, None)) is None
 
 
 def test_undated_names_are_never_placed_in_time() -> None:
-    spans = zone_spans([_run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"), _run(CHI, None)])
+    spans = _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"), _run(CHI, None))
     assert spans == [{"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-02T00:00:00Z"}]
-    assert zone_spans([_run(CHI, None)]) is None
+    assert _spans(_run(CHI, None)) is None
 
 
 def test_two_names_of_one_clock_keep_the_span_whole() -> None:
     kol, cal = "Asia/Kolkata", "Asia/Calcutta"
-    spans = zone_spans(
-        [_run(kol, "2024-03-01T00:00:00Z"), _run(cal, "2024-03-02T00:00:00Z"),
-         _run(kol, "2024-03-03T00:00:00Z")]
-    )  # fmt: skip
+    spans = _spans(
+        _run(kol, "2024-03-01T00:00:00Z"),
+        _run(cal, "2024-03-02T00:00:00Z"),
+        _run(kol, "2024-03-03T00:00:00Z"),
+    )
     for t in ("01T00", "01T12", "02T00", "02T12", "03T00"):
         assert span_zone(spans, _t(f"2024-03-{t}:00:00Z")) in {kol, cal}
 
 
+def test_every_record_is_a_point_not_only_a_runs_ends() -> None:
+    # Claude review on #336: table a recorded New York on 03-01, 03-05 and 03-10; table b
+    # Chicago on 03-03 and 03-07. New York on 03-05 must cut Chicago's records apart.
+    pts = [(_t(f"2024-03-{d}T00:00:00Z"), NY) for d in ("01", "05", "10")]
+    pts += [(_t(f"2024-03-{d}T00:00:00Z"), CHI) for d in ("03", "07")]
+    spans = zone_spans(pts)
+    assert span_zone(spans, _t("2024-03-05T00:00:00Z")) == NY
+    for d in ("04", "06"):
+        assert span_zone(spans, _t(f"2024-03-{d}T00:00:00Z")) is None
+
+
+def test_names_of_one_clock_a_century_apart_are_not_joined() -> None:
+    # a bad time next to a good one: no hour-by-hour walk over centuries (Claude review on #336)
+    spans = _spans(
+        _run("Asia/Kolkata", "1900-01-01T00:00:00Z"), _run("Asia/Calcutta", "2024-03-01T00:00:00Z")
+    )
+    assert span_zone(spans, _t("1990-01-01T00:00:00Z")) is None
+
+
+def test_records_that_disagree_at_their_only_instant_give_no_span() -> None:
+    assert _spans(_run(NY, "2024-03-01T00:00:00Z"), _run(CHI, "2024-03-01T00:00:00Z")) == []
+
+
 def test_fractional_seconds_order_by_time_not_by_text() -> None:
-    spans = zone_spans([_run(NY, "2024-03-01T00:00:00Z", "2024-03-01T00:00:00.500000Z")])
+    spans = _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-01T00:00:00.500000Z"))
     assert span_zone(spans, _t("2024-03-01T00:00:00.250000Z")) == NY
 
 
@@ -182,6 +219,31 @@ def test_an_experts_one_zone_never_fills_a_travelling_phones_gaps(tmp_path: Path
     at = zone_reader(conn)
     assert at(dev, _t("2024-03-04T00:00:00Z")) is None
     assert at(dev, _t("2024-03-02T00:00:00Z")) == NY
+
+
+def test_a_phone_with_two_zones_and_no_span_is_read_in_none(tmp_path: Path) -> None:
+    # Claude review on #336: [] spans must not let an expert's one zone fill every instant.
+    from core.review import actions
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T12:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T12:00:00Z", "Timezone": CHI})
+    conn, device = _import(tmp_path, lv)
+    assert device["zone_spans"] == []
+    (dev,) = conn.execute("SELECT id FROM devices").fetchone()
+    actions.set_device_zone(conn, dev, LA, "expert:test")
+    assert zone_reader(conn)(dev, _t("2024-03-01T12:00:00Z")) is None
+    s = coverage.summary(conn, "p")
+    assert s is not None and "leapp_zone_spans" in {i.code for i in s.items}
+
+
+def test_a_one_name_phone_with_a_clash_gets_no_spans(tmp_path: Path) -> None:
+    lv = Lava(leapp="iLEAPP")
+    for at, sec in (("2024-01-10T12:00:00Z", "-18000"), ("2024-01-11T12:00:00Z", "-21600")):
+        lv.add("powerlogTimeZone", **{"Timestamp": at, "Time Zone Name": NY,
+                                      "Seconds From GMT (as stored)": sec})  # fmt: skip
+    _conn, device = _import(tmp_path, lv)
+    assert "zone_spans" not in device
 
 
 def test_a_one_zone_phone_reads_its_zone_at_every_instant(tmp_path: Path) -> None:
