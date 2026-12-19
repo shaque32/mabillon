@@ -14,7 +14,7 @@
   learn every zone source (2026-12-19).
 - Where: PR #336 (holds until the validation-v6 tag)
 - Verified: tests/test_zone_sources.py (11 synthetic LAVA cases: each new source, disagreement,
-  bug report with no zone, offset clash, runs); tests/test_zone_spans.py (15: two zones, two
+  bug report with no zone, offset clash, runs, and the Claude review cases); tests/test_zone_spans.py (two zones, two
   tables joined, daylight time, same-instant disagreement, a zone inside another table's run,
   unusable dated and undated values, undated names, one clock under two names, fractional
   seconds, a travelling synthetic Android, the reader with and without an expert's zone); tests/test_leapp.py, test_zone_same_clock.py,
@@ -26,7 +26,11 @@
   the timeline and claim windows still read only the phone's one zone, so a travelling phone's
   timed claims stay untested; moving them to `zone_reader` is the next PR (plan
   baker/plans/zones-and-copies.md). The spans assume the phone stayed in one zone between two
-  records of that zone (a trip there and back between them is not seen).
+  records of that zone up to 31 days apart (a chosen bound, not measured; a trip there and back
+  between them is not seen). An undated name no dated record names (such as an iPhone's Last
+  Bootstrap Timezone) gives no spans at all. A powerlog offset may match the zone within an
+  hour of the row, for rows logged at a daylight-time change. A malformed zone table is listed
+  and the phone then gets no zone; its records still import.
 - Affects: capabilities (more phones get their recorded zone; a clashing phone gets none)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.3.2 to 0.3.3
   (add "0.3.3 #336" to its version list) and after "the Android zone is read from ALEAPP battery

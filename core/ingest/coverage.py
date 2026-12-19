@@ -358,6 +358,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
     items: list[CoverageItem] = []
     clashes = device.get("zone_offset_clashes") or {}
     unread = device.get("zones_not_read") or {}
+    failed = device.get("zone_tables_not_read") or {}
     if len(seen) > 1:
         items.append(
             CoverageItem(
@@ -373,7 +374,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         )
-    elif not clashes and not unread:
+    elif not clashes and not unread and not failed:
         items.append(
             CoverageItem(
                 "attention",
@@ -434,6 +435,20 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     _t(
                         "The phone recorded time zone values that are not zone names this "
                         f"reader knows, so no zone was set: {values}.{read}{fix}"
+                    ),
+                ),
+            )
+        )
+    if failed:
+        tables = "; ".join(f"{t} ({why})" for t, why in sorted(failed.items()))
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_zone_table_not_read",
+                (
+                    _t(
+                        "A table that records the phone's time zone could not be read, and it "
+                        f"may hold another zone, so no zone was set: {tables}.{read}{fix}"
                     ),
                 ),
             )

@@ -109,10 +109,27 @@ def test_an_undated_value_that_could_not_be_used_gives_no_timeline() -> None:
     assert _spans(_run(NY, "2024-03-01T00:00:00Z"), _run(None, None)) is None
 
 
-def test_undated_names_are_never_placed_in_time() -> None:
-    spans = _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"), _run(CHI, None))
+def test_an_undated_name_also_dated_is_never_placed_in_time() -> None:
+    spans = _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-02T00:00:00Z"), _run(NY, None))
     assert spans == [{"zone": NY, "from": "2024-03-01T00:00:00Z", "to": "2024-03-02T00:00:00Z"}]
     assert _spans(_run(CHI, None)) is None
+
+
+def test_an_undated_name_no_dated_record_names_gives_no_timeline() -> None:
+    # Claude review on #336: an undated Chicago (iOS Last Bootstrap Timezone) may have been the
+    # zone inside New York's span, so no span is trusted.
+    assert _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-10T00:00:00Z"), _run(CHI, None)) is None
+
+
+def test_one_name_far_apart_is_not_joined() -> None:
+    # a battery row at epoch 0 beside real 2024 rows (Claude review on #336), and two records
+    # more than 31 days apart
+    spans = _spans(_run(NY, "1970-01-01T00:00:00Z"), _run(NY, "2024-03-01T00:00:00Z"))
+    assert span_zone(spans, _t("1999-01-01T00:00:00Z")) is None
+    spans = _spans(_run(NY, "2024-01-01T00:00:00Z"), _run(NY, "2024-02-02T00:00:00Z"))
+    assert span_zone(spans, _t("2024-01-15T00:00:00Z")) is None
+    spans = _spans(_run(NY, "2024-01-01T00:00:00Z"), _run(NY, "2024-01-31T00:00:00Z"))
+    assert span_zone(spans, _t("2024-01-15T00:00:00Z")) == NY
 
 
 def test_two_names_of_one_clock_keep_the_span_whole() -> None:
@@ -137,7 +154,7 @@ def test_every_record_is_a_point_not_only_a_runs_ends() -> None:
         assert span_zone(spans, _t(f"2024-03-{d}T00:00:00Z")) is None
 
 
-def test_names_of_one_clock_a_century_apart_are_not_joined() -> None:
+def test_names_of_one_clock_far_apart_are_not_joined() -> None:
     # a bad time next to a good one: no hour-by-hour walk over centuries (Claude review on #336)
     spans = _spans(
         _run("Asia/Kolkata", "1900-01-01T00:00:00Z"), _run("Asia/Calcutta", "2024-03-01T00:00:00Z")

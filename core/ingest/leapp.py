@@ -2068,17 +2068,16 @@ def _zone_rows(
 ) -> Iterator[tuple[str, datetime | None, str | None]]:
     """(zone text as stored, its UTC time or None, offset text or None) for each row of the
     artifact that records the phone's zone."""
-    rows = list(lava.rows(art))
     if src.prop is not None:
         # A zone takes its time only from the one time row of its own group (the report it
         # came from): a group with no name, or with two times, leaves its zones undated.
         times: dict[str, set[datetime | None]] = defaultdict(set)
         if src.time_prop is not None and src.group is not None:
-            for _rowid, r in rows:
+            for _rowid, r in lava.rows(art):
                 g = _text(r.get(src.group))
                 if g is not None and _text(r.get(src.prop[0])) == src.time_prop:
                     times[g].add(_text_utc(r.get(src.prop[1])))
-        for _rowid, r in rows:
+        for _rowid, r in lava.rows(art):
             if _text(r.get(src.prop[0])) != src.prop_name:
                 continue
             raw = _text(r.get(src.prop[1]))
@@ -2088,7 +2087,7 @@ def _zone_rows(
             at = times.get(g, set()) if g is not None else set()
             yield raw, (next(iter(at)) if len(at) == 1 else None), None
         return
-    for _rowid, r in rows:
+    for _rowid, r in lava.rows(art):
         raw = _text(r.get(src.zone))
         if raw is None:
             continue
@@ -2103,7 +2102,8 @@ def _zone_rows(
 
 def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
     """True when the row states a whole number of seconds from UTC (written as an integer or a
-    whole real, "-18000" or "-18000.0") that the named zone does not have at the row's time. A
+    whole real, "-18000" or "-18000.0") that the named zone has neither at the row's time nor
+    within an hour of it. A
     row with no time, an offset that is not a whole number, or a time at the calendar's edge
     (where no offset can be computed) is not checked."""
     if when is None or stated is None:
@@ -2114,10 +2114,14 @@ def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> boo
         return False
     if not math.isfinite(seconds) or seconds != int(seconds):
         return False
+    # The zone's offset at the row's time or within an hour of it: a row logged as the clock
+    # changed for daylight time may state the offset of either side (Claude review on #336).
     try:
-        return when.astimezone(ZoneInfo(name)).utcoffset() != timedelta(seconds=int(seconds))
+        z = ZoneInfo(name)
+        had = {(when + timedelta(hours=h)).astimezone(z).utcoffset() for h in (-1, 0, 1)}
     except (OverflowError, ValueError):
         return False
+    return timedelta(seconds=int(seconds)) not in had
 
 
 def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dict[str, Any]]:
@@ -2156,13 +2160,23 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     zones: dict[str, dict[str, Any]] = {}
     invalid: Counter[str] = Counter()
     clashes: Counter[str] = Counter()
-    found: list[tuple[str, str, datetime | None]] = []
+    tables_failed: dict[str, str] = {}
+    found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
     for art in lava.artifacts:
         src = ZONE_SOURCES.get((lava.leapp_name, art.key))
         if src is not None:
-            for raw, when, stated in _zone_rows(lava, art, src):
+            # A zone table that cannot be read is listed and may hold another zone, so the
+            # phone then gets no zone; the import of its records goes on (Claude review on
+            # #336).
+            try:
+                zone_rows = list(_zone_rows(lava, art, src))
+            except (sqlite3.DatabaseError, ValueError) as e:
+                tables_failed[art.table] = str(e)
+                found.append((art.table, None, None))
+                zone_rows = []
+            for raw, when, stated in zone_rows:
                 if raw in src.no_zone:
                     continue
                 name = _zone(raw)
@@ -2200,11 +2214,14 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         os_version = f"Android {os_version}"
     device: dict[str, Any] = {
         "timezone": (
-            found_names[0] if len(found_names) == 1 and not invalid and not clashes else None
+            found_names[0]
+            if len(found_names) == 1 and not invalid and not clashes and not tables_failed
+            else None
         ),
         "zones_seen": [zones[n] for n in found_names],
         "zones_not_read": dict(invalid),
         "zone_offset_clashes": dict(clashes),
+        "zone_tables_not_read": tables_failed,
         "zone_runs": _zone_runs(found),
         "os_version": os_version,
         "os_version_table": os_from,
@@ -2236,6 +2253,7 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
         or len(names) < 2
         or device["zones_not_read"]
         or device.get("zone_offset_clashes")
+        or device.get("zone_tables_not_read")
     ):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]

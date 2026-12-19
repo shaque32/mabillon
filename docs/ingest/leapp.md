@@ -324,9 +324,13 @@ is not read either, since its parser does not state its form.
 A powerlog row whose name does not have the offset the phone stated beside it at that time is a
 clash (0.3.3): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
 attention item lists it (`leapp_timezone_offset_clash`), since either the name or the offset may
-be wrong. The name still counts among the zones the phone recorded. An offset written as a whole
-real ("-18000.0") is checked like an integer; one that is not a whole number, or a row at the
-calendar's edge, is not checked. A bug report's zone takes the time of its own report (the
+be wrong. The name still counts among the zones the phone recorded. The offset may be the zone's
+at the row's time or within an hour of it (a row logged as the clock changed for daylight time).
+An offset written as a whole real ("-18000.0") is checked like an integer; one that is not a
+whole number, or a row at the calendar's edge, is not checked. A zone table that cannot be read
+(a malformed table) is listed (`leapp.device.zone_tables_not_read`,
+`leapp_zone_table_not_read`); it may hold another zone, so the phone gets no zone, and its
+messages, calls and contacts still import. A bug report's zone takes the time of its own report (the
 `Source File` column); a report with no name, or with two times, leaves its zone undated.
 `leapp.device.zone_runs` lists each table's zones in time order, cut where the zone changes
 (table, zone, first, last, rows; undated rows as one run per table and zone; a zone of null is a
@@ -373,9 +377,12 @@ neighbours that differ, the change happened at an instant the phone did not reco
 stretch is in no span. A point where tables disagree at the same instant, or where a value could
 not be used (a name this reader does not know, a powerlog clash), is in no span and cuts the
 spans beside it. Before the first point and after the last nothing is known: a phone known to
-change zone is never read in a zone outside what it recorded. Two names more than 100 years apart
-are never joined. An undated value that could not be used gives no spans at all (it may be a zone
-at any moment); undated names are listed, never placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
+change zone is never read in a zone outside what it recorded. Two neighbouring records more than
+31 days apart are never joined (a chosen bound, not a measured one: a long stretch with no zone
+record may hide a trip, and a record dated decades off is a bad time). An undated value that
+could not be used, an undated name that no dated record names, or a zone table that could not
+be read gives no spans at all (each may be the zone at any moment); an undated name a dated
+record also names is listed, never placed in time. `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
 recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
 fills them), else the expert's zone. The coverage page lists the spans
 (`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read

@@ -225,3 +225,45 @@ def test_unusable_rows_in_a_row_are_one_run(tmp_path: Path) -> None:
         {"table": "turbo_battery", "zone": None, "first": "2024-03-01T00:00:00Z",
          "last": "2024-03-03T00:00:00Z", "rows": 3},
     ]  # fmt: skip
+
+
+def test_a_powerlog_row_at_a_daylight_time_change_may_state_either_sides_offset(
+    tmp_path: Path,
+) -> None:
+    # New York moved from -18000 to -14400 at 2024-03-10T07:00:00Z (Claude review on #336)
+    lv = Lava(leapp="iLEAPP")
+    _powerlog(lv, "2024-03-10T07:00:05Z", NY, "-18000")
+    _powerlog(lv, "2024-03-10T06:59:55Z", NY, "-14400")
+    _powerlog(lv, "2024-03-20T12:00:00Z", NY, "-14400")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zone_offset_clashes"] == {}
+
+
+def test_a_zone_table_that_cannot_be_read_is_listed_and_the_records_still_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3 as sq
+
+    from core.ingest import leapp
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("Turbo_Bluetooth", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("get_sms_mms", **{"Date": "2024-03-01T12:00:00Z", "Type": "Received",
+                             "Address": "+19195550100", "Body": "hi", "MSG ID": "1",
+                             "Thread ID": "1"})  # fmt: skip
+    real = leapp.Lava.rows
+
+    def rows(self, art):  # noqa: ANN001, ANN202
+        if art.key == "Turbo_Bluetooth":
+            raise sq.DatabaseError("database disk image is malformed")
+        return real(self, art)
+
+    monkeypatch.setattr(leapp.Lava, "rows", rows)
+    conn, device = _import(tmp_path, lv)
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone() == (1,)
+    assert _zone(conn) is None
+    assert device["zone_tables_not_read"] == {"turbo_bluetooth": "database disk image is malformed"}
+    assert "leapp_zone_table_not_read" in _codes(conn)
+    assert "leapp_no_timezone" not in _codes(conn)

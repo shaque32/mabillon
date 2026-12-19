@@ -193,17 +193,19 @@ def _iso(t: datetime) -> str:
     return t.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-# The longest gap between two records that same_clock is asked to join (as leapp._one_clock):
-# a longer one holds a bad time, not a stretch to read zones over.
-_LONGEST_GAP = timedelta(days=100 * 366)
+# The longest gap between two neighbouring zone records that a span joins. A phone known to
+# change zone may have changed and changed back in a long stretch with no zone record, and a
+# record dated decades off (an epoch 0) is a bad time, not a stretch to read zones over. 31 days
+# is a chosen bound, not a measured one; a longer gap leaves its stretch unknown.
+_LONGEST_GAP = timedelta(days=31)
 
 
 def _one_clock_between(a: str, b: str, start: datetime, end: datetime) -> bool:
     """True when zone names a and b are the same name, or one clock from start to end."""
-    if a == b:
-        return True
     if end - start > _LONGEST_GAP:
         return False
+    if a == b:
+        return True
     try:
         return same_clock([a, b], start, end)
     except (OverflowError, ValueError):  # a time at the calendar's edge
@@ -228,18 +230,26 @@ def zone_spans(
     first point and after the last nothing is known either: a phone known to change zone is
     never read in a zone outside what it recorded.
 
-    None when no timeline can be made: a value that could not be used and has no time (it may be
-    a zone at any moment), or no dated point at all. Undated names are never placed in time.
+    None when no timeline can be made: a value that could not be used and has no time, or an
+    undated name that no dated record names (either may be the zone at any moment), or no dated
+    point at all. Undated names that a dated record also names are never placed in time.
     Spans are (zone, from, to) with UTC times, both ends included, in time order; a span of one
     point has from == to."""
     at: dict[datetime, set[str | None]] = {}
+    undated: set[str] = set()
     for when, zone in points:
         if when is None:
             if zone is None:
                 return None
+            undated.add(zone)
             continue
         at.setdefault(when.astimezone(UTC), set()).add(zone)
     if not at:
+        return None
+    # An undated name that is none of the dated ones may have been the zone at any moment,
+    # inside any span, so no span can be trusted (Claude review on #336). One clock under two
+    # names is not looked for here: an undated time has no span to compare offsets over.
+    if undated - {z for zs in at.values() for z in zs}:
         return None
     times = sorted(at)
     zone_of = [next(iter(at[t])) if len(at[t]) == 1 else None for t in times]
