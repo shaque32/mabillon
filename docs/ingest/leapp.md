@@ -378,7 +378,12 @@ names the table, the zone names it read and how many values were missing or unkn
 `zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
 reads the log, and the log never joins the several-names check below. When it gives the zone,
 `zones_seen` holds its one entry (rows, first and last time, table). Since 0.3.4 a log naming one zone gives no zone either when a zone table could not be
-read or a zone change was logged (diagnostics logd): either may be another zone.
+read or a zone change was logged (diagnostics logd): either may be another zone; the log is then
+kept with why (`zone_change_log.not_used_because`) and said on the coverage page. Beside zone
+names the tables recorded, a log naming only that one zone changes nothing; any other log row is
+a change of zone at its time, counted and cut like a logd line (`zone_changes_logged`, with the
+tables it came from), so the phone gets no one zone and its spans never run over a trip the log
+records. A phone whose tables name no zone and whose log names several gets empty spans.
 
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
@@ -414,9 +419,10 @@ spans beside it. Before the first point and after the last nothing is known: a p
 change zone is never read in a zone outside what it recorded. Two neighbouring records more than
 31 days apart are never joined (a chosen bound, not a measured one: a long stretch with no zone
 record may hide a trip, and a record dated decades off is a bad time). An undated value that
-could not be used, an undated zone change line, an undated name that no dated record names, or a
-zone table that could not be read gives no spans at all (each may be the zone at any moment); an undated name a dated
-record also names is listed, never placed in time. Why a phone has no spans is kept
+could not be used, an undated zone change line, an undated name (unless every dated record
+names that one zone), or a zone table that could not be read gives no spans at all (each may
+be the zone at any moment, inside another zone's stretch); an undated name that is the one zone
+every dated record names is listed, never placed in time. Why a phone has no spans is kept
 (`leapp.device.zone_spans_none_because`) and said on the coverage page. A phone that recorded
 one zone name beside a clash, a value that could not be read or a table that could not be read
 is not known to have changed zone: it gets no spans, and a zone the expert gives for it is read

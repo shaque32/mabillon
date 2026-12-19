@@ -6,7 +6,10 @@
   diagnostics logd "Time zone changed" lines cut spans and leave even a one-name phone with no
   one zone (it may have moved to a zone no table names); an undated change line gives no spans. A powerlog row on the log's
   uncorrected clock (no time-offset entry) is undated. Samsung's zone change log (#337, 0.3.3)
-  now gives no zone when a zone table could not be read or a zone change was logged. A powerlog name
+  now gives no zone when a zone table could not be read or a zone change was logged (kept with
+  why), and beside zones the tables recorded its rows of any other zone are changes that cut the
+  spans and leave no one zone (before, a phone with table zones never read the log). An undated
+  name gives no spans unless it is the one zone every dated record names. A powerlog name
   beside a stated offset that zone does not have at that time is a clash: the phone gets no
   zone and an attention item lists it. Each table's zones are kept in time order
   (`leapp.device.zone_runs`). A phone with no one zone gets `leapp.device.zone_spans`: the

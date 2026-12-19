@@ -11,7 +11,7 @@ from typing import Any
 from core.db import apply_schema
 from core.ingest import coverage
 from core.ingest.leapp import LeappImporter
-from core.zones import span_zone, zone_reader, zone_spans
+from core.zones import no_spans_reason, span_zone, zone_reader, zone_spans
 from eval.synthetic.leapp import Lava
 
 NY, CHI, LA = "America/New_York", "America/Chicago", "America/Los_Angeles"
@@ -119,6 +119,18 @@ def test_an_undated_name_no_dated_record_names_gives_no_timeline() -> None:
     # Claude review on #336: an undated Chicago (iOS Last Bootstrap Timezone) may have been the
     # zone inside New York's span, so no span is trusted.
     assert _spans(_run(NY, "2024-03-01T00:00:00Z", "2024-03-10T00:00:00Z"), _run(CHI, None)) is None
+
+
+def test_an_undated_name_of_one_of_several_dated_zones_gives_no_timeline() -> None:
+    # Claude review on #336: an undated New York may come from inside Chicago's span
+    runs = (
+        _run(NY, "2024-03-01T00:00:00Z", "2024-03-03T00:00:00Z"),
+        _run(CHI, "2024-03-05T00:00:00Z", "2024-03-08T00:00:00Z"),
+        _run(NY, None),
+    )
+    assert _spans(*runs) is None
+    pts = [p for r in runs for p in r]
+    assert no_spans_reason(pts) == {"why": "undated_name", "names": [NY]}
 
 
 def test_one_name_far_apart_is_not_joined() -> None:
@@ -292,7 +304,7 @@ def test_why_a_two_zone_phone_has_no_spans_is_kept(tmp_path: Path) -> None:
     conn, device = _import(tmp_path, lv)
     assert device["zone_spans"] == []
     assert device["zone_spans_none_because"] == {
-        "why": "undated_other_name",
+        "why": "undated_name",
         "names": ["Europe/London"],
     }
     s = coverage.summary(conn, "p")

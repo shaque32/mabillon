@@ -2257,6 +2257,22 @@ def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, 
     return found, None
 
 
+def _change_log_rows(lava: Lava) -> Iterator[tuple[str, datetime | None, str | None, str | None]]:
+    """(table, UTC time or None, zone changed from, zone changed to) for every row of the
+    phone's zone change logs (ZONE_CHANGE_LOGS); a name `_zone` cannot read is None."""
+    for art in lava.artifacts:
+        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if src is None:
+            continue
+        for _rowid, r in lava.rows(art):
+            yield (
+                art.table,
+                _time(r.get(src[0])).utc,
+                _zone(_text(r.get(src[1]))),
+                _zone(_text(r.get(src[2]))),
+            )
+
+
 def device_facts(lava: Lava) -> dict[str, Any]:
     """The phone's time zone and OS as LEAPP's device tables state them. The zone is set only
     when every zone the phone recorded is the same one; a phone that recorded two or more gets
@@ -2270,6 +2286,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     tables_failed: dict[str, str] = {}
     cuts: list[datetime] = []
     cuts_undated = 0
+    cut_tables: set[str] = set()
     found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
@@ -2298,6 +2315,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if raw == CUT:
                     # an undated change line is a change at some unknown moment: it blocks the
                     # one zone and every span (Claude review on #336)
+                    cut_tables.add(art.table)
                     if when is not None:
                         cuts.append(when)
                     else:
@@ -2337,6 +2355,18 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             tables_failed[t["name"]] = "the manifest names no table for it"
             found.append((t["name"], None, None))
     change_log: dict[str, Any] | None = None
+    try:
+        log_rows = list(_change_log_rows(lava))
+    except (*db_errors.DatabaseError, ValueError) as e:
+        tables_failed["zone change log"] = str(e)
+        found.append(("zone change log", None, None))
+        log_rows = []
+    log_names = {n for _t, _w, *names in log_rows for n in names}
+    # A log whose every value reads as one zone, the one the zone tables name (or with no zone
+    # table naming any), says no more than that zone; any other log row is a change of zone at
+    # its time, cut like a logd line, so a travelling phone's spans never run over a trip its
+    # log records (Claude review on #336).
+    one_zone_log = len(log_names) == 1 and None not in log_names
     if not zones and not invalid:
         # no zone source recorded any value: a change log that names one zone only gives it,
         # unless a zone table could not be read or a zone change was logged (either may be
@@ -2344,6 +2374,30 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         logged, change_log = _zone_from_change_log(lava)
         if logged is not None and not tables_failed and not cuts and not cuts_undated:
             zones[logged["zone"]] = logged
+        elif logged is not None:
+            # kept, with why it set no zone, for the coverage page and the validation driver
+            change_log = {
+                "tables": logged["tables"],
+                "rows": logged["rows"],
+                "zones": [logged["zone"]],
+                "values_not_read": 0,
+                "not_used_because": (
+                    "a zone table could not be read"
+                    if tables_failed
+                    else "a zone change was logged"
+                ),
+            }
+    # A phone with no zone table naming a zone and a log that names more than one zone already
+    # has the log's own notice (zone_change_log); it is cut nowhere, but still gets spans [] below.
+    log_changed = bool(log_rows) and not (one_zone_log and (not zones or set(zones) == log_names))
+    if log_changed and zones:
+        for table, when, *_names in log_rows:
+            if when is not None:
+                cuts.append(when)
+            else:
+                cuts_undated += 1
+            cut_tables.add(table)
+            found.append((table, None, when))
     found_names = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
@@ -2364,9 +2418,10 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         "zones_not_read": dict(invalid),
         "zone_offset_clashes": dict(clashes),
         "zone_tables_not_read": tables_failed,
-        # dated lines saying the zone changed, naming no zone (diagnostics logd)
+        # lines saying the zone changed (diagnostics logd, or a zone change log's rows)
         "zone_changes_logged": (
             {
+                "tables": sorted(cut_tables),
                 "count": len(cuts) + cuts_undated,
                 "undated": cuts_undated,
                 "first": _iso(min(cuts)) if cuts else None,
@@ -2379,7 +2434,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         "os_version": os_version,
         "os_version_table": os_from,
     }
-    if len(found_names) > 1 or cuts or cuts_undated:
+    if len(found_names) > 1 or cuts or cuts_undated or log_changed:
         # A phone that recorded two or more zones, or that logged a zone change,
         # changed zone (or recorded one clock under two names, which _one_clock settles
         # later): the spans it is known to have kept one zone in, from every dated row. []

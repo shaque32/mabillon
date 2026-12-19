@@ -2438,3 +2438,52 @@ def test_a_leapp_phone_whose_zone_change_log_names_two_zones_gets_no_one_zone(tm
             ["--phone", f"log={pkg}", "--claims", claims, "--out", str(tmp_path / "out"),
              "--fake", "--definitions", str(_defs(tmp_path, defs))]
         )  # fmt: skip
+
+
+def test_a_given_zone_must_match_a_zone_change_log_that_set_no_zone(tmp_path):
+    # Claude review on #336: a log naming one zone, unused because a zone table could not be
+    # read, still names the phone's zone; a given zone must say the same.
+    from eval.synthetic.leapp import Lava
+
+    lv = Lava(leapp="ALEAPP")
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T15:00:00Z",
+            "Partner": "+19195550111",
+            "Phone Account Address": "+19195550100",
+            "Raw Call Type (as stored)": "1",
+            "Duration in Secs": "5",
+        },
+    )
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+                                            "Previous Timezone": "America/Chicago",
+                                            "New Timezone": "America/Chicago"})  # fmt: skip
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/Chicago"})
+    pkg = lv.write_zip(tmp_path / "log.zip")
+    # the Turbo table without its Timezone column: a zone table that could not be read
+    import sqlite3
+    import zipfile
+
+    work = tmp_path / "w"
+    with zipfile.ZipFile(pkg) as z:
+        z.extractall(work)
+    db = next(work.rglob("*.db"))
+    with sqlite3.connect(db) as c:
+        table = next(
+            n for (n,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            if n.lower() == "turbo_battery"
+        )  # fmt: skip
+        c.execute(f'ALTER TABLE "{table}" DROP COLUMN "Timezone"')
+    pkg2 = tmp_path / "log2.zip"
+    with zipfile.ZipFile(pkg2, "w") as z:
+        for f in work.rglob("*"):
+            if f.is_file():
+                z.write(f, f.relative_to(work))
+    claims = str(_claims(tmp_path, TWO[:1]))
+    defs = {"phones": {"log": PHONES["item1"]}, "phone_time_zone": "Asia/Tokyo"}
+    with pytest.raises(SystemExit, match="zone change log names the zone America/Chicago"):
+        hickman_run.main(
+            ["--phone", f"log={pkg2}", "--claims", claims, "--out", str(tmp_path / "out"),
+             "--fake", "--definitions", str(_defs(tmp_path, defs))]
+        )  # fmt: skip

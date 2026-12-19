@@ -233,7 +233,9 @@ def zone_spans(
 
     None when no timeline can be made: a value that could not be used and has no time, or an
     undated name that no dated record names (either may be the zone at any moment), or no dated
-    point at all. Undated names that a dated record also names are never placed in time.
+    point at all; or an undated name that is not the one zone every dated record names (it may
+    fall inside another zone's span). An undated name that is that one zone is never placed in
+    time.
     Spans are (zone, from, to) with UTC times, both ends included, in time order; a span of one
     point has from == to."""
     at: dict[datetime, set[str | None]] = {}
@@ -247,10 +249,12 @@ def zone_spans(
         at.setdefault(when.astimezone(UTC), set()).add(zone)
     if not at:
         return None
-    # An undated name that is none of the dated ones may have been the zone at any moment,
-    # inside any span, so no span can be trusted (Claude review on #336). One clock under two
-    # names is not looked for here: an undated time has no span to compare offsets over.
-    if undated - {z for zs in at.values() for z in zs}:
+    # An undated name may have been the zone at any moment, inside any span. It changes no span
+    # only when it is the one zone every dated record names; any other undated name (one no
+    # dated record names, or one of several dated zones, which may fall inside another's span)
+    # leaves no span trusted (Claude review on #336). One clock under two names is not looked
+    # for here: an undated time has no span to compare offsets over.
+    if _undated_names_unplaced(undated, at):
         return None
     times = sorted(at)
     zone_of = [next(iter(at[t])) if len(at[t]) == 1 else None for t in times]
@@ -270,19 +274,31 @@ def zone_spans(
     return [{"zone": z, "from": _iso(a), "to": _iso(b)} for z, a, b in spans]
 
 
+def _undated_names_unplaced(undated: set[str], at: dict[datetime, set[str | None]]) -> list[str]:
+    """The undated names that may fall inside a span of another zone: all of them unless every
+    dated record names one zone and they are that zone."""
+    dated = {z for zs in at.values() for z in zs if z is not None}
+    if len(dated) == 1:
+        return sorted(undated - dated)
+    return sorted(undated)
+
+
 def no_spans_reason(points: Iterable[tuple[datetime | None, str | None]]) -> dict[str, Any]:
     """Why zone_spans gives no timeline for these points, for the coverage page: {"why":
     "unusable_undated"} (a value or table that could not be used, with no time), {"why":
-    "undated_other_name", "names": [...]} (names recorded with no time that no dated record
-    names), or {"why": "no_dated"} (no dated record)."""
+    "undated_name", "names": [...]} (names recorded with no time that may fall inside another
+    zone's span), or {"why": "no_dated"} (no dated record)."""
     pts = list(points)
     if any(w is None and z is None for w, z in pts):
         return {"why": "unusable_undated"}
-    dated = {z for w, z in pts if w is not None}
-    if not dated:
+    at: dict[datetime, set[str | None]] = {}
+    for w, z in pts:
+        if w is not None:
+            at.setdefault(w, set()).add(z)
+    if not at:
         return {"why": "no_dated"}
-    other = {z for w, z in pts if w is None and z is not None and z not in dated}
-    return {"why": "undated_other_name", "names": sorted(other)}
+    undated = {z for w, z in pts if w is None and z is not None}
+    return {"why": "undated_name", "names": _undated_names_unplaced(undated, at)}
 
 
 def span_zone(spans: list[dict[str, str]], t: datetime) -> str | None:

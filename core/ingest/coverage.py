@@ -311,12 +311,12 @@ def _spans_words(device: dict[str, Any], known: str) -> str:
             "record may fall there."
         )
     why = device.get("zone_spans_none_because") or {}
-    if why.get("why") == "undated_other_name":
+    if why.get("why") == "undated_name":
         names = " and ".join(why.get("names") or [])
         return (
-            f"The phone also recorded {names} with no time, a zone none of its dated records "
-            "names, so it may have been the zone at any moment: no span of time is known in "
-            "which the phone kept one zone."
+            f"The phone also recorded {names} with no time, so it may have been the zone at any "
+            "moment, inside the stretch of another zone: no span of time is known in which the "
+            "phone kept one zone."
         )
     if why.get("why") == "unusable_undated":
         return (
@@ -326,8 +326,8 @@ def _spans_words(device: dict[str, Any], known: str) -> str:
         )
     if why.get("why") == "no_names":
         return (
-            "The phone logged a zone change, but none of its records names a zone, so no span "
-            "of time is known for any zone."
+            "The phone logged a zone change, but none of its zone tables names a zone, so no "
+            "span of time is known for any zone."
         )
     if why.get("why") == "no_dated":
         return "None of its zone records has a time, so no span of time is known for any zone."
@@ -435,8 +435,14 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     _t(
                         "The phone's zone change log ("
                         + ", ".join(log.get("tables") or [])
-                        + f") was read but set no zone: it names {named}. A log of zone "
-                        "changes gives the zone only when every value in it is the same zone." + fix
+                        + f") was read but set no zone: it names {named}. "
+                        + (
+                            f"It was not used because {log['not_used_because']}."
+                            if log.get("not_used_because")
+                            else "A log of zone changes gives the zone only when every value in "
+                            "it is the same zone."
+                        )
+                        + fix
                     ),
                 ),
             )
@@ -501,7 +507,9 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 "leapp_zone_changes_logged",
                 (
                     _t(
-                        f"The phone's diagnostics log records that its time zone changed "
+                        "The phone's logs ("
+                        + ", ".join(changes.get("tables") or [])
+                        + ") record that its time zone changed "
                         f"{_n(int(changes['count']), 'times')}"
                         + (
                             f" ({changes['first']} to {changes['last']})"
@@ -513,7 +521,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                             if changes.get("undated")
                             else ""
                         )
-                        + f", naming no zone, so no one zone was set.{read}{fix}"
+                        + f", so no one zone was set.{read}{fix}"
                     ),
                 ),
             )

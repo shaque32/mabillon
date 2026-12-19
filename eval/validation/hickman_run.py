@@ -490,6 +490,14 @@ def build(  # noqa: ANN001
                         f"--phone-zone: {ph.source_id}'s own tables name the zone {seen[0]},"
                         f" not {ph.zone}"
                     )
+                logged = change_log_zone(conn, ph.source_id)
+                if not seen and logged and resolve_zone(logged) != resolve_zone(ph.zone):
+                    # A zone change log naming one zone, not used only because a zone table
+                    # could not be read: the given zone must say the same (Claude review on #336).
+                    raise SystemExit(
+                        f"--phone-zone: {ph.source_id}'s zone change log names the zone {logged},"
+                        f" not {ph.zone}"
+                    )
                 # The examiner's statement of the zone, for a package that records none.
                 try:
                     actions.set_device_zone(conn, dev, ph.zone, ACTOR)
@@ -628,6 +636,17 @@ def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
     if len(named) > 1:
         return f"has a zone change log naming {len(named)} zones ({', '.join(named)})"
     return None
+
+
+def change_log_zone(conn, source_id: str) -> str | None:  # noqa: ANN001
+    """The one zone a LEAPP import's zone change log named when it set no zone
+    (leapp.device.zone_change_log), else None."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    named = (device.get("zone_change_log") or {}).get("zones") or []
+    return named[0] if len(named) == 1 else None
 
 
 def _one_line(value: object) -> str:

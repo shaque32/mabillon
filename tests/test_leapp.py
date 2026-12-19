@@ -2594,14 +2594,20 @@ def test_a_phone_given_its_zone_by_the_samsung_log_has_no_change_log_note(tmp_pa
 
 
 def test_a_zone_from_the_zone_tables_is_not_changed_by_the_samsung_log(tmp_path: Path) -> None:
-    # The log is read only when the phone's zone tables recorded no zone value: a phone that
-    # recorded one keeps it, and its zones_seen, exactly as before.
+    # The log gives a zone only when the phone's zone tables recorded no zone value. Beside a
+    # zone the tables recorded, a log naming only that zone changes nothing; any other log row
+    # is a change of zone at its time (#336, Claude review): the phone gets no one zone, its
+    # zones_seen stay the tables' own, and the change is listed.
     ny = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/New_York"}
-    tokyo = [("2024-03-01T00:00:00Z", "Asia/Tokyo", "Asia/Tokyo")]
+    same = [("2024-03-01T00:00:00Z", "America/New_York", "America/New_York")]
     assert (
-        _samsung_zone(tmp_path / "a", tokyo, get_battery_usage_v9=ny)[:2]
+        _samsung_zone(tmp_path / "a", same, get_battery_usage_v9=ny)[:2]
         == _samsung_zone(tmp_path / "b", [], get_battery_usage_v9=ny)[:2]
     )
+    tokyo = [("2024-03-01T00:00:00Z", "Asia/Tokyo", "Asia/Tokyo")]
+    zone, seen, codes = _samsung_zone(tmp_path / "t", tokyo, get_battery_usage_v9=ny)
+    assert (zone, [z["zone"] for z in seen]) == (None, ["America/New_York"])
+    assert "leapp_zone_changes_logged" in codes
     # a zone table that recorded a value it cannot read keeps the zone unset, log or not
     bad = {"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "-0500"}
     zone, seen, codes = _samsung_zone(tmp_path / "c", tokyo, get_battery_usage_v9=bad)

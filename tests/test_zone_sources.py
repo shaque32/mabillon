@@ -4,6 +4,8 @@ read on synthetic LAVA output only."""
 from __future__ import annotations
 
 import sqlite3
+import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -424,6 +426,7 @@ def test_a_logd_zone_change_beside_one_zone_name_sets_no_one_zone(tmp_path: Path
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) is None
     assert device["zone_changes_logged"] == {
+        "tables": ["diagnosticlogdevents"],
         "count": 1,
         "undated": 0,
         "first": "2024-03-03T00:00:00Z",
@@ -478,3 +481,58 @@ def test_a_logd_zone_change_with_no_zone_name_still_gets_empty_spans(tmp_path: P
     assert device["zone_spans"] == []
     assert device["zone_spans_none_because"] == {"why": "no_names"}
     assert "leapp_zone_spans" in _codes(conn)
+
+
+def test_a_samsung_zone_change_log_cuts_a_travelling_phones_spans(tmp_path: Path) -> None:
+    # Claude review on #336: battery Chicago on 03-01 and 03-10, the wellbeing log Chicago to
+    # Tokyo on 03-03 and back on 03-06: 03-04 is in no span, never read as Chicago.
+    from core.zones import span_zone
+
+    lv = Lava(leapp="ALEAPP")
+    for day, z in (("01", CHI), ("10", CHI), ("20", NY)):
+        lv.add("get_battery_usage_v4", **{"Timestamp": f"2024-03-{day}T00:00:00Z", "Timezone": z})
+    for day, a, b in (("03", CHI, "Asia/Tokyo"), ("06", "Asia/Tokyo", CHI)):
+        row = {"Timestamp": f"2024-03-{day}T00:00:00Z", "Previous Timezone": a, "New Timezone": b}
+        lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["tables"] == ["samsung_wellbeing_timezone"]
+    t = datetime(2024, 3, 4, tzinfo=UTC)
+    assert span_zone(device["zone_spans"], t) is None
+    assert [z["zone"] for z in device["zones_seen"]] == [CHI, NY]
+
+
+def test_a_one_zone_change_log_set_aside_is_kept_with_why(tmp_path: Path) -> None:
+    # Claude review on #336: a log naming one zone, unused because a zone table could not be
+    # read (here Turbo_Battery without its Timezone column), stays in the payload and on the
+    # coverage page with the reason.
+    lv = Lava(leapp="ALEAPP")
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": CHI, "New Timezone": CHI}
+    lv.add("samsung_wellbeing_timezone", **row)
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "America/Chicago",
+                               "Battery Level": "50"})  # fmt: skip
+    zip_path = lv.write_zip(tmp_path / "p.zip")
+    work = tmp_path / "w"
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(work)
+    db = next(work.rglob("*.db"))
+    with sqlite3.connect(db) as c:
+        (table,) = next(
+            r for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            if r[0].lower() == "turbo_battery"
+        )  # fmt: skip
+        c.execute(f'ALTER TABLE "{table}" DROP COLUMN "Timezone"')
+    with zipfile.ZipFile(tmp_path / "q.zip", "w") as z:
+        for f in work.rglob("*"):
+            if f.is_file():
+                z.write(f, f.relative_to(work))
+    conn = _db()
+    LeappImporter(source_id="p").import_source(tmp_path / "q.zip", conn)
+    device = coverage.load(conn, "p").payload["leapp"]["device"]
+    assert _zone(conn) is None
+    assert device["zone_change_log"]["zones"] == [CHI]
+    assert device["zone_change_log"]["not_used_because"] == "a zone table could not be read"
+    s = coverage.summary(conn, "p")
+    assert s is not None
+    text = " ".join(i.plain for i in s.items if i.code == "leapp_zone_change_log_not_used")
+    assert "It was not used because a zone table could not be read." in text
