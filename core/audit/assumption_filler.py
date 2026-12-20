@@ -2632,6 +2632,18 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
     times = list(_ANY_TIME_RE.finditer(bare))
     if not times or any(t.end() > c.start() for t in times) or span[0] < c.end():
         return False
+    # a main clause that dates its own act ("PETROV wrote "ok" the next morning", "on March
+    # 20", "at dawn") moves the quote off the leading time, which then can only be the
+    # clause's act's (Claude duet on e85a1b5, #303)
+    after = bare[c.end() :]
+    if (
+        _RELATIVE_DAY_RE.search(after)
+        or _PART_OF_DAY_RE.search(after)
+        or date_mentions(after)
+        or _DAY_WORD_RE.search(after)
+        or _DAWN_DUSK_RE.search(after)
+    ):
+        return False
     blanked = (
         flat_claim[: c.start()] + "," + " " * (c.end() - c.start() - 1) + flat_claim[c.end() :]
     )
@@ -2652,6 +2664,11 @@ def _answers_a_quote(flat_claim: str) -> bool:
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
 
 _DAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE}|noon|midnight|today|yesterday|tonight)\b", re.I)
+_DAWN_DUSK_RE = re.compile(
+    r"\b(?:dawn|dusk|daybreak|sunrise|sunset|nightfall|overnight|later|afterwards?|"
+    r"subsequently|next|following|following\s+day|morning|afternoon|evening|night)\b",
+    re.IGNORECASE,
+)
 
 
 def _times_what_it_refers_to(text: str) -> bool:

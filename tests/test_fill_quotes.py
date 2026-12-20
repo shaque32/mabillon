@@ -1551,6 +1551,13 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
     assert _clock_time_of_another_act(text, "at 4:00 p.m.", "code 1")
     text = 'At 9:10 p.m., after the call ended, PETROV wrote "ok" and then REYES wrote "fine".'
     assert _clock_time_of_another_act(text, AT_910, "fine")
+    # a main clause that dates its own act moves the quote off the leading time (Claude duet
+    # on e85a1b5)
+    at = "On March 19, 2026, at approximately 9:10 p.m."
+    for end in ("the next morning.", "the following morning.", "on March 20.", "at dawn."):
+        for clause in ("after the call ended", "after he called REYES"):
+            text = f'{at}, {clause}, PETROV wrote "ok" {end}'
+            assert _clock_time_of_another_act(text, at, "ok"), text
 
 
 @pytest.mark.parametrize(

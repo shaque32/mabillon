@@ -15,8 +15,10 @@
   group, SUBJECT-3 wrote ..." is two. A quoted row keeps the time when its quote is in the main
   clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
-  the clause's act and keeps no time (`_in_after_clause`). The colon of "9:05" and the dots of
-  "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
+  the clause's act and keeps no time (`_in_after_clause`). A main clause that dates its own
+  act after the set-off clause ('PETROV wrote "ok" the next morning', "on March 20", "at
+  dawn") moves the quote off the leading time, so the time stays refused (Claude duet on
+  e85a1b5). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
   keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
   "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
   clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
