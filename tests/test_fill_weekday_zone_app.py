@@ -19,6 +19,32 @@ TEXTED = [
     _row("sender", people=["ORLOV"], channels=["SMS"], quoted_text=Q),
     _row("record_time", people=["ORLOV", "DIAZ"], channels=["SMS"], quoted_text=Q, window=_DAY),
 ]
+# Claude duet on a17aa71: a weekday_date row checks only the weekday inside its quote, never
+# one the claim writes outside it (case03: DIAZ's Telegram "lot on varick, sunday 9pm" of
+# Friday, March 20, 2026, pointing to Sunday, March 22)
+V = "lot on varick, sunday 9pm"
+_MAR20 = {"as_written": "On March 20, 2026", "start": "2026-03-20T00:00",
+          "end": "2026-03-20T23:59", "zone": "phone"}  # fmt: skip
+_MAR22 = {"as_written": "Sunday, March 22, 2026", "start": "2026-03-22T00:00",
+          "end": "2026-03-22T23:59", "zone": "phone"}  # fmt: skip
+VARICK = [
+    _row("sender", people=["DIAZ"], channels=["Telegram"], quoted_text=V),
+    _row("record_time", people=["DIAZ", "ORLOV"], channels=["Telegram"], quoted_text=V,
+         window=_MAR20),
+    _row("weekday_date", people=["DIAZ", "ORLOV"], channels=["Telegram"], quoted_text=V,
+         window=_MAR22),
+]  # fmt: skip
+WEEKDAY_ROW = {
+    "TEXT_WRONG_WEEKDAY_BESIDE_A_WEEKDAY_ROW": (
+        f'On March 20, 2026, a Thursday, DIAZ wrote to ORLOV on Telegram "{V}", for Sunday, '
+        "March 22, 2026.",
+        False,
+    ),
+    "TEXT_WEEKDAY_ROW_CONTROL": (
+        f'On March 20, 2026, DIAZ wrote to ORLOV on Telegram "{V}", for Sunday, March 22, 2026.',
+        True,
+    ),
+}
 HELD_CALLS = {
     "WEEKDAY_WRONG": f"ORLOV and DIAZ spoke by phone {_AT}, a Friday.",
     "WEEKDAY_NIGHT": f"ORLOV and DIAZ spoke by phone on a Sunday night, {_AT}.",
@@ -60,7 +86,12 @@ def case03(tmp_path_factory):
         json.loads(line)["claim_id"]: json.loads(line)
         for line in (ROOT / "eval/gold/case03/gold.jsonl").read_text("utf-8").splitlines()
     }
-    texts = {**HELD_CALLS, **HELD_TEXTS, **{k: v for k, (v, _) in KEPT.items()}}
+    texts = {
+        **HELD_CALLS,
+        **HELD_TEXTS,
+        **{k: v for k, (v, _) in KEPT.items()},
+        **{k: v for k, (v, _) in WEEKDAY_ROW.items()},
+    }
     path = out / "gold.jsonl"
     path.write_text(
         "".join(
@@ -113,3 +144,15 @@ def test_a_lone_region_word_passes_only_when_every_window_is_in_that_zone():
     # "standard", "daylight", "zone" and "local" name no one zone: always held
     local = "SUBJECT-1 wrote at 8:41 a.m. local"
     assert _weekday_zone_app_words(local, local, eastern) == ["local"]
+
+
+@pytest.mark.parametrize("claim_id", sorted(WEEKDAY_ROW))
+def test_a_weekday_row_on_the_quote_never_frees_the_claims_own_weekday(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, VARICK)
+    held = [a for a in made if a.template_id == "event" and a.is_core]
+    if WEEKDAY_ROW[claim_id][1]:
+        assert not held, [a.text for a in made]
+        assert decision.verdict is Verdict.SUPPORTED
+    else:
+        assert held, [a.text for a in made]
+        assert decision.verdict is Verdict.UNPROVEN

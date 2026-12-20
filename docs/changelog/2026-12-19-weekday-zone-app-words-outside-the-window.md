@@ -8,8 +8,10 @@
   DIAZ ..." passed its sender and time rows. Now each of these, written outside the kept
   window, is a word no check reads, so the claim keeps a code-made core event
   (`_weekday_zone_app_words`):
-  - a weekday, unless a weekday row stands beside it (`tests` "weekday") or it stands right
-    before a date ("Saturday, March 7, 2026"), whose weekday code already checks;
+  - a weekday, unless it stands right before a date ("Saturday, March 7, 2026"), whose weekday
+    code already checks. A weekday row does not free it: that row checks only the weekday
+    inside its quote, so "On March 20, 2026, a Thursday, DIAZ wrote ... "lot on varick, sunday
+    9pm", for Sunday, March 22, 2026." passed with one (Claude duet on a17aa71);
   - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it: right
     after a clock time, or right after a date in brackets or capitals ("March 9, 2026 (UTC)",
     which puts the range in UTC). "Eastern time" after a date is held too, even where it is the

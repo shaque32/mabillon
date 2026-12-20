@@ -4965,12 +4965,14 @@ def _weekday_zone_app_words(bare: str, blanked: str, tests: Collection[str]) -> 
     """The weekdays, time zones and (beside a call row) app words in `blanked` (the claim's own
     words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`)."""
     out: list[str] = []
-    if "weekday" not in tests:
-        dates = [m.start() for m in _DATE_RE.finditer(bare)]
-        for m in _WEEKDAY_WORD_RE.finditer(blanked):
-            gap = _WEEKDAY_BEFORE_DATE_RE.match(bare, m.end())
-            if gap is None or gap.end() not in dates:
-                out.append(m.group(0).casefold())
+    # a weekday_date row checks only the weekday inside its quote, never one the claim writes
+    # outside it, so no row frees a claim's own weekday (Claude duet on a17aa71, #332); only a
+    # weekday right before its date is read (`weekday_mismatch`)
+    dates = [m.start() for m in _DATE_RE.finditer(bare)]
+    for m in _WEEKDAY_WORD_RE.finditer(blanked):
+        gap = _WEEKDAY_BEFORE_DATE_RE.match(bare, m.end())
+        if gap is None or gap.end() not in dates:
+            out.append(m.group(0).casefold())
     named = list(_ZONE_WORD_RE.finditer(blanked))
     lone = [
         m
@@ -7556,8 +7558,6 @@ class LocalAssumptionFiller:
             tests.add("contact")
         if any(p.template_id == "caller" for p in core):
             tests.add("direction")
-        if any(p.template_id == "weekday_date" for p in core):
-            tests.add("weekday")
         for p in core:
             if (w := p.params.get("window")) is not None and getattr(w, "tz", None):
                 tests.add(f"tz:{w.tz}")
