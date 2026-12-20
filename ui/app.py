@@ -637,7 +637,9 @@ class App:
         if p == "/cases":
             return self._cases()
         if p == "/setup":
-            return self._html(self._setup(conn, req.query.get("claims") == "1"))
+            return self._html(
+                self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
+            )
         if p == "/run":
             return self._html(self._run(conn))
         page = self._page()
@@ -1396,7 +1398,9 @@ class App:
 
     # -- set up and run
 
-    def _setup(self, conn: sqlite3.Connection, open_claims: bool = False) -> str:
+    def _setup(
+        self, conn: sqlite3.Connection, open_claims: bool = False, open_step: str = ""
+    ) -> str:
         case = self._open()
         page = self._page()
         job = self._job()
@@ -1484,6 +1488,7 @@ class App:
             cloud_key_from=self._cloud_key_source(),
             audited=_audited(conn),
             open_claims=open_claims,
+            open_step=open_step,
             backup_root=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
             model_ok=None
             if check is None or (job is not None and job.running and job.kind == "model_check")
