@@ -113,11 +113,6 @@ details.srow > summary h2 { grid-column: 1; }
 .srow summary .chips { grid-column: 2; grid-row: 1 / span 2; justify-content: flex-end; }
 .pg-setup .chips { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s1) var(--s2); }
-.pg-setup .chip svg.i { width: 14px; height: 14px; }
-.pg-setup .chip.todo { background: var(--accent-wash); border-color: var(--accent-line); }
-.pg-setup .chip.todo::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
-  margin-right: var(--s1); border-radius: 50%; border: 2px solid var(--accent); }
-.pg-setup .chip.plain { background: var(--sunk); border-color: var(--sunk); }
 .pg-setup .chev { grid-column: 3; grid-row: 1 / span 2; display: grid; color: var(--muted);
   transition: transform 0.2s var(--ease); }
 .pg-setup details[open] > summary .chev { transform: rotate(180deg); }
@@ -416,6 +411,14 @@ details.options > summary { color: var(--muted); }
 
 /* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
    the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
+/* the audit's progress (/run): the head and the claims table in one column */
+.pg-run, main:has(> .pg-run) > .banner { max-width: 880px; }
+.pg-run .inline-actions { margin: var(--s4) 0; }
+.pg-run .inline-actions a.button { min-height: 40px; padding: 0 var(--s5); }
+.pg-run table.runlist td:nth-child(2) { font-weight: 600; }
+.pg-run table.runlist td:nth-child(2) a { text-decoration: none; }
+.pg-run table.runlist td:first-child, .pg-run table.runlist td:nth-child(3) {
+  color: var(--muted); }
 progress.run { display: block; width: 100%; max-width: var(--measure); height: var(--s2);
   margin: 0 0 var(--s4); border: 0; border-radius: var(--radius-pill); background: var(--sunk);
   color: var(--accent); -webkit-appearance: none; appearance: none; overflow: hidden; }

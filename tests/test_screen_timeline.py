@@ -157,8 +157,10 @@ def test_a_row_is_short_and_says_its_columns_and_tiers_once(app, views) -> None:
         mine = _row(page, row.stated.id)
         assert "<div class='meta'>Phone records</div>" not in mine
         assert "<div class='meta'>derived</div>" not in mine and " · document" not in mine
-        # the status, in the report's words
-        assert f"<div class='st'>{report.status_chip(row)}</div>" in mine
+        # the status, in the report's words (the screen adds only a mark, no words)
+        assert f"<div class='st'>{report.status_chip(row)}</div>" in re.sub(
+            r"<svg class='i'.*?</svg>", "", mine
+        )
         assert STATUS_TEXT[row.status] in mine
         in_view = re.sub(r"<details.*?</details>", "", mine, flags=re.S)
         for c in _shown(row):

@@ -3723,6 +3723,7 @@ def new_claim_page(
             f" <label>Type <select name='type'>{types}</select></label></p>"
             "<p class='act'><button type='submit' class='primary'>Add claim</button>"
             "<span class='muted'>Set up lists it as added by the expert, not the model.</span></p>",
+            "box sheet",
             # a refused add comes back here, to the refilled form; an added one opens its claim
             back="/claim/new",
         )
@@ -3762,7 +3763,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     )
     n_flags = len(F.active_flags(conn))
     status = (
-        "<p class='chain ok'>Hash chain verified</p>"
+        f"<p class='chain ok'>{icon('check-ring')}Hash chain verified</p>"
         if summary["chain_ok"]
         else "<div class='flash err chain'><strong>Hash chain failed verification.</strong> The "
         "log was changed outside Mabillon.</div>"
@@ -3811,11 +3812,12 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         "<div class='pg-log'>",
         "<h1>Audit log</h1>",
         read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>", "about the audit log"),
+        "<div class='chaincard'>",
         status,
         # the flags tool waits under the entries; its count here links down to it
         f"<p class='chainmeta'>{summary['entries']} entries · <a href='#flags'>{n_flags} flag"
         f"{'' if n_flags == 1 else 's'}</a> · last hash <span class='mono'>"
-        f"{e(summary['last_hash'])}</span></p>",
+        f"{e(summary['last_hash'])}</span></p></div>",
         "<h2>Entries</h2>",
         f"<div class='logbar'>{''.join(controls)}</div>",
         "<table class='logtable'><thead><tr><th>#</th><th>When (UTC)</th><th>Actor</th>"
@@ -4058,6 +4060,10 @@ LOCK_LABEL = {
 }
 
 
+# the drawing beside a case's encryption state: an open padlock while any of it is readable
+LOCK_ICON = {"plain": "unlock", "partial": "unlock", "partial-locked": "unlock"}
+
+
 def _unlock_fields(slug: str) -> str:
     return (
         f"<input type='hidden' name='case' value='{e(slug)}'>"
@@ -4122,7 +4128,8 @@ def cases_page(
             out.append(
                 f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
-                f"<td class='lock lock-{e(lock)}'>{e(LOCK_LABEL.get(lock, lock))}</td>"
+                f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
+                f"{e(LOCK_LABEL.get(lock, lock))}</td>"
                 "<td class='go'>" + page.form("/case/open", fields, "inline") + "</td></tr>"
             )
         out.append("</tbody></table>")
@@ -4144,6 +4151,7 @@ def cases_page(
             "placeholder='The passphrase again' aria-label='The passphrase again'></div>"
             f"<p class='muted'>{e(PASSPHRASE_HINT)} The case name is not encrypted.</p></div>"
             f"<button type='submit'{'' if rows else solid}>Make the case</button>",
+            "box sheet",
         )
         + "</section></div>"
     )
@@ -5595,7 +5603,11 @@ def run_page(
     if run is None:
         if not running and not check_failed:
             out.append("<p>No audit has run on this case. <a href='/setup'>Set up and run</a>.</p>")
-        return page.wrap("Audit progress", "".join(out), refresh=5 if running else None)
+        return page.wrap(
+            "Audit progress",
+            f"<div class='pg-run'>{''.join(out)}</div>",
+            refresh=5 if running else None,
+        )
     out.append(
         f"<p>Audit started {screen_records.stamp(run['started_at_utc'])}, status "
         f"<strong>{e(run['status'])}</strong>. <span class='muted'>Run "
@@ -5642,7 +5654,10 @@ def run_page(
     for pos, cid, state, total, labeled, calls in rows:
         st = labels.get(cid)
         if state == "done" and st is not None and not st.incomplete:
-            finding = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
+            finding = (
+                f"<span class='verdict {_vcls(st)}'>{icon(_verdict_icon(st))}"
+                f"<span class='w'>{e(st.label)}</span></span>"
+            )
         elif state == "done":
             finding = ""
         else:
@@ -5656,4 +5671,8 @@ def run_page(
             f"<td>{finding}</td></tr>"
         )
     out.append("</table>")
-    return page.wrap("Audit progress", "".join(out), refresh=10 if running else None)
+    return page.wrap(
+        "Audit progress",
+        f"<div class='pg-run'>{''.join(out)}</div>",
+        refresh=10 if running else None,
+    )

@@ -15,19 +15,25 @@ CSS = """
 .ov-notices .banner details > p { margin-left: var(--s4); }
 .pg-overview { max-width: 880px; }
 
-/* what waits on you: the page's one solid button, then the counts in a row */
+/* what waits on you: one card. The page's one solid button at the left, then each verdict's
+   count as on Claims: the number in the serif, the verdict's mark and its name. */
 .pg-overview .casestatus { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s3) var(--s6); margin: 0 0 var(--s5); }
-.pg-overview .casestatus .findings { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5);
+  justify-content: space-between; gap: var(--s4) var(--s6); margin: 0 0 var(--s5);
+  padding: var(--s5); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+.pg-overview .casestatus > a.button { min-height: 40px; padding: 0 var(--s5); }
+.pg-overview .casestatus .findings { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6);
   list-style: none; padding: 0; margin: 0; }
 .pg-overview .casestatus .findings li { margin: 0; }
-.pg-overview .casestatus .findings a { display: inline-flex; align-items: center;
-  gap: var(--s2); color: var(--ink); text-decoration: none; }
+.pg-overview .casestatus .findings a { display: inline-flex; align-items: baseline;
+  gap: var(--s3); color: var(--ink); text-decoration: none; }
 .pg-overview .casestatus .findings .name { display: inline-flex; align-items: center;
-  gap: var(--s2); color: var(--muted); }
-.pg-overview .casestatus .findings a:hover .name { color: var(--ink); }
-.pg-overview .casestatus .findings .name::before { content: ""; width: var(--dot);
-  height: var(--dot); border-radius: 50%; border: 2px solid var(--muted); }
+  gap: var(--s2); font-weight: 600; }
+.pg-overview .casestatus .findings a:hover .name { text-decoration: underline 1px var(--muted);
+  text-underline-offset: 0.2em; }
+.pg-overview .casestatus .findings b { order: -1; font: 400 var(--t4)/var(--l4) var(--serif); }
+.pg-overview .casestatus .findings .name::before { content: ""; width: 12px;
+  height: 12px; border-radius: 50%; border: 2px solid var(--muted); }
 .pg-overview .casestatus .findings .t-con::before { background: var(--signal);
   border-color: var(--signal); }
 .pg-overview .casestatus .findings .t-sup::before { border-color: var(--ink); }
@@ -38,7 +44,6 @@ CSS = """
 .pg-overview .casestatus .findings.sup-earned .t-sup::before { border-color: var(--support); }
 .pg-overview .casestatus .findings.sup-confirmed .t-sup::before {
   background: var(--support); border-color: var(--support); }
-.pg-overview .casestatus .findings b { font-variant-numeric: tabular-nums; }
 .pg-overview .casestatus .verdict { margin: 0; }
 .pg-overview #withheld { margin: 0 0 var(--s4); }
 .pg-overview #withheld ul { margin: var(--s1) 0 0; }
@@ -54,6 +59,11 @@ CSS = """
 .pg-overview .ov-none { color: var(--muted); }
 .pg-overview .ov-head { display: flex; align-items: baseline; justify-content: space-between;
   margin: var(--s7) 0 var(--s3); }
+.pg-overview .ov-head a { font: 500 var(--t1)/var(--l1) var(--sans); }
+.pg-overview .rec-line, .pg-overview details.custody { box-shadow: var(--shadow-1); }
+.pg-overview details.custody > summary { color: var(--muted); }
+.pg-overview details.custody > summary:hover, .pg-overview details.custody[open] > summary {
+  color: var(--ink); }
 .pg-overview .ov-head h2 { margin: 0; }
 .pg-overview dl.record { grid-template-columns: calc(240px + var(--s5)) minmax(0, 1fr); gap: 0;
   margin: 0; border-top: 1px solid var(--line); }
@@ -87,6 +97,8 @@ CSS = """
 .pg-overview details.custody form.box input[type=text] { max-width: 280px; }
 
 @media (max-width: 640px) {
+  .pg-overview .casestatus { padding: var(--s4); }
+  .pg-overview .casestatus > a.button { flex: 1 1 100%; min-height: 44px; }
   .pg-overview ul.setuplist li { grid-template-columns: minmax(0, 1fr); }
   .pg-overview dl.record { grid-template-columns: minmax(0, 1fr); }
   .pg-overview dl.record dt { border-bottom: 0; padding-bottom: 0; }

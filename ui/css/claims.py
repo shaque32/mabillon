@@ -89,8 +89,7 @@ CSS = (
 .pg-claims .tile .sub { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 var(--s4);
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-claims .tile.t-con .name { color: var(--signal); }
-.pg-claims .t-unp .name svg.i, .pg-claims #unp .ghead h2 svg.i,
-.pg-claims .verdict.v-unp svg.i { stroke-dasharray: 3.2 3.4; }
+.pg-claims .t-unp .name svg.i, .pg-claims #unp .ghead h2 svg.i { stroke-dasharray: 3.2 3.4; }
 /* The Supported legend entry and the Supported heading stand for every claim under them, so
    their icon follows the weakest one (_support_mark in ui/pages.py). With no class it is ink:
    there is no supported claim, or one rests on the AI reviewer or waits on a re-run. With
@@ -137,15 +136,9 @@ CSS = (
   transition: transform 0.2s var(--ease); }
 .pg-claims details.grp[open] > summary > svg.i { transform: rotate(180deg); }
 
-/* The verdict pill here carries an icon in place of the shared pill's dot. The icon takes the
-   verdict's color; the words stay ink. Green only with v-earned, as everywhere. */
-.pg-claims .verdict { gap: var(--s1); min-height: 26px; padding: 0 var(--s3) 0 var(--s2);
-  font-weight: 500; color: var(--muted); }
-.pg-claims .verdict::before { content: none; }
-.pg-claims .verdict .w { color: var(--ink); }
-.pg-claims .verdict.v-con, .pg-claims .verdict.v-confirm { color: var(--signal); }
-.pg-claims .verdict.v-await { color: var(--accent); }
-.pg-claims .verdict.v-earned { color: var(--support); }
+/* The verdict pill here carries an icon in place of the dot (the shared icon pill,
+   ui/theme.py), a step taller than elsewhere. */
+.pg-claims .verdict { min-height: 26px; }
 /* the words beside a pill: what the verdict rests on, or what leaves it unproven */
 .pg-claims .basis { display: inline-flex; flex-wrap: wrap;
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
@@ -182,15 +175,8 @@ CSS = (
   padding: var(--s4) var(--s4) 0 var(--s5); border-top: 1px solid var(--line); }
 .pg-claims .ncard .chips { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.pg-claims .chip.todo { background: var(--accent-wash); border-color: var(--accent-line);
-  color: var(--ink); }
-.pg-claims .chip.todo::before { content: ""; flex: none; width: var(--dot);
-  height: var(--dot); margin-right: var(--s1); border-radius: 50%;
-  border: 2px solid var(--accent); }
-.pg-claims .chip.todo:has(svg)::before { content: none; }
-.pg-claims .chip.todo svg.i { width: 14px; height: 14px; margin-right: var(--s1);
-  color: var(--accent); }
-.pg-claims .chip.plain { background: var(--sunk); border-color: var(--sunk); }
+.pg-claims .chip.todo { color: var(--ink); }
+.pg-claims .chip.todo svg.i { margin-right: var(--s1); color: var(--accent); }
 .pg-claims .ncard a.button, .pg-claims .ncard details { position: relative; }
 .pg-claims .ncard a.button { min-height: 40px; }
 .pg-claims .ncard details.readmore { margin: var(--s2) 0 0; }
@@ -265,18 +251,22 @@ CSS = (
 /* add a claim: one form at a readable width. The lines of the form take its whole width, so
    the claim id and its type share one row; the paragraph list scrolls in a box no taller than
    0.4 of the window, so Add claim stays in view on a laptop screen */
-.pg-newclaim form.box { max-width: 46rem; }
+.pg-newclaim form.box, .pg-newclaim > form.nameform { max-width: 46rem; }
+.pg-newclaim form.box > p:first-of-type { font-weight: 600; margin-bottom: var(--s2); }
+.pg-newclaim form.box label:has(> select) { max-width: 100%; min-width: 0; }
+.pg-newclaim form.box select { max-width: 100%; min-width: 0; }
+.pg-newclaim .para-pick .where { margin-bottom: var(--s1); }
 .pg-newclaim form.box p { margin: 0 0 var(--s4); max-width: none; }
 .pg-newclaim .para-list { max-height: min(22rem, 40vh); overflow-y: auto; margin: 0 0 var(--s4);
-  padding: 0 var(--s4); background: var(--surface); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-l); scrollbar-width: thin; }
+  padding: 0 var(--s4); background: var(--paper); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); scrollbar-width: thin; }
 .pg-newclaim fieldset.paras { margin: 0; }
 .pg-newclaim fieldset.paras legend { padding: var(--s2) 0; margin: 0;
   font: 600 var(--t2)/var(--l2) var(--sans); }
 .pg-newclaim label.para-pick { display: grid; grid-template-columns: auto minmax(0, 1fr);
   gap: 0 var(--s3); margin: 0; padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .pg-newclaim label.para-pick input { grid-row: 1 / span 2; }
-.pg-newclaim p.act { display: flex; flex-wrap: wrap; align-items: center;
+.pg-newclaim form.box p.act { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s4); margin: var(--s1) 0 0; }
 .pg-newclaim p.act .muted { font-size: var(--t1); line-height: var(--l1); }
 @media (max-width: 600px) {
