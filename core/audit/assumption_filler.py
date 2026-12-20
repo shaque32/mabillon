@@ -2623,11 +2623,17 @@ def _clock_time_of_another_act(
     if (
         quote.strip()
         and (span := _quote_span(flat, quote)) is not None
-        and _POSSESSIVE_BEFORE_RE.search(bare, 0, span[0])
+        and _second_act_at(flat) is None
+        and not _SEND_SAY_WORD_RE.search(_quote_clause(bare, span[0]))
+        and not _PASSIVE_SEND_AFTER_RE.match(bare, span[1])
     ):
-        # "after REYES's "sure"", "with REYES's "sure" in hand": a possessive names the quote
-        # as someone's message the sentence refers to, not an act it times (validation
-        # overseer probe run 5 on ac8595b, #303)
+        # In a claim of one act, a quote keeps a clock time only when a send or say word governs
+        # it: one from a closed list in the quote's own clause before it ("SUBJECT-1 wrote on
+        # Skype, "..."", "a text message reading, "...""), or the quote directly followed by
+        # "was sent", "was received" or "was written" ("SUBJECT-1's WhatsApp message "..." was
+        # sent at"). "after his "sure"", "called REYES about "sure"", "despite "sure"" and
+        # "did not write "ok"" time no act of that quote (validation overseer probes runs 5 and
+        # 6 on ac8595b and 6f81660, #303).
         return True
     at = _second_act_at(flat)
     if at is None:
@@ -2687,8 +2693,38 @@ def _plain_lead(lead: str, range_words: str) -> bool:
     return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
 
 
-# a possessive right before a quote's opening mark ("REYES's "sure"")
-_POSSESSIVE_BEFORE_RE = re.compile(r"['\u2019]s?\s*$")
+# A send or say word that governs a quote in a claim of one act (`_clock_time_of_another_act`),
+# and the passive shape right after the quote ("... "..." to SUBJECT-2 was sent at")
+_SEND_SAY_WORD_RE = re.compile(
+    r"\b(?:wrote|sent|texted|messaged|received|replied|responded|answered|told|asked|said"
+    r"|stated|reacted|read|reads|reading|stating|asking|saying|writing|sending|writes|sends"
+    r"|texts|messages|replies|replying|responds|responding|answers|answering|says|states|asks"
+    r"|tells|telling|reacts|reacting|receives|receiving|texting|messaging)\b",
+    re.IGNORECASE,
+)
+_PASSIVE_SEND_AFTER_RE = re.compile(
+    r"(?:\s+to\s+[\w-]+)?,?\s+(?:was|were)\s+(?:sent|received|written)\b", re.IGNORECASE
+)
+
+
+_SUBORDINATE_LEAD_RE = re.compile(
+    r"\s*(?:after|before|despite|with|without|since|because|once|while|although|though|about"
+    r"|regarding|in|on|upon|following|until|till|unless|if|when|as|for|over|past)\b",
+    re.IGNORECASE,
+)
+
+
+def _quote_clause(bare: str, quote_start: int) -> str:
+    """The words of the quote's own clause before its opening mark, punctuation right before
+    the quote aside: from the last clause break other than a comma (`_CLAUSE_END_RE`), so an
+    appositive ("wrote to REYES, his brother, "..."") stays in the clause. A comma-set phrase
+    a subordinating word or preposition opens ("despite "..."", "with "..." in hand") is a
+    clause of its own."""
+    head = bare[:quote_start].rstrip(" ,:;\t\r\n")
+    breaks = [b for b in _CLAUSE_END_RE.finditer(head) if b.group() != ","]
+    clause = head[breaks[-1].end() :] if breaks else head
+    last = clause.rsplit(",", 1)[-1]
+    return last if _SUBORDINATE_LEAD_RE.match(last) else clause
 
 
 def _plain_before_quote(

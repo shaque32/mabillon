@@ -1311,10 +1311,6 @@ def test_a_punctuation_only_quote_is_not_placed():
             "at 9:10 p.m. on March 19, 2026",
         ),
         (
-            f'{A_910} the message got uploaded with the caption "{MY_WAY}".',
-            A_910,
-        ),
-        (
             f'After the meeting, at 9:10 p.m. (EDT) on March 19, 2026, PETROV wrote "{MY_WAY}".',
             "at 9:10 p.m. (EDT) on March 19, 2026",
         ),
@@ -1773,6 +1769,48 @@ def test_a_quote_after_a_joining_word_participle_or_possessive_keeps_no_time(tex
     ],
 )
 def test_a_plain_first_clause_keeps_its_time_beside_a_second_act(text, at):
+    assert not _clock_time_of_another_act(text, at, "sure", NAMES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'At 4:00 p.m., after his "sure" PETROV called him.',
+        'At 4:00 p.m., after REYES\'s earlier "sure", PETROV called him.',
+        'At 4:00 p.m., after the "sure" of REYES, PETROV called him.',
+        'At 4:00 p.m., PETROV called REYES about "sure".',
+        'At 4:00 p.m., with "sure" still unread, PETROV called him.',
+        'At 4:00 p.m., despite "sure", PETROV called him.',
+        'At 4:00 p.m., their "sure" in mind, PETROV called him.',
+        'At 4:00 p.m., PETROV did not write "sure".',
+        'At 4:00 p.m., PETROV deleted the text "sure".',
+        'At 4:00 p.m., PETROV drafted the text "sure".',
+        'At 4:00 p.m., PETROV would send "sure".',
+        'At 4:00 p.m., PETROV resent "sure".',
+        'At 4:00 p.m., PETROV unsent "sure".',
+        # an upload's caption: no send or say word governs the quote (was kept before #303)
+        'At 4:00 p.m., the message got uploaded with the caption "sure".',
+    ],
+)
+def test_a_quote_no_send_or_say_word_governs_keeps_no_time_in_a_one_act_claim(text):
+    # one act to code: the quote keeps the clock time only beside a send or say word from
+    # the closed list in its clause, or "was sent/received/written" right after it
+    # (overseer probe run 6 on 6f81660)
+    assert _clock_time_of_another_act(text, "At 4:00 p.m.", "sure", NAMES)
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        ('At 4:00 p.m., SUBJECT-2 wrote to PETROV on WhatsApp, "sure".', "At 4:00 p.m."),
+        ('At 4:00 p.m., REYES sent PETROV a text message reading, "sure".', "At 4:00 p.m."),
+        ('At 4:00 p.m., REYES told PETROV on Viber, "sure".', "At 4:00 p.m."),
+        ('At 4:00 p.m., REYES asked on TikTok: "sure".', "At 4:00 p.m."),
+        ('REYES\'s WhatsApp message "sure" was sent at 4:00 p.m.', "at 4:00 p.m."),
+        ('On May 2, 2023, REYES\'s message "sure" to PETROV was sent at 4:00 p.m.', "at 4:00 p.m."),
+    ],
+)
+def test_a_quote_a_send_or_say_word_governs_keeps_its_time(text, at):
     assert not _clock_time_of_another_act(text, at, "sure", NAMES)
 
 

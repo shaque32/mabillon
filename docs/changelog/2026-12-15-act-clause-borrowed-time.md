@@ -25,10 +25,18 @@
   the sentence's start to the quote are that same plain main-clause shape, once the range's
   own words, one plain date and lead words are taken out (`_plain_before_quote`): 'having
   received "sure", PETROV called him', 'because REYES had written "sure"', 'REYES having
-  written "sure"' and 'after REYES wrote "sure". PETROV called him' keep no time. A quote right
-  after a possessive ('with REYES's "sure" in hand') is a message the sentence refers to and
-  keeps no time either (`_POSSESSIVE_BEFORE_RE`). All of these were on main too (validation
-  overseer probe run 5 on ac8595b). Only a plain main clause keeps the
+  written "sure"' and 'after REYES wrote "sure". PETROV called him' keep no time. All of these
+  were on main too (validation overseer probe run 5 on ac8595b). In a claim of one act, a
+  quoted row keeps a clock time only when a send or say word governs the quote, in one of two
+  shapes, which are the whole rule: a word from a closed list (wrote, sent, texted, told,
+  asked, replied, reacted, read, reading, asking, stating and their other tense forms) in the
+  quote's own clause before it ("SUBJECT-1 wrote to SUBJECT-2 on WhatsApp, "..."", "a text
+  message reading, "...""; a comma-set phrase that "despite", "with", "after" or another
+  subordinating word opens is a clause of its own, an appositive is not); or the quote
+  directly followed by "was" or "were" and "sent", "received" or "written" ("SUBJECT-1's
+  WhatsApp message "..." was sent at"). "after his "sure"", "called REYES about "sure"",
+  "despite "sure"", "did not write", "deleted the text", "drafted", "would send", "resent",
+  "unsent" and an upload's caption keep no time (overseer probe run 6 on 6f81660). Only a plain main clause keeps the
   time: between the set-off clause's comma and the quote, a subject (a name the case's records
   give, as the claim writes it, with or without "the": a person the expert created or their
   alias, or a phone's name, `_names_written`; a pronoun; or "the" and a role word such as
@@ -88,9 +96,13 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3 and ac8595b: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b and 6f81660: no change, 0 false; `make
   eval` the same.
-- Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
+- Open: the second one-act shape ("... "..." was sent at") was read off the replay's own
+  claims (a13 D125, ios15 B38), which the first shape alone lost. Two replay claims change
+  tier only, no verdict: a13 D147 ('The GroupMe conversation that "X" opened with "..."',
+  no send word) and v5 V006 ('that read, in part, "..."', where "in part" is read as its own
+  comma-set phrase). The leading time is kept beside a set-off act clause only for V025's shape (subject,
   act verb, recipient, message noun, quote); any other main clause, however plain, is
   refused (a lost time, safe side). A name written in lower case, a name the records do not
   give, or a handle in a name slot is refused the same way. The subject and verb lists are fail-open for other wordings (a lowercase subject of
