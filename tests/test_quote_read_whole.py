@@ -50,6 +50,10 @@ LONGER = {
     "DOLLARS": f'DIAZ texted ORLOV "{DIAZ_SMS} $$$" {_AT}.',
     "ARROW": f'DIAZ texted ORLOV "{DIAZ_SMS} \u2192" {_AT}.',
     "LONGER_WORD": f'DIAZ texted ORLOV "same. bring them thursday" {_AT}.',
+    # overseer probe on #354: a message holds the row's words once
+    "TWICE_SEMI": f'DIAZ texted ORLOV "{DIAZ_SMS}; {DIAZ_SMS}" {_AT}.',
+    "TWICE_SPACE": f'DIAZ texted ORLOV "{DIAZ_SMS} {DIAZ_SMS}" {_AT}.',
+    "THRICE": f'DIAZ texted ORLOV "{DIAZ_SMS}, {DIAZ_SMS}, {DIAZ_SMS}" {_AT}.',
 }
 # A claim with no quote row: a call's time row alone (DIAZ's incoming Item 1 Call Log!10)
 CALL_AT = "at about 11:40 p.m. on March 9, 2026"
@@ -163,6 +167,16 @@ def test_the_same_call_claim_with_no_quote_still_stands(case03):
 )
 def test_what_a_span_may_hold_beside_the_words_read(inner, unread):
     assert _quote_left_unread(inner, [DIAZ_SMS]) is unread
+
+
+def test_one_occurrence_of_one_rows_words_is_read_per_span():
+    # twice the same words, or two rows' words joined in one span, which one record may pass
+    assert _quote_left_unread(f"{DIAZ_SMS}; {DIAZ_SMS}", [DIAZ_SMS, DIAZ_SMS]) is True
+    assert _quote_left_unread("same. bring them thurs bring them thurs",
+                              [DIAZ_SMS, "bring them thurs"]) is True  # fmt: skip
+    assert _quote_left_unread("ok thanks", ["ok", "thanks"]) is True
+    # the longest that fits is the one read
+    assert _quote_left_unread(f"{DIAZ_SMS}.", ["bring them", DIAZ_SMS]) is False
 
 
 def test_a_span_no_row_reads_holds_whenever_it_holds_anything():

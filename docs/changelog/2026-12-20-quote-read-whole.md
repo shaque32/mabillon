@@ -10,10 +10,12 @@
   whitespace, the claim's own `. , ; : ! ?` or a lone dash or apostrophe is "a quoted phrase no
   row reads", a core event only an expert carries, so the claim stays Unproven. It fails
   closed: a word, a digit, an emoji, "$", an arrow, a guillemet or an ellipsis holds it, and so
-  does a span no row reads at all. A party's name in quotes (`_quote_is_a_party`) is no
+  does a span no row reads at all. Only one occurrence of one row's words is read in a span: a
+  message holds them once, so a quote writing them twice or three times, or joining two rows'
+  words, holds the claim (overseer probe on #354). A party's name in quotes (`_quote_is_a_party`) is no
   message and is skipped, as the two-quote rule skips it.
 - Where: branch claude/project-thread-m7dgpb off main 4bc46b5, PR #354
-- Verified: tests/test_quote_read_whole.py (28; the six longer quotes and the two call quotes
+- Verified: tests/test_quote_read_whole.py (32; the nine longer quotes and the two call quotes
   fail on main). Free replay of 663 claims (a13, iOS 15, v5, X6) vs main 2063484: 0 verdict
   moves, 0 false, one row-only move (a13 D096, gold contradicted, stays Unproven with a
   check_unsettled time row, now with a core event); no replay claim was wrong on main through

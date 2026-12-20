@@ -1186,15 +1186,20 @@ _LONE_MARKS = frozenset({"-", "\u2013", "\u2014", "'", "\u2019"})
 
 def _quote_left_unread(inner: str, read: Collection[str]) -> bool:
     """True when a quoted span's inner text (without its own marks) holds anything no row
-    reads. Every case-folded occurrence of each read quote (`read`, case-folded with its
-    spaces made single) is blanked; what is left may be only whitespace, the claim's own
+    reads. One occurrence of one read quote (`read`, case-folded with its spaces made single)
+    is blanked, whichever leaves least; what is left may be only whitespace, the claim's own
     sentence punctuation (`_QUOTE_PUNCT`) or a dash or an apostrophe standing alone. Anything
-    else, a word, a digit, an emoji, "$" or an arrow, is a quoted phrase no row reads, and a
-    span no row reads at all holds whenever it holds anything: fails closed."""
-    left = " ".join(_nfc(inner).casefold().split())
-    for q in read:
-        left = left.replace(q, " ")
-    return any(t.strip(_QUOTE_PUNCT) not in ("", *_LONE_MARKS) for t in left.split())
+    else, a word, a digit, an emoji, "$" or an arrow, is a quoted phrase no row reads. A
+    message holds a row's words once, so a span writing them twice holds the claim (overseer
+    probe on #354), and so does a span joining two rows' words, which one record may pass
+    (the two-quote rule's reason). A span no row reads at all holds whenever it holds
+    anything: fails closed."""
+
+    def unread(left: str) -> bool:
+        return any(t.strip(_QUOTE_PUNCT) not in ("", *_LONE_MARKS) for t in left.split())
+
+    span = " ".join(_nfc(inner).casefold().split())
+    return unread(span) and all(unread(span.replace(q, " ", 1)) for q in read if q)
 
 
 def _in_quotes(value: str, text: str) -> bool:
