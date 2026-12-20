@@ -4,20 +4,20 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-20 (status refresh after #308)
-- **main:** `38a4eb3` (merge of #308, 2026-12-20). Everything merged through #351 and #308 is covered.
+- **As of:** 2026-12-20 (status refresh after #311)
+- **main:** `2063484` (merge of #311, 2026-12-20). Everything merged through #352 and #311 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   citation tracer 0.3.0 (#331), and the versions #289 set, re-read at `1c3e59c`: contracts and
-  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0, assumption filler 20, retriever 0.3.0,
+  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0, assumption filler 20 (21 since #311, re-read at `2063484`), retriever 0.3.0,
   alternatives 1.1.0 and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
   re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307 and #308 (#328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308 and #311 (#328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -98,9 +98,9 @@ or is only reported in a changelog entry or project record, it says so.
   call count open), caller 1.0.1 (`core/audit/checks/caller.py`, #255; 1.0.1 #308: a call that
   names neither side, or only the phone's own side, or on a phone no party owns only one party's
   side, holds it open);
-  assumption filler 20 (`FILLER_VERSION`, `core/audit/assumption_filler.py`; 6 #253, 7 #255, 9
+  assumption filler 21 (`FILLER_VERSION`, `core/audit/assumption_filler.py`; 6 #253, 7 #255, 9
   #257, 10 #261, 11 #263, 12 #265, 13 #273, 14 #279, 15 #282, 16 #283, 17 #285, 18 #287, 19
-  #300, 20 #289); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.1.0
+  #300, 20 #289, 21 #311); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.1.0
   (`core/hypotheses/explain.py`, #289); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
   `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
@@ -259,9 +259,9 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
   - A "complicates" label blocks SUPPORTED except one nobody reviewed on a core time assumption
     whose checks all passed and named records, with every non-dismissed "complicates" on that
     time unreviewed, on a code-checked claim with a core identity assumption (rule 3d', rules
-    0.6.0, #275), or whose core assumptions have no person_ids (rule 3d'', rules 0.7.0, #288; it
-    can pass when an account belongs to a person the claim names, a known gap with a follow-up
-    owed), and with no accepted support on an observed record of a core assumption; that one is
+    0.6.0, #275), or whose core assumptions have no person_ids (rule 3d'', rules 0.7.0, #288; filler 21 adds a core identity row, which needs the expert, to
+    a checked claim with a time row when a person it names is tied to the records only through an
+    account, so 3d'' never reads such a claim as naming no person, #311), and with no accepted support on an observed record of a core assumption; that one is
     listed for the expert.
   - A "contradicts" label never makes a claim CONTRADICTED by itself (rules 0.3.0, #98). On a core
     assumption, until an expert accepts it (and unless a failed check or another accepted
@@ -338,7 +338,7 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
 
 | Outcome | What it needs (rules 0.8.1) |
 |---|---|
-| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count; and no core assumption names a person a confirmed phone-owner stipulation covers, rule 3c'', rules 0.8.0, such a claim waits for the expert); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; an account that belongs to a named person is not detected), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks |
+| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count; and no core assumption names a person a confirmed phone-owner stipulation covers, rule 3c'', rules 0.8.0, such a claim waits for the expert); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; since filler 21, #311, a checked claim with a time row whose named person is tied only through an account gets a core identity row that needs the expert, so 3d'' does not read it as naming no person; a filler handed in as given, used only by eval paths, is not covered), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks |
 | CONTRADICTED | A failed deterministic check on a core assumption, or a "contradicts" an expert accepted on a core assumption; an unaccepted one on a core assumption shows "Contradiction found, confirm to finalize" (unless a failed check or another accepted contradiction already decided the claim). A failed check or "contradicts" on a non-core assumption never contradicts. A failed non-core check always blocks SUPPORTED; a non-core "contradicts" label blocks it until the expert dismisses it. A failed check on an assumption the testability agent proposed counts once the expert confirms it (rules 0.4.0, #166) |
 | UNPROVEN | Anything else, with the uncovered assumptions named |
 
@@ -735,12 +735,13 @@ Case file, part 1: tokens v2, top bar, shared controls (#346); status refresh (#
 Case file, part 2: claim page, Claims list, Set up and run (#350); time check 1.4.0 and LEAPP
 0.4.2, a received LEAPP phone message with no receiver is to the phone's owner (#307); status
 refresh (#351); absence 1.2.1, count 1.5.1 and caller 1.0.1, a call that names neither side
-holds the check open (#308).
+holds the check open (#308); status refresh (#352); assumption filler 21, a person tied only
+through an account gets a core identity row on a checked claim (#311).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20:
-#303, #311, #312 and #332 (assumption filler changes), #304 (time check changes), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#303, #312 and #332 (assumption filler changes), #304 (time check changes), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
 #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
