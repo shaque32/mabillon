@@ -15,10 +15,13 @@
   group, SUBJECT-3 wrote ..." is two. A quoted row keeps the time when its quote is in the main
   clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
-  the clause's act and keeps no time (`_in_after_clause`). A main clause that dates its own
-  act after the set-off clause ('PETROV wrote "ok" the next morning', "on March 20", "at
-  dawn") moves the quote off the leading time, so the time stays refused (Claude duet on
-  e85a1b5). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
+  the clause's act and keeps no time (`_in_after_clause`). Only a plain main clause keeps the
+  time: between the set-off clause's comma and the quote, a subject (capitalized words, a
+  pronoun, or "the" and one word), one act verb, and an optional recipient and message noun
+  ("the text", "REYES", "a message"); after the quote's closing mark, closing punctuation
+  alone (`_PLAIN_MAIN_CLAUSE_RE`, `_QUOTE_TAIL_RE`). Any other word (a date, "eventually",
+  "and", "on the 21st") refuses it, since it may put the quote's act at another time. This
+  replaces a list of day words (Claude duet on e85a1b5 and 576ccc8; Grok note on PR 100). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
   keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
   "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
   clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
@@ -51,7 +54,16 @@
   Claude duet on 4f5c8a9 (after the merge of main, filler 21): eight refused wordings in
   test_fill_quotes.py (seven fail before the fix); free replay of 663 stored claims (a13, iOS 15,
   v5, X6) against the merge: no change, 0 false; `make eval` the same.
-- Open: the subject and verb lists are fail-open for other wordings (a lowercase subject of
+  Claude duet on 576ccc8: the twelve wordings it named and "went offline and, after REYES
+  called him, wrote" are refused (tests in test_fill_quotes.py, all failing before). Grok's
+  round 3 note is closed in the same pass: a clock time before the quote now pairs with one
+  after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
+  called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
+  safe side). Free replay (663 claims) against 576ccc8: no change, 0 false; `make eval` the
+  same.
+- Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
+  act verb, recipient, message noun, quote); any other main clause, however plain, is
+  refused (a lost time, safe side). The subject and verb lists are fail-open for other wordings (a lowercase subject of
   two or more words, an irregular verb not on the list); an "until", "since" or "while" clause
   is not read; an after-clause whose verb is on no act list, with no comma before the main
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read

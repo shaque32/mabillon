@@ -1558,6 +1558,29 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
         for clause in ("after the call ended", "after he called REYES"):
             text = f'{at}, {clause}, PETROV wrote "ok" {end}'
             assert _clock_time_of_another_act(text, at, "ok"), text
+    # only a plain main clause keeps the time: a subject, one act verb, a recipient and a
+    # message noun, the quote, closing punctuation (Claude duet on 576ccc8)
+    ends = ("on the 21st.", "in March 2027.", "on the 20th of March.", "soon after.",
+            "thereafter.", "eventually.", "after a delay.", "an hour on.", "at last.")  # fmt: skip
+    for end in ends:
+        text = f'{at}, after REYES called him, PETROV wrote "ok" {end}'
+        assert _clock_time_of_another_act(text, at, "ok"), text
+    for main in ('PETROV eventually wrote "ok".', 'PETROV waited an hour and wrote "ok".',
+                 'PETROV slept until 6 and wrote "ok".'):  # fmt: skip
+        text = f"{at}, after REYES called him, {main}"
+        assert _clock_time_of_another_act(text, at, "ok"), text
+    for main in ('PETROV wrote "ok".', 'PETROV texted REYES "ok".',
+                 'PETROV sent REYES the text "ok".', 'he wrote to REYES: "ok".'):  # fmt: skip
+        text = f"{at}, after REYES called him, {main}"
+        assert not _clock_time_of_another_act(text, at, "ok"), text
+    # the set-off clause held the only act verb that showed a second act (Claude duet note)
+    text = 'At 9:10 p.m., PETROV went offline and, after REYES called him, wrote "ok".'
+    assert _clock_time_of_another_act(text, AT_910, "ok")
+    # a clock time before the quote and another after it in one clause (Grok round 3 note)
+    text = f'{at} PETROV wrote "ok" at 11:40 p.m. REYES called him.'.replace("9:10", "9:00")
+    assert _clock_time_of_another_act(text, "at 11:40 p.m.", "ok"), text
+    text = 'At 9:00 p.m. REYES called. PETROV wrote "ok" at 11:40 p.m.'
+    assert _clock_time_of_another_act(text, "at 11:40 p.m.", "ok"), text
 
 
 @pytest.mark.parametrize(

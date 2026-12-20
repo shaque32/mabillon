@@ -2518,7 +2518,7 @@ def _one_range(bare: str, first: re.Match[str], second: re.Match[str]) -> bool:
     )
 
 
-def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
+def _times_in_first_clause(bare: str, quote_end: int, at: int, quote_start: int = -1) -> bool:
     """Whether every clock time comes before the second act and before the end of the quoted
     message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
     call, not the quote."""
@@ -2537,6 +2537,13 @@ def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
     # ('wrote "ok" at 9:00 p.m. on March 3 at 11:40 p.m. REYES called him'; Claude duet on
     # 2db35a0, #303)
     after = [t for t in times if quote_end <= t.start() < cut]
+    # so does one after the quote beside one before it in the same clause ('at 9:00 p.m.
+    # PETROV wrote "ok" at 11:40 p.m. REYES called him'; Grok round 3 note, Claude duet on
+    # 576ccc8, #303)
+    # ("p.m. PETROV": the dot after p.m. before a name is read as one clause, safe side)
+    before = [t for t in times if t.end() <= quote_start]
+    if after and before and _CLAUSE_END_RE.search(bare, before[-1].end() + 1, quote_start) is None:
+        after = [before[-1], *after]
     for first, second in pairwise(after):
         if not _one_range(bare, first, second):
             cut = second.start()
@@ -2596,7 +2603,9 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         if span is not None and _main_clause_quote(flat, span):
             return False
         return not (
-            span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
+            span is not None
+            and span[1] <= at
+            and _times_in_first_clause(bare, span[1], at, span[0])
         )
     # A row with no quote (a call, an event, or a message the model gave no quote for) could be
     # either act's: code cannot tell which act it times, so it keeps no time in a claim of two
@@ -2632,16 +2641,13 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
     times = list(_ANY_TIME_RE.finditer(bare))
     if not times or any(t.end() > c.start() for t in times) or span[0] < c.end():
         return False
-    # a main clause that dates its own act ("PETROV wrote "ok" the next morning", "on March
-    # 20", "at dawn") moves the quote off the leading time, which then can only be the
-    # clause's act's (Claude duet on e85a1b5, #303)
-    after = bare[c.end() :]
-    if (
-        _RELATIVE_DAY_RE.search(after)
-        or _PART_OF_DAY_RE.search(after)
-        or date_mentions(after)
-        or _DAY_WORD_RE.search(after)
-        or _DAWN_DUSK_RE.search(after)
+    # Only a plain main clause keeps the leading time: a subject, one act verb, an optional
+    # recipient and message noun, the quote, then closing punctuation alone ("the SECOND
+    # PHONE received the text "..."", V025). Any other word may put the quote's own act at
+    # another time ("on the 21st", "eventually", "waited an hour and wrote"), so a list of
+    # words that rule a time out never closes it (Claude duet on e85a1b5 and 576ccc8, #303).
+    if not _PLAIN_MAIN_CLAUSE_RE.fullmatch(bare[c.end() : span[0]]) or not _QUOTE_TAIL_RE.fullmatch(
+        flat_claim[span[1] :]
     ):
         return False
     blanked = (
@@ -2664,11 +2670,29 @@ def _answers_a_quote(flat_claim: str) -> bool:
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
 
 _DAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE}|noon|midnight|today|yesterday|tonight)\b", re.I)
-_DAWN_DUSK_RE = re.compile(
-    r"\b(?:dawn|dusk|daybreak|sunrise|sunset|nightfall|overnight|later|afterwards?|"
-    r"subsequently|next|following|following\s+day|morning|afternoon|evening|night)\b",
+# A plain main clause after a comma-set act clause (`_main_clause_quote`): a subject (a name
+# or other capitalized words, a pronoun, or "the" and one word), one act verb, then an
+# optional recipient ("REYES", "to REYES", "him") and message noun ("the text", "a WhatsApp
+# message"), up to the quote's opening mark.
+_MAIN_SUBJECT = (
+    r"(?:(?:the\s+)?(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*"
+    r"|he|she|they|it|i|we|you|the\s+[a-z]+)"
+)
+_MAIN_RECIPIENT = (
+    r"(?:(?:to|from)\s+)?(?:(?:the\s+)?(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*"
+    r"|him|her|them|me|us)"
+)
+_PLAIN_MAIN_CLAUSE_RE = re.compile(
+    rf"\s*{_MAIN_SUBJECT}\s+(?:{_MAIN_ACT_VERB_RE.pattern})"
+    rf"(?:\s+{_MAIN_RECIPIENT})?"
+    r"(?:\s+(?:the|a|an)\s+(?:(?-i:[A-Z][\w-]*)\s+)?(?:text|message|reply|sms|imessage|e-?mail"
+    r"|dm|note)s?)?"
+    r"(?:\s+(?:to|from)\s+(?:(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*|him|her|them))?"
+    r"\s*[,:]?\s*",
     re.IGNORECASE,
 )
+# after the quote's closing mark: closing punctuation alone
+_QUOTE_TAIL_RE = re.compile(r"[\s.,;:!?\u2026\"'\u201d\u2019)\]]*")
 
 
 def _times_what_it_refers_to(text: str) -> bool:
