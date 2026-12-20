@@ -2594,6 +2594,25 @@ def test_a_case_made_before_the_service_tables_gets_them_on_import(tmp_path: Pat
     assert len(_services(conn)) == 3 and len(_kinds(conn)) == 2
 
 
+def test_the_import_digest_binds_each_service_and_kind_row(tmp_path: Path) -> None:
+    # rows_digest (#299) covers the side tables, so a service changed after import fails verify;
+    # a case made before them digests none (verify notes a table the digest does not name)
+    from core.ingest import rows_digest
+
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "i.zip"), conn)
+    tables = rows_digest.digest(conn, "ios")["tables"]
+    assert (tables["message_services"]["rows"], tables["call_kinds"]["rows"]) == (3, 2)
+    conn.execute(
+        "UPDATE message_services SET service = 'sms'"
+        " WHERE rowid = (SELECT min(rowid) FROM message_services)"
+    )
+    again = rows_digest.digest(conn, "ios")["tables"]
+    assert again["message_services"]["sha256"] != tables["message_services"]["sha256"]
+    conn.execute("DROP TABLE message_services")
+    assert "message_services" not in rows_digest.digest(conn, "ios")["tables"]
+
+
 # ---------------------------------------------------------------- Samsung zone change log
 
 
