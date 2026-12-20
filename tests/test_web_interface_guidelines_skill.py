@@ -39,6 +39,8 @@ def test_skill_text_cannot_run_commands_or_widen_tools() -> None:
     rules = (SKILL / "references" / "command.md").read_text(encoding="utf-8")
     for text in (skill, rules):
         assert "!`" not in text  # a bang-backtick line would run a shell command on load
+        # so would a fenced block opened with a bang (```! or ~~~!)
+        assert not re.search(r"^\s*(`{3,}|~{3,})\s*!", text, re.M)
     front = re.match(r"---\n(.*?)\n---\n", skill, re.S)
     assert front is not None
     assert "allowed-tools" not in front.group(1)

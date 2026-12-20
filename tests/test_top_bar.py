@@ -19,7 +19,7 @@ def _bar(page: str) -> str:
 
 def _nav(page: str) -> tuple[str, str]:
     """The links on the bar itself, and the menu under More."""
-    nav = _bar(page).split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
+    nav = _bar(page).split("<nav class='tabs' aria-label='Case'>", 1)[1].split("</nav>", 1)[0]
     bar, menu = nav.split("<details class='navmore'>", 1)
     return bar, menu.split("<div class='navmenu'>", 1)[1].split("</div>", 1)[0]
 
@@ -58,7 +58,7 @@ def test_more_is_a_details_element_so_it_opens_with_no_script_and_from_the_keybo
 def test_the_bar_names_the_open_page_wherever_it_sits(app):  # noqa: F811
     # one of the bar's own pages: lit on the bar; More names it only on a narrow window (here)
     bar, menu = _nav(get(app, "/claims"))
-    assert "<a href='/claims' class=on>Claims</a>" in bar
+    assert "<a href='/claims' class=on aria-current=page>Claims</a>" in bar
     assert "<a href='/claims' class='pri on'>Claims</a>" in menu
     more = get(app, "/claims").split("<details class='navmore'>", 1)[1].split("</summary>", 1)[0]
     assert more.startswith(
@@ -67,13 +67,13 @@ def test_the_bar_names_the_open_page_wherever_it_sits(app):  # noqa: F811
     # a page under More: nothing on the bar is lit, and More's button names the page
     page = get(app, "/timeline")
     bar, menu = _nav(page)
-    assert "class=on" not in bar and "<a href='/timeline' class=on>Timeline</a>" in menu
+    assert "class=on" not in bar and "<a href='/timeline' class=on aria-current=page>Timeline</a>" in menu
     more = page.split("<details class='navmore'>", 1)[1].split("</summary>", 1)[0]
     assert more.startswith(
         "<summary class=on><span class='lbl'>More</span><span class='cur'>Timeline</span>"
     )
     # a page reached from one of them is lit under it
-    assert "<a href='/setup' class=on>Set up and run</a>" in _nav(get(app, "/run"))[0]
+    assert "<a href='/setup' class=on aria-current=page>Set up and run</a>" in _nav(get(app, "/run"))[0]
 
 
 def test_the_bars_right_end_keeps_the_model_the_reviewer_account_and_help(app):  # noqa: F811

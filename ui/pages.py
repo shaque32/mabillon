@@ -208,7 +208,8 @@ class Page:
             "<header class='top'><div class='bar'>"
             f"<a class='brand' href='{'/' if self.case_name is not None else '/cases'}'>"
             f"{MARK}<span>Mabillon</span></a>{case}"
-            f"<nav class='tabs'>{_nav(groups, _tab(self.path))}</nav><div class='right'>"
+            f"<nav class='tabs' aria-label='Case'>{_nav(groups, _tab(self.path))}</nav>"
+            "<div class='right'>"
             + (
                 "<a class='pill' href='/setup#cloud' title='One question at a time goes to "
                 "Anthropic'>Fast: Opus</a>"
@@ -271,6 +272,11 @@ def _tab(path: str) -> str:
     return path
 
 
+def _on(yes: bool) -> str:
+    """The open page's link: lit, and named as the current page for a screen reader."""
+    return " class=on aria-current=page" if yes else ""
+
+
 def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
     """The top bar's page links. The pages used most (PRIMARY_TABS) sit on the bar; More holds
     every page of the case, in its groups, so nothing is reachable only from the bar. More is a
@@ -284,11 +290,10 @@ def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
     tabs = [tab for group in groups for tab in group]
     if len(tabs) < 2:  # no case is open: at most the one link to the cases
         return "".join(
-            f"<a href='{href}'{' class=on' if current == href else ''}>{label}</a>"
-            for href, label in tabs
+            f"<a href='{href}'{_on(current == href)}>{label}</a>" for href, label in tabs
         )
     bar = "".join(
-        f"<a href='{href}'{' class=on' if current == href else ''}>{label}</a>"
+        f"<a href='{href}'{_on(current == href)}>{label}</a>"
         for href, label in tabs
         if href in PRIMARY_TABS
     )
@@ -298,7 +303,10 @@ def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
         attr = (
             "" if not cls else f" class={cls[0]}" if len(cls) == 1 else f" class='{' '.join(cls)}'"
         )
-        return f"<a href='{href}'{attr}>{label}</a>"
+        # the open page is named once for a screen reader: on the bar when it is one of the
+        # bar's links, else here in the menu
+        cur = " aria-current=page" if current == href and href not in PRIMARY_TABS else ""
+        return f"<a href='{href}'{attr}{cur}>{label}</a>"
 
     menu = "<span class='sep' aria-hidden='true'></span>".join(
         "".join(item(href, label) for href, label in group) for group in groups
@@ -1046,16 +1054,44 @@ def _group_rows(
     return f"<details class='fold'{opened}><summary>{show}</summary>{ul}</details>"
 
 
-def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = None) -> str:
+def _finds(st: ClaimState, words: str) -> bool:
+    """Whether a claim's name, id, place or wording contains every word typed, in any case."""
+    hay = " ".join((st.name, st.claim.id, st.where, st.claim.text)).casefold()
+    return all(w in hay for w in words.casefold().split())
+
+
+def _find_form(words: str) -> str:
+    """Find a claim: a plain GET form, so the result has its own address (Back, reload and a
+    copied link all keep it) and the page still runs no script."""
+    return (
+        "<form method='get' action='/claims' role='search' class='find'>"
+        "<label><span class='vh'>Find a claim by its name or wording</span>"
+        f"<input type='search' name='q' value='{e(words)}' maxlength='{FIND_MAX}' "
+        "placeholder='Find a claim' autocomplete='off' spellcheck='false'></label>"
+        "<button type='submit'>Find</button></form>"
+    )
+
+
+FIND_MAX = 200  # characters kept from a Find a claim search
+
+
+def claims_queue(
+    conn: sqlite3.Connection, page: Page, next_step: str | None = None, find: str = ""
+) -> str:
     """next_step: before the first audit, the setup step that comes next (the overview then
-    says so instead of "Nothing waits on you")."""
-    states = queue(conn)
+    says so instead of "Nothing waits on you"). find: words typed in Find a claim; the groups
+    then hold only the claims that match, the counts give way to a line saying how many
+    matched, and the headline still counts every claim."""
+    every = queue(conn)
+    find = " ".join(find.split())[:FIND_MAX]
+    states = [st for st in every if _finds(st, find)] if find else every
     by: dict[str, list[ClaimState]] = {g: [] for g, _ in GROUPS}
     for st in states:  # each claim under its verdict; one that waits on you is also under "you"
         if needs_you(st):
             by["you"].append(st)
         by[_verdict_group(st)].append(st)
-    you, total = len(by["you"]), len(states)
+    you = sum(1 for st in every if needs_you(st))
+    total = len(every)
     proposed = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
     if not total:
         head = "No claims yet"
@@ -1081,10 +1117,21 @@ def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = N
         f"<div class='overview-head'><h1>{e(head)}</h1>"
         "<span class='head-acts'><a href='/help#words'>What the words mean</a> "
         "<a class='button' href='/claim/new'>Add a claim</a></span></div>" + lede,
-        "<nav class='tiles' aria-label='Claims by finding'>"
+        (_find_form(find) if total else ""),
+        # the counts sum up the whole case, so a Find hides them rather than show partial ones
+        ""
+        if find
+        else "<nav class='tiles' aria-label='Claims by finding'>"
         + "".join(_tile(g, name, len(by[g])) for g, name in GROUPS if by[g] or g != "not")
         + "</nav>",
     ]
+    if find:
+        n = len(states)
+        shown = f"{n} of {total} claims have" if n else f"None of the {total} claims has"
+        out.append(
+            f"<p class='found' role='status'>{shown} “{said(find)}” in the name or wording. "
+            "<a href='/claims'>Show all claims</a></p>"
+        )
     if by["you"]:
         out.append(_next_up(by["you"][0]))
     for g, name in GROUPS:
@@ -2080,12 +2127,32 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
 
     out.append(_edit_claim_form(page, st, back))
     states = claim_states(conn)
+    out.append(_prev_next(states, c.id))
     side = f"<aside class='side'>{_ledger(states, c.id, page.changed)}</aside>"
     # The run banner sits in the claim's column, so the ledger starts at the top of the page and
     # fits the window: its last rows, and the open claim's row pinned to its edge, stay on screen.
     main = run_banner(conn, page, back) + "".join(out)
     body = f"<div class='split pg-claim'>{side}<div class='claim-main'>{main}</div></div>"
     return page.wrap(st.name, body, wide=True)
+
+
+def _prev_next(states: list[ClaimState], current: str) -> str:
+    """The claims before and after this one, in the side ledger's order, at the end of the
+    claim's column: the next claim is one link away once this one is done, without tabbing
+    back through the ledger (and on a narrow screen, where the ledger sits below)."""
+    ids = [st.claim.id for st in states]
+    if current not in ids or len(ids) < 2:
+        return ""
+    i = ids.index(current)
+    links = []
+    for rel, word, j in (("prev", "Previous", i - 1), ("next", "Next", i + 1)):
+        if 0 <= j < len(states):
+            st = states[j]
+            href = link("/claim", id=st.claim.id) + "#" + _ledger_anchor(st.claim.id)
+            links.append(
+                f"<a rel='{rel}' class='{rel}' href='{e(href)}'>{word} claim: {e(st.name)}</a>"
+            )
+    return f"<nav class='prevnext' aria-label='Claims in order'>{''.join(links)}</nav>"
 
 
 AROUND = 1  # messages either side of each evidence record on the claim page
@@ -2780,8 +2847,10 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
     out = ["<div class='pg-evidence'><h1>Evidence item</h1>"]
     if claim_id:
         out.append(
-            f"<p class='ev-of'>Claim <a href='{e(link('/claim', id=claim_id[0]))}'>"
-            f"{e(claim_id[0])}</a>. Assumption: {plain_ids(conn, claim_id[1])}</p>"
+            # back to this item's card on the claim page, not the top of it
+            f"<p class='ev-of'>Claim <a href='{e(link('/claim', id=claim_id[0]))}"
+            f"#{e(urlquote(item.id, safe=''))}'>{e(claim_id[0])}</a>. Assumption: "
+            f"{plain_ids(conn, claim_id[1])}</p>"
         )
     flagged = any(f.evidence_id == item.id for f in F.active_flags(conn))
     # Flag only an item in the audit on screen; one an older run dropped is not counted.

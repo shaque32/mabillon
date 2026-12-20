@@ -16,6 +16,12 @@ CSS = """
   justify-content: space-between; gap: var(--s3) var(--s6); }
 .pg-claims .overview-head h1 { margin: 0; font-size: var(--t7); line-height: var(--l7); }
 .pg-claims .head-acts { display: inline-flex; align-items: center; gap: var(--s4); }
+/* Find a claim: one search box and its button under the headline; the line under the counts
+   says how many matched and how to show them all again */
+.pg-claims form.find { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s2);
+  margin: var(--s4) 0 0; }
+.pg-claims form.find input[type=search] { min-width: min(280px, 100%); }
+.pg-claims p.found { margin: var(--s4) 0 var(--s6); color: var(--muted); }
 .pg-claims .tiles { display: flex; flex-wrap: wrap; gap: var(--s4) var(--s7);
   margin: var(--s5) 0 var(--s7); }
 .pg-claims .tile { display: grid; gap: 0; color: var(--ink); text-decoration: none; }

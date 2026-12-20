@@ -261,6 +261,11 @@ html:not(:has(:is(input, textarea, select, button,
   summary):focus)):has(.pg-claim aside.side .ledger li:target) {
   scroll-padding-top: 100vh; }
 
+/* the claims before and after this one, at the end of its column */
+.pg-claim nav.prevnext { display: flex; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--s2) var(--s4); margin: var(--s6) 0 0; padding: var(--s3) 0 0;
+  border-top: 1px solid var(--line); }
+.pg-claim nav.prevnext a.next { margin-left: auto; }
 /* ---- one evidence item: its card, then the conversation around it on a card of its own */
 .pg-evidence { max-width: 820px; }
 .pg-evidence > .thread { padding: var(--s4) 0; background: var(--surface);

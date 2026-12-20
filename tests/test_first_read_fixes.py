@@ -116,7 +116,7 @@ def test_help_defines_the_screens_words(app):
 
 def test_the_request_letter_has_its_own_tab(app):
     body = _get(app, "/request-letter")
-    assert "<a href='/request-letter' class=on>Request letter</a>" in body
+    assert "<a href='/request-letter' class=on aria-current=page>Request letter</a>" in body
 
 
 def test_the_folded_stand_in_banner_is_built_from_the_run(app):

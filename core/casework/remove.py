@@ -184,7 +184,10 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
                 gone["persons_removed"].append(owner)
     for chunk in range(0, len(messages), 500):
         part = messages[chunk : chunk + 500]
-        for table in ("message_recipients", "translations"):
+        # message_services (schema 0.10.0) is absent from a case made before it
+        for table in ("message_recipients", "translations", "message_services"):
+            if table == "message_services" and not _has(conn, table):
+                continue
             conn.execute(
                 f"DELETE FROM {table} WHERE message_id IN ({_in(part)})",  # noqa: S608
                 part,
@@ -194,6 +197,12 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
         conn.execute(
             f"DELETE FROM message_recipients WHERE account_id IN ({_in(part)})",  # noqa: S608
             part,
+        )
+    if _has(conn, "call_kinds"):
+        # each call's kind (schema 0.10.0) goes before the call it names
+        conn.execute(
+            "DELETE FROM call_kinds WHERE call_id IN (SELECT id FROM calls WHERE source_id = ?)",
+            (source_id,),
         )
     # Claims still only proposed (or removed) on the document's paragraphs go with it: they are
     # the model's proposals, not the expert's work (an accepted claim blocks the removal).

@@ -929,12 +929,12 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     home = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
-    nav = home.split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
+    nav = home.split("<nav class='tabs' aria-label='Case'>", 1)[1].split("</nav>", 1)[0]
     hrefs = re.findall(r"<a href='([^']*)'", nav)
     tabs = [h for g in pages.TAB_GROUPS for h, _ in g]
     assert hrefs[-len(tabs) :] == tabs
     assert "<a href='/help' class='help'>Help</a>" in home  # Help ends the top bar
-    assert nav.count("class='sep'") >= 2 and "class=on>Case</a>" in nav
+    assert nav.count("class='sep'") >= 2 and "class=on aria-current=page>Case</a>" in nav
     assert home.index("<div class='casestatus'>") < home.index("<details class='custody'>")
     # the Record line's own fold (run, versions) comes first; the hashes are in the next one
     custody = home.split("<details class='custody'><summary>Files and their SHA-256", 1)[1]
