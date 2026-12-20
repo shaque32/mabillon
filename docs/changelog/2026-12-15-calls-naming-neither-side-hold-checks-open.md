@@ -49,7 +49,7 @@
   because its importer leaves the phone's call app off the read-in-full list when it holds such
   a row, and that guard is kept. This change closes the gap for any source stored as a full
   extraction, and for the whole-phone counts planned under policy P3.
-- Where: PR #308 (branch claude/project-thread-1zc31o)
+- Where: main (#308, merged 2026-12-20)
 - Verified: tests/checks/test_sideless_calls.py, plus one call-only absence built by the filler
   in tests/test_fill_absence.py:
   - Every one fails on #287's head and passes now, except the controls: "at least" unchanged, a
@@ -100,8 +100,4 @@
     shrink these rows.
 - Affects: capabilities (more call checks stay open on phones with voicemail rows; no new pass
   or fail); no privacy or performance change; no customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the absence check to 1.2.1, the count
-  check to 1.5.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
-  add "a call row that names neither side holds an absence, an exact or at-most call count and
-  a caller open, and is cited; a call row that names only the phone's own side, or on a phone
-  no party owns one that sets only one party's side, holds a caller open".
+- Status doc: applied 2026-12-20
