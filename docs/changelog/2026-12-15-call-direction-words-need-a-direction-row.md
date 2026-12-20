@@ -113,6 +113,20 @@
     "..., a Friday", "in the Pacific zone"); the overseer's probe on 7a6b5f6 drops from 18
     findings to 9 (the other 9 are the zone and weekday words #332 holds). Free replay (663
     claims) against 7a6b5f6: no change; `make eval` the same.
+  - The rule for a side's own call is now the shape list, an allow-list that fails closed
+    (Shayan's decision on #312, 2026-12-20, "Send the rewrite"): beside a call row with no
+    caller row, a call claim reads as a call between both sides only in one of the listed
+    shapes; any other clause, whatever possessive, pronoun, apostrophe mark or words it uses,
+    keeps a core event and stays unproven. The possessive and contraction branches of
+    `_CALL_DIRECTION_PHRASE_RE` no longer hold any claim: with that whole pattern matching
+    nothing, every end-to-end wording in tests/test_call_direction_words.py still holds (only
+    the unit tests that pin the reason text change). They stay to name the reason an expert
+    reads ("'s call") and are not the rule. A test builds the possessive from its parts (8
+    apostrophe marks, a bare apostrophe, his/her/its/whose/who's/it's, 0 to 6 words between,
+    with and without a closing full stop: 350 claims on case03) and runs each with the pattern
+    on and off; all 700 hold. With the shape list also opened, 196 of the "off" runs would pass,
+    so the shape list is what holds them. Round-1 wordings ("ORLOV' call", "... was ORLOV's")
+    added end to end.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -213,8 +227,9 @@
     one call with", "who's that call with" and "Item 1 and it's one call with" are held by the
     sentence-shape list (1d1d79c); four PROBE tests pin them.
   - `make eval` identical to main. v5 replay results are regression evidence only.
-  - `make eval-signed-cases` on this branch (cloud container, 2026-12-20; level with main
-    d44fd02, rules 0.8.1; the same figures on main ea8aec5, rules 0.8.0): case03 accuracy 0.71,
+  - `make eval-signed-cases` on this branch (cloud container, 2026-12-20; re-read at 0eb1ed5,
+    level with main 0547d25, rules 0.8.1, and at d44fd02; the same figures on main ea8aec5,
+    rules 0.8.0): case03 accuracy 0.71,
     case04 0.54, case05 0.52, case06 0.50, 0 false supported each, the same as main. Before
     rules 0.8.0 (#316) it printed case03 0.71 with 3 false supported (C03, C04, C17), case04
     0.69, case05 0.67, case06 0.62.

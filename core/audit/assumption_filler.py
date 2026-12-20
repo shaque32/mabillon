@@ -4782,6 +4782,11 @@ _VERB_ADVERBS = (
 # decimal point or a clock's colon, so a side's possessive reads its call anywhere in the clause
 # ("ORLOV's one late night Monday evening phone call", Claude duet on d5c08af, #312)
 _CLAUSE_WORD = r"(?:[^\s.;:!?]|(?<=\b[ap])\.(?=m\b)|(?<=\b[ap]\.m)\.|(?<=\d)[.:](?=\d))+"
+# Names the words that say who placed a call, for the reason an expert reads. It is not what
+# holds a claim: beside a call row with no caller row, the closed list of sentence shapes
+# (`_DIRECTION_FREE_SHAPES_RE`) holds any clause of no listed shape, possessive or not
+# (Shayan's decision on #312, 2026-12-20; tests/test_call_direction_words.py runs the
+# possessive built from parts with this pattern on and off).
 _CALL_DIRECTION_PHRASE_RE = re.compile(
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
     r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+"
