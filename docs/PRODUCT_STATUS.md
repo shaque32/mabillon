@@ -186,7 +186,7 @@ Other machines and runtime versions are not measured (#136).
 There is no model judge of verdicts in Mabillon. The word "judge" does not name any component.
 
 - **Verdicts come from code or the expert.** `core/audit/rules.py` (`decide_verdict`, rules
-  0.8.0) is the only automated verdict path. The expert can also override a verdict (screen or
+  0.8.1) is the only automated verdict path. The expert can also override a verdict (screen or
   `mabillon verdict --set`), which `core/review/actions.py` `override_verdict` writes directly,
   without the rules, under the expert's name in the audit log. An override to Supported needs at
   least one supporting item the expert accepted on an observed record of a core assumption, and
@@ -690,10 +690,10 @@ LEAPP import fixes (#297, #318); claim extraction check (#298); citation tracer 
 (#299, #320); affidavit reader (#300); "Accept all" guard (#301); v6 pre-registration hashes
 (#317); import check, eval only (#319, #321, #324); receivers never the sender (#322); sides
 table (#325); Dependabot actions update (#236).
-Merged 2026-12-17 to 2026-12-19: status refreshes (#327, #333, #338); local hardening (#326); cloud
+Merged 2026-12-17 to 2026-12-19: status refreshes (#327, #333, #338, #339); local hardening (#326); cloud
 key once for every case (#302); web interface guidelines review skill (#328); screen motion that
 explains a change (#329); sides doc (#330); citation tracer 0.3.0 (#331); LEAPP Samsung zone log
-(#337); rules 0.8.0 (#316); count 1.4.1 (#334); status refresh (#339).
+(#337); rules 0.8.0 (#316); count 1.4.1 (#334).
 Merged 2026-12-20: rules 0.8.1, no untrue Rule 3c' sentence where rule 3c'' holds a claim (#335).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
@@ -701,8 +701,9 @@ replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20: #289 (contracts and schema 0.10.0),
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0,
 LEAPP 0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #336
-(LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted
-agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms); Dependabot
+(LEAPP zone sources), #340 (web interface guidelines skill follow-ups, developer tooling); drafts
+#203 (site), #240 (per-claim guidance), #241 (hosted
+agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4); Dependabot
 #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
