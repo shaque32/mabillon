@@ -55,7 +55,7 @@ SUPPORT_HOOKS = re.compile(
     r"(?:\.v-earned"
     r"|\.t-sup(?: \.name| \.n)?"
     r"|#sup \.ghead h2"
-    r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] \.said"
+    r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] (?:> )?\.said"
     r"|\.tl \.chip\.ok"
     r"|\.tl > li:has\(\.chip\.ok\) \.d-ok)$"
 )
@@ -313,6 +313,54 @@ def test_no_gradient_shadow_or_opacity_shade() -> None:
         or (prop == "opacity" and value not in ("0", "1"))
     ]
     assert bad == []
+
+
+REDUCED = "@media (prefers-reduced-motion: reduce)"
+# Motion that explains a change, and nothing else: the toast leaving, and an item lighting up as
+# you arrive at it (ui/theme.py). A new animation is a design decision, not a styling detail.
+KEYFRAMES = {"toast-out", "arrive"}
+
+
+def _split_reduced(css: str) -> tuple[str, str]:
+    """The stylesheet without its reduced-motion blocks, and those blocks' insides."""
+    rest, inside = "", ""
+    while REDUCED in css:
+        head, css = css.split(REDUCED, 1)
+        rest += head
+        start = css.index("{") + 1
+        depth, i = 1, start
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[i], 0)
+            i += 1
+        inside += css[start : i - 1]
+        css = css[i:]
+    return rest + css, inside
+
+
+def test_every_motion_stops_under_reduced_motion() -> None:
+    css = re.sub(r"/\*.*?\*/", "", _app_css(), flags=re.S)
+    assert set(re.findall(r"@keyframes ([a-z-]+)", css)) == KEYFRAMES
+    rest, reduced = _split_reduced(css)
+    rest = re.sub(r"@keyframes [a-z-]+ \{.*?\}\s*\}", "", rest, flags=re.S)
+
+    def parts(selector: str) -> set[str]:
+        return {" ".join(p.split()) for p in selector.split(",")}
+
+    still = {
+        (part, prop)
+        for selector, block in _rules(reduced)
+        for prop, value in block
+        if prop in ("animation", "transition") and value == "none"
+        for part in parts(selector)
+    }
+    moving = {
+        (part, prop)
+        for selector, block in _rules(rest)
+        for prop, value in block
+        if prop in ("animation", "transition") and value != "none"
+        for part in parts(selector)
+    }
+    assert moving and moving <= still, sorted(moving - still)
 
 
 def test_spacing_comes_from_the_scale() -> None:

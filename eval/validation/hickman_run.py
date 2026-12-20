@@ -110,8 +110,11 @@ RESULT_FILES = ("case.db", "run.json", "report.html", "progress.log")
 # same packages (other claims, ids, types or zones) could not be told apart (setup 5 does, by a
 # build id in both built.ok and the case's audit log; CodeRabbit on #269). Setup 5, on #269's
 # branch only, could leave the id out of both; setup 6 always writes it, and a resume refuses a
-# built.ok that records none.
-SETUP = 6
+# built.ok that records none. Setup 7 maps each claim to its paragraph's opening part and stops
+# on a paragraph whose stored parts do not read as the claim (paragraph_mismatch); setup 6 mapped
+# it to the last numbered row, so a setup 6 case is not resumed (Grok review on #294). It also
+# records the claims printed across stored parts (split_paragraphs).
+SETUP = 7
 BUILD_ACTION = "validation.build"
 
 
@@ -434,16 +437,34 @@ def build(  # noqa: ANN001
                     f"--phone-zone: the extraction records {ph.source_id}'s zone as"
                     f" {recorded!r}, which names no time zone this tool can read"
                 )
+            seen = zones_seen(conn, ph.source_id)
             if recorded and ph.zone:
                 # The source's own zone is kept; the examiner's must say the same, or the claims'
-                # times and the phone's would be read in two zones.
-                if resolve_zone(recorded) != resolve_zone(ph.zone):
+                # times and the phone's would be read in two zones. A phone that recorded several
+                # names the importer found to be one clock over its records (leapp._one_clock)
+                # may be given any of them.
+                same = len(seen) > 1 and ph.zone in seen
+                if resolve_zone(recorded) != resolve_zone(ph.zone) and not same:
                     raise SystemExit(
                         f"--phone-zone: the extraction records {ph.source_id}'s zone ({recorded}),"
                         f" not {ph.zone}"
                     )
-                log(f"{ph.source_id}: the package records the zone given ({recorded})")
-            elif len(seen := zones_seen(conn, ph.source_id)) > 1:
+                if same and ph.zone != recorded:
+                    log(
+                        f"{ph.source_id}: the zone given ({ph.zone}) is one of the names the"
+                        f" phone recorded ({', '.join(seen)}), the same clock over its records;"
+                        f" read as {recorded}"
+                    )
+                else:
+                    log(f"{ph.source_id}: the package records the zone given ({recorded})")
+            elif recorded and len(seen) > 1:
+                # Several names, one clock over the phone's records: the importer set the zone
+                # and the coverage page names every one (leapp._one_clock).
+                log(
+                    f"{ph.source_id}: recorded as {', '.join(seen)}, the same clock over its"
+                    f" records; read as {recorded}"
+                )
+            elif len(seen) > 1:
                 # The package records no zone because the phone kept more than one (LEAPP's
                 # leapp.device.zones_seen): one given zone would misread part of its times, and
                 # with none every stated window on it would be refused, so the run stops here
@@ -491,11 +512,18 @@ def build(  # noqa: ANN001
         _, paragraphs = PdfGovDocIngester(DocKind.AFFIDAVIT).ingest(
             render_affidavit(claims, out / "affidavit.pdf"), conn
         )
-        by_label = {p.label: p for p in paragraphs if p.label}
+        by_label = paragraph_parts(paragraphs)
+        split = []
         for c in claims:
-            para = by_label.get(str(c["para_no"]))
-            if para is None:
+            parts = by_label.get(str(c["para_no"]))
+            if not parts:
                 raise SystemExit(f"{c['claim_id']}: the ingester found no paragraph {c['para_no']}")
+            stop = paragraph_mismatch(c, parts)
+            if stop:
+                raise SystemExit(stop)
+            para = parts[0]  # the part that opens the paragraph, where its number is printed
+            if len(parts) > 1:
+                split.append(c["claim_id"])
             kind = ClaimType(c["claim_type"])
             actions.add_claim(conn, c["claim_id"], para.id, c["text"], kind, ACTOR)
         owners = {ph.owner for ph in phones}
@@ -506,6 +534,13 @@ def build(  # noqa: ANN001
             if name in defined:
                 linked[name] = link_defined_number(conn, pid, defined[name])
         build_id = stamp_build(conn)
+        if split:
+            # the filler reads only the stored row a claim names, so for these it reads the
+            # paragraph's opening part until it reads the whole paragraph (Claude review on #294)
+            log(
+                f"{len(split)} claim(s) printed across stored parts; the filler reads their"
+                f" opening part only: {', '.join(split)}"
+            )
     finally:
         conn.close()
     log(
@@ -514,7 +549,48 @@ def build(  # noqa: ANN001
         + f"; other people: {', '.join(others) or 'none'}"
         + "".join(f"; {n} linked to {len(ids)} accounts by number" for n, ids in linked.items())
     )
-    return imported, build_id
+    return imported, build_id, split
+
+
+def paragraph_parts(paragraphs: list[Any]) -> dict[str, list[Any]]:
+    """Each printed paragraph number's stored parts, in reading order.
+
+    The affidavit reader can store one printed paragraph as several rows: a paragraph that
+    crosses a page break gives one row per page (each with the number), and a last line can
+    come back as an unnumbered row of its own. A claim used to be mapped to the last row with
+    its number, so the filler saw only the paragraph's tail (v4: 5 of 150 claims, v5: 6 of 150;
+    none decided wrong). Unnumbered rows belong to the numbered paragraph before them."""
+    parts: dict[str, list[Any]] = {}
+    current: str | None = None
+    for p in paragraphs:
+        if p.label:
+            current = p.label
+            parts.setdefault(current, []).append(p)
+        elif current is not None:
+            parts[current].append(p)
+    return parts
+
+
+def _bare(text: str) -> str:
+    return "".join(text.split())
+
+
+def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
+    """Why the stored paragraph does not read as the claim, or None. The affidavit prints claim n
+    as paragraph n word for word, so its parts joined, without the printed number, must equal
+    the claim's text (spacing aside). Otherwise the run stops before any model call: the reader
+    stored text other than the claim's. A paragraph stored in several parts passes, but the
+    claim names its opening part and the filler reads only that row, so the build logs those
+    claims; reading the whole paragraph is the filler's change (Claude review on #294)."""
+    label = parts[0].label
+    joined = " ".join(p.text for p in parts)
+    joined = re.sub(rf"^\s*{re.escape(label)}\.\s*", "", joined) if label else joined
+    if _bare(joined) == _bare(claim["text"]):
+        return None
+    return (
+        f"{claim['claim_id']}: paragraph {claim['para_no']} as stored ({len(parts)} part(s)) does"
+        " not read as the claim's text; the affidavit reader split or cut it"
+    )
 
 
 def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
@@ -1652,7 +1728,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             report_sha = report_xml_sha256(a.ufdr)
             if a.report_sha256 and report_sha != a.report_sha256:
                 raise SystemExit(f"report.xml SHA-256 {report_sha}, expected {a.report_sha256}")
-        imported, build_id = build(phones, claims, a.out, log, defined)
+        imported, build_id, split = build(phones, claims, a.out, log, defined)
         inputs = {
             "claims_sha256": claims_sha,
             "report_xml_sha256": report_sha,
@@ -1660,6 +1736,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             **setup,
             "imported": imported,
             "build_id": build_id,
+            "split_paragraphs": split,
         }
         _write_json(built, inputs, indent=None)
         was = inputs  # the record the audit checks the case.db against
@@ -1668,6 +1745,9 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     run["phones"] = imported
     # the build whose case.db the zip holds, so the scorer can tie the two (CodeRabbit on #269)
     run["build_id"] = was["build_id"]
+    # claims whose paragraph is stored in parts: the filler reads their opening part only, and
+    # v6's go/no-go needs none (Grok review on #294)
+    run["split_paragraphs"] = was.get("split_paragraphs", [])
     run["phone_zone_given"] = phones[0].zone if len(phones) == 1 else None
     run["source_id"] = setup["source_id"]
     run["definitions"] = defs
@@ -1681,7 +1761,11 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     if a.cloud and not a.fake:
         from core.llm import cloud
 
-        cfg = cloud.load_config()
+        try:
+            cfg = cloud.load_config()
+        except cloud.CloudConfigError as e:
+            hint = f" {cloud.NO_KEY_CLI}" if str(e).startswith(cloud.NO_KEY) else ""
+            raise SystemExit(f"--cloud: {e}.{hint}") from None
         cfg = cloud.CloudConfig(
             api_key=cfg.api_key, model=a.cloud, effort=a.effort or cloud.DEFAULT_EFFORT
         )

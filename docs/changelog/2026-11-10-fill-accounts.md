@@ -21,7 +21,7 @@
     WhatsApp number are refused.
   - No identity is linked and no account merged; a name never picks an app. FILLER_VERSION is
     not bumped here (the lead bumps once for the batch).
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: `tests/test_fill_accounts.py` (22 tests, synthetic case01): the reading, the call
   log never searched for a text, count and absence refused, another app named, two phone
   message apps, a call and a text, "the text" of a message, a model channel that is not the
@@ -33,7 +33,4 @@
   holds are left refused, also in the rulings note for this area (project files, validation fix round).
 - Affects: capabilities (more claims about text messages and WhatsApp numbers can be tested;
   fewer absences are read on the call log alone). No privacy, network or verdict-rule change.
-- Status doc: pending: in the "5. Assumptions" row, after "one number written several ways
-  as one party", add "a text message's number written on no app on the case's one app of a
-  phone's own messages (never in the call log, never for a count or an absence), and bare
-  digits as the WhatsApp id holding exactly those digits".
+- Status doc: applied 2026-12-17

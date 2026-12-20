@@ -17,6 +17,7 @@ import sqlite3
 from core import pipeline
 from core.identity import aliases
 from core.identity import links as L
+from ui import records as screen_records
 from ui.pages import Page, _folded, e, link, q
 
 # a pick list starts here, so nothing is linked or named by a default the expert did not choose
@@ -76,8 +77,9 @@ def _decided(row: dict) -> str:
     if not row["decided_by"]:
         return ""
     return (
-        f"<p class='muted'>{e(STATUS_LABEL[row['status']])} by {e(row['decided_by'])}, "
-        f"{e(row['decided_at_utc'])}.</p>"
+        f"<p class='muted'>{e(STATUS_LABEL[row['status']])} by "
+        f"{e(screen_records.by(row['decided_by']))}, "
+        f"{screen_records.stamp(row['decided_at_utc'])}.</p>"
     )
 
 

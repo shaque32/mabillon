@@ -15,7 +15,7 @@
   CLAUDE.md forbids. Step 4 shows the choice before the local model, which only a case on this
   computer needs. The command line (`mabillon claims`, `mabillon audit`) still runs a case
   with no choice on the local model, as before.
-- Where: PR #254
+- Where: main (#254, merged 2026-11-10)
 - Verified: make check (see PR). New tests in `tests/test_cloud.py`: a new case has nothing
   chosen or ticked; Fast without the attestation, Fast on a CSAM case and a form with no side
   are refused and save nothing; claim proposal and the audit wait for the choice; Fast with no
@@ -30,9 +30,4 @@
   The CLI default stays local. The privacy doc's "As of" line still names 2026-10-24.
 - Affects: capabilities, privacy (cloud is now the recommended choice), customer-facing claims
   (setup text, attestation, the security and privacy doc)
-- Status doc: pending: in "When Opus is used", replace "Opt-in per case, local by default (Arsh
-  chose "Opt-in cloud", 2026-10-15 07:10Z)" with "Chosen per case at setup: Fast (Opus,
-  recommended, per CLAUDE.md signed 2026-11-09) or on this computer; nothing is pre-chosen and
-  the app proposes claims and audits only once the expert chooses". PRODUCT_STATUS quotes no
-  attestation text; `docs/SECURITY_PRIVACY.md` line 150 does, and changes only with Arsh's
-  sign-off.
+- Status doc: applied 2026-12-17

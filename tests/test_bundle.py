@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -1402,7 +1403,11 @@ def test_hiding_an_item_a_verdict_rests_on_fails(scoped, tmp_path):
         ),
         f"{export.TABLES}audit_log.jsonl": _lines(lambda rs: [r for r in rs if r not in decided]),
         export.WITHHELD: _lines(
-            lambda rs: [*rs, {"kind": "evidence", "id": eid, "sha256": sha}, *stubs]
+            lambda rs: [
+                *rs,
+                {"kind": "evidence", "id": eid, "why": "dismissed", "sha256": sha},
+                *stubs,
+            ]
         ),
     }
     findings = verify_bundle(_rewrite_many(path, tmp_path / "b.zip", edits))
@@ -1422,6 +1427,20 @@ def test_an_unknown_part_is_refused_and_the_preview_names_what_stays_out(reviewe
     text = export.preview(conn, ())
     assert "Left out unless you include them" in text and "dismissed:" in text
     assert "whole case" in export.preview(conn, export.PARTS)
+
+
+def test_the_preview_reads_a_case_made_before_the_side_tables(reviewed, tmp_path):
+    # A case made before schema 0.10.0 has no message_services or call_kinds table until an
+    # audit or an import adds them; naming what a bundle holds must not fail on it
+    # (CodeRabbit on #289).
+    conn, _path = reviewed
+    old = sqlite3.connect(tmp_path / "old.db")
+    conn.backup(old)
+    old.executescript("DROP TABLE message_services; DROP TABLE call_kinds;")
+    counts = export.contents(old)
+    assert counts["message_services"] == 0 and counts["call_kinds"] == 0
+    assert "Left out unless you include them" in export.preview(old, ())
+    old.close()
 
 
 def test_an_export_whose_bundle_would_not_verify_writes_nothing(reviewed, tmp_path, monkeypatch):
@@ -1463,7 +1482,7 @@ def test_a_run_records_the_pipeline_version_that_writes_digests(hosted):
     from core import pipeline
 
     conn, path = hosted
-    assert pipeline.PIPELINE_VERSION == "0.2.0"
+    assert pipeline.PIPELINE_VERSION == "0.2.1"
     stored = {v for (v,) in conn.execute("SELECT baker_version FROM pipeline_runs")}
     assert stored == {pipeline.PIPELINE_VERSION}
     manifest = json.loads(zipfile.ZipFile(path).read(export.MANIFEST))
@@ -1499,3 +1518,33 @@ def test_page_views_ship_only_in_the_activity_part(tmp_path):
     report = zipfile.ZipFile(shipped).read(export.REPORT).decode()
     assert "1 page views in 1 screen session" in report
     conn.close()
+
+
+def test_a_stored_service_changed_after_a_verdict_is_caught_before_export(reviewed, tmp_path):
+    # A message's stored service is read by counts, absences and the sender and time checks,
+    # so the rows digest binds it for every cited message (Grok review on #289). A record with
+    # no stored service keeps the digest it had.
+    from core.db import connect
+    from core.pipeline import view_run
+    from core.report.html import record_line
+
+    conn, _path = reviewed
+    case = connect(tmp_path / "case.db")
+    conn.backup(case)
+    run = view_run(case)
+    assert export.changed_rows(case, run)[0] == []
+    cited = next(
+        rid
+        for (ids,) in case.execute("SELECT record_ids_json FROM check_results")
+        for rid in json.loads(ids)
+        if rid.startswith("msg:")
+    )
+    case.execute("INSERT INTO message_services VALUES (?, 'imessage', 'iMessage')", (cited,))
+    case.commit()
+    changed, _unbound = export.changed_rows(case, run)
+    assert changed, "a service added after the verdict must change the rows digest"
+    with pytest.raises(ReviewError, match="no longer the ones"):
+        _export(case, tmp_path)
+    # the report and the review screen show the stored service beside the cited record
+    assert "stored service imessage, source wrote" in record_line(case, cited)
+    case.close()

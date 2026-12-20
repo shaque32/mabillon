@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from core.audit.checks._common import CaseData, fmt_key, key, resolve_handle, sentences
+from core.audit.checks._common import (
+    SERVICE_CHANNELS,
+    CaseData,
+    fmt_key,
+    key,
+    resolve_handle,
+    sentences,
+)
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 
@@ -14,7 +21,11 @@ class SameAccountCheck(TemplateCheck):
     differ. Anything else is inconclusive. This is about accounts, never about people."""
 
     name = "same_account"
-    version = "1.0.1"
+    # 1.0.2: a phone message service ('imessage') finds its accounts on an app named for a
+    # service and on one holding several ("Native Messages"), as `resolve_handle` reads it from
+    # contracts 0.10.0, and keys on two such apps are never told apart as different accounts
+    # (Grok review on #289)
+    version = "1.0.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels
@@ -37,6 +48,26 @@ class SameAccountCheck(TemplateCheck):
                 sources,
             )
         keys = {next(iter(r.keys)) for r in resolved}
+        if (
+            len(keys) > 1
+            and app.strip().lower() in SERVICE_CHANNELS
+            and len({k[0] for k in keys}) > 1
+        ):
+            # a service's accounts sit on a phone-number app and on "Native Messages": the same
+            # line can be stored on both, so keys on two of them are not different accounts
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to accounts on different apps that may hold {app}, "
+                    "which this check cannot compare: "
+                    + ", ".join(fmt_key(k) for k in sorted(keys)),
+                    notes,
+                ),
+                ids,
+                sources,
+            )
         if len(keys) == 1:
             (k,) = keys
             outcome, line = CheckOutcome.PASS, f"Every handle resolves to {fmt_key(k)}"

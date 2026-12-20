@@ -28,11 +28,31 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    - **fields, record by record**: message text exactly as written; the time as written; the UTC
      time, worked out separately from the importer for every ISO 8601 time with an offset;
      sender; recipients; direction (when the package states it, or the owner sent or received
-     it); deleted state; number of attachments and attachment files hashed; call caller,
-     callee, direction and duration; contact entries and name; the identifier of each of the
+     it; unknown when the package marks the sender IsPhoneOwner both true and false across the
+     message's own parties and its chat's members); deleted state; number of attachments and attachment files hashed; call caller,
+     callee, direction (an Incoming call whose Type or Status is Missed, Rejected, Declined,
+     NotEstablished..., Unanswered, Not answered or No answer is expected as missed, read apart
+     from the importer; Rejected or Declined with no Incoming direction states none, and so
+     does an Incoming call whose Type or Status is anything but Incoming, Received,
+     Established, Answered, Connected or Accepted, so it is not compared; a call kind such as
+     Voice or Video is skipped, the three columns are read together whichever holds which
+     value, and Outgoing beside Incoming, or Missed beside a status saying it connected,
+     states none) and
+     duration; contact entries and name; the identifier of each of the
      phone's own accounts.
    A check that cannot be made for a record (no stated sender, a time without an offset) is
    counted as "not checked", never as a match.
+   A message the import lists as held twice (`ufdr.held_twice`, docs/ingest/ufdr.md) must say
+   what the message it kept says, read here on its own: the app (its Source, else its chat's),
+   the id (an app's own message number only within one conversation: one chat, or chats with
+   the same Id), text, sender and recipients (a phone number by all its digits, the 1 dropped only from a number written `+1` and ten digits:
+   `+442079460958` and `2079460958` stay two numbers), time within two seconds, each attachment's
+   name as the importer reads it (its Filename, else its file's name), MIME type and the SHA-256
+   of its file read from the package, deleted state as written, no carving or less-than-high
+   decoding confidence, no Forwarded mark or embedded message, and direction when both state one
+   (check "held_twice"). Each that does counts as imported once; one that does not, or that is
+   not in the package or was imported after all, is a difference, so a run with no differences
+   has checked every listed entry.
    Models under a `RelatedModels` element (copies of other records, as Reader 7.48 writes them)
    are never counted as the holder's messages, attachments or parties. Each copied message must
    say what the message holding it says (app, text, time, Direction, Folder and Status, each

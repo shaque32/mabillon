@@ -48,7 +48,7 @@
     page's note, as the report's own lines on these pages mark it.
   - At 760 px and under a row's parts stack; the column names are kept for screen readers and
     the records are headed "Phone records".
-- Where: PR #291 (branch `claude/project-thread-4qhfdg`).
+- Where: main (#291, merged 2026-12-15)
 - Verified: `tests/test_screen_timeline.py` (25 tests, synthetic demo case, cloud container,
   2026-12-09 on main bbe1a89): every status, every "how far off" phrase and every link heading
   on the screen is the report's; every time, printed time, locator and record id the report

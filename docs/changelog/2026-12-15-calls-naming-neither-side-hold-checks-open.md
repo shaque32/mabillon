@@ -1,5 +1,5 @@
 ## 2026-12-15: A call that names neither side holds an absence, an exact call count and a caller open (#308)
-- Changed: absence check 1.1.0 to 1.1.1, count check 1.4.0 to 1.4.1, caller check 1.0.0 to
+- Changed: absence check 1.2.0 to 1.2.1, count check 1.5.0 to 1.5.1, caller check 1.0.0 to
   1.0.1 (`core/audit/checks/`), with a shared reader `calls_with_no_side` in `_common.py`. A call
   row with neither side set may be a call between the claim's two parties. Examples are an
   Android voicemail row, where the Android 13 UFDR has 38 with direction Unknown and the v5
@@ -93,8 +93,8 @@
     shrink these rows.
 - Affects: capabilities (more call checks stay open on phones with voicemail rows; no new pass
   or fail); no privacy or performance change; no customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the absence check to 1.1.1, the count
-  check to 1.4.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
+- Status doc: pending: in "Other versions (main)", set the absence check to 1.2.1, the count
+  check to 1.5.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
   add "a call row that names neither side holds an absence, an exact or at-most call count and
   a caller open, and is cited; a call row that names only the phone's own side holds a caller
   open".

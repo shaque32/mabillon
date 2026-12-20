@@ -57,8 +57,10 @@ from core.contracts import (
     Verdict,
     VerdictDecision,
 )
+from core.ingest.govdoc import page_break_note, whole_text
 from core.review import account_names, device_names
 from core.review import withheld as withheld_rationales
+from core.review.owner_rule import owner_rule_alone
 from core.review.withheld import Withheld
 
 
@@ -127,6 +129,14 @@ OTHER_RULE = (
     "Other verdict rule",
     "No coverage gap; another verdict rule keeps it unproven. The rule's reasons are listed "
     "with the claim.",
+)
+# rules 0.8.0, rule 3c'': every core assumption passed its checks, but one names a person only a
+# phone-owner stipulation ties to the phone, and no supporting record waits for the expert
+OWNER_ONLY = (
+    "Phone owner, not user",
+    "Its checks pass, but it names a person only through the phone-owner stipulation, and whose "
+    "phone it is does not say who used it. No supporting record waits for your review: check "
+    "who used the phone yourself. It stays unproven until you accept a supporting record.",
 )
 STALE = (
     "Not current",
@@ -289,8 +299,17 @@ class ClaimState:
         if kinds:
             return [(GAP_TOPICS[k], GAP_TEXT[k]) for k in kinds]
         if self._explainable() and not (self.awaiting_expert or self.contradiction_found):
-            return [OTHER_RULE]
+            return [OWNER_ONLY if self.owner_only else OTHER_RULE]
         return []
+
+    @property
+    def owner_only(self) -> bool:
+        """Rule 3c'' (rules 0.8.0) alone holds this unproven verdict: its checks pass, but it
+        names a person only through a phone-owner stipulation, and no other rule (3e, 3d) holds
+        it too, since an accepted record would not lift that one (Claude duet on e764eda)."""
+        return self._explainable() and owner_rule_alone(
+            self.decision.reasons  # type: ignore[union-attr]
+        )
 
     @property
     def label(self) -> str:
@@ -356,6 +375,10 @@ class ClaimState:
                     "Check each one: accept the ones you agree with and dismiss the rest.",
                 )
             )
+        if self.owner_only and not (
+            self.gaps() or self.awaiting_expert or self.contradiction_found or self.open_against
+        ):
+            out.append((2, OWNER_ONLY[1]))
         against = self.open_against + (0 if self.contradiction_found else self.open_contradicts)
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))
@@ -429,7 +452,20 @@ def _where(conn: sqlite3.Connection, paragraph_id: str) -> tuple[str, str | None
     ).fetchone()
     if para is None:
         return "paragraph not found", None
-    return f"page {para[0]}, paragraph {para[2] if para[2] else '#' + str(para[1])}", para[3]
+    pages = sorted(
+        {r[0] for r in conn.execute(
+            "SELECT b.page FROM govdoc_paragraphs a JOIN govdoc_paragraphs b"
+            " ON b.govdoc_id = a.govdoc_id AND b.para_no = a.para_no WHERE a.id = ?",
+            (paragraph_id,),
+        )}
+    )  # fmt: skip
+    # a paragraph across a page break names every page it is printed on
+    on = f"pages {pages[0]} to {pages[-1]}" if len(pages) > 1 else f"page {para[0]}"
+    where = f"{on}, paragraph {para[2] if para[2] else '#' + str(para[1])}"
+    note = page_break_note(conn, paragraph_id)  # shown on the claim page and in the report
+    if note:
+        where += f" ({note})"
+    return where, whole_text(conn, paragraph_id)  # all of it, across a page break
 
 
 def claim_name(conn: sqlite3.Connection, claim_id: str, paragraph_id: str) -> str:

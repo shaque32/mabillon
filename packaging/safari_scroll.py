@@ -317,6 +317,33 @@ def main() -> int:
             ),
             flush=True,
         )
+        # 7. Motion that explains a change (ui/theme.py). Report only: a fold's content fades
+        #    and slides in as it opens, and the item a form or link lands on lights up.
+        d.get(demo + "/claim?id=C04")
+        fold = d.js(
+            "const x = [...document.querySelectorAll('main details')].find(e => !e.open);"
+            " if (!x) return {error: 'no closed fold'};"
+            " x.open = true;"
+            " const c = getComputedStyle(x, '::details-content');"
+            " return {supported: CSS.supports('selector(::details-content)'),"
+            " opacity_at_open: c.opacity, transition: c.transitionProperty}"
+        )
+        time.sleep(0.6)
+        fold["opacity_after"] = d.js(
+            "const x = [...document.querySelectorAll('main details')].find(e => e.open);"
+            " return x && getComputedStyle(x, '::details-content').opacity"
+        )
+        print(json.dumps({"step": "C04 a fold opens (report only)", **fold}), flush=True)
+        d.get("about:blank")
+        d.get(demo + "/claim?id=C09#verdict")
+        lit = d.js(
+            "const v = document.getElementById('verdict');"
+            " return v && {animation: getComputedStyle(v).animationName,"
+            " background: getComputedStyle(v).backgroundColor}"
+        )
+        print(
+            json.dumps({"step": "C09#verdict lights up (report only)", **(lit or {})}), flush=True
+        )
     finally:
         d.quit()
     print(json.dumps({"summary": {"steps": len(out), "landed_wrong": bad}}), flush=True)

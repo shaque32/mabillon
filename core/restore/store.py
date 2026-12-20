@@ -234,11 +234,16 @@ def _clear(conn: sqlite3.Connection, ex_id: str) -> None:
     conn.execute("DELETE FROM exhibit_excerpts WHERE exhibit_id = ?", (ex_id,))
 
 
-def _match(conn: sqlite3.Connection, ex: Exhibit, index: Index, now: datetime) -> None:
-    """Rewrite one exhibit's excerpts and matches. Runs inside the caller's transaction."""
-    _clear(conn, ex.id)
+def derived_rows(
+    conn: sqlite3.Connection, ex: Exhibit, index: Index
+) -> tuple[list[tuple], list[tuple], tuple[str, ...], int]:
+    """An exhibit's excerpt rows and match rows as matching it now writes them (in the
+    exhibit_excerpts and exhibit_matches column order), the sources searched, and the matches
+    dropped for failing verification. core/bundle/verify.py re-derives them with this."""
     searched, source_ids = searched_statement(conn)
-    matched = not_found = dropped = 0
+    excerpts: list[tuple] = []
+    matches: list[tuple] = []
+    dropped = 0
     for seq, (a, b) in enumerate(split_excerpts(ex.text, ex.split), start=1):
         text = ex.text[a:b]
         outcome = find(text, index)
@@ -260,9 +265,7 @@ def _match(conn: sqlite3.Connection, ex: Exhibit, index: Index, now: datetime) -
             source_ids=source_ids,
             matcher_version=MATCHER_VERSION,
         )
-        conn.execute(
-            "INSERT INTO exhibit_excerpts (id, exhibit_id, seq, char_start, char_end, text,"
-            " searched, source_ids_json, matcher_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        excerpts.append(
             (
                 exc.id,
                 ex.id,
@@ -273,12 +276,28 @@ def _match(conn: sqlite3.Connection, ex: Exhibit, index: Index, now: datetime) -
                 statement,
                 json.dumps(list(source_ids)),
                 MATCHER_VERSION,
-            ),
+            )
         )
-        for f in outcome.found:
-            _insert_match(conn, exc.id, f)
-        matched += bool(outcome.found)
-        not_found += not outcome.found
+        matches.extend(_match_values(exc.id, f) for f in outcome.found)
+    return excerpts, matches, source_ids, dropped
+
+
+def _match(conn: sqlite3.Connection, ex: Exhibit, index: Index, now: datetime) -> None:
+    """Rewrite one exhibit's excerpts and matches. Runs inside the caller's transaction."""
+    _clear(conn, ex.id)
+    excerpts, matches, source_ids, dropped = derived_rows(conn, ex, index)
+    conn.executemany(
+        "INSERT INTO exhibit_excerpts (id, exhibit_id, seq, char_start, char_end, text,"
+        " searched, source_ids_json, matcher_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        excerpts,
+    )
+    conn.executemany(
+        "INSERT INTO exhibit_matches (id, excerpt_id, record_id, source_id, locator, method,"
+        " spans_json, excerpt_spans_json, matcher_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        matches,
+    )
+    found = {m[1] for m in matches}
+    matched = sum(e[0] in found for e in excerpts)
     audit_log.append(
         conn,
         now,
@@ -288,14 +307,14 @@ def _match(conn: sqlite3.Connection, ex: Exhibit, index: Index, now: datetime) -
             "exhibit_id": ex.id,
             "matcher_version": MATCHER_VERSION,
             "excerpts_found": matched,
-            "excerpts_not_found": not_found,
+            "excerpts_not_found": len(excerpts) - matched,
             "matches_failed_verification": dropped,
             "source_ids": list(source_ids),
         },
     )
 
 
-def _insert_match(conn: sqlite3.Connection, exc_id: str, f: Found) -> None:
+def _match_values(exc_id: str, f: Found) -> tuple:
     m = ExhibitMatch(
         id=exhibit_match_id(exc_id, f.record_id),
         excerpt_id=exc_id,
@@ -306,20 +325,16 @@ def _insert_match(conn: sqlite3.Connection, exc_id: str, f: Found) -> None:
         excerpt_spans=f.excerpt_spans,
         matcher_version=MATCHER_VERSION,
     )
-    conn.execute(
-        "INSERT INTO exhibit_matches (id, excerpt_id, record_id, source_id, locator, method,"
-        " spans_json, excerpt_spans_json, matcher_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            m.id,
-            exc_id,
-            m.record_id,
-            m.ref.source_id,
-            m.ref.locator,
-            m.method.value,
-            json.dumps([list(s) for s in m.spans]),
-            json.dumps([list(s) for s in m.excerpt_spans]),
-            MATCHER_VERSION,
-        ),
+    return (
+        m.id,
+        exc_id,
+        m.record_id,
+        m.ref.source_id,
+        m.ref.locator,
+        m.method.value,
+        json.dumps([list(s) for s in m.spans]),
+        json.dumps([list(s) for s in m.excerpt_spans]),
+        MATCHER_VERSION,
     )
 
 

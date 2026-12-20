@@ -96,6 +96,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
+from core.enrich.records import side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
@@ -243,7 +244,21 @@ from core.zones import given_zones
 #   expert statement
 # 0.41.0: the Timeline cites the source text it repeats: a "Differs" or "Order differs" row's
 #   tied message words or call party, and the raw time a note says the report printed.
-REPORT_VERSION = "0.41.0"
+# 0.42.0: a "Why" line names the tier that follows the assumption's own quoted text, so an
+#   assumption whose words quote "covered at tier derived by" no longer names the wrong backing.
+# 0.43.0: cited text stays whole (fidelity validation 2026-12-15): a Timeline sentence no
+#   longer ends at a full stop inside the message it quotes, a number keeps its "(" area code
+#   bracket, an account's name no longer takes in the colon after its id, the handle written
+#   after it ("acct:x/This Is DFIR Two"), or stops at a space inside its id; an evidence item
+#   counsel reviewed shows as counsel's, not as an error.
+# 0.44.0 (#300, after 0.43.0 of #299): a claim's paragraph is read whole across a page break.
+#   Its heading names every page it is printed on ("pages 3 to 4") and carries the page-break
+#   note when the join or the end is a layout guess, and a Timeline time names the page it is
+#   printed on.
+# 0.45.0 (#289, after 0.44.0 of #300): a cited message or call shows the service or call kind
+#   the case stores for it, with the source's own word ("stored service sms, source wrote
+#   'SMS'"; schema 0.10.0).
+REPORT_VERSION = "0.45.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -485,6 +500,18 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if kind == "expert":
         what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
         return f"{what} by {e(who)}: {said(reason)}"
+    if kind == "counsel":
+        # a lawyer's review is work product: it never reads as an expert's (the report raised
+        # KeyError on it; fidelity validation 2026-12-15). `who` is "counsel:<name>", as an
+        # expert's is "expert:<name>".
+        # the lawyer's reason quoted as theirs, as the screen's review_words does, so it never
+        # runs into Mabillon's words (Grok on #299)
+        words = f": \u201c{said(reason)}\u201d" if reason and str(reason).strip() else ""
+        if status == "counsel_accepted":
+            return (
+                f"Accepted by {e(who)} (counsel's work product, not confirmed by an expert){words}"
+            )
+        return f"Reopened by {e(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {e(reason)}{tail}"
@@ -513,6 +540,10 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             "open": "Expert reopened",
         }[status]
         return f"{what}: {e(who)}{later}"
+    if kind == "counsel":  # a lawyer's work product, never an expert's or the AI's decision
+        if status == "counsel_accepted":
+            return f"Counsel accepted: {e(who)}; not confirmed by an expert{later}"
+        return f"Counsel reopened: {e(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
         return f"Local AI reviewer accepted; not confirmed by an expert{later}"
     return f"Local AI reviewer dismissed; no expert has decided it{later}"
@@ -1049,13 +1080,26 @@ def record_line(
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
                 f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
-                f"as printed {q(r[1] or 'not given')}"
+                f"as printed {q(r[1] or 'not given')}{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
         r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
-        return f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+        return (
+            f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+            f"{_side_note(conn, record_id, 'kind')}"
+        )
     return q(text) if text is not None else "record not found"
+
+
+def _side_note(conn: sqlite3.Connection, record_id: str, what: str) -> str:
+    """The stored service of a message or kind of a call that the checks read (schema 0.10.0),
+    with the source's own word for it; nothing when the source gave none (Grok on #289)."""
+    side = side_row(conn, record_id)
+    if side is None:
+        return ""
+    raw = f", source wrote {q(side['raw'])}" if side["raw"] else ""
+    return f"; stored {what} {e(side['value'] or '')}{raw}"
 
 
 def appendix_anchor(claim_id: str) -> str:

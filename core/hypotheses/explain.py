@@ -40,10 +40,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SERVICE_CHANNELS,
     CaseData,
     Key,
     Row,
     calls_for_accounts,
+    channel_maybe,
     channel_ok,
     in_window,
     involves_all,
@@ -56,7 +58,7 @@ from core.contracts import Assumption, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
@@ -1028,18 +1030,25 @@ def _other_app(
             and r.ts_utc
             and in_window(r.ts_utc, window)
             and not channel_ok(r, p.channels)
+            # a message that may be on a service the statement names (its service not given,
+            # or an SMS that may be an MMS) is not shown as outside it
+            and not channel_maybe(r, p.channels)
         ]
         others = _dedupe(case.data, others)
         if not others:
             continue
         used.append(a.id)
+        services = {c.strip().lower() for c in apps} & SERVICE_CHANNELS
+        elsewhere = "other services, apps or calls" if services else "other apps or calls"
         # One sentence per statement, so each names only its own apps and window.
         summaries.append(
             f"Inside {cite(window.raw)} the same people were in contact outside "
-            f"{_joined(apps)}: {len(others)} record(s) on other apps or calls."
+            f"{_joined(apps)}: {len(others)} record(s) on {elsewhere}."
         )
         for r in _by_time(others):
             what = "A call" if r.kind == "call" else f"A {cite(r.app)} message"
+            if r.kind == "message" and services and r.service:
+                what += f" stored as {r.service}"
             pairs.append(
                 (
                     r,

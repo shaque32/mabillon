@@ -12,7 +12,7 @@
   is the default choice for an ordinary case; CSAM-flagged cases and cases whose order does not
   allow it stay local; never "offline". Each job uses one model for the whole case, and the report
   names the model for each job. Supersedes the plan C server wording signed 2026-11-08 (#245).
-- Where: PR #250
+- Where: main (#250, merged 2026-11-10)
 - Verified: make check (see PR). Rules text only; no code changed.
 - Open: the code still sends only stance labels to the cloud, on the examiner's own key; routing
   the other jobs, a Mabillon key per pilot and the setup default come as their own PRs. Zero
