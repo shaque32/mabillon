@@ -64,17 +64,21 @@ hash. To update, copy a newer command.md from a pinned upstream commit by hand (
 - "Destructive actions need confirmation": a server-rendered confirm page or step, never an
   immediate action from one click.
 - "URL reflects state": filters, tabs, sorting and paging are GET query parameters, so Back,
-  reload and Cmd-click work.
+  reload and Cmd-click work. "Expanded panels" does not cover native `<details>` folds: they
+  stay as they are. Only an open state the server sets belongs in the query.
 - "Large lists": server-side paging or `content-visibility: auto`, never a library.
 
 **Never apply to evidence text.** The rules on curly quotes, `…`, non-breaking spaces and
 `text-wrap` apply to Mabillon's own interface copy only. Quoted records, messages, file names
 and hashes must stay byte-exact, because code verifies every quote verbatim. Flag a UI string,
-never a quoted record.
+never a quoted record. Never hide part of cited text either: no `truncate`, `line-clamp-*`,
+`text-overflow: ellipsis` or `overflow: hidden` on it. Let it wrap (`overflow-wrap: anywhere`)
+or put it whole in a fold.
 
 **The design system wins.** Never propose a shadow, gradient, opacity shade, new radius, new
 color, off-scale size or inline style, even where command.md suggests one. Any fix must still
-pass `tests/test_design_system.py`.
+pass `tests/test_design_system.py`. A CSS or markup change under `core/report/` also needs a
+`REPORT_VERSION` bump.
 
 **Words.** Never propose copy that says guilty, innocent, leader, deleted or offline, or that
 makes "not found" read as "did not happen". Verdict and provenance labels (supported,
