@@ -50,7 +50,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.4"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.0.5"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
@@ -61,6 +61,7 @@ VERSION = "1.0.4"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # 1.0.4 (Grok round 2): a case with any model call stored as an error (an empty answer
 # included) is cut off, matched on the outcome, not the wording; --cases takes only the eval's
 # cases; a fresh PDF is hashed once and the same bytes are ingested.
+# 1.0.5: the sealed re-measure set's six PDFs (d1-d6) are pinned in FRESH_DOCS, by hash only.
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -76,6 +77,14 @@ BARS = {
 FRESH_DOCS: dict[str, str] = {
     "x4a": "92badadcf3f4981301d260b86fb5a00620db26e6a63c138b9eeba5ad2620c5b7",
     "x4b": "dcbe27cb19bb022d9255dea3f3623d1ec082391cf75ac9381574b1ba2efc4f2f",
+    # the sealed re-measure set (remeasure-set-SEALED-unopened/<name>/document.pdf), hashed
+    # without opening, 2026-12-20
+    "d1": "4b966064a18837ac660fc23b9cedb446975feb531251ae960ddcc45aa254e4a7",
+    "d2": "4250baba3e167a01b70106bc01cb98fcab63d065357ee0a98426daba621aa720",
+    "d3": "4875052d128672b984e3710878f75b50421a438aae44c938715236f6524929fd",
+    "d4": "4eb3ba99e84f35a6c033d7cf38d3136add18c17884121f723452fc42bb22f5da",
+    "d5": "5196a75076f0d8fb26251e279a5ae2bbc7d153ce5a62edcdc73ad422a2ad95f0",
+    "d6": "f9cf19d550c0d9ff56f5b836d4c2a7f0a0f772ec482b4ad04603778cdd56417f",
 }
 # Types whose claims code checks alone may mark SUPPORTED (core/audit/rules.py _CODE_MAY_SUPPORT).
 CODE_SUPPORT_TYPES = frozenset({"communication", "timing", "count"})
