@@ -1,15 +1,15 @@
 """Safari on the demo case: does an action land where the examiner took it?
 
 Mabillon's pages run no script, so after a form the server redirects to the page with an anchor
-(`/claim?id=D03#agent`) and a ledger link lands on its own row (`#lg-C10`). Chrome scrolls to
-both; this checks Safari, the default browser on a pilot's Mac, through safaridriver (WebDriver
-over HTTP, standard library only). The demo case is synthetic.
+(`/claim?id=D03#agent`), and the claim page's top row steps to the next claim at the top of
+its page. Chrome does both; this checks Safari, the default browser on a pilot's Mac, through
+safaridriver (WebDriver over HTTP, standard library only). The demo case is synthetic.
 
     sudo safaridriver --enable && safaridriver -p 4444 &
     python packaging/safari_scroll.py --demo http://127.0.0.1:8766 --driver http://127.0.0.1:4444
 
-Prints one JSON line per step and a summary. Exit 1 if a step lands at the top of the page
-(or the ledger at its first claim) when it should not.
+Prints one JSON line per step and a summary. Exit 1 if a step lands in the wrong place:
+at the top when it should not, or down the page when it should be at the top.
 """
 
 from __future__ import annotations
@@ -117,16 +117,10 @@ TYPED = "Safari check: agreed"  # what step 5 types into each reason box
 STATE = """
 const h = decodeURIComponent(location.hash.slice(1));
 const t = h ? document.getElementById(h) : null;
-const a = document.querySelector('aside.side');
-const on = a && a.querySelector('li.on');
 return {
   url: location.pathname + location.search + location.hash,
   y: Math.round(scrollY),
   target: h ? (t ? Math.round(t.getBoundingClientRect().top) : 'missing') : null,
-  ledger: a ? Math.round(a.scrollTop) : null,
-  open_row: on ? Math.round(on.getBoundingClientRect().top - a.getBoundingClientRect().top) : null,
-  ledger_h: a ? Math.round(Math.min(a.getBoundingClientRect().bottom, innerHeight)
-    - a.getBoundingClientRect().top) : null,
   height: innerHeight,
 };
 """
@@ -196,28 +190,18 @@ def main() -> int:
             else:
                 note("D03 accepted (redirect to #agent)", lambda s: s["y"] > 0)
 
-        # 3. The claim page's side ledger: open C10 from it.
-        d.get(demo + "/claim?id=C01")
-        link = d.find("aside.side .ledger a[href^='/claim?id=C10']")
-        if link:
-            # Scroll the ledger as a person would before clicking: C10's row in the middle of
-            # it. A fixed scrollTop left the row under the ledger's top edge, and safaridriver
-            # refuses a click on an element it cannot see (HTTP 400).
-            scrolled = d.js(
-                "const a = document.querySelector('aside.side'),"
-                " l = a.querySelector(\".ledger a[href^='/claim?id=C10']\");"
-                " a.scrollTop += l.getBoundingClientRect().top - a.getBoundingClientRect().top"
-                " - a.clientHeight / 2; return Math.round(a.scrollTop)"
-            )
-            refused = d.try_click(link)
+        # 3. The claim page's top row: Next from C09 opens the next claim at its top.
+        d.get(demo + "/claim?id=C09")
+        nxt = d.find("main a[rel=next]")
+        if nxt is None:
+            note("Next claim from the top row", False, error="no Next link")
+        else:
+            d.js("scrollTo(0, 300); return 1")
+            refused = d.try_click(nxt)
             if refused:
-                note("C10 from the side ledger", False, scrolled=scrolled, error=refused)
+                note("Next claim from the top row", False, error=refused)
             else:
-                note(
-                    "C10 from the side ledger",
-                    lambda s: s["ledger"] and s["ledger"] > 0 and s["y"] < 40,
-                    scrolled=scrolled,
-                )
+                note("Next claim from the top row", lambda s: s["y"] < 40)
 
         # 4. Confirm a verdict from far down the page (POST, 303 to #verdict).
         d.get(demo + "/claim?id=C09")
@@ -229,18 +213,14 @@ def main() -> int:
                 note("C09 confirm verdict (redirect to #verdict)", False, error=refused)
             else:
                 note("C09 confirm verdict (redirect to #verdict)", lambda s: s["y"] > 0)
-                note(
-                    "C09's row shows in the ledger after the form",
-                    lambda s: 0 <= s["open_row"] and s["open_row"] + 40 <= s["ledger_h"],
-                )
 
-        # 5. Type a reason on a claim opened from the side ledger (#lg-<id> is the target).
-        #    Arsh, 2026-12-09: the page jumped to the top at the first key typed.
+        # 5. Type a reason on a claim page. Arsh, 2026-12-09: the page jumped to the top at the
+        #    first key typed (then on a claim opened from the side ledger, since removed).
         for claim, box_css in (
             ("D03", "#agent input[name=reason]"),
             ("C16", "form[action='/evidence/decide'] input[name=reason]"),
         ):
-            d.get(demo + f"/claim?id={claim}#lg-{claim}")
+            d.get(demo + f"/claim?id={claim}")
             sel = json.dumps(box_css)
             placed = d.js(
                 f"const b = document.querySelector({sel}); if (!b) return null;"
@@ -251,7 +231,7 @@ def main() -> int:
             )
             box = d.find(box_css) if placed is not None else None
             if box is None:
-                note(f"{claim} from the ledger: reason box", False, error="no reason box")
+                note(f"{claim}: reason box", False, error="no reason box")
                 continue
             # Focus the box without the driver's click: safaridriver scrolls an element into view
             # before it clicks, honouring the page's scroll padding, so on the 2026-12-09 run the
@@ -262,7 +242,7 @@ def main() -> int:
                 " return document.activeElement === b"
             )
             before = note(
-                f"{claim} from the ledger: focus the reason box",
+                f"{claim}: focus the reason box",
                 lambda s, y=placed, f=focused: f is True and y > 0 and abs(s["y"] - y) < 40,
                 placed=placed,
                 focused=focused,
@@ -274,7 +254,7 @@ def main() -> int:
             # the window staying still proves nothing unless the keys reached the box
             value = d.js(f"return document.querySelector({sel}).value")
             note(
-                f"{claim} from the ledger: typed a reason",
+                f"{claim}: typed a reason",
                 lambda s, y=before["y"], v=value, r=refused: (
                     r is None and v == TYPED and s["y"] > 0 and abs(s["y"] - y) < 40
                 ),
@@ -282,12 +262,12 @@ def main() -> int:
                 **({"error": refused} if refused else {}),
             )
 
-        # 6. Accept with the reason box empty, on a claim opened from the ledger: the browser
+        # 6. Accept with the reason box empty on a claim page: the browser
         #    shows the required box. Report only: no examiner has seen a jump here yet.
         #    A fresh load first: step 5 left C16's box filled, and the same URL with only its
         #    fragment would not reload, so the submit would send a real Accept.
         d.get("about:blank")
-        d.get(demo + "/claim?id=C16#lg-C16")
+        d.get(demo + "/claim?id=C16")
         placed = d.js(
             "const b = document.querySelector("
             "\"form[action='/evidence/decide'] input[name=reason]\");"
@@ -309,7 +289,7 @@ def main() -> int:
         print(
             json.dumps(
                 {
-                    "step": "C16 from the ledger: Accept with no reason (report only)",
+                    "step": "C16: Accept with no reason (report only)",
                     **(placed or {"error": "no result"}),
                     **({"submit_error": err} if err else {}),
                     **st,
@@ -343,6 +323,27 @@ def main() -> int:
         )
         print(
             json.dumps({"step": "C09#verdict lights up (report only)", **(lit or {})}), flush=True
+        )
+        # 8. The evidence viewer shows one item at a time, picked by radio inputs and :has()
+        #    (ui/css/claim.py). Report only: picking item 2 shows it and hides item 1.
+        d.get("about:blank")
+        d.get(demo + "/claim?id=C16")
+        pick = d.find("label[for='pick-2']")
+        refused = d.try_click(pick) if pick else "no picker for item 2"
+        shown = d.js(
+            "const a = [...document.querySelectorAll('article.v-item')];"
+            " return {items: a.length, visible: a.map(x => x.checkVisibility()),"
+            " has: CSS.supports('selector(:has(a))')}"
+        )
+        print(
+            json.dumps(
+                {
+                    "step": "C16 pick item 2 in the viewer (report only)",
+                    **(shown or {}),
+                    **({"error": refused} if refused else {}),
+                }
+            ),
+            flush=True,
         )
     finally:
         d.quit()
