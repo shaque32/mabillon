@@ -203,3 +203,16 @@ def test_a_span_no_row_reads_holds_whenever_it_holds_anything():
     assert _quote_left_unread("ok", [DIAZ_SMS]) is True
     assert _quote_left_unread("$", []) is True
     assert _quote_left_unread("", []) is False
+
+
+def test_the_runtime_guard_holds_a_blanked_character_no_read_span_covers(case03, monkeypatch):
+    # a tripwire: today every character `_unquoted` blanks lies in a read span, so the guard
+    # is reached only when the blanking and the read part, as forced here
+    from core.audit import assumption_filler as af
+
+    filler = LocalAssumptionFiller(FakeModel("{}"), case03, template=DRAFT)
+    text = f"DIAZ texted ORLOV {_AT}."
+    assert filler.unread_words(text, read_quotes=[]) == []
+    real = af._unquoted
+    monkeypatch.setattr(af, "_unquoted", lambda t: real(t).replace("texted", "      "))
+    assert filler.unread_words(text, read_quotes=[]) == ["a quoted phrase no row reads"]

@@ -160,8 +160,9 @@
     '..., reading'with the cash''). `unread_words` now reads the union of the spans the
     claim's text pairs and the spans `_unquoted` pairs, in every claim the fill step reads
     (it passes the tested rows' quotes; #354's separate read in the fill step is folded into
-    it), and any character `_unquoted` blanks outside a read span keeps a core event at run
-    time. Away from call rows a party's name in quotes is skipped, as before. "?" and "!"
+    it). A runtime guard keeps a core event for any character `_unquoted` blanks outside a
+    read span: a tripwire for future drift, which no input reaches today (both come from the
+    same string); a test pins that it fires. Away from call rows a party's name in quotes is skipped, as before. "?" and "!"
     no longer pass inside a quote beside the rows' words: they change what a message says.
     Tests built from parts: 8 blanked leads x glued, spaced or colon, on call claims (time
     row, and time and sender rows) and message claims (sender and time rows); the glued forms
@@ -302,4 +303,8 @@
   length unit with no number, a bare "second" and a span word (until, through, since) outside
   the kept window are words no check reads". In "Merge gate (model-free, `make eval`)", after
   the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
-  with no expert, report only (not gated); 0 false supported in each."
+  with no expert, report only (not gated); 0 false supported in each." In the "5. Assumptions"
+  row, replace "though added sentence punctuation (. , ; : ! ? or a lone dash or apostrophe)
+  does not (filler 22, #354)" with "though added sentence punctuation (. , ; : or a lone dash
+  or apostrophe) does not; a ? or ! inside the quote holds the claim (filler 22, #354; filler
+  23, #312)".

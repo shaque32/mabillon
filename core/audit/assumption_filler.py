@@ -268,6 +268,10 @@ MAX_PROPOSALS = 8
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
 #      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
 #      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
+#      Every quoted span of every claim the fill step reads is read once, over the spans the
+#      claim's text pairs and those `_unquoted` pairs after leads are blanked (a quote glued to
+#      "reading" is read), every span beside call rows; "?" and "!" inside a quote beside the
+#      rows' words hold the claim (Claude duet on 5db49b6).
 FILLER_VERSION = "23"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
