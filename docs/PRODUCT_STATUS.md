@@ -4,24 +4,24 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-19 (status refresh after #334)
-- **main:** `ab3978e` (merge of #334, 2026-12-19). Everything merged through #334 is covered.
+- **As of:** 2026-12-20 (status refresh after #335)
+- **main:** `3cae9a2` (merge of #335, 2026-12-20). Everything merged through #335 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
-  except the four constants changed since, re-read at main `ab3978e`: rules 0.8.0 (#316),
+  except the four constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   `leapp` 0.3.3 (#337), count 1.4.1 (#334) and citation tracer 0.3.0 (#331). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334 (#328 adds a developer review skill and has no entry; #330 and #331 record
-  no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
+  #316, #337 and #334, and the 2026-12-20 refresh those of #335 (#328 adds a developer review skill
+  and #330 a design doc, neither with an entry; #331 records no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
   section 12 rows 1, 2, 6 and 8.
 - **Source labels:** **main** (merged, checked in code), **open PR #N** (not merged),
   **reported** (a run recorded in a changelog entry or project record, not re-run here),
   **unverified** (built or claimed, not measured).
-- **Rule version:** 0.8.0 on main (`core/audit/rules.py`; 0.3.0 #98, 0.4.0 #166, 0.5.0 #228,
-  0.6.0 rule 3d' #275, 0.7.0 rule 3d'' #288, 0.8.0 #316).
+- **Rule version:** 0.8.1 on main (`core/audit/rules.py`; 0.3.0 #98, 0.4.0 #166, 0.5.0 #228,
+  0.6.0 rule 3d' #275, 0.7.0 rule 3d'' #288, 0.8.0 #316, 0.8.1 #335).
   **Contracts and schema:** 0.9.0 on main (`core/contracts.py`, `core/schema.sql`; 0.4.0
   forwarded columns #89, 0.5.0 `sent_by` and `each_way` #172, 0.6.0 person aliases #181, 0.7.0
   case events #201, 0.8.0 counsel reviews and the checked and counsel_reviewed bases #228, 0.9.0
@@ -146,7 +146,7 @@ coverage: one wrong "supported" is the failure that counts most.
 | 8. Stance | Labels one record against one assumption: supports, contradicts, complicates or irrelevant. Code stores a label on a record that is not the quoted message of a one-message assumption as complicates (a near miss) or irrelevant, never supports or contradicts (#220) | `core/audit/stance.py` | Case's model: local 14B, or Opus 5.5 on a Fast case (#68, #254); `PROBE_PASSED` lists Opus 5.5 at medium effort with the cloud prompt, stance v1.2 (signed 2026-10-20, #101) |
 | 9. Quote check | The label's quote must appear verbatim in the record, or the label is dropped. With #76 (version 1.2.0) the quote must also take in a letter or digit of the record's own fields: Mabillon's words in a rendered line ("call from") or a placeholder ("(no name)", "unknown") cannot verify it alone | `core/audit/quotes.py` | No |
 | 10. AI review | Optional second pass on supporting items; off by default | `core/audit/review.py` | Case's model (#254) |
-| 11. Verdict | `decide_verdict` applies rules 0.8.0 (0.5.0 #228, 0.6.0 #275, 0.7.0 #288, 0.8.0 #316) | `core/audit/rules.py` | No |
+| 11. Verdict | `decide_verdict` applies rules 0.8.1 (0.5.0 #228, 0.6.0 #275, 0.7.0 #288, 0.8.0 #316, 0.8.1 #335) | `core/audit/rules.py` | No |
 | 12. Invariants | Re-checks each decision against stored records; a violation rolls back the claim and fails the run | `core/audit/invariants.py` | No |
 | 13. Review | Expert accepts, dismisses or reopens evidence and confirms verdicts; hash-chained audit log. Each page the examiner opens is logged as a page view; Activity tab, CSV and `mabillon activity` (`core/review/activity.py`, #111). The expert acknowledges each withheld model rationale before confirming or overriding the claim's verdict (`rationale.acknowledge` in the audit log, #138) | `core/review/` | No |
 | 14. Report | HTML report with findings, limitations, source hashes, model runs and rule version. Each decided claim traces its verdict per core assumption: what the rules relied on, who proposed it (model, code or expert) and the expert's step; a "What can be checked again" section says verdicts re-derive from recorded labels and decisions, and that a hosted model's labels cannot be regenerated exactly (#131). A stance rationale that uses a forbidden word is withheld from its row and listed under Withheld model rationales; Mabillon's own text is still checked whole (#138). Same inputs, versions and expert decisions give the same report hash, time fields masked; it agrees with the review screen on each claim's status, verdict and evidence ids (`tests/test_report_consistency.py`, synthetic case01) | `core/report/` | No |
@@ -236,7 +236,9 @@ There is no model judge of verdicts in Mabillon. The word "judge" does not name 
 - **Opus's influence on verdicts.** Indirect, through its labels, and bounded by the rules:
   - A "supports" label never makes a claim SUPPORTED by itself. An expert (or counsel, a tier
     nothing in the app writes yet) must accept it, or code checks alone carry a communication,
-    timing or count claim with no label used (rule 3c', rules 0.5.0, #228).
+    timing or count claim with no label used (rule 3c', rules 0.5.0, #228), except a claim
+    naming a person a confirmed phone-owner stipulation covers, which waits for the expert (rule
+    3c'', rules 0.8.0, #316).
   - A "complicates" label blocks SUPPORTED except one nobody reviewed on a core time assumption
     whose checks all passed and named records, with every non-dismissed "complicates" on that
     time unreviewed, on a code-checked claim with a core identity assumption (rule 3d', rules
@@ -317,7 +319,7 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
 
 ## 6. Rules and models together
 
-| Outcome | What it needs (rules 0.8.0) |
+| Outcome | What it needs (rules 0.8.1) |
 |---|---|
 | SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count; and no core assumption names a person a confirmed phone-owner stipulation covers, rule 3c'', rules 0.8.0, such a claim waits for the expert); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; an account that belongs to a named person is not detected), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks |
 | CONTRADICTED | A failed deterministic check on a core assumption, or a "contradicts" an expert accepted on a core assumption; an unaccepted one on a core assumption shows "Contradiction found, confirm to finalize" (unless a failed check or another accepted contradiction already decided the claim). A failed check or "contradicts" on a non-core assumption never contradicts. A failed non-core check always blocks SUPPORTED; a non-core "contradicts" label blocks it until the expert dismisses it. A failed check on an assumption the testability agent proposed counts once the expert confirms it (rules 0.4.0, #166) |
@@ -691,14 +693,15 @@ table (#325); Dependabot actions update (#236).
 Merged 2026-12-17 to 2026-12-19: status refreshes (#327, #333, #338); local hardening (#326); cloud
 key once for every case (#302); web interface guidelines review skill (#328); screen motion that
 explains a change (#329); sides doc (#330); citation tracer 0.3.0 (#331); LEAPP Samsung zone log
-(#337); rules 0.8.0 (#316); count 1.4.1 (#334).
+(#337); rules 0.8.0 (#316); count 1.4.1 (#334); status refresh (#339).
+Merged 2026-12-20: rules 0.8.1, no untrue Rule 3c' sentence where rule 3c'' holds a claim (#335).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
-Open on 2026-12-19: #289 (contracts and schema 0.10.0),
+Open on 2026-12-20: #289 (contracts and schema 0.10.0),
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0,
-LEAPP 0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #335 (rules
-0.8.1), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted
+LEAPP 0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #336
+(LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted
 agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms); Dependabot
 #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
@@ -808,15 +811,16 @@ PRs, never merged.
 
 Run 2026-11-08 in a Linux x86_64 cloud container (Python 3.12.3), on main's code (the working
 copy differed from `9c4e8b3` only in that refresh's docs). Not re-run for the 2026-12-17
-refresh; later entries report `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70,
-hostile PASS, case02 aggregate 0.90; for example #287 on 2026-12-10 and #299's CI, reported):
+refresh; later entries report `make eval` unchanged (case01 model-free 1.00, unreviewed 0.70 until rules
+0.8.0 and 0.55 since, hostile PASS, case02 aggregate 0.90; for example #287 on 2026-12-10, #299's
+CI and #316 on 2026-12-15, reported):
 
 | Check | Result |
 |---|---|
 | Lint and format (`ruff`) | clean, 768 files |
 | Tests (`pytest`) | 4020 passed, 9 skipped |
 | case01 model-free gate | PASS: accuracy 1.00, 0 false supported |
-| case01 unreviewed (report only) | accuracy 0.70, 0 false supported (code-checked supported since rules 0.5.0); 0.55 under rules 0.8.0 (#316, `make eval` 2026-12-15, reported, not re-run here) |
+| case01 unreviewed (report only) | accuracy 0.55 under rules 0.8.0 (#316, `make eval` 2026-12-15, reported, not re-run here); 0.70 in this run, before rules 0.8.0; 0 false supported (code-checked supported since rules 0.5.0) |
 | Hostile red team | PASS: none of the 7 structural claims went supported |
 | case02 hidden case (aggregate, report only) | accuracy 0.90, 0 false supported |
 
@@ -889,21 +893,21 @@ cannot be checked from code).
 
 ## 12. Customer-facing claims
 
-Rows 1, 2, 6 and 8 re-checked 2026-12-19 on main `ab3978e` (rules 0.8.0); rows 2 and 6 carry the site wording of 2026-11-25 (#278, #281). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
+Rows 1, 2, 6 and 8 re-checked 2026-12-19 on main `ab3978e` (rules 0.8.0), rows 1, 2 and 8 again 2026-12-20 on main `3cae9a2` (rules 0.8.1); rows 2 and 6 carry the site wording of 2026-11-25 (#278, #281). Otherwise checked 2026-10-15 against main `7a14437` (line numbers unchanged on `ae8f24e`; `core/audit/rules.py`, `core/audit/invariants.py` and `core/report/html.py` lines re-checked 2026-10-16 on #76 with main `79ad922` merged in, since #76 shifts the last two) and branch #68 (`3c6c1ec`), for the proposed line:
 "Mabillon tests the government's specific claims; versioned rules decide verdicts; nothing is
 supported until your expert accepts it; runs locally with no network calls."
 Since #101 the last clause needs the opt-in qualifier for cloud cases; use row 6's safe wording.
 
 | # | Claim | Status | Evidence | Safe wording |
 |---|---|---|---|---|
-| 1 | Verdicts come from versioned rules | **True** | `decide_verdict` is the only automated verdict path (`core/audit/rules.py:1`); an expert override is written directly by `override_verdict` (`core/review/actions.py:359`), as the expert's decision; an override to Supported needs expert-accepted support and cites it (#205), except that one the code checks had supported keeps the checked basis (#228); `RULE_VERSION = "0.8.0"` (`core/audit/rules.py:181`) is stored on every decision (`core/audit/rules.py:428`) and printed in the report (`core/report/html.py:1110`, `:1380`). Models only label evidence. | "Versioned rules decide verdicts; your expert can override" |
-| 2 | Nothing is Supported until the expert accepts it | **No longer true** (rules 0.5.0, #228) | Code checks alone can support communication, timing and count claims, except a claim naming a stipulated phone owner (rule 3c'', 0.8.0) (rule 3c', `_CODE_MAY_SUPPORT`, `core/audit/rules.py:198`; since rules 0.6.0 and 0.7.0 an unreviewed model "complicates" on a checked core time does not block it, rules 3d' and 3d''), shown as "Supported by the records (code checks)", with no model label and no reviewer; counsel review would give "Supported (reviewed by counsel)", but nothing in the app writes one yet. A model label still never makes a claim SUPPORTED: AI acceptance covers nothing (`_AI_MAY_COVER` empty, `core/audit/rules.py:189`), and the invariants re-check every SUPPORTED on its basis and fail the run otherwise (`core/audit/invariants.py`). A model "contradicts" needs the expert's acceptance before a claim is CONTRADICTED (rules 0.3.0, #98). | Site (2026-11-25, Arsh's wording): "A claim is marked supported only when you accept the evidence, or when the phone records pass every code check. An AI label alone never makes it supported." Scope in the code: code checks alone cover only communication, timing and count claims (rule 3c'), and an acceptance needs no failed core check |
+| 1 | Verdicts come from versioned rules | **True** | `decide_verdict` is the only automated verdict path (`core/audit/rules.py:1`); an expert override is written directly by `override_verdict` (`core/review/actions.py:359`), as the expert's decision; an override to Supported needs expert-accepted support and cites it (#205), except that one the code checks had supported keeps the checked basis (#228); `RULE_VERSION = "0.8.1"` (`core/audit/rules.py:184`) is stored on every decision (`core/audit/rules.py:431`) and printed in the report (`core/report/html.py:1110`, `:1380`). Models only label evidence. | "Versioned rules decide verdicts; your expert can override" |
+| 2 | Nothing is Supported until the expert accepts it | **No longer true** (rules 0.5.0, #228) | Code checks alone can support communication, timing and count claims, except a claim naming a stipulated phone owner (rule 3c'', rules 0.8.0; rule 3c', `_CODE_MAY_SUPPORT`, `core/audit/rules.py:201`; since rules 0.6.0 and 0.7.0 an unreviewed model "complicates" on a checked core time does not block it, rules 3d' and 3d''), shown as "Supported by the records (code checks)", with no model label and no reviewer; counsel review would give "Supported (reviewed by counsel)", but nothing in the app writes one yet. A model label still never makes a claim SUPPORTED: AI acceptance covers nothing (`_AI_MAY_COVER` empty, `core/audit/rules.py:192`), and the invariants re-check every SUPPORTED on its basis and fail the run otherwise (`core/audit/invariants.py`). A model "contradicts" needs the expert's acceptance before a claim is CONTRADICTED (rules 0.3.0, #98). | Site (2026-11-25, Arsh's wording): "A claim is marked supported only when you accept the evidence, or when the phone records pass every code check. An AI label alone never makes it supported." Scope in the code: code checks alone cover only communication, timing and count claims (rule 3c'), and an acceptance needs no failed core check |
 | 3 | "Not found" says what was searched | **True for absence and count findings** | The absence check states what it searched and why the sources can or cannot show an absence (`core/audit/checks/absence.py:1-6`, `:40`, `:112-135`); a curated report can never pass an absence (`core/audit/checks/absence.py:123`); the report has a "Searches and coverage" section (`core/report/html.py:489-519`). An UNPROVEN claim with no evidence names the uncovered assumptions, not a search log. | "When Mabillon finds no contact or counts records, it says what it searched and what the source could show" |
 | 4 | The selection audit shows what was left out around each quote | **Partly true** | Shows each quoted, exhibit or examiner-tagged message in its exchange, with the messages not picked (`core/selection/audit.py:1-29`). Limits: a quote is placed only when its words fit one message, otherwise it is listed as found N times and nothing around it is counted as left out (`core/selection/picks.py:17-23`); names and quotes under two words are not looked up (`core/selection/picks.py:5-11`); messages an examiner left out of a curated report are not in the case to show (`core/selection/audit.py:27-29`), unless the case also holds a larger source of the same phone: then the paired selection audit (#78, `core/selection/paired.py`, `docs/selection-audit.md`; tested on synthetic pairs only) lists that source's records the report does not hold near each claim, failing closed when matching is uncertain (section 9). | "...around each quote it can place in the extraction" |
 | 5 | Every report has an audit packet: source hashes, model, prompt and rule versions, tamper-evident log | **True, with one nuance** | Page views (time, examiner, page, items) are in the same hash-chained log; time on page is not proof of reading (#111). A reproducibility bundle carries what the verdicts rest on (the whole case on request), and `mabillon verify-bundle` re-derives the verdicts offline (#104). Sources with SHA-256 (`core/report/html.py:678-688`), versions and model runs with model SHA-256, prompt version, parameters and seed (`core/report/html.py:690-691`, `:557-593`, `:723-737`), Mabillon build (release and git commit), pipeline, rule and quote-check versions in the report's top line and its Run section (`core/report/html.py:612-623`, `:709-713`; PR #91 for the build, the top line and the seed in the versions table), audit-log summary with hash-chain result, last hash and expert actions (`core/report/html.py:738-764`, `core/review/audit_log.py:47-225`). Nuance: the report shows a summary and the expert entries, not every log entry. The chain detects edits to entries; anchors (`case.db.anchors.jsonl`, the newest entry's number and hash, written when a case opens and when a report is built) detect entries cut from the end back to the newest anchor. Evidence decisions log the expert's typed reason, and a stored reason or status that no longer matches its log entry, or an expert review added or removed without one, blocks the case (PR #86, merged; decisions logged before it carry no reason and are not compared). Neither catches a change to the database and the anchor file together, or entries added and cut between two anchors; there is no signature or external anchor beyond a saved report's last hash. The log is checked when a case opens, on every page while it is open (report and download included), and before encrypting or changing the passphrase; a failed check blocks review and reporting in the screen and the CLI (fail closed; `core/review/audit_log.py` `require_intact`, `ui/app.py` `open_case` and `/report`, `cli/main.py` `_open`; #74). | "A hash-chained audit log; the report prints its last hash" |
 | 6 | Runs locally with no network calls | **True for every case not opted in to cloud** | main: true for every case not opted in; `PROBE_PASSED` lists Opus 5.5 at medium (#101). `core/` makes no network calls, the screen binds only 127.0.0.1 (`ui/server.py:29`); the installers download the pinned model once at install. #68 (merged 2026-10-15) adds the opt-in Opus integration, one HTTPS request per model call (up to three with retries) to api.anthropic.com (`core/llm/cloud.py`), stance only until #254 and every model job since, used only for a case the expert opts in. "No network calls" would not be true for opted-in cases. Since #254 cloud AI is the recommended choice at setup, so "local by default" is no longer true. | "Nothing goes out the door unlogged": your files stay on your computer; with cloud AI, questions go out one at a time, each logged before it is sent (site, 2026-11-25; the site no longer names the provider) |
 | 7 | UFDR tested on real-format exports | **Not yet claimable** (true after #117 and gate 5a sign-off; 5a is not met) | #117, #130, Baker Eval re-run (reported) | "Tested on real-format Cellebrite UFDR exports from public test phones (Reader 7.48); other versions not yet tested" |
-| 8 | The rule that sets each status is published | **True** | The verdict rules are one file in the public repository (`core/audit/rules.py`, `RULE_VERSION = "0.8.0"`); each decided claim in the report traces its verdict per core assumption to what the rules relied on (#131), and `mabillon verify-bundle` re-derives verdicts offline (#104). Used for the positioning line against Longeye (project records, 2026-11-07). | "Longeye shows its sources; we also show the rule" |
+| 8 | The rule that sets each status is published | **True** | The verdict rules are one file in the public repository (`core/audit/rules.py`, `RULE_VERSION = "0.8.1"`); each decided claim in the report traces its verdict per core assumption to what the rules relied on (#131), and `mabillon verify-bundle` re-derives verdicts offline (#104). Used for the positioning line against Longeye (project records, 2026-11-07). | "Longeye shows its sources; we also show the rule" |
 
 The public website (`site/`, getmabillon.com) uses only the safe wording above and the one-pager;
 update it when these claims change. The site's Book a demo form (`workers/demo-form`) emails

@@ -5,7 +5,7 @@
   carrying a claim, the "Rule 3c:" reason no longer ends with "Rule 3c': code checks alone do
   not cover every core assumption, or an exact count needs an expert.", which was untrue there:
   the checks did cover every core assumption (Claude duet on #316, e764eda). No verdict changes.
-- Where: PR #335 (branch claude/project-thread-ddzsgu), targeting main after #316 merged.
+- Where: main (#335, merged 2026-12-20)
 - Verified: in the cloud container, 2026-12-19. tests/contract: a new test checks the sentence
   is gone where 3c'' held the checks back and still given where the checks do not carry the
   claim; three RULE_VERSION pins move to 0.8.1. Free replay of 663 stored claims (a13, iOS 15,
@@ -15,6 +15,4 @@
   signed by Arsh's 12-19 ruling.
 - Affects: report trails (one untrue sentence removed); no capability, verdict, privacy or
   performance change; customer claims unchanged.
-- Status doc: pending: set the verdict rules version (the Rule version line, the
-  Verdict pipeline row and the Outcome table header) to 0.8.1, adding 0.8.1 #335 to the
-  version history; leave contracts and report version numbers as they are.
+- Status doc: applied 2026-12-20
