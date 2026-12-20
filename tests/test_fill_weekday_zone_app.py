@@ -1,5 +1,5 @@
 """A weekday, a time zone or an app word the claim writes outside the kept window, which no
-row reads, keeps the claim's event (filler 22; validation overseer real-path probe on 162406d,
+row reads, keeps the claim's event (filler 24; validation overseer real-path probe on 162406d,
 #312). Built as tests/test_call_direction_words.py builds case03: the call claims get one time
 row on DIAZ's incoming call at 23:39 EDT on Monday, March 9, 2026; the message claims get a
 sender row and a time row on ORLOV's text of Saturday, March 7, 2026. Synthetic data only."""

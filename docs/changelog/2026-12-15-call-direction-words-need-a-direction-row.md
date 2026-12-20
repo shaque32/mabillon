@@ -1,5 +1,5 @@
 ## 2026-12-15: Words that say which way a call went need a row that reads the direction (#312)
-- Changed: assumption filler 20 to 21 (`core/audit/assumption_filler.py`). The claim extraction
+- Changed: assumption filler 22 to 23 (`core/audit/assumption_filler.py`). The claim extraction
   validation (X6, 2026-12-15) found a wrong code-SUPPORTED on main: case03 R009, "The call from
   Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026.", typed timing. The model gave
   one time row for a call with DIAZ and no direction row. The time check passed on DIAZ's
@@ -142,6 +142,31 @@
     reads. A quote that is exactly a row's words reads as before. Four wordings end to end on
     case03 (each failing on 3ef246f) and a whole-quote control that stays SUPPORTED. Free
     replay (663 claims) against 3ef246f: no change.
+  - The per-span read fails closed (Claude duet on 1d93e2b): a letters-or-digits test let a
+    symbol no row reads pass ('"same. bring them thurs 🔫"', '"... $$$"', an arrow),
+    and a quote of a symbol alone ('"→"') passed on the time row at 1d93e2b where 3ef246f held
+    it. `_quote_left_unread` now leaves only whitespace, the claim's own `. , ; : ! ?` and a
+    lone dash or apostrophe: anything else in a span, once the rows' words are blanked, keeps
+    a core event, and so does any span no row reads. One occurrence of one row's words is read
+    per span (shared with #354): a quote writing them twice holds. Six wordings end to end on
+    case03 (each failing on 1d93e2b); a whole-quote control, also with its comma inside the
+    closing mark, stays SUPPORTED. Free replay (663 claims) against 1d93e2b: no change (0
+    verdict or tier moves, X6 0).
+  - One quote read for every claim, with a guard (Claude duet on 5db49b6, the third return;
+    overseer ruling): `_unquoted` pairs quotes on text whose leads ("reading", "that read",
+    "the two", "displayed as", "the records show") are already blanked, so a straight quote
+    glued to one ("reading'ORLOV called DIAZ'") was blanked but never read, and the claim was
+    SUPPORTED on the time row (on main 30970e5 too, also for a message claim's second quote,
+    '..., reading'with the cash''). `unread_words` now reads the union of the spans the
+    claim's text pairs and the spans `_unquoted` pairs, in every claim the fill step reads
+    (it passes the tested rows' quotes; #354's separate read in the fill step is folded into
+    it), and any character `_unquoted` blanks outside a read span keeps a core event at run
+    time. Away from call rows a party's name in quotes is skipped, as before. "?" and "!"
+    no longer pass inside a quote beside the rows' words: they change what a message says.
+    Tests built from parts: 8 blanked leads x glued, spaced or colon, on call claims (time
+    row, and time and sender rows) and message claims (sender and time rows); the glued forms
+    fail on main. Free replay (663 claims) against 5db49b6 and against main 30970e5 (#312's
+    own moves only): no change, X6 0; dropping "?" and "!" moved nothing.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -267,7 +292,7 @@
 - Affects: capabilities (fewer code-checked call claims; none of the probed wordings passes
   wrongly, though reviews kept finding new ones through 162406d);
   customer-facing claims unchanged; no privacy or performance change.
-- Status doc: pending: in the assumption filler section, change "filler 20" to "filler 21" and
+- Status doc: pending: in the assumption filler section, change "filler 22" to "filler 23" and
   add "beside a call row with no caller row, words that say which way the call went keep a
   core event (an expert carries the direction); beside such a row a call claim is
   code-checked only in one of a closed list of direction-free sentence shapes

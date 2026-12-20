@@ -144,7 +144,7 @@ from core.audit.checks._common import (
     namespace,
     person_party,
 )
-from core.contracts import Claim, ClaimType, ModelRun, TimeWindow
+from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
     either_lowered,
@@ -248,18 +248,32 @@ MAX_PROPOSALS = 8
 #      (contracts and schema 0.10.0) instead of the whole app: no expert-only event for the
 #      word, and a count or an absence on that service alone. "Texted", "a text message" or a
 #      service the case does not store keep the old reading.
-#  21: beside a row that tests a call and no row that reads its direction (`caller`), the
+#  21: a communication, timing or count claim with a core time row, checks on every core row
+#      and no core identity row for a person it names whom only an account ties to its rows
+#      (a confirmed identity link or owner) gets a core person_identity row for that person,
+#      which no check reads: rule 3d'' (rules 0.7.0) reads person_ids alone and took such a
+#      claim as naming no person, so an open "complicates" on its time did not block. The
+#      claim keeps its checks (a failed one still contradicts) and a SUPPORTED needs the
+#      expert (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
+#  22: every quoted span of every claim is read whole against the quotes its tested rows
+#      read, and fails closed: once the rows' words are blanked, anything left but
+#      whitespace, the claim's own sentence punctuation or a lone dash or apostrophe is a
+#      quoted phrase no row reads, an expert-only event. A sender row and a time row reading
+#      "same. bring them thurs" made 'DIAZ texted ORLOV "same. bring them thurs with the
+#      cash"' code-SUPPORTED: a check finds a row's words inside a longer message (Claude duet
+#      on #312, on main).
+#  23: beside a row that tests a call and no row that reads its direction (`caller`), the
 #      words that say which way the call went ("to", "from", "placed", "made", "called",
 #      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
 #      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
 #      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
-#  22: a weekday, a time zone or (beside a call row) an app word the claim writes outside the
+#  24: a weekday, a time zone or (beside a call row) an app word the claim writes outside the
 #      kept window, which no row reads, keeps a core event: "..., a Friday", "... Pacific
 #      time", "a messaging app call" (validation overseer real-path probe on #312 162406d). A
-#      weekday right before its date, and a zone `written_zone` reads, still stand. (21 is
+#      weekday right before its date, and a zone `written_zone` reads, still stand. (23 is
 #      #312; a later lander renumbers.)
-FILLER_VERSION = "22"
+FILLER_VERSION = "24"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1208,6 +1222,35 @@ def _without_claims_comma(words: str, text: str) -> str:
     if not any(span[1:-1].rstrip().endswith(_flat(_nfc(w))) for span in spans):
         return w
     return w[:-1].rstrip()
+
+
+# What may stand in a quoted span beside the words the rows read: the claim's own sentence
+# punctuation, or a dash or an apostrophe standing alone (Claude duet on #312).
+_QUOTE_PUNCT = ".,;:"
+_LONE_MARKS = frozenset({"-", "\u2013", "\u2014", "'", "\u2019"})
+
+
+def _quote_left_unread(inner: str, read: Collection[str]) -> bool:
+    """True when a quoted span's inner text (without its own marks) holds anything no row
+    reads. One occurrence of one read quote (`read`, case-folded with its spaces made single)
+    is blanked, whichever leaves least; what is left may be only whitespace, the claim's own
+    sentence punctuation (`_QUOTE_PUNCT`) or a dash or an apostrophe standing alone. Anything
+    else, a word, a digit, an emoji, "$" or an arrow, is a quoted phrase no row reads. A
+    message holds a row's words once, so a span writing them twice holds the claim (overseer
+    probe on #354), and so does a span joining two rows' words, which one record may pass
+    (the two-quote rule's reason). A span no row reads at all holds whenever it holds
+    anything: fails closed."""
+
+    def unread(left: str) -> bool:
+        return any(t.strip(_QUOTE_PUNCT) not in ("", *_LONE_MARKS) for t in left.split())
+
+    span = " ".join(_nfc(inner).casefold().split())
+    return unread(span) and all(unread(span.replace(q, " ", 1)) for q in read if q)
+
+
+def _name_key(x: str) -> str:
+    """A name read without case, spaces or punctuation, to tell a quoted party's name."""
+    return re.sub(r"[\W_]+", "", _nfc(x).casefold())
 
 
 def _in_quotes(value: str, text: str) -> bool:
@@ -5434,60 +5477,11 @@ class LocalAssumptionFiller:
         if claim.claim_type not in _CHECKED_TYPES:
             return None
         try:
-            spans = self._person_spans(_unquoted(_nfc(claim.text)))
+            named = self._named_people(claim, proposals)
         except Reject as e:
             return str(e)
-        flat = _flat(_nfc(claim.text))
-        # A person named inside a kept time range's own words is when, not who: in "At 10:05
-        # p.m. ... REYES received a phone call ..., and after that call PETROV sent ..." the
-        # range tests PETROV's message, and the call only dates it.
-        low = flat.casefold()
-        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
-        # texted" does not free SUBJECT-1.
-        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
-        writer = self.stated_sender(claim, quote) if quote else None
-        stated: list[tuple[int, int]] = []
-        for p in proposals:
-            w = p.params.get("window") if isinstance(p.params, Mapping) else None
-            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
-            at = low.find(raw) if raw else -1
-            while at >= 0:
-                stated.append((at, at + len(raw)))
-                at = low.find(raw, at + 1)
-        named = {
-            pid
-            for pid, found in spans.items()
-            if found
-            and not all(
-                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
-            )
-        }
-        data = self.data
-        # By account key (app and identifier), as the checks read a party (person_party): a
-        # confirmed link or owner on one phone's copy of an account binds every copy of it.
-        owners: dict[str, set[str]] = {}
-        for _, device, person, status in data.stipulations:
-            if status == "confirmed":
-                owners.setdefault(device, set()).add(person)
-        by_key: dict[object, set[str]] = {}
-        for _, account_id, person in data.links:
-            if (acc := data.accounts.get(account_id)) is not None:
-                by_key.setdefault(acc.key, set()).add(person)
-        for acc in data.accounts.values():
-            if acc.device_id is not None and acc.device_id in owners:
-                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
-        bound: set[str] = set()
-        for p in proposals:
-            if not p.is_core:
-                continue
-            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
-            bound |= set(params.get("person_ids") or [])
-            handles = {_nfc(h).strip().casefold() for h in params.get("handles") or []}
-            for acc in data.accounts.values():
-                names = (acc.identifier, acc.display_name)
-                written = {_nfc(x).strip().casefold() for x in names if x}
-                if acc.id in (params.get("account_ids") or []) or written & handles:
-                    bound |= by_key.get(acc.key, set())
+        bound = {pid for people in self._binders(proposals).values() for pid in people}
+        stated = self._stated_spans(claim, proposals)
         loose = sorted(named - bound)
         if loose:
             names = person_names(self.conn)
@@ -5510,6 +5504,145 @@ class LocalAssumptionFiller:
                     )
         return None
 
+    @staticmethod
+    def _stated_spans(claim: Claim, proposals: list[Proposal]) -> list[tuple[int, int]]:
+        """Where the claim's flattened, case-folded text holds a kept time range's own words.
+        A person named inside them is when, not who: in "At 10:05 p.m. ... REYES received a
+        phone call ..., and after that call PETROV sent ..." the range tests PETROV's message,
+        and the call only dates it."""
+        low = _flat(_nfc(claim.text)).casefold()
+        stated: list[tuple[int, int]] = []
+        for p in proposals:
+            w = p.params.get("window") if isinstance(p.params, Mapping) else None
+            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
+            at = low.find(raw) if raw else -1
+            while at >= 0:
+                stated.append((at, at + len(raw)))
+                at = low.find(raw, at + 1)
+        return stated
+
+    def _named_people(self, claim: Claim, proposals: list[Proposal]) -> set[str]:
+        """The people a claim names outside quoted words that unbound_person asks to be bound:
+        not one named only inside a kept time range's own words, unless the writer. Raises
+        Reject when the names cannot be read."""
+        spans = self._person_spans(_unquoted(_nfc(claim.text)))
+        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
+        # texted" does not free SUBJECT-1.
+        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
+        writer = self.stated_sender(claim, quote) if quote else None
+        stated = self._stated_spans(claim, proposals)
+        return {
+            pid
+            for pid, found in spans.items()
+            if found
+            and not all(
+                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
+            )
+        }
+
+    def _binders(
+        self, proposals: list[Proposal]
+    ) -> dict[int, dict[str, tuple[set[str], set[str]]]]:
+        """For each core proposal (by index), the people it binds and how: each person maps to
+        the account ids and handles that tie them, both empty when person_ids name them. A
+        person is tied by an expert's confirmed identity link or device_owner stipulation on
+        an account the proposal names (by id, or a handle that is the account's identifier or
+        display name)."""
+        data = self.data
+        # By account key (app and identifier), as the checks read a party (person_party): a
+        # confirmed link or owner on one phone's copy of an account binds every copy of it.
+        owners: dict[str, set[str]] = {}
+        for _, device, person, status in data.stipulations:
+            if status == "confirmed":
+                owners.setdefault(device, set()).add(person)
+        by_key: dict[object, set[str]] = {}
+        for _, account_id, person in data.links:
+            if (acc := data.accounts.get(account_id)) is not None:
+                by_key.setdefault(acc.key, set()).add(person)
+        for acc in data.accounts.values():
+            if acc.device_id is not None and acc.device_id in owners:
+                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
+        out: dict[int, dict[str, tuple[set[str], set[str]]]] = {}
+        for i, p in enumerate(proposals):
+            if not p.is_core:
+                continue
+            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
+            mine = out.setdefault(i, {})
+            for pid in params.get("person_ids") or []:
+                mine[pid] = (set(), set())
+            given = list(params.get("handles") or [])
+            handles = {_nfc(h).strip().casefold(): h for h in given}
+            for acc in data.accounts.values():
+                names = (acc.identifier, acc.display_name)
+                written = {_nfc(x).strip().casefold() for x in names if x}
+                by_id = acc.id in (params.get("account_ids") or [])
+                hit = written & handles.keys()
+                if not (by_id or hit):
+                    continue
+                for pid in by_key.get(acc.key, set()):
+                    ids, hs = mine.setdefault(pid, (set(), set()))
+                    if pid in (params.get("person_ids") or []):
+                        continue  # named outright
+                    if by_id:
+                        ids.add(acc.id)
+                    hs.update(handles[h] for h in hit)
+        return out
+
+    def _tie_account_people(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
+        """Filler 21 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
+        later"). Rules 3d' and 3d'' (0.6.0, 0.7.0) let an open "complicates" on a checked core
+        time through when a core identity row exists, whoever it ties (3d'), or when no core
+        assumption names a person in person_ids (3d''). A person the claim names whom only an
+        account ties to its rows is in no person_ids, so such a claim read as naming no
+        person. For a communication, timing or count claim with a core time row and checks on
+        every core row, each such person, unless a core row names them in person_ids or a core
+        identity row ties them, gets a core person_identity row ("the account belongs to
+        PETROV") that no check reads: the claim keeps its checks, so a failed one still
+        contradicts, but a SUPPORTED needs the expert to accept that row. Nothing is added
+        when a core row names someone in person_ids and no core row is an identity row, since
+        neither rule can free the label then."""
+        if claim.claim_type not in _CHECKED_TYPES:
+            return out
+        core = [(i, p, TEMPLATES.get(p.template_id)) for i, p in enumerate(out) if p.is_core]
+        if not core or any(t is None or not t.checks for _, _, t in core):
+            return out
+        if not any(t.kind is AssumptionKind.TIME for _, _, t in core if t is not None):
+            return out
+        try:
+            named = self._named_people(claim, out)
+        except Reject:
+            return out  # unbound_person reports it
+        binders = self._binders(out)
+        by_name: set[str] = set()
+        by_identity: set[str] = set()
+        ties: dict[str, tuple[set[str], set[str]]] = {}
+        for i, _, t in core:
+            for pid, (ids, hs) in binders.get(i, {}).items():
+                if not ids and not hs:
+                    by_name.add(pid)
+                if t is not None and t.kind is AssumptionKind.IDENTITY:
+                    by_identity.add(pid)
+                acc_ids, handles = ties.setdefault(pid, (set(), set()))
+                acc_ids |= ids
+                handles |= hs
+        identity = any(t is not None and t.kind is AssumptionKind.IDENTITY for _, _, t in core)
+        if by_name and not identity:
+            # a core row names a person in person_ids and none is an identity row: neither
+            # 3d'' (a person is named) nor 3d' (no identity row) can free the label
+            return out
+        added = list(out)
+        for pid in sorted(named - by_identity - by_name):
+            if pid not in ties:
+                continue  # not bound at all: unbound_person reports it
+            acc_ids, handles = ties[pid]
+            params: dict[str, Any] = {"person_ids": [pid]}
+            if acc_ids:
+                params["account_ids"] = sorted(acc_ids)
+            if handles:
+                params["handles"] = sorted(handles)
+            added.append(Proposal("person_identity", params, is_core=True, code_made=True))
+        return added
+
     def unread_words(
         self,
         text: str,
@@ -5520,7 +5653,7 @@ class LocalAssumptionFiller:
         devices: Collection[str] | None = None,
         tested_lengths: Collection[tuple[int, int]] = (),
         read_zones: Collection[str] = (),
-        read_quotes: Collection[str] = (),
+        read_quotes: Collection[str] | None = None,
     ) -> list[str]:
         """The words of a claim, outside quoted words, that no check reads (`plain_tokens`):
         what is left once code blanks the persons, phones, numbers, handles, account names and
@@ -5576,6 +5709,13 @@ class LocalAssumptionFiller:
             flat = rx.sub(lambda m: " " * len(m.group(0)), flat)
         # every apostrophe-like mark after a word ("ORLOV‘s", "DIAZ´s", "REYES` call") reads as
         # an apostrophe, once, before anything reads the claim (Claude duet on d5c08af, #312)
+        # the text `_unquoted` pairs quotes on: a word blanked above can open a quote glued to
+        # it ("reading'ORLOV called DIAZ'"), which the claim's own text does not pair (Claude
+        # duet on 5db49b6)
+        paired = re.sub(r"\s", " ", flat)
+        quote_blanked = [
+            i for i, (x, y) in enumerate(zip(flat, _unquoted(flat), strict=True)) if x != y
+        ]
         bare = _apostrophes(_unquoted(flat))
         cut: list[tuple[int, int]] = []
         ranges: list[tuple[int, int]] = []  # every kept range's words, blanked or not
@@ -5967,20 +6107,42 @@ class LocalAssumptionFiller:
             words,
         )
         unshaped = quoted = False
-        if "call" in tests and "direction" not in tests:
-            # quoted words are blanked before either list reads the claim: beside call rows,
-            # a quote's words no row reads are a part no check reads ('ORLOV had a call with
-            # DIAZ at 11:40 p.m., "his call"', Claude duet on dc4c5a6). Each quoted span is read
-            # apart: a row that reads part of it leaves the rest unread ('"ORLOV called DIAZ.
-            # same. bring them thurs"' beside a row reading "same. bring them thurs", Claude
-            # duet on 3ef246f).
-            read = [q.casefold() for q in (x.strip() for x in read_quotes) if q]
-            for m in _QUOTE_SPAN_RE.finditer(_flat(_nfc(text))):
-                left = m.group().casefold()
-                for q in read:
-                    left = left.replace(q, " ")
-                if re.search(r"[^\W_]", left):
-                    quoted = True
+        beside_call = "call" in tests and "direction" not in tests
+        # Every quoted span is read apart, in every claim, and fails closed
+        # (`_quote_left_unread`): a span the rows' quotes do not read in full is a quoted
+        # phrase no row reads. Quoted words are blanked before either list reads the claim, so
+        # beside call rows 'ORLOV had a call with DIAZ at 11:40 p.m., "his call"' passed on
+        # the time row (Claude duet on dc4c5a6); a row reading part of a quote left the rest
+        # unread (on 3ef246f); an emoji, "$$$" or an arrow after the words, or a quote of an
+        # arrow alone, passed a letters-or-digits test (on 1d93e2b). The spans read are those
+        # the claim's own text pairs and those `_unquoted` pairs once words are blanked, so a
+        # quote glued to a blanked word ("reading'ORLOV called DIAZ'", "the two'...'",
+        # "displayed as'...'") is read too (on 5db49b6). Away from call rows a party's name
+        # in quotes is no message (as in the fill step's two-quote rule); beside them every
+        # span is read.
+        # Read only where the caller names the quotes its rows read (the fill step does), and
+        # always beside call rows.
+        reading = beside_call or read_quotes is not None
+        whole = _flat(_nfc(text))
+        read = [q for x in read_quotes or () if (q := " ".join(_nfc(x).casefold().split()))]
+        names = set() if beside_call else {_name_key(n) for n in self._names(text)}
+        spans = (
+            {m.span() for src in (whole, paired) for m in _QUOTE_SPAN_RE.finditer(src)}
+            if reading
+            else set()
+        )
+        for a, b in sorted(spans):
+            inner = whole[a + 1 : b - 1]
+            if (k := _name_key(inner)) and k in names and _quote_is_a_party(whole, a, b):
+                continue
+            if _quote_left_unread(inner, read):
+                quoted = True
+        # The guard (overseer ruling on the third return): a character `_unquoted` blanks that
+        # lies in no span read above is a quoted phrase no row reads, so the blanking and the
+        # read can never part again.
+        if reading and any(not any(a <= i < b for a, b in spans) for i in quote_blanked):
+            quoted = True
+        if beside_call:
             # the whole sentence, read as a shape: one of a closed list, or held
             # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
             typed = [
@@ -7137,7 +7299,8 @@ class LocalAssumptionFiller:
             out = self._shaped(claim, self._add_call_count(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._bind_named_app(claim, out), call_id)
             out = self._add_meaning(claim, out, allowed_ids, call_id)
-            return self._add_unread_event(claim, out, allowed_ids, call_id)
+            out = self._add_unread_event(claim, out, allowed_ids, call_id)
+            return self._shaped(claim, self._tie_account_people(claim, out), call_id)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
@@ -7980,7 +8143,11 @@ class LocalAssumptionFiller:
             # them reads it (Claude duet on 1af1b61, #332)
             read_zones=[w.raw for p in core if (w := p.params.get("window")) is not None and w.raw],
             # the words each quote row reads (Claude duet on 3ef246f, #312)
-            read_quotes=[str(q) for p in core if (q := p.params.get("quoted_text"))],
+            read_quotes=[
+                str(q)
+                for p in core
+                if _tested(p.template_id) and (q := p.params.get("quoted_text"))
+            ],
         )
         if not words and any(p.template_id not in WHOLE_APP_TEMPLATES for p in core):
             # "wrote on Telegram and Viber": a row searched on both apps finds the message on

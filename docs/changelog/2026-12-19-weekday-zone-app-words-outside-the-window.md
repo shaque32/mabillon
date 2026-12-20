@@ -1,5 +1,5 @@
 ## 2026-12-19: A weekday, zone or app word no row reads keeps the claim's event (#332)
-- Changed: assumption filler 21 to 22 (`core/audit/assumption_filler.py`; 21 is #312, a later lander renumbers). The
+- Changed: assumption filler 23 to 24 (`core/audit/assumption_filler.py`; 23 is #312, a later lander renumbers). The
   validation overseer's real-path probe on #312 (162406d, case03, a scripted time row in the
   phone's zone, no weekday row, no app) found five wordings code-SUPPORTED on the time row
   alone, on main as well: "..., a Friday" and "on a Sunday night, ..." (March 9, 2026 is a
@@ -70,6 +70,6 @@
   is held (validation overseer probe on 7b95c2e; safe side).
 - Affects: capabilities (fewer code-checked claims when such a word stands outside the
   window); no privacy or performance effect; customer claims unchanged.
-- Status doc: pending: in the assumption filler section, set the filler to 22 and add "a
+- Status doc: pending: in the assumption filler section, set the filler to 24 and add "a
   weekday, a time zone or (beside a call row) an app word outside the kept window that no row
   reads keeps a core event".

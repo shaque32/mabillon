@@ -1,5 +1,5 @@
 """A call claim's words that say which way the call went are read only by a row that reads the
-call's direction (filler 21). Claim extraction X6, case03 R009 (2026-12-15): "The call from
+call's direction (filler 23). Claim extraction X6, case03 R009 (2026-12-15): "The call from
 Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026." was code-SUPPORTED on a time
 row alone, which passed on DIAZ's incoming call; the outgoing call was at 7:40 p.m. local.
 Synthetic data only (case03 and case01 generators)."""
@@ -228,6 +228,30 @@ PART_QUOTED = {
     "PART_POSSESSIVE": f'ORLOV and DIAZ spoke by phone {_AT}, "ORLOV\'s call; {DIAZ_SMS}".',
 }
 WHOLE_QUOTED = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}".'
+# Claude duet on 1d93e2b: the read fails closed, so a symbol no row reads holds the claim
+SYMBOL_ALONE = {
+    "ARROW_ALONE": f'ORLOV and DIAZ spoke by phone {_AT}, "\u2192".',
+    "GUN_ALONE": f'ORLOV and DIAZ spoke by phone {_AT}, "\U0001f52b".',
+}
+SYMBOL_AFTER = {
+    "GUN_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \U0001f52b".',
+    "DOLLARS_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} $$$".',
+    "ARROW_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \u2192".',
+    # a message holds the row's words once (overseer probe on #354)
+    "TWICE_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}; {DIAZ_SMS}".',
+}
+WHOLE_COMMA = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS},".'
+# Claude duet on 5db49b6 (third return; overseer ruling: tests built from parts): every lead
+# the filler blanks before it pairs quotes, with the quote glued to it, after a space or after
+# a colon. A glued straight quote is paired only once its lead is blanked.
+BLANKED_LEADS = ["reading", "that read", "which read", "the two", "displayed as",
+                 "display name", "the records show", "the log showed"]  # fmt: skip
+QUOTE_JOINS = {"GLUED": "", "SPACED": " ", "COLON": ":"}
+LEAD_QUOTES = {
+    f"LEAD_{i}_{join}": f"ORLOV and DIAZ spoke by phone {_AT}, {lead}{sep}'from ORLOV'."
+    for i, lead in enumerate(BLANKED_LEADS)
+    for join, sep in QUOTE_JOINS.items()
+}
 
 
 @pytest.fixture(scope="module")
@@ -253,6 +277,10 @@ def case03(tmp_path_factory):
         **QUOTED,
         **PART_QUOTED,
         "WHOLE_QUOTED": WHOLE_QUOTED,
+        **SYMBOL_ALONE,
+        **SYMBOL_AFTER,
+        "WHOLE_COMMA": WHOLE_COMMA,
+        **LEAD_QUOTES,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -364,10 +392,27 @@ def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
-def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03):
-    made, _, decision = _audit(case03, "WHOLE_QUOTED", BOTH_AND_SENDER)
+@pytest.mark.parametrize("claim_id", ["WHOLE_QUOTED", "WHOLE_COMMA"])
+def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03, claim_id):
+    # the claim's own comma inside the closing mark is its punctuation, not unread words
+    made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
     assert decision.verdict is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("claim_id", sorted(SYMBOL_ALONE))
+def test_a_quoted_symbol_no_row_reads_holds_the_claim(case03, claim_id):
+    # held at 3ef246f, SUPPORTED at 1d93e2b on the time row alone (Claude duet on 1d93e2b)
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(SYMBOL_AFTER))
+def test_a_symbol_beside_the_words_a_row_reads_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
 
 
 def test_the_direction_free_shapes_are_a_closed_list():
@@ -686,4 +731,14 @@ def test_a_sides_own_call_built_from_parts_is_held(
         monkeypatch.setattr(f, "_CALL_DIRECTION_PHRASE_RE", re.compile(r"(?!x)x"))
     made, _, decision = _audit(case03_parts, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], POSSESSIVE_PARTS[claim_id]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(LEAD_QUOTES))
+@pytest.mark.parametrize("answer", [BOTH, BOTH_AND_SENDER], ids=["time", "time_and_sender"])
+def test_a_quote_after_a_blanked_lead_holds_the_claim(case03, claim_id, answer):
+    # SUPPORTED on 5db49b6 and on main 30970e5 for the glued form: `_unquoted` paired the
+    # quote once its lead was blanked, and the per-span read looked only at the claim's text
+    made, _, decision = _audit(case03, claim_id, answer)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
