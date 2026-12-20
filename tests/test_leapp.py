@@ -2770,6 +2770,9 @@ def test_an_mms_from_parts_not_all_held_twice_is_listed_as_a_possible_copy(
         # an extraction folder before data/user/0/ (Claude review on #341)
         ("/ex/data/user/0/app/databases/a.db", "/ex/data/data/app/databases/a.db"),
         ("C:\\ex\\data\\user\\0\\app\\a.db", "C:\\ex\\data\\data\\app\\a.db"),
+        # a Magisk mirror beside its own path, both under an extraction folder (review 2)
+        ("/ex/data/data/app/a.db", "/ex/sbin/.magisk/mirror/data/data/app/a.db"),
+        ("/data/case1/data/data/app/a.db", "/data/case1/sbin/.magisk/mirror/data/user/0/app/a.db"),
     ],
 )
 def test_two_spellings_of_one_file_are_one_file(first: str, second: str) -> None:

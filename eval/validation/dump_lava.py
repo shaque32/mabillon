@@ -90,18 +90,25 @@ MAGISK_MIRROR = ".magisk/mirror/"
 DATA_DATA = "data/data/"
 
 
-USER_0_ANYWHERE = re.compile(r"(?:^|(?<=/))data/user/0/")
+USER_0 = "data/user/0/"
+# the first whole data/<area>/ folder: where a phone path starts inside an extraction folder
+DATA_AREA = re.compile(
+    r"(?:^|/)(data/(?:data|user|user_de|app|media|misc|system|system_ce|system_de|vendor)/)"
+)
 
 
 def one_file(path: str) -> str:
     """The file a listed path names: Android keeps one app folder at data/data/<app> and
     data/user/0/<app>, and a rooted phone's Magisk shows every file again under
     <root>/.magisk/mirror/, so each of those spellings is reduced to data/data/... (either slash;
-    an extraction folder may come before data/user/0/)."""
+    an extraction folder before the first data/<area>/ folder is dropped)."""
     p = path.strip().replace("\\", "/")
     cut = p.rfind(MAGISK_MIRROR)
     p = (p[cut + len(MAGISK_MIRROR) :] if cut >= 0 else p).lstrip("/")
-    return USER_0_ANYWHERE.sub(DATA_DATA, p, count=1)
+    area = DATA_AREA.search(p)
+    if area:
+        p = p[area.start(1) :]
+    return DATA_DATA + p[len(USER_0) :] if p.startswith(USER_0) else p
 
 
 def reads_of_one_file(source_path: object) -> int:
@@ -119,7 +126,7 @@ def _a_path(v: object) -> bool:
     if not isinstance(v, str):
         return False
     p = v.replace("\\", "/")
-    return MAGISK_MIRROR in p or DATA_DATA in p or USER_0_ANYWHERE.search(p) is not None
+    return MAGISK_MIRROR in p or DATA_AREA.search(p) is not None
 
 
 def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:
@@ -134,10 +141,11 @@ def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object)
     alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
     if alias is None:
         raise SystemExit(f"dump_lava: table {table!r} hides its row ids")
-    sets: dict[tuple, list[int]] = {}
+    # each row keyed by a digest of its compared values, so a large table holds only ids
+    sets: dict[bytes, list[int]] = {}
     for row in conn.execute(f"SELECT {alias}, * FROM {quote(table)}"):  # noqa: S608 - quoted
         vals = tuple(one_file(v) if _a_path(v) else v for v in tuple(row)[1:])
-        sets.setdefault(vals, []).append(int(row[0]))
+        sets.setdefault(hashlib.sha256(repr(vals).encode()).digest(), []).append(int(row[0]))
     if not sets or any(len(ids) % k for ids in sets.values()):
         return set()
     return {i for ids in sets.values() for i in sorted(ids)[len(ids) // k :]}

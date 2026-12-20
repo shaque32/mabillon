@@ -61,6 +61,7 @@ read-only handle and hashed again before anything is stored.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -207,19 +208,26 @@ _USER_0 = "data/user/0/"
 _DATA_DATA = "data/data/"
 
 
-# data/user/0/ as a whole folder name anywhere in a path, after any extraction folder
-_USER_0_RE = re.compile(r"(?:^|(?<=/))data/user/0/")
+# Where a phone path starts inside an extraction folder: the first whole data/<area>/ folder
+# Android keeps app and phone databases under (an extraction folder may come before it, and may
+# itself be called data). A path with none is compared as written.
+_ANCHOR_RE = re.compile(
+    r"(?:^|/)(data/(?:data|user|user_de|app|media|misc|system|system_ce|system_de|vendor)/)"
+)
 
 
 def same_file(path: str) -> str:
     """The file a path LEAPP lists names, whichever of its two names it was read under: the part
-    after a Magisk mirror prefix, with data/user/0/ written data/data/ wherever it stands (an
-    extraction folder may come before it)."""
+    after a Magisk mirror prefix, from the first data/<area>/ folder on (an extraction folder
+    before it dropped), with data/user/0/ written data/data/; either slash."""
     p = path.strip().replace("\\", "/").lstrip("/")
     at = p.rfind(_MIRROR)
     if at >= 0:
         p = p[at + len(_MIRROR) :].lstrip("/")
-    return _USER_0_RE.sub(_DATA_DATA, p, count=1)
+    m = _ANCHOR_RE.search(p)
+    if m:
+        p = p[m.start(1) :]
+    return _DATA_DATA + p[len(_USER_0) :] if p.startswith(_USER_0) else p
 
 
 def _as_file(v: object) -> object:
@@ -227,9 +235,15 @@ def _as_file(v: object) -> object:
     either slash) as the file it names, any other value as stored."""
     if isinstance(v, str):
         p = v.replace("\\", "/")
-        if _MIRROR in p or _USER_0_RE.search(p) or "data/data/" in p:
+        if _MIRROR in p or _ANCHOR_RE.search(p):
             return same_file(v)
     return v
+
+
+def _row_key(vals: tuple[Any, ...]) -> bytes:
+    """A fixed-size key for a row's values as `copies` compares them, so a large table read
+    twice holds only row ids and digests in memory, not every value (Claude review on #341)."""
+    return hashlib.sha256(repr(tuple(_as_file(v) for v in vals)).encode()).digest()
 
 
 def times_read(source_path: str | None) -> int:
@@ -335,10 +349,9 @@ class Lava:
         if times < 2 or not self.has_table(art):
             return None
         if art.table not in self.read_twice:
-            groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+            groups: dict[bytes, list[int]] = defaultdict(list)
             for rowid, _cols, vals in self._raw(art):
-                key = tuple(_as_file(v) for v in vals)
-                groups[key].append(rowid)
+                groups[_row_key(vals)].append(rowid)
             rt = ReadTwice(art.table, times)
             if groups and all(len(g) % times == 0 for g in groups.values()):
                 for g in groups.values():
