@@ -10,7 +10,7 @@ import pytest
 
 from core.contracts import Verdict
 from eval import run_pipeline as rp
-from tests.test_call_direction_words import _AT, BOTH, ROOT, _audit, _row
+from tests.test_call_direction_words import _AT, BOTH, DRAFT, ROOT, _audit, _row
 
 Q = "can u open the bay early tmrw, got 3 to drop"
 _DAY = {"as_written": "On March 7, 2026", "start": "2026-03-07T00:00", "end": "2026-03-07T23:59",
@@ -106,6 +106,52 @@ UNREAD_GAPS = {
 # (March 9, 2026 is a Monday)
 _WD_NO_YEAR = {**BOTH[0]["window"], "as_written": "on Wednesday, March 9 at about 11:40 p.m."}
 _WD_YEAR = {**BOTH[0]["window"], "as_written": "on Monday, March 9, 2026 at about 11:40 p.m."}
+# Claude duet on 5557d06: a weekday followed by "records show" and then the date, which the
+# filler's own reading blanks, was let go though the time check never compares it
+_MAR9 = {**BOTH[0]["window"], "as_written": "March 9, 2026 at about 11:40 p.m."}
+_MAR7 = {**_DAY, "as_written": "March 7, 2026"}
+TEXTED_MAR7 = [
+    _row("sender", people=["ORLOV"], channels=["SMS"], quoted_text=Q),
+    _row("record_time", people=["ORLOV", "DIAZ"], channels=["SMS"], quoted_text=Q, window=_MAR7),
+]
+BLANKED_WORDS = {
+    "CALL_RECORDS_SHOW": (
+        "ORLOV and DIAZ spoke by phone on Wednesday, records show March 9, 2026 at about"
+        " 11:40 p.m.",
+        [{**BOTH[0], "window": _MAR9}],
+        False,
+    ),
+    "CALL_RECORDS_SHOW_CONTROL": (
+        "ORLOV and DIAZ spoke by phone on Monday, March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _MAR9}],
+        True,
+    ),
+    "CALL_NBSP_WRONG": (
+        "ORLOV and DIAZ spoke by phone on Wednesday,\u00a0\u00a0March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _MAR9}],
+        False,
+    ),
+    "CALL_NBSP_CONTROL": (
+        "ORLOV and DIAZ spoke by phone on Monday,\u00a0\u00a0March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _MAR9}],
+        True,
+    ),
+    "TEXT_RECORDS_SHOW": (
+        f'On Friday, records show March 7, 2026, ORLOV texted DIAZ "{Q}".',
+        TEXTED_MAR7,
+        False,
+    ),
+    "TEXT_PHONE_SHOWED": (
+        f'On Friday, phone showed March 7, 2026, ORLOV texted DIAZ "{Q}".',
+        TEXTED_MAR7,
+        False,
+    ),
+    "TEXT_RECORDS_SHOW_CONTROL": (
+        f'On Saturday, March 7, 2026, ORLOV texted DIAZ "{Q}".',
+        TEXTED_MAR7,
+        True,
+    ),
+}
 YEARLESS = {
     "WEEKDAY_BESIDE_A_DATE_WITH_NO_YEAR": (
         "ORLOV and DIAZ spoke by phone on Wednesday, March 9 at about 11:40 p.m.",
@@ -134,6 +180,7 @@ def case03(tmp_path_factory):
         **{k: v for k, (v, _) in WEEKDAY_ROW.items()},
         **{k: v for k, (v, _) in UNREAD_GAPS.items()},
         **{k: v for k, (v, _, _) in YEARLESS.items()},
+        **{k: v for k, (v, _, _) in BLANKED_WORDS.items()},
     }
     path = out / "gold.jsonl"
     path.write_text(
@@ -242,20 +289,35 @@ def test_a_weekday_beside_a_date_with_no_year_is_held_when_the_paragraph_names_t
         assert decision.verdict is Verdict.UNPROVEN
 
 
-def test_a_weekday_is_read_only_beside_a_date_with_its_own_year():
-    from core.audit.assumption_filler import _weekday_zone_app_words, weekday_mismatch
+def _unread(conn, text: str) -> list[str]:
+    """The claim's unread words beside a call row, as the filler reads them."""
+    from core.audit.assumption_filler import LocalAssumptionFiller
+    from tests.fake_model import FakeModel
 
-    bare = "ORLOV and DIAZ spoke by phone on Wednesday, March 9 at about 11:40 p.m."
-    assert not weekday_mismatch(bare, {2025, 2026})  # two years: not judged there
-    assert _weekday_zone_app_words(bare, bare, {"call"}) == ["wednesday"]
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    return filler.unread_words(text, (), {"call"})
+
+
+def _held(conn, text: str, wd: str) -> bool:
+    """Whether a word no check reads holds the weekday, alone or run into the next word."""
+    return any(wd.casefold() in w for w in _unread(conn, text))
+
+
+def test_a_weekday_is_read_only_beside_a_date_with_its_own_year(case03):
+    from core.audit.assumption_filler import weekday_mismatch
+
+    text = "ORLOV and DIAZ spoke by phone on Wednesday, March 9 at about 11:40 p.m."
+    assert not weekday_mismatch(text, {2025, 2026})  # two years: not judged there
+    assert "wednesday" in _unread(case03, text)
     dated = "ORLOV and DIAZ spoke by phone on Monday, March 9, 2026 at about 11:40 p.m."
-    assert _weekday_zone_app_words(dated, dated, {"call"}) == []
+    assert "monday" not in _unread(case03, dated)
 
 
-# The invariant behind every weekday exemption (validation overseer after Claude duet on
-# 2e4dc27): a weekday `_weekday_zone_app_words` lets go is one `weekday_mismatch` really judges,
-# whatever years the paragraph states. Each exempted weekday, swapped for every other weekday,
-# must make `weekday_mismatch` true.
+# The invariant behind every weekday let go (validation overseer, Claude duet on 2e4dc27 and
+# 5557d06, Arsh's whole-class rewrite on #332): a weekday the filler lets go is one the time
+# check really judged on the claim as written, whatever years the paragraph states. Each is
+# read through `unread_words` on the claim itself, and `weekday_mismatch` on the same claim as
+# `check_window` reads it.
 _WEEKDAY_FORMS = [
     "on {wd}, March 9 at about 11:40 p.m.",
     "on {wd}, March 9, 2026 at about 11:40 p.m.",
@@ -273,27 +335,73 @@ _WEEKDAY_FORMS = [
     "on {wd},\r\n March 9, 2026 at about 11:40 p.m.",
     "on {wd}, March 9, 2026, and again on March 12 at about 11:40 p.m.",
     "on {wd}, March 9, 2025 or 2026 at about 11:40 p.m.",
+    "on {wd}, records show March 9, 2026 at about 11:40 p.m.",
+    "on {wd}, phone showed March 9, 2026 at about 11:40 p.m.",
+    "on {wd}, the records say, March 9, 2026 at about 11:40 p.m.",
 ]
 _WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 @pytest.mark.parametrize("form", _WEEKDAY_FORMS)
 @pytest.mark.parametrize("upper", [False, True])
-def test_every_weekday_let_go_is_one_weekday_mismatch_judges(form, upper):
-    from core.audit.assumption_filler import _weekday_zone_app_words, weekday_mismatch
+def test_every_weekday_let_go_is_one_weekday_mismatch_judges(case03, form, upper):
+    from core.audit.assumption_filler import _flat, _unquoted, weekday_mismatch
 
     def text(wd: str) -> str:
         line = "ORLOV and DIAZ spoke by phone " + form.format(wd=wd)
         return line.upper() if upper else line
 
-    let_go = [
-        wd
-        for wd in _WEEKDAY_NAMES
-        if wd.casefold() not in _weekday_zone_app_words(text(wd), text(wd), {"call"})
-    ]
+    let_go = [wd for wd in _WEEKDAY_NAMES if not _held(case03, text(wd), wd)]
     if not let_go:
-        return  # held whatever the weekday: no row reads it
+        return  # held whatever the weekday: no check reads it
     for years in (set(), {2026}, {2025, 2026}):
         # judged, not skipped: one weekday is the date's, and the six others are mismatches
-        wrong = [wd for wd in _WEEKDAY_NAMES if weekday_mismatch(text(wd), years)]
+        wrong = [wd for wd in _WEEKDAY_NAMES if weekday_mismatch(_unquoted(_flat(text(wd))), years)]
         assert len(wrong) == 6, (form, years, let_go, wrong)
+
+
+# Built from parts, so a new form is held by default: a weekday, a separator of 0 to 3
+# characters of each kind, and the date with or without its year. Only the right weekday,
+# right before a date with its own year, is ever let go.
+_SEP_PARTS = [" ", "\t", "\n", "\r\n", "\u00a0", ","]
+_SEPS = sorted(
+    {""}
+    | set(_SEP_PARTS)
+    | {a + b for a in _SEP_PARTS for b in _SEP_PARTS}
+    | {a + b + c for a in (",", " ") for b in _SEP_PARTS for c in (" ", "\u00a0", "\t")}
+    | {", records show ", ", phone showed ", " - ", " the ", ", on "}
+)
+
+
+@pytest.mark.parametrize("year", [", 2026", ""])
+@pytest.mark.parametrize("wd", ["Monday", "Wednesday"])
+def test_a_weekday_built_from_parts_is_let_go_only_where_judged_right(case03, wd, year):
+    from core.audit.assumption_filler import _flat, _unquoted, weekday_mismatch
+
+    for sep in _SEPS:
+        text = f"ORLOV and DIAZ spoke by phone on {wd}{sep}March 9{year} at about 11:40 p.m."
+        if _held(case03, text, wd):
+            continue
+        # let go: the claim as `check_window` reads it holds this weekday right before its
+        # date, with its own year, and it is the date's weekday
+        assert year and wd == "Monday", repr(text)
+        assert not weekday_mismatch(_unquoted(_flat(text)), set()), repr(text)
+        assert weekday_mismatch(_unquoted(_flat(text.replace("Monday", "Friday"))), set())
+
+
+@pytest.mark.parametrize("claim_id", sorted(BLANKED_WORDS))
+def test_a_weekday_the_time_check_never_compares_keeps_the_event(case03, claim_id):
+    # a weekday is let go only where `weekday_mismatch`, on the claim as written, compared it
+    # with its date (Claude duet on 5557d06, Arsh's whole-class rewrite on #332)
+    _, answer, passes = BLANKED_WORDS[claim_id]
+    made, _, decision = _audit(case03, claim_id, answer)
+    held = [a for a in made if a.template_id == "event" and a.is_core]
+    if passes:
+        assert not held, [a.text for a in made]
+        assert decision.verdict is Verdict.SUPPORTED
+    else:
+        # held: the weekday stays an unread word (core event), or the time check refuses the
+        # window outright for a weekday it judged wrong
+        assert decision.verdict is Verdict.UNPROVEN, [a.text for a in made]
+        if "RECORDS" in claim_id or "SHOWED" in claim_id:
+            assert held, [a.text for a in made]

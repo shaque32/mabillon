@@ -101,7 +101,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -969,6 +969,41 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
     return found[0] if found else None
 
 
+def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
+    """Where in `_nfc(claim)` the zone words `written_zone` reads for these range words stand:
+    each zone inside the range's words wherever they stand in the claim, and one the claim
+    writes right after them when the words give none."""
+    text, words = _nfc(claim), _nfc(as_written.strip())
+    if not words:
+        return []
+    inner = _unquoted(words)
+    own = [m.span("z") for m in _TIMED_ZONE_RE.finditer(inner)]
+    for d in _DATE_RE.finditer(inner):
+        zm = _DATE_ZONE_RE.match(inner[d.end() :])
+        if zm is not None:
+            g = "z" if zm.group("z") else "z2"
+            own.append((d.end() + zm.start(g), d.end() + zm.end(g)))
+    timed = _ENDS_TIMED_RE.search(words)
+    reads_on = not own and (timed or _ENDS_DATE_RE.search(words))
+    spans: list[tuple[int, int]] = []
+    i = text.find(words)
+    while i >= 0:
+        spans += [(i + a, i + b) for a, b in own]
+        if reads_on:
+            rest = text[i + len(words) :]
+            zm = (
+                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                if timed
+                else _DATE_ZONE_RE.match(rest)
+            )
+            if zm is not None:
+                g = "z" if zm.group("z") else "z2"
+                at = i + len(words)
+                spans.append((at + zm.start(g), at + zm.end(g)))
+        i = text.find(words, i + 1)
+    return spans
+
+
 @dataclass(frozen=True)
 class _DateMention:
     month: int
@@ -1224,9 +1259,10 @@ _OFFSET_AFTER_RE = re.compile(
 )
 
 
-def weekday_mismatch(text: str, years: set[int]) -> bool:
-    """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
-    not that date's weekday. A date whose year is not plain is not judged."""
+def _weekday_judgements(text: str, years: set[int]) -> Iterator[tuple[tuple[int, int], bool]]:
+    """Each weekday `weekday_mismatch` compares with a date it resolves: the weekday's span
+    in `text`, and whether it is wrong. A date whose year is not plain is not judged, so its
+    weekday is not listed."""
     for m in _DATE_RE.finditer(text):
         # the whole prefix, so any run of white space (a line break and an indent) between the
         # weekday and its date still reads as "right before" (Claude duet on 1af1b61, #332)
@@ -1239,10 +1275,15 @@ def weekday_mismatch(text: str, years: set[int]) -> bool:
         try:
             d = date(y, _MONTHS[m.group(1).lower()], int(m.group(2)))
         except ValueError:
-            return True
-        if _WEEKDAYS.index(wd.group(1).lower()) != d.weekday():
-            return True
-    return False
+            yield wd.span(1), True
+            continue
+        yield wd.span(1), _WEEKDAYS.index(wd.group(1).lower()) != d.weekday()
+
+
+def weekday_mismatch(text: str, years: set[int]) -> bool:
+    """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
+    not that date's weekday. A date whose year is not plain is not judged."""
+    return any(wrong for _, wrong in _weekday_judgements(text, years))
 
 
 def _near(t: datetime, times: list[time]) -> bool:
@@ -5063,25 +5104,19 @@ def _same_zone(word: str, zone: str) -> bool:
     return a is not None and a == WRITTEN_ZONES.get(" ".join(zone.split()).casefold())
 
 
-def _zones_read(flat: str, raws: Collection[str]) -> list[tuple[int, int, str]]:
-    """Where in `flat` (the claim, quotes and all; its offsets are `bare`'s) a core window's
-    words give its zone (`written_zone`): each place the window's words stand, through the
-    zone the claim writes right after them, with that zone. A window whose words give none
-    reads no zone (Claude duet on 1af1b61, #332: "on March 9" then "2026 (UTC)" was read in
-    the phone's zone)."""
-    spans: list[tuple[int, int, str]] = []
+def _zones_read(claim: str, raws: Collection[str]) -> list[tuple[int, int]]:
+    """Where in the claim (`_nfc(claim)`'s offsets) `written_zone` applies a zone word to a
+    core window, run as `_window` runs it, on the claim as written: the zone words inside the
+    window's own words, and one the claim writes right after them. A window whose words give
+    no zone, or more than one, reads none (Claude duet on 1af1b61 and 5557d06, #332)."""
+    spans: list[tuple[int, int]] = []
     for raw in raws:
         try:
-            zone = written_zone(raw, flat)
+            if written_zone(raw, claim) is None:
+                continue
         except Reject:
             continue
-        words = _flat(_nfc(raw)).split()
-        if zone is None or not words:
-            continue
-        pattern = r"\s+".join(re.escape(w) for w in words)
-        for m in re.finditer(pattern, flat, re.IGNORECASE):
-            after = re.match(rf"[\s,]*\(?\s*(?:{_ZONE})\)?", flat[m.end() :], re.IGNORECASE)
-            spans.append((m.start(), m.end() + (after.end() if after else 0), zone))
+        spans += _written_zone_spans(raw, claim)
     return spans
 
 
@@ -5089,27 +5124,19 @@ def _weekday_zone_app_words(
     bare: str,
     blanked: str,
     tests: Collection[str],
-    read: Collection[tuple[int, int, str]] = (),
+    read: Collection[tuple[int, int]] = (),
+    judged: Collection[tuple[int, int]] = (),
 ) -> list[str]:
     """The weekdays, time zones and (beside a call row) app words in `blanked` (the claim's own
-    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`). `read`
-    is where a core window reads a zone (`_zones_read`): a zone is read only there."""
+    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`). A word
+    is freed only where a check reports reading it, never on a guess that one does (Arsh's
+    whole-class rewrite on #332, after Claude duet rounds on a17aa71, 1af1b61, 2e4dc27 and
+    5557d06): a weekday only at a span in `judged` (`_weekday_judgements` compared it with
+    its date and found it right), a zone word only at a span in `read` (`_zones_read`:
+    `written_zone` applied it to a core window). Every other weekday or zone stays a word."""
     out: list[str] = []
-    # a weekday_date row checks only the weekday inside its quote, never one the claim writes
-    # outside it, so no row frees a claim's own weekday (Claude duet on a17aa71, #332); only a
-    # weekday right before its date is read, where `weekday_mismatch` finds that same weekday
-    # (Claude duet on 1af1b61). Only beside a date with its own year: `weekday_mismatch`
-    # judges a date with no year only when the claim, the range's words and the paragraph
-    # state one year, and code here cannot see the paragraph, so a weekday beside "March 9"
-    # stays a word no row reads (Claude duet on 2e4dc27)
-    checked = {
-        wd.start(1)
-        for d in _DATE_RE.finditer(bare)
-        if (d.group(3) or d.group(6))
-        and (wd := _WD_BEFORE_RE.search(bare[: d.start()])) is not None
-    }
     for m in _WEEKDAY_WORD_RE.finditer(blanked):
-        if m.start() not in checked:
+        if m.span() not in judged:
             out.append(m.group(0).casefold())
     named = list(_ZONE_WORD_RE.finditer(blanked))
     lone = [
@@ -5121,9 +5148,8 @@ def _weekday_zone_app_words(
     for m in named + lone:
         if m in lone and window_tz == {_LONE_ZONE_TZ.get(m.group(0).casefold())}:
             continue  # "8:41 a.m. Eastern" when every core window is in Eastern time
-        if m in named and any(a <= m.start() and m.end() <= b and _same_zone(m.group(0), z)
-                              for a, b, z in read):  # fmt: skip
-            continue  # "11:40 p.m. EDT", "March 9, 2026 (UTC)": a core window's zone
+        if m in named and any(a <= m.start() and m.end() <= b for a, b in read):
+            continue  # "11:40 p.m. EDT", "March 9, 2026 (UTC)": a zone a core window reads
         out.append(" ".join(m.group(0).casefold().split()))
     if "call" in tests and "app" not in tests:
         out += [m.group(0).casefold() for m in _APP_WORD_RE.finditer(blanked)]
@@ -5833,7 +5859,18 @@ class LocalAssumptionFiller:
             w = m.group(0).casefold()
             if w not in extra:
                 extra.append(w)
-        unread_zone = _weekday_zone_app_words(bare, blanked, tests, _zones_read(flat, read_zones))
+        # what the checks read, found on the claim as written, as `check_window` and `_window`
+        # read it; offsets line up with `bare` only where NFC leaves the claim unchanged, and
+        # otherwise nothing is freed (safe side)
+        same = _nfc(text) == text
+        judged = (
+            [sp for sp, wrong in _weekday_judgements(_unquoted(_flat(text)), set()) if not wrong]
+            if same
+            else []
+        )
+        unread_zone = _weekday_zone_app_words(
+            bare, blanked, tests, _zones_read(text, read_zones) if same else [], judged
+        )
         for w in unread_zone:
             if w not in extra:
                 extra.append(w)
