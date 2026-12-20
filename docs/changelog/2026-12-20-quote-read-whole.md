@@ -14,7 +14,7 @@
   message holds them once, so a quote writing them twice or three times, or joining two rows'
   words, holds the claim (overseer probe on #354). A party's name in quotes (`_quote_is_a_party`) is no
   message and is skipped, as the two-quote rule skips it.
-- Where: branch claude/project-thread-m7dgpb off main 4bc46b5, PR #354
+- Where: main (#354, merged 2026-12-20)
 - Verified: tests/test_quote_read_whole.py (32; the nine longer quotes and the two call quotes
   fail on main). Free replay of 663 claims (a13, iOS 15, v5, X6) vs main 2063484: 0 verdict
   moves, 0 false, one row-only move (a13 D096, gold contradicted, stays Unproven with a
@@ -28,8 +28,4 @@
   separately; whichever lands second shares `_quote_left_unread`.
 - Affects: capabilities (a communication, timing or count claim quoting anything its rows do
   not read in full stays Unproven); customer-facing claims none.
-- Status doc: pending: In the "5. Assumptions" row, after "(filler 20, schema 0.10.0, #289)",
-  add: ". Every quoted span of a claim is read whole: words, digits or symbols no row's quoted
-  words cover keep a core event (filler 22, #354)"; in the header
-  line, "assumption filler 20 (21 since #311, re-read at `2063484`)" gains "; 22 since #354"; in
-  the assumption filler line, "assumption filler 21" becomes "assumption filler 22".
+- Status doc: applied 2026-12-20
