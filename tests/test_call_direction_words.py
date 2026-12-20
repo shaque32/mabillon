@@ -237,6 +237,8 @@ SYMBOL_AFTER = {
     "GUN_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \U0001f52b".',
     "DOLLARS_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} $$$".',
     "ARROW_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \u2192".',
+    # a message holds the row's words once (overseer probe on #354)
+    "TWICE_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}; {DIAZ_SMS}".',
 }
 WHOLE_COMMA = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS},".'
 

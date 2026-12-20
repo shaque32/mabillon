@@ -147,9 +147,11 @@
     and a quote of a symbol alone ('"→"') passed on the time row at 1d93e2b where 3ef246f held
     it. `_quote_left_unread` now leaves only whitespace, the claim's own `. , ; : ! ?` and a
     lone dash or apostrophe: anything else in a span, once the rows' words are blanked, keeps
-    a core event, and so does any span no row reads. Five wordings end to end on case03 (each
-    failing on 1d93e2b); a whole-quote control, also with its comma inside the closing mark,
-    stays SUPPORTED. Free replay (663 claims) against 1d93e2b: no change (0 verdict or tier moves, X6 0).
+    a core event, and so does any span no row reads. One occurrence of one row's words is read
+    per span (shared with #354): a quote writing them twice holds. Six wordings end to end on
+    case03 (each failing on 1d93e2b); a whole-quote control, also with its comma inside the
+    closing mark, stays SUPPORTED. Free replay (663 claims) against 1d93e2b: no change (0
+    verdict or tier moves, X6 0).
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
