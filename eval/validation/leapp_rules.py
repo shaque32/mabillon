@@ -602,13 +602,17 @@ def package_records(lava_dir: Path) -> dict[str, Any]:
             if missing:
                 tables[name] = {**info, "read": False, "why": f"no column {missing[0]}"}
                 continue
-            rows = list(dump_lava.table_rows(conn, art["table"], art["column_map"]))
+            # a repeat left by LEAPP reading one file under two names is no record
+            copies = dump_lava.read_twice_copies(conn, art["table"], art.get("source_path"))
+            rows = [r for r in dump_lava.table_rows(conn, art["table"], art["column_map"])
+                    if r[0] not in copies]  # fmt: skip
             into = records if group == "phone" else app_records
             got = 0
             for k, loc, want in read(art["table"], rows):
                 into[k][loc] = want
                 got += 1
-            tables[name] = {**info, "rows": len(rows), "records": got, "read": True}
+            tables[name] = {**info, "rows": len(rows), "records": got, "read": True,
+                            "read_twice_copies": len(copies)}  # fmt: skip
     return {"tool": tool, "records": records, "app_records": app_records, "tables": tables}
 
 
