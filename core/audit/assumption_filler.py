@@ -255,13 +255,20 @@ MAX_PROPOSALS = 8
 #      claim as naming no person, so an open "complicates" on its time did not block. The
 #      claim keeps its checks (a failed one still contradicts) and a SUPPORTED needs the
 #      expert (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
-#  22: beside a row that tests a call and no row that reads its direction (`caller`), the
+#  22: every quoted span of every claim is read whole against the quotes its tested rows
+#      read, and fails closed: once the rows' words are blanked, anything left but
+#      whitespace, the claim's own sentence punctuation or a lone dash or apostrophe is a
+#      quoted phrase no row reads, an expert-only event. A sender row and a time row reading
+#      "same. bring them thurs" made 'DIAZ texted ORLOV "same. bring them thurs with the
+#      cash"' code-SUPPORTED: a check finds a row's words inside a longer message (Claude duet
+#      on #312, on main).
+#  23: beside a row that tests a call and no row that reads its direction (`caller`), the
 #      words that say which way the call went ("to", "from", "placed", "made", "called",
 #      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
 #      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
 #      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
 #      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
-FILLER_VERSION = "22"
+FILLER_VERSION = "23"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -7972,6 +7979,31 @@ class LocalAssumptionFiller:
             ]
             if len(quotes) > 1:
                 words = ["a second quoted message"]
+        if not words:
+            # 'DIAZ texted ORLOV "same. bring them thurs with the cash"' beside a sender row and
+            # a time row that read only "same. bring them thurs": a check finds a row's words
+            # inside a longer message, so the words the claim quotes beyond them were never
+            # read, and the claim passed on a quote the record does not hold (Claude duet on
+            # #312, on main). Every quoted span of every claim is read apart and fails closed
+            # (`_quote_left_unread`): a span the rows a check reads do not read in full keeps
+            # the claim's event, whatever rows the claim has, and a span no such row reads at
+            # all keeps it whenever it holds anything (overseer, 2026-12-20). A party's name in
+            # quotes is no message, as above.
+            read = [
+                q
+                for p in core
+                if _tested(p.template_id)
+                and (q := " ".join(_nfc(str(p.params.get("quoted_text") or "")).casefold().split()))
+            ]
+            flat = _flat(claim.text)
+            names = {key(n) for n in self._names(claim.text)}
+            for m in _QUOTE_SPAN_RE.finditer(flat):
+                q = " ".join(_nfc(m.group(0)[1:-1]).casefold().split())
+                if key(q) and key(q) in names and _quote_is_a_party(flat, m.start(), m.end()):
+                    continue
+                if _quote_left_unread(m.group(0)[1:-1], read):
+                    words = ["a quoted phrase no row reads"]
+                    break
         if not words:
             return out
         if "event" not in allowed_ids:
