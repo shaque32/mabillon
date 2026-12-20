@@ -7,25 +7,26 @@ tokens in ui/theme.py. The exhibit and match pages show fragments of the report
 
 CSS = """
 /* fragments of the report shown in the app: a highlighted span, a quoted piece, a pasted text */
-.piece { font: 400 var(--t1)/var(--l1) var(--mono); background: var(--line);
-  padding: 0 var(--s1); border-radius: var(--radius); white-space: pre-wrap; }
+.piece { font: 400 var(--t1)/var(--l1) var(--mono); background: var(--sunk);
+  padding: 0 var(--s1); border-radius: var(--radius-s); white-space: pre-wrap; }
 .nf { font-weight: 600; }
 pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   font: 400 var(--t1)/var(--l1) var(--mono); margin: var(--s3) 0 0; padding: var(--s4);
-  border: 1px solid var(--line); border-radius: var(--radius); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-1); }
 
-/* the group's shared bits: a quiet back link */
-.pg-exhibit p.back, .pg-match p.back, .pg-context p.back { margin: 0 0 var(--s3);
-  font-size: var(--t1); line-height: var(--l1); }
-.pg-exhibit p.back a, .pg-match p.back a, .pg-context p.back a { color: var(--muted); }
-/* the same way back again under a long conversation, so its end is not a dead end */
+/* the group's shared bits: the quiet link back (ui/theme.py) again under a long conversation,
+   so its end is not a dead end */
 .pg-match p.back.end, .pg-context p.back.end { margin: var(--s5) 0 0; }
 
 /* Exhibits: the list, then one form with one main action */
 .pg-exhibits table.exhibits td.n { white-space: nowrap; }
 .pg-exhibits table.exhibits td.meta { color: var(--muted); font-size: var(--t1);
   line-height: var(--l1); }
+.pg-exhibits table.exhibits td:first-child { font-weight: 600; }
+.pg-exhibits table.exhibits, .pg-exhibits p.warn { max-width: 760px; }
 .pg-exhibits form.box { max-width: 760px; }
+.pg-exhibits form.box > p { max-width: none; }
 .pg-exhibits form.box .fields { display: grid; gap: 0 var(--s4);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .pg-exhibits form.box .fields label { display: grid; margin: 0 0 var(--s3); }
@@ -38,16 +39,17 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   .pg-exhibits form.box .fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* One exhibit: the name is the page heading; each quoted message is a ruled section */
+/* One exhibit: the name is the page heading; each quoted message is a ruled section, and each
+   place it was found a card */
 .pg-exhibit h1 { margin-bottom: var(--s1); }
 .pg-exhibit .exhibit > h3 { display: none; }
 .pg-exhibit .exhibit > p.muted { max-width: none; font-size: var(--t1);
   line-height: var(--l1); }
 .pg-exhibit .exhibit > p:nth-of-type(2) { font-weight: 600; margin: var(--s3) 0 0; }
 .pg-exhibit .exhibit > h4 { margin: var(--s6) 0 var(--s2); padding-top: var(--s5);
-  border-top: 1px solid var(--line); }
+  border-top: 1px solid var(--line); font-size: var(--t3); line-height: var(--l3); }
 .pg-exhibit .exhibit > blockquote { margin: 0 0 var(--s3); }
-.pg-exhibit .item { border-top: 0; padding: 0 0 0 var(--s4); margin: var(--s2) 0; }
+.pg-exhibit .item { padding: var(--s3) var(--s4); margin: var(--s2) 0; }
 .pg-exhibit .item > p:first-child { max-width: none; margin: 0 0 var(--s2);
   font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 .pg-exhibit .item > p:first-child .mono { overflow-wrap: anywhere; }
@@ -59,6 +61,9 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   gap: var(--s3) var(--s6); margin: var(--s5) 0 0; }
 .pg-exhibit form.act { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s1) var(--s3); font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
+.pg-exhibit .actions { padding-top: var(--s5); border-top: 1px solid var(--line); }
+.pg-exhibit, main:has(> .pg-exhibit) > .banner { max-width: 880px; }
+.pg-exhibit pre.exhibit-text { margin: var(--s2) 0 0; }
 
 /* A match in context: what the exhibit prints, how it matched, then the conversation */
 .pg-match p.prints { margin: var(--s4) 0 var(--s1); }
@@ -74,6 +79,7 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
 .pg-letter .letter-head > div { flex: 1 1 420px; }
 .pg-letter .letter-head p { margin: 0; }
 .pg-letter a.button { flex: none; }
+main:has(> .pg-letter) > .banner { max-width: 840px; }
 .pg-letter pre.letter { max-width: 840px; margin: var(--s5) 0 0; padding: var(--s6);
   color: var(--ink); }
 @media (max-width: 600px) {
@@ -83,8 +89,9 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   .pg-exhibits table.exhibits thead { position: absolute; width: 1px; height: 1px;
     overflow: hidden; clip-path: inset(50%); }
   .pg-exhibits table.exhibits tbody tr { display: grid; gap: var(--s1) var(--s4);
-    grid-template-columns: minmax(0, 1fr) auto; padding: var(--s3) 0;
+    grid-template-columns: minmax(0, 1fr) auto; padding: var(--s3) var(--s4);
     border-bottom: 1px solid var(--line); }
+  .pg-exhibits table.exhibits tbody tr:last-child { border-bottom: 0; }
   .pg-exhibits table.exhibits tbody td { display: block; padding: 0; border: 0; }
   .pg-exhibits table.exhibits tbody td.meta { grid-column: 1 / -1; }
   .pg-exhibits form.box .fields { grid-template-columns: minmax(0, 1fr); }
@@ -94,9 +101,7 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
    the exhibit match, a message in context and the Selection folds. Columns: UTC, phone's local
    time, as printed, sender, direction, message, tier, source. A time never breaks between its
    date and its hour; words break only at spaces; the columns the expert reads second (as
-   printed, direction, tier, source) are small and muted. The row asked about is filled, so
-   every row is inset by the same step and the fill does not touch its text. */
-table.ctx th:first-child, table.ctx td:first-child { padding-left: var(--s2); }
+   printed, direction, tier, source) are small and muted. The row asked about is filled. */
 table.ctx td { overflow-wrap: break-word; word-break: normal; }
 table.ctx td.t { white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.ctx td:nth-child(3), table.ctx td:nth-child(5), table.ctx td:nth-child(7),
@@ -123,9 +128,12 @@ details.related { margin: var(--s5) 0 var(--s2); }
   .pg-match table.recs tr, .pg-context table.recs tr { display: grid; gap: 0 var(--s3);
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "d d d" "t from src" "what what what" "tier tier tier";
-    padding: var(--s2); border-bottom: 1px solid var(--line); }
+    padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+  .pg-match table.recs tr:last-child, .pg-context table.recs tr:last-child { border-bottom: 0; }
   .pg-match table.recs td, .pg-context table.recs td { display: block; padding: 0; border: 0;
-    min-width: 0; }
+    border-radius: 0; min-width: 0; }
+  .pg-match table.recs tr.target td, .pg-context table.recs tr.target td {
+    background: transparent; }
   .pg-match table.recs td.d, .pg-context table.recs td.d { grid-area: d; }
   .pg-match table.recs td.d:empty, .pg-context table.recs td.d:empty { display: none; }
   .pg-match table.recs td.t, .pg-context table.recs td.t { grid-area: t; }
@@ -133,6 +141,7 @@ details.related { margin: var(--s5) 0 var(--s2); }
   .pg-match table.recs td.src, .pg-context table.recs td.src { grid-area: src; }
   .pg-match table.recs td.what, .pg-context table.recs td.what { grid-area: what; }
   .pg-match table.recs td.tier, .pg-context table.recs td.tier { grid-area: tier; }
-  .pg-match table.recs tr.target, .pg-context table.recs tr.target { background: var(--line); }
+  .pg-match table.recs tr.target, .pg-context table.recs tr.target { background: var(--sunk); }
+  .pg-match table.recs tr.target td, .pg-context table.recs tr.target td { animation: none; }
 }
 """

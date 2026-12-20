@@ -287,8 +287,16 @@ Direction and parties:
 - ALEAPP `Type` (SMS) or `Direction` (MMS) `Received` is incoming and `Sent` outgoing. Draft,
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
   (`not_sent_or_received`), so none counts as sent. A received SMS or MMS is stored with no
-  receivers: ALEAPP does not say which number is the phone's own line, so the numbers an MMS
-  names may leave it out, and the checks hold such a row open as possibly to anyone.
+  receivers: ALEAPP names the phone's own line only as a sent MMS's `From Address` (marked as
+  the owner's under the guards in the importer's module docstring: a number of 7 or more digits
+  that no message names as a party, at most two such numbers, every messages table read), never
+  on a received row, so the numbers an MMS names may leave it out.
+- The time check reads a received phone message stored with no receivers (ALEAPP's received
+  SMS and MMS, and iLEAPP's `received_without_own_account` rows) as to the phone's owner when
+  the row is incoming, in Native Messages on a LEAPP source that holds one phone, that phone's
+  one confirmed device_owner stipulation makes one party the owner, and the sender is an account
+  of the other party only. Any other row with no receiver (another importer's, a chat app's, or
+  one of unknown direction) is held open as possibly to anyone.
 - iLEAPP incoming calls with `Answered` No are missed. ALEAPP call types 1, 2 and 3 are
   incoming, outgoing and missed, and 5 (rejected on the phone) is missed too, since the other side
   placed it and it was not answered; any other (voicemail, blocked, answered elsewhere), and an
@@ -371,6 +379,31 @@ nothing changed for them.
 
 On the two public development phones both read `America/New_York`, the zone their UFDRs give
 (the Android 13 UFDR gives none).
+
+### One database read twice
+
+LEAPP can read one database twice when the extraction holds it under two names, and then writes
+every row of its table twice. The manifest's `source_path` lists both paths, one per line (either
+slash). Two plain paths name one file when they are equal with `data/user/0/` read as
+`data/data/` (Android's two names for an app's private folder). A rooted phone's Magisk mirror
+path names the file of a plain path that is, or ends with `/`, the part after its mirror prefix
+(everything up to `.magisk/mirror/`), so an extraction folder before either path, even one
+called `data`, is no matter. On the public Android 13 development phone, ALEAPP lists
+`data/user/0/<app>` beside `data/data/<app>` for four tables it reads (Google call screen,
+Session's two tables, a Kik FCM queue, none read by Mabillon), and each holds every row exactly
+twice. When the paths an artifact lists name one file k times (`times_read`), and every distinct
+row of its table (equal in every value; a value that is one of the listed paths is compared as
+the file it names, and no other text is read as a path) is there a multiple of k times, Mabillon
+keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
+`same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
+row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
+every row, and fails closed: each message or call stored from any of its rows is flagged
+`may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
+is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
+Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table
+read twice holds only row ids in memory. One path written twice the same way is one read, and
+paths that name different files (`data/data/` and `data/user_de/0/`, or two extraction folders'
+plain paths) set nothing aside.
 
 ## Coverage and absence
 

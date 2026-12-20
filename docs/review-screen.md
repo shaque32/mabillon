@@ -18,6 +18,35 @@ except `core/llm/cloud.py` (tests enforce it).
   window stops Mabillon, asking first while an audit runs; downloads are saved into the
   Downloads folder by the screen (`ui/downloads.py`); with no web view it opens the browser.
 
+## Look and navigation
+
+Every page carries one stylesheet, built from one token block (`ui/theme.py`, with each page's
+own rules in `ui/css/`); `tests/test_design_system.py` fails on a color, size, space, radius or
+shadow that is not a token, and on any text and fill pair under WCAG AA. The look is called
+"Case file": a warm canvas holding white cards with a hairline edge, page titles in Instrument
+Serif (digits in IBM Plex Sans, since the serif's 1 reads as a lowercase L), text in IBM Plex
+Sans, and status words in pills whose words stay ink. Three hues each mean one thing: indigo for
+what the expert can act on and where they are, green for the claim as stated, red against it.
+Green is only for support an expert, counsel or the code checks stand behind, never a model's
+label or the AI reviewer's acceptance. Icons (`ui/icons.py`) and the mark are inline SVG, so
+the pages still load no image and run no script. The exported report keeps its own stylesheet
+(`core/report/`).
+
+One top bar stays at the top of every page (`Page.wrap` and `_nav` in `ui/pages.py`):
+
+- the mark and name, then the open case's name;
+- the three pages used most, **Claims**, **Report** and **Set up and run**;
+- **More**, a menu of every page of the case in its groups (review and what it hands over; tools
+  to look closer; set-up and record; All cases). It is a `<details>` element, so it opens with
+  no script and from the keyboard, and a click outside it closes it. When the open page is one
+  of the menu's, the button shows that page's name instead of "More";
+- where the model runs ("On this computer", or "Fast: Opus" for a case on cloud AI), the
+  reviewer's name (or "Enter your name"), Account when there is one, and **Help**.
+
+In a window narrower than 1100px the three page links fold into the same menu, and under 820px
+the right-hand items move to a second row, so nothing runs off a phone's edge
+(`tests/test_top_bar.py`).
+
 ## Starting a case
 
 **Cases** lists the cases in the folder and makes a new one. Each case is a folder:
@@ -28,7 +57,21 @@ except `core/llm/cloud.py` (tests enforce it).
                       inputs/      read-only copies of every imported file
 ```
 
-**Set up and run** walks through five steps:
+**Set up and run** walks through five steps, drawn as a rail. The page's headline says what
+waits ("1 step needs you", "The audit is running", "Every step is done"). A done step is one
+row: its name, one fact, and the limits it keeps in view as chips ("Limit: untested export
+format", "Cannot show absence", "Import needs review", "Stipulated, not a finding"); the row
+opens in place. The step that needs the examiner is the one raised card, open. A step still to
+do after it is a quiet row, and Run is a dashed panel until its turn. The model step is never a
+closed row: it holds the choice of where the case's AI runs, and its cloud consent box and the
+box about sexual material involving a minor stay in view in every state, also after the choice
+is saved (outside its turn the step is a quiet open card). A form inside a row brings
+the page back with that row open (`/setup?open=<step>`), and while a job runs (the page reloads
+itself) every row is drawn open. Beside the rail: the case's file and claim counts, its
+encryption state, and the last audit as one mark per claim by verdict, linking to Claims. Under
+it, "Case file": your name, encryption and backup; the lost-passphrase warning and the
+unencrypted-backup warning stay on the closed rows.
+
 
 1. **Files.** Upload the government document (PDF) and each Cellebrite report (Excel or PDF).
    The upload is written into `inputs/` and SHA-256 hashed as it arrives, then made read-only;
@@ -243,9 +286,9 @@ one that no longer verifies. The expert:
 
 ## Help and bug reports
 
-The **Help** tab opens on every page, with or without a case open. It shows the support contact,
-a short "what Mabillon does and doesn't do" and the bug report in full, then saves the same text as
-a JSON file. The report holds no case data (`docs/SUPPORT.md`). An unexpected error on the screen
+**Help**, at the end of the top bar, opens on every page, with or without a case open. It shows
+the support contact, a short "what Mabillon does and doesn't do" and the bug report in full,
+then saves the same text as a JSON file. The report holds no case data (`docs/SUPPORT.md`). An unexpected error on the screen
 answers with a plain message pointing to Help, and the error's type and Mabillon file and line (not
 its message) go into the next bug report.
 

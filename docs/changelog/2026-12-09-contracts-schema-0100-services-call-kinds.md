@@ -65,8 +65,7 @@
   - The import row digest (`core/ingest/rows_digest.py`, #299) also binds `message_services`
     and `call_kinds` per source, so verify-bundle fails a side row edited after import; a case
     made before the side tables logs no digest for them (verify notes it).
-- Where: PR #289 (branch `claude/project-thread-p2sp0n`), synced with main `d44fd02`
-  (2026-12-20).
+- Where: main (#289, merged 2026-12-20)
 - Verified: free replay of stored v5 filler answers and labels (no model call, $0, cloud
   container Linux x86_64, 2026-12-09) on a v5 case db with side rows filled from the public
   phones' LEAPP output: correct 61 -> 65 of 150 with labels and 63 -> 66 without, against main
@@ -86,14 +85,4 @@
 - Affects: capabilities (iMessage and SMS claims on iOS read the stored service; counts and
   absences can be held open by messages of unknown service); privacy no change; performance no
   change; customer-facing claims no change.
-- Status doc: pending: header "Contracts and schema" line: 0.10.0 on main (add "0.9.0 LEAPP
-  source kind #264, 0.10.0 message services, call sides and kinds #289"). "Importers
-  (main)" line: add "iLEAPP and ALEAPP `leapp` 0.4.0 (`core/ingest/leapp.py`; message
-  services and call kinds since 0.4.0)". "Other versions (main)" line: count 1.5.0, absence
-  1.2.0, sender 1.3.0, time 1.3.0, weekday 1.1.1, same_account 1.0.2,
-  report 0.45.0, assumption filler 20, retriever 0.3.0, alternatives
-  (`core/hypotheses/explain.py`) 1.1.0. Pipeline table row 5: add "A claim
-  writing only "iMessage" or only "SMS" reads that stored service on an app holding both
-  (filler 20, schema 0.10.0)." These versions supersede the count 1.4.0, absence 1.1.0 and
-  filler 18 that the call-only entry (2026-12-09-call-only-absences-and-counts.md, #287)
-  pends: when both are applied, apply that entry first and this one last.
+- Status doc: applied 2026-12-20

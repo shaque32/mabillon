@@ -72,7 +72,8 @@ def test_the_short_fast_line_is_the_signed_text_word_for_word():
 
 def test_set_up_shows_one_sentence_of_the_fast_explanation_and_folds_all_of_it(app):
     page = get(app, "/setup")
-    cloud = page.split("<div id='cloud'>", 1)[1].split("</form>", 1)[0]
+    # the choice, from its headline to its Save button (the cards hold forms of their own)
+    cloud = page.split("<div id='cloud'>", 1)[1].split("Save the choice</button>", 1)[0]
     assert cloud_policy.FAST_EXPLAINED in folds(cloud)[0]  # every signed word, on the page
     shown = visible(cloud)
     assert "With Fast, Mabillon sends one question at a time to Anthropic." in shown

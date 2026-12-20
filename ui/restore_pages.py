@@ -28,6 +28,7 @@ from core.restore.store import (
 )
 from core.restore.view import ContextView, Line, ThreadInfo, match_view
 from ui import records as screen_records
+from ui.icons import icon
 from ui.pages import Page, e, link, q
 
 
@@ -240,6 +241,7 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "<label><input type='radio' name='split' value='line' checked> line</label>"
             "<label><input type='radio' name='split' value='block'> paragraph</label></fieldset>"
             "<button type='submit' class='primary'>Add and search</button>",
+            "box sheet",
             back="/exhibits",
         )
         + "</div>"
@@ -253,7 +255,8 @@ def exhibit_page(conn: sqlite3.Connection, page: Page, ex_id: str) -> str | None
         return None
     back = link("/exhibit", id=ex.id)
     body = [
-        "<div class='pg-exhibit'><p class='back'><a href='/exhibits'>All exhibits</a></p>",
+        f"<div class='pg-exhibit'><p class='back'><a href='/exhibits'>{icon('back')}All exhibits"
+        "</a></p>",
         f"<h1>{q(ex.label)}</h1>",
         exhibit_section(conn, ex, match_link=lambda m: link("/exhibit/match", id=m.id)),
         "<details class='pasted'><summary>Exhibit text as pasted</summary>"
@@ -293,7 +296,7 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
         return None
     out = [
         f"<div class='pg-match'><p class='back'><a href='{e(link('/exhibit', id=ex.id))}'>"
-        f"Back to {e(ex.label)}</a></p>",
+        f"{icon('back')}Back to {e(ex.label)}</a></p>",
         f"<h1>Quoted message {excerpt.seq} in context</h1>",
         f"<p class='prints'>The exhibit prints:</p><blockquote>{q(excerpt.text)}</blockquote>",
         "<ul class='notes'>"
@@ -302,7 +305,7 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
         f"<p class='muted tiers'>Match tier derived: found and verified by code (matcher "
         f"{e(m.matcher_version)}). Messages are observed.</p>",
         conversation(conn, match_view(conn, m)),
-        f"<p class='back end'><a href='{e(link('/exhibit', id=ex.id))}'>Back to "
+        f"<p class='back end'><a href='{e(link('/exhibit', id=ex.id))}'>{icon('back')}Back to "
         f"{e(ex.label)}</a></p></div>",
     ]
     return page.wrap(f"{ex.label}, message {excerpt.seq}", "".join(out), wide=True)
@@ -321,7 +324,8 @@ def letter_page(conn: sqlite3.Connection, page: Page) -> str:
             "<div class='pg-letter'><div class='letter-head'><div><h1>Request for the full "
             "extraction (draft)</h1><p>Built from the imported sources for counsel to review "
             "and complete. Not legal advice. Mabillon does not send it anywhere.</p></div>"
-            "<a class='button' href='/request-letter.txt'>Download as text</a></div>"
+            f"<a class='button' href='/request-letter.txt'>{icon('arrow-down')}Download as text"
+            "</a></div>"
             f"<pre class='letter'>{html.escape(text)}</pre></div>"
         )
     return page.wrap("Request letter", body)
