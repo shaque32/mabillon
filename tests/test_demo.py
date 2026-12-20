@@ -221,7 +221,7 @@ def test_the_presenter_accepts_d03s_proposal_on_its_card_and_the_next_audit_test
     pipeline.run_audit(conn, demo._components(conn, demo.load_gold()))
     st = claim_state(conn, "D03")
     # the accepted rows, and the event code adds because no caller row reads "placed a call
-    # to" (filler 21, X6 R009)
+    # to" (filler 23, X6 R009)
     ids = [a.id for a in st.assumptions]
     assert not st.untested and set(x.assumption_ids) <= set(ids), (ids, x.assumption_ids)
     assert all(i in x.assumption_ids or i.startswith("asm:D03:event:") for i in ids), ids
