@@ -2207,6 +2207,17 @@ _QUOTE_CLAUSE_OPENER_RE = re.compile(
 _GAP_MARK_RE = re.compile(r"[,;!?]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.")
 _INTRO_PUNCT_RE = re.compile(r"[\s,:;]*$")
 _ED_WORD_RE = re.compile(r"\b[a-z]+ed\b", re.IGNORECASE)
+# a word a period may abbreviate: a capitalized word of up to four letters ("Mr", "Dr", "St",
+# "Capt") or dotted letters ("U.S"); a real sentence end after one is not read (safe side)
+_ABBREVIATION_END_RE = re.compile(r"(?<![\w.])(?:[A-Z][A-Za-z]{0,3}|(?:[A-Za-z]\.)+[A-Za-z])$")
+# the words right before a clause opener that only say how long before or after ("the day
+# after", "two hours before", "shortly after"); they are set aside before the lead is read
+_TIME_ONLY_LEAD_RE = re.compile(
+    r"(?<![\w-])(?:(?:the|a|an|one|two|three|four|five|six|several|a\s+few|few|\d+)\s+)?"
+    r"(?:(?:day|night|morning|afternoon|evening|week|month|year|second|minute|hour|moment)s?"
+    r"|shortly|soon|right|just|immediately|long)\s*$",
+    re.IGNORECASE,
+)
 
 
 def _gap_ended(
@@ -2218,31 +2229,40 @@ def _gap_ended(
 ) -> bool:
     """Whether punctuation between a clause opener (ending at `start`) and a quote really ends
     the clause, failing closed (Claude duet on 9f5f159, #303). The punctuation that introduces
-    the quote ('texted REYES: "..."', 'wrote, "..."') never does. A comma, semicolon or colon
-    does only when the words from it to the quote are the plain main-clause shape ('after
-    REYES called him, PETROV wrote "ok"'); an appositive ('after PETROV, his brother, texted')
-    stays inside. A period does only when the words from the opener to it hold a verb, so
-    "Mr.", "Dr.", "J." never end it. "!" and "?" always do. An opener that begins its sentence
+    the quote ('texted REYES: "..."', 'wrote, "..."') never does. A comma, semicolon, colon or
+    period does only when the words from it to the quote are the plain main-clause shape and
+    no main clause stands before the opener (the sentence's words before it are none, or only
+    `_plain_opener_lead`'s): 'At 9:10 p.m., after REYES called him, PETROV wrote "ok"' ends
+    it; an appositive ('after PETROV, his brother, texted'), a title ('after the retired Mr.
+    PETROV texted') and a mark inside a trailing clause ('went offline since, earlier, PETROV
+    wrote') do not (validation overseer run 11 on f203764). A period also needs a verb before it,
+    so "Mr." and "Dr." never end it. "!" and "?" always do. An opener that begins its sentence
     with no verb before the first comma is a phrase, not a clause ("After the meeting, at 9:10
     p.m., PETROV wrote", "Before long, ..."), so that comma ends it, when a clock time of the
     range follows it before the quote: the time is then the main clause's."""
     start = opener.end()
     end = start + _INTRO_PUNCT_RE.search(bare[start:quote_start]).start()
     first = True
+    starts = [e.end() for e in _SENTENCE_END_RE.finditer(bare, 0, opener.start())]
+    lead = bare[starts[-1] if starts else 0 : opener.start()]
+    # no main clause stands before the opener (validation overseer run 11 on f203764)
+    if (how_long := _TIME_ONLY_LEAD_RE.search(lead)) is not None:
+        lead = lead[: how_long.start()]  # "the day after", "two hours before"
+    lead_ok = not lead.strip() or _plain_opener_lead(lead, range_words)
     written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
     for k in _GAP_MARK_RE.finditer(bare, start, end):
         mark = k.group()
         if mark in "!?":
             return True
-        if mark == ".":
-            seg = bare[start : k.start()]
-            if (
-                _SECOND_ACT_VERB_RE.search(seg)
+        if mark == "." and (
+            _ABBREVIATION_END_RE.search(bare, 0, k.start())
+            or not (
+                _SECOND_ACT_VERB_RE.search(seg := bare[start : k.start()])
                 or _SEND_SAY_WORD_RE.search(seg)
                 or _ED_WORD_RE.search(seg)
-            ):
-                return True
-            continue
+            )
+        ):
+            continue  # "Mr.", "St.", "U.S.", "J.", or a period before the clause's verb
         if (
             first
             and mark == ","
@@ -2258,6 +2278,8 @@ def _gap_ended(
                 return True
         if mark in ",;:":
             first = False
+        if not lead_ok:
+            continue
         rest = bare[k.end() : end]
         r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
         if r and (found := re.search(re.escape(r), rest, re.IGNORECASE)) is not None:

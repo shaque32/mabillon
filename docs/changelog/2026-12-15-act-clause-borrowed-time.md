@@ -24,11 +24,16 @@
   texted"); an opener a clock time follows ("after about 9:10 p.m.") opens no clause, and
   neither does an "as" that names a quote ('displayed as "Josh Hickman,"'). The gap from the
   opener to the quote fails closed (`_gap_ended`): the punctuation that introduces the quote
-  ('texted REYES: "..."', 'wrote, "..."') never ends it; a comma, semicolon or colon ends it
-  only when the words from it to the quote are the plain main-clause shape ('after REYES
-  called him, PETROV wrote "ok"'), so an appositive ('after PETROV, his brother, texted')
-  stays inside; a period ends it only when the words from the opener to it hold a verb, so
-  "Mr.", "Dr." and "J." never do; "and" and "but" never do. An opener that begins its sentence
+  ('texted REYES: "..."', 'wrote, "..."') never ends it; a comma, semicolon, colon or
+  period ends it only when the words from it to the quote are the plain main-clause shape
+  and no main clause stands before the opener (the sentence's words before it, past a "how
+  long" phrase such as "the day" or "two hours", are none or only the range's words, a date
+  and lead words), so 'At 9:10 p.m., after REYES called him, PETROV wrote "ok"' ends it,
+  while an appositive ('after PETROV, his brother, texted') and a mark inside a trailing
+  clause ('went offline since, earlier, PETROV wrote', 'after the following: PETROV
+  wrote') do not; a period also needs a verb before it and never follows a short capitalized
+  word or dotted letters, so "Mr.", "St." and "U.S." never end it ('after the retired Mr.
+  PETROV texted', validation overseer run 11 on f203764); "and" and "but" never do. An opener that begins its sentence
   with no verb before its first comma, with the range's clock time after that comma, is a
   phrase ('After the call, at 9:10 p.m., PETROV wrote "ok"'). A quote inside the clause keeps
   no time when a comma closes the clause past
@@ -43,10 +48,13 @@
   covered one position or one punctuation mark (comma-closed, then a main clause after the
   quote, then the trailing clause, then a closed subject list, then punctuation in the gap);
   the tests now build the forms from parts (opener x clause body x what stands right before
-  the quote x quote marks x the clause's place in the sentence, 16,200 cases, every one
-  refused) so a new form is held by default. All of these were on main
+  the quote x quote marks x the clause's place in the sentence, 21,060 cases, and a main
+  clause x opener x a mark with a plain clause inside the gap x what stands before the quote,
+  6,480 cases; every one refused) so a new form is held by default. A real sentence end after
+  a short capitalized word ("met Ann. PETROV wrote") is not read either (a lost time, safe
+  side). All of these were on main
   too: a true claim of each form was CONTRADICTED on case01 (Claude duet on adb47f3,
-  670177c, b59223d and 9f5f159; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
+  670177c, b59223d and 9f5f159, overseer run 11 on f203764; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
   the sentence's start to the quote are that same plain main-clause shape, once the range's
   own words, one plain date and lead words are taken out (`_plain_before_quote`): 'having
   received "sure", PETROV called him', 'because REYES had written "sure"', 'REYES having
@@ -122,7 +130,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c, b59223d and 9f5f159: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c, b59223d, 9f5f159 and f203764: no change, 0 false; `make
   eval` the same.
 - Open: in a claim of one act, a quote governed by another act than sending (telling about,
   opening, deleting, screenshotting) can still take the claim's clock time when a send or say

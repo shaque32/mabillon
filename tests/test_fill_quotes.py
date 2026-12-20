@@ -2004,6 +2004,10 @@ _CLAUSE_BODIES = (
     "Mr. PETROV texted",
     "Dr. PETROV texted",
     "PETROV, his brother, texted",
+    # an -ed word before a title or an abbreviation's period (validation overseer run 11)
+    "the retired Mr. PETROV texted",
+    "PETROV moved to St. Louis and texted",
+    "PETROV reached the U.S. and texted",
 )
 
 
@@ -2077,6 +2081,28 @@ def test_a_quote_in_any_clause_built_from_parts_keeps_no_borrowed_time():
         for marks in _GRID_MARKS
         for text in _grid_texts(opener, body, pre, marks)
         if not _clock_time_of_another_act(text, _GRID_RANGE, "sure", NAMES)
+    ]
+    assert not kept, (len(kept), kept[:5])
+
+
+_GRID_GAP_MARKS = (", earlier,", " the following:", " that;", ", then,", " all this,", " it all.")
+
+
+def test_a_mark_inside_a_trailing_clause_never_ends_it():
+    # a main clause before the opener, then a mark and the plain main-clause shape inside the
+    # clause: the quote is still the clause's act (validation overseer run 11 on f203764)
+    kept = [
+        text
+        for main in _TRAILING_MAINS
+        for opener in _GRID_OPENERS
+        for mark in _GRID_GAP_MARKS
+        for pre in _GRID_BEFORE_QUOTE
+        if not _clock_time_of_another_act(
+            text := f'At 4:00 p.m. {main} {opener}{mark} PETROV wrote REYES{pre}"sure".',
+            "At 4:00 p.m.",
+            "sure",
+            NAMES,
+        )
     ]
     assert not kept, (len(kept), kept[:5])
 
