@@ -96,6 +96,10 @@ GROK_1 = {
 # Overseer probe on 5eb8860 (2026-12-16): a side's own call with a clock time, date or number
 # between the possessive and "call", and message verbs beside a call row with no message row
 PROBE = {
+    # Claude review on #312 (round 1 of the possessive class): a bare apostrophe, and a
+    # possessive that ends the clause, on case03's own sides
+    "OWN_BARE_APOSTROPHE": f"ORLOV' call with DIAZ was {_AT}.",
+    "OWN_CLAUSE_END": f"The call with DIAZ {_AT} was ORLOV's.",
     # Claude duet on 7a6b5f6: a misspelled "whose" with a determiner before "call"
     "WHOS_ONE_CALL": f"ORLOV, who's one call with DIAZ was {_AT}.",
     "WHOS_ONE_CALL_B": f"ORLOV is the one who's one call with DIAZ was {_AT}.",
@@ -203,6 +207,16 @@ SHAPE = {
     "IN_THE_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
 }
 
+# Claude duet on dc4c5a6: quoted words are blanked before either list reads the claim, so
+# beside call rows with no row that reads a quote, a quote is a part no check reads.
+QUOTED = {
+    "QUOTED_POSSESSIVE": f'ORLOV had a "ORLOV\'s" call with DIAZ {_AT}.',
+    "QUOTED_TAIL": f'The call between ORLOV and DIAZ was {_AT}, "ORLOV\'s call".',
+    "CURLY_HIS_CALL": f"ORLOV had a call with DIAZ {_AT}, \u201chis call\u201d.",
+    "SINGLE_HIS_CALL": f"ORLOV had a call with DIAZ {_AT}, 'his call'.",
+    "QUOTED_FROM": f'ORLOV and DIAZ spoke by phone {_AT}, "from ORLOV".',
+}
+
 
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
@@ -224,6 +238,7 @@ def case03(tmp_path_factory):
         **PROBE_4,
         **FREE,
         **SHAPE,
+        **QUOTED,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -316,6 +331,13 @@ def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
 
 @pytest.mark.parametrize("claim_id", sorted(SHAPE))
 def test_a_call_sentence_of_no_listed_shape_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(QUOTED))
+def test_quoted_words_beside_a_call_row_alone_hold_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
@@ -574,3 +596,67 @@ def test_a_zone_or_weekday_no_row_reads_fits_no_sentence_shape(case03, monkeypat
     ):
         filler.unread_words(text, (), tests)
         assert bool(f._DIRECTION_FREE_SHAPES_RE.fullmatch(seen[text])) is fits, (text, seen[text])
+
+
+# The possessive class built from its parts (Shayan's decision on #312, 2026-12-20: "Send the
+# rewrite"): every apostrophe mark, every possessive or misspelt-possessive word, 0 to 6 words
+# between it and "call", with and without the closing full stop. The sentence-shape list
+# (`_DIRECTION_FREE_SHAPES_RE`) is what holds each one: the test also runs with
+# `_CALL_DIRECTION_PHRASE_RE` matching nothing, so a new possessive form is held by default,
+# not by a pattern that names it.
+_MARKS = ("'", "\u2019", "\u2018", "\u0060", "\u00b4", "\u2032", "\uff07", "\u02bc")
+_BETWEEN = ("", "late ", "late night ", "one late night ", "one late night Monday ",
+            "one late night Monday evening ", "one late night Monday evening phone ")  # fmt: skip
+_OWNERS = (
+    *(f"ORLOV{m}s" for m in _MARKS),
+    *(f"ORLOV{m}" for m in _MARKS),
+    *(f"ORLOV, {w}" for w in ("his", "her", "its", "whose", "who's", "who\u2019s", "it's")),
+    "Item 1 and its",
+    "Item 1 and it's",
+)
+POSSESSIVE_PARTS = {
+    f"POSS_{i:03d}": f"{owner} {between}call with DIAZ was {_AT}{end}"
+    for i, (owner, between, end) in enumerate(
+        (o, b, e) for o in _OWNERS for b in _BETWEEN for e in (".", "")
+    )
+}
+
+
+@pytest.fixture(scope="module")
+def case03_parts(tmp_path_factory):
+    out = tmp_path_factory.mktemp("case03p")
+    c04 = next(
+        json.loads(line)
+        for line in (ROOT / "eval/gold/case03/gold.jsonl").read_text("utf-8").splitlines()
+        if '"C04"' in line
+    )
+    gold = out / "gold.jsonl"
+    gold.write_text(
+        "".join(
+            json.dumps({**c04, "claim_id": k, "text": v}) + "\n"
+            for k, v in POSSESSIVE_PARTS.items()
+        ),
+        "utf-8",
+    )
+    saved = rp.gold_path
+    rp.gold_path = lambda case: gold
+    try:
+        conn = rp.build_case("case03", out / "case03.db")
+    finally:
+        rp.gold_path = saved
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize("phrase_rule", ["on", "off"])
+@pytest.mark.parametrize("claim_id", sorted(POSSESSIVE_PARTS))
+def test_a_sides_own_call_built_from_parts_is_held(
+    case03_parts, claim_id, phrase_rule, monkeypatch
+):
+    import core.audit.assumption_filler as f
+
+    if phrase_rule == "off":
+        monkeypatch.setattr(f, "_CALL_DIRECTION_PHRASE_RE", re.compile(r"(?!x)x"))
+    made, _, decision = _audit(case03_parts, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], POSSESSIVE_PARTS[claim_id]
+    assert decision.verdict is Verdict.UNPROVEN

@@ -59,6 +59,12 @@ _SKIP_REASON_WORDS = {
         "attachments (each by name, MIME type and file hash) and record state within two "
         "seconds. The first one was imported"
     ),
+    "same_database_read_twice": (
+        "repeated another row of the table in every value: LEAPP read one database twice, under "
+        "two paths that name the same file (data/user/0/ and data/data/, or a rooted phone's "
+        "Magisk mirror), and every row of the table was there that many times. One of each was "
+        "imported"
+    ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
         "store (the same direction, text, other party and number of attachments within two "
@@ -610,6 +616,33 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "are not all known; none were recorded, and a check holds {them} open as possibly to "
         "anyone.",
     ),
+    # LEAPP sent MMS From (importer 0.4.2, Grok review on #307)
+    "sent_mms_from_read_as_own": (
+        "info",
+        "{n} {be} sent MMS whose From was read as the phone's own line, so that account is marked "
+        "as one of the phone's own. This is inferred from the From of sent MMS; {tool} does not "
+        "say which number is the phone's.",
+    ),
+    "sent_mms_from_not_a_number": (
+        "info",
+        "{n} {be} sent MMS whose From is a display name, an email or a short code, so it was not "
+        "read as the phone's own line.",
+    ),
+    "sent_mms_from_is_also_a_correspondent": (
+        "info",
+        "{n} {be} sent MMS whose From is a number the phone's messages also name as a party, so "
+        "it may be a correspondent's and was not read as the phone's own line.",
+    ),
+    "sent_mms_from_more_than_two_numbers": (
+        "info",
+        "{n} {be} sent MMS among more than two different From numbers, so none was read as the "
+        "phone's own line.",
+    ),
+    "sent_mms_from_messages_not_read": (
+        "info",
+        "{n} {be} sent MMS whose From was not read as the phone's own line, because a message "
+        "table needed to tell it from a correspondent's number could not be read.",
+    ),
     "sender_name_only": (
         "info",
         "{n} name{s0} the sender by display name only. A display name is not taken as an "
@@ -656,6 +689,13 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have} a direction or result other than the incoming, outgoing or missed calls "
         "checked against a UFDR, so {them} {be} imported with direction unknown and neither "
         "side recorded; the app's calls are not treated as read in full.",
+    ),
+    "may_be_read_twice": (
+        "attention",
+        "{n} {be} from a table LEAPP read from one database under two paths that name the same "
+        "file, but its rows are not each held that many times, so no copy was set aside and "
+        "any of them may be one; a count of messages over {them} is inconclusive, and a call "
+        "count is held open when two calls fall within a minute, as a copy and its row do.",
     ),
     "may_be_several_messages": (
         "attention",

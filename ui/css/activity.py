@@ -14,11 +14,14 @@ CSS = """
 .pg-activity .actbar { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s2) var(--s5); margin: 0 0 var(--s3); }
 .pg-activity .actbar p { margin: 0; }
+.pg-activity .trailbar { font: 500 var(--t1)/var(--l1) var(--sans); }
+.pg-activity .byclaim td:first-child a { text-decoration: none; }
 .pg-activity .actbar .lt { white-space: nowrap; font-variant-numeric: tabular-nums;
   color: var(--muted); }
 .pg-activity form.reportswitch { display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: var(--s2) var(--s5); margin: 0; padding: var(--s3) 0;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  justify-content: space-between; gap: var(--s2) var(--s5); margin: 0;
+  padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
 .pg-activity form.reportswitch p { flex: 1 1 40ch; margin: 0; }
 .pg-activity form.reportswitch button { flex: none; }
 
@@ -48,7 +51,9 @@ CSS = """
     clip-path: inset(50%); white-space: nowrap; }
   .pg-activity .trail tbody { display: block; }
   .pg-activity .trail tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-    column-gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    column-gap: var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
+  .pg-activity .trail tr:last-child { border-bottom: 0; }
   .pg-activity .trail td, .pg-activity .trail td:nth-child(n) { display: block; width: auto;
     padding: 0; border: 0; text-align: left; }
   .pg-activity .trail td:nth-child(1) { grid-area: 1 / 1; }

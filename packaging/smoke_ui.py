@@ -115,6 +115,12 @@ def demo_case(page: Page, base: str) -> None:
         "Supported (expert-confirmed)",
     )
     missing = [w for w in want if w not in body]
+    # the list shows a Supported claim's label as its pill's word with its basis beside it
+    confirmed = (
+        page.locator("main li").filter(has_text="Supported").filter(has_text="expert-confirmed")
+    )
+    if want[2] in missing and confirmed.count():
+        missing.remove(want[2])
     need(not missing, f"the claims queue lacks {missing}")
     for banned in ("guilty", "innocent"):
         need(banned not in body.lower(), f"the claims queue says {banned!r}")

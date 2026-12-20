@@ -43,7 +43,7 @@ import sqlite3
 import zipfile
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -83,6 +83,9 @@ class LavaPhone:
     reader: dict[str, Any]  # dump_lava.read on the folder
     kinds: dict[str, dict]  # the kinds file, by folded table name
     kinds_sha256: str = ""  # the hash of the kinds file as it was read for this phone
+    # the manifest's tables and each table's read-twice repeats, read once (read_twice_kept)
+    _manifest: dict[str, dict] | None = field(default=None, repr=False)
+    _kept: dict[str, dict[int, int]] = field(default_factory=dict, repr=False)
 
     def connect(self) -> sqlite3.Connection:
         uri = f"{(self.folder / DATABASE).resolve().as_uri()}?mode=ro"
@@ -91,6 +94,22 @@ class LavaPhone:
         # a value as the importer compares it: text, stripped, None as empty
         conn.create_function(NORM, 1, lambda v: _value(v) or "", deterministic=True)
         return conn
+
+    def read_twice(self, conn: sqlite3.Connection, table: str) -> set[int]:
+        """The row ids of the repeats LEAPP left in a table by reading one file under two names
+        (dump_lava.read_twice_copies, from the manifest's source_path): no records."""
+        return set(self.read_twice_kept(conn, table))
+
+    def read_twice_kept(self, conn: sqlite3.Connection, table: str) -> dict[int, int]:
+        """Each such repeat -> the row id kept for it (dump_lava.read_twice_kept), worked out
+        once per table, with the manifest read once (Claude review on #341)."""
+        if self._manifest is None:
+            raw = json.loads((self.folder / MANIFEST).read_text("utf-8"))
+            self._manifest = dump_lava.manifest_tables(raw)
+        if fold(table) not in self._kept:
+            art = self._manifest.get(fold(table), {})
+            self._kept[fold(table)] = dump_lava.read_twice_kept(conn, table, art.get("source_path"))
+        return self._kept[fold(table)]
 
 
 # The SQL function a LavaPhone connection reads a value through, as the importer does.
@@ -295,10 +314,14 @@ def skipped_rows(case: sqlite3.Connection, sid: str) -> list[dict[str, Any]]:
 
 
 def _same_as_rows(
-    conn: sqlite3.Connection, tables: dict[str, str], same_as: str
+    conn: sqlite3.Connection,
+    tables: dict[str, str],
+    same_as: str,
+    phone: LavaPhone | None = None,
 ) -> tuple[str, list[dict[str, Any]]] | None:
     """(table, rows) of the SMS or MMS a skipped row names (`get_sms_mms/msg_id=5`): an SMS's
-    one row, or every part row of an MMS (ALEAPP writes one row per part)."""
+    one row, or every part row of an MMS (ALEAPP writes one row per part), but the repeats left
+    by reading one file twice (`LavaPhone.read_twice`)."""
     # the importer names the table as the database spells it, so its letter case is ignored
     m = re.fullmatch(
         r"((?i:get_sms_mms|get_sms_mms_mms))/(msg_id|rowid)=(\S+)", same_as or "", re.ASCII
@@ -309,7 +332,8 @@ def _same_as_rows(
     alias = _rowid_alias(conn, table)
     where = f"{alias} = ?" if m.group(2) == "rowid" else f"{NORM}({quote('msg_id')}) = ?"
     sql = f"SELECT {alias} AS {ROWID}, * FROM {quote(table)} WHERE {where} ORDER BY {alias}"  # noqa: S608
-    rows = [dict(r) for r in conn.execute(sql, (m.group(3),))]
+    copies = phone.read_twice(conn, table) if phone is not None else set()
+    rows = [dict(r) for r in conn.execute(sql, (m.group(3),)) if r[ROWID] not in copies]
     return fold(table), rows
 
 
@@ -496,7 +520,9 @@ def confirm_skipped(case: sqlite3.Connection, phone: LavaPhone) -> dict[str, Any
             elif claimed[s.get("same_as")] > 1:
                 why = "the SMS or MMS it names stands for another skipped row too"
             else:
-                why = _pair_problem(parts, _same_as_rows(conn, tables, s.get("same_as")), contacts)
+                why = _pair_problem(
+                    parts, _same_as_rows(conn, tables, s.get("same_as"), phone), contacts
+                )
             if why is None:
                 for i in rows:
                     confirmed[i] = s["same_as"]
@@ -564,6 +590,8 @@ def _map_one(
             f"{table} is a table the importer does not read; cite the row in a table it reads"
             " (get_sms_mms_combined repeats get_sms_mms and get_sms_mms_mms)"
         )
+    # a row LEAPP wrote again by reading one file twice makes no record: it is the row kept
+    rowid = phones[sid].read_twice_kept(conns[sid], table).get(rowid, rowid)
     rows = _rows(conns[sid], table, rowid, spec.get("dedupe"))
     if not rows:
         return [], f"{table} has no row {rowid}"
@@ -588,7 +616,10 @@ def _locator_table(locator: str) -> str:
 
 
 def empty_key_adjustment(
-    conn: sqlite3.Connection, table: str, dedupe: str | list[str] | None
+    conn: sqlite3.Connection,
+    table: str,
+    dedupe: str | list[str] | None,
+    copies: set[int] | frozenset[int] = frozenset(),
 ) -> int:
     """What to add to the reader's count so it counts rows with an empty dedupe value (NULL,
     empty or white space) as the importer makes records of them. The reader leaves NULL rows
@@ -605,11 +636,13 @@ def empty_key_adjustment(
     if len(keys) != len(cols):
         return 0  # the reader refuses a table without its dedupe columns
     names = ", ".join(quote(k) for k in keys)
-    sql = f"SELECT {names} FROM {quote(table)}"  # noqa: S608
+    sql = f"SELECT {_rowid_alias(conn, table)}, {names} FROM {quote(table)}"  # noqa: S608
     importer_rows = 0
     importer_groups: set[tuple[str, ...]] = set()
     reader_groups: set[tuple[object, ...]] = set()
-    for row in conn.execute(sql):
+    for rowid, *row in conn.execute(sql):
+        if rowid in copies:
+            continue  # a repeat left by reading one file twice: no record (dump_lava)
         norm = tuple(_value(v) or "" for v in row)
         if "" not in norm:
             continue  # no empty value: the reader and the importer group it alike
@@ -668,7 +701,10 @@ def import_counts(
                 nulls = 0
                 if fold(table) in in_db:
                     spec = phone.kinds.get(fold(table), {})
-                    nulls = empty_key_adjustment(lava, in_db[fold(table)], spec.get("dedupe"))
+                    name = in_db[fold(table)]
+                    nulls = empty_key_adjustment(
+                        lava, name, spec.get("dedupe"), phone.read_twice(lava, name)
+                    )
                 rows[table] = {
                     "kind": t["kind"],
                     "mabillon": mine,

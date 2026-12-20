@@ -48,6 +48,7 @@ from core.timeline.gaps import Gap
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.stated import StatedTime
 from ui import records as screen_records
+from ui.icons import icon
 from ui.pages import link, read_more
 
 # a call as the timeline holds it: "outgoing call from A to B, 123 s"
@@ -325,6 +326,14 @@ def _stated(st: StatedTime, row: TimelineRow, data: CaseRecords) -> str:
     )
 
 
+def _chip(row: TimelineRow) -> str:
+    """The row's status as the report's chip (core/report/timeline.py status_chip: its words
+    and its class), with a drawing the stylesheet puts before the words: a cross in a ring
+    where the row differs, brackets where the code found a match, a ring otherwise."""
+    mark = "x-ring" if row.status in FLAGGED else "code" if row.status == "matches" else "ring"
+    return status_chip(row).replace("</span>", f"{icon(mark)}</span>", 1)
+
+
 def timeline_rows(
     rows: list[TimelineRow], data: CaseRecords, sources: screen_records.Sources
 ) -> str:
@@ -364,7 +373,7 @@ def timeline_rows(
         out.append(
             f"<li{flag} id='{e(st.id)}'>{_stated(st, row, data)}"
             f"<div class='recs'><div>{_summary(row)}</div>{recs}{exported(seen, data)}</div>"
-            f"<div class='st'>{status_chip(row)}</div>"
+            f"<div class='st'>{_chip(row)}</div>"
             + (f"<ul class='notes'>{notes}</ul>" if notes else "")
             + "</li>"
         )
