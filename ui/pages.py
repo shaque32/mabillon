@@ -1061,8 +1061,10 @@ def _you_lines(st: ClaimState) -> list[str]:
     return lines
 
 
-def _n(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
+def _n(n: int, one: str, many: str = "") -> str:
+    """A count with its noun: "1 claim", "3 claims". `many`: the plural, when it is not the
+    singular with an s ("rationales withheld")."""
+    return f"{n} {one if n == 1 else many or one + 's'}"
 
 
 def _need_chips(st: ClaimState) -> str:
@@ -4272,10 +4274,6 @@ def _step_states(
     }
 
 
-def _n(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
-
-
 def _chips(*chips: str) -> str:
     """Limit chips for a step's closed row. Each chip is (text) or already markup."""
     return "".join(c for c in chips if c)
@@ -4294,11 +4292,14 @@ def _step(
     body: str,
     chips: str = "",
     is_open: bool = False,
+    fold: bool = True,
 ) -> str:
     """One step of the rail. `state`: "now" is the step that needs the examiner, drawn as the
     one raised card, always open. Every other step is one row that opens in place (a native
     fold): "done", "todo" (still to do, after the one that needs you) or "idle" (nothing to do
-    yet). `fact` and `chips` are HTML: the row's key fact and the limits it keeps in view."""
+    yet). `fact` and `chips` are HTML: the row's key fact and the limits it keeps in view.
+    `fold` False: the step never shuts. Outside its turn it is a quiet open card, not a row:
+    the model step, whose two consent boxes stay in view in every state."""
     head = f"<h2 id='{e(name)}'>{e(title)}</h2>"
     if state == "now":
         return (
@@ -4313,6 +4314,13 @@ def _step(
         "done": f"<span class='node ok' role='img' aria-label='Done'>{icon('check')}</span>",
         "todo": "<span class='node wait' role='img' aria-label='To do'></span>",
     }.get(state, "<span class='node wait' role='img' aria-label='Not yet'></span>")
+    if not fold:
+        return (
+            f"<li class='step card {state}'><div class='panel'><div class='phead'>{node}{head}"
+            + (f"<p class='fact'>{fact}</p>" if fact else "")
+            + (f"<span class='chips'>{chips}</span>" if chips else "")
+            + f"</div>{body}</div></li>"
+        )
     return (
         f"<li class='step row {state}'><details class='panel srow'{' open' if is_open else ''}>"
         f"<summary>{node}{head}<span class='fact'>{fact}</span>"
@@ -4771,6 +4779,7 @@ def setup_page(
         if model_lines
         else ""
     )
+    model_fold = True
     unchecked = model_note.startswith(NOT_CHECKED + " ")
     if model_ok is False:
         local_said = "Local model failed its check"
@@ -4820,15 +4829,15 @@ def setup_page(
             )
         )
         model_title = "Where this case's AI runs" if now == "model" else "The model"
-        # the row's fact is the line's first sentence; the whole line opens with the row
-        model_fact = e(_cloud_now(cloud, saved).split(". ", 1)[0].rstrip(".") + ".")
+        # The choice never shuts: the consent box and the box about sexual material involving
+        # a minor stay in view in every state, also once the choice is saved. Outside its turn
+        # the step is a quiet open card, not a row, and the card's own first line says where
+        # the AI runs, so the step's head carries no fact of its own.
+        model_fold = False
+        model_fact = ""
         model_chip = ""
         if saved.get("chosen") is not True:
             model_chip = "Not chosen yet"
-            # the chip says it; the row's fact is what the choice holds up
-            model_fact = e(_cloud_now(cloud, saved).split(". ", 1)[1])
-            if now == "model":  # the card's own first line says it whole
-                model_fact = ""
         elif unready:
             model_chip = "Cannot run yet"
         elif model_ok is False and local:
@@ -4855,6 +4864,7 @@ def setup_page(
             "".join(out),
             f"<span class='chip todo'>{e(model_chip)}</span>" if model_chip else "",
             shown("model"),
+            model_fold,
         )
     )
 

@@ -48,6 +48,25 @@ def test_find_keeps_only_matching_claims_and_says_how_many(app):  # noqa: F811
     assert head == re.search(r"<h1>([^<]+)</h1>", every).group(1)
 
 
+def test_a_find_never_leaves_a_match_in_a_shut_fold_or_counts_claims_it_hides(app):  # noqa: F811
+    every = get(app, "/claims")
+    # Supported is shut while claims wait on the expert
+    shut = every.split("<section class='group' id='sup'><details class='grp'>", 1)[1]
+    name = re.search(r"<span class='cid'><a [^>]*>([^<]+)<", shut).group(1)
+    page = get(app, "/claims", q=name)
+    assert name in _rows(page)
+    assert "<section class='group' id='sup'><details class='grp' open>" in page
+    assert name in visible(page)
+    # Needs you counts the cards it shows; the headline keeps the whole case's count
+    waiting = len(re.findall(r"<span class='idtag'>", every))
+    assert f"<span class='count you'>{waiting}</span>" in every
+    for words in (name, "the"):
+        page = get(app, "/claims", q=words)
+        cards = len(re.findall(r"<span class='idtag'>", page))
+        assert cards <= waiting
+        assert (f"<span class='count you'>{cards}</span>" in page) is bool(cards)
+
+
 def test_find_with_no_match_says_so_and_escapes_the_words(app):  # noqa: F811
     page = get(app, "/claims", q="<b>zzqx</b>")
     assert _rows(page) == []

@@ -1,7 +1,7 @@
 """The app's design system ("Case file") holds: every rule in ui/theme.py and ui/css/ draws from
 the tokens.
 
-One spacing scale, one type scale, one radius scale, three shadows and eighteen colors, and no
+One spacing scale, one type scale, one radius scale, three shadows and nineteen colors, and no
 gradients (TOKENS_CSS in ui/theme.py). This test reads the stylesheet the app puts on every page
 and fails on any value from outside those tokens, so a new off-scale margin, a nineteenth color,
 a hand-written shadow or an odd corner cannot land quietly. It also holds the colors to their
@@ -31,6 +31,7 @@ COLORS = {
     "--surface": "#FFFFFF",
     "--well": "#F3F1ED",
     "--sunk": "#EEEBE6",
+    "--neutral": "#B4AEA3",
     "--line": "#E8E4DD",
     "--line-strong": "#D6D1C8",
     "--accent": "#3336A6",
@@ -60,6 +61,12 @@ FILLS = (
 # is the white surface color, and that pair passes AA too.
 SOLIDS = ("--ink", "--muted", "--accent", "--accent-press", "--support", "--signal")
 LIGHT_TEXT = "--surface"
+# A mark's fill: the warm mid grey of a mark that means "neither way" (an Unproven claim's
+# segment in a verdict bar). It is not a fill text may sit on and it is never text: it fails AA
+# against every text color but the ink, so it is held to the marks named here, where the rule
+# sets no text color and the element holds no words. The mark's own edge may match its fill.
+MARK_FILLS = ("--neutral",)
+NEUTRAL_MARKS = re.compile(r"(?:\.pg-claims \.vbar \.s-unp|\.pg-setup \.tally \.s\.unp::before)$")
 # The other colors are edges (--line, --line-strong, --accent-line, --signal-line): a border or
 # an underline, never a fill and never text.
 EDGES = ("--line", "--line-strong", "--accent-line", "--signal-line")
@@ -332,7 +339,11 @@ def test_a_fill_is_a_checked_fill_and_text_is_a_text_color() -> None:
             name = _token(value)
             if name is None:
                 continue
-            if prop in ("background", "background-color") and name not in (*FILLS, *SOLIDS):
+            if prop in ("background", "background-color") and name not in (
+                *FILLS,
+                *SOLIDS,
+                *MARK_FILLS,
+            ):
                 bad.append((selector, prop, value))
             if prop == "color" and name not in (*TEXT_COLORS, LIGHT_TEXT):
                 bad.append((selector, prop, value))
@@ -344,6 +355,34 @@ def test_a_fill_is_a_checked_fill_and_text_is_a_text_color() -> None:
             continue
         fill = _token(rule.get("background", "")) or _token(rule.get("background-color", ""))
         assert fill in SOLIDS or selector in LIGHT_ON_A_SOLID_ABOVE, selector
+
+
+def test_the_neutral_mark_fill_is_only_ever_a_marks_fill() -> None:
+    """--neutral colors nothing but the marks agreed for it: a fill (and that mark's own edge),
+    in a rule that sets no text color, on an element that is never text. Anywhere else it
+    would put text on a fill no contrast check covers, or become a second grey for text."""
+    used: list[str] = []
+    for selector, block in _rules(_app_css()):
+        if not any("var(--neutral)" in value for _, value in block):
+            continue
+        rule = dict(block)
+        for part in (p.strip() for p in selector.split(",")):
+            assert NEUTRAL_MARKS.search(part), part
+            used.append(part)
+        for prop, value in block:
+            if "var(--neutral)" in value:
+                assert prop in ("background", "background-color", "border-color"), (selector, prop)
+                assert value == "var(--neutral)", (selector, value)
+        assert _token(rule.get("background", "")) == "--neutral", selector
+        assert "color" not in rule and "content" not in rule, selector
+    assert len(used) == 2  # the Claims list's verdict bar and Set up's audited card
+    # it is kept out of every list a text check draws from
+    assert not {*MARK_FILLS} & {*TEXT_COLORS, *FILLS, *SOLIDS, *EDGES, LIGHT_TEXT}
+    # and it is a mid grey: plainly darker than the canvas, the surface and the quiet fills it
+    # sits on, plainly lighter than any text
+    for fill in ("--paper", "--surface", "--well", "--sunk"):
+        assert _contrast("--neutral", fill) >= 1.7, fill
+    assert _contrast("--muted", "--neutral") >= 3
 
 
 # Rules that set white text without a fill of their own, each inside an element another rule

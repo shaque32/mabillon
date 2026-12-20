@@ -83,8 +83,9 @@ def step(page: str, name: str) -> str:
 
 
 def step_kind(page: str, name: str) -> str:
-    """How the step is drawn: "now" (the raised card), "later" (Run, waiting), or a row that
-    opens in place: "row done", "row todo", "row idle"."""
+    """How the step is drawn: "now" (the raised card), "later" (Run, waiting), a row that
+    opens in place ("row done", "row todo", "row idle"), or a quiet card that never shuts (the
+    model step outside its turn: "card done", "card todo")."""
     m = re.match(r"<li class='step ([a-z ]+)'>", step(page, name))
     assert m is not None
     return m[1]
@@ -451,10 +452,11 @@ def test_the_consent_boxes_are_whole_and_in_view_wherever_the_choice_shows(app: 
     shown = in_view(step(page, "model"))
     assert attest in shown and stay in shown
     assert "With Fast, Mabillon sends one question at a time to Anthropic." in shown
-    # Chosen and able to run, the step is a done row. Opened, the same two boxes are in view
-    # whole: no fold stands between them and Save the choice.
+    # Chosen and able to run, the step is done, and it still does not shut: it is a quiet open
+    # card, never a row, so the same two boxes stay in view, whole, with no fold between them
+    # and Save the choice. Every state of the choice, the page reloading itself, and another
+    # row asked open.
     real = pages.setup_page
-    done = {"chosen": True, "allowed": False, "csam": False}
     chosen = types.SimpleNamespace(
         ok=True,
         text="This case runs on this computer.",
@@ -462,21 +464,59 @@ def test_the_consent_boxes_are_whole_and_in_view_wherever_the_choice_shows(app: 
         blocks=True,
         acknowledge=None,
     )
+    held = types.SimpleNamespace(**{**vars(chosen), "ok": False})
+    states = {
+        "saved local": ({"chosen": True, "allowed": False, "csam": False}, chosen, {}, "card done"),
+        "saved local, marked": (
+            {"chosen": True, "allowed": False, "csam": True}, chosen, {}, "card done",
+        ),
+        "saved Fast": ({"chosen": True, "allowed": True, "csam": False}, chosen, {}, "card done"),
+        "saved Fast, no key": (
+            {"chosen": True, "allowed": True, "csam": False}, held, {}, "now",
+        ),
+        "a job running": (
+            {"chosen": True, "allowed": False, "csam": False},
+            chosen,
+            {"job_kind": "audit"},
+            "card done",
+        ),
+    }  # fmt: skip
+    for name, (saved, check, more, kind) in states.items():
 
-    def patched(c, pg, **kw):  # noqa: ANN001, ANN003, ANN202
-        ready = [chosen if r.step == "model" else r for r in kw["ready"]]
-        return real(c, pg, **{**kw, "cloud_case": done, "ready": ready})
+        def patched(c, pg, saved=saved, check=check, more=more, **kw):  # noqa: ANN001, ANN003, ANN202
+            ready = [check if r.step == "model" else r for r in kw["ready"]]
+            return real(c, pg, **{**kw, "cloud_case": saved, "ready": ready, **more})
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(pages, "setup_page", patched)
-        closed = get(app, "/setup")
-        opened = get(app, "/setup", open="model")
-    assert step_kind(closed, "model") == "row done"
-    assert attest not in in_view(step(closed, "model"))
-    shown = in_view(step(opened, "model"))
-    assert attest in shown and stay in shown
-    choice = step(opened, "model").split("<div class='consent'>", 1)[1]
-    assert "<details" not in choice.split("Save the choice</button>", 1)[0]
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(pages, "setup_page", patched)
+            for query in ({}, {"open": "model"}, {"open": "files"}):
+                page = get(app, "/setup", **query)
+                model = step(page, "model")
+                assert step_kind(page, "model") == kind, name
+                assert "<details class='panel" not in model, name  # the step itself never folds
+                shown = in_view(model)
+                assert attest in shown and stay in shown, name
+                # outside every fold, open or shut: the markup before the boxes closes each
+                # fold it opened, and none opens between the boxes and Save
+                before, choice = model.split("<div class='consent'>", 1)
+                assert before.count("<details") == before.count("</details>"), name
+                assert "<details" not in choice.split("Save the choice</button>", 1)[0], name
+                assert choice.count("type='checkbox'") == 2, name
+                # the attestation is never pre-ticked; the other box shows what was saved
+                boxes = re.findall(
+                    r"<input type='checkbox' name='(\w+)' value='1'( checked)?", choice
+                )
+                assert boxes == [("allowed", ""), ("csam", " checked" if saved["csam"] else "")]
+
+
+def test_the_model_step_is_never_a_row_while_it_holds_the_choice():
+    """`_step(fold=False)` draws an open card in every state; only a step with no choice on it
+    (no consent boxes) may be a row."""
+    for state in ("done", "todo", "idle"):
+        card = pages._step("model", "The model", state, "", "<p>body</p>", fold=False)
+        assert card.startswith(f"<li class='step card {state}'><div class='panel'>")
+        assert "<details" not in card and "<p>body</p>" in card
+    assert "<details class='panel srow'>" in pages._step("model", "The model", "done", "", "")
 
 
 def test_a_form_in_a_row_that_opens_comes_back_to_the_row_open(app: App):  # noqa: F811

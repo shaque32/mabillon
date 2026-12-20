@@ -54,8 +54,9 @@ CSS = (
 
 /* The verdict bar: one segment per claim, in its verdict's group. The legend under it carries
    the meaning in words (count, icon, verdict, how the count splits); the bar is one image.
-   Against the claim is the signal; unproven is the neutral; an expert-confirmed Supported is
-   the solid support green, and support by the code checks or counsel is its outline. Support
+   Against the claim is the signal; unproven is the neutral mid grey (--neutral); an
+   expert-confirmed Supported is the solid support green, and support by the code checks or
+   counsel is its outline. Support
    that rests on the AI reviewer, or that is not current, is an ink outline: no green. A claim
    nothing tested is hatched; one that waits on the expert wears the accent ring. */
 .pg-claims .tally { margin: var(--s7) 0 0; }
@@ -68,6 +69,7 @@ CSS = (
   transition: transform 0.12s var(--ease); }
 .pg-claims .vbar .s:hover { transform: scaleY(1.5); }
 .pg-claims .vbar .s-con { background: var(--signal); border-color: var(--signal); }
+.pg-claims .vbar .s-unp { background: var(--neutral); border-color: var(--neutral); }
 .pg-claims .vbar .s-sup, .pg-claims .vbar .s.v-nt { background: var(--surface);
   border-color: var(--muted); }
 .pg-claims .vbar .s-not { background: var(--surface); border-style: dashed; }

@@ -127,6 +127,10 @@ details.srow > summary h2 { grid-column: 1; }
 /* the step that needs you, and Run */
 .step.now .panel { padding: var(--s5); border-color: var(--accent-line);
   border-radius: var(--radius-xl); box-shadow: var(--shadow-2); }
+/* a step that never shuts, outside its turn: an open card as quiet as a row (the model step,
+   whose two consent boxes stay in view once the choice is saved) */
+.step.card .panel { padding: var(--s3) var(--s5) var(--s5); }
+.step.card .phead { min-height: 40px; }
 .step.later .panel { padding: var(--s4) var(--s5); background: transparent;
   border: 1px dashed var(--line-strong); box-shadow: none; }
 .phead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s4);
@@ -284,7 +288,9 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
 .pg-setup .tally .s.first { margin-left: var(--s1); }
 .pg-setup .tally .s:first-child { margin-left: 0; }
 .pg-setup .tally .s.con::before { background: var(--signal); border-color: var(--signal); }
-.pg-setup .tally .s.v-nt::before { background: transparent; border-style: dashed; }
+.pg-setup .tally .s.unp::before { background: var(--neutral); border-color: var(--neutral); }
+.pg-setup .tally .s.v-nt::before { background: transparent; border-color: var(--muted);
+  border-style: dashed; }
 .pg-setup .tally .s.sup::before { background: transparent; border-color: var(--ink); }
 .pg-setup .tally .s.v-earned::before { background: var(--support-wash);
   border-color: var(--support); }
@@ -356,7 +362,7 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
   .srow summary .chips { grid-column: 2; grid-row: 3; justify-content: flex-start;
     margin-top: var(--s2); }
   .srow > .body { padding: var(--s1) var(--s4) var(--s4); }
-  .step.now .panel, .step.later .panel { padding: var(--s4); }
+  .step.now .panel, .step.later .panel, .step.card .panel { padding: var(--s4); }
   .phead { grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--s3); }
   .phead h2, .phead .fact { grid-column: 2; }
   .phead .chips { grid-column: 2; grid-row: auto; justify-self: start; margin-top: var(--s2); }

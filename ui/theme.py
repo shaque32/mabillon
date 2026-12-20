@@ -1,7 +1,7 @@
 """The review screen's design system ("Case file"): the tokens, the app chrome and every shared
 control.
 
-One spacing scale, one type scale, one radius scale, three shadows and eighteen colors
+One spacing scale, one type scale, one radius scale, three shadows and nineteen colors
 (TOKENS_CSS). Every rule in this file and in ui/css/ draws from them, and
 tests/test_design_system.py fails on anything else: an off-scale margin, a font size outside the
 scale, a color literal, a gradient, a shadow or a radius that is not a token. The app's pages
@@ -96,6 +96,9 @@ TOKENS_CSS = """
   --surface: #FFFFFF; /* cards, fields and the top bar */
   --well: #F3F1ED;    /* a quiet fill: notices, table heads, received messages, hover */
   --sunk: #EEEBE6;    /* one step quieter: the open tab, a neutral pill, the row asked about */
+  --neutral: #B4AEA3; /* the fill of a mark that means "neither way": an Unproven claim's
+                         segment in a verdict bar. Only ever a mark's fill: never text, never
+                         behind text, never an edge of anything else */
   --line: #E8E4DD;    /* hairlines and card edges; never a fill */
   --line-strong: #D6D1C8;  /* the edge of a field, a button or a pill */
   --accent: #3336A6;  /* yours to act on, and where you are: the main action, links, focus,

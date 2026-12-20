@@ -258,7 +258,8 @@ def test_the_headline_says_what_the_page_waits_for(app: App, monkeypatch):  # no
 def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypatch):
     """A case with nothing in it: Files is the one open card with its upload forms in view;
     the other steps are quiet rows, each with what it waits for, and Run waits, locked. After
-    the choice of where the AI runs, that step is a done row and nothing about it is lost."""
+    the choice of where the AI runs, that step is a done card, still open, and nothing about it
+    is lost."""
     monkeypatch.delenv(cloud.KEY_ENV, raising=False)
     fresh = App(home=tmp_path / "cases", port=PORT, model_check=None,
                 cloud_config=tmp_path / "cloud.json")  # fmt: skip
@@ -279,8 +280,12 @@ def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypat
         step(page, "claims")
     )
     assert step_kind(page, "owners") == "row idle"
-    assert step_kind(page, "model") == "row todo"
+    # the choice never shuts (its two consent boxes stay in view): a quiet open card, no row
+    assert step_kind(page, "model") == "card todo"
     assert "Not chosen yet" in in_view(step(page, "model"))
+    assert "<div class='consent'>" in step(page, "model")
+    assert "<details class='panel" not in step(page, "model")
+    assert page.count(" class='primary'") == 1  # Save the choice is not the page's main action
     assert step_kind(page, "run") == "later"
     run = step(page, "run")
     assert re.search(
@@ -291,8 +296,11 @@ def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypat
 
     post(fresh, "/cloud/case", mode="local")
     page = get(fresh, "/setup")
-    assert step_kind(page, "model") == "row done"
+    assert step_kind(page, "model") == "card done"
     assert "On this computer." in in_view(step(page, "model"))
+    assert "This case then runs only on this computer. If unsure, tick it." in in_view(
+        step(page, "model")
+    )
     assert step_kind(page, "files") == "now"
-    # a form inside the done row comes back to the row, open
+    # a form inside the done card comes back to it
     assert 'name="next" value="/setup?open=model#cloud"' in step(page, "model")
