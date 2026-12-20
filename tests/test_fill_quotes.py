@@ -2008,6 +2008,10 @@ _CLAUSE_BODIES = (
     "the retired Mr. PETROV texted",
     "PETROV moved to St. Louis and texted",
     "PETROV reached the U.S. and texted",
+    # a "!" or "?" inside the clause (Claude duet on 921f953)
+    "PETROV (angry!) texted",
+    "PETROV (still at work?) texted",
+    "the Yahoo! user PETROV texted",
 )
 
 
@@ -2049,7 +2053,7 @@ _GRID_OPENERS = (
 )  # fmt: skip
 _GRID_BEFORE_QUOTE = (
     " ", ": ", ", ", " - ", " \u2014 ", " (", " that ", " saying ", " the words ", "\n",
-    " saying, ", ": \n",
+    " saying, ", ": \n", "! ", "? ",
 )  # fmt: skip
 _GRID_MARKS = (('"', '"'), ("\u201c", "\u201d"), ("'", "'"))
 _GRID_RANGE = "at approximately 4:00 p.m."
@@ -2085,7 +2089,10 @@ def test_a_quote_in_any_clause_built_from_parts_keeps_no_borrowed_time():
     assert not kept, (len(kept), kept[:5])
 
 
-_GRID_GAP_MARKS = (", earlier,", " the following:", " that;", ", then,", " all this,", " it all.")
+_GRID_GAP_MARKS = (
+    ", earlier,", " the following:", " that;", ", then,", " all this,", " it all.",
+    " (angry!)", " (still at work?)", " Yahoo!", " again!", " why?",
+)  # fmt: skip
 
 
 def test_a_mark_inside_a_trailing_clause_never_ends_it():
@@ -2181,6 +2188,8 @@ def test_a_quote_after_a_plain_lead_or_before_its_time_keeps_it(text):
         "the SECOND PHONE went offline two hours after PETROV texted REYES:",
         "the SECOND PHONE went offline two hours after PETROV texted REYES,",
         "the SECOND PHONE went offline two hours after Mr. PETROV texted REYES",
+        "the SECOND PHONE went offline two hours after PETROV (angry!) texted REYES",
+        "the SECOND PHONE went offline two hours after PETROV texted REYES!",
     ],
 )
 def test_a_trailing_clause_quote_is_never_contradicted_by_the_main_clause_s_time(conn, main):

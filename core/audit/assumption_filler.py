@@ -2236,9 +2236,11 @@ def _gap_ended(
     it; an appositive ('after PETROV, his brother, texted'), a title ('after the retired Mr.
     PETROV texted') and a mark inside a trailing clause ('went offline since, earlier, PETROV
     wrote') do not (validation overseer run 11 on f203764). A period also needs a verb before it,
-    so "Mr." and "Dr." never end it. "!" and "?" always do. An opener that begins its sentence
-    with no verb before the first comma is a phrase, not a clause ("After the meeting, at 9:10
-    p.m., PETROV wrote", "Before long, ..."), so that comma ends it, when a clock time of the
+    so "Mr." and "Dr." never end it. A "!" or "?" goes through the same test, and only where it
+    ends a sentence (`_SENTENCE_END_RE`), so "(angry!)" and "Yahoo!" never end it (Claude duet
+    on 921f953). An opener that begins its sentence with no verb before the first comma is a
+    phrase, not a clause ("After the meeting, at 9:10 p.m., PETROV wrote", "Before long,
+    ..."), so that comma ends it, when a clock time of the
     range follows it before the quote: the time is then the main clause's."""
     start = opener.end()
     end = start + _INTRO_PUNCT_RE.search(bare[start:quote_start]).start()
@@ -2252,8 +2254,8 @@ def _gap_ended(
     written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
     for k in _GAP_MARK_RE.finditer(bare, start, end):
         mark = k.group()
-        if mark in "!?":
-            return True
+        if mark in "!?" and not _SENTENCE_END_RE.match(bare, k.start()):
+            continue  # "(angry!)", "Yahoo!", 'REYES! "..."': inside the clause
         if mark == "." and (
             _ABBREVIATION_END_RE.search(bare, 0, k.start())
             or not (
