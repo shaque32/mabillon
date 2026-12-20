@@ -2,14 +2,14 @@
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py): the notices (.ov-notices),
 then the page body (.pg-overview). One column, as wide as the status strip, so the notices, the
-status, the set-up rows and the record line up on one left and one right edge. The status strip
-is the only box; the set-up and the record are hairline rows, like the site's .facts and .rows,
-and the record is smaller and muted, so the run ids, versions and hashes stay present but quiet.
+status, the set-up rows and the record line up on one left and one right edge. The set-up is
+one card of rows; the record is another, its one line on top and its two folds as the rows under
+it, so the run ids, versions and hashes stay present but quiet.
 """
 
 CSS = """
-/* The case page: its name, what waits on you, then the set-up and the record as ruled rows.
-   The notices above are the shared one-line notices (ui/theme.py). */
+/* The case page: its name, what waits on you, then the set-up and the record as cards of
+   rows. The notices above are the shared one-line notices (ui/theme.py). */
 .ov-notices, main:has(> .pg-overview) > .banner { max-width: 880px; }
 .ov-notices { margin: 0 0 var(--s4); }
 .ov-notices .banner details > p { margin-left: var(--s4); }
@@ -43,7 +43,7 @@ CSS = """
 .pg-overview #withheld { margin: 0 0 var(--s4); }
 .pg-overview #withheld ul { margin: var(--s1) 0 0; }
 
-/* case setup and the record: hairline rows with the label on the left */
+/* case setup and the record: rows with the label on the left */
 .pg-overview ul.setuplist li { display: grid; grid-template-columns: 240px minmax(0, 1fr);
   gap: 0 var(--s5); align-items: baseline; }
 .pg-overview .ov-dev { min-width: 0; }
@@ -61,15 +61,17 @@ CSS = """
   border-bottom: 1px solid var(--line); }
 
 /* the record in one line; the run id, its stored start and the versions are in the fold */
-.pg-overview .rec-line { margin: 0; padding: var(--s2) 0; max-width: none;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pg-overview .rec-line { margin: 0; padding: var(--s3) var(--s4); max-width: none;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l) var(--radius-l) 0 0; }
 .pg-overview details.custody dl.record { border-top: 0; margin: var(--s1) 0 0; }
 .pg-overview details.custody dl.record dt:last-of-type,
 .pg-overview details.custody dl.record dd:last-of-type { border-bottom: 0; }
 
 /* the folds under the record: its details, chain of custody and the reviewer */
-.pg-overview details.custody { margin: 0; padding: var(--s2) 0;
-  border-bottom: 1px solid var(--line); }
+.pg-overview details.custody { margin: 0; padding: var(--s2) var(--s4);
+  background: var(--surface); border: 1px solid var(--line); border-top: 0; }
+.pg-overview details.custody:last-child { border-radius: 0 0 var(--radius-l) var(--radius-l); }
 .pg-overview details.custody[open] { overflow-x: auto; }
 .pg-overview details.custody h2 { font: 600 var(--t2)/var(--l2) var(--sans);
   margin: var(--s4) 0 var(--s1); }

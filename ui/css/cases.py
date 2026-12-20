@@ -3,11 +3,11 @@
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). Every value comes from the
 tokens in ui/theme.py.
 
-The cases page is the first screen after install: a ruled list of cases (still a <table>, which
-packaging/smoke_ui.py selects on), the cases folder as one muted line, then the form to make a
-case. One button at most is solid (ui/pages.py cases_page): "Make the case" while there are no
-cases, or a lone case's Open. The two passphrase fields recede
-when "Encrypt this case" is unchecked (CSS :has(), no script; the server still checks them).
+The cases page is the first screen after install: the cases as rows of one card (still a
+<table>, which packaging/smoke_ui.py selects on), the cases folder as one muted line, then the
+form to make a case. One button at most is solid (ui/pages.py cases_page): "Make the case"
+while there are no cases, or a lone case's Open. The two passphrase fields recede when "Encrypt
+this case" is unchecked (CSS :has(), no script; the server still checks them).
 """
 
 CSS = """
@@ -15,13 +15,15 @@ CSS = """
    a <table>; the header row stays for screen readers and is hidden on screen. */
 .pg-cases, main:has(> .pg-cases) > .banner { max-width: 880px; }
 .pg-cases table.caselist, .pg-cases .caselist tbody { display: block; }
-.pg-cases table.caselist { margin: 0 0 var(--s3); border-top: 1px solid var(--line); }
+.pg-cases table.caselist { margin: 0 0 var(--s3); }
 .pg-cases .caselist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); }
 .pg-cases .caselist tbody tr { display: grid; align-items: center; gap: var(--s1) var(--s4);
-  grid-template-columns: auto auto minmax(0, 1fr) auto; padding: var(--s3) 0;
+  grid-template-columns: auto auto minmax(0, 1fr) auto; padding: var(--s4);
   border-bottom: 1px solid var(--line); }
-.pg-cases .caselist td { display: block; padding: 0; border: 0; overflow-wrap: normal; }
+.pg-cases .caselist tbody tr:last-child { border-bottom: 0; }
+.pg-cases .caselist td { display: block; padding: 0; border: 0; border-radius: 0;
+  overflow-wrap: normal; }
 .pg-cases .caselist td.name { grid-column: 1 / 4; font: 600 var(--t3)/var(--l3) var(--sans); }
 .pg-cases .caselist td.name .mono { display: block; overflow-wrap: anywhere; }
 .pg-cases .caselist td.state, .pg-cases .caselist td.lock { grid-row: 2; font-size: var(--t1);
@@ -31,8 +33,8 @@ CSS = """
 .pg-cases .caselist td.go { grid-column: 4; grid-row: 1 / span 2; white-space: nowrap; }
 .pg-cases .unlock { display: inline-flex; align-items: center; gap: var(--s2); }
 .pg-cases .unlock input[type=password] { min-width: 0; width: 220px; }
-.pg-cases p.empty { margin: 0 0 var(--s3); padding: var(--s3) 0; color: var(--muted);
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pg-cases p.empty { margin: 0 0 var(--s3); padding: var(--s4); color: var(--muted);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l); }
 .pg-cases p.where { margin: 0; max-width: none; font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 
@@ -59,9 +61,9 @@ form.nameform .row button { margin: 0; }
 
 /* The error page: what went wrong, and one way back */
 .pg-error { max-width: 560px; padding-top: var(--s7); }
-.pg-error h1 { font: 400 var(--t1)/var(--l1) var(--sans); color: var(--muted);
+.pg-error h1 { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
   margin: 0 0 var(--s2); font-variant-numeric: tabular-nums; }
-.pg-error p.lede { font: 600 var(--t4)/var(--l4) var(--sans); color: var(--ink);
+.pg-error p.lede { font: 400 var(--t5)/var(--l5) var(--serif); color: var(--ink);
   margin: 0 0 var(--s5); }
 .pg-error p.lede::first-letter { text-transform: uppercase; }
 .pg-error .actions { display: flex; flex-wrap: wrap; align-items: center;
