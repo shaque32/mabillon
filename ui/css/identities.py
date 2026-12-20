@@ -20,6 +20,10 @@ CSS = """
 .pg-ids .idbar form.look { display: flex; align-items: center; flex-wrap: wrap;
   gap: var(--s2) var(--s3); margin: 0; }
 .pg-ids .idbar form.look .muted { font-size: var(--t1); line-height: var(--l1); }
+.pg-ids .stpill svg.i { width: 14px; height: 14px; }
+.pg-ids .stpill.st-proposed svg.i { stroke-dasharray: 3.2 3.4; }
+.pg-ids .idtags { align-items: center; gap: var(--s1); }
+.pg-ids .idtags .badge + .stpill { margin-left: 0; }
 .pg-ids > .banner { margin: var(--s4) 0 0; }
 .pg-ids > p.idnext { margin: var(--s3) 0 0; }
 
@@ -66,7 +70,7 @@ CSS = """
   gap: var(--s3); }
 .pg-ids .idpair { margin: 0; font: 600 var(--t3)/var(--l3) var(--sans); }
 .pg-ids .idpair .arrow { color: var(--muted); font-weight: 400; margin: 0 var(--s1); }
-.pg-ids .idtags { display: inline-flex; flex: none; align-items: baseline; }
+.pg-ids .idtags { display: inline-flex; flex: none; }
 .pg-ids .idmeta { margin: 0 0 var(--s2); font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 .pg-ids .idbasis { margin: 0; max-width: 80ch; }
@@ -101,6 +105,7 @@ CSS = """
 .pg-ids form.decide .choices button { margin: 0; }
 
 /* Link an account yourself: selects shrink to the column instead of widening the page */
+.pg-ids form.linkself { max-width: 760px; }
 .pg-ids form.linkself .pick { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s4);
   max-width: none; }
 .pg-ids form.linkself .pick label { margin: 0; min-width: 0; max-width: 100%;

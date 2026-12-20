@@ -1,136 +1,455 @@
 """One claim (/claim) and one evidence item (/evidence).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py): `.pg-claim` wraps the claim
-page's split (ledger and main column), `.pg-evidence` the evidence item page.
+page, `.pg-evidence` the evidence item page.
 
-The claim reads like the site's walk panel (site/index.html `.walk`): the claim, its rows of
-facts each with one tag and one small detail line, and one status. Forms sit flat inside their
-card (no box in a box), with the reason field and its buttons on one line. Settled evidence,
-the rules' working, the other explanations and the secondary forms fold; every word stays.
+The claim page is the Case file split (the approved mockup): the argument on the left, the
+evidence on the right.
+- Left: a top row (All claims, the claim before and after with "C16 of 23", the next claim that
+  needs the expert), where the claim is in the document, the claim as the serif headline, the
+  verdict card (the stamp, the reason, each limit), then "What has to be true": one row per
+  assumption with its full wording, a mark, its state in words and what waits there. Under it:
+  the items already decided, one card per record, then every other section as one card of
+  labeled folds.
+- Right: the evidence viewer, a card as tall as the window that stays put while the left side
+  scrolls. One item shows at a time: its thread and file, "1 of N", its stance and review state;
+  the record in its conversation; its tier and place in the file; and the docked review bar
+  with the part it is judged for, the reason field, Accept and Dismiss.
 
-The look is the Case file skin (ui/theme.py) on the same layout: the claim's text is the serif
-headline, the verdict is a stamp-sized pill, each evidence item is a white card, and the
-conversation inside it runs edge to edge so the record under review sits on its accent band.
+No script. Every item is in the page with a radio input before it, and the stylesheet shows only
+the item whose radio is checked; the arrows, "Next item" and the "Item N" labels are <label>s for
+those radios. With no stylesheet every item shows, stacked. The row of "What has to be true"
+that owns the item on display takes the accent bar: its span.own carries the row's number (p3)
+and the item's radio carries the same, and the rules at the end of this module pair them, up to
+PARTS rows and ITEMS items (past that the bar and the picked label's fill are left out; the
+card's "Judged for" line always names the part in words).
+
+`.pg-claim` is `display: contents`, so its three blocks sit on the page's own grid: the banners
+the page starts with stay in the left column, and the viewer starts level with the first of them.
+Under 900px the page is one column: the top row, the claim, the verdict, the checklist, then the
+viewer with the review bar at the end of each item's card, then the rest.
 """
 
+PARTS = 12  # rows of "What has to be true" that can take the accent bar
+ITEMS = 16  # items whose "Item N" label shows which one is on display
+
+
+def _paired() -> str:
+    """The rules that pair a checked item's radio with its part's row and its own label."""
+    own = ",\n".join(f".pg-claim:has(.vpick.p{n}:checked) .own.p{n}" for n in range(1, PARTS + 1))
+    pick = ",\n".join(f".pg-claim:has(.vpick.i{n}:checked) .pick.i{n}" for n in range(1, ITEMS + 1))
+    arrow = ",\n".join(
+        f".pg-claim:has(.vpick.i{n}:checked) .pick.i{n} svg" for n in range(1, ITEMS + 1)
+    )
+    return (
+        f"{own} {{ background: var(--accent); }}\n"
+        f"{pick} {{ background: var(--accent-wash); border-color: var(--accent); }}\n"
+        f"{arrow} {{ display: block; }}\n"
+    )
+
+
 CSS = """
-/* ---- one claim: the ledger beside a readable main column. The order is the reading order:
-   the claim as the page's serif headline, its verdict as a stamp, why, then what has to be
-   true, then the evidence. Hairlines part the sections; each evidence item is a card. */
-.split { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: var(--s7);
-  align-items: start; }
-aside.side { position: sticky; top: calc(var(--top) + var(--s5));
-  max-height: calc(100vh - var(--top) - var(--s7)); overflow-y: auto; scrollbar-width: thin;
-  border-radius: var(--radius-l); }
-aside.side .ledger .row { padding: var(--s3); }
-aside.side .ledger .text { font-size: var(--t1); line-height: var(--l1); color: var(--muted);
-  margin-top: var(--s1); display: -webkit-box; -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical; overflow: hidden; }
-aside.side .ledger .verdict { font-weight: 400; }
-/* the open claim: the accent wash, and an accent edge, because the wash alone is fainter than
-   the hover fill on the rows beside it */
-aside.side .ledger li.on { background: var(--accent-wash); }
-aside.side .ledger li.on::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0;
-  width: 3px; background: var(--accent); }
-aside.side .ledger li.on .text { color: var(--ink); }
-.pg-claim .claim-main { min-width: 0; max-width: 820px; }
-.pg-claim .claim-head { display: flex; justify-content: space-between; align-items: baseline;
-  gap: var(--s3); flex-wrap: wrap; }
-.pg-claim .claim-head h1 { font: 600 var(--t1)/var(--l1) var(--sans); margin: 0; }
-.pg-claim .claim-head h1 .muted { font-weight: 400; }
+/* ---- one claim: the argument beside its evidence. The page's own grid holds the banners and
+   the argument in the left column and the viewer in the right, from the first row down. */
+main:has(> .pg-claim) { display: grid; align-content: start; column-gap: var(--s7);
+  grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); max-width: 1560px;
+  padding-top: var(--s5); }
+main:has(> .pg-claim) > * { grid-column: 1; }
+.pg-claim { display: contents; }
+.pg-claim > .c-head, .pg-claim > .c-rest { grid-column: 1; min-width: 0; }
+.pg-claim > .viewer { grid-column: 2; grid-row: 1 / span 40; align-self: start; min-width: 0;
+  position: sticky; top: calc(var(--top) + var(--s4));
+  max-height: calc(100vh - var(--top) - var(--s6)); overflow-y: auto; scrollbar-width: thin; }
+.pg-claim > .viewer.fill { height: calc(100vh - var(--top) - var(--s6)); overflow: visible; }
+
+/* the top row: back to the list, the claim before and after, the next one that needs you */
+.pg-claim .crumbs { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s2) var(--s4); margin: 0 calc(-1 * var(--s2));
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-claim a.back, .pg-claim a.nextup { display: inline-flex; align-items: center;
+  gap: var(--s2); height: 32px; padding: 0 var(--s2); border-radius: var(--radius);
+  color: var(--muted); text-decoration: none; white-space: nowrap; }
+.pg-claim a.back:hover, .pg-claim a.nextup:hover { background: var(--sunk);
+  color: var(--ink); }
+.pg-claim .crumbs .pager { margin: 0 var(--s2) 0 auto; }
+.pg-claim .pager { flex: none; display: inline-flex; align-items: center; gap: var(--s1);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-claim .pager .arr { display: grid; place-items: center; width: 28px; height: 28px;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow-1); color: var(--ink);
+  cursor: pointer; }
+.pg-claim .pager .arr:hover { background: var(--well); }
+.pg-claim .pager .arr.off { background: var(--well); border-color: var(--line);
+  box-shadow: none; color: var(--muted); cursor: default; }
+.pg-claim .pager .arr.off svg { stroke: var(--line-strong); }
+.pg-claim .pager .pos { padding: 0 var(--s2); color: var(--ink);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pg-claim p.next { display: flex; justify-content: flex-end; max-width: none;
+  margin: var(--s5) 0 0; font: 500 var(--t1)/var(--l1) var(--sans); }
+
+/* the claim: where it is in the document, then its words as the page's headline */
+.pg-claim p.loc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2);
+  max-width: none; margin: var(--s5) 0 0; font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+.pg-claim p.loc span + span::before { content: "\\00B7"; margin-right: var(--s2); }
+h1.claimtext { margin: var(--s2) 0 0; text-wrap: pretty; overflow-wrap: break-word; }
 blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; padding: 0;
   margin: var(--s2) 0 var(--s5); max-width: 24em; text-wrap: pretty; }
 
-/* the verdict: the page's answer, as a stamp: the shared verdict pill (ui/theme.py) at the
-   serif's size. It follows the mark as every pill does: tinted with its finding's wash where
-   the mark is solid (support the expert confirmed, contradicted), an edge in the finding's
-   color where the mark is a ring, neutral for unproven, and plain white for support that
-   rests on the AI reviewer and for a Supported verdict that has not earned its green (no
-   v-earned: something changed after the run). */
-.pg-claim #verdict { margin: 0 0 var(--s5); }
-.pg-claim .vhead { margin: 0 0 var(--s3); }
-.pg-claim .vhead h2 { position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap; margin: 0; }
-.pg-claim #verdict .vhead .verdict { font: 400 var(--t4)/var(--l4) var(--serif);
-  gap: var(--s3); white-space: normal; min-height: 48px;
-  padding: var(--s2) var(--s5) var(--s2) var(--s4); border-radius: var(--radius-l);
+/* the verdict card: the stamp (the shared verdict pill, ui/theme.py, at the serif's size, so
+   it keeps every pill's meaning: tinted where the mark is solid, an edge in the finding's
+   color where it is a ring, and never green without v-earned), each limit, the reason */
+.pg-claim .vcard { margin: var(--s5) 0 0; padding: var(--s4) var(--s5);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
   box-shadow: var(--shadow-1); }
-.pg-claim #verdict .vhead .verdict::before { width: var(--s3); height: var(--s3); }
-.pg-claim ul.needs { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+.pg-claim .vcard > :last-child { margin-bottom: 0; }
+.pg-claim .vhead { display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: var(--s3) var(--s4); margin: 0 0 var(--s3); }
+.pg-claim .vhead .verdict { font: 400 var(--t4)/var(--l4) var(--serif); gap: var(--s3);
+  white-space: normal; min-height: 48px; padding: var(--s2) var(--s5) var(--s2) var(--s4);
+  border-radius: var(--radius-l); outline: 1px solid var(--line-strong);
+  outline-offset: -5px; }
+.pg-claim .vhead .verdict::before { width: var(--s4); height: var(--s4); }
+.pg-claim .vhead .verdict.v-unp { background: var(--surface); border-color: var(--ink); }
+.pg-claim .vhead .verdict.v-unp::before { border-color: var(--ink); }
+.pg-claim details.limit { margin: 0; }
+.pg-claim details.limit > summary { display: inline-flex; align-items: center;
+  gap: var(--s1); min-height: 28px; margin: 0; padding: 0 var(--s2);
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); white-space: nowrap; }
+.pg-claim details.limit > summary::before { content: none; }
+.pg-claim details.limit > summary:hover { background: var(--well); color: var(--ink); }
+.pg-claim details.limit > summary svg { width: 14px; height: 14px; }
+.pg-claim details.limit[open] { flex-basis: 100%; }
+.pg-claim .limit-body { margin: var(--s2) 0 0; padding: var(--s3) var(--s4);
+  background: var(--well); border-radius: var(--radius); }
+.pg-claim .limit-body p { margin: 0 0 var(--s1); max-width: none; font-size: var(--t1);
+  line-height: var(--l1); }
+.pg-claim .limit-body strong { font-weight: 600; }
+.pg-claim ul.needs { list-style: none; margin: 0 0 var(--s2); padding: 0; }
 .pg-claim ul.needs li { margin: 0 0 var(--s1); }
-.pg-claim #verdict .gap, .pg-claim #verdict .gap-detail { margin: var(--s2) 0;
-  font-size: var(--t1); line-height: var(--l1); color: var(--muted); overflow-wrap: anywhere; }
-.pg-claim #verdict .gap b { color: var(--ink); margin-right: var(--s2); }
-.pg-claim ol.cited { margin: var(--s1) 0 var(--s4); }
-.pg-claim #verdict details.fmt p.format-notice { margin-left: var(--s4); }
-.pg-claim #verdict details.fmt > summary strong { font-weight: 400; }
-.pg-claim #verdict ul.why-lines { margin: var(--s2) 0 0; padding: 0; list-style: none; }
-.pg-claim #verdict ul.why-lines li { margin: 0 0 var(--s1); }
-.pg-claim #verdict details.why-tech { margin: var(--s2) 0 0 var(--s4); }
-.pg-claim #verdict details.why-tech > summary, .pg-claim #verdict details.why-tech ul,
-.pg-claim #verdict details.why-tech p { font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); overflow-wrap: break-word; }
-.pg-claim p.signoff { margin: var(--s3) 0 0; }
-.pg-claim #verdict > .in.vacts { display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: var(--s2) var(--s5); margin-top: var(--s4); padding-top: var(--s3);
-  border-top: 1px solid var(--line); }
-.pg-claim .vacts > details { margin: 0; }
-.pg-claim .vacts > details[open] { flex-basis: 100%; }
-.pg-claim .vacts > details.flag > summary { color: var(--muted); }
-.pg-claim .vacts form.box + form.box { margin-top: var(--s4); padding-top: var(--s4);
-  border-top: 1px solid var(--line); }
-.pg-claim .vacts details > p.muted { margin: var(--s3) 0 0; font-size: var(--t1);
+.pg-claim .vcard .gap { margin: 0 0 var(--s2); overflow-wrap: anywhere; }
+.pg-claim .vcard .gap b { display: block; font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+.pg-claim .vcard .gap-detail { margin: 0 0 var(--s2); max-width: none; font-size: var(--t1);
+  line-height: var(--l1); color: var(--muted); overflow-wrap: anywhere; }
+.pg-claim .vcard .gap-detail b { color: var(--ink); margin-right: var(--s1); }
+.pg-claim .vcard p.format-notice { max-width: none; }
+.pg-claim .vcard details.fmt { margin: 0 0 var(--s2); }
+.pg-claim .vcard details.fmt > summary strong { font-weight: 400; }
+.pg-claim .vcard p.warn { margin: 0 0 var(--s2); }
+.pg-claim .vcard .why { margin: 0 0 var(--s2); }
+.pg-claim .vcard ul.why-lines { margin: 0; padding: 0; list-style: none; }
+.pg-claim .vcard ul.why-lines li { margin: 0 0 var(--s2); max-width: none; }
+.pg-claim .vcard details.why-tech { margin: var(--s1) 0; }
+.pg-claim .vcard details.why-tech > summary { font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.pg-claim .vcard details.why-tech > summary:hover { color: var(--ink); }
+.pg-claim .vcard details.why-tech ul.why-lines li { font-size: var(--t1);
+  line-height: var(--l1); overflow-wrap: break-word; }
+.pg-claim p.signoff { margin: var(--s3) 0 0; padding-top: var(--s3);
+  border-top: 1px solid var(--line); max-width: none; }
+
+/* a section's heading with its count beside it */
+.pg-claim .h2row { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--s1) var(--s4); margin: var(--s6) 0 var(--s3); }
+.pg-claim .h2row h2, .pg-claim .more-about h2, .pg-claim h2.v-h {
+  font: 600 var(--t2)/var(--l2) var(--sans); margin: 0; }
+.pg-claim .more-about h2 { margin: var(--s6) 0 var(--s3); }
+.pg-claim .h2row .tally, .pg-claim .h2row .meta { display: inline-flex; flex-wrap: wrap;
+  gap: 0 var(--s2); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-claim .tally span + span::before { content: "\\00B7"; margin-right: var(--s2); }
+
+/* what has to be true: one card, a row per part of the claim. The part's full wording, then
+   its state in words with what waits there, then its kind. The mark is a plain list mark for
+   "Records found", a tick only at the confirmed tier (an expert accepted the evidence), a
+   dashed ring for what is not established and a signal mark for what the records contradict. */
+.pg-claim .truths > p { margin: 0 0 var(--s3); max-width: none; }
+.pg-claim .checklist { list-style: none; margin: 0; padding: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-1); }
+/* ">": the row's own rules, never the records drawn under it (asm-ev) */
+.pg-claim .checklist > li { position: relative; display: grid; align-items: center;
+  grid-template-columns: 24px auto minmax(0, 1fr); gap: var(--s1) var(--s3); margin: 0;
+  max-width: none; padding: var(--s3) var(--s4) var(--s3) var(--s5);
+  border-bottom: 1px solid var(--line); }
+.pg-claim .checklist > li:last-child { border-bottom: 0; }
+.pg-claim .checklist > li > .own { position: absolute; top: 0; bottom: 0; left: 0;
+  width: 3px; }
+.pg-claim .checklist > li > .st { grid-column: 1; grid-row: 1 / span 3; align-self: start;
+  display: grid; place-items: center; height: var(--l2); color: var(--muted); }
+.pg-claim .checklist > li > .st svg { width: 20px; height: 20px; }
+.pg-claim .checklist > li.no > .st svg, .pg-claim .checklist > li.na > .st svg {
+  stroke-dasharray: 3.2 3.4; }
+.pg-claim .checklist > li.con > .st { color: var(--signal); }
+.pg-claim .checklist > li.ok.unopposed[data-tier=confirmed] > .st { color: var(--ink); }
+.pg-claim .checklist > li > .ttl { grid-column: 2 / -1; text-wrap: pretty;
+  overflow-wrap: anywhere; }
+.pg-claim .checklist > li:has(> .counts .b-todo) > .ttl { font-weight: 600; }
+.pg-claim .checklist > li > .said { grid-column: 2; font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+/* "Records found" is muted words beside a list mark: it says the records were found, not that
+   the part is proven. It is green only where an expert accepted the evidence (the confirmed
+   tier), and only on a row the page marks unopposed (_must_be_true in ui/pages.py): the rules
+   cover an assumption whatever stands against it, so a covered one with a failed check or a
+   contradicting or complicating record no expert dismissed stays as it is. */
+.pg-claim .checklist > li.ok.unopposed[data-tier=confirmed] > .said { color: var(--support);
+  font-weight: 600; }
+.pg-claim .checklist > li.con > .said { color: var(--signal); font-weight: 600; }
+.pg-claim .checklist > li > .counts { grid-column: 3; display: inline-flex; flex-wrap: wrap;
+  align-items: center; gap: var(--s1) var(--s2); }
+.pg-claim .checklist a.done { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
+  text-decoration-color: var(--line-strong); }
+.pg-claim .checklist a.done:hover { color: var(--ink); }
+.pg-claim .checklist > li > .meta { grid-column: 2 / -1; }
+.pg-claim .checklist > li > .picks { grid-column: 2 / -1; display: flex; flex-wrap: wrap;
+  gap: var(--s2); margin: var(--s2) 0 var(--s1); }
+.pg-claim .pick { display: inline-flex; align-items: center; gap: var(--s2); height: 32px;
+  padding: 0 var(--s3); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow-1);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--ink); cursor: pointer; }
+.pg-claim .pick:hover { background: var(--well); }
+.pg-claim .pick::before { content: ""; width: var(--dot); height: var(--dot);
+  border-radius: 50%; border: 2px solid var(--accent); }
+.pg-claim .pick svg { display: none; width: 14px; height: 14px; color: var(--accent); }
+.pg-claim .checklist > li > .asm-ev { grid-column: 1 / -1; min-width: 0; overflow-x: auto; }
+.pg-claim .golabel { color: var(--accent); cursor: pointer;
+  text-decoration: underline 1px var(--accent-line); text-underline-offset: 0.2em; }
+.pg-claim .c-rest > p.cited-note { margin: var(--s3) 0 0; }
+
+/* chips on this page: what waits on you is the accent wash; the AI reviewer's and counsel's
+   sorting keep a dashed edge of their own, never the confirmed look */
+.pg-claim .badge + .badge { margin-left: 0; }
+.pg-claim .badge.b-todo { background: var(--accent-wash); border-color: var(--accent-line);
+  color: var(--ink); }
+.pg-claim .badge.b-todo::before { content: ""; width: var(--dot); height: var(--dot);
+  border-radius: 50%; border: 2px solid var(--accent); }
+.pg-claim .badge.b-ai, .pg-claim .badge.b-counsel { border-style: dashed; }
+.pg-claim .badge.b-decided { color: var(--ink); font-weight: 600; }
+
+/* ---- the evidence viewer: one card, one item at a time */
+.pg-claim .v-card { position: relative; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-3); overflow: hidden; }
+.pg-claim .viewer.fill .v-card { height: 100%; }
+.pg-claim input.vpick { position: absolute; top: 0; left: 0; width: 1px; height: 1px;
+  margin: 0; border: 0; opacity: 0; pointer-events: none; }
+.pg-claim .v-item { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pg-claim .vpick:not(:checked) + .v-item { display: none; }
+.pg-claim .vpick:focus-visible + .v-item .pager { outline: 2px solid var(--accent);
+  outline-offset: 2px; border-radius: var(--radius); }
+.pg-claim .v-head { flex: none; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s2) var(--s3); padding: var(--s3) var(--s4) var(--s3) var(--s5);
+  border-bottom: 1px solid var(--line); }
+.pg-claim .v-title { flex: 1 1 auto; display: flex; align-items: center; gap: var(--s3);
+  min-width: 0; }
+.pg-claim .v-title .app { flex: none; display: grid; place-items: center; width: 36px;
+  height: 36px; background: var(--well); border: 1px solid var(--line);
+  border-radius: var(--radius); color: var(--muted); }
+.pg-claim .v-title b { display: block; font: 600 var(--t2)/var(--l2) var(--sans);
+  overflow-wrap: anywhere; }
+.pg-claim .v-title .sub { display: flex; flex-wrap: wrap; gap: 0 var(--s2);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-claim .v-title .sub span + span::before { content: "\\00B7"; margin-right: var(--s2); }
+.pg-claim .v-lab { display: inline-flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s1); }
+.pg-claim .v-lab .badge { white-space: normal; }
+
+/* the record in its conversation: every message says who, which way and when */
+.pg-claim .v-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex;
+  flex-direction: column; padding: var(--s4) 0; scrollbar-width: thin; }
+.pg-claim a.earlier { flex: none; align-self: center; display: inline-flex;
+  align-items: center; gap: var(--s2); height: 28px; margin: 0 0 var(--s3);
+  padding: 0 var(--s3); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-pill); box-shadow: var(--shadow-1);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); text-decoration: none; }
+.pg-claim a.earlier:hover { background: var(--well); color: var(--ink); }
+.pg-claim a.earlier svg { width: 14px; height: 14px; }
+.pg-claim ol.msgs { list-style: none; display: flex; flex-direction: column; gap: var(--s3);
+  margin: 0; padding: 0; }
+.pg-claim .msgs .msg { margin: 0; max-width: none; padding: var(--s1) var(--s5);
+  border-radius: 0; }
+.pg-claim .msgs .msg.target { padding: var(--s4) var(--s5); }
+.pg-claim .msgs .who2 { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s1) var(--s2); font-weight: 400; }
+.pg-claim .msgs .msg.out .who2 { justify-content: flex-end; }
+.pg-claim .msgs .own { padding: 0 var(--s2); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill); }
+.pg-claim .msgs .way { display: inline-flex; align-items: center; gap: var(--s1);
+  color: var(--muted); }
+.pg-claim .msgs .way svg, .pg-claim .msgs .cited svg { width: 14px; height: 14px; }
+.pg-claim .msgs .cited { gap: var(--s1); }
+.pg-claim .msgs .t { color: var(--ink); }
+.pg-claim .v-thread p.quoted, .pg-claim .v-thread:not(.solo) > p.ev-rec {
+  margin: var(--s3) var(--s5) 0; font-size: var(--t1);
+  line-height: var(--l1); }
+/* a record with no conversation around it (a contact, a call, a lone message): its words on a
+   quiet block, then who, when and where */
+.pg-claim .v-thread.solo { padding: var(--s5); gap: var(--s2); }
+.pg-claim blockquote.v-quote { margin: 0; padding: var(--s3) var(--s4); border: 0;
+  background: var(--well); border-radius: var(--radius-l); max-width: none;
+  overflow-wrap: anywhere; }
+.pg-claim .v-thread.solo p { margin: 0; max-width: none; font-size: var(--t1);
   line-height: var(--l1); }
 
-/* where the claim comes from: the printed paragraph and the selection notes, as small lines */
-.pg-claim .claim-src { display: grid; gap: var(--s2); margin: 0 0 var(--s5); }
-.pg-claim .claim-src details { margin: 0; }
-.pg-claim .claim-src details > summary, .pg-claim .claim-src p.caution { color: var(--muted);
+/* the record's facts: its tier, its place in the file, the values as exported */
+.pg-claim .v-facts { flex: none; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s1) var(--s3); max-height: 45%; overflow-y: auto;
+  padding: var(--s2) var(--s4) var(--s2) var(--s5); border-top: 1px solid var(--line);
+  font-size: var(--t1); line-height: var(--l1); scrollbar-width: thin; }
+.pg-claim .v-src { display: inline-flex; flex-wrap: wrap; align-items: center;
+  gap: 0 var(--s2); }
+.pg-claim .v-src svg { width: 14px; height: 14px; color: var(--muted); }
+.pg-claim .v-src span + span::before { content: "\\203A"; margin-right: var(--s2);
+  color: var(--muted); }
+.pg-claim .v-facts > details { margin: 0; }
+.pg-claim .v-facts > details.more { margin-left: auto; }
+.pg-claim .v-facts > details[open] { flex-basis: 100%; margin-left: 0; }
+.pg-claim .v-facts summary { color: var(--muted); }
+.pg-claim .v-facts summary:hover { color: var(--ink); }
+.pg-claim .v-facts details p { margin: var(--s1) 0; max-width: 80ch; }
+.pg-claim .v-held { flex: none; padding: var(--s2) var(--s5); border-top: 1px solid var(--line);
   font-size: var(--t1); line-height: var(--l1); }
-.pg-claim .claim-src p.caution { margin: 0; padding: 0; border: 0; background: transparent; }
+.pg-claim .v-held p { margin: 0 0 var(--s1); }
 
-/* what has to be true: one row per part of the claim, its state at the right */
-.pg-claim .truths .checklist { list-style: none; padding: 0; margin: 0;
-  border-top: 1px solid var(--line); }
-/* ">": the row's own rules, never the evidence drawn under it (asm-ev) */
-.pg-claim .checklist > li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 var(--s4); align-items: baseline; margin: 0; max-width: none; padding: var(--s4) 0;
-  border-bottom: 1px solid var(--line); }
-.pg-claim .checklist > li > .mark { display: none; }
-.pg-claim .checklist > li > div > .meta { margin-top: var(--s1); }
-.pg-claim .checklist > li > .said { font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); white-space: nowrap; }
-/* "Records found" keeps the look it had before color: ink and bold, muted at the AI
-   reviewer's tier. It is green only at a tier that earned it: the records themselves
-   (observed, derived), counsel's review or an expert's acceptance, so a new tier is not green
-   by default. And only on a row the page marks unopposed (_must_be_true in ui/pages.py): the
-   rules cover an assumption whatever stands against it, so a covered one with a failed check
-   or a contradicting or complicating record no expert dismissed stays ink. */
-.pg-claim .checklist > li.ok > .said { color: var(--ink); font-weight: 600; }
-.pg-claim .checklist > li.ok[data-tier=ai_reviewed] > .said { color: var(--muted);
-  font-weight: 400; }
-.pg-claim .checklist > li.ok.unopposed[data-tier=observed] > .said,
-.pg-claim .checklist > li.ok.unopposed[data-tier=derived] > .said,
-.pg-claim .checklist > li.ok.unopposed[data-tier=counsel_reviewed] > .said,
-.pg-claim .checklist > li.ok.unopposed[data-tier=confirmed] > .said { color: var(--support); }
-.pg-claim .checklist > li.con > .said { color: var(--signal); font-weight: 600; }
-/* each line's evidence sits under it (claim_page), so the line is written once: indented
-   under its words, the group's name small above its items */
-.pg-claim .checklist > li > .asm-ev { grid-column: 1 / -1; margin: 0 0 0 var(--s4); }
-.pg-claim .checklist .asm-ev h3.ev-group { margin: var(--s3) 0 0; font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-.pg-claim .truths > p { margin: 0 0 var(--s3); }
-.pg-claim .truths + p.cited-note { margin: var(--s3) 0 0; }
+/* the docked review bar: the part the item is judged for, the instruction, then the reason
+   field with Accept and Dismiss, always under the record */
+.pg-claim .v-review { flex: none; padding: var(--s3) var(--s5) var(--s4);
+  border-top: 1px solid var(--line); background: var(--paper); }
+.pg-claim .v-review p { max-width: none; }
+.pg-claim .v-review .for { margin: 0 0 var(--s1); text-wrap: pretty; }
+.pg-claim .v-review .for .lbl { margin-right: var(--s1);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-claim .v-review p.ev-review { margin: 0 0 var(--s1); font-size: var(--t1);
+  line-height: var(--l1); }
+.pg-claim .v-review .hint { margin: 0 0 var(--s2); font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+.pg-claim .v-review .hint:last-child { margin: 0; }
+.pg-claim .v-review .row { display: flex; align-items: center; gap: var(--s2); }
+.pg-claim .v-review .row form.box { flex: 1 1 auto; min-width: 0; margin: 0; }
+.pg-claim .nextitem { flex: none; display: inline-flex; align-items: center; gap: var(--s1);
+  height: var(--control); padding: 0 var(--s2) 0 var(--s3); border-radius: var(--radius);
+  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); white-space: nowrap;
+  cursor: pointer; }
+.pg-claim .nextitem:hover { background: var(--sunk); color: var(--ink); }
+.pg-claim .nextitem svg { width: 14px; height: 14px; }
 
-/* other explanations: one line per lead, the records behind them folded */
-.pg-claim details.alts-fold { margin: var(--s5) 0 var(--s2); }
-.pg-claim details.alts-fold > summary { display: grid;
-  grid-template-columns: auto minmax(0, 1fr); align-items: baseline; }
-.pg-claim details.alts-fold > summary::before { align-self: center; }
-.pg-claim .claim-main details.alts-fold h2 { margin: 0; }
-.pg-claim .alt-titles { grid-column: 2; display: grid; margin: var(--s1) 0 0; }
-.pg-claim .alt-titles span { font: 400 var(--t2)/var(--l2) var(--sans); color: var(--muted); }
-.pg-claim details.alts-fold[open] .alt-titles { display: none; }
+/* nothing waits in the viewer: a line that says so, then what fits (the records a failed
+   check cites, an untested claim's sources and the agent's proposal, the accepted records) */
+.pg-claim .v-empty { display: flex; gap: var(--s3); padding: var(--s4) var(--s5);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-1); }
+.pg-claim .v-empty svg { margin-top: var(--s1); color: var(--muted); }
+.pg-claim .v-empty p { margin: 0 0 var(--s1); max-width: none; }
+.pg-claim .v-empty p:last-child { margin: 0; }
+.pg-claim .v-empty:only-child { padding: var(--s7) var(--s5); justify-content: center;
+  background: transparent; border-style: dashed; border-color: var(--line-strong);
+  box-shadow: none; }
+.pg-claim .v-empty + .v-blocks { margin-top: var(--s3); }
+.pg-claim .v-blocks { margin: 0; padding: var(--s4) var(--s5);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-1); overflow-x: auto; }
+.pg-claim .v-blocks > :first-child { margin-top: 0; }
+.pg-claim .v-blocks > :last-child { margin-bottom: 0; }
+.pg-claim .v-blocks p { max-width: none; }
+.pg-claim .v-blocks table { box-shadow: none; }
+/* the column is narrower than a page: the file's place wraps, so no row runs under the edge */
+.pg-claim .v-blocks table.recs td.src { white-space: normal; }
+.pg-claim .v-blocks table.recs td.what { min-width: 14ch; }
+.pg-claim .v-blocks table.recs th, .pg-claim .v-blocks table.recs td {
+  padding-left: var(--s3); padding-right: var(--s3); }
+.pg-claim .v-blocks section.agent { margin: var(--s4) 0 0; box-shadow: none; }
+.pg-claim h2.v-h { margin: var(--s5) 0 var(--s2); }
+.pg-claim h2.v-h span { font-weight: 400; color: var(--muted); }
+.pg-claim .viewer:not(.fill) .v-thread { flex: none; overflow: visible; }
+
+/* ---- already decided: one card per record, a row per part it was judged for */
+.pg-claim .d-card { margin: 0 0 var(--s3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+.pg-claim .d-rec { padding: var(--s4) var(--s4) var(--s3); }
+.pg-claim .d-rec p.ev-q { width: fit-content; max-width: 100%; margin: 0 0 var(--s2);
+  padding: var(--s2) var(--s4); background: var(--well); border-radius: var(--radius-l);
+  overflow-wrap: anywhere; }
+.pg-claim .d-rec.msg p.ev-q { border-radius: var(--radius-xl);
+  border-bottom-left-radius: var(--radius-s); }
+.pg-claim .d-rec.msg.out p.ev-q { margin-left: auto; background: var(--ink);
+  color: var(--surface); font-weight: 500; border-bottom-left-radius: var(--radius-xl);
+  border-bottom-right-radius: var(--radius-s); }
+.pg-claim .d-rec.msg.out p.ev-rec { text-align: right; }
+.pg-claim .d-rec details.ev-thread { margin: var(--s2) 0 0; }
+.pg-claim .d-rec details.ev-thread > summary { font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.pg-claim .d-rec details.ev-thread .msg { padding-left: 0; padding-right: 0; }
+.pg-claim .d-rec details.ev-thread .msg.target { padding: var(--s3); }
+.pg-claim .d-rows { list-style: none; margin: 0; padding: 0; }
+.pg-claim .d-rows > li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start; gap: var(--s2) var(--s3); margin: 0; max-width: none;
+  padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+.pg-claim .d-rows .n { display: grid; place-items: center; width: 20px; height: 20px;
+  background: var(--sunk); border-radius: 50%; font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+.pg-claim .d-rows .nm { text-wrap: pretty; overflow-wrap: anywhere; }
+.pg-claim .d-rows .tags { display: inline-flex; flex-wrap: wrap; justify-content: flex-end;
+  gap: var(--s1); }
+.pg-claim .d-rows > li > p, .pg-claim .d-rows > li > .v-held,
+.pg-claim .d-rows > li > details { grid-column: 2 / -1; margin: 0; }
+.pg-claim .d-rows > li > .v-held { padding: 0; border: 0; }
+.pg-claim details.why > summary { display: flex; align-items: center; gap: var(--s2);
+  width: auto; margin: 0; padding: var(--s1) 0; font: 500 var(--t1)/var(--l1) var(--sans);
+  color: var(--muted); }
+.pg-claim details.why > summary::before { content: none; }
+.pg-claim details.why > summary:hover { background: transparent; color: var(--ink); }
+.pg-claim details.why > summary > svg { width: 14px; height: 14px; }
+.pg-claim details.why .tog { margin-left: auto; padding-left: var(--s3); display: inline-flex;
+  align-items: center; gap: var(--s1); white-space: nowrap; }
+.pg-claim details.why .tog svg { width: 14px; height: 14px; }
+.pg-claim details.why p { margin: var(--s1) 0; font-size: var(--t1); line-height: var(--l1);
+  max-width: 80ch; overflow-wrap: anywhere; }
+.pg-claim details.why p.reason { margin: var(--s2) 0; font-size: var(--t2);
+  line-height: var(--l2); }
+.pg-claim p.ev-sub { margin: var(--s4) 0 var(--s1); color: var(--ink); font-weight: 600;
+  font-size: var(--t1); line-height: var(--l1); }
+.pg-claim .body > p.ev-sub:first-child { margin-top: 0; }
+
+/* ---- more about this claim: one card of labeled folds */
+.pg-claim .folds { background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+.pg-claim .fold { margin: 0; border-bottom: 1px solid var(--line); }
+.pg-claim .fold:last-child { border-bottom: 0; }
+.pg-claim .fold > summary { display: flex; align-items: center; gap: var(--s3); width: auto;
+  margin: 0; padding: var(--s3) var(--s4); border-radius: 0; }
+.pg-claim .fold:first-child > summary { border-radius: var(--radius-l) var(--radius-l) 0 0; }
+.pg-claim .fold:last-child:not([open]) > summary {
+  border-radius: 0 0 var(--radius-l) var(--radius-l); }
+.pg-claim .fold > summary::before { content: none; }
+.pg-claim .fold > summary:hover { background: var(--paper); }
+.pg-claim .fold > summary > span { flex: 1; min-width: 0; text-wrap: pretty; }
+.pg-claim .fold > summary > svg { color: var(--muted); }
+.pg-claim .fold > .body { padding: 0 var(--s4) var(--s4) var(--s7); overflow-x: auto; }
+.pg-claim .fold > .body > :first-child { margin-top: 0; }
+.pg-claim .fold > .body > :last-child { margin-bottom: 0; }
+.pg-claim .fold > .body p, .pg-claim .fold > .body li { max-width: 80ch; }
+.pg-claim .fold > .body > blockquote { font: 400 var(--t4)/var(--l4) var(--serif);
+  margin: 0; }
+.pg-claim .fold > .body p.caution { margin: 0 0 var(--s2); padding: 0; border: 0;
+  background: transparent; }
+.pg-claim .fold > .body > ul { font-size: var(--t1); line-height: var(--l1); }
+.pg-claim #irrelevant li { margin: 0 0 var(--s2); }
+.pg-claim .fold form.box + form.box, .pg-claim .fold form.box + p.ev-sub {
+  margin-top: var(--s4); }
+.pg-claim .fold table { box-shadow: none; }
+.pg-claim details.limit > summary svg, .pg-claim details.why .tog svg,
+.pg-claim .fold > summary > svg:last-child { transition: transform 0.15s var(--ease); }
+.pg-claim details.limit[open] > summary svg:last-child,
+.pg-claim details.why[open] .tog svg,
+.pg-claim .fold[open] > summary > svg:last-child { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .pg-claim details.limit > summary svg, .pg-claim details.why .tog svg,
+  .pg-claim .fold > summary > svg:last-child { transition: none; }
+}
+
+/* other explanations: one block per lead, the records behind it */
 .alts { margin: var(--s1) 0 0; }
 .alt { border-top: 1px solid var(--line); padding: var(--s3) 0; }
 .alt h3, .alt h4 { margin: var(--s1) 0; }
@@ -138,14 +457,16 @@ blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; pa
 .alt .fam, .alt .meta, .alt .searched { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); overflow-wrap: anywhere; }
 .alt ul { margin: var(--s1) 0; }
-
-/* the evidence: each group a small heading, each item under the assumption it bears on */
-.pg-claim h3.ev-group { margin: var(--s6) 0 0; }
+/* the records a failed check cites, and an untested claim's sources */
+.pg-claim h3.ev-group { margin: var(--s4) 0 var(--s1); }
 .pg-claim h3.ev-group span { font-weight: 400; color: var(--muted); }
 .pg-claim p.warn strong { font-weight: 600; }
 .pg-claim .holdings p { margin: 0 0 var(--s1); }
 .pg-claim .holdings ul { margin: 0 0 var(--s4); }
 .pg-claim .holdings li { overflow-wrap: anywhere; }
+.pg-claim ol.cited { margin: var(--s1) 0 var(--s4); }
+.pg-claim .c-rest > h2 { font: 600 var(--t2)/var(--l2) var(--sans);
+  margin: var(--s6) 0 var(--s3); }
 
 /* one piece of evidence, a card (ui/theme.py .item): how it bears and where it comes from,
    the record, then the decision. Its conversation runs to the card's edges, so the record
@@ -162,7 +483,7 @@ blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; pa
 p.ev-same, p.ev-rec { margin: var(--s1) 0 0; max-width: 80ch; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); overflow-wrap: anywhere; }
 p.ev-rec { max-width: none; }
-.ev-foot .ev-asx, .ev-row .ev-asx { font-weight: 600; }
+.ev-asx { font-weight: 600; }
 p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .ev-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5);
   margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1); }
@@ -170,39 +491,8 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .ev-foot > details[open] { flex-basis: 100%; }
 .ev-foot summary { color: var(--muted); }
 .ev-foot summary:hover { color: var(--ink); }
-.ev-foot details p, .ev-row details.ev-detail p { margin: var(--s1) 0; }
+.ev-foot details p { margin: var(--s1) 0; }
 .ev-foot .ev-around { margin-left: auto; }
-
-/* a decided item as one row: its stance and tier on the left, the quote and the record line
-   beside them, everything else in one Details fold under the quote */
-.pg-claim .item:has(> .ev-row) { padding: var(--s3) var(--s5); }
-.pg-claim .ev-row { display: grid; grid-template-columns: 14rem minmax(0, 1fr);
-  gap: 0 var(--s4); }
-.ev-row .ev-tags { flex-direction: column; align-items: flex-start; gap: var(--s1); margin: 0; }
-.ev-row .badge.b-dismissed { color: var(--ink); font-weight: 600; }
-.ev-row .ev-body { min-width: 0; }
-.ev-row p.ev-q { margin: 0; max-width: 72ch; }
-.ev-row p.ev-rec { margin: var(--s1) 0 0; }
-.ev-row p.ev-review { margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1); }
-.ev-row details.ev-detail { margin: var(--s2) 0 0; }
-.ev-row details.ev-detail > summary { color: var(--muted); font-size: var(--t1);
-  line-height: var(--l1); }
-.ev-row details.ev-detail > summary:hover { color: var(--ink); }
-.ev-row details.ev-detail[open] { padding: 0 0 var(--s2) var(--s4); }
-/* the fold's content is indented, not its summary, so the label stays under the pointer */
-.ev-row details.ev-detail[open] > summary { margin-left: calc(-1 * var(--s4)); }
-.ev-row details.ev-detail p { font-size: var(--t1); line-height: var(--l1); max-width: 80ch; }
-.ev-row details.ev-detail p.ev-sub { margin: var(--s4) 0 var(--s1); color: var(--ink);
-  font-weight: 600; }
-.ev-row .ev-same { color: var(--muted); }
-.pg-claim p.ev-said { margin: var(--s3) 0 0; max-width: none; font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-.pg-claim p.ev-said strong { color: var(--ink); }
-@media (max-width: 600px) {
-  .pg-claim .ev-row { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
-  .ev-row .ev-tags { flex-direction: row; flex-wrap: wrap; align-items: center; }
-}
-
 /* a decision's form: the reason field and its buttons on one line */
 .pg-claim form.box, .pg-evidence form.box { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2); margin: var(--s2) 0 0; }
@@ -215,57 +505,17 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .pg-evidence form.box > .muted, .pg-evidence form.box > p { flex: 1 1 100%; margin: 0;
   font-size: var(--t1); line-height: var(--l1); }
 .pg-claim form.box button + .muted, .pg-evidence form.box button + .muted { flex: 1 1 200px; }
-
 /* the agent's proposal */
-.pg-claim .claim-main section.agent h2 { display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: var(--s1) var(--s3); margin: 0 0 var(--s2); }
+.pg-claim section.agent h2 { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: var(--s1) var(--s3); margin: 0 0 var(--s2); font: 600 var(--t2)/var(--l2) var(--sans); }
 .pg-claim section.agent ul.proposed li { margin: 0 0 var(--s3); }
 
-/* the rest of the claim, folded: irrelevant records, the rules' working, a missed record */
-.pg-claim .claim-more { display: grid; gap: var(--s2); margin: var(--s6) 0 0;
-  padding-top: var(--s4); border-top: 1px solid var(--line); }
-.pg-claim .claim-more:empty { display: none; }
-.pg-claim .claim-more > details { margin: 0; }
-.pg-claim .claim-more > details > summary { color: var(--muted); }
-.pg-claim .claim-more > details > summary:hover { color: var(--ink); }
-.pg-claim #irrelevant ul { margin: 0; font-size: var(--t1); line-height: var(--l1); }
-.pg-claim #irrelevant li { margin: 0 0 var(--s2); max-width: 80ch; }
-.pg-claim details.working { overflow-x: auto; }
-
-/* the claim's wording: accept or remove on one line, a new wording folded */
-.pg-claim .claim-main section.wording h2 { margin: var(--s7) 0 var(--s1); }
-.pg-claim form.wording-acts { margin: var(--s2) 0 var(--s3); }
+/* the claim's wording: accept or remove on one line, then a new wording */
+.pg-claim form.wording-acts { margin: 0 0 var(--s3); }
 .pg-claim form.wording-acts.done button[value=accepted] { color: var(--ink);
   background: var(--surface); border-color: var(--line-strong); font-weight: 600; }
 .pg-claim form.wording-acts.done button[value=accepted]:hover { background: var(--well); }
 
-/* the side ledger keeps the open claim in view. A ledger link lands on that claim's row
-   (#lg-<id>), which scrolls the ledger to it, a third of the way down; the window stays at
-   the top of the new claim (the padding below is only set while a ledger row is the target).
-   scroll-initial-target centres the open claim on any load, after a form or from the
-   overview, where the browser supports it (Chrome, Edge). No script: the page's policy
-   forbids it. */
-.pg-claim aside.side .ledger { overflow: clip; } /* not a scroll box, so the aside is "nearest" */
-.pg-claim aside.side .ledger li { scroll-margin-top: 30vh; outline: 0; }
-.pg-claim aside.side .ledger li.on { scroll-initial-target: nearest; scroll-snap-align: center; }
-/* where nothing scrolled the ledger (Safari after a form), the open claim's row still shows:
-   it sticks to the ledger's top or bottom edge until the list is scrolled to it */
-.pg-claim aside.side .ledger li.on { position: sticky; top: 0; bottom: 0; z-index: 1; }
-/* only until the examiner is in a field: Safari keeps a box being typed in inside the padded
-   view, and 100vh of padding leaves no room, so it scrolled the window up at the first key
-   (Arsh, 2026-12-09; packaging/safari_scroll.py step 5). A focused button or fold title lets
-   it go too: Tab from the reason box to Accept would otherwise scroll with the padding back.
-   A focused link keeps it: Chrome focuses a ledger link on click, and the open claim's own row
-   links within the page. */
-html:not(:has(:is(input, textarea, select, button,
-  summary):focus)):has(.pg-claim aside.side .ledger li:target) {
-  scroll-padding-top: 100vh; }
-
-/* the claims before and after this one, at the end of its column */
-.pg-claim nav.prevnext { display: flex; flex-wrap: wrap; justify-content: space-between;
-  gap: var(--s2) var(--s4); margin: var(--s6) 0 0; padding: var(--s3) 0 0;
-  border-top: 1px solid var(--line); }
-.pg-claim nav.prevnext a.next { margin-left: auto; }
 /* ---- one evidence item: its card, then the conversation around it on a card of its own */
 .pg-evidence { max-width: 820px; }
 .pg-evidence > .thread { padding: var(--s4) 0; background: var(--surface);
@@ -274,23 +524,58 @@ html:not(:has(:is(input, textarea, select, button,
   border-radius: 0; }
 .pg-evidence p.ev-of { color: var(--muted); }
 .pg-evidence h2 + p.muted { margin-bottom: var(--s3); }
-
-@media (max-width: 960px) {
-  .split { grid-template-columns: minmax(0, 1fr); gap: var(--s6); }
-  aside.side { position: static; max-height: none; order: 2; }
-  .pg-claim .claim-main { max-width: none; }
-  /* the ledger sits below the claim here: opening a claim stays at the top of the page */
-  .pg-claim aside.side .ledger li { scroll-margin-top: 100000px; }
-  .pg-claim aside.side .ledger li.on { position: relative; }
+/* a laptop's height: the conversation tightens so the whole item still fits the window */
+@media (max-height: 800px) and (min-width: 901px) {
+  .pg-claim .v-thread { padding: var(--s3) 0; }
+  .pg-claim ol.msgs { gap: var(--s2); }
+  .pg-claim a.earlier { margin: 0 0 var(--s2); }
+  .pg-claim .msgs .msg.target { padding: var(--s3) var(--s5); }
+  .pg-claim .v-head { padding: var(--s2) var(--s4) var(--s2) var(--s5); }
+}
+@media (max-width: 1280px) {
+  main:has(> .pg-claim) { column-gap: var(--s6); }
+  .pg-claim .v-lab { order: 2; flex: 1 1 100%; }
+}
+@media (max-width: 1100px) {
+  main:has(> .pg-claim) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--s5); }
+  h1.claimtext { font-size: var(--t5); line-height: var(--l5); }
+}
+/* one column: the top row, the claim, the verdict, the checklist, then the viewer with the
+   review bar at the end of each item's card (never over the record), then the rest */
+@media (max-width: 900px) {
+  main:has(> .pg-claim) { display: block; }
+  .pg-claim > .viewer, .pg-claim > .viewer.fill { position: static; height: auto;
+    max-height: none; overflow: visible; margin: var(--s5) 0 0; }
+  .pg-claim .viewer.fill .v-card { height: auto; }
+  .pg-claim .v-thread { flex: none; overflow: visible; }
+  .pg-claim .v-facts { max-height: none; overflow: visible; }
+  .pg-claim .crumbs .nextup { margin-left: auto; }
 }
 @media (max-width: 600px) {
   blockquote.claimtext { font-size: var(--t4); line-height: var(--l4); }
+  h1.claimtext { font-size: var(--t5); line-height: var(--l5); }
   .item { padding: var(--s3) var(--s4); }
-  .pg-claim .item:has(> .ev-row) { padding: var(--s3) var(--s4); }
   .item .thread { margin: var(--s3) calc(-1 * var(--s4)); }
   .item .thread .msg { padding-left: var(--s3); padding-right: var(--s3); }
-  .pg-claim .checklist > li { grid-template-columns: minmax(0, 1fr); }
-  .pg-claim .checklist > li > .said { justify-self: start; margin-top: var(--s1); }
   .ev-foot .ev-around { margin-left: 0; }
+  .pg-claim .vcard { padding: var(--s4); }
+  .pg-claim .checklist > li { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
+  .pg-claim .v-head { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
+  .pg-claim .v-lab { order: 2; flex: 1 1 100%; }
+  .pg-claim .msgs .msg { padding: var(--s1) var(--s3); }
+  .pg-claim .msgs .msg.target { padding: var(--s3); }
+  .pg-claim .v-facts { padding: var(--s2) var(--s3) var(--s2) var(--s4); }
+  .pg-claim .v-facts > details.more { margin-left: 0; }
+  .pg-claim .v-review { padding: var(--s3) var(--s4) var(--s4); }
+  .pg-claim .v-review .row { flex-wrap: wrap; }
+  .pg-claim .v-review .row form.box { flex: 1 1 100%; }
+  .pg-claim .v-review form.box input[type=text].wide { flex: 1 1 100%; height: 44px; }
+  .pg-claim .v-review form.box button { flex: 1; min-height: 44px; }
+  .pg-claim .nextitem { height: 44px; margin-left: auto; }
+  .pg-claim .d-rows > li { grid-template-columns: 20px minmax(0, 1fr); }
+  .pg-claim .d-rows .tags { grid-column: 2; justify-content: flex-start; }
+  .pg-claim .fold > .body { padding-left: var(--s4); }
+  .pg-claim details.why > summary { flex-wrap: wrap; }
 }
-"""
+""" + _paired()

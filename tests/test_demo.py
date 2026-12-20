@@ -274,19 +274,31 @@ def test_every_claim_page_and_the_report_render(root):
 
 
 def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
-    """C05's two assumptions cite the same message: the screen draws its conversation once and
-    the second item points up, with its own quote, source line, tier and decision form. Sources
-    and the tier read as words on the screen; the exported report keeps its ids."""
+    """C05's two assumptions cite the same message: the viewer holds one item for each, every
+    one in the page with its own conversation, the part it is judged for in full, its source
+    line, tier and decision form, and only the first is on display. Sources and the tier read
+    as words on the screen; the exported report keeps its ids."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    items = re.findall(r"<div class='item' id='([^']+)'>", claim)
-    assert len(items) == 2
-    assert claim.count("<div class='thread mini'>") == 1
-    assert f"<a href='#{items[0]}'>the item above</a>" in claim
+    items = re.findall(r"<article class='v-item' id='([^']+)' aria-label='Item (\d) of 2'>", claim)
+    assert len(items) == 2 and [n for _, n in items] == ["1", "2"]
+    # one radio an item, the first checked: the stylesheet shows that item alone
+    assert claim.count("<input type='radio' class='vpick ") == 2
+    assert claim.count("name='vpick' id='pick-1' checked") == 1
+    assert "id='pick-2' checked" not in claim
+    assert claim.count("<ol class='msgs'>") == 2  # each item shows its record in its thread
+    assert claim.count("<span class='lbl'>Judged for</span>") == 2
+    judged = re.findall(r"<span class='lbl'>Judged for</span> <b>(.*?)</b>", claim)
+    assert len(set(judged)) == 2  # the same message, judged for two parts, each named in full
+    assert (
+        claim.count("Accept if this record supports the part above; Dismiss if it does not.") == 2
+    )
     assert claim.count("value='accepted'") >= 2  # each item keeps its own decision
     assert claim.count("<span class='badge b-open'>supports</span>") == 2
+    assert claim.count("<span class='badge b-todo'>Not reviewed</span>") == 2
+    assert claim.count("<span class='badge b-open'>observed</span>") == 2  # each keeps its tier
     selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
     assert "item1 · Chats, row 948" in selection and "Tier: derived" in selection
     assert "item1 Chats!948</span>" not in selection
@@ -307,9 +319,11 @@ def test_plain_locator_reads_a_sheet_row_and_leaves_other_shapes():
 
 
 def test_screen_names_a_sender_once_per_side(root):
-    """On the screen a conversation names a sender again only when the account on that side
-    changes, without the app the header already gives, and the header carries the messages'
-    tier; the record under review is always named. The exported report keeps every line."""
+    """On the Selection screen a conversation names a sender again only when the account on
+    that side changes, without the app the header already gives, and the header carries the
+    messages' tier. In the claim page's evidence viewer every message carries its sender, its
+    direction in words and its time, and the record under review is marked. The exported
+    report keeps every line."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
@@ -323,10 +337,20 @@ def test_screen_names_a_sender_once_per_side(root):
     assert named[1] == ("outgoing", '<span class="q">7001001</span> (this phone)')
     assert "<div class='bub dim cont'>" in convo  # "new handle. same me", same sender
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    mini = claim.split("<div class='thread mini'>", 1)[1]
-    target = mini.split("<div class='msg out target'>", 1)[1].split("</div>", 1)[0]
-    assert "Telegram 7001001</span> (this phone)" in target  # the record is always named
-    assert " to <span" not in mini.split("<p class=", 1)[0]  # a one-to-one thread needs no "to"
+    thread = claim.split("<ol class='msgs'>", 1)[1].split("</ol>", 1)[0]
+    assert '<b><span class="q">Telegram</span> thread ' in claim  # the header names the app
+    msgs = thread.split("<li class='msg")[1:]
+    assert len(msgs) == 3
+    for m in msgs:  # sender, direction and time on every message
+        assert "<div class='who2' title='" in m and "<span class='way'>" in m
+        assert ("Sent</span>" in m) != ("Received</span>" in m)
+        assert "<div class='t'><span class='lt' title='" in m
+    target = next(m for m in msgs if m.startswith(" out target'>"))
+    assert "This record</span>" in target
+    # the record is named with the account name its source gives
+    assert "7001001</span> (account name <span" in target and "this phone)" in target
+    assert "<span class='own'>this phone</span>" in thread  # the phone's own messages say so
+    assert " to <span" not in thread  # a one-to-one thread needs no "to"
     report = render_report(connect(case.db))
     assert "Telegram 5551234</span> · incoming · observed" in report
 
@@ -400,19 +424,33 @@ def test_overview_groups_claims_and_says_why_each_unproven_claim_is_unproven(roo
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     page = app.handle(Request("GET", "/claims", {}, dict(HOST))).body.decode()
-    sections = re.findall(r"<section class='(?:group|nextup)' id='([a-z]+)'>", page)
-    assert sections == ["next", "you", "con", "unp", "sup"]  # C16's open doubt waits on you
+    sections = re.findall(r"<section class='group' id='([a-z]+)'>", page)
+    assert sections == ["you", "con", "unp", "sup"]  # C16's open doubt waits on you
     you = page.split("<section class='group' id='you'>", 1)[1].split("</section>", 1)[0]
     assert "id=C16" in you and "id=C05" in you  # rule 3c'': C05 waits for the expert
     sup = page.split("<section class='group' id='sup'>", 1)[1].split("</section>", 1)[0]
     assert "id=C05" not in sup
     unp = page.split("<section class='group' id='unp'>", 1)[1].split("</section>", 1)[0]
     assert "id=C06" in unp and GAP_TOPICS[K.MEANING] in unp  # the topic; the claim page says it
-    # Next up: D03, the agent's proposal waiting for the person giving the demo.
-    nextup = page.split("<section class='nextup' id='next'>", 1)[1].split("</section>")[0]
-    assert "id=D03" in nextup and html.escape(AGENT_STEP, quote=True) in nextup
+    # each claim is listed once: one that waits on you is a card under Needs you, and its
+    # verdict's heading counts it and says where it is
+    assert "id=C16" not in unp and "id=C05" not in unp and "id=D03" not in unp
+    assert "<span class='count'>9</span><span class='tail'>D03, C05 and C16 are above</span>" in unp
+    assert page.count("id=C06'") == 1  # its row's link
+    assert page.count("id=C16'") == 2  # its card's two links: Review, and the card itself
+    # The first card: D03, the agent's proposal waiting for the person giving the demo. Its
+    # chips are short; the full step is in the card's fold.
+    cards = you.split("<li class='ncard' id='need-")[1:]
+    assert [c.split("'", 1)[0] for c in cards] == ["D03", "C05", "C16"]
+    first = cards[0].split("</li>")[0]
+    assert "id=D03" in first and html.escape(AGENT_STEP, quote=True) in first
+    assert "Assumptions proposed by agent</span>" in first
+    assert "<span class='note'>Nothing is used until you accept</span>" in first
+    assert "<span>not tested</span><span>no record was searched</span>" in first
     assert "Verdict not yet confirmed" not in page
-    assert "<a class='button' href='/claim/new'>Add a claim</a>" in page
+    assert re.search(
+        r"<a class='button' href='/claim/new'><svg [^>]*>.*?</svg>Add a claim</a>", page
+    )
     own = " ".join([*GAP_TEXT.values(), *GAP_TOPICS.values()]).lower()  # Baker's words, not claims'
     assert not any(w in own for w in ("guilty", "innocent", "leader", "deleted"))
     report = render_report(conn)
@@ -598,10 +636,18 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
     app.open_case(case)
     page = app.handle(Request("GET", "/claims", {}, dict(HOST))).body.decode()
     sup = page.split("<section class='group' id='sup'>", 1)[1].split("</section>", 1)[0]
-    # both are counted and listed under their verdict too, tagged as waiting on the expert
+    # both are counted under their verdict, whose heading says they are listed above, and each
+    # is a card under Needs you; the AI-reviewed one keeps its whole label and takes no green
+    assert re.search(r"C0[12] and C0[12] are above</span>", sup)
+    you = page.split("<section class='group' id='you'>", 1)[1].split("</section>", 1)[0]
     for cid in ("C01", "C02"):
-        row = sup.split(f"id={cid}'", 1)[1].split("</li>", 1)[0]
-        assert "<span class='gap you'>Needs you</span>" in row, cid
+        assert f"id={cid}'" not in sup and f"<li class='ncard' id='need-{cid}'>" in you, cid
+    c01 = you.split("id='need-C01'>", 1)[1].split("</li>", 1)[0]
+    assert "<span class='verdict v-supai'><svg " in c01
+    assert f"<span class='w'>{html.escape(SUPPORTED_AI)}</span>" in c01
+    assert "1 AI-reviewed, not confirmed: C01" in sup
+    bar = page.split("<div class='vbar'", 1)[1].split("</div>", 1)[0]
+    assert "<span class='s s-sup v-supai you' title='C01 · Supported (AI-reviewed)" in bar
     assert "5 claims need you</h1>" in page  # C05 (rule 3c''), C16, D03 and these two
     # the Supported count and heading are green only when every supported claim earned it: one
     # AI-reviewed claim leaves both pages without the class the green rules hang on
@@ -807,6 +853,9 @@ def test_gap_lines_follow_the_stored_coverage_until_it_is_stale_and_tiles_have_d
     c01_stale = dataclasses.replace(c01, case_changed_after_run=True)
     assert pages.needs_you(c01_stale) and c01_stale.explain_lines() == [STALE]
     assert STALE[0] in pages._claim_row(c01_stale, "you")
+    card = pages._need_card(c01_stale)  # where a claim that waits on the expert is listed
+    assert f"<span>{STALE[0]}</span>" in card and "Waits on a re-run</span>" in card
+    assert "v-earned" not in card  # a verdict that is not current takes no green
     assert pages._group(c01_stale) == "you"
     # every core assumption covered, yet unproven by another rule: one line points to the rule
     from core.review.status import OTHER_RULE
@@ -825,7 +874,8 @@ def test_gap_lines_follow_the_stored_coverage_until_it_is_stale_and_tiles_have_d
     app.open_case(case)
     page = app.handle(Request("GET", "/claims", {}, dict(HOST))).body.decode()
     hrefs = re.findall(r"<a class='tile [^']*' href='#([a-z]+)'>", page)
-    assert hrefs == ["next", "con", "unp", "sup"]
+    assert hrefs == ["con", "unp", "sup"]
+    assert "<section class='group' id='you'>" in page
     for h in hrefs:
         assert f"id='{h}'>" in page
     # the claim page shows the same lines, including "Not current" after an identity change
@@ -884,18 +934,22 @@ def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conv
     truths = c06.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
     assert "What has to be true" in truths and "<li class='no'>" in truths
     assert "Meaning of words" in truths and "Not established" in truths
-    # each line carries its own evidence, so C06 has no Evidence heading; D01 keeps one for
-    # what sits under no line, and it comes after the lines
+    # the evidence is in the viewer beside the lines, so no page has an Evidence heading; D01,
+    # with no item at all, says so there, after the lines
     assert "<h2 id='evidence'>" not in c06
     d01 = app.handle(Request("GET", "/claim", {"id": "D01"}, dict(HOST))).body.decode()
-    assert d01.index("<section class='truths'>") < d01.index("<h2 id='evidence'>")
-    working = c06.split("<details class='working'>", 1)[1].split("</details>", 1)[0]
+    assert "<h2 id='evidence'>" not in d01
+    viewer = d01.split("<aside class='viewer' aria-label='Evidence'>", 1)[1].split("</aside>")[0]
+    assert "No evidence item waits for your decision on this claim." in viewer
+    assert "<p class='muted'>No relevant evidence items.</p>" in viewer
+    assert d01.index("<section class='truths'>") < d01.index("<aside class='viewer'")
+    working = c06.split("<details class='fold' id='working'>", 1)[1].split("</details>", 1)[0]
     assert "Covered (computed by the rules)" in working and "What was searched" in working
     c05 = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    assert "<div class='thread mini'>" in c05 and "This record</span>" in c05
+    assert "<ol class='msgs'>" in c05 and "This record</span>" in c05
     assert "Records found (derived)" in c05
     # the verified quote is the whole highlighted message, so no separate "Quoted:" line repeats it
-    target = c05.split("<div class='msg out target'>", 1)[1].split("</div></div>", 1)[0]
+    target = c05.split("<li class='msg out target'>", 1)[1].split("</li>", 1)[0]
     assert "need 2 more by friday</span></div>" in target and "Quoted:" not in c05
     for page in (c05, c06):  # Baker's own words in the checklist
         truths = page.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
@@ -972,10 +1026,10 @@ def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):
                 (claim_id, run),
             ).fetchone()[0]
         )
-        # the plain lines show under the verdict; a line that only says a part is backed folds
-        fold = page.split("<div class='why'>", 1)[1]
-        plain = fold.split("<details class='why-tech'>", 1)[0]
-        tech = fold.split("<details class='why-tech'>", 1)[1].split("</details>", 1)[0]
+        # the plain lines show in the verdict card; a line that only says a part is backed
+        # folds; the rules' own text is the page's Technical details fold
+        plain = page.split("<div class='why'>", 1)[1].split("</section>", 1)[0]
+        tech = page.split("<details class='fold' id='technical'>", 1)[1].split("</details>", 1)[0]
         # every reason, exactly as the rules stored it; words quoted from the claim are marked
         # as cited (core/report/names.Names.cite), which changes no character of the text
         shown = re.sub(r'<span class="q">([^<]*)</span>', r"\1", tech)
