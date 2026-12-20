@@ -1583,6 +1583,80 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
     assert _clock_time_of_another_act(text, "at 11:40 p.m.", "ok"), text
 
 
+# A main clause around a set-off act clause that dates, delays or negates its own act: the
+# leading time is not kept for the quote (overseer probe on 27fd5f0). Subject and recipient
+# slots take only capitalized names, pronouns and role words, and no day, month or time word
+# may stand anywhere in the main clause.
+_PROBE_AT = "At 9:10 p.m."
+_PROBE_PRE = f"{_PROBE_AT}, after REYES called him, "
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        'Monday PETROV wrote "ok".',
+        'March 21 PETROV wrote "ok".',
+        'PETROV texted REYES Friday "ok".',
+        'PETROV wrote REYES March 21: "ok".',
+        'PETROV sent REYES the text "ok" Tuesday.',
+        'PETROV wrote to REYES Saturday: "ok".',
+        'Tuesday he wrote "ok".',
+        'the Next Day PETROV wrote "ok".',
+        'PETROV wrote Later "ok".',
+        'Christmas Eve PETROV wrote "ok".',
+        'PETROV sent a Tuesday text "ok".',
+        'PETROV sent the Morning message "ok".',
+        'PETROV wrote to REYES from Miami Sunday "ok".',
+        'On Monday PETROV wrote "ok".',
+        'PETROV On Monday wrote "ok".',
+        'Eventually PETROV wrote "ok".',
+        'Hours Later PETROV wrote "ok".',
+        'PETROV wrote REYES At Noon "ok".',
+        'the next wrote "ok".',
+        'the morning sent "ok".',
+        'PETROV wrote "ok" (the next day).',
+        'PETROV wrote "ok"; that was Friday.',
+        'PETROV wrote "ok" \u2014 on the 21st.',
+        'PETROV wrote "ok" [March 21].',
+        'PETROV wrote "ok"\nthe next morning.',
+        'PETROV never wrote "ok".',
+        'PETROV later wrote "ok".',
+        'PETROV and REYES wrote "ok".',
+        'PETROV wrote and deleted "ok".',
+        'PETROV, at 11:40 p.m., wrote "ok".',
+        'PETROV wrote at 11:40 p.m. "ok".',
+    ],
+)
+def test_a_main_clause_that_dates_or_delays_its_act_does_not_keep_the_time(main):
+    assert _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok")
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        'PETROV wrote "ok".',
+        'PETROV texted REYES "ok".',
+        'PETROV sent REYES the text "ok".',
+        'he wrote to REYES: "ok".',
+        'the SECOND PHONE received the text "ok".',
+        'PETROV sent a WhatsApp message to REYES: "ok".',
+    ],
+)
+def test_a_plain_main_clause_keeps_the_time(main):
+    assert not _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok")
+
+
+@pytest.mark.parametrize(
+    ("main", "word"),
+    [('PETROV did not write "ok".', "not"), ('PETROV deleted the text "ok".', "deleted")],
+)
+def test_a_kept_time_beside_a_negated_or_other_act_leaves_a_word_unread(conn, main, word):
+    # these keep the time (no second act is found), but no check reads "not" or "deleted",
+    # so an event is kept and the claim never passes on the checks alone
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=PROMPT)
+    assert word in filler.unread_words(_PROBE_PRE + main, (), {"message"})
+
+
 @pytest.mark.parametrize(
     "text",
     [

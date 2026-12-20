@@ -2646,8 +2646,11 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
     # PHONE received the text "..."", V025). Any other word may put the quote's own act at
     # another time ("on the 21st", "eventually", "waited an hour and wrote"), so a list of
     # words that rule a time out never closes it (Claude duet on e85a1b5 and 576ccc8, #303).
-    if not _PLAIN_MAIN_CLAUSE_RE.fullmatch(bare[c.end() : span[0]]) or not _QUOTE_TAIL_RE.fullmatch(
-        flat_claim[span[1] :]
+    main = bare[c.end() : span[0]]
+    if (
+        not _PLAIN_MAIN_CLAUSE_RE.fullmatch(main)
+        or not _QUOTE_TAIL_RE.fullmatch(flat_claim[span[1] :])
+        or _MAIN_TIME_WORD_RE.search(_MAIN_NAME_RE.sub(" ", main))
     ):
         return False
     blanked = (
@@ -2670,25 +2673,41 @@ def _answers_a_quote(flat_claim: str) -> bool:
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
 
 _DAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE}|noon|midnight|today|yesterday|tonight)\b", re.I)
-# A plain main clause after a comma-set act clause (`_main_clause_quote`): a subject (a name
-# or other capitalized words, a pronoun, or "the" and one word), one act verb, then an
-# optional recipient ("REYES", "to REYES", "him") and message noun ("the text", "a WhatsApp
-# message"), up to the quote's opening mark.
-_MAIN_SUBJECT = (
-    r"(?:(?:the\s+)?(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*"
-    r"|he|she|they|it|i|we|you|the\s+[a-z]+)"
-)
+# A plain main clause after a comma-set act clause (`_main_clause_quote`), every slot closed
+# (validation overseer probe on 27fd5f0, #303: "Monday PETROV wrote", "PETROV sent a Tuesday
+# text" passed as names): a subject (a name in capitals, "SUBJECT-2", "the SECOND PHONE", a
+# pronoun, or "the" and a role noun), one act verb, then an optional recipient (the same, or
+# "him") and message noun ("the text", "a WhatsApp message": a named app only), up to the
+# quote's opening mark.
+_MAIN_NAME = r"(?-i:[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*)(?:\s+(?-i:[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*))*"
+_MAIN_ROLE = r"(?:user|owner|phone|device|handset|caller|sender|recipient|subject|target|account)"
+_MAIN_SUBJECT = rf"(?:(?:the\s+)?{_MAIN_NAME}|he|she|they|i|we|you|the\s+{_MAIN_ROLE})"
 _MAIN_RECIPIENT = (
-    r"(?:(?:to|from)\s+)?(?:(?:the\s+)?(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*"
-    r"|him|her|them|me|us)"
+    rf"(?:(?:to|from)\s+)?(?:(?:the\s+)?{_MAIN_NAME}|him|her|them|me|us|the\s+{_MAIN_ROLE})"
+)
+_MAIN_NAME_RE = re.compile(_MAIN_NAME)
+_MAIN_APP = (
+    r"(?-i:WhatsApp|Telegram|Signal|Viber|Messenger|iMessage|SMS|MMS|Snapchat|Instagram|Wickr"
+    r"|Kik|Teams|LINE|WeChat|Skype|Facebook|Discord|Slack)"
 )
 _PLAIN_MAIN_CLAUSE_RE = re.compile(
     rf"\s*{_MAIN_SUBJECT}\s+(?:{_MAIN_ACT_VERB_RE.pattern})"
     rf"(?:\s+{_MAIN_RECIPIENT})?"
-    r"(?:\s+(?:the|a|an)\s+(?:(?-i:[A-Z][\w-]*)\s+)?(?:text|message|reply|sms|imessage|e-?mail"
+    rf"(?:\s+(?:the|a|an)\s+(?:{_MAIN_APP}\s+)?(?:text|message|reply|sms|imessage|e-?mail"
     r"|dm|note)s?)?"
-    r"(?:\s+(?:to|from)\s+(?:(?-i:[A-Z][\w-]*)(?:\s+(?-i:[A-Z0-9][\w-]*))*|him|her|them))?"
+    rf"(?:\s+(?:to|from)\s+(?:{_MAIN_NAME}|him|her|them|the\s+{_MAIN_ROLE}))?"
     r"\s*[,:]?\s*",
+    re.IGNORECASE,
+)
+# Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,
+# part of day, number or time word may put the quote's act at another time (validation
+# overseer, 2026-12-20: shape and refusal together, so a miss in one is caught by the other)
+_MAIN_TIME_WORD_RE = re.compile(
+    rf"\b(?:{_WD_RE}|{_MONTH_RE}|today|tomorrow|tonight|yesterday|morning|afternoon|evening"
+    r"|night|noon|midnight|dawn|dusk|daybreak|sunrise|sunset|nightfall|overnight|later|earlier"
+    r"|eventually|soon|thereafter|afterwards?|subsequently|next|following|then|finally|ago"
+    r"|before|after|until|till|since|meanwhile|again|once|last|first|hours?|minutes?|days?"
+    r"|weeks?|months?|years?|weekend|holiday|christmas|eve|not|never|no)\b|\b\d",
     re.IGNORECASE,
 )
 # after the quote's closing mark: closing punctuation alone
