@@ -15,6 +15,9 @@ from core.audit.assumption_filler import (
     _MESSAGE_CUE_RE,
     LocalAssumptionFiller,
     _clock_time_of_another_act,
+    _flat,
+    _in_after_clause,
+    _quote_span,
     _without_claims_comma,
 )
 from core.audit.assumptions import TemplateAssumptionBuilder, is_code_made
@@ -1990,17 +1993,54 @@ _TRAILING_MAINS = (
 )
 
 
+_CLAUSE_BODIES = (
+    "PETROV texted",
+    "PETROV quickly texted",
+    "PETROV finally texted",
+    "PETROV's brother texted",
+    "PETROV had already texted",
+    "PETROV has texted",
+    "PETROV and his brother texted",
+)
+
+
 @pytest.mark.parametrize("main", _TRAILING_MAINS)
 @pytest.mark.parametrize("sep", [" ", ", ", ", about "])
-@pytest.mark.parametrize("link", ["after", "two hours after", "an hour before"])
-def test_a_quote_in_a_clause_that_trails_the_main_clause_keeps_no_borrowed_time(main, sep, link):
+@pytest.mark.parametrize(
+    "link",
+    [
+        "after",
+        "two hours after",
+        "an hour before",
+        "by the time",
+        "even though",
+        "although",
+        "whenever",
+        "the moment",
+    ],
+)
+@pytest.mark.parametrize("body", _CLAUSE_BODIES)
+def test_a_quote_in_a_clause_that_trails_the_main_clause_keeps_no_borrowed_time(
+    main, sep, link, body
+):
     # the clause runs to the sentence's end after the main clause: the quote is still the
-    # clause's act, never the main clause's 4:00 p.m. (Claude duet on 670177c)
-    text = (
-        f"On March 19, 2026, at approximately 4:00 p.m., {main}{sep}{link} PETROV texted"
-        ' REYES "sure".'
-    )
+    # clause's act, never the main clause's 4:00 p.m., whatever subject and verb the clause
+    # has (Claude duet on 670177c and b59223d)
+    text = f'On March 19, 2026, at approximately 4:00 p.m., {main}{sep}{link} {body} REYES "sure".'
     assert _clock_time_of_another_act(text, "at approximately 4:00 p.m.", "sure")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # an opener a clock time follows names no clause (the time is the main clause's)
+        'PETROV texted REYES "sure" after about 4:00 p.m.',
+        'After 4:00 p.m. PETROV texted REYES "sure".',
+    ],
+)
+def test_an_opener_before_a_clock_time_opens_no_clause(text):
+    flat = _flat(text)
+    assert not _in_after_clause(flat, _quote_span(flat, "sure"), "4:00 p.m.")
 
 
 @pytest.mark.parametrize(
@@ -2039,13 +2079,18 @@ def test_a_quote_after_a_plain_lead_or_before_its_time_keeps_it(text):
         "the SECOND PHONE went offline two hours after",
         "the call ended, about two hours after",
         "the SECOND PHONE left the group two hours after",
+        # whatever the clause's subject and verb (Claude duet on b59223d)
+        "the SECOND PHONE went offline two hours after PETROV quickly texted REYES",
+        "the SECOND PHONE went offline two hours after PETROV and his brother texted REYES",
+        "the SECOND PHONE went offline by the time PETROV had already texted REYES",
     ],
 )
 def test_a_trailing_clause_quote_is_never_contradicted_by_the_main_clause_s_time(conn, main):
     # the text was sent at 2:22 p.m.; the claim itself says it came two hours before 4:00 p.m.
     # (Claude duet on 670177c)
     quote = "dont text me about it, use telegram"
-    text = f'On March 19, 2026, at approximately 4:00 p.m., {main} PETROV texted REYES "{quote}".'
+    body = main if "REYES" in main else f"{main} PETROV texted REYES"
+    text = f'On March 19, 2026, at approximately 4:00 p.m., {body} "{quote}".'
     window = W("at approximately 4:00 p.m.", "2026-03-19T15:55", "2026-03-19T16:05")
     props = [P("sender", people=["PETROV"], quoted_text=quote),
              P("record_time", people=["PETROV"], quoted_text=quote, window=window)]  # fmt: skip

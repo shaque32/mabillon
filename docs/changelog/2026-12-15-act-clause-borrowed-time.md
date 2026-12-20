@@ -16,9 +16,14 @@
   clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
   the clause's act and keeps no time (`_in_after_clause`). That is one fail-closed rule for
-  every position of the clause, and for clauses opened by "until", "since", "because",
-  "while", "as", "once" or "when" with a subject and past verb too: a quote that follows such
-  an opener with no clause break between them keeps no time when a comma closes the clause past
+  every position of the clause, and for every clause opener on a list (after, before, until,
+  till, since, because, while, whilst, as, once, when, whenever, although, though, unless,
+  whereas, upon, "by the time", "the moment/minute/instant", "prior to"), read as the word
+  alone, whatever subject and verb follow ("after PETROV quickly texted", "after PETROV's
+  brother texted", "after PETROV and his brother texted", "by the time PETROV had already
+  texted"); an opener a clock time follows ("after about 9:10 p.m.") opens no clause. A quote
+  that follows such an opener, with no comma, semicolon, colon or sentence stop between them
+  ("and" and "but" do not end the gap), keeps no time when a comma closes the clause past
   the quote, or when any word beyond the range's own words, clock times, dates and closing
   punctuation follows the quote to the sentence's end ('after PETROV texted REYES "..." he
   went offline'). Otherwise it keeps the time only when (a) a clock time of the range stands
@@ -29,8 +34,8 @@
   call ended, about two hours after ...') leaves the quote the clause's act. Each earlier fix
   covered one position (comma-closed, then a main clause after the quote); the clause that
   trails the main clause to the sentence's end still kept the time. All of these were on main
-  too: a true claim of each form was CONTRADICTED on case01 (Claude duet on adb47f3 and
-  670177c; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
+  too: a true claim of each form was CONTRADICTED on case01 (Claude duet on adb47f3,
+  670177c and b59223d; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
   the sentence's start to the quote are that same plain main-clause shape, once the range's
   own words, one plain date and lead words are taken out (`_plain_before_quote`): 'having
   received "sure", PETROV called him', 'because REYES had written "sure"', 'REYES having
@@ -107,7 +112,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d and 670177c: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c and b59223d: no change, 0 false; `make
   eval` the same.
 - Open: in a claim of one act, a quote governed by another act than sending (telling about,
   opening, deleting, screenshotting) can still take the claim's clock time when a send or say
@@ -123,9 +128,15 @@
   refused (a lost time, safe side). A name written in lower case, a name the records do not
   give, or a handle in a name slot is refused the same way. The subject and verb lists are fail-open for other wordings (a lowercase subject of
   two or more words, an irregular verb not on the list); an "until", "since" or "while" clause
-  is read only for a quote inside it, never as a second act for a row with no quote; an after-clause whose verb is on no act list, with no comma before the main
+  is read only for a quote inside it, never as a second act for a row with no quote; a clause
+  opener off the list ("at the point that", "the second") is not read, so its quote keeps
+  the time; an after-clause whose verb is on no act list, with no comma before the main
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read
-  as one act, so the quote keeps 9:10.
+  as one act, so the quote keeps 9:10. Not this PR's code, recorded here for the post-v6
+  list (validation overseer, 12-20): the count check's `_calls` does not read
+  `numbered_copies`, so a call flagged may_be_read_twice is set aside only by the 60 s twin
+  rule; copies that differ in time could make a count fail on excess (never a false
+  SUPPORTED).
 - Affects: performance (fidelity: fewer borrowed clock times; one v5 claim loses coverage)
 - Status doc: pending: in the assumption filler section, change "filler 20" to "filler 21" and
   add "an 'after/before X verbed' clause is a second act, so a row with no quote keeps no

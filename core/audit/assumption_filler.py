@@ -2192,35 +2192,40 @@ _AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
 _MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
 
 
-# A clause opener with its own subject and past verb, for a quote inside the clause
-# (`_in_after_clause`): `_AFTER_CLAUSE_RE`'s subject and verb after "after", "before", "until",
-# "since", "because", "while", "as", "once" or "when" (Claude duet on 670177c).
+# A clause opener, for a quote inside the clause (`_in_after_clause`): the opener word alone,
+# whatever subject and verb follow ("after PETROV quickly texted", "after PETROV's brother
+# texted", "by the time PETROV texted"), but not one a clock time follows ("after about 9:10
+# p.m."). The gap from it to the quote breaks only at punctuation, never at "and" or "but"
+# ("after PETROV and his brother texted"; Claude duet on 670177c and b59223d).
 _QUOTE_CLAUSE_OPENER_RE = re.compile(
-    r"\b(?:after|before|until|since|because|while|as|once|when)\s+"
-    + _AFTER_CLAUSE_RE.pattern.split(r"\s+", 1)[1],
+    r"\b(?:after|before|until|till|since|because|while|whilst|as|once|when|whenever|although"
+    r"|though|unless|whereas|upon|by\s+the\s+time|the\s+(?:moment|minute|instant)|prior\s+to)\b"
+    r"(?!\s+(?:(?:about|approximately|around|roughly|nearly|just|shortly)\s+)?"
+    r"(?:\d{1,2}(?::\d{2}|\s*[ap]\.?\s?m\b)|\d{3,4}\s*(?:hours|hrs)\b|midnight\b|noon\b))",
     re.IGNORECASE,
 )
+_OPENER_GAP_BREAK_RE = re.compile(r"[,;!?]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.")
 
 
 def _in_after_clause(flat_claim: str, span: tuple[int, int], range_words: str = "") -> bool:
-    """Whether a quote sits inside a clause opened by "after", "before", "until", "since",
-    "because", "while", "as", "once" or "when" with its own subject and past verb: the quoted
-    message is then the clause's act, never the main clause's time. One fail-closed rule for
-    every position of the clause (Claude review round 2 and Claude duet on adb47f3 and 670177c
-    on #303): a quote whose opening mark follows such an opener in the same clause, with no
-    clause break between them, is the clause's act when a comma closes the clause past the
-    quote ('At 4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'), or when
-    words other than the range's own, clock times and dates follow the quote to the sentence's
-    end ('after PETROV texted REYES "..." he went offline'). Otherwise it is the clause's act
-    unless (a) a clock time of the range stands after the quote's closing mark in the same
-    clause ('Two days after the RAID PETROV wrote "ok" at 9:10 p.m.'), or (b) the words from
-    the sentence's start to the opener are only the range's own words, one plain date and lead
-    words (`_plain_lead`: 'At 9:10 p.m. after Mass PETROV wrote "ok"'). A main clause before
-    the opener ('the SECOND PHONE went offline two hours after PETROV texted REYES "..."')
-    leaves the quote the clause's act."""
+    """Whether a quote sits inside a clause a `_QUOTE_CLAUSE_OPENER_RE` word opens ("after",
+    "because", "by the time", ...), whatever subject and verb follow it: the quoted message is
+    then the clause's act, never the main clause's time. One fail-closed rule for every
+    position of the clause (Claude review round 2 and Claude duet on adb47f3, 670177c and
+    b59223d on #303). A quote whose opening mark follows such an opener, with no punctuation
+    break between them (`_OPENER_GAP_BREAK_RE`; "and" does not break), is the clause's act
+    when a comma closes the clause past the quote ('At 4:00 p.m., after REYES wrote "where
+    are you", PETROV wrote "here"'), or when words other than the range's own, clock times and
+    dates follow the quote to the sentence's end ('after PETROV texted REYES "..." he went
+    offline'). Otherwise it is the clause's act unless (a) a clock time of the range stands
+    after the quote's closing mark in the same clause ('Two days after the RAID PETROV wrote
+    "ok" at 9:10 p.m.'), or (b) the words from the sentence's start to the opener are only the
+    range's own words, one plain date and lead words (`_plain_opener_lead`: 'At 9:10 p.m.
+    after Mass PETROV wrote "ok"'). A main clause before the opener ('the SECOND PHONE went
+    offline two hours after PETROV texted REYES "..."') leaves the quote the clause's act."""
     bare = _unquoted(flat_claim)
     for m in _QUOTE_CLAUSE_OPENER_RE.finditer(bare):
-        if m.end() > span[0] or _CLAUSE_END_RE.search(bare, m.end(), span[0]):
+        if m.end() > span[0] or _OPENER_GAP_BREAK_RE.search(bare, m.end(), span[0]):
             continue
         end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
         if end is not None and span[1] <= end.end():
