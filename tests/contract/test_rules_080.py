@@ -22,8 +22,22 @@ AT = asm(1, K.TIME, people=(PETROV,))
 HOW_MANY = asm(4, K.COMPLETENESS, people=(PETROV,))
 
 
-def test_version_0_8_0():
-    assert rules.RULE_VERSION == "0.8.0"
+def test_version_0_8_1():
+    assert rules.RULE_VERSION == "0.8.1"
+
+
+def test_no_rule_3c_prime_sentence_where_rule_3c_double_prime_held_the_checks_back():
+    # 0.8.1 (Arsh, 2026-12-19): the checks did cover every core assumption, so the rule 3c'
+    # sentence ("code checks alone do not cover every core assumption, ...") was untrue here
+    d = decide([WHO, TIME], (), [chk(WHO, name="sender"), chk(TIME)], [stip(PETROV)], COMMUNICATION)
+    assert d.verdict is Verdict.UNPROVEN
+    assert any(r.startswith("Rule 3c'':") for r in d.reasons)
+    assert any(r.startswith("Rule 3c:") for r in d.reasons)
+    assert not any("Rule 3c':" in r for r in d.reasons), d.reasons
+    # a claim the checks do not carry, with no stipulation, still gets the sentence
+    d = decide([WHO, TIME], (), [chk(TIME)], [], COMMUNICATION)
+    assert d.verdict is Verdict.UNPROVEN
+    assert any("Rule 3c': code checks alone do not cover" in r for r in d.reasons), d.reasons
 
 
 @pytest.mark.parametrize(
