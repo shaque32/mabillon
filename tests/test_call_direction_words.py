@@ -96,6 +96,11 @@ GROK_1 = {
 # Overseer probe on 5eb8860 (2026-12-16): a side's own call with a clock time, date or number
 # between the possessive and "call", and message verbs beside a call row with no message row
 PROBE = {
+    # Claude duet on 7a6b5f6: a misspelled "whose" with a determiner before "call"
+    "WHOS_ONE_CALL": f"ORLOV, who's one call with DIAZ was {_AT}.",
+    "WHOS_ONE_CALL_B": f"ORLOV is the one who's one call with DIAZ was {_AT}.",
+    "WHOS_THAT_CALL": f"ORLOV, who's that call with DIAZ was {_AT}.",
+    "ITS_ONE_CALL": f"Item 1 and it's one call with DIAZ were {_AT}.",
     "OWN_CLOCK": f"ORLOV's 11:40 p.m. phone call with DIAZ was {_AT}.",
     "OWN_DATE": f"ORLOV's March 9 call with DIAZ was {_AT}.",
     "OWN_DATE_YEAR": f"ORLOV's March 9, 2026 call with DIAZ was {_AT}.",

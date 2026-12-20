@@ -209,6 +209,9 @@
     signed case03 C04's sheet holds a time row only; on main since rules 0.8.0 (#316) C04
     waits for an expert (unproven, = gold) because it names the stipulated owner; that is the
     rules, not this gate.
+  - Claude duet on 7a6b5f6, finding 1: "ORLOV, who's one call with DIAZ ...", "the one who's
+    one call with", "who's that call with" and "Item 1 and it's one call with" are held by the
+    sentence-shape list (1d1d79c); four PROBE tests pin them.
   - `make eval` identical to main. v5 replay results are regression evidence only.
   - `make eval-signed-cases` on this branch (cloud container, 2026-12-20; level with main
     d44fd02, rules 0.8.1; the same figures on main ea8aec5, rules 0.8.0): case03 accuracy 0.71,
