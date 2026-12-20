@@ -250,3 +250,50 @@ def test_a_weekday_is_read_only_beside_a_date_with_its_own_year():
     assert _weekday_zone_app_words(bare, bare, {"call"}) == ["wednesday"]
     dated = "ORLOV and DIAZ spoke by phone on Monday, March 9, 2026 at about 11:40 p.m."
     assert _weekday_zone_app_words(dated, dated, {"call"}) == []
+
+
+# The invariant behind every weekday exemption (validation overseer after Claude duet on
+# 2e4dc27): a weekday `_weekday_zone_app_words` lets go is one `weekday_mismatch` really judges,
+# whatever years the paragraph states. Each exempted weekday, swapped for every other weekday,
+# must make `weekday_mismatch` true.
+_WEEKDAY_FORMS = [
+    "on {wd}, March 9 at about 11:40 p.m.",
+    "on {wd}, March 9, 2026 at about 11:40 p.m.",
+    "on {wd}, 3/9/26 at about 11:40 p.m.",
+    "on {wd}, 3/9/2026 at about 11:40 p.m.",
+    "on {wd}, 9 March 2026 at about 11:40 p.m.",
+    "on {wd}, March 9th, 2026 at about 11:40 p.m.",
+    "on {wd}, Mar. 9, 2026 at about 11:40 p.m.",
+    "on {wd} the 9th of March 2026 at about 11:40 p.m.",
+    "on {wd}, March 9, '26 at about 11:40 p.m.",
+    "on {wd}, 2026-03-09 at about 11:40 p.m.",
+    "on {wd} night, March 9, 2026 at about 11:40 p.m.",
+    "on {wd} (March 9, 2026) at about 11:40 p.m.",
+    "on {wd} March 9 2026 at about 11:40 p.m.",
+    "on {wd},\r\n March 9, 2026 at about 11:40 p.m.",
+    "on {wd}, March 9, 2026, and again on March 12 at about 11:40 p.m.",
+    "on {wd}, March 9, 2025 or 2026 at about 11:40 p.m.",
+]
+_WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+@pytest.mark.parametrize("form", _WEEKDAY_FORMS)
+@pytest.mark.parametrize("upper", [False, True])
+def test_every_weekday_let_go_is_one_weekday_mismatch_judges(form, upper):
+    from core.audit.assumption_filler import _weekday_zone_app_words, weekday_mismatch
+
+    def text(wd: str) -> str:
+        line = "ORLOV and DIAZ spoke by phone " + form.format(wd=wd)
+        return line.upper() if upper else line
+
+    let_go = [
+        wd
+        for wd in _WEEKDAY_NAMES
+        if wd.casefold() not in _weekday_zone_app_words(text(wd), text(wd), {"call"})
+    ]
+    if not let_go:
+        return  # held whatever the weekday: no row reads it
+    for years in (set(), {2026}, {2025, 2026}):
+        # judged, not skipped: one weekday is the date's, and the six others are mismatches
+        wrong = [wd for wd in _WEEKDAY_NAMES if weekday_mismatch(text(wd), years)]
+        assert len(wrong) == 6, (form, years, let_go, wrong)
