@@ -45,7 +45,7 @@
     stacked notices (both first lines still in view; the markup assertions are unchanged), and a
     comment in `tests/test_demo.py` no longer says "sidebar".
   - `docs/review-screen.md` gains "Look and navigation".
-- Where: branch `claude/project-thread-btye3y`, PR #346
+- Where: main (#346, merged 2026-12-20)
 - Verified: `tests/test_design_system.py` (14 tests) and `tests/test_top_bar.py` (5 tests) pass;
   the whole suite, run once in the cloud
   container on 2026-12-20 without `tests/test_encryption.py`: 7,011 passed, 17 skipped, 1
@@ -70,11 +70,4 @@
   `size-adjust` on the digits face and of the `<details>` menu is unmeasured.
 - Affects: none (a look and navigation change; no capability, privacy, performance or
   customer-facing claim changes)
-- Status doc: pending: section 8 "Implemented features", in the item that describes the review
-  screen, replace "The sidebar's links (#110, moved from top tabs by #167) come in three groups
-  (review; tools to look closer; set-up and record), with Cases on the case card and Help in the
-  sidebar's foot (#206)" with "A top bar (#346, replacing the sidebar of #167) holds Claims,
-  Report and Set up and run; every page of the case is under its More menu (a `<details>`
-  element, no script) in the same groups (review; tools to look closer; set-up and record; All
-  cases), and Help ends the bar". In the merged-PR list at the end of section 8, add "app look
-  Case file, part 1: tokens v2, top bar, shared controls (#346)".
+- Status doc: applied 2026-12-20
