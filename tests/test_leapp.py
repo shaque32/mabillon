@@ -2838,3 +2838,19 @@ def test_a_google_messages_message_whose_later_part_is_held_twice_is_listed(
     listed = gm["flagged_locators"]["may_be_read_twice"]
     assert listed == ["get_googlemessages/rowid=1", "get_googlemessages/rowid=3"]
     assert "msg:and:get_googlemessages/rowid=3" in p["numbered_copy_records"]
+
+
+def test_a_table_read_twice_with_no_repeats_flags_every_record(tmp_path: Path) -> None:
+    # Claude review 6 on #341: the paths say one file was read twice, but no row repeats (a copy
+    # may differ in a value not compared as a path), so nothing is set aside and every call is
+    # listed as a possible copy: it fails closed.
+    paths = {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, times=1), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+    p = _coverage_payload(conn)
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert leapp.READ_TWICE not in (calls.get("rows_skipped") or {})
+    assert calls["flag_counts"]["may_be_read_twice"] == 3
+    copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
+    assert copies == {f"call:and:get_calllog/rowid={r}" for r in (1, 2, 3)}

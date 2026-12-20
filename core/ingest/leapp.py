@@ -279,7 +279,8 @@ def _row_key(vals: tuple[Any, ...], names: dict[str, str]) -> bytes:
 class ReadTwice:
     """A table whose listed paths name one file `times` times. `copies` (copy rowid -> the rowid
     kept) are set aside only when every distinct row is there a multiple of `times` times;
-    otherwise none is, and `unsure` lists the rowids of rows held more than once."""
+    otherwise none is, and `unsure` lists every rowid of the table: a copy may differ from its row
+    in a value not compared as a path, so any row may be one."""
 
     table: str
     times: int
@@ -364,7 +365,9 @@ class Lava:
         repeat another row in every value (a value that is one of its listed paths compared as
         the file it names, `file_names`), each mapped to the row kept. Set aside only when every
         distinct row is held a multiple of that many times, as reading one file twice leaves it;
-        else nothing is set aside and the rows held more than once are listed as unsure."""
+        else nothing is set aside and every row is listed as unsure: the listed paths say the
+        file was read twice, and a copy that differs from its row in any value shows no repeat,
+        so it fails closed (Claude review on #341)."""
         times = times_read(art.source_path)
         if times < 2 or not self.has_table(art):
             return None
@@ -381,7 +384,7 @@ class Lava:
                     for i, rowid in enumerate(g[kept:]):
                         rt.copies[rowid] = g[i % kept]
             else:
-                rt.unsure = {r for g in groups.values() if len(g) > 1 for r in g}
+                rt.unsure = {r for g in groups.values() for r in g}
             self.read_twice[art.table] = rt
         return self.read_twice[art.table]
 
@@ -2492,8 +2495,8 @@ def _list_unsure_copies(
     by_table: dict[str, TableCoverage],
 ) -> None:
     """A table whose listed paths name one file twice but whose rows are not all held that many
-    times keeps every row: each message or call stored from a row held more than once is flagged
-    `may_be_read_twice` and listed as a possible copy, so a count over it is inconclusive."""
+    times keeps every row: each message or call stored from it is flagged `may_be_read_twice` and
+    listed as a possible copy, so a count over it is inconclusive."""
     for table, rt in sorted(lava.read_twice.items()):
         tc = by_table.get(table)
         if tc is None or not rt.unsure:

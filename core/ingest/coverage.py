@@ -660,8 +660,8 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "may_be_read_twice": (
         "attention",
         "{n} {be} from a table LEAPP read from one database under two paths that name the same "
-        "file, and repeat{s0} another row in every value, but not every row of the table is "
-        "held twice, so no copy was set aside; a count over {them} is inconclusive.",
+        "file, but its rows are not each held that many times, so no copy was set aside and "
+        "any of them may be one; a count over {them} is inconclusive.",
     ),
     "may_be_several_messages": (
         "attention",

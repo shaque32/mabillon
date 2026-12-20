@@ -6,8 +6,8 @@
   as a file only when it is one of the listed paths), and every distinct row of its table is held a
   multiple of that many times, the importer keeps one row per set of copies and sets the rest
   aside (`rows_skipped` `same_database_read_twice`, on the attention line; copy -> kept row in
-  `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from a
-  row held more than once is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
+  `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from
+  that table (any row, since a copy may differ in a value not compared as a path) is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
   so a count over it is inconclusive (a message built from several rows is flagged when any of
   them is). Why: on main such a package's SMS (and any table keyed by
   a message id) stops the import on a repeated id, its MMS parts are joined twice into one text,
@@ -32,7 +32,9 @@
   the scorer maps a gold key citing a copy row to the kept row's record, and works out each
   table's copies once. Review 5: the validation run's call-log gate (`hickman_run.call_log_check`)
   counts a copy set aside as read, so a call log LEAPP read twice no longer stops the run (it did
-  on the first push; on main the doubled package passed with every call stored twice). New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
+  on the first push; on main the doubled package passed with every call stored twice). Review 6: every
+  record of such a table is flagged, not only rows that repeat (declined in review 1, taken when
+  raised again: it fails closed). New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
   naming different files, rows not all held twice) fail on main (the Magisk case stops on
   `UNIQUE constraint failed: messages.id`; the data/user/0 case stores 6 calls for 3) and pass
   here; tests/test_import_check.py: a package with every table read twice through a mirror
@@ -45,7 +47,7 @@
   whose listed paths name one file twice, but whose rows are not all held that multiple and are
   keyed by a message id, still stops the import on the repeated id, as on main (its plain
   sentence for the examiner is parked in PR L). A table whose listed paths name one file twice but whose copies differ
-  in any value that is not one of its listed paths (none seen) shows no repeat, so it is stored twice with no flag. The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
+  in any value that is not one of its listed paths (none seen) keeps every row, each flagged. The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
   #289, #307 and #336 also bump the LEAPP importer and renumber after this.
 - Affects: capabilities (LEAPP packages that list a database twice now import once per record)
 - Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with

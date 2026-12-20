@@ -378,7 +378,7 @@ the file it names, and no other text is read as a path) is there a multiple of k
 keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
 `same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
 row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
-every row. Each message or call stored from a row held more than once is flagged
+every row, and fails closed: each message or call stored from any of its rows is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
 is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
 Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table
