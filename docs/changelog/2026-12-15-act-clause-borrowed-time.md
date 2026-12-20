@@ -40,7 +40,17 @@
   when the time stands in the quote's own sentence (from the last sentence end or ";" before
   the quote to the next one after it), so another sentence's time is never the quote's ('At
   4:00 p.m., after REYES left the group! PETROV texted "..."'); a title's period ("Mr.
-  PETROV") counts as a sentence end there, failing closed. An opener that begins its sentence
+  PETROV") counts as a sentence end there, failing closed. In that sentence the time also
+  stays off the quote when it already has an act: words with a verb of a timed act (any -ed
+  form or a common irregular one: "went offline", "arrived", "left", "was arrested") stand
+  between the time and a joint (comma, semicolon, colon, bracket, dash, full stop, "and",
+  "but") before the quote ('At 4:00 p.m. the SECOND PHONE went offline, PETROV having texted
+  REYES "..."', '... (PETROV texted', '...offline.PETROV texted'; validation overseer family
+  GS). Lead words, dates, zones and weekdays are not such words, nor is a clause an opener
+  begins, words with a send or say word, or a participle before an "as" that names a quote
+  ('the account displayed as "Ay Bee," user ID 12, wrote'), which names an account, not an
+  act. Lost time, not a wrong answer: 'REYES reached her house and wrote "..."' (kept since
+  the fifteenth Claude review on #285) is now refused. An opener that begins its sentence
   with no verb before its first comma, with the range's clock time after that comma, is a
   phrase ('After the call, at 9:10 p.m., PETROV wrote "ok"'). A quote inside the clause keeps
   no time when a comma closes the clause past
@@ -160,11 +170,9 @@
   opener off the list ("at the point that", "the second") is not read, so its quote keeps
   the time; an after-clause whose verb is on no act list, with no comma before the main
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read
-  as one act, so the quote keeps 9:10. Sequence words in the quote's own sentence that put
-  its act after the timed one ('At 4:00 p.m. the SECOND PHONE went offline, and later PETROV
-  texted REYES "..."') keep the time, on main as well. Post-v6 item (Claude duet notes on
-  921f953 and d0fc27f; the mirror form and the new-sentence forms they named are closed by
-  the own-sentence and clause-time rules above). Not this PR's code, recorded here for the post-v6
+  as one act, so the quote keeps 9:10 (post-v6). The forms the Claude duet notes on 921f953
+  and d0fc27f named (the mirror form, a new sentence, ", and later") are closed by the
+  own-sentence, clause-time and timed-act rules above. Not this PR's code, recorded here for the post-v6
   list (validation overseer, 12-20): the count check's `_calls` does not read
   `numbered_copies`, so a call flagged may_be_read_twice is set aside only by the 60 s twin
   rule; copies that differ in time could make a count fail on excess (never a false

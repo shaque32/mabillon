@@ -1155,12 +1155,19 @@ def test_a_row_with_no_quote_keeps_no_time_in_a_claim_of_two_acts(rest):
     [
         f'PETROV sent REYES the following message: "{MY_WAY}".',
         f'upon request, PETROV wrote "{MY_WAY}".',
-        f'REYES reached her house and wrote "{MY_WAY}".',
     ],
 )
 def test_more_one_act_wordings_keep_their_time(rest):
     # fifteenth Claude review (#285)
     assert not _clock_time_of_another_act(f"{A_910} {rest}", A_910, MY_WAY)
+
+
+def test_two_acts_joined_by_and_keep_no_time():
+    # 'REYES reached her house and wrote' was kept as one act (fifteenth Claude review, #285);
+    # since family GS (validation overseer, 12-20) the time may be the reaching's, so it is
+    # refused: a lost time, never a wrong one
+    rest = f'REYES reached her house and wrote "{MY_WAY}".'
+    assert _clock_time_of_another_act(f"{A_910} {rest}", A_910, MY_WAY)
 
 
 @pytest.mark.parametrize(
@@ -2140,6 +2147,57 @@ def test_a_time_in_another_sentence_or_inside_the_clause_is_never_the_quotes():
         if not _clock_time_of_another_act(text, "at 4:00 p.m.", "sure", NAMES)
     ]
     assert not kept, (len(kept), kept[:5])
+
+
+_TIMED_ACTS = (
+    "the SECOND PHONE went offline",
+    "REYES arrived",
+    "REYES left the house",
+    "REYES was arrested",
+    "the call ended",
+    "REYES drove home",
+)
+_TIME_ACT_JOINTS = (", ", " and ", ", and ", " but ", "; ", ": ", " (", " - ", " \u2014 ", ".")
+
+
+def test_a_time_that_already_has_its_act_is_never_the_quotes():
+    # validation overseer family GS on 28d245b: in the quote's own sentence, a timed act whose
+    # verb is on no act list stands between the time and a joint, so the time is that act's
+    # (GS4 'went offline, PETROV having texted', GS5 '... and PETROV had earlier texted', GS6
+    # '... (PETROV texted', GS11 '... offline.PETROV texted')
+    kept = [
+        text
+        for act in _TIMED_ACTS
+        for joint in _TIME_ACT_JOINTS
+        for lead in ("At 4:00 p.m. ", "At 4:00 p.m., ", "On March 19, 2026, at 4:00 p.m. EDT, ")
+        for body in (
+            "PETROV texted REYES",
+            "PETROV having texted REYES",
+            "PETROV had earlier texted REYES",
+        )  # fmt: skip
+        for pre in (' "', ': "', ', "')
+        if not _clock_time_of_another_act(
+            text := f'{lead}{act}{joint}{body}{pre}sure"' + (")." if joint == " (" else "."),
+            "at 4:00 p.m.",
+            "sure",
+            NAMES,
+        )
+    ]
+    assert not kept, (len(kept), kept[:5])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # an appositive, a set-off opener clause and an "as" that names a quote keep the time
+        'At 4:00 p.m., PETROV, using the SECOND PHONE, texted REYES "sure".',
+        'At 4:00 p.m., after REYES called him, PETROV wrote "sure".',
+        'At 4:00 p.m., the account displayed as "Ay Bee," user ID 12, wrote to REYES, "sure".',
+        'On March 19, 2026, at 4:00 p.m. EDT, PETROV texted REYES: "sure".',
+    ],
+)
+def test_words_with_no_timed_act_before_the_quote_leave_it_the_time(text):
+    assert not _clock_time_of_another_act(text, "at 4:00 p.m.", "sure", NAMES)
 
 
 @pytest.mark.parametrize(

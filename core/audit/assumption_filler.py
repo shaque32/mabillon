@@ -2320,6 +2320,82 @@ def _quote_sentence(bare: str, span: tuple[int, int]) -> tuple[int, int]:
     return start, stop
 
 
+# A joint in a sentence: where a clause before the quote may end (validation overseer family
+# GS, 12-20, #303). A phone number's "(919)" and an e-mail's dot are none.
+_TIME_ACT_JOINT_RE = re.compile(
+    r"[,;:\[\]\u2014\u2013]|\((?!\d{3}\))|(?<!\(\d{3})\)|\s-\s|\.(?=\s|[A-Z])"
+    r"|\b(?i:and|but)\b"
+)
+# A verb of a timed act: any past form in -ed or a common irregular one ("went offline",
+# "arrived", "left", "was arrested"), as `_AFTER_CLAUSE_RE` reads them
+_TIMED_ACT_VERB_RE = re.compile(
+    r"\b(?:[a-z]+ed|left|got|made|took|came|went|spoke|saw|met|ran|rang|gave|found|heard|paid"
+    r"|sold|bought|brought|drove|rode|hung\s+up|shut|put|set|deleted|lost|kept|began|broke"
+    r"|threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
+    re.IGNORECASE,
+)
+# The words around a time that change nothing: a zone, "local time", a weekday
+_TIME_FRAME_WORD_RE = re.compile(
+    rf"\b(?:[ECMP][SD]?T|UTC|GMT|(?:eastern|central|mountain|pacific)"
+    rf"(?:\s+(?:standard|daylight))?(?:\s+time)?|local\s+time|{_WD_RE})\b",
+    re.IGNORECASE,
+)
+
+
+def _time_has_its_own_act(
+    flat: str,
+    bare: str,
+    start: int,
+    span: tuple[int, int],
+    range_words: str,
+    names: Collection[str] = (),
+) -> bool:
+    """Whether, in the quote's own sentence, the range's clock time already has an act before
+    the quote: words with a verb of a timed act stand between the time and a joint (`,`, `;`,
+    `:`, a bracket, a dash, a full stop, "and", "but") before the quote ('At 4:00 p.m. the
+    SECOND PHONE went offline, PETROV having texted REYES "sure"', '... went offline and PETROV
+    had earlier texted', '... went offline (PETROV texted', '... went offline.PETROV texted';
+    validation overseer family GS on 28d245b, #303). Not such words: lead words, dates, zones
+    and weekdays; a clause an opener begins ("after REYES called him", read by
+    `_in_after_clause`); words with a send or say word (the quote's own act); and a participle
+    before an "as" that names a quote ('the account displayed as "Ay Bee," user ID 12, wrote'),
+    which names an account, not an act. The plain main-clause shape keeps the time."""
+    if _plain_before_quote(bare, span[0], range_words, names):
+        return False
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    intro = start + _INTRO_PUNCT_RE.search(bare[start : span[0]]).start()
+    quotes = {q.start() for q in _QUOTE_SPAN_RE.finditer(flat)}
+
+    def blank(m: re.Match[str]) -> str:
+        return " " * len(m.group())
+
+    for t in _ANY_TIME_RE.finditer(bare, start, intro):
+        if _range_time_key(t.group()) not in want:
+            continue
+        seg = _LEAD_DATE_RE.sub(blank, bare[t.end() : intro])
+        seg = _TIME_FRAME_WORD_RE.sub(blank, _ANY_TIME_RE.sub(blank, seg))
+        # a participle before an "as" that names a quote names an account, never an act
+        for a in re.finditer(r"(?i)\b[a-z]+ed\s+as\b", seg):
+            after = t.end() + a.end()
+            if after + len(flat[after:]) - len(flat[after:].lstrip()) in quotes:
+                seg = seg[: a.start()] + " " * (a.end() - a.start()) + seg[a.end() :]
+        for j in _TIME_ACT_JOINT_RE.finditer(seg):
+            words = seg[: j.start()].replace(",", " ").strip()
+            lead = _LEAD_REST_RE.match(words)
+            words = words[lead.end() if lead else 0 :]
+            if (
+                words
+                and not _QUOTE_CLAUSE_OPENER_RE.match(words)
+                and not _SEND_SAY_WORD_RE.search(words)
+                and (_SECOND_ACT_VERB_RE.search(words) or _TIMED_ACT_VERB_RE.search(words))
+            ):
+                return True
+    return False
+
+
 def _starts_sentence(bare: str, at: int) -> bool:
     """Whether only space or opening marks stand between `at` and its sentence's start."""
     before = bare[:at].rstrip(" \t\n\"'\u201c\u2018(")
@@ -2816,6 +2892,8 @@ def _clock_time_of_another_act(
         # the group! PETROV texted "..."', Claude duet on d0fc27f).
         start, stop = _quote_sentence(bare, span)
         if not _range_time_after(bare, start, range_words, stop):
+            return True
+        if _time_has_its_own_act(flat, bare, start, span, range_words, names):
             return True
     if (
         quote.strip()
