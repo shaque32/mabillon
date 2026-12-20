@@ -182,6 +182,15 @@ class Walk:
         need(f.count() == 1, f"{self.page.url}: {f.count()} forms {sel}, wanted 1")
         return f
 
+    def field(self, form: Locator, sel: str) -> Locator:
+        """A field of form: inside it, or tied to it by its form attribute (Set up's model
+        choice keeps its cards and consent boxes outside the form that saves them)."""
+        inside = form.locator(sel)
+        fid = form.get_attribute("id")
+        if inside.count() or not fid:
+            return inside
+        return self.page.locator(f"{sel}[form='{fid}']")
+
     def text(self) -> str:
         return self.page.locator("body").inner_text()
 
@@ -241,7 +250,9 @@ def step_files(w: Walk) -> None:
     need(reports, f"no phone reports (*.xlsx) in {inputs}")
     for r in reports:
         _import(w, "report", r)
-    w.page.goto(w.base + "/setup")
+    # A done step is one closed row on Set up; the files are in the Files row, opened as a
+    # person would by following its link.
+    w.page.goto(w.base + "/setup?open=files#files")
     body = w.text()
     for p in [inputs / "affidavit.pdf", *reports]:
         need(p.name in body, f"Set up does not list {p.name}")
@@ -250,9 +261,10 @@ def step_files(w: Walk) -> None:
 
 def step_cloud(w: Walk) -> None:
     f = w.form("/cloud/case")
-    w.reveal(f.locator("input[name=mode][value=fast]"))
-    f.locator("input[name=mode][value=fast]").check()
-    f.locator("input[name=allowed]").check()
+    fast = w.field(f, "input[name=mode][value=fast]")
+    w.reveal(fast)
+    fast.check()
+    w.field(f, "input[name=allowed]").check()
     w.step.clicks += 2
     w.submit(f)
     w.says("No cloud key yet")
@@ -362,15 +374,24 @@ def step_review(w: Walk) -> None:
     w.says("Support found: do you agree?")
     w.review_url = w.page.url
     accepted = 0
+    accept = "form[action='/evidence/decide'] button[value=accepted]"
     for _ in range(20):  # each decision reloads the page; decided items no longer offer Accept
+        # the evidence viewer shows one open item at a time; the others wait behind its pickers
         open_supports = [
             item
-            for item in w.page.locator("main div.item").filter(has_text="supports").all()
-            if item.locator("form[action='/evidence/decide'] button[value=accepted]").is_visible()
+            for item in w.page.locator("main article.v-item")
+            .filter(has_text="if this record supports")
+            .all()
+            if item.locator(accept).count()
         ]
         if not open_supports:
             break
-        f = open_supports[0].locator("form[action='/evidence/decide']")
+        item = open_supports[0]
+        if not item.locator(accept).is_visible():
+            pick = item.locator("xpath=preceding-sibling::input[@name='vpick'][1]")
+            w.click(w.page.locator(f"label[for='{pick.get_attribute('id')}']:visible").first)
+            need(item.locator(accept).is_visible(), "picking an item does not show its Accept")
+        f = item.locator("form[action='/evidence/decide']")
         w.fill(f.locator("input[name=reason]"), "Matches the contacts sheet (synthetic walk).")
         w.click(f.locator("button[value=accepted]"))
         accepted += 1
