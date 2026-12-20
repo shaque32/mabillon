@@ -10,7 +10,7 @@
   closed: a word, a digit, an emoji, "$", an arrow, a guillemet or an ellipsis holds it, and so
   does a span no row reads at all. A party's name in quotes (`_quote_is_a_party`) is no
   message and is skipped, as the two-quote rule skips it.
-- Where: branch off main 2063484 (PR pending)
+- Where: branch claude/project-thread-m7dgpb off main 4bc46b5 (PR pending)
 - Verified: tests/test_quote_read_whole.py (25; the six longer quotes fail on main); free
   replay of 663 claims (a13, iOS 15, v5, X6) vs main 2063484: no change (0 verdict or tier moves; X6 0). Lint, changelog
   check and make eval as on main (case01 gated 1.00, case02 0.90, case01 report-only 0.55);
@@ -25,4 +25,5 @@
 - Status doc: pending: In the "5. Assumptions" row, after "(filler 20, schema 0.10.0, #289)",
   add: ". Every quoted span of a claim with a quote a check reads is read whole: words, digits
   or symbols beyond the rows' quoted words keep a core event (filler 22, #N)"; in the header
-  and the assumption filler line, "assumption filler 20" becomes "assumption filler 22".
+  line, "assumption filler 20 (21 since #311, re-read at `2063484`)" gains "; 22 since #N"; in
+  the assumption filler line, "assumption filler 21" becomes "assumption filler 22".
