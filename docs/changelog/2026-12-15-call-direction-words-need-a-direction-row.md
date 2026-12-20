@@ -142,6 +142,14 @@
     reads. A quote that is exactly a row's words reads as before. Four wordings end to end on
     case03 (each failing on 3ef246f) and a whole-quote control that stays SUPPORTED. Free
     replay (663 claims) against 3ef246f: no change.
+  - The per-span read fails closed (Claude duet on 1d93e2b): a letters-or-digits test let a
+    symbol no row reads pass ('"same. bring them thurs 🔫"', '"... $$$"', an arrow),
+    and a quote of a symbol alone ('"→"') passed on the time row at 1d93e2b where 3ef246f held
+    it. `_quote_left_unread` now leaves only whitespace, the claim's own `. , ; : ! ?` and a
+    lone dash or apostrophe: anything else in a span, once the rows' words are blanked, keeps
+    a core event, and so does any span no row reads. Five wordings end to end on case03 (each
+    failing on 1d93e2b); a whole-quote control, also with its comma inside the closing mark,
+    stays SUPPORTED. Free replay (663 claims) against 1d93e2b: no change (0 verdict or tier moves, X6 0).
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.

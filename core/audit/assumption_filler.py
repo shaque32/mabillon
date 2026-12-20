@@ -1170,6 +1170,25 @@ def _without_claims_comma(words: str, text: str) -> str:
     return w[:-1].rstrip()
 
 
+# What may stand in a quoted span beside the words the rows read: the claim's own sentence
+# punctuation, or a dash or an apostrophe standing alone (Claude duet on #312).
+_QUOTE_PUNCT = ".,;:!?"
+_LONE_MARKS = frozenset({"-", "\u2013", "\u2014", "'", "\u2019"})
+
+
+def _quote_left_unread(inner: str, read: Collection[str]) -> bool:
+    """True when a quoted span's inner text (without its own marks) holds anything no row
+    reads. Every case-folded occurrence of each read quote (`read`, case-folded with its
+    spaces made single) is blanked; what is left may be only whitespace, the claim's own
+    sentence punctuation (`_QUOTE_PUNCT`) or a dash or an apostrophe standing alone. Anything
+    else, a word, a digit, an emoji, "$" or an arrow, is a quoted phrase no row reads, and a
+    span no row reads at all holds whenever it holds anything: fails closed."""
+    left = " ".join(_nfc(inner).casefold().split())
+    for q in read:
+        left = left.replace(q, " ")
+    return any(t.strip(_QUOTE_PUNCT) not in ("", *_LONE_MARKS) for t in left.split())
+
+
 def _in_quotes(value: str, text: str) -> bool:
     """True when the value lies inside one quoted span of the text: words the claim quotes,
     not words it uses itself ("call" in "placed a Telegram call")."""
@@ -5820,12 +5839,13 @@ class LocalAssumptionFiller:
             # apart: a row that reads part of it leaves the rest unread ('"ORLOV called DIAZ.
             # same. bring them thurs"' beside a row reading "same. bring them thurs", Claude
             # duet on 3ef246f).
-            read = [q.casefold() for q in (x.strip() for x in read_quotes) if q]
+            # The read fails closed (`_quote_left_unread`): once the rows' words are blanked,
+            # anything left but whitespace, the claim's own sentence punctuation or a lone dash
+            # or apostrophe holds the claim, so an emoji, "$$$" or an arrow after the words,
+            # and a quote of an arrow alone, hold (Claude duet on 1d93e2b).
+            read = [q for x in read_quotes if (q := " ".join(_nfc(x).casefold().split()))]
             for m in _QUOTE_SPAN_RE.finditer(_flat(_nfc(text))):
-                left = m.group().casefold()
-                for q in read:
-                    left = left.replace(q, " ")
-                if re.search(r"[^\W_]", left):
+                if _quote_left_unread(m.group()[1:-1], read):
                     quoted = True
             # the whole sentence, read as a shape: one of a closed list, or held
             # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is

@@ -228,6 +228,17 @@ PART_QUOTED = {
     "PART_POSSESSIVE": f'ORLOV and DIAZ spoke by phone {_AT}, "ORLOV\'s call; {DIAZ_SMS}".',
 }
 WHOLE_QUOTED = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}".'
+# Claude duet on 1d93e2b: the read fails closed, so a symbol no row reads holds the claim
+SYMBOL_ALONE = {
+    "ARROW_ALONE": f'ORLOV and DIAZ spoke by phone {_AT}, "\u2192".',
+    "GUN_ALONE": f'ORLOV and DIAZ spoke by phone {_AT}, "\U0001f52b".',
+}
+SYMBOL_AFTER = {
+    "GUN_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \U0001f52b".',
+    "DOLLARS_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} $$$".',
+    "ARROW_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS} \u2192".',
+}
+WHOLE_COMMA = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS},".'
 
 
 @pytest.fixture(scope="module")
@@ -253,6 +264,9 @@ def case03(tmp_path_factory):
         **QUOTED,
         **PART_QUOTED,
         "WHOLE_QUOTED": WHOLE_QUOTED,
+        **SYMBOL_ALONE,
+        **SYMBOL_AFTER,
+        "WHOLE_COMMA": WHOLE_COMMA,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -364,10 +378,27 @@ def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
-def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03):
-    made, _, decision = _audit(case03, "WHOLE_QUOTED", BOTH_AND_SENDER)
+@pytest.mark.parametrize("claim_id", ["WHOLE_QUOTED", "WHOLE_COMMA"])
+def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03, claim_id):
+    # the claim's own comma inside the closing mark is its punctuation, not unread words
+    made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
     assert decision.verdict is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("claim_id", sorted(SYMBOL_ALONE))
+def test_a_quoted_symbol_no_row_reads_holds_the_claim(case03, claim_id):
+    # held at 3ef246f, SUPPORTED at 1d93e2b on the time row alone (Claude duet on 1d93e2b)
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(SYMBOL_AFTER))
+def test_a_symbol_beside_the_words_a_row_reads_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
 
 
 def test_the_direction_free_shapes_are_a_closed_list():
