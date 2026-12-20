@@ -716,11 +716,12 @@ Closed without merging: #238 and #239 (the counsel review actor and counsel guid
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20:
-#303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0,
-LEAPP 0.4.0), #308 (absence, count and caller fixes), #336 (LEAPP zone sources); drafts
-#203 (site), #240 (per-claim guidance), #241 (hosted
-agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4), #344 (find a claim, previous and next claim); Dependabot
-#242. None
+#303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check and LEAPP
+changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources), #341 (LEAPP: one
+database read under two paths stores each record once), #344 (find a claim, previous and next
+claim), #345 (claim extraction check: pin the sealed re-measure PDFs, eval only); drafts #203
+(site), #240 (per-claim guidance), #241 (hosted agent bench, eval only), #244 (plan C model
+server pieces), #323 (phone number forms), #346 (app look, part 1); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
@@ -764,8 +765,9 @@ PRs, never merged.
    original (one level) as its own record at `<locator>/Embedded[n]`, marked forwarded with its
    own sender as written, so it fails closed too (#103). The AXIOM importer does the same for one level of quoted original (#116, merged 2026-10-24; field names unverified on a real export). Cases made before then keep only the
    coverage list (same fail-closed behaviour, no author); the report's Versions table says which
-   mode a case is in ("Forwarded marks", #95). Native Messages records do not say whether a
-   message is an iMessage or an SMS; the report and claim page say so on each claim resting on
+   mode a case is in ("Forwarded marks", #95). Native Messages records from UFDR and Cellebrite
+   imports do not say whether a message is an iMessage or an SMS (iLEAPP imports store the service
+   since `leapp` 0.4.0, #289); the report and claim page say so on each claim resting on
    them (#155). Each source's format notice says whether its format and version were tested
    (#145, section 8 item 1).
 4. **Local runtime per case rests on one timed run** (section 7): one synthetic case01 run on
