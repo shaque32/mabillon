@@ -1,8 +1,7 @@
 """Claims (/claims) and Add a claim (/claim/new).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py): `.pg-claims` wraps the claims
-list and `.pg-newclaim` wraps Add a claim. The claim page's side ledger (`_ledger`, compact)
-sits outside both wrappers and keeps the shared look in ui/theme.py.
+list and `.pg-newclaim` wraps Add a claim.
 
 The list reads top down: how many claims wait on the expert (the serif headline), every claim
 as one segment of a verdict bar with its legend, the claims that wait as cards with one main

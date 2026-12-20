@@ -62,7 +62,10 @@ waits ("1 step needs you", "The audit is running", "Every step is done"). A done
 row: its name, one fact, and the limits it keeps in view as chips ("Limit: untested export
 format", "Cannot show absence", "Import needs review", "Stipulated, not a finding"); the row
 opens in place. The step that needs the examiner is the one raised card, open. A step still to
-do after it is a quiet row, and Run is a dashed panel until its turn. A form inside a row brings
+do after it is a quiet row, and Run is a dashed panel until its turn. The model step is never a
+closed row: it holds the choice of where the case's AI runs, and its cloud consent box and the
+box about sexual material involving a minor stay in view in every state, also after the choice
+is saved (outside its turn the step is a quiet open card). A form inside a row brings
 the page back with that row open (`/setup?open=<step>`), and while a job runs (the page reloads
 itself) every row is drawn open. Beside the rail: the case's file and claim counts, its
 encryption state, and the last audit as one mark per claim by verdict, linking to Claims. Under
