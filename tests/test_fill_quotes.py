@@ -1980,6 +1980,84 @@ def test_a_quote_in_an_after_clause_with_no_comma_keeps_no_borrowed_time(conn):
     assert decision.verdict is not Verdict.CONTRADICTED
 
 
+_TRAILING_MAINS = (
+    "the SECOND PHONE went offline",
+    "the SECOND PHONE powered off",
+    "the SECOND PHONE was seized",
+    "the SECOND PHONE left the group",
+    "the SECOND PHONE deleted the app",
+    "the call ended",
+)
+
+
+@pytest.mark.parametrize("main", _TRAILING_MAINS)
+@pytest.mark.parametrize("sep", [" ", ", ", ", about "])
+@pytest.mark.parametrize("link", ["after", "two hours after", "an hour before"])
+def test_a_quote_in_a_clause_that_trails_the_main_clause_keeps_no_borrowed_time(main, sep, link):
+    # the clause runs to the sentence's end after the main clause: the quote is still the
+    # clause's act, never the main clause's 4:00 p.m. (Claude duet on 670177c)
+    text = (
+        f"On March 19, 2026, at approximately 4:00 p.m., {main}{sep}{link} PETROV texted"
+        ' REYES "sure".'
+    )
+    assert _clock_time_of_another_act(text, "at approximately 4:00 p.m.", "sure")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'At 4:00 p.m., because PETROV texted REYES "sure" he went offline.',
+        'At 4:00 p.m. the SECOND PHONE went offline because PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE went offline once PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE went offline since PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE stayed online until PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE went offline while PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE went offline when PETROV texted REYES "sure".',
+        'At 4:00 p.m. the SECOND PHONE went offline as PETROV texted REYES "sure".',
+    ],
+)
+def test_a_quote_in_another_kind_of_clause_keeps_no_borrowed_time(text):
+    assert _clock_time_of_another_act(text, "At 4:00 p.m.", "sure")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the range's own time after the quote, in its clause, times the quote's act
+        'The day after the RAID PETROV texted REYES "sure" at 4:00 p.m.',
+        'At 4:00 p.m. after Mass PETROV texted REYES "sure".',
+        'On March 19, 2026, at 4:00 p.m. after Mass PETROV texted REYES "sure".',
+    ],
+)
+def test_a_quote_after_a_plain_lead_or_before_its_time_keeps_it(text):
+    assert not _clock_time_of_another_act(text, "at 4:00 p.m.", "sure")
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        "the SECOND PHONE went offline two hours after",
+        "the call ended, about two hours after",
+        "the SECOND PHONE left the group two hours after",
+    ],
+)
+def test_a_trailing_clause_quote_is_never_contradicted_by_the_main_clause_s_time(conn, main):
+    # the text was sent at 2:22 p.m.; the claim itself says it came two hours before 4:00 p.m.
+    # (Claude duet on 670177c)
+    quote = "dont text me about it, use telegram"
+    text = f'On March 19, 2026, at approximately 4:00 p.m., {main} PETROV texted REYES "{quote}".'
+    window = W("at approximately 4:00 p.m.", "2026-03-19T15:55", "2026-03-19T16:05")
+    props = [P("sender", people=["PETROV"], quoted_text=quote),
+             P("record_time", people=["PETROV"], quoted_text=quote, window=window)]  # fmt: skip
+    c, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert not any(
+        a.template_id == "record_time" and a.params.window and "4:00" in a.params.window.raw
+        for a in made
+    ), reasons(filler)
+    decision, _ = verdict(conn, c, made)
+    assert decision.verdict is not Verdict.CONTRADICTED
+
+
 @pytest.mark.parametrize(
     ("text", "quote"),
     [

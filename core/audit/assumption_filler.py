@@ -2192,28 +2192,82 @@ _AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
 _MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
 
 
+# A clause opener with its own subject and past verb, for a quote inside the clause
+# (`_in_after_clause`): `_AFTER_CLAUSE_RE`'s subject and verb after "after", "before", "until",
+# "since", "because", "while", "as", "once" or "when" (Claude duet on 670177c).
+_QUOTE_CLAUSE_OPENER_RE = re.compile(
+    r"\b(?:after|before|until|since|because|while|as|once|when)\s+"
+    + _AFTER_CLAUSE_RE.pattern.split(r"\s+", 1)[1],
+    re.IGNORECASE,
+)
+
+
 def _in_after_clause(flat_claim: str, span: tuple[int, int], range_words: str = "") -> bool:
-    """Whether a quote sits inside an "after/before X verbed" clause that a comma closes ('At
-    4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'): the quoted message is
-    the clause's act, never the main clause's time (Claude review on #303). With no comma, the
-    same holds when the quote follows the clause with no clause break before it and a main
-    clause follows the quote ('after PETROV texted REYES "..." he went offline', 'after REYES
-    wrote "where are you" and PETROV called him'): anything after the quote's closing mark, to
-    the sentence's end, past the range's own words, clock times, dates and closing punctuation,
-    fails closed (Claude duet on adb47f3)."""
+    """Whether a quote sits inside a clause opened by "after", "before", "until", "since",
+    "because", "while", "as", "once" or "when" with its own subject and past verb: the quoted
+    message is then the clause's act, never the main clause's time. One fail-closed rule for
+    every position of the clause (Claude review round 2 and Claude duet on adb47f3 and 670177c
+    on #303): a quote whose opening mark follows such an opener in the same clause, with no
+    clause break between them, is the clause's act when a comma closes the clause past the
+    quote ('At 4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'), or when
+    words other than the range's own, clock times and dates follow the quote to the sentence's
+    end ('after PETROV texted REYES "..." he went offline'). Otherwise it is the clause's act
+    unless (a) a clock time of the range stands after the quote's closing mark in the same
+    clause ('Two days after the RAID PETROV wrote "ok" at 9:10 p.m.'), or (b) the words from
+    the sentence's start to the opener are only the range's own words, one plain date and lead
+    words (`_plain_lead`: 'At 9:10 p.m. after Mass PETROV wrote "ok"'). A main clause before
+    the opener ('the SECOND PHONE went offline two hours after PETROV texted REYES "..."')
+    leaves the quote the clause's act."""
     bare = _unquoted(flat_claim)
-    for m in _AFTER_CLAUSE_RE.finditer(bare):
-        if m.start() >= span[0]:
+    for m in _QUOTE_CLAUSE_OPENER_RE.finditer(bare):
+        if m.end() > span[0] or _CLAUSE_END_RE.search(bare, m.end(), span[0]):
             continue
         end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
         if end is not None and span[1] <= end.end():
             return True
-        if m.end() <= span[0] and not _CLAUSE_END_RE.search(bare, m.end(), span[0]):
-            stop = _SENTENCE_END_RE.search(bare, span[1])
-            if _words_past_the_time(flat_claim[span[1] : stop.start() if stop else None],
-                                    range_words):  # fmt: skip
-                return True
+        stop = _SENTENCE_END_RE.search(bare, span[1])
+        if _words_past_the_time(flat_claim[span[1] : stop.start() if stop else None],
+                                range_words):  # fmt: skip
+            return True
+        if _range_time_after(bare, span[1], range_words):
+            continue
+        starts = [e.end() for e in _SENTENCE_END_RE.finditer(bare, 0, m.start())]
+        if _plain_opener_lead(bare[starts[-1] if starts else 0 : m.start()], range_words):
+            continue
+        return True
     return False
+
+
+def _range_time_key(t: str) -> str:
+    return re.sub(r"[\s.]", "", t).casefold()
+
+
+def _plain_opener_lead(lead: str, range_words: str) -> bool:
+    """`_plain_lead`, or the same with the range's clock time standing for its words ("At 9:10
+    p.m." for "at approximately 9:10 p.m."): only the range's own times, one plain date and
+    lead words, and no other clock time."""
+    if _plain_lead(lead, range_words):
+        return True
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    times = list(_ANY_TIME_RE.finditer(lead))
+    if not times or any(_range_time_key(t.group()) not in want for t in times):
+        return False
+    rest, dates = _LEAD_DATE_RE.subn(" ", _ANY_TIME_RE.sub(" ", lead))
+    return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
+
+
+def _range_time_after(bare: str, at: int, range_words: str) -> bool:
+    """Whether a clock time of the range stands after `at`, before the clause's next break."""
+    brk = _CLAUSE_END_RE.search(bare, at)
+    tail = bare[at : brk.start() if brk else None]
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    return any(_range_time_key(t.group()) in want for t in _ANY_TIME_RE.finditer(tail))
 
 
 def _words_past_the_time(tail: str, range_words: str) -> bool:
