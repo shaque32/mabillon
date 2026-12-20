@@ -172,7 +172,23 @@
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read
   as one act, so the quote keeps 9:10 (post-v6). The forms the Claude duet notes on 921f953
   and d0fc27f named (the mirror form, a new sentence, ", and later") are closed by the
-  own-sentence, clause-time and timed-act rules above. Not this PR's code, recorded here for the post-v6
+  own-sentence, clause-time and timed-act rules above.
+  Named limit, merged with it by Shayan's decision (DATE): another act's clock time can still
+  become a quote's in these forms, each also wrong on main, so this PR leaves fewer of them
+  than main and adds none. (1) The time after the other act's verb ('The SECOND PHONE went
+  offline at 4:00 p.m., PETROV having texted REYES "..."'); (2) a timed-act verb off the list
+  or a form of "be" before a joint ('fell silent', 'was shot, and', 'The raid was at 4:00
+  p.m., and PETROV texted', 'is offline, and'; validation overseer GT3, GT4, GT10); (3) a
+  who or which clause ('PETROV, who had left the group at 4:00 p.m., texted'); (4) the time
+  after the quote as a participle or noun phrase ('"...", the SECOND PHONE going offline at
+  4:00 p.m.', '... ahead of the arrest at 4:00 p.m.'); (5) "p.m." before a new sentence, which
+  hides the sentence end ('REYES left the group at 4:00 p.m. PETROV texted'); (6) family R
+  above; (7) the no-comma after-clause form above. Four of (1) to (4) come out CONTRADICTED
+  end to end on case01, on main too. The whole-class allow-list the Claude duet proposed on
+  864c12c (keep a time only for a plain main clause with nothing past the time, or V025's
+  shape) closes them but turns 20 of 279 decided replay claims, all right, to unproven and
+  changes 76 tests; it is the post-v6 starting point (a local branch, with a variant for (2)).
+  Not this PR's code, recorded here for the post-v6
   list (validation overseer, 12-20): the count check's `_calls` does not read
   `numbered_copies`, so a call flagged may_be_read_twice is set aside only by the 60 s twin
   rule; copies that differ in time could make a count fail on excess (never a false
