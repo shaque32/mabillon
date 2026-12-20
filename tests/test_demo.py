@@ -274,19 +274,31 @@ def test_every_claim_page_and_the_report_render(root):
 
 
 def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
-    """C05's two assumptions cite the same message: the screen draws its conversation once and
-    the second item points up, with its own quote, source line, tier and decision form. Sources
-    and the tier read as words on the screen; the exported report keeps its ids."""
+    """C05's two assumptions cite the same message: the viewer holds one item for each, every
+    one in the page with its own conversation, the part it is judged for in full, its source
+    line, tier and decision form, and only the first is on display. Sources and the tier read
+    as words on the screen; the exported report keeps its ids."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    items = re.findall(r"<div class='item' id='([^']+)'>", claim)
-    assert len(items) == 2
-    assert claim.count("<div class='thread mini'>") == 1
-    assert f"<a href='#{items[0]}'>the item above</a>" in claim
+    items = re.findall(r"<article class='v-item' id='([^']+)' aria-label='Item (\d) of 2'>", claim)
+    assert len(items) == 2 and [n for _, n in items] == ["1", "2"]
+    # one radio an item, the first checked: the stylesheet shows that item alone
+    assert claim.count("<input type='radio' class='vpick ") == 2
+    assert claim.count("name='vpick' id='pick-1' checked") == 1
+    assert "id='pick-2' checked" not in claim
+    assert claim.count("<ol class='msgs'>") == 2  # each item shows its record in its thread
+    assert claim.count("<span class='lbl'>Judged for</span>") == 2
+    judged = re.findall(r"<span class='lbl'>Judged for</span> <b>(.*?)</b>", claim)
+    assert len(set(judged)) == 2  # the same message, judged for two parts, each named in full
+    assert (
+        claim.count("Accept if this record supports the part above; Dismiss if it does not.") == 2
+    )
     assert claim.count("value='accepted'") >= 2  # each item keeps its own decision
     assert claim.count("<span class='badge b-open'>supports</span>") == 2
+    assert claim.count("<span class='badge b-todo'>Not reviewed</span>") == 2
+    assert claim.count("<span class='badge b-open'>observed</span>") == 2  # each keeps its tier
     selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
     assert "item1 · Chats, row 948" in selection and "Tier: derived" in selection
     assert "item1 Chats!948</span>" not in selection
@@ -307,9 +319,11 @@ def test_plain_locator_reads_a_sheet_row_and_leaves_other_shapes():
 
 
 def test_screen_names_a_sender_once_per_side(root):
-    """On the screen a conversation names a sender again only when the account on that side
-    changes, without the app the header already gives, and the header carries the messages'
-    tier; the record under review is always named. The exported report keeps every line."""
+    """On the Selection screen a conversation names a sender again only when the account on
+    that side changes, without the app the header already gives, and the header carries the
+    messages' tier. In the claim page's evidence viewer every message carries its sender, its
+    direction in words and its time, and the record under review is marked. The exported
+    report keeps every line."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
@@ -323,10 +337,20 @@ def test_screen_names_a_sender_once_per_side(root):
     assert named[1] == ("outgoing", '<span class="q">7001001</span> (this phone)')
     assert "<div class='bub dim cont'>" in convo  # "new handle. same me", same sender
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    mini = claim.split("<div class='thread mini'>", 1)[1]
-    target = mini.split("<div class='msg out target'>", 1)[1].split("</div>", 1)[0]
-    assert "Telegram 7001001</span> (this phone)" in target  # the record is always named
-    assert " to <span" not in mini.split("<p class=", 1)[0]  # a one-to-one thread needs no "to"
+    thread = claim.split("<ol class='msgs'>", 1)[1].split("</ol>", 1)[0]
+    assert '<b><span class="q">Telegram</span> thread ' in claim  # the header names the app
+    msgs = thread.split("<li class='msg")[1:]
+    assert len(msgs) == 3
+    for m in msgs:  # sender, direction and time on every message
+        assert "<div class='who2' title='" in m and "<span class='way'>" in m
+        assert ("Sent</span>" in m) != ("Received</span>" in m)
+        assert "<div class='t'><span class='lt' title='" in m
+    target = next(m for m in msgs if m.startswith(" out target'>"))
+    assert "This record</span>" in target
+    # the record is named with the account name its source gives
+    assert "7001001</span> (account name <span" in target and "this phone)" in target
+    assert "<span class='own'>this phone</span>" in thread  # the phone's own messages say so
+    assert " to <span" not in thread  # a one-to-one thread needs no "to"
     report = render_report(connect(case.db))
     assert "Telegram 5551234</span> · incoming · observed" in report
 
@@ -884,18 +908,22 @@ def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conv
     truths = c06.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
     assert "What has to be true" in truths and "<li class='no'>" in truths
     assert "Meaning of words" in truths and "Not established" in truths
-    # each line carries its own evidence, so C06 has no Evidence heading; D01 keeps one for
-    # what sits under no line, and it comes after the lines
+    # the evidence is in the viewer beside the lines, so no page has an Evidence heading; D01,
+    # with no item at all, says so there, after the lines
     assert "<h2 id='evidence'>" not in c06
     d01 = app.handle(Request("GET", "/claim", {"id": "D01"}, dict(HOST))).body.decode()
-    assert d01.index("<section class='truths'>") < d01.index("<h2 id='evidence'>")
-    working = c06.split("<details class='working'>", 1)[1].split("</details>", 1)[0]
+    assert "<h2 id='evidence'>" not in d01
+    viewer = d01.split("<aside class='viewer' aria-label='Evidence'>", 1)[1].split("</aside>")[0]
+    assert "No evidence item waits for your decision on this claim." in viewer
+    assert "<p class='muted'>No relevant evidence items.</p>" in viewer
+    assert d01.index("<section class='truths'>") < d01.index("<aside class='viewer'")
+    working = c06.split("<details class='fold' id='working'>", 1)[1].split("</details>", 1)[0]
     assert "Covered (computed by the rules)" in working and "What was searched" in working
     c05 = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
-    assert "<div class='thread mini'>" in c05 and "This record</span>" in c05
+    assert "<ol class='msgs'>" in c05 and "This record</span>" in c05
     assert "Records found (derived)" in c05
     # the verified quote is the whole highlighted message, so no separate "Quoted:" line repeats it
-    target = c05.split("<div class='msg out target'>", 1)[1].split("</div></div>", 1)[0]
+    target = c05.split("<li class='msg out target'>", 1)[1].split("</li>", 1)[0]
     assert "need 2 more by friday</span></div>" in target and "Quoted:" not in c05
     for page in (c05, c06):  # Baker's own words in the checklist
         truths = page.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
@@ -972,10 +1000,10 @@ def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):
                 (claim_id, run),
             ).fetchone()[0]
         )
-        # the plain lines show under the verdict; a line that only says a part is backed folds
-        fold = page.split("<div class='why'>", 1)[1]
-        plain = fold.split("<details class='why-tech'>", 1)[0]
-        tech = fold.split("<details class='why-tech'>", 1)[1].split("</details>", 1)[0]
+        # the plain lines show in the verdict card; a line that only says a part is backed
+        # folds; the rules' own text is the page's Technical details fold
+        plain = page.split("<div class='why'>", 1)[1].split("</section>", 1)[0]
+        tech = page.split("<details class='fold' id='technical'>", 1)[1].split("</details>", 1)[0]
         # every reason, exactly as the rules stored it; words quoted from the claim are marked
         # as cited (core/report/names.Names.cite), which changes no character of the text
         shown = re.sub(r'<span class="q">([^<]*)</span>', r"\1", tech)

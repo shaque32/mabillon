@@ -165,16 +165,24 @@ def _screen_claims(app: App, conn: sqlite3.Connection) -> dict[str, dict]:
     ):
         cid = parse_qs(urlparse(html.unescape(href)).query)["id"][0]
         page = get(app, "/claim", id=cid).text
-        main = page.split("<div class='claim-head'>", 1)[1]  # past the side ledger
-        card = main.split("<div class='card' id='verdict'>", 1)[1]
+        main = page.split("<div class='pg-claim'>", 1)[1]  # past the top bar
+        card = main.split("<section class='vcard' id='verdict' aria-label='Verdict'>", 1)[1]
         pill = re.search(r"<span class='verdict ([^']*)'>(.*?)</span>", card)
+        # an item is on the page once: its card in the viewer while it waits on the expert,
+        # its row under "Already decided" after, or a card under Evidence for one no part owns
+        shown = (
+            re.findall(r"<article class='v-item' id='([^']*)'", main)
+            + re.findall(r"<ol class='d-rows'>.*?</ol>", main, re.S)
+            + re.findall(r"<div class='item' id='([^']*)'>", main)
+        )
+        ids: list[str] = []
+        for x in shown:
+            ids.extend(re.findall(r"<li id='([^']*)'>", x) if x.startswith("<ol") else [x])
         out[cid] = {
-            "status": re.search(r"· wording ([a-z_]+)", main).group(1),
+            "status": re.search(r">Edit this claim \(wording ([a-z_]+)", main).group(1),
             "label": html.unescape(pill.group(2)),
             "css": pill.group(1),
-            "evidence": [
-                html.unescape(x) for x in re.findall(r"<div class='item' id='([^']*)'>", main)
-            ],
+            "evidence": [html.unescape(x) for x in ids],
             "ledger": (html.unescape(label), css),
         }
     return out

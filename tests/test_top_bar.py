@@ -67,13 +67,19 @@ def test_the_bar_names_the_open_page_wherever_it_sits(app):  # noqa: F811
     # a page under More: nothing on the bar is lit, and More's button names the page
     page = get(app, "/timeline")
     bar, menu = _nav(page)
-    assert "class=on" not in bar and "<a href='/timeline' class=on aria-current=page>Timeline</a>" in menu
+    assert (
+        "class=on" not in bar
+        and "<a href='/timeline' class=on aria-current=page>Timeline</a>" in menu
+    )
     more = page.split("<details class='navmore'>", 1)[1].split("</summary>", 1)[0]
     assert more.startswith(
         "<summary class=on><span class='lbl'>More</span><span class='cur'>Timeline</span>"
     )
     # a page reached from one of them is lit under it
-    assert "<a href='/setup' class=on aria-current=page>Set up and run</a>" in _nav(get(app, "/run"))[0]
+    assert (
+        "<a href='/setup' class=on aria-current=page>Set up and run</a>"
+        in _nav(get(app, "/run"))[0]
+    )
 
 
 def test_the_bars_right_end_keeps_the_model_the_reviewer_account_and_help(app):  # noqa: F811

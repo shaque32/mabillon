@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import re
 
+from core.db import connect
 from tests.test_read_more import app, get, visible  # noqa: F401
 from ui import pages
 
@@ -56,31 +57,52 @@ def test_find_words_are_cut_to_the_limit(app):  # noqa: F811
     assert "a" * (pages.FIND_MAX + 1) not in page
 
 
+def _pager(page: str) -> str:
+    """The claim page's top row: All claims, the claim before, this claim's place, the claim
+    after, and the next claim that needs the expert."""
+    nav = page.split("<nav class='crumbs' aria-label='Claims, one at a time'>", 1)[1]
+    return nav.split("</nav>", 1)[0]
+
+
 def test_a_claim_page_links_the_claims_before_and_after_it(app):  # noqa: F811
-    # the side ledger lists every claim in the order prev/next follow
-    ids = re.findall(r"<li id='lg-([^']+)'", get(app, "/claim", id="C10"))
+    # prev/next follow the order of the claims, the one "C10 of N" counts in
+    conn = connect(app.case.db)
+    try:
+        ids = [st.claim.id for st in pages.claim_states(conn)]
+    finally:
+        conn.close()
     assert len(ids) > 2
     mid = ids[1]
     page = get(app, "/claim", id=mid)
-    nav = page.split("<nav class='prevnext' aria-label='Claims in order'>", 1)[1]
-    nav = nav.split("</nav>", 1)[0]
-    assert f"rel='prev' class='prev' href='/claim?id={ids[0]}#lg-{ids[0]}'" in nav
-    assert f"rel='next' class='next' href='/claim?id={ids[2]}#lg-{ids[2]}'" in nav
-    first = get(app, "/claim", id=ids[0]).split("<nav class='prevnext'", 1)[1]
-    assert "rel='prev'" not in first.split("</nav>", 1)[0]
-    last = get(app, "/claim", id=ids[-1]).split("<nav class='prevnext'", 1)[1]
-    assert "rel='next'" not in last.split("</nav>", 1)[0]
+    nav = _pager(page)
+    assert f"<a rel='prev' class='arr' href='/claim?id={ids[0]}' aria-label='Previous" in nav
+    assert f"<a rel='next' class='arr' href='/claim?id={ids[2]}' aria-label='Next claim, " in nav
+    assert f"aria-current='page'>{mid} of {len(ids)}</span>" in nav
+    # one pair on the page, in its top row: no second bar repeats them
+    assert page.count("rel='prev'") == 1 and page.count("rel='next'") == 1
+    first = _pager(get(app, "/claim", id=ids[0]))
+    assert "rel='prev'" not in first and "rel='next'" in first
+    last = _pager(get(app, "/claim", id=ids[-1]))
+    assert "rel='next'" not in last and "rel='prev'" in last
 
 
 def test_an_evidence_page_leads_back_to_its_card_on_the_claim(app):  # noqa: F811
     from urllib.parse import quote
 
     page = get(app, "/claim", id="C05")
-    item = html.unescape(re.search(r"<div class='item' id='([^']+)'>", page).group(1))
+    # C05's open items, in the viewer's order: the second is not the one the page opens on
+    cards = re.findall(r"<article class='v-item' id='([^']+)' aria-label='Item (\d+) of", page)
+    assert len(cards) > 1
+    item, n = html.unescape(cards[1][0]), cards[1][1]
+    assert f"id='pick-{n}' aria-label=" in page  # not picked until asked for
     ev = get(app, "/evidence", id=item)
-    # the fragment is the card's id, percent-encoded (ids hold spaces, '#' and '!')
-    href = f"/claim?id=C05#{quote(item, safe='')}"
+    # `item` opens the item in the claim's viewer, and the fragment is the card's id,
+    # percent-encoded (ids hold spaces, '#' and '!')
+    href = f"/claim?id=C05&amp;item={quote(item, safe='')}#{quote(item, safe='')}"
     assert f"<p class='ev-of'>Claim <a href='{href}'>C05</a>" in ev
+    back = get(app, "/claim", id="C05", item=item)
+    assert f"id='pick-{n}' checked aria-label=" in back
+    assert back.count(" checked aria-label='Show item") == 1
 
 
 def test_the_menu_marks_the_open_page_for_screen_readers(app):  # noqa: F811
