@@ -4,19 +4,20 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-20 (status refresh after #346)
-- **main:** `0547d25` (merge of #346, 2026-12-20). Everything merged through #346 is covered.
+- **As of:** 2026-12-20 (status refresh after #308)
+- **main:** `38a4eb3` (merge of #308, 2026-12-20). Everything merged through #351 and #308 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   citation tracer 0.3.0 (#331), and the versions #289 set, re-read at `1c3e59c`: contracts and
-  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`), report 0.45.0, assumption filler 20, retriever 0.3.0,
-  alternatives 1.1.0 and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0,
-  weekday 1.1.1, same_account 1.0.2). The 2026-12-17
+  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0, assumption filler 20, retriever 0.3.0,
+  alternatives 1.1.0 and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
+  (1.4.0 since #307, re-read at `bf703c0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
+  re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341 and #346 (#328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307 and #308 (#328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -60,11 +61,12 @@ or is only reported in a changelog entry or project record, it says so.
   Cellebrite Excel and PDF 0.4.4 (`core/ingest/cellebrite_common.py`; 0.3.0 #129, 0.3.1 #139,
   0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325); Magnet AXIOM 0.3.4
   (`core/ingest/axiom.py`; 0.2.0 #116, 0.2.1 #145, 0.3.0 #297, 0.3.1 #299, 0.3.2 #318, 0.3.3
-  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.1 (`core/ingest/leapp.py`; 0.1.0
+  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.2 (`core/ingest/leapp.py`; 0.1.0
   #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299, 0.3.3 #337: an ALEAPP phone with no
   battery-table zone takes it from Samsung Digital Wellbeing's zone change log when that log
   names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
-  LEAPP read under two paths, such as a Magisk mirror, stores each record once): phone messages, calls and
+  LEAPP read under two paths, such as a Magisk mirror, stores each record once; 0.4.2 #307: a sent MMS's From is the phone's own account only when it is a number of 7 or more
+  digits that no SMS, MMS or Google Messages row on the phone names as a party, at most two such numbers, and every messages table was read): phone messages, calls and
   contacts,
   and the chat and app call tables that matched a UFDR of the same public phone; every other
   artifact is listed as not imported, and a table missing a column it reads is not read; a LAVA
@@ -83,15 +85,19 @@ or is only reported in a changelog entry or project record, it says so.
   checks the same table.
 - **Other versions (main):** identity proposer 1.1.0 (`core/identity/links.py`, #139: name
   words keep a designation's number, so SUBJECT-1 and SUBJECT-2 are two people); check versions
-  (`core/audit/checks/`): same_account 1.0.2 (#289), contact 1.0.0, absence 1.2.0 (1.0.2 #264: a
+  (`core/audit/checks/`): same_account 1.0.2 (#289), contact 1.0.0, absence 1.2.1 (1.0.2 #264: a
   record with no receiver, or a source that read only some apps, blocks PASS; 1.1.0 call-only
-  absences #287; 1.2.0 #289), sender 1.3.0 (1.2.0 #257, 1.3.0 #289), weekday 1.1.1 (1.0.3 #264,
-  1.1.1 #289), time 1.3.0 (1.1.0 #257; 1.1.1 #264:
+  absences #287; 1.2.0 #289; 1.2.1 #308: a call that names neither side holds it open), sender 1.3.0 (1.2.0 #257, 1.3.0 #289), weekday 1.1.1 (1.0.3 #264,
+  1.1.1 #289), time 1.4.0 (1.1.0 #257; 1.1.1 #264:
   a message or call that names no sender or no receiver holds them open; 1.2.0 a call row that
-  leaves the phone's side blank is the phone owner's, #273; 1.2.1 #287; 1.3.0 #289), count 1.5.0 (1.2.1
+  leaves the phone's side blank is the phone owner's, #273; 1.2.1 #287; 1.3.0 #289; 1.4.0 #307: a received phone message (Native Messages) from a LEAPP source, iLEAPP or
+  ALEAPP, that stores no receiver is to the phone's owner, by the device_owner stipulation), count 1.5.1 (1.2.1
   #264: at most and exactly need every counted app read in full; 1.3.0 and 1.3.1 look-alike
   rows, #265; 1.4.0 call counts, #287; 1.4.1 rows with no words within 2 seconds may be one message and hold a count open, #334; 1.5.0
-  message services, #289), caller 1.0.0 (`core/audit/checks/caller.py`, #255);
+  message services, #289; 1.5.1 #308: a call that names neither side holds an exactly or at-most
+  call count open), caller 1.0.1 (`core/audit/checks/caller.py`, #255; 1.0.1 #308: a call that
+  names neither side, or only the phone's own side, or on a phone no party owns only one party's
+  side, holds it open);
   assumption filler 20 (`FILLER_VERSION`, `core/audit/assumption_filler.py`; 6 #253, 7 #255, 9
   #257, 10 #261, 11 #263, 12 #265, 13 #273, 14 #279, 15 #282, 16 #283, 17 #285, 18 #287, 19
   #300, 20 #289); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.1.0
@@ -152,7 +158,7 @@ coverage: one wrong "supported" is the failure that counts most.
 | 3. Enrich | Full-text search, local time, derived record text | `core/enrich/` | No |
 | 4. Claims | Splits the document into paragraphs; the case's model proposes atomic claims; the expert edits the list. "Accept all" leaves communication and timing proposals with no quote, clock time, telephone number, account or file name for one-by-one decisions (`core/claims/guard.py`, #301) | `core/claims/` | Case's model: local 14B, or Opus 5.5 on a Fast case (#254) |
 | 5. Assumptions | Fills fixed templates per claim type; values must be tied to the document or case data, or the proposal is refused. A message's quoted words must sit inside quotation marks; a party the claim writes only as the one written to is never the sender; coverage is judged only on proposals that fit their template (#160). A count of "times" is refused; counts of calls (#169) and of one side's messages ("X sent Y three messages") or "exchanged" messages (at least one each way, never failed on one side's silence; #172) are filled, though #160 first refused them; a phone the claim writes as one side of such a count is its exact owner, an "exchanged" claim the model gave as one event is read as that count, and a direction count whose claim quotes anything but a side's name is refused (#255). Code adds a meaning assumption on the claim's one quoted message (a message quote may follow its recipient and app, 'wrote to Y on App'; none when the claim quotes two messages; #255) and a sender for the writer the claim names; every quoted message needs a sender; runs record the filler version. Code reads a call's parties from the claim on the one app it names; the time check reads a call with an app as that app's calls only. stated_sender reads more wordings of a message's writer; a phone written as an account is its own accounts on the named app; counts may be written in words (#164). It also reads native calls by number, one number written several ways as one party, a text message's number written on no app on the case's one app of a phone's own messages (never in the call log, never for a count or an absence), bare digits as the WhatsApp id holding exactly those digits (#255), writers from "instructed ..., writing" and "after receiving it from", part-day ranges on a stated day, and open no-contact ranges ("never", "before", "since") to the extraction's first or last dated record; a no-contact claim between one phone and one other party reads the phone as its own accounts, through its exact owner by confirmed stipulation, with the other party read from the claim's words (a number on every app the claim leaves open, an address only on an app it names), and refuses otherwise (#255); code-made assumptions say "Filled from the claim's wording." (#169). A person is read by their name or by an alias the expert entered (whole only; an alias two persons share matches neither) (#186). It reads a whole day tied to an event the expert entered (the day of, the day before or after, N days before or after; one-day events only; schema 0.7.0, #201). Code reads who placed a call from a claim's plain wording ("placed a call to", "called", "received a call from", "missed a call from") as a caller assumption (identity), with a core event assumption beside a missed call; a phone written as one side of a plain call clause counts as a side for a call count (#255). A communication, timing or count claim is tested only when every person it names, the one a quoted message went to included, is tied to the records its assumptions test, and a day it dates from another day has a time range (#257). A claim that times one act from another ("six minutes later"), or times what a message refers to, gets no time range from its stated time (#261). A communication, timing or count claim with words no check reads gets a code-made event that only an expert can carry; a message row gets the app the claim names; a row a check reads gets no minute range for a time stated to the second (#265). The filler refuses a person_identity naming no account, handle, time or quoted message, on a communication, timing or count claim, only when it names one person, the one confirmed owner of a phone whose accounts are exactly theirs, and every phone and app it names is one of their phones or an app their phones' accounts hold (a shared owner, another phone or another app keeps the row); reads "connected" beside a tested call length; reads a call 'that was answered (or connected) and lasted ...', 'placed a call from the TARGET PHONE to ...' (its exact owner only) and an unlabelled id beside a name (one account only) for its caller row; and times 'a call from SUBJECT-2's number, (919) ...' as the number when a core identity row ties them, with a core event row for the rest (#273). It reads who placed a call written with an ordinal ('a second Signal call', the ordinal keeping a core event) or with the other side named by what the log shows ('the party displayed as "X"', an account side only), and reads a stated length as tested only where it is the length a row tests, so any other stated length ('a 30 second call that lasted about two minutes') keeps a core event and the claim stays Unproven (#279). More ways to name a call's other side as a saved contact or a phone number ('the phone number "X"', '"X" (a number)', '"X", who is his contact') keep a core event, so such a claim stays Unproven until an expert accepts that part (#282). It reads no clock time for the second of two acts a claim joins in order (', after which X wrote', 'followed by', 'and then'), nor gives a quoted message that an answer answered the answer's time, and a row with no quote in a claim of two acts keeps no clock time unless the claim puts both acts at one time, so such a claim goes untested rather than tested in a borrowed window (v5 fidelity audit, V150; #283, #285). The claim's paragraph is read whole across page breaks and footnotes (filler 19, #300). A claim writing only "iMessage" or only "SMS" reads that stored service on an app holding both (filler 20, schema 0.10.0, #289) | `core/audit/assumption_filler.py` | Case's model (#254) |
-| 6. Checks | Deterministic checks: sender, identity, caller (#255), timing, weekday, count, absence. The sender check fails only when a record or a confirmed fact says the sender is someone else (a phone's own account, a confirmed link, or a copy the owner's phone received), and the sender and time checks never judge words that are only part of a sentence of a message (#257). The time check reads a call row that leaves the phone's side blank as the phone owner's call, by the one confirmed device_owner stipulation (#273). The absence check is inconclusive, never a pass, when a party holds no account on an app the claim names (#255); absences scoped to calls alone are tested on every app's calls, and call counts with no app named on the phone's own call log (#287) | `core/audit/checks/` | No |
+| 6. Checks | Deterministic checks: sender, identity, caller (#255), timing, weekday, count, absence. The sender check fails only when a record or a confirmed fact says the sender is someone else (a phone's own account, a confirmed link, or a copy the owner's phone received), and the sender and time checks never judge words that are only part of a sentence of a message (#257). The time check reads a call row that leaves the phone's side blank as the phone owner's call, by the one confirmed device_owner stipulation (#273), and reads a received phone message from a LEAPP source (iLEAPP or ALEAPP) with no stored receiver as to the phone's owner by the device_owner stipulation (#307). A call row that names neither side holds an absence, an exact or at-most call count and a caller open, and is cited; a call row that names only the phone's own side, or on a phone no party owns one that sets only one party's side, holds a caller open (#308). The absence check is inconclusive, never a pass, when a party holds no account on an app the claim names (#255); absences scoped to calls alone are tested on every app's calls, and call counts with no app named on the phone's own call log (#287) | `core/audit/checks/` | No |
 | 7. Retrieval | Structured filters plus keyword ranking, with surrounding messages and the other phone's copy | `core/audit/retrieval.py` | No |
 | 8. Stance | Labels one record against one assumption: supports, contradicts, complicates or irrelevant. Code stores a label on a record that is not the quoted message of a one-message assumption as complicates (a near miss) or irrelevant, never supports or contradicts (#220) | `core/audit/stance.py` | Case's model: local 14B, or Opus 5.5 on a Fast case (#68, #254); `PROBE_PASSED` lists Opus 5.5 at medium effort with the cloud prompt, stance v1.2 (signed 2026-10-20, #101) |
 | 9. Quote check | The label's quote must appear verbatim in the record, or the label is dropped. With #76 (version 1.2.0) the quote must also take in a letter or digit of the record's own fields: Mabillon's words in a rendered line ("call from") or a placeholder ("(no name)", "unknown") cannot verify it alone | `core/audit/quotes.py` | No |
@@ -555,16 +561,24 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    Audit log page since #177) and `mabillon flag-log` for a per-pilot error log (`docs/flags.md`,
    #81). Nothing is sent. Stipulations are edited on Set up and run; the case page shows them and
    the flags summary read-only (#177).
-   The claims queue (`/claims`, #108) opens with how many claims need the expert and one count
-   per group (#206); Find a claim (`?q=`) narrows the groups to claims whose name, id, place or
-   wording holds every typed word, and a claim page links the previous and next claim (#344), then groups the claims (Needs you, Contradicted, Unproven, Supported, and Not
-   audited when there are any), with each unproven claim's gap topics on one plain line (#206,
-   #222; the claim page and the report print the full gap line for each kind of core assumption
+   The claims queue (`/claims`, #108, laid out by #350) opens with how many claims need the
+   expert, then a verdict bar with one segment per claim and a count per verdict under it (#206,
+   #350); Find a claim (`?q=`) narrows the list to claims whose name, id, place or wording holds
+   every typed word (#344); then the claims that need the expert as cards and the rest as rows
+   under Contradicted, Unproven, Supported (folded while claims wait) and Not audited when there
+   are any; each claim is listed once, and each unproven claim shows its gap topics beside its
+   verdict (#206, #222; the claim page and the report print the full gap line for each kind of core assumption
    not covered, `ClaimState.explain_lines()`, `core/review/status.py`); the lines are read from the
    stored verdict and decide nothing. The report (0.10.0) prints the same gap lines. The claim
-   page (#109) leads with a "What has to be true" checklist, one line per assumption, shows each
-   evidence record among its neighbouring messages as a conversation, and folds the rules'
-   assumption and check tables under "Show the rules' working". A top bar (#346, replacing the sidebar of #167) holds Claims,
+   page (#109, laid out as two columns by #350) puts the claim, its verdict and a "What has to be
+   true" checklist, one row per assumption, beside an evidence viewer that shows one open item at
+   a time among its neighbouring messages as a conversation, with the decision form under it;
+   decided items are rows under "Already decided", and the rules' assumption and check tables
+   fold under "Rules' working". The page no longer lists every claim at its side: a top row steps
+   to the previous, next and next-needing-you claim (#344, #350). Set up and run (#350) is a rail
+   of five steps (files, claims, who used each phone, the model, run): a done step is one row with
+   its limits as chips, and the choice of where the case's AI runs, with its consent box and the
+   box about sexual material involving a minor, is never folded. A top bar (#346, replacing the sidebar of #167) holds Claims,
    Report and Set up and run; every page of the case is under its More menu (a `<details>`
    element, no script) in the same groups (review; tools to look closer; set-up and record; All
    cases), and Help ends the bar, and the case page leads with the claims that
@@ -717,13 +731,16 @@ guidelines skill follow-ups (#340); status refresh (#343); contracts and schema 
 services and call kinds (#289); status refresh (#347); find a claim, previous and next claim
 (#344); claim extraction check pins the sealed re-measure PDFs, eval only (#345); LEAPP 0.4.1,
 one database read under two paths stores each record once (#341); status refresh (#348); app look
-Case file, part 1: tokens v2, top bar, shared controls (#346).
+Case file, part 1: tokens v2, top bar, shared controls (#346); status refresh (#349); app look
+Case file, part 2: claim page, Claims list, Set up and run (#350); time check 1.4.0 and LEAPP
+0.4.2, a received LEAPP phone message with no receiver is to the phone's owner (#307); status
+refresh (#351); absence 1.2.1, count 1.5.1 and caller 1.0.1, a call that names neither side
+holds the check open (#308).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20:
-#303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check and LEAPP
-changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#303, #311, #312 and #332 (assumption filler changes), #304 (time check changes), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
 #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.

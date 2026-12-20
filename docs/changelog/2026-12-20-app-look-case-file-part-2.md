@@ -58,7 +58,7 @@
     expert confirmation; a confirmation made before a later change is counted apart as "not
     current"; changing a decided item comes back to that item; "Accept all" comes back to the
     claim; an upload comes back to the open Files step (`/setup?open=files#files`, `ui/app.py`).
-- Where: branch claude/project-thread-btye3y (PR #350)
+- Where: main (#350, merged 2026-12-20)
 - Verified: 2026-12-20, cloud container (Linux, Python 3.12). `ruff check .` and
   `ruff format --check .` pass. Whole suite without `tests/test_encryption.py`: 7,130 passed, 17 skipped, 1 expected failure, 28 failed (with part 3 and the review fixes below).
   The 28 failures are the container's (22 need `sqlcipher3`; 6 `Asia/Calcutta` zone tests in
@@ -92,29 +92,4 @@
   layout.
 - Affects: none (layout and wording of three screens; no capability, model, verdict path,
   privacy, network or performance change, and no new customer-facing claim)
-- Status doc: pending: section 8 "Implemented features", item 3 (Expert review screen).
-  (1) Replace "The claims queue (`/claims`, #108) opens with how many claims need the expert
-  and one count per group (#206), then groups the claims (Needs you, Contradicted, Unproven,
-  Supported, and Not audited when there are any), with each unproven claim's gap topics on one
-  plain line (#206, #222;" with "The claims queue (`/claims`, #108, laid out by #350) opens with
-  how many claims need the expert, then a verdict bar with one segment per claim and a count
-  per verdict under it (#206, #350); Find a claim (`?q=`) narrows the list to claims whose name,
-  id, place or wording holds every typed word (#344); then the claims that need the expert as
-  cards and the rest as rows under Contradicted, Unproven, Supported (folded while claims
-  wait) and Not audited when there are any; each claim is listed once, and each unproven claim
-  shows its gap topics beside its verdict (#206, #222;". This takes in #344's pending addition
-  to the same sentence, so do not apply that one again. (2) Replace 'The claim page (#109)
-  leads with a "What has to be true" checklist, one line per assumption, shows each evidence
-  record among its neighbouring messages as a conversation, and folds the rules' assumption
-  and check tables under "Show the rules' working".' with 'The claim page (#109, laid out as
-  two columns by #350) puts the claim, its verdict and a "What has to be true" checklist, one
-  row per assumption, beside an evidence viewer that shows one open item at a time among its
-  neighbouring messages as a conversation, with the decision form under it; decided items are
-  rows under "Already decided", and the rules' assumption and check tables fold under "Rules'
-  working". The page no longer lists every claim at its side: a top row steps to the previous,
-  next and next-needing-you claim (#344, #350).' (3) After that sentence add "Set up and run
-  (#350) is a rail of five steps (files, claims, who used each phone, the model, run): a done
-  step is one row with its limits as chips, and the choice of where the case's AI runs, with
-  its consent box and the box about sexual material involving a minor, is never folded." (4)
-  In the merged-PR list at the end of section 8, add "app look Case file, part 2: claim page,
-  Claims list, Set up and run (#350)".
+- Status doc: applied 2026-12-20

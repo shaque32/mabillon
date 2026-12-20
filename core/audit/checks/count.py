@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     CaseData,
     Party,
     Row,
     apps_not_read,
     calls_for_accounts,
+    calls_with_no_side,
     channel_maybe,
     channel_ok,
     in_window,
@@ -213,7 +215,9 @@ class CountCheck(TemplateCheck):
     # or an SMS for an MMS) holds "exactly" and "at most" open; a count of calls keeps only the
     # side that placed them (`called_by`) and the kinds named (`call_kinds`), and a call whose
     # side or kind the source did not give holds them open.
-    version = "1.5.0"
+    # 1.5.1: a call that names neither side holds an "exactly" or "at most" count of calls open
+    # (overseer, 2026-12-15; #308).
+    version = "1.5.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -628,6 +632,20 @@ class CountCheck(TemplateCheck):
             and not excluded(r)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A call that names neither side (an Android voicemail row) may be one of theirs: it
+        # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
+        # Unlike the caller check, only the claim's own apps are read here, not the "unknown"
+        # call log: a count on a chat app is never on a source whose call log holds another
+        # package's rows, since that takes every chat app off the read-in-full list
+        # (`apps_not_read`; Claude duet on acf65b2).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        sideless = [
+            r
+            for r in calls_with_no_side(data, [source_id], p.device_ids, pids)
+            if (not apps or r.app.strip().lower() in apps)
+            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        unplaced += sideless[:SIDELESS_SHOWN]
         open_kind = [
             r for r in rows if uncertain(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
@@ -646,10 +664,24 @@ class CountCheck(TemplateCheck):
             )
         if no_time:
             lines.append(f"{len(no_time)} matching calls have no usable time")
-        if unplaced:
+        no_side = {r.id for r in sideless}
+        one_side = [r for r in unplaced if r.id not in no_side]
+        if one_side:
             lines.append(
-                f"{len(unplaced)} calls with a party on them name no other side, so they may "
-                f"be among them: {', '.join(r.id for r in unplaced)}"
+                f"{len(one_side)} calls with a party on them name no other side, so they may "
+                f"be among them: {', '.join(r.id for r in one_side)}"
+            )
+        if sideless and op != "ge":
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(sideless)} calls in the window or with no usable time name neither side "
+                f"(no account is stored on either side of the row, though the source row may "
+                f"state a number), so they may be among them: {shown}{more}"
             )
         if open_kind:
             lines.append(
