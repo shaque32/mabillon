@@ -55,7 +55,7 @@
   joined to the next without a space ("ok" from "ok...yes", "Meet" from "tonight.Meet", a
   layout where a PDF lost the space), which 18971f5 kept. On the same 1,026 proposals: quote
   drops 0, name drops the same 4.
-- Where: PR #305
+- Where: main (#305, merged 2026-12-20)
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
   `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 124 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
@@ -83,6 +83,4 @@
   re-measure on the sealed set will show which of these matter.
 - Affects: capabilities (the claims proposed from a document); no privacy, network or
   performance change; no customer-facing claim.
-- Status doc: pending: section 1 "Signed prompts on main": "claims v1.0" -> "claims v1.1 (signed
-  2026-12-15: keeps each record's details in one claim, keeps qualifiers and scope, types a
-  claim by its strongest part; unmeasured)".
+- Status doc: applied 2026-12-20
