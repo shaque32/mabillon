@@ -93,6 +93,11 @@
     possessive reads its call anywhere in its clause, up to a clause-ending mark (not the dots
     of "a.m."/"p.m."), with no word cap. Eight probe wordings (all fail on d5c08af), the closed
     list pins "s". Free replay (663 claims) against d5c08af: no change; `make eval` the same.
+  - "who's call" and "it's call" (Claude duet on 76f98b2): a contraction (who's, it's,
+    there's, that's, here's, what's, where's, he's, she's) right before "call" in its clause,
+    with no article or determiner between, is read as a misspelt possessive; "it's a call" and
+    "who's the caller" stay contractions. "it's" is off the closed list. Four probe wordings
+    (all fail on 76f98b2). Free replay (663 claims) against 76f98b2 + main ea8aec5: no change.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.

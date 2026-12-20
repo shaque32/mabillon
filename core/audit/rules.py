@@ -75,7 +75,13 @@ Rule 3. SUPPORTED needs all of:
         derived, rule 2a), at least one passing check on a core assumption names the records
         it rests on, and no core assumption is an "exactly N" count (the count check passes
         one on a curated report, which may leave records out; Greptile review, #228). No model
-        label and no reviewer is used, and the basis is checked;
+        label and no reviewer is used, and the basis is checked. Rule 3c'' (0.8.0, Arsh,
+        2026-12-15): rule 3c' does not carry a claim with a core assumption (who sent it,
+        when, how many) naming a person whom a confirmed device_owner stipulation covers:
+        the stipulation says whose phone it is, not who used it when the message was sent or
+        the call placed. Such a claim needs an expert's (or counsel's) acceptance of its
+        support. A claim whose core assumptions name only phones, accounts or numbers, or
+        people no device_owner stipulation covers, is not affected;
     (d) no complicating item that is not dismissed, no counting contradiction and no failed
         check on any assumption of the claim, core or not. Rule 3d' (0.6.0, Arsh, 2026-11-21):
         when rule 3c' carries the claim, no expert or counsel accepted a supporting item on it,
@@ -138,6 +144,10 @@ expert dismissed the label.
 applies to a COMMUNICATION, TIMING or COUNT claim with no core identity assumption when no
 core assumption names a person, so such a claim whose only blocker was an open "complicates"
 label on a passing core time assumption is SUPPORTED (checked) where 0.6.0 left it UNPROVEN.
+0.8.0 (Arsh, 2026-12-15) adds rule 3c''. A claim decides as under 0.7.0, except that a
+COMMUNICATION, TIMING or COUNT claim with a core assumption naming a person whom a confirmed
+device_owner stipulation covers is UNPROVEN until an expert or counsel accepts its support,
+where 0.7.0 made it SUPPORTED (checked).
 """
 
 from __future__ import annotations
@@ -168,7 +178,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.7.0"
+RULE_VERSION = "0.8.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -475,6 +485,18 @@ def decide_verdict(
         # an "exactly N" count can pass on a curated report that leaves records out
         and not any(f.assumption.params.count_op == "eq" for f in core)
     )
+    # rule 3c'' (0.8.0): a phone-owner stipulation says whose phone it is, not who used it
+    owner_only = [f for f in core if f.covering_stipulations]
+    if by_code and owner_only:
+        by_code = False
+        if not supports:
+            blockers += [
+                f"Rule 3c'': '{f.assumption.text}' names a person whom the phone-owner "
+                f"stipulation {', '.join(f.covering_stipulations)} covers. That says whose "
+                "phone it is, not who used it, so code checks alone do not carry this claim; "
+                "it is supported once an expert accepts its supporting record."
+                for f in owner_only
+            ]
     if core and not supports and not by_code:
         waiting = sum(
             1

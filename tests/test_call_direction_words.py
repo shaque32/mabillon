@@ -142,6 +142,11 @@ PROBE = {
         "with DIAZ was logged."
     ),
     "OWN_SIX_WORDS_B": f"ORLOV's one late night Monday evening phone call with DIAZ was {_AT}.",
+    # Claude duet on 76f98b2: "who's"/"it's" right before a call are misspelt possessives
+    "WHOS_COMMA": f"ORLOV, who's call with DIAZ was {_AT}.",
+    "WHOS_ONE": f"ORLOV is the one who's call with DIAZ was {_AT}.",
+    "WHOS_CURLY": f"ORLOV, who\u2019s call with DIAZ was {_AT}.",
+    "ITS_MISSPELT": f"Item 1 and it's call with DIAZ were {_AT}.",
 }
 # overseer probe run 4 on 0fa1047: a word beside a side that is not a neutral link; some are
 # refused outright (no assumption made), the rest keep an event
@@ -315,6 +320,12 @@ def test_the_direction_free_list_is_closed():
     assert f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's one late night Monday evening phone call")
     assert f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's 11:40 p.m. late call")
     assert not f._CALL_DIRECTION_PHRASE_RE.search("ORLOV's phone. A call with DIAZ")
+    # a contraction before an article stays a contraction (Claude duet on 76f98b2)
+    assert "it's" not in f._CALL_FREE_WORDS
+    for text in ("it's a short call", "who's the caller", "there's a call log", "it's call log"):
+        assert not f._CALL_DIRECTION_PHRASE_RE.search(text), text
+    for word in ("who's", "it's", "there's", "that's", "here's", "what's", "where's", "he's"):
+        assert f._CALL_DIRECTION_PHRASE_RE.search(f"ORLOV, {word} call with DIAZ"), word
     for verb in ("contact", "text", "message", "call", "phone"):
         assert f._CALL_DIRECTION_PHRASE_RE.search(f"DIAZ, whom they {verb}."), verb
     for noun in ("that call", "which call", "their contact", "the user's text", "user call logs"):

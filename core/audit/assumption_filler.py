@@ -4816,6 +4816,12 @@ _CALL_DIRECTION_PHRASE_RE = re.compile(
     rf"(?:(?!calls?\b){_CLAUSE_WORD}\s+)*?"
     r"calls?\b"
     r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    # "who's call", "it's call": a contraction right before a call in its clause, with no
+    # article or determiner between, is a misspelt "whose"/"its" (Claude duet on 76f98b2);
+    # "it's a call", "who's the caller" stay contractions
+    r"\b(?:who|it|there|that|here|what|where|he|she)['\u2019]s\s+"
+    rf"(?:(?!(?:a|an|the|this|that|these|those|one|another|calls?)\b){_CLAUSE_WORD}\s+)*?"
+    r"calls?\b(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
     r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
     r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
     r"(?<!\bshe)['\u2019]s?(?=\s*[)\]]*\s*(?:[.,;:!?)\]\-\u2013\u2014]|$))|"
@@ -4914,7 +4920,7 @@ _CALL_FREE_WORDS = frozenset(
     "cellular central chat circa communication communications contact contain contained "
     "contains cst ct date dates day daylight days dec december did do does during each early "
     "eastern edt either entries entry est et evening feb february friday gmt had half "
-    "handle has have held hold holds hour hours hr hrs id identifier in is it it's its jan "
+    "handle has have held hold holds hour hours hr hrs id identifier in is it its jan "
     "january jul july jun june late line local log logged logs mar march may mdt message "
     "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
     "mountain mst mt name named names nearly night noon nov november number numbers oct october "

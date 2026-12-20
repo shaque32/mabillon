@@ -265,8 +265,17 @@ def test_a_default_bundle_keeps_override_support_dismissed_before_and_after(root
 def test_a_verdict_the_rules_supported_by_checks_keeps_its_checked_basis(root):
     """Rules 0.5.0: C05 is supported by code checks alone (rule 3c'), citing checks and no
     evidence. An override away and back to Supported needs no accepted evidence and keeps the
-    checked basis, as before this guard."""
+    checked basis, as before this guard. Rules 0.8.0 (rule 3c'') hold C05 for the expert while
+    it names PETROV only through item1's owner stipulation, so that stipulation is withdrawn
+    first and C05's stored checks carry it alone."""
+    from core.review.redecide import redecide
+
     conn = connect(_case(root).db)
+    (sid,) = conn.execute(
+        "SELECT id FROM stipulations WHERE status = 'confirmed' AND subject_id = 'dev:item1'"
+    ).fetchone()
+    actions.withdraw_stipulation(conn, sid, EXPERT)
+    redecide(conn, EXPERT)
     assert _row(conn, "C05")[:2] == ("supported", "checked")
     actions.override_verdict(conn, "C05", Verdict.UNPROVEN, EXPERT, "Not sure yet.")
     actions.override_verdict(conn, "C05", Verdict.SUPPORTED, EXPERT, "Checks hold.")

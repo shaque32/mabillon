@@ -64,7 +64,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -421,6 +421,28 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     return recs
 
 
+_ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
+
+
+def tool_times(case_db: Path) -> set[str]:
+    """Every time the tool itself stored: each column named at_utc or *_at_utc (a run's start, a
+    file's import, a decision, a log entry), and each time written inside a log entry's payload
+    (a run's end). A record's own time (ts_utc) is not among them."""
+    c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+    out: set[str] = set()
+    tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    for t in tables:
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info('{t}')")]  # noqa: S608 - names from the db
+        for col in cols:
+            if col == "at_utc" or col.endswith("_at_utc"):
+                out.update(v for (v,) in c.execute(f'SELECT "{col}" FROM "{t}"') if v)  # noqa: S608
+        if t == "audit_log" and "payload_json" in cols:
+            for (v,) in c.execute("SELECT payload_json FROM audit_log"):
+                out.update(_ISO_STAMP.findall(v or ""))
+    c.close()
+    return out
+
+
 def cited_record_ids(case_db: Path) -> set[str]:
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
     ids = {r[0] for r in c.execute("SELECT record_id FROM evidence_items")}
@@ -667,6 +689,7 @@ class Tracer:
         definitions: Path | None,
     ) -> None:
         self.recs = case_records(case_db)
+        self.stored_times = tool_times(case_db)
         self.zones = {k: ZoneInfo(v) for k, v in zones.items()}
         self.pk = {sid: open_package(p, self.work) for sid, p in packages.items()}
         # the case's own name, which the screens show, is its database's file name
@@ -779,6 +802,33 @@ class Tracer:
         self.ev_recs(page, text, rep)
         self.rec_tables(page, text, rep)
         self.tl_rows(page, text, rep)
+        self.tool_stamps(page, text, rep)
+
+    # ---- 0. times the tool itself stored (screen_records.stamp, after #310)
+
+    def tool_stamps(self, page: str, text: str, rep: Report) -> None:
+        """A time the tool stored (a run's start, a file's import, a decision, a log entry),
+        shown in reading words with the stored value as its title. The title must be a value
+        the case stores, and the words must read that value in UTC to the second. A record's
+        time (a phone-local title) is read by the record checks instead."""
+        for lt in _LT_RE.finditer(text):
+            title = html.unescape(lt.group(1))
+            if _LOCAL_RE.search(title):
+                continue
+            rep.counts["tool-stored times shown"] += 1
+            shown = f"{lt.group(2)} ({title})"
+            try:
+                t = datetime.fromisoformat(title.replace("Z", "+00:00"))
+            except ValueError:
+                t = None
+            if t is None or t.utcoffset() is None:
+                rep.add(UNTRACED, page, shown, "a time that is neither a record's nor a stored one")
+                continue
+            if title not in self.stored_times:
+                rep.add(WRONG_TIME, page, shown, "a time the case does not store")
+            words = reading_text(t.astimezone(UTC).replace(tzinfo=None), "UTC")
+            if " ".join(html.unescape(lt.group(2)).split()) != words:
+                rep.add(WRONG_TIME, page, shown, f"its stored value reads {words!r}")
 
     # ---- 1. cited spans
 
