@@ -5810,8 +5810,12 @@ class LocalAssumptionFiller:
             lambda m: " " * len(m.group(0)),
             words,
         )
-        unshaped = False
+        unshaped = quoted = False
         if "call" in tests and "direction" not in tests:
+            # quoted words are blanked before either list reads the claim: beside call rows
+            # with no row that reads a quote, they are a part no check reads ('ORLOV had a call
+            # with DIAZ at 11:40 p.m., "his call"', Claude duet on dc4c5a6)
+            quoted = "quote" not in tests and bool(_QUOTE_SPAN_RE.search(_flat(_nfc(text))))
             # the whole sentence, read as a shape: one of a closed list, or held
             # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
             typed = [
@@ -5869,7 +5873,14 @@ class LocalAssumptionFiller:
                 and any(v != w and v.startswith(w + " ") for v in named)
             )
         ]
-        return unread or (["a call sentence of no direction-free shape"] if unshaped else [])
+        return unread or [
+            w
+            for w, why in (
+                ("a quoted phrase no row reads", quoted),
+                ("a call sentence of no direction-free shape", unshaped),
+            )
+            if why
+        ]
 
     @staticmethod
     def _count_mentions(words: str) -> list[int | None]:
@@ -7742,6 +7753,8 @@ class LocalAssumptionFiller:
             # "messaged each other": a message from each side, read only by a count that sets
             # each_way; a total between the two may all be one side's (CodeRabbit on #265)
             tests.add("both_ways")
+        if any(p.params.get("quoted_text") for p in core):
+            tests.add("quote")  # a row that reads a quote (Claude duet on dc4c5a6, #312)
         if any(p.params.get("duration_s") for p in core):
             tests.add("length")
         if any(p.template_id == "contact_entry" for p in core):

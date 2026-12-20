@@ -127,6 +127,13 @@
     on and off; all 700 hold. With the shape list also opened, 196 of the "off" runs would pass,
     so the shape list is what holds them. Round-1 wordings ("ORLOV' call", "... was ORLOV's")
     added end to end.
+  - Quoted words beside call rows with no row that reads a quote are a part no check reads
+    (Claude duet on dc4c5a6): both lists read the claim with its quotes blanked, so 'ORLOV
+    had a call with DIAZ at about 11:40 p.m., "his call"' and 'ORLOV had a "ORLOV's" call
+    with DIAZ ...' passed on the time row alone (on main too). Any quoted span now keeps a
+    core event there; a quote beside a row that reads a quote is read as before. Five
+    wordings end to end on case03 (each failing on dc4c5a6); the BETWEEN, SPOKE and FREE
+    controls still pass. Free replay (663 claims) against dc4c5a6: no change.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -237,8 +244,9 @@
   caller row (safe side; no replayed claim used it). A span word outside the kept window holds every
   claim, so "spoke through WhatsApp" now keeps an event (safe side, a lost code check; no
   replayed claim used it). Under rules 0.8.0 (signed, #316) every
-  call claim naming a stipulated owner already needs an expert's acceptance; the closed list is
-  what holds claims that name only phones, numbers or people with no device_owner stipulation.
+  call claim naming a stipulated owner already needs an expert's acceptance; the shape list
+  (with the word list beneath it) is what holds claims that name only phones, numbers or people
+  with no device_owner stipulation.
   Claims about a call that state its direction now need a caller row to be code-checked;
   the caller forms code reads ("X placed a call to Y", "X called Y") make one, but "the call from
   A to B" and "A's call to B" are not caller forms yet (a separate PR with its own replay will
@@ -253,9 +261,11 @@
   customer-facing claims unchanged; no privacy or performance change.
 - Status doc: pending: in the assumption filler section, change "filler 20" to "filler 21" and
   add "beside a call row with no caller row, words that say which way the call went keep a
-  core event (an expert carries the direction); beside such a row only a closed list of
-  direction-free words may stand (`_CALL_FREE_WORDS`), and a word beside a side must be a
-  neutral link; in every claim, a length unit with no number, a bare "second" and a span word
+  core event (an expert carries the direction); beside such a row a call claim is
+  code-checked only in one of a closed list of direction-free sentence shapes
+  (`_DIRECTION_FREE_SHAPES_RE`), and any other sentence keeps a core event; only a closed list
+  of direction-free words may stand there (`_CALL_FREE_WORDS`), a word beside a side must be a
+  neutral link, and quoted words keep a core event unless a row reads a quote; in every claim, a length unit with no number, a bare "second" and a span word
   (until, through, since) outside the kept window are words no check reads". In "Merge gate (model-free, `make eval`)",
   after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
   with no expert, report only (not gated); 0 false supported in each."

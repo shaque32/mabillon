@@ -207,6 +207,16 @@ SHAPE = {
     "IN_THE_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
 }
 
+# Claude duet on dc4c5a6: quoted words are blanked before either list reads the claim, so
+# beside call rows with no row that reads a quote, a quote is a part no check reads.
+QUOTED = {
+    "QUOTED_POSSESSIVE": f'ORLOV had a "ORLOV\'s" call with DIAZ {_AT}.',
+    "QUOTED_TAIL": f'The call between ORLOV and DIAZ was {_AT}, "ORLOV\'s call".',
+    "CURLY_HIS_CALL": f"ORLOV had a call with DIAZ {_AT}, \u201chis call\u201d.",
+    "SINGLE_HIS_CALL": f"ORLOV had a call with DIAZ {_AT}, 'his call'.",
+    "QUOTED_FROM": f'ORLOV and DIAZ spoke by phone {_AT}, "from ORLOV".',
+}
+
 
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
@@ -228,6 +238,7 @@ def case03(tmp_path_factory):
         **PROBE_4,
         **FREE,
         **SHAPE,
+        **QUOTED,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -320,6 +331,13 @@ def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
 
 @pytest.mark.parametrize("claim_id", sorted(SHAPE))
 def test_a_call_sentence_of_no_listed_shape_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(QUOTED))
+def test_quoted_words_beside_a_call_row_alone_hold_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
