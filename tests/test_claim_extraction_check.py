@@ -355,8 +355,21 @@ def test_the_pinned_fresh_documents_pass_the_allowlist() -> None:
     base = Path("/mnt/project-files/baker/validation/claim-extraction/2026-12-15/fresh-docs")
     if not base.exists():
         pytest.skip("fresh documents live in project files, not the repo")
-    for name in ce.FRESH_DOCS:
+    for name in ("x4a", "x4b"):
         assert ce.check_fresh_doc(name, base / name / "affidavit.pdf")
+
+
+def test_the_sealed_remeasure_pdfs_pass_the_allowlist() -> None:
+    """Hash check only: check_fresh_doc reads the bytes, never parses the PDF."""
+    base = Path(
+        "/mnt/project-files/baker/validation/claim-extraction/remeasure-set-SEALED-unopened"
+    )
+    if not base.exists():
+        pytest.skip("the sealed set lives in project files, not the repo")
+    names = [n for n in ce.FRESH_DOCS if n not in ("x4a", "x4b")]
+    assert names == ["d1", "d2", "d3", "d4", "d5", "d6"]
+    for name in names:
+        assert ce.check_fresh_doc(name, base / name / "document.pdf")
 
 
 def test_unlabeled_text_may_hold_only_the_references_unnumbered_words() -> None:
