@@ -373,7 +373,7 @@ EDGES = NAMED.model_copy(
         "id": "para:gd1:13",
         "text": '13. At 9:14 p.m. PETROV sent REYES a message from Phone B reading "the price is '
         "non-negotiable, no-show means no deal, I can’t, well—known, 2023–24, and/or v2.1, "
-        'my_bad ok...yes".',
+        'my_bad ok...yes, meet at the dock at 5:30, bring 1,000 and the 2.5 grams".',
     }
 )
 
@@ -390,17 +390,23 @@ EDGES = NAMED.model_copy(
         "well",
         "24",  # en dash
         "or",  # slash
-        "and",
+        "or v2.1",
         "v2",  # period between alphanumerics
         "1",
         "my",  # underscore
         "bad",
+        "ok",  # an ellipsis with no space: one token
+        "yes",
+        "meet at the dock at 5",  # clock time, number, decimal (duet review on 18971f5)
+        "bring 1",
+        "the 2.",
+        "30, bring",
     ],
 )
 def test_a_quote_joined_to_a_longer_word_on_either_side_is_dropped(quote):
-    """The class, not one edge (Claude duet review on 1c36772): a quote matches only where
-    neither side is joined to a longer word by a letter, digit, underscore, apostrophe, hyphen
-    or dash, or a period or slash between alphanumerics."""
+    """Token boundaries, not an edge list (Claude duet reviews on 1c36772 and 18971f5): the
+    paragraph is cut into tokens at white space only, and a quote must start and end at a
+    token's edges, so it is never cut from a word, time, number or contraction."""
     ex, _ = extractor(_claims(f'PETROV sent REYES a message reading "{quote}" at 9:14 p.m.'))
     assert ex.extract([EDGES]) == []
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
@@ -416,9 +422,12 @@ def test_a_quote_joined_to_a_longer_word_on_either_side_is_dropped(quote):
         "2023–24",
         "and/or v2.1",
         "my_bad",
-        "ok",  # an ellipsis is not a joiner: no word character on its far side
-        "yes",
+        "ok...yes",
         "the price is non-negotiable",
+        "meet at the dock at 5:30",
+        "bring 1,000",
+        "meet at the dock at 5:30, bring 1,000",
+        "the 2.5 grams",
     ],
 )
 def test_a_quote_of_whole_words_is_kept(quote):

@@ -47,9 +47,17 @@
   the word before it ("Phone C" against "Phone B") and a short number with its device or item
   label ("Item 2" against "Item 1"). On the same 1,026 proposals: quote drops 0, name drops the
   same 4.
+  After the fourth Claude duet review, the quote rule is token boundaries, written once
+  instead of an edge list: the paragraph is cut into tokens at white space only, and a quote
+  must start and end at a token's edges (only sentence punctuation, brackets, quote marks and
+  dashes at a token's outer edges may fall outside it). It now also refuses a quote cut from a
+  clock time or number ("5" from "5:30", "1" from "1,000", "2." from "2.5"), and a word
+  joined to the next without a space ("ok" from "ok...yes", "Meet" from "tonight.Meet", a
+  layout where a PDF lost the space), which 18971f5 kept. On the same 1,026 proposals: quote
+  drops 0, name drops the same 4.
 - Where: PR #305
 - Verified: claim tests (`tests/test_claims.py`, `tests/test_claims_propose.py`,
-  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 115 passed,
+  `tests/test_review.py`, `tests/test_start_case.py`, `tests/test_probe_layout.py`): 124 passed,
   each unsigned change has its own test (a tidied quote dropped, a capitalized opening quote
   kept; a 750-character quote kept), each failing before; tests
   matching claim, demo, extract, propose or changelog: 531 passed.
@@ -59,7 +67,10 @@
   app name or handle without "@" ("via signal from dave"), or a name in a script with no letter
   case, is not checked; it compares case-insensitively, so "Signal" passes against "a weak
   signal"; a number after a device word that is not a label ("called the phone 3 times") is
-  read as a label and dropped unless the paragraph writes it (safe side) (Claude duet and Grok notes; follow-up after the re-measure). Unmeasured: v1.1 has not been run on any document; whether it meets bars B1-B6 is
+  read as a label and dropped unless the paragraph writes it (safe side); a lone capital
+  with no word before it is matched against any standalone capital the paragraph writes, so
+  "Phone (C)" passes against "a.k.a. C ... Phone (B)"; single-quoted spans of one or two words
+  are not checked ("'no deal'" passes against a paragraph writing only "deal") (Claude duet and Grok notes; follow-up after the re-measure). Unmeasured: v1.1 has not been run on any document; whether it meets bars B1-B6 is
   measured once, on the sealed re-measure set, after the reader fix (#300) and the Accept all
   guard (#301) merge, with Arsh's separate spend OK. case03-06 are spent for B3-B6. The guard
   (#301) stays the code-side protection whatever the prompt does. Wording caveats from the

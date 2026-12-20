@@ -65,52 +65,46 @@ _SINGLE_QUOTE = re.compile(
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
 
 
-# Characters that make a quote's edge part of a longer word in the paragraph (Claude duet
-# reviews on #305: "no" in "not now", "I can" in "I can't", "negotiable" in "non-negotiable"):
-# a word character or combining mark always; an apostrophe, hyphen or dash, period or slash
-# only when a word character sits on its far side ("can't", "no-show", "well—known", "p.m",
-# "and/or"). A quote matches only where neither side of it joins a word.
-_JOINERS = frozenset("'`´-‒–—―./\\")
+# A quote matches by token boundaries, written once (Claude duet reviews on #305, after
+# "no" in "not now", "I can" in "I can't", "negotiable" in "non-negotiable" and "5" in "5:30"):
+# the paragraph is cut into tokens at white space only, and a quote must start where a token
+# starts and end where a token ends. Only sentence punctuation, brackets, quote marks and
+# dashes at a token's outer edges may fall outside the quote, so "5:30", "1,000", "2.5",
+# "non-negotiable", "can't" and "ok...yes" are each one token and are never cut.
+_TOKEN_EDGE = frozenset(".,;:!?…()[]{}<>\"'“”‘’«»`–—―")
 
 
-def _wordish(c: str) -> bool:
-    return c.isalnum() or c == "_" or unicodedata.category(c).startswith("M")
-
-
-def _joins(para: str, at: int, away: int) -> bool:
-    """True if the paragraph character at `at` (just outside a quote) joins the quote's edge
-    to a longer word; `away` is -1 on the left side, +1 on the right."""
-    if not 0 <= at < len(para):
-        return False
-    c = para[at]
-    if _wordish(c):
-        return True
-    far = at + away
-    return c in _JOINERS and 0 <= far < len(para) and _wordish(para[far])
-
-
-def _whole_at(para: str, start: int, length: int) -> bool:
-    """True if para[start:start + length] stands as whole words: an edge of the quote that is
-    a word character is not joined to a longer word on that side."""
-    end = start + length
-    head = _wordish(para[start]) and _joins(para, start - 1, -1)
-    tail = _wordish(para[end - 1]) and _joins(para, end, +1)
-    return not head and not tail
+def _token_bounds(para: str) -> tuple[set[int], set[int]]:
+    """The offsets in the paragraph where a quote may start and where it may end: a token's
+    start, or any point in its leading edge punctuation up to its first other character; a
+    token's end, or any point in its trailing edge punctuation back to its last other one."""
+    starts: set[int] = set()
+    ends: set[int] = set()
+    for m in re.finditer(r"\S+", para):
+        tok, at = m.group(0), m.start()
+        lead = len(tok) - len(tok.lstrip("".join(_TOKEN_EDGE)))
+        trail = len(tok) - len(tok.rstrip("".join(_TOKEN_EDGE)))
+        if lead == len(tok):  # all punctuation: any point in it
+            lead, trail = len(tok), len(tok)
+        starts.update(range(at, at + lead + 1))
+        ends.update(range(m.end() - trail, m.end() + 1))
+    return starts, ends
 
 
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every quoted span in the claim appears in the paragraph character for character
-    and as whole words, never as the inside of a longer word joined by an apostrophe, hyphen,
-    dash, period or slash (`_whole_at`) (line breaks, spacing and
+    and by token boundaries, never cut from inside a white-space-delimited token such as a
+    time, number, hyphenated word or contraction (`_token_bounds`) (line breaks, spacing and
     apostrophe style aside, and the case of its first letter, which a claim opening on the
     quote capitalizes): a claim never quotes words the document did not write. Double quotes
     must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
     checked too."""
     para = _plain(paragraph)
+    starts, ends = _token_bounds(para)
 
     def found(q: str) -> bool:
         return any(
-            _whole_at(para, i, len(v))
+            i in starts and i + len(v) in ends
             for v in dict.fromkeys((q, q[:1].swapcase() + q[1:]))
             for i in (m.start() for m in re.finditer(f"(?={re.escape(v)})", para))
         )
