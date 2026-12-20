@@ -21,7 +21,7 @@
     a range from the claim's stated time, from code or from the model (Greptile on #261). A
     refer clause with no time ("referring to the search") keeps the claim's date as the
     message's.
-- Where: PR #261
+- Where: main (#261, merged 2026-11-16)
 - Verified: new tests in `tests/test_fill_calls.py` (the app after a call's clause, other
   words or another app, four relative-time wordings, the refer forms, a caller row's handle
   that is or is not the clause's side, a message said to refer to a timed act, and which
@@ -38,6 +38,4 @@
 - Affects: verdicts (more CONTRADICTED from the caller check on reversed calls; fewer tested
   claims where one act is timed from another); customer-facing claims: none. No privacy or
   network change.
-- Status doc: pending: header "Other versions": filler 10. Section 2, step 5 (Assumptions):
-  add "a claim that times one act from another (\"six minutes later\"), or times what a
-  message refers to, gets no time range from its stated time".
+- Status doc: applied 2026-12-17

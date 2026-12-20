@@ -3,8 +3,8 @@
   it was answered, and every call between the two sides in the claim's window has a recorded
   length outside that range (answered means at least 1 second), the time check fails. A
   matching call with no recorded length, no usable time, or a side that cannot be placed keeps
-  it open. A call the log does not hold is not seen, and the report says so." Time check 1.2.1
-  to 1.4.0 (`core/audit/checks/timing.py`; 1.3.0 is #289's): a call picked by its parties with
+  it open. A call the log does not hold is not seen, and the report says so." Time check 1.3.0
+  to 1.4.0 (`core/audit/checks/timing.py`; 1.3.0 came with #289): a call picked by its parties with
   a stated length fails when the window holds a call between the two sides (two parties, or
   one party and the one phone searched) and every such call has a recorded length outside the
   range. It stays open when a call between them has no length, or has no usable time and a
@@ -22,7 +22,7 @@
   from standing whatever its length, since its length may be a voicemail's; a row logged as
   incoming or outgoing of another length still does not. Decided: a sideless direction-unknown
   row of 0 s holds "answered" open too (Grok round 1 on #304).
-  Assumption filler 19 to 20 (`answered_call`, `ANSWERED_S`): a claim that its one call was
+  Assumption filler 20 to 21 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. "Answered" alone also says who
@@ -75,6 +75,6 @@
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the
-  assumption filler to 20 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
+  assumption filler to 21 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
   add "a call's stated length or 'answered' fails when every call between the two sides in the
   window has another recorded length (policy P1)".

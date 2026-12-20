@@ -52,6 +52,14 @@ What the tables say, and how it is read:
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
   on sent rows) and from ALEAPP's `Phone Account Address`, and marked as the owner's.
+- A message's service is stored where the table says it (contracts and schema 0.10.0,
+  `message_services`): iLEAPP's `Service` ("iMessage", "SMS", "RCS"; iOS writes "SMS" for an
+  MMS too), and SMS or MMS for a row of ALEAPP's SMS or MMS table, which hold only that service.
+  A Google Messages row, and an iLEAPP value not listed, get no service: no check counts such a
+  row toward a stated one. A call's kind is stored where the table says it (`call_kinds`):
+  iLEAPP's `Call Type` ("Phone Call" and "FaceTime Audio" are voice, "FaceTime Video" video) and
+  ALEAPP's raw type 4, voicemail. ALEAPP exports no column for video, so no other Android call
+  gets a kind. The value is kept as the source wrote it (`raw`; none for a table-wide service).
 
 A message, call or contact's locator is `<table>/<column>=<value>`: the LAVA table and the
 row id that ties it to the phone's database (iLEAPP's message row id, ALEAPP's message id), or
@@ -84,9 +92,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import db as db_errors
 from core.contracts import (
     CallDirection,
+    CallKind,
     ExtractionType,
     Fidelity,
     MessageDirection,
+    MessageService,
     Source,
     SourceKind,
     Timestamp,
@@ -112,7 +122,11 @@ from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
-IMPORTER_VERSION = "0.3.2"
+# 0.3.3: an ALEAPP phone whose zone tables recorded no zone takes it from Samsung Digital
+# Wellbeing's zone change log when that log names one zone only (ZONE_CHANGE_LOGS).
+# 0.4.0: each message's service and each call's kind, where the table states it (contracts and
+# schema 0.10.0).
+IMPORTER_VERSION = "0.4.0"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -164,6 +178,21 @@ IOS_CALL_APPS = {"com.apple.telephony": "unknown", "com.apple.facetime": "FaceTi
 _ACCOUNT_PREFIX_RE = re.compile(r"^(?:[EePp]:|tel:|mailto:)")
 _SMS_IN = {"received"}
 _SMS_OUT = {"sent"}
+# What iLEAPP's `Service` says a message went by (contracts 0.10.0, MessageService). iOS
+# writes "SMS" for an MMS too, so an "SMS" row may be either; the checks read it that way.
+# Any other value is stored as no service, so no check counts it toward a stated one.
+_IOS_SERVICES = {"imessage": MessageService.IMESSAGE, "sms": MessageService.SMS,
+                 "rcs": MessageService.RCS}  # fmt: skip
+# What iLEAPP's `Call Type` says a call was. "Third-Party App" and any other value are stored
+# as no kind.
+_IOS_CALL_KINDS = {
+    "phone call": CallKind.VOICE,
+    "facetime audio": CallKind.VOICE,
+    "facetime video": CallKind.VIDEO,
+}
+# Android's call log type 4 (CallLog.Calls.VOICEMAIL_TYPE). ALEAPP exports no column for
+# video, so no other type says whether a call was voice or video, and none gets a kind.
+_ANDROID_VOICEMAIL = "4"
 _ANDROID_CALL_DIR = {
     "1": CallDirection.INCOMING,
     "2": CallDirection.OUTGOING,
@@ -796,6 +825,7 @@ def _add_message(
     ts: Timestamp,
     body: str,
     attachments: list[str],
+    service: tuple[MessageService, str | None] | None = None,
 ) -> None:
     w = c.w
     scope = chat_key
@@ -807,6 +837,8 @@ def _add_message(
         (mid, w.src, locator, tid, sender_id, direction.value, *_ts_cols(ts), body, None, None)
     )
     w.recipients.extend((mid, a) for a in dict.fromkeys(recip_ids) if a != sender_id)
+    if service is not None:
+        w.message_services.append((mid, service[0].value, service[1]))
     for n, fname in enumerate(dict.fromkeys(a for a in attachments if a), start=1):
         w.attachments.append((f"att:{w.src}:{locator}:{n}", w.src, locator, mid, fname))
     if not body.strip() and not attachments:
@@ -865,9 +897,14 @@ def _ios_sms(c: _Ctx) -> None:
             _text(x.get("Attachment Name")) or _text(x.get("Attachment Path")) or ""
             for _, x in rows
         ]
+        raw_service = _text(r.get("Service"))
+        known = _IOS_SERVICES.get((raw_service or "").casefold())
+        if raw_service is not None and known is None:
+            c.flag("service_not_read", loc)  # stored with no service, never as a known one
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, title, sender, recips, direction,
             _time(r.get("Message Timestamp")), body, [a for a in atts if a],
+            (known, raw_service) if known is not None else None,
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
@@ -897,9 +934,10 @@ def _android_sms(c: _Ctx) -> None:
         recips = [_party(other)] if direction is not MessageDirection.INCOMING and other else []
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"sms:{other}" if other else f"row:{loc}"
+        # the phone's SMS table holds SMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, other, sender, recips, direction,
-            _time(r.get("Date")), str(r.get("Body") or ""), [],
+            _time(r.get("Date")), str(r.get("Body") or ""), [], (MessageService.SMS, None),
         )  # fmt: skip
 
 
@@ -926,9 +964,10 @@ def _android_mms(c: _Ctx) -> None:
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)
+        # the phone's MMS table holds MMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, frm, sender, to, direction,
-            _time(r.get("Date")), body, media,
+            _time(r.get("Date")), body, media, (MessageService.MMS, None),
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
@@ -1557,6 +1596,7 @@ def _add_call(
     duration: int | None,
     deleted: bool | None,
     raw_duration: object = None,
+    kind: tuple[CallKind, str | None] | None = None,
 ) -> None:
     w = c.w
     if duration is not None and not 0 <= duration <= _MAX_SQLITE_INT:
@@ -1580,6 +1620,8 @@ def _add_call(
         (f"call:{w.src}:{loc}", w.src, loc, w.dev, app, from_id, to_id, direction.value,
          *_ts_cols(ts), duration, _db_bool(deleted))
     )  # fmt: skip
+    if kind is not None:
+        w.call_kinds.append((f"call:{w.src}:{loc}", kind[0].value, kind[1]))
     if ts.utc is None:
         c.flag("no_time", loc)
     c.tc.rows_imported += 1
@@ -1606,9 +1648,12 @@ def _ios_calls(c: _Ctx) -> None:
             c.flag("direction_not_stated", loc)
             if other.identifier:
                 c.w.account(app, other, loc, f"row:{loc}")
+        raw_kind = _text(r.get("Call Type"))
+        kind = _IOS_CALL_KINDS.get((raw_kind or "").casefold())
         _add_call(
             c, app, loc, frm, to, direction, _time(r.get("Starting Timestamp")),
             _seconds(r.get("Call Duration")), None, r.get("Call Duration"),
+            (kind, raw_kind) if kind is not None else None,
         )  # fmt: skip
 
 
@@ -1674,6 +1719,7 @@ def _android_calls(c: _Ctx) -> None:
             _whole_seconds(dur),
             None if deleted is None else deleted not in ("0", "False", "false"),
             dur,
+            (CallKind.VOICEMAIL, raw_type) if raw_type == _ANDROID_VOICEMAIL else None,
         )  # fmt: skip
 
 
@@ -1978,6 +2024,14 @@ ZONE_SOURCES: dict[tuple[str, str], tuple[str, str] | tuple[str, str, str]] = {
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
     ("ALEAPP", "get_battery_usage_v9"): ("Timestamp", "Timezone"),
 }
+# A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
+# zone header). ALEAPP swellbeing.py at ed1b63d writes `samsung_wellbeing_timezone` ("Samsung
+# Digital Wellbeing - Timezone Changes") from dwbCommon.db's Logging rows for
+# UsageDataManager::timeZoneChanged(). Read only when ZONE_SOURCES recorded no zone value at all
+# (`_zone_from_change_log`).
+ZONE_CHANGE_LOGS: dict[tuple[str, str], tuple[str, str, str]] = {
+    ("ALEAPP", "samsung_wellbeing_timezone"): ("Timestamp", "Previous Timezone", "New Timezone"),
+}
 # Where LEAPP writes the phone's OS version: (tool, artifact) -> (property header, value header,
 # properties joined in order).
 OS_SOURCES: dict[tuple[str, str], tuple[str, str, tuple[str, ...]]] = {
@@ -1995,6 +2049,48 @@ def _zone(name: str | None) -> str | None:
     except (ZoneInfoNotFoundError, ValueError):
         return None
     return name
+
+
+def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
+    else None; what the logs read when they named a zone but set none, else None). A change log
+    names a zone it changed from and one it changed to, so it fails closed: no zone when no log
+    row is there, when any value in either column is missing or not a zone name `_zone` reads,
+    or when more than one zone appears across both columns. The second value says which (the
+    tables, every zone name read and how many values were not read), so the coverage line says
+    what was found instead of that nothing was; it never sets a zone."""
+    found: dict[str, Any] | None = None
+    names: set[str] = set()
+    not_read = 0
+    for art in lava.artifacts:
+        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if src is None:
+            continue
+        for _rowid, r in lava.rows(art):
+            for col in src[1:]:
+                name = _zone(_text(r.get(col)))
+                if name is None:
+                    not_read += 1
+                else:
+                    names.add(name)
+            when = _time(r.get(src[0])).utc
+            if found is None:
+                found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
+            found["rows"] += 1
+            if art.table not in found["tables"]:
+                found["tables"].append(art.table)
+            if when is not None:
+                w = _iso(when)
+                found["first"] = min(filter(None, (found["first"], w)))
+                found["last"] = max(filter(None, (found["last"], w)))
+    if found is None:
+        return None, None
+    if not_read or len(names) != 1:
+        log = {"tables": found["tables"], "rows": found["rows"], "zones": sorted(names),
+               "values_not_read": not_read}  # fmt: skip
+        return None, log
+    found["zone"] = next(iter(names))
+    return found, None
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2040,18 +2136,29 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    change_log: dict[str, Any] | None = None
+    if not zones and not invalid:
+        # no zone source recorded any value: a change log that names one zone only gives it
+        logged, change_log = _zone_from_change_log(lava)
+        if logged is not None:
+            zones[logged["zone"]] = logged
     found = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
-    return {
+    facts = {
         "timezone": found[0] if len(found) == 1 and not invalid else None,
         "zones_seen": [zones[n] for n in found],
         "zones_not_read": dict(invalid),
         "os_version": os_version,
         "os_version_table": os_from,
     }
+    if change_log is not None:
+        # a change log that named zones but set none, for the coverage line only: it is never
+        # in zones_seen, so _one_clock never reads it
+        facts["zone_change_log"] = change_log
+    return facts
 
 
 def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:

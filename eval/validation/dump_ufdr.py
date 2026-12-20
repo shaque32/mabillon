@@ -4,11 +4,30 @@ The validation keys cite records by this dump's source_index (eval/validation/PR
 it made the iOS 15 dump in project files, and the scorer's test runs it on synthetic packages.
 It imports nothing from core/ on purpose.
 
-Usage: python3 -I -m eval.validation.dump_ufdr <report.xml> <out_dir>
+Usage: python3 -I -m eval.validation.dump_ufdr <report.xml> <out_dir> [--import-check]
 Writes messages.jsonl (chat messages, and standalone instant messages, SMS and MMS; a standalone
-SMS or MMS row says which in "model"), calls.jsonl, contacts.jsonl and chats.jsonl.
+SMS or MMS row says which in "model"), calls.jsonl, contacts.jsonl, chats.jsonl and
+accounts.jsonl (the phone's own UserAccount records).
 Every row keeps the model id and source_index so a key can cite the record.
 Only top-level records are written; a model nested in another is read as part of its holder.
+
+With --import-check (eval/validation/import_check.py passes it), records are chosen as the
+importer chooses them (a model right under decodedData's modelType, typed by it when it has no
+type of its own; a chat's messages from any field named messages in any case or holding message
+models), and each row also carries:
+- "order": [n, j], its place in the file: the n-th top-level model, and j the message's place
+  in its chat (0 for a top-level record);
+- "locator": its place in report.xml, 1-based in document order per model type across the
+  file's top-level models (`Call[4]`, `SMS[12]`), and a chat's message by its place in the
+  chat's Messages field (`Chat[3]/Messages[17]`);
+- "fields": every simple field of the model, by name as written, with its first value's text
+  exactly as written ("" for an empty value, None for a field with no value);
+- "attrs": the model's attributes (id, deleted_state...);
+- "models": every model field, by name as written (Parties, From, To, Entries, Attachments,
+  an embedded message...): "many" for a multiModelField, "one" for a modelField, each model
+  with its type, "fields" and its own "models";
+- "embedded": the model id of each message embedded in it, in the order written.
+These are read here from the XML alone, never from Mabillon's importer.
 """
 
 import json
@@ -17,6 +36,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = "{http://pa.cellebrite.com/report/2.0}"
+MESSAGE_TYPES = {"InstantMessage", "Message", "SMS", "MMS"}  # message models a chat holds
 
 
 def t(el):
@@ -49,6 +69,69 @@ def parties(m, name):
     return out
 
 
+def fields(m):
+    """Every simple field, by name as written: its first value's text as written ("" for an
+    empty value, None for a field with no value). Of a field written twice, the first with a
+    value."""
+    out = {}
+    for c in m:
+        if t(c) != "field":
+            continue
+        name = c.get("name")
+        if name is None or out.get(name) is not None:
+            continue
+        v = c.find(NS + "value")
+        out[name] = None if v is None else (v.text or "")
+    return out
+
+
+def models(m, skip=()):
+    """Every model field but `skip` (lower case), by name as written: "many", the models of
+    its multiModelField (of one written twice, the last), and "one", the first model of its
+    modelField (of one written twice, the last that holds a model); each model with its type,
+    fields and model fields."""
+    out = {}
+    for c in m:
+        tag = t(c)
+        name = c.get("name") or ""
+        if tag not in ("multiModelField", "modelField") or name.lower() in skip:
+            continue
+        ms = [
+            {"type": x.get("type"), "fields": fields(x), "models": models(x)}
+            for x in c.findall(NS + "model")
+        ]
+        slot = out.setdefault(name, {"many": None, "one": None})
+        if tag == "multiModelField":
+            slot["many"] = ms
+        elif ms:
+            slot["one"] = ms[0]
+    return out
+
+
+def embedded(m):
+    """The model id of each message embedded in this one: every model of every field named
+    EmbeddedInstantMessage (any case, either kind of model field), in the order written."""
+    return [
+        {"id": x.get("id")}
+        for c in m
+        if t(c) in ("multiModelField", "modelField")
+        and (c.get("name") or "").lower() == "embeddedinstantmessage"
+        for x in c.findall(NS + "model")
+    ]
+
+
+def plain(m, locator, order, skip=()):
+    """The keys every row carries for the import check."""
+    return {
+        "locator": locator,
+        "order": order,
+        "attrs": dict(m.attrib),
+        "fields": fields(m),
+        "models": models(m, skip),
+        "embedded": embedded(m),
+    }
+
+
 def message(m, chat=None, related=False):
     atts = []
     for c in m:
@@ -75,24 +158,45 @@ def message(m, chat=None, related=False):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     src, out = Path(argv[0]), Path(argv[1])
+    # the import check's keys (locator, order, attrs, fields, models, embedded) only when it
+    # asks: they make every row several times larger, and the Hickman scorer holds every row
+    # and its record selection, which follows the importer; without the flag the rows are
+    # exactly those the validation keys cite (a model at depth 0 by its own type; a chat's
+    # messages from its field named exactly Messages)
+    full = "--import-check" in argv[2:]
+    keys = plain if full else (lambda *_a, **_k: {})
     out.mkdir(parents=True, exist_ok=True)
     files = {
         k: open(out / f"{k}.jsonl", "w", encoding="utf-8")
-        for k in ("messages", "calls", "contacts", "chats")
+        for k in ("messages", "calls", "contacts", "chats", "accounts")
     }
     depth = 0
+    seen = {}  # top-level models read so far per type, for the locator
+    top = 0  # top-level models read so far
+    path = []  # (tag, type attribute) of each open element
     # Public test packages only; Python's expat resolves no external entities.
     for ev, el in ET.iterparse(src, events=("start", "end")):  # noqa: S314
         if ev == "start":
+            path.append((t(el), el.get("type")))
             if t(el) == "model":
                 depth += 1
             continue
+        path.pop()
         if t(el) != "model":
             continue
         depth -= 1
         if depth != 0:
             continue
-        kind = el.get("type")
+        # a record is a model right under decodedData's modelType; a model without a type
+        # takes its modelType's (with --import-check, as the importer reads them)
+        under = len(path) >= 2 and path[-1][0] == "modelType" and path[-2][0] == "decodedData"
+        if full and not under:
+            el.clear()
+            continue
+        kind = (el.get("type") or path[-1][1]) if full else el.get("type")
+        seen[kind] = seen.get(kind, 0) + 1
+        loc = f"{kind}[{seen[kind]}]"
+        top += 1
         if kind == "Chat":
             ps = parties(el, "Participants")
             files["chats"].write(
@@ -102,20 +206,34 @@ def main(argv=None):
                         "app": field(el, "Source"),
                         "participants": ps,
                         "deleted_state": el.get("deleted_state"),
+                        **keys(el, loc, [top, 0], skip=("messages",)),
                     }
                 )
                 + "\n"
             )
+            # a chat's messages: the models of its Messages field (any case), and any message
+            # model in another of its fields, numbered per field name as written
+            per_field, k = {}, 0
             for c in el:
-                if t(c) == "multiModelField" and c.get("name") == "Messages":
-                    for m in c.findall(NS + "model"):
-                        row = message(m, el)
-                        row["participants"] = ps
-                        files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
+                if t(c) != "multiModelField":
+                    continue
+                fname = c.get("name") or ""
+                for m in c.findall(NS + "model"):
+                    if not full and fname != "Messages":
+                        continue
+                    if fname.lower() != "messages" and m.get("type") not in MESSAGE_TYPES:
+                        continue
+                    per_field[fname] = per_field.get(fname, 0) + 1
+                    k += 1
+                    row = message(m, el)
+                    row["participants"] = ps
+                    row.update(keys(m, f"{loc}/{fname}[{per_field[fname]}]", [top, k]))
+                    files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "InstantMessage":
-            files["messages"].write(json.dumps(message(el), ensure_ascii=False) + "\n")
+            row = {**message(el), **keys(el, loc, [top, 0])}
+            files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind in ("SMS", "MMS"):
-            row = {**message(el), "model": kind}
+            row = {**message(el), "model": kind, **keys(el, loc, [top, 0])}
             files["messages"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "Call":
             ps = parties(el, "Parties")
@@ -139,11 +257,15 @@ def main(argv=None):
                             for k, v in (("from", parties(el, "From")), ("to", parties(el, "To")))
                             if v
                         },
+                        **keys(el, loc, [top, 0]),
                     },
                     ensure_ascii=False,
                 )
                 + "\n"
             )
+        elif kind == "UserAccount":
+            row = {"kind": "account", "id": el.get("id"), **keys(el, loc, [top, 0])}
+            files["accounts"].write(json.dumps(row, ensure_ascii=False) + "\n")
         elif kind == "Contact":
             entries = []
             for c in el:
@@ -161,6 +283,7 @@ def main(argv=None):
                         "app": field(el, "Source"),
                         "name": field(el, "Name"),
                         "entries": entries,
+                        **keys(el, loc, [top, 0]),
                     },
                     ensure_ascii=False,
                 )

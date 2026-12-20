@@ -35,7 +35,7 @@
     the withheld-rationale card, error messages, Help, the
     request letter, the single-claim and evidence pages (another thread), Timeline and Gaps (a
     follow-up PR on top of #291).
-- Where: PR #292
+- Where: main (#292, merged 2026-12-11)
 - Verified: `tests/test_read_more*.py` (new, 29 tests) hold each full text to its fold and each
   limit to the visible page; design system, cloud, demo, first-read, selection, activity and
   start-case tests pass locally (encryption tests need sqlcipher3 and run in CI). Checked by eye

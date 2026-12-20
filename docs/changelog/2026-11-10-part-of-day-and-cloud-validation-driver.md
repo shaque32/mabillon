@@ -25,7 +25,7 @@
   an absence, which would then miss texts with the number (Greptile on #253). Opus did this on 6 iOS 15 claims, which
   then went untested; replaying the stored Opus answers on this code fills B01, B04, B05, C24
   and C25 (not re-scored).
-- Where: PR #253
+- Where: main (#253, merged 2026-11-10)
 - Verified: new tests in `tests/test_affidavit_wording.py` (thirteen part-of-day phrasings
   return no window, including one where a plain date elsewhere in the claim would otherwise
   read; a minute time and a quoted "early" still read) and `tests/test_validation_run.py`

@@ -20,6 +20,7 @@ from core.audit.checks._common import (
     apps_not_read,
     calls_for_accounts,
     calls_with_no_side,
+    channel_maybe,
     channel_ok,
     in_window,
     incomplete,
@@ -64,11 +65,13 @@ class TimeCheck(TemplateCheck):
     # 1.1.1: a message with the words that names no sender or no receiver keeps it from failing
     # (Greptile on #264).
     # 1.2.0: a call row with the phone's own side blank is read as the phone owner's call.
-    # 1.2.1: the searched line keeps the claim's case.
+    # 1.2.1: the searched line keeps the claim's case (str.capitalize lowercased the quote).
+    # 1.3.0 (contracts 0.10.0): a message with the words that may be on the service the
+    # channels name but is not stored as it (`channel_maybe`) keeps it from failing.
     # 1.4.0: a call whose stated length no call between the two sides in the window has fails
-    # (policy P1, Arsh, 2026-12-09; 1.3.0 is #289's). A call log read only in part with no
-    # app named, and the phone's own owner with that phone (one side, not two) keep it open
-    # (Claude review 2 on #304).
+    # (policy P1, Arsh, 2026-12-09). A call log read only in part with no app named, and the
+    # phone's own owner with that phone (one side, not two) keep it open (Claude review 2 on
+    # #304).
     version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -90,6 +93,26 @@ class TimeCheck(TemplateCheck):
         if found:
             what += " between " + " and ".join(x.describe() for x in found)
         apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+        everyone = set().union(*party_ids) if party_ids else set()
+        # A message with the words that may be the one described, on the service the claim
+        # names, though the source does not say so: it never passes, and keeps a fail away.
+        other_service = [
+            r
+            for r in rows
+            if by_text
+            and r.source_id in sources
+            and channel_maybe(r, p.channels)
+            and (
+                not party_ids
+                or involves_all(r, party_ids)
+                # as `unplaced` below: with one party named, an incomplete message from anyone
+                # may be to that party (CodeRabbit on #289)
+                or (
+                    incomplete(r)
+                    and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
+                )
+            )
+        ]
         rows = [
             r
             for r in rows
@@ -97,7 +120,6 @@ class TimeCheck(TemplateCheck):
             and channel_ok(r, p.channels)
             and (by_text or not apps or r.app.strip().lower() in apps)
         ]
-        everyone = set().union(*party_ids) if party_ids else set()
         # A message with the words that names no sender or no receiver (a LEAPP chat names a
         # sender only) may be the one the claim describes, so it keeps the check from failing.
         unplaced = [
@@ -234,7 +256,9 @@ class TimeCheck(TemplateCheck):
         ids = [r.id for r in inside + outside + unknown + partial]
         if inside:
             outcome, ids = CheckOutcome.PASS, [r.id for r in inside]
-        elif outside and not unknown and not partial and by_text and not unplaced:
+        elif (
+            outside and not unknown and not partial and by_text and not (unplaced or other_service)
+        ):
             outcome = CheckOutcome.FAIL
         else:
             outcome = CheckOutcome.INCONCLUSIVE
@@ -245,6 +269,13 @@ class TimeCheck(TemplateCheck):
                 )
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))
+            if outside and other_service:
+                lines.append(
+                    f"{len(other_service)} messages with the words do not say they went by "
+                    f"{' or '.join(p.channels)}, and may have: "
+                    f"{', '.join(r.id for r in other_service)}"
+                )
+                ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)

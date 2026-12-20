@@ -146,14 +146,17 @@ def create_case(
         except (ValueError, encryption.EncryptionError) as err:
             raise ReviewError(str(err)) from err
     home.mkdir(parents=True, exist_ok=True)
+    if is_mabillons_own(home, "cases"):  # case folders carry case names: no one else lists them
+        owner_only(home)
     base = _slug(name)
     folder, n = home / base, 1
     while folder.exists():
         n += 1
         folder = home / f"{base}-{n}"
-    folder.mkdir()
+    folder.mkdir(mode=OWNER_ONLY_DIR)  # other accounts on this computer cannot read it
+    owner_only(folder)  # mkdir's mode is cut by the umask but never widened; chmod sets it
     case = Case(folder / DB_NAME)
-    case.inputs.mkdir()
+    case.inputs.mkdir(mode=OWNER_ONLY_DIR)
     now = _now(clock)
     if passphrase is not None:
         _new_recovery[case.db] = encryption.create_key(case.db, passphrase, kdf, now)
@@ -272,6 +275,68 @@ def input_writer(case: Case) -> Callable[[BinaryIO], BinaryIO] | None:
     return lambda f: encryption.EncryptedWriter(f, dek, key_id)  # type: ignore[return-value]
 
 
+OWNER_ONLY_DIR = 0o700
+
+
+def owner_only(folder: Path) -> None:
+    """Make a case folder (or a backup of one) this account's alone on Mac and Linux, so other
+    accounts on the computer cannot read a plain case or copy an encrypted case's key file.
+    Windows ignores the mode; there the user profile's own permissions keep other accounts out.
+    Best effort: a folder on a disk that takes no permissions keeps the ones it has."""
+    try:
+        folder.chmod(OWNER_ONLY_DIR)
+    except OSError:
+        pass
+
+
+def tighten_case_folder(folder: Path) -> None:
+    """A case folder, or a backup of one, made before folders were owner-only: the folder and
+    its inputs/ to 0700, the key file to 0600 and each input to 0400 (best effort, as
+    owner_only). Only a folder that holds a case database is touched."""
+    try:
+        if folder.is_symlink() or not (folder / DB_NAME).is_file():
+            return
+        owner_only(folder)
+        key = encryption.key_path(folder / DB_NAME)
+        if key.is_file() and not key.is_symlink():
+            key.chmod(0o600)
+        inputs = folder / "inputs"
+        if inputs.is_dir() and not inputs.is_symlink():
+            owner_only(inputs)
+            for f in inputs.iterdir():
+                if f.is_file() and not f.is_symlink():
+                    f.chmod(stat.S_IRUSR)
+    except OSError:
+        pass  # a folder this account cannot read or change keeps what it has; never stop here
+
+
+def is_mabillons_own(folder: Path, name: str) -> bool:
+    """Whether `folder` is Mabillon's own ~/Mabillon/<name> (cases or backups), which only
+    Mabillon fills and so may be made owner-only. A folder the expert named instead (--cases,
+    MABILLON_CASES, a backup folder) may be shared on purpose and keeps its permissions."""
+    try:
+        return folder.resolve() == paths.user_folder(name).resolve()
+    except OSError:
+        return False
+
+
+def tighten_home(home: Path) -> None:
+    """Mabillon's own ~/Mabillon/cases when the screen starts: the folder itself, so other
+    accounts cannot list case names, and every case in it made before folders were owner-only,
+    including ones only listed and never opened. Any other cases folder is left as it is."""
+    if not is_mabillons_own(home, "cases"):
+        return  # a folder the expert named may be shared on purpose: its cases stay as they are
+    try:
+        if not home.is_dir():
+            return
+        owner_only(home)
+        for case in list_cases(home):
+            if not case.folder.is_symlink():  # never a folder elsewhere that a link points to
+                tighten_case_folder(case.folder)
+    except OSError:
+        pass  # best effort: the screen starts whatever this account may not read
+
+
 def upload_path(case: Case) -> Path:
     case.inputs.mkdir(parents=True, exist_ok=True)
     return case.inputs / f"{UPLOAD_PREFIX}{secrets.token_hex(8)}"
@@ -299,7 +364,7 @@ def _place(case: Case, upload: Path, file_name: str) -> Path:
         n += 1
         target = case.inputs / f"{stem} ({n}){suffix}"
     os.replace(upload, target)
-    target.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+    target.chmod(stat.S_IRUSR)  # read-only, and for this account only
     return target
 
 
@@ -412,7 +477,13 @@ def import_upload(
         raise
     shown = path.name  # the name the case database keeps and the screen and report show
     if encryption.is_encrypted_case(case.db):
-        path = _hide_name(case, path)
+        hidden = _hide_name(case, path)
+        if hidden == path:  # the rename failed: say so, rather than let the name sit unseen
+            summary += (
+                f". The copy in the case's inputs folder kept its name ({path.name}): it could "
+                "not be given a random one, so anyone who can list that folder sees the name"
+            )
+        path = hidden
     _logged(
         conn,
         _now(clock),

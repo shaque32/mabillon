@@ -38,7 +38,7 @@
     A side with no accounts in the data gets no row, and the detail names each row read this
     way. The time check never fails on a call, so this only lets calls be found. The owner rule
     moved to `core/audit/checks/_common.py` (`phone_side`), shared with the caller check.
-- Where: PR #273
+- Where: main (#273, merged 2026-11-21)
 - Verified: `tests/test_fill_calls.py` (23 new test functions: the owner row refused and the claim then
   SUPPORTED on its checks, and kept where it says more; caller read after "answered/connected
   and lasted", also after the call's app; reversed caller CONTRADICTED; "connected" without a
@@ -66,16 +66,4 @@
   every record on an app, not calls alone. The weekday check still asks both sides on a call
   row.
 - Affects: capabilities (which call claims code can test)
-- Status doc: pending: section 2 table, step 5 (Assumptions): add "Filler 13 refuses a
-  person_identity naming no account, handle, time or quoted message, on a communication,
-  timing or count claim,
-  only when it names one person, the one confirmed owner of a phone whose accounts are
-  exactly theirs, and every phone and app it names is one of their phones or an
-  app their phones' accounts hold (a shared owner, another phone or another app keeps the
-  row); reads "connected" beside a tested call length; reads a call 'that was answered (or
-  connected) and lasted ...', 'placed a call from the TARGET PHONE to ...' (its exact owner
-  only) and an unlabelled id beside a name (one account only) for its caller row; and times
-  'a call from SUBJECT-2's number, (919) ...' as the number when a core identity row ties them,
-  with a core event row for the rest (#273)." Section 2 table, step 6 (Checks): add "The time check reads a call row that leaves
-  the phone's side blank as the phone owner's call, by the one confirmed device_owner
-  stipulation (#273)." Header "Other versions": assumption filler 13, time 1.2.0.
+- Status doc: applied 2026-12-17

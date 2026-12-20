@@ -70,7 +70,7 @@
     (a contact)', '"X", his contact,'), and so is 'the contact for "X"' and a side named as a
     number by a quoted name ('the number "X"'). "the contact" followed by no name ("a contact that lasted", "the contact
     between") stays plain, and an abbreviated length ("1 min. 40 sec.") is read whole.
-- Where: PR #279
+- Where: main (#279, merged 2026-11-25)
 - Verified: `tests/test_fill_calls.py` (ordinal forms read with the event kept, on the call log
   and on an app; an ordinal anywhere but after the article refused; "displayed as" and "shown
   as" read for an account side, refused for a person, for a handle that placed the call and
@@ -108,9 +108,4 @@
   name both parties for any caller row (iOS 15 D14 reads the form, gets none). This changes
   the code frozen at tag `validation-v5`: v5 needs a new tag and a redone freeze addendum.
 - Affects: capabilities (which call claims code can test)
-- Status doc: pending: section 2 table, step 5 (Assumptions): add "Filler 14 reads who placed
-  a call written with an ordinal ('a second Signal call', the ordinal keeping a core event) or
-  with the other side named by what the log shows ('the party displayed as "X"', an account
-  side only), and reads a stated length as tested only where it is the length a row tests,
-  so any other stated length ('a 30 second call that lasted about two minutes') keeps a core
-  event and the claim stays Unproven (#279)." Header "Other versions": assumption filler 14.
+- Status doc: applied 2026-12-17

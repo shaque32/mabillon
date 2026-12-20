@@ -14,7 +14,7 @@
   refused when it is built. Report version 0.41.0, so a
   bundle made with 0.40.0 is verified with the commit that made it. Tool-authored text is
   still checked.
-- Where: PR #267 (branch claude/project-thread-ds0ify)
+- Where: main (#267, merged 2026-11-18)
 - Verified: `tests/test_timeline_case01.py::test_a_quoted_message_s_own_words_never_stop_the_report`
   plants the word in case01's paragraph 8 (a "Differs" row) and paragraph 9 (an "Order differs"
   row), and a forbidden word in the raw time a note quotes; it fails on main and passes with this
@@ -29,6 +29,4 @@
   Timeline page.
 - Affects: the report (version 0.41.0) and the review screen's Timeline page only. No verdict, privacy or network
   change, and no customer-facing claim.
-- Status doc: pending: in the "Report version" line, set the version on main to 0.41.0 and add
-  "0.41.0 a Timeline row cites the message words, call party and raw printed time it names, so
-  source text never stops the report (#267)".
+- Status doc: applied 2026-12-17
