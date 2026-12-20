@@ -148,6 +148,9 @@ label on a passing core time assumption is SUPPORTED (checked) where 0.6.0 left 
 COMMUNICATION, TIMING or COUNT claim with a core assumption naming a person whom a confirmed
 device_owner stipulation covers is UNPROVEN until an expert or counsel accepts its support,
 where 0.7.0 made it SUPPORTED (checked).
+0.8.1 (Arsh, 2026-12-19) changes no verdict. When rule 3c'' is what keeps the checks from
+supporting a claim, its reasons no longer add the rule 3c' sentence "code checks alone do not
+cover every core assumption, or an exact count needs an expert", which was untrue there.
 """
 
 from __future__ import annotations
@@ -178,7 +181,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.8.0"
+RULE_VERSION = "0.8.1"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -487,7 +490,8 @@ def decide_verdict(
     )
     # rule 3c'' (0.8.0): a phone-owner stipulation says whose phone it is, not who used it
     owner_only = [f for f in core if f.covering_stipulations]
-    if by_code and owner_only:
+    owner_cleared = by_code and bool(owner_only)
+    if owner_cleared:
         by_code = False
         if not supports:
             blockers += [
@@ -517,7 +521,7 @@ def decide_verdict(
                 + (f"; {waiting} AI-accepted item(s) await review." if waiting else ".")
                 + (
                     ""
-                    if claim.claim_type not in _CODE_MAY_SUPPORT
+                    if claim.claim_type not in _CODE_MAY_SUPPORT or owner_cleared
                     else " Rule 3c': code checks alone do not cover every core assumption, or "
                     "an exact count needs an expert."
                 )
