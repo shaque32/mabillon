@@ -1,12 +1,12 @@
-## 2026-12-19: LEAPP: one database read under two paths stores each record once (#PR)
+## 2026-12-19: LEAPP: one database read under two paths stores each record once (#341)
 - Changed: LEAPP importer 0.3.4. When the paths an artifact's manifest entry lists name one
   file more than once (`times_read`: the part after a rooted phone's `.magisk/mirror/` prefix,
-  with `data/user/0/` written `data/data/`), and every distinct row of its table is held a
+  with `data/user/0/` written `data/data/` wherever it stands, either slash), and every distinct row of its table is held a
   multiple of that many times, the importer keeps one row per set of copies and sets the rest
   aside (`rows_skipped` `same_database_read_twice`, on the attention line; copy -> kept row in
   `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from a
   row held more than once is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
-  so a count over it is inconclusive. Why: on main such a package's SMS (and any table keyed by
+  so a count over it is inconclusive (an MMS found through its parts' MSG ID). Why: on main such a package's SMS (and any table keyed by
   a message id) stops the import on a repeated id, its MMS parts are joined twice into one text,
   and its calls and other row-keyed records are stored twice. Calls were already held open by
   the count check's 60-second twin rule, and texted messages by its look-alike rule, but a
@@ -19,8 +19,10 @@
   60/30; `session_account` 2/1; `fcm_kik_blanks` 20/10), each every row exactly twice. That
   phone is rooted with Magisk but lists no mirror path; a Magisk mirror is the same shape and is
   covered by synthetic tests only: the Magisk part is unverified on a real package.
-- Where: branch claude/project-thread-jc9qvd (draft PR)
-- Verified: new tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
+- Where: PR #341 (branch claude/project-thread-jc9qvd)
+- Verified: after the Claude review on #341: an MMS from parts not all held twice is flagged; a
+  Windows (backslash) path and a path with a folder before `data/user/0/` name one file, in the
+  importer and in `dump_lava` (all fail on the first push). New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
   naming different files, rows not all held twice) fail on main (the Magisk case stops on
   `UNIQUE constraint failed: messages.id`; the data/user/0 case stores 6 calls for 3) and pass
   here; tests/test_import_check.py: a package with every table read twice through a mirror
@@ -37,5 +39,5 @@
 - Affects: capabilities (LEAPP packages that list a database twice now import once per record)
 - Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with
   "iLEAPP and ALEAPP output `leapp` 0.3.4", and replace "names one zone only): phone messages"
-  with "names one zone only; 0.3.4 #PR: a database LEAPP read under two paths, such as a Magisk
+  with "names one zone only; 0.3.4 #341: a database LEAPP read under two paths, such as a Magisk
   mirror, stores each record once): phone messages".

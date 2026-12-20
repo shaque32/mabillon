@@ -207,21 +207,28 @@ _USER_0 = "data/user/0/"
 _DATA_DATA = "data/data/"
 
 
+# data/user/0/ as a whole folder name anywhere in a path, after any extraction folder
+_USER_0_RE = re.compile(r"(?:^|(?<=/))data/user/0/")
+
+
 def same_file(path: str) -> str:
     """The file a path LEAPP lists names, whichever of its two names it was read under: the part
-    after a Magisk mirror prefix, with data/user/0/ written data/data/."""
+    after a Magisk mirror prefix, with data/user/0/ written data/data/ wherever it stands (an
+    extraction folder may come before it)."""
     p = path.strip().replace("\\", "/").lstrip("/")
     at = p.rfind(_MIRROR)
     if at >= 0:
         p = p[at + len(_MIRROR) :].lstrip("/")
-    return _DATA_DATA + p[len(_USER_0) :] if p.startswith(_USER_0) else p
+    return _USER_0_RE.sub(_DATA_DATA, p, count=1)
 
 
 def _as_file(v: object) -> object:
-    """A value as `copies` compares it: a path under either name (a source file column) as the
-    file it names, any other value as stored."""
-    if isinstance(v, str) and (_MIRROR in v or v.lstrip("/").startswith(_USER_0)):
-        return same_file(v)
+    """A value as `copies` compares it: a path under either name (a source file column, with
+    either slash) as the file it names, any other value as stored."""
+    if isinstance(v, str):
+        p = v.replace("\\", "/")
+        if _MIRROR in p or _USER_0_RE.search(p) or "data/data/" in p:
+            return same_file(v)
     return v
 
 
@@ -2410,6 +2417,29 @@ def _iso(dt: datetime | None) -> str | None:
 READ_TWICE = "same_database_read_twice"
 
 
+# The id columns a mapper may cite a row by (`_loc`): an Android SMS or MMS by its MSG ID (an
+# MMS's parts share one), an iOS message by its Message Row ID; any other row by its rowid.
+_ROW_ID_COLUMNS = (("MSG ID", "msg_id"), ("Message Row ID", "message_row_id"))
+
+
+def _row_locators(lava: Lava, table: str, rowids: set[int]) -> list[str]:
+    """Every locator a record stored from one of these rows of the table may carry: its rowid
+    form, and the form for each id column it holds (`_loc`), so a message cited by its MSG ID is
+    found as well as a call cited by its rowid."""
+    locs = {f"{table}/rowid={r}" for r in rowids}
+    art = next((a for a in lava.artifacts if a.table == table), None)
+    if art is None or not lava.has_table(art):
+        return sorted(locs)
+    for rowid, cols, vals in lava._raw(art):
+        if rowid not in rowids:
+            continue
+        row = dict(zip((art.column_map.get(c, c) for c in cols), vals, strict=True))
+        for header, name in _ROW_ID_COLUMNS:
+            if header in row:
+                locs.add(_loc(table, name, row[header], rowid))
+    return sorted(locs)
+
+
 def _list_unsure_copies(
     conn: sqlite3.Connection,
     src: str,
@@ -2424,7 +2454,7 @@ def _list_unsure_copies(
         tc = by_table.get(table)
         if tc is None or not rt.unsure:
             continue
-        locs = [f"{table}/rowid={r}" for r in rt.unsure]
+        locs = _row_locators(lava, table, set(rt.unsure))
         for kind in ("messages", "calls"):
             for i in range(0, len(locs), 500):
                 part = locs[i : i + 500]

@@ -24,6 +24,7 @@ from core.ingest.leapp import LeappImporter, looks_like_leapp_zip
 from core.ingest.pick import report_importer
 from core.ingest.ufdr import UfdrImporter
 from eval.synthetic.leapp import Lava
+from eval.validation import dump_lava
 
 OWNER = "+19195550100"
 ALICE = "+19195550111"
@@ -2738,3 +2739,54 @@ def test_rows_not_all_held_twice_are_kept_and_hold_a_count_open(tmp_path: Path) 
     assert calls["flag_counts"]["may_be_read_twice"] == 7
     copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
     assert copies == {f"call:and:get_calllog/rowid={r}" for r in range(1, 8)}
+
+
+def test_an_mms_from_parts_not_all_held_twice_is_listed_as_a_possible_copy(
+    tmp_path: Path,
+) -> None:
+    # Claude review on #341: an MMS is stored under its MSG ID locator, not a part's rowid, so
+    # the possible-copy flag must find it through the MSG ID of the parts held more than once.
+    paths = {"get_sms_mms_mms": f"{_MMSSMS}\nsbin/.magisk/mirror/{_MMSSMS}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, once=1), conn)
+    mms = {
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM messages WHERE locator LIKE 'get_sms_mms_mms/%'"
+        ).fetchall()
+    }
+    assert mms
+    p = _coverage_payload(conn)
+    assert mms <= set(p["numbered_copy_records"])
+    flagged = sum(t.get("flag_counts", {}).get("may_be_read_twice", 0) for t in p["tables"])
+    assert flagged == len(mms)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # a Windows LEAPP run writes backslashes (Claude review on #341)
+        ("data\\user\\0\\app\\databases\\a.db", "data\\data\\app\\databases\\a.db"),
+        # an extraction folder before data/user/0/ (Claude review on #341)
+        ("/ex/data/user/0/app/databases/a.db", "/ex/data/data/app/databases/a.db"),
+        ("C:\\ex\\data\\user\\0\\app\\a.db", "C:\\ex\\data\\data\\app\\a.db"),
+    ],
+)
+def test_two_spellings_of_one_file_are_one_file(first: str, second: str) -> None:
+    assert leapp.same_file(first) == leapp.same_file(second)
+    assert leapp.times_read(f"{first}\n{second}") == 2
+    assert leapp._as_file(first) == leapp._as_file(second)
+    # a folder merely ending in "data/user/0" is not Android's second name
+    assert leapp.same_file("x/mydata/user/0/a.db") == "x/mydata/user/0/a.db"
+    # the import check's plain reader (no core imports) reads the spellings the same way
+    assert dump_lava.one_file(first) == dump_lava.one_file(second)
+    assert dump_lava.reads_of_one_file(f"{first}\n{second}") == 2
+    assert dump_lava.one_file("x/mydata/user/0/a.db") == "x/mydata/user/0/a.db"
+
+
+def test_a_prefixed_data_user_0_path_sets_the_copies_aside(tmp_path: Path) -> None:
+    tele = "com.android.providers.contacts/databases/calllog.db"
+    paths = {"get_calllog": f"/ex/data/user/0/{tele}\n/ex/data/data/{tele}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3

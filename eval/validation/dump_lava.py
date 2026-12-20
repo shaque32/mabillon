@@ -26,6 +26,7 @@ is reported beside the live count and never used as the count.
 
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -86,19 +87,21 @@ def quote(name: str) -> str:
 
 
 MAGISK_MIRROR = ".magisk/mirror/"
-USER_0, DATA_DATA = "data/user/0/", "data/data/"
+DATA_DATA = "data/data/"
+
+
+USER_0_ANYWHERE = re.compile(r"(?:^|(?<=/))data/user/0/")
 
 
 def one_file(path: str) -> str:
     """The file a listed path names: Android keeps one app folder at data/data/<app> and
     data/user/0/<app>, and a rooted phone's Magisk shows every file again under
-    <root>/.magisk/mirror/, so each of those spellings is reduced to data/data/... ."""
+    <root>/.magisk/mirror/, so each of those spellings is reduced to data/data/... (either slash;
+    an extraction folder may come before data/user/0/)."""
     p = path.strip().replace("\\", "/")
     cut = p.rfind(MAGISK_MIRROR)
     p = (p[cut + len(MAGISK_MIRROR) :] if cut >= 0 else p).lstrip("/")
-    if p.startswith(USER_0):
-        p = DATA_DATA + p[len(USER_0) :]
-    return p
+    return USER_0_ANYWHERE.sub(DATA_DATA, p, count=1)
 
 
 def reads_of_one_file(source_path: object) -> int:
@@ -113,7 +116,10 @@ def reads_of_one_file(source_path: object) -> int:
 
 
 def _a_path(v: object) -> bool:
-    return isinstance(v, str) and (MAGISK_MIRROR in v or v.lstrip("/").startswith(USER_0))
+    if not isinstance(v, str):
+        return False
+    p = v.replace("\\", "/")
+    return MAGISK_MIRROR in p or DATA_DATA in p or USER_0_ANYWHERE.search(p) is not None
 
 
 def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:

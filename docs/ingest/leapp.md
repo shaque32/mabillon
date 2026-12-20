@@ -367,7 +367,7 @@ LEAPP can read one database twice when the extraction holds it under two names, 
 every row of its table twice. The manifest's `source_path` lists both paths, one per line. Two
 paths name one file when they match after a rooted phone's Magisk mirror prefix (everything up
 to `.magisk/mirror/`) is removed and `data/user/0/` is written `data/data/` (Android's two names
-for an app's private folder). On the public Android 13 development phone, ALEAPP lists
+for an app's private folder), wherever that folder stands in the path and with either slash. On the public Android 13 development phone, ALEAPP lists
 `data/user/0/<app>` beside `data/data/<app>` for four tables it reads (Google call screen,
 Session's two tables, a Kik FCM queue, none read by Mabillon), and each holds every row exactly
 twice. When the paths an artifact lists name one file k times (`times_read`), and every distinct
@@ -377,7 +377,8 @@ multiple of k times, Mabillon keeps the lowest row ids, one per k rows, and sets
 mapped to the row kept in `leapp.rows_read_twice`. A table whose rows are not all held that
 multiple keeps every row. Each message or call stored from a row held more than once is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
-is inconclusive. One path written twice the same way is one read, and paths that name different
+is inconclusive; a message cited by its MSG ID or Message Row ID (an MMS by the id its parts
+share) is found through that id. One path written twice the same way is one read, and paths that name different
 files (`data/data/` and `data/user_de/0/`) set nothing aside.
 
 ## Coverage and absence
