@@ -7,7 +7,8 @@ or is only reported in a changelog entry or project record, it says so.
 - **As of:** 2026-12-20 (status refresh after #305 and #340)
 - **main:** `4eb28b0` (merge of #340, 2026-12-20). Everything merged through #340 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
-  except the four constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
+  except the five constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
+  claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   `leapp` 0.3.3 (#337), count 1.4.1 (#334) and citation tracer 0.3.0 (#331). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
@@ -409,8 +410,8 @@ identity or event-relative claim, precision 88-90%. Bars B1 and B3-B6 fail
 communication and timing proposals with no quote, clock time, telephone number, account or file
 name for one-by-one decisions (`core/claims/guard.py`), and the Claims table shows each proposed
 claim's paragraph in a fold, open for those claims. Since #305 (claims.md v1.1, unmeasured: the
-check above was on v1.0), a proposed claim is dropped when a quoted span in it is not in its
-paragraph as whole words ("quote not verbatim in paragraph") or when it writes a capitalized
+check above was on v1.0), a proposed claim is dropped when a double-quoted span in it, or a single-quoted span of three
+or more words, is not in its paragraph as whole words ("quote not verbatim in paragraph") or when it writes a capitalized
 name, handle, email address or file name its paragraph does not ("name not in paragraph"), and
 the length limit is 1,500 characters (`core/claims/extract.py`).
 
@@ -708,7 +709,7 @@ Open on 2026-12-20: #289 (contracts and schema 0.10.0),
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0,
 LEAPP 0.4.0), #308 (absence, count and caller fixes), #336 (LEAPP zone sources); drafts
 #203 (site), #240 (per-claim guidance), #241 (hosted
-agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4); Dependabot
+agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4), #344 (find a claim, previous and next claim); Dependabot
 #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
