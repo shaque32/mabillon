@@ -33,9 +33,14 @@
   clause ('went offline since, earlier, PETROV wrote', 'after the following: PETROV
   wrote') do not; a period also needs a verb before it and never follows a short capitalized
   word or dotted letters, so "Mr.", "St." and "U.S." never end it ('after the retired Mr.
-  PETROV texted', validation overseer run 11 on f203764); a "!" or "?" goes through the same
-  test, and only where it ends a sentence, so "(angry!)", "Yahoo!" and 'REYES! "..."' never
-  end it (Claude duet on 921f953); "and" and "but" never do. An opener that begins its sentence
+  PETROV texted', validation overseer run 11 on f203764); a "!" or "?" never ends it, nor
+  does any mark that ends a sentence (". " before a capital, "!", "?", ";") or any mark after
+  a clock time of the range inside the clause, which is that clause's act's time (Claude duet
+  on 921f953 and d0fc27f); "and" and "but" never do. A quoted row also keeps a clock time only
+  when the time stands in the quote's own sentence (from the last sentence end or ";" before
+  the quote to the next one after it), so another sentence's time is never the quote's ('At
+  4:00 p.m., after REYES left the group! PETROV texted "..."'); a title's period ("Mr.
+  PETROV") counts as a sentence end there, failing closed. An opener that begins its sentence
   with no verb before its first comma, with the range's clock time after that comma, is a
   phrase ('After the call, at 9:10 p.m., PETROV wrote "ok"'). A quote inside the clause keeps
   no time when a comma closes the clause past
@@ -133,7 +138,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c, b59223d, 9f5f159, f203764 and 921f953: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c, b59223d, 9f5f159, f203764, 921f953 and d0fc27f: no change, 0 false; `make
   eval` the same.
 - Open: in a claim of one act, a quote governed by another act than sending (telling about,
   opening, deleting, screenshotting) can still take the claim's clock time when a send or say
@@ -155,14 +160,11 @@
   opener off the list ("at the point that", "the second") is not read, so its quote keeps
   the time; an after-clause whose verb is on no act list, with no comma before the main
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read
-  as one act, so the quote keeps 9:10. The mirror form is open too, on main as well: a clock
-  time inside a because, since, until, as or while clause whose verb is on no act list, with
-  the quote in the main clause ('Because SUBJECT-2 left the group at 9:05 a.m., SUBJECT-3
-  wrote "You there?"'), keeps the time; the after and before forms of the same sentences
-  refuse. So do sequence words that put the quote's act after the timed one ('At 4:00 p.m.
-  the SECOND PHONE went offline, and later PETROV texted REYES "..."', '...; afterwards
-  PETROV texted', 'At 4:00 p.m. REYES left. PETROV wrote "..."'). Post-v6 items (Claude duet
-  notes on 921f953). Not this PR's code, recorded here for the post-v6
+  as one act, so the quote keeps 9:10. Sequence words in the quote's own sentence that put
+  its act after the timed one ('At 4:00 p.m. the SECOND PHONE went offline, and later PETROV
+  texted REYES "..."') keep the time, on main as well. Post-v6 item (Claude duet notes on
+  921f953 and d0fc27f; the mirror form and the new-sentence forms they named are closed by
+  the own-sentence and clause-time rules above). Not this PR's code, recorded here for the post-v6
   list (validation overseer, 12-20): the count check's `_calls` does not read
   `numbered_copies`, so a call flagged may_be_read_twice is set aside only by the 60 s twin
   rule; copies that differ in time could make a count fail on excess (never a false

@@ -2236,9 +2236,11 @@ def _gap_ended(
     it; an appositive ('after PETROV, his brother, texted'), a title ('after the retired Mr.
     PETROV texted') and a mark inside a trailing clause ('went offline since, earlier, PETROV
     wrote') do not (validation overseer run 11 on f203764). A period also needs a verb before it,
-    so "Mr." and "Dr." never end it. A "!" or "?" goes through the same test, and only where it
-    ends a sentence (`_SENTENCE_END_RE`), so "(angry!)" and "Yahoo!" never end it (Claude duet
-    on 921f953). An opener that begins its sentence with no verb before the first comma is a
+    so "Mr." and "Dr." never end it. A "!" or "?" never ends it ("(angry!)", "Yahoo!"), nor
+    does a mark that ends a sentence (`_ends_sentence`: the quote then stands in a new sentence,
+    which keeps only a time of its own) or a mark after a clock time of the range inside the
+    clause, that clause's act's time (Claude duet on 921f953 and d0fc27f). An opener that
+    begins its sentence with no verb before the first comma is a
     phrase, not a clause ("After the meeting, at 9:10 p.m., PETROV wrote", "Before long,
     ..."), so that comma ends it, when a clock time of the
     range follows it before the quote: the time is then the main clause's."""
@@ -2254,8 +2256,13 @@ def _gap_ended(
     written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
     for k in _GAP_MARK_RE.finditer(bare, start, end):
         mark = k.group()
-        if mark in "!?" and not _SENTENCE_END_RE.match(bare, k.start()):
-            continue  # "(angry!)", "Yahoo!", 'REYES! "..."': inside the clause
+        if mark in "!?" or (mark in ".;" and _ends_sentence(bare, k)):
+            # "(angry!)", "Yahoo!": inside the clause. A mark that ends a sentence leaves the
+            # quote in a new one, which `_clock_time_of_another_act` times by its own words
+            # alone; the opener's lead never times it (Claude duet on d0fc27f).
+            continue
+        if _range_time_after(bare, start, range_words, k.start()):
+            continue  # the range's time stands inside the clause: its act's, never the quote's
         if mark == "." and (
             _ABBREVIATION_END_RE.search(bare, 0, k.start())
             or not (
@@ -2296,6 +2303,21 @@ def _gap_ended(
         ):
             return True
     return False
+
+
+def _ends_sentence(bare: str, mark: re.Match[str]) -> bool:
+    """Whether a mark ends a sentence: a ";", or a ".", "!" or "?" `_SENTENCE_END_RE` reads as
+    one. "Mr." before a name counts, failing closed: it never joins two sentences' words."""
+    return mark.group() == ";" or bool(_SENTENCE_END_RE.match(bare, mark.start()))
+
+
+def _quote_sentence(bare: str, span: tuple[int, int]) -> tuple[int, int]:
+    """The quote's own sentence: from the last sentence end (`_SENTENCE_END_RE`, or a ";")
+    before the quote to the next one after it, or the text's ends."""
+    ends = [*_SENTENCE_END_RE.finditer(bare), *re.finditer(";", bare)]
+    start = max((e.end() for e in ends if e.end() <= span[0]), default=0)
+    stop = min((e.start() for e in ends if e.start() >= span[1]), default=len(bare))
+    return start, stop
 
 
 def _starts_sentence(bare: str, at: int) -> bool:
@@ -2788,6 +2810,13 @@ def _clock_time_of_another_act(
     bare = _unquoted(flat)
     if _answers_a_quote(flat):
         return True
+    if quote.strip() and (span := _quote_span(flat, quote)) is not None:
+        # A quoted row keeps a clock time only when that time stands in the quote's own
+        # sentence: another sentence's time is another act's ('At 4:00 p.m., after REYES left
+        # the group! PETROV texted "..."', Claude duet on d0fc27f).
+        start, stop = _quote_sentence(bare, span)
+        if not _range_time_after(bare, start, range_words, stop):
+            return True
     if (
         quote.strip()
         and (span := _quote_span(flat, quote)) is not None

@@ -2114,6 +2114,48 @@ def test_a_mark_inside_a_trailing_clause_never_ends_it():
     assert not kept, (len(kept), kept[:5])
 
 
+_GRID_SENTENCE_ENDS = ("!", ".", "?", ";")
+
+
+def test_a_time_in_another_sentence_or_inside_the_clause_is_never_the_quotes():
+    # Claude duet on d0fc27f: a quote in a new sentence after the clause keeps no time its own
+    # sentence does not state, and a clock time inside the clause is that clause's act's, so
+    # no mark after it ends the clause.
+    kept = [
+        text
+        for opener in _GRID_OPENERS
+        for end in _GRID_SENTENCE_ENDS
+        for pre in _GRID_BEFORE_QUOTE
+        for text in (
+            # after a range time in the lead
+            f'At 4:00 p.m., {opener} REYES left the group{end} PETROV wrote REYES{pre}"sure".',
+            f"At 4:00 p.m. the SECOND PHONE went offline {opener} REYES left the group{end}"
+            f' PETROV wrote REYES{pre}"sure".',
+            # after a range time inside the clause, the comma mirror too
+            f"{opener[0].upper() + opener[1:]} REYES left the group at 4:00 p.m.{end} PETROV"
+            f' wrote REYES{pre}"sure".',
+            f"{opener[0].upper() + opener[1:]} REYES left the group at 4:00 p.m., PETROV"
+            f' wrote REYES{pre}"sure".',
+        )
+        if not _clock_time_of_another_act(text, "at 4:00 p.m.", "sure", NAMES)
+    ]
+    assert not kept, (len(kept), kept[:5])
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words"),
+    [
+        ('Because REYES left the group at 9:10 p.m.! PETROV wrote "ok"', "at 9:10 p.m."),
+        ('At 9:10 p.m., since REYES quit the group? PETROV wrote "ok"', "At 9:10 p.m."),
+        ('At 9:10 p.m., as REYES logged off; PETROV wrote "ok"', "At 9:10 p.m."),
+        ('Because REYES left the group at 9:10 p.m., PETROV wrote "ok"', "at 9:10 p.m."),
+    ],
+)
+def test_a_closed_clause_or_an_earlier_sentence_lends_the_quote_no_time(text, range_words):
+    # Claude duet on d0fc27f: the time is the closed clause's or the earlier sentence's
+    assert _clock_time_of_another_act(text, range_words, "ok", NAMES)
+
+
 @pytest.mark.parametrize(
     ("text", "range_words"),
     [
@@ -2190,6 +2232,10 @@ def test_a_quote_after_a_plain_lead_or_before_its_time_keeps_it(text):
         "the SECOND PHONE went offline two hours after Mr. PETROV texted REYES",
         "the SECOND PHONE went offline two hours after PETROV (angry!) texted REYES",
         "the SECOND PHONE went offline two hours after PETROV texted REYES!",
+        # a sentence end after the clause: the quote's new sentence states no time (Claude
+        # duet on d0fc27f)
+        "after the SECOND PHONE left the group! PETROV texted REYES",
+        "after the SECOND PHONE left the group. PETROV texted REYES",
     ],
 )
 def test_a_trailing_clause_quote_is_never_contradicted_by_the_main_clause_s_time(conn, main):
