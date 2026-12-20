@@ -25,7 +25,7 @@
     appears.
   - `packaging/safari_scroll.py` step 7 reports, in the Mac CI job, whether Safari runs the fold
     transition and the arrival highlight (report only).
-- Where: PR #329
+- Where: main (#329, merged 2026-12-19)
 - Verified: new and updated tests (run page bar, changed-row mark shown once, reduced-motion
   rule); the design-system tests pass. Before/after clips recorded in headless Chromium 1243 in
   the cloud container on the synthetic demo case, 2026-12-19. The run-page clip is the real
@@ -36,8 +36,4 @@
   height and fades in.
 - Affects: capabilities (the screen marks and names claims whose verdict a re-run changed);
   no privacy, performance or customer-facing claim change.
-- Status doc: pending: in "8. Implemented features", the paragraph ending "forms are bound to their case.",
-  add after that sentence: "After a verdict re-run the next page marks the claims whose status
-  changed and the notice names them; the item an action or link lands on is briefly
-  highlighted, folds slide open, and Audit progress shows a bar while an audit runs; all
-  motion stops under reduced motion (#329)."
+- Status doc: applied 2026-12-19
