@@ -729,7 +729,7 @@ services and call kinds (#289); status refresh (#347); find a claim, previous an
 one database read under two paths stores each record once (#341); status refresh (#348); app look
 Case file, part 1: tokens v2, top bar, shared controls (#346); status refresh (#349); app look
 Case file, part 2: claim page, Claims list, Set up and run (#350); time check 1.4.0 and LEAPP
-0.4.2, a received Android message with no receiver is to the phone's owner (#307).
+0.4.2, a received LEAPP phone message with no receiver is to the phone's owner (#307).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
