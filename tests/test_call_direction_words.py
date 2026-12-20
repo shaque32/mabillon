@@ -1,5 +1,5 @@
 """A call claim's words that say which way the call went are read only by a row that reads the
-call's direction (filler 21). Claim extraction X6, case03 R009 (2026-12-15): "The call from
+call's direction (filler 22). Claim extraction X6, case03 R009 (2026-12-15): "The call from
 Item 1 to DIAZ was placed at about 11:40 p.m. on March 9, 2026." was code-SUPPORTED on a time
 row alone, which passed on DIAZ's incoming call; the outgoing call was at 7:40 p.m. local.
 Synthetic data only (case03 and case01 generators)."""
