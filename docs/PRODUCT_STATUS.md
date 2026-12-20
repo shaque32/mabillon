@@ -4,20 +4,20 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-20 (status refresh after #289)
-- **main:** `1c3e59c` (merge of #289, 2026-12-20). Everything merged through #289 is covered.
+- **As of:** 2026-12-20 (status refresh after #344, #345 and #341)
+- **main:** `0d41274` (merge of #341, 2026-12-20). Everything merged through #341 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   citation tracer 0.3.0 (#331), and the versions #289 set, re-read at `1c3e59c`: contracts and
-  schema 0.10.0, `leapp` 0.4.0, report 0.45.0, assumption filler 20, retriever 0.3.0,
+  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`), report 0.45.0, assumption filler 20, retriever 0.3.0,
   alternatives 1.1.0 and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0,
   weekday 1.1.1, same_account 1.0.2). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305 and #289 (#328 and #340 change a developer review
-  skill and #330 adds a design doc, none with an entry; #331 records no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344 and #341 (#328 and #340 change a developer review
+  skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
   section 12 rows 1, 2, 6 and 8.
@@ -60,10 +60,11 @@ or is only reported in a changelog entry or project record, it says so.
   Cellebrite Excel and PDF 0.4.4 (`core/ingest/cellebrite_common.py`; 0.3.0 #129, 0.3.1 #139,
   0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325); Magnet AXIOM 0.3.4
   (`core/ingest/axiom.py`; 0.2.0 #116, 0.2.1 #145, 0.3.0 #297, 0.3.1 #299, 0.3.2 #318, 0.3.3
-  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.0 (`core/ingest/leapp.py`; 0.1.0
+  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.1 (`core/ingest/leapp.py`; 0.1.0
   #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299, 0.3.3 #337: an ALEAPP phone with no
   battery-table zone takes it from Samsung Digital Wellbeing's zone change log when that log
-  names one zone only; 0.4.0 #289: message services and call kinds): phone messages, calls and
+  names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
+  LEAPP read under two paths, such as a Magisk mirror, stores each record once): phone messages, calls and
   contacts,
   and the chat and app call tables that matched a UFDR of the same public phone; every other
   artifact is listed as not imported, and a table missing a column it reads is not read; a LAVA
@@ -555,7 +556,8 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    #81). Nothing is sent. Stipulations are edited on Set up and run; the case page shows them and
    the flags summary read-only (#177).
    The claims queue (`/claims`, #108) opens with how many claims need the expert and one count
-   per group (#206), then groups the claims (Needs you, Contradicted, Unproven, Supported, and Not
+   per group (#206); Find a claim (`?q=`) narrows the groups to claims whose name, id, place or
+   wording holds every typed word, and a claim page links the previous and next claim (#344), then groups the claims (Needs you, Contradicted, Unproven, Supported, and Not
    audited when there are any), with each unproven claim's gap topics on one plain line (#206,
    #222; the claim page and the report print the full gap line for each kind of core assumption
    not covered, `ClaimState.explain_lines()`, `core/review/status.py`); the lines are read from the
@@ -711,17 +713,17 @@ explains a change (#329); sides doc (#330); citation tracer 0.3.0 (#331); LEAPP 
 Merged 2026-12-20: rules 0.8.1, no untrue Rule 3c' sentence where rule 3c'' holds a claim (#335);
 status refresh (#342); claim prompt v1.1 with quote and name checks (#305); web interface
 guidelines skill follow-ups (#340); status refresh (#343); contracts and schema 0.10.0, message
-services and call kinds (#289).
+services and call kinds (#289); status refresh (#347); find a claim, previous and next claim
+(#344); claim extraction check pins the sealed re-measure PDFs, eval only (#345); LEAPP 0.4.1,
+one database read under two paths stores each record once (#341).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20:
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check and LEAPP
-changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources), #341 (LEAPP: one
-database read under two paths stores each record once), #344 (find a claim, previous and next
-claim), #345 (claim extraction check: pin the sealed re-measure PDFs, eval only); drafts #203
-(site), #240 (per-claim guidance), #241 (hosted agent bench, eval only), #244 (plan C model
-server pieces), #323 (phone number forms), #346 (app look, part 1); Dependabot #242. None
+changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources), #346 (app look,
+part 1); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
