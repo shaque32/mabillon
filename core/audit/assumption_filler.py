@@ -2649,7 +2649,10 @@ def _plain_lead(lead: str, range_words: str) -> bool:
     if found is None:
         return False
     rest = lead[: found.start()] + " " + lead[found.end() :]
-    return bool(_LEAD_REST_RE.fullmatch(_LEAD_DATE_RE.sub(" ", rest)))
+    # one date at most: two ("on March 3, 2026, March 9, 2026") may give the range two days
+    # (overseer probe run 4 on adb47f3)
+    rest, dates = _LEAD_DATE_RE.subn(" ", rest)
+    return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
 
 
 def _main_clause_quote(

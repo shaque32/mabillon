@@ -1706,6 +1706,11 @@ def test_a_kept_time_beside_a_negated_or_other_act_leaves_a_word_unread(conn, ma
         ('Not at 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
         ('An hour after 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
         ('REYES said that at 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
+        (
+            "At 9:10 p.m. on March 3, 2026, March 9, 2026, after REYES called him,"
+            ' PETROV wrote "ok".',
+            "At 9:10 p.m.",
+        ),
     ],
 )
 def test_the_lead_and_the_set_off_clause_carry_no_other_time(text, at):

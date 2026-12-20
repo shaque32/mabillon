@@ -29,7 +29,7 @@
   (`_MAIN_TIME_WORD_RE`), since it may put the quote's act at another time. This replaces a list
   of day words (Claude duet on e85a1b5 and 576ccc8; Grok note on PR 100; overseer probes on
   27fd5f0, 1e841b3 and fa6cada). The rest of the sentence has one form too: before the set-off
-  clause, only the range's own words and a plain date ("On July 22, 2024,"), with "on", "at",
+  clause, only the range's own words and one plain date at most ("On July 22, 2024,"), with "on", "at",
   "about", "around", "approximately" or "roughly" and commas (`_plain_lead`: "Before 9:10
   p.m.", "An hour after 9:10 p.m." and "At 9:10 p.m. REYES logged off and" refuse); and the
   set-off clause after its "after" or "before" passes the same word and digit refusal ("after
