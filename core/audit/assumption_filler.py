@@ -5098,11 +5098,15 @@ def _weekday_zone_app_words(
     # a weekday_date row checks only the weekday inside its quote, never one the claim writes
     # outside it, so no row frees a claim's own weekday (Claude duet on a17aa71, #332); only a
     # weekday right before its date is read, where `weekday_mismatch` finds that same weekday
-    # (Claude duet on 1af1b61)
+    # (Claude duet on 1af1b61). Only beside a date with its own year: `weekday_mismatch`
+    # judges a date with no year only when the claim, the range's words and the paragraph
+    # state one year, and code here cannot see the paragraph, so a weekday beside "March 9"
+    # stays a word no row reads (Claude duet on 2e4dc27)
     checked = {
         wd.start(1)
         for d in _DATE_RE.finditer(bare)
-        if (wd := _WD_BEFORE_RE.search(bare[: d.start()])) is not None
+        if (d.group(3) or d.group(6))
+        and (wd := _WD_BEFORE_RE.search(bare[: d.start()])) is not None
     }
     for m in _WEEKDAY_WORD_RE.finditer(blanked):
         if m.start() not in checked:

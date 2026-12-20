@@ -101,6 +101,23 @@ UNREAD_GAPS = {
         [{**BOTH[0], "window": _NO_YEAR}],
     ),
 }
+# Claude duet on 2e4dc27: `weekday_mismatch` judges a date with no year only when one year is
+# stated, and the paragraph may name two, so a weekday beside a date with no year is no row's
+# (March 9, 2026 is a Monday)
+_WD_NO_YEAR = {**BOTH[0]["window"], "as_written": "on Wednesday, March 9 at about 11:40 p.m."}
+_WD_YEAR = {**BOTH[0]["window"], "as_written": "on Monday, March 9, 2026 at about 11:40 p.m."}
+YEARLESS = {
+    "WEEKDAY_BESIDE_A_DATE_WITH_NO_YEAR": (
+        "ORLOV and DIAZ spoke by phone on Wednesday, March 9 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _WD_NO_YEAR}],
+        False,
+    ),
+    "WEEKDAY_BESIDE_A_DATE_WITH_ITS_YEAR": (
+        "ORLOV and DIAZ spoke by phone on Monday, March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _WD_YEAR}],
+        True,
+    ),
+}
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +133,7 @@ def case03(tmp_path_factory):
         **{k: v for k, (v, _) in KEPT.items()},
         **{k: v for k, (v, _) in WEEKDAY_ROW.items()},
         **{k: v for k, (v, _) in UNREAD_GAPS.items()},
+        **{k: v for k, (v, _, _) in YEARLESS.items()},
     }
     path = out / "gold.jsonl"
     path.write_text(
@@ -196,3 +214,39 @@ def test_a_weekday_any_white_space_before_its_date_is_checked():
         assert weekday_mismatch(f"on Wednesday,{gap}March 9, 2026", set())
         assert not weekday_mismatch(f"on Monday,{gap}March 9, 2026", set())
     assert weekday_mismatch("on Wednesday     March 9, 2026", set())
+
+
+@pytest.mark.parametrize("claim_id", sorted(YEARLESS))
+def test_a_weekday_beside_a_date_with_no_year_is_held_when_the_paragraph_names_two_years(
+    case03, claim_id
+):
+    # the paragraph names 2025 as well as 2026, so `weekday_mismatch` cannot judge "Wednesday,
+    # March 9"; the weekday stays a word no row reads (Claude duet on 2e4dc27)
+    (pid,) = case03.execute("SELECT paragraph_id FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    (before,) = case03.execute("SELECT text FROM govdoc_paragraphs WHERE id = ?", (pid,)).fetchone()
+    case03.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = ?",
+        ("Between December 2025 and March 2026, ORLOV and DIAZ spoke often. " + before, pid),
+    )
+    try:
+        text, answer, passes = YEARLESS[claim_id]
+        made, _, decision = _audit(case03, claim_id, answer)
+    finally:
+        case03.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (before, pid))
+    held = [a for a in made if a.template_id == "event" and a.is_core]
+    if passes:
+        assert not held, [a.text for a in made]
+        assert decision.verdict is Verdict.SUPPORTED
+    else:
+        assert held, [a.text for a in made]
+        assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_a_weekday_is_read_only_beside_a_date_with_its_own_year():
+    from core.audit.assumption_filler import _weekday_zone_app_words, weekday_mismatch
+
+    bare = "ORLOV and DIAZ spoke by phone on Wednesday, March 9 at about 11:40 p.m."
+    assert not weekday_mismatch(bare, {2025, 2026})  # two years: not judged there
+    assert _weekday_zone_app_words(bare, bare, {"call"}) == ["wednesday"]
+    dated = "ORLOV and DIAZ spoke by phone on Monday, March 9, 2026 at about 11:40 p.m."
+    assert _weekday_zone_app_words(dated, dated, {"call"}) == []

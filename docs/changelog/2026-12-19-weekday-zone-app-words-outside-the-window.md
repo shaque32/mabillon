@@ -1,4 +1,4 @@
-## 2026-12-19: A weekday, zone or app word no row reads keeps the claim's event
+## 2026-12-19: A weekday, zone or app word no row reads keeps the claim's event (#332)
 - Changed: assumption filler 21 to 22 (`core/audit/assumption_filler.py`; 21 is #303). The
   validation overseer's real-path probe on #312 (162406d, case03, a scripted time row in the
   phone's zone, no weekday row, no app) found five wordings code-SUPPORTED on the time row
@@ -12,7 +12,13 @@
     code already checks. "Right before" means the same thing in both places: any run of white
     space, a line break included, and `weekday_mismatch` now reads the whole text before the
     date, not its last 12 characters ("on Wednesday,\r\n March 9, 2026" passed; Claude duet
-    on 1af1b61). A weekday row does not free it: that row checks only the weekday
+    on 1af1b61). The date must also carry its own year: `weekday_mismatch` judges a date with
+    no year only when exactly one year is stated in the claim, the range's words and the
+    paragraph, so with a paragraph that also named 2025, "spoke by phone on Wednesday, March
+    9 at about 11:40 p.m." was SUPPORTED on the time row alone (March 9, 2026 is a Monday;
+    Claude duet on 2e4dc27). A weekday beside a date with no year now keeps the event, also
+    when one year is stated (a lost decision, safe side; none in the 663-claim replay). A
+    weekday row does not free it: that row checks only the weekday
     inside its quote, so "On March 20, 2026, a Thursday, DIAZ wrote ... "lot on varick, sunday
     9pm", for Sunday, March 22, 2026." passed with one (Claude duet on a17aa71);
   - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it for a core
