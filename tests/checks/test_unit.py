@@ -1208,9 +1208,29 @@ def test_time_never_reads_a_message_of_unknown_direction_as_to_the_phones_owner(
     w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
     conn = without_undated_row(build())
     _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    # on a LEAPP source's Native Messages, so only the direction guard keeps the row from
+    # being read as to the owner (Claude duet on bd3f631)
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
     r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
               person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+
+
+def test_time_never_reads_an_incoming_chat_app_row_as_to_the_phones_owner() -> None:
+    # Claude duet on bd3f631: a LEAPP chat-app row is stored incoming with a sender and no
+    # receivers; only Native Messages rows are read as to the phone's owner.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    conn.execute("UPDATE messages SET direction = 'incoming' WHERE id = 'msg:p1:c7'")
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'WhatsApp' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
 
 
 def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:
