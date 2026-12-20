@@ -119,7 +119,6 @@ blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; pa
 .pg-claim .checklist > li > .asm-ev { grid-column: 1 / -1; margin: 0 0 0 var(--s4); }
 .pg-claim .checklist .asm-ev h3.ev-group { margin: var(--s3) 0 0; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
-.pg-claim .checklist .asm-ev .item:last-child { border-bottom: 0; }
 .pg-claim .truths > p { margin: 0 0 var(--s3); }
 .pg-claim .truths + p.cited-note { margin: var(--s3) 0 0; }
 

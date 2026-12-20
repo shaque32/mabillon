@@ -575,11 +575,14 @@ details.readmore > :last-child { margin-bottom: 0; }
 
 /* ---- a list of claims: one card, a row each */
 .ledger { list-style: none; margin: 0; padding: 0; background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1);
-  overflow: hidden; }
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+/* no overflow clip on the card, so a row's focus ring shows whole; the end rows take the
+   card's corners instead, so a row's hover fill stays inside them */
 .ledger li { position: relative; margin: 0; max-width: none;
   border-bottom: 1px solid var(--line); }
-.ledger li:last-child { border-bottom: 0; }
+.ledger li:first-child { border-radius: var(--radius-l) var(--radius-l) 0 0; }
+.ledger li:last-child { border-bottom: 0; border-radius: 0 0 var(--radius-l) var(--radius-l); }
+.ledger li:only-child { border-radius: var(--radius-l); }
 .ledger li:hover { background: var(--paper); }
 .ledger .row { padding: var(--s3) var(--s4); }
 .ledger .head { display: flex; flex-wrap: wrap; align-items: center;
