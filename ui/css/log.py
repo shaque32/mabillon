@@ -50,7 +50,7 @@ CSS = """
 .pg-log .logtable td.payload summary { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 .pg-log .logtable td.payload details .mono { display: block; margin: var(--s1) 0;
-  padding: 0 0 0 var(--s3); border-left: 1px solid var(--muted); }
+  padding: 0 0 0 var(--s3); border-left: 2px solid var(--line-strong); }
 
 @media (max-width: 600px) {
   .pg-log p.chainmeta { margin-left: 0; }
@@ -60,7 +60,9 @@ CSS = """
     clip-path: inset(50%); white-space: nowrap; }
   .pg-log .logtable tbody { display: block; }
   .pg-log .logtable tr { display: grid; grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    column-gap: var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
+  .pg-log .logtable tr:last-child { border-bottom: 0; }
   .pg-log .logtable td, .pg-log .logtable td:nth-child(n) { display: block; width: auto;
     padding: 0; border: 0; text-align: left; }
   .pg-log .logtable td:nth-child(1) { grid-area: 1 / 1; }

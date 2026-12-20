@@ -23,7 +23,8 @@ table.claim-order td .kind::before { content: " \\B7  "; white-space: pre; }
 table.claim-order td.brief:nth-child(3) { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); white-space: normal; min-width: 96px; }
 table.claim-order details.claim-para { margin: var(--s1) 0 0; }
-table.claim-order details.claim-para > summary { color: var(--muted); font-size: var(--t1); }
+table.claim-order details.claim-para > summary { color: var(--muted); font-size: var(--t1);
+  line-height: var(--l1); }
 table.claim-order details.claim-para blockquote { margin: var(--s1) 0 0; }
 table.claim-order td.decide { width: 1%; white-space: nowrap; overflow-wrap: normal; }
 table.claim-order .claim-actions { display: inline-flex; flex-wrap: nowrap; gap: var(--s1);
@@ -32,10 +33,10 @@ table.claim-order .claim-actions form.inline { display: flex; gap: var(--s1); }
 table.claim-order .claim-actions button { margin: 0; }
 /* Quiet controls on every row: the arrows and Remove show a fill only on hover or focus */
 table.claim-order .claim-actions button:not([value=accepted]) { background: transparent;
-  border-color: transparent; font-weight: 400; color: var(--muted); }
+  border-color: transparent; box-shadow: none; font-weight: 400; color: var(--muted); }
 table.claim-order .claim-actions button:not([value=accepted]):hover,
 table.claim-order .claim-actions button:not([value=accepted]):focus-visible {
-  background: var(--line); color: var(--ink); }
+  background: var(--well); color: var(--ink); }
 table.claim-order .claim-actions button[name=delta] { padding: 0 var(--s2); }
 /* Remove stays apart from the reorder buttons, so a slip on Down does not land on it */
 table.claim-order .claim-actions form:last-child { margin-left: var(--s3); }
@@ -46,11 +47,11 @@ table.claim-order td.decide details > summary { white-space: nowrap; color: var(
   font-size: var(--t1); line-height: var(--l1); }
 table.claim-order td.decide textarea { width: 100%; min-width: 260px; margin: var(--s1) 0; }
 
-/* Set up and run: the five steps as one line of links (numbered: the order matters), one row
-   of actions per step, long text folded away */
+/* Set up and run: the five steps as one line of links on a card (numbered: the order
+   matters), one row of actions per step, long text folded away */
 ol.steps { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5);
-  margin: 0 0 var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line); }
+  margin: 0 0 var(--s2); padding: var(--s3) var(--s4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
 ol.steps li { margin: 0; }
 ol.steps a { display: inline-flex; align-items: baseline; gap: var(--s2);
   text-decoration: none; color: var(--muted); }
@@ -92,17 +93,18 @@ ul.ready li.ok::before { background: var(--muted); }
 ul.ready li.todo { color: var(--ink); }
 ul.ready li.todo::before { border-color: var(--accent); }
 .checks { display: grid; gap: var(--s2); margin: 0 0 var(--s3); }
-.checks label { display: flex; align-items: flex-start; gap: var(--s2); margin: 0;
-  max-width: 88ch; cursor: pointer; }
+.checks label { display: flex; align-items: flex-start; gap: var(--s3); margin: 0;
+  max-width: 88ch; padding: var(--s3) var(--s4); background: var(--well);
+  border-radius: var(--radius-l); cursor: pointer; }
 details.options { margin: 0 0 var(--s3); }
 details.options > summary { color: var(--muted); }
 
 /* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
    the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
 progress.run { display: block; width: 100%; max-width: var(--measure); height: var(--s2);
-  margin: 0 0 var(--s4); border: 0; border-radius: var(--radius); background: var(--line);
+  margin: 0 0 var(--s4); border: 0; border-radius: var(--radius-pill); background: var(--sunk);
   color: var(--accent); -webkit-appearance: none; appearance: none; overflow: hidden; }
-progress.run::-webkit-progress-bar { background: var(--line); }
+progress.run::-webkit-progress-bar { background: var(--sunk); }
 progress.run::-webkit-progress-value { background: var(--accent); }
 progress.run::-moz-progress-bar { background: var(--accent); }
 
@@ -113,7 +115,9 @@ progress.run::-moz-progress-bar { background: var(--accent); }
   table.tidy thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); }
   table.tidy tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--s1) var(--s3); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+    gap: var(--s1) var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
+  table.tidy tbody tr:last-child, table.runlist tbody tr:last-child { border-bottom: 0; }
   table.tidy tbody td { display: block; grid-column: 1 / -1; width: auto; padding: 0;
     border: 0; white-space: normal; overflow-wrap: anywhere; }
   table.tidy td .mono { white-space: normal; overflow-wrap: anywhere; }
@@ -131,7 +135,8 @@ progress.run::-moz-progress-bar { background: var(--accent); }
   table.runlist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); }
   table.runlist tbody tr { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr);
-    gap: var(--s1) var(--s3); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+    gap: var(--s1) var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
   table.runlist tbody td { display: block; padding: 0; border: 0; grid-row: 2;
     font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
   table.runlist tbody td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; }

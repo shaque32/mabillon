@@ -7,17 +7,22 @@ The claim reads like the site's walk panel (site/index.html `.walk`): the claim,
 facts each with one tag and one small detail line, and one status. Forms sit flat inside their
 card (no box in a box), with the reason field and its buttons on one line. Settled evidence,
 the rules' working, the other explanations and the secondary forms fold; every word stays.
+
+The look is the Case file skin (ui/theme.py) on the same layout: the claim's text is the serif
+headline, the verdict is a stamp-sized pill, each evidence item is a white card, and the
+conversation inside it runs edge to edge so the record under review sits on its accent band.
 """
 
 CSS = """
 /* ---- one claim: the ledger beside a readable main column. The order is the reading order:
-   the claim, its verdict in the same large size, why, then what has to be true, then the
-   evidence. Hairlines part the sections; the one framed thing is the verdict, on its plate. */
+   the claim as the page's serif headline, its verdict as a stamp, why, then what has to be
+   true, then the evidence. Hairlines part the sections; each evidence item is a card. */
 .split { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: var(--s7);
   align-items: start; }
-aside.side { position: sticky; top: var(--s5); max-height: calc(100vh - var(--s7));
-  overflow-y: auto; scrollbar-width: thin; }
-aside.side .ledger .row { padding: var(--s2); }
+aside.side { position: sticky; top: calc(var(--top) + var(--s5));
+  max-height: calc(100vh - var(--top) - var(--s7)); overflow-y: auto; scrollbar-width: thin;
+  border-radius: var(--radius-l); }
+aside.side .ledger .row { padding: var(--s3); }
 aside.side .ledger .text { font-size: var(--t1); line-height: var(--l1); color: var(--muted);
   margin-top: var(--s1); display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden; }
@@ -26,35 +31,30 @@ aside.side .ledger .verdict { font-weight: 400; }
    the hover fill on the rows beside it */
 aside.side .ledger li.on { background: var(--accent-wash); }
 aside.side .ledger li.on::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0;
-  width: 2px; background: var(--accent); }
+  width: 3px; background: var(--accent); }
 aside.side .ledger li.on .text { color: var(--ink); }
 .pg-claim .claim-main { min-width: 0; max-width: 820px; }
 .pg-claim .claim-head { display: flex; justify-content: space-between; align-items: baseline;
   gap: var(--s3); flex-wrap: wrap; }
 .pg-claim .claim-head h1 { font: 600 var(--t1)/var(--l1) var(--sans); margin: 0; }
 .pg-claim .claim-head h1 .muted { font-weight: 400; }
-blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; padding: 0;
-  margin: var(--s2) 0 var(--s4); max-width: 60ch; text-wrap: pretty; }
+blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; padding: 0;
+  margin: var(--s2) 0 var(--s5); max-width: 24em; text-wrap: pretty; }
 
-/* the verdict: the page's answer, as large as the claim it answers, on a plate. The plate
-   follows the mark: filled with its finding's wash where the mark is solid (support the expert
-   confirmed, contradicted), an outline in the finding's color where the mark is a ring, and a
-   hairline for unproven, for support that rests on the AI reviewer and for a Supported verdict
-   that has not earned its green (no v-earned: something changed after the run). */
+/* the verdict: the page's answer, as a stamp: the shared verdict pill (ui/theme.py) at the
+   serif's size. It follows the mark as every pill does: tinted with its finding's wash where
+   the mark is solid (support the expert confirmed, contradicted), an edge in the finding's
+   color where the mark is a ring, neutral for unproven, and plain white for support that
+   rests on the AI reviewer and for a Supported verdict that has not earned its green (no
+   v-earned: something changed after the run). */
 .pg-claim #verdict { margin: 0 0 var(--s5); }
 .pg-claim .vhead { margin: 0 0 var(--s3); }
 .pg-claim .vhead h2 { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; margin: 0; }
-.pg-claim #verdict .vhead .verdict { font: 600 var(--t4)/var(--l4) var(--sans);
-  gap: var(--s3); white-space: normal; padding: var(--s2) var(--s4);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-.pg-claim #verdict .vhead .v-earned { border-color: var(--support); }
-.pg-claim #verdict .vhead .v-sup.v-earned { background: var(--support-wash);
-  border-color: var(--support-wash); }
-.pg-claim #verdict .vhead .v-con { background: var(--signal-wash);
-  border-color: var(--signal-wash); }
-.pg-claim #verdict .vhead .v-confirm { border-color: var(--signal); }
-.pg-claim #verdict .vhead .v-await { border-color: var(--accent); }
+.pg-claim #verdict .vhead .verdict { font: 400 var(--t4)/var(--l4) var(--serif);
+  gap: var(--s3); white-space: normal; min-height: 48px;
+  padding: var(--s2) var(--s5) var(--s2) var(--s4); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-1); }
 .pg-claim #verdict .vhead .verdict::before { width: var(--s3); height: var(--s3); }
 .pg-claim ul.needs { list-style: none; margin: 0 0 var(--s3); padding: 0; }
 .pg-claim ul.needs li { margin: 0 0 var(--s1); }
@@ -87,14 +87,14 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .claim-src details { margin: 0; }
 .pg-claim .claim-src details > summary, .pg-claim .claim-src p.caution { color: var(--muted);
   font-size: var(--t1); line-height: var(--l1); }
-.pg-claim .claim-src p.caution { margin: 0; padding: 0; border: 0; }
+.pg-claim .claim-src p.caution { margin: 0; padding: 0; border: 0; background: transparent; }
 
 /* what has to be true: one row per part of the claim, its state at the right */
 .pg-claim .truths .checklist { list-style: none; padding: 0; margin: 0;
   border-top: 1px solid var(--line); }
 /* ">": the row's own rules, never the evidence drawn under it (asm-ev) */
 .pg-claim .checklist > li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 var(--s4); align-items: baseline; margin: 0; max-width: none; padding: var(--s2) 0;
+  gap: 0 var(--s4); align-items: baseline; margin: 0; max-width: none; padding: var(--s4) 0;
   border-bottom: 1px solid var(--line); }
 .pg-claim .checklist > li > .mark { display: none; }
 .pg-claim .checklist > li > div > .meta { margin-top: var(--s1); }
@@ -119,7 +119,6 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .checklist > li > .asm-ev { grid-column: 1 / -1; margin: 0 0 0 var(--s4); }
 .pg-claim .checklist .asm-ev h3.ev-group { margin: var(--s3) 0 0; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
-.pg-claim .checklist .asm-ev .item:last-child { border-bottom: 0; }
 .pg-claim .truths > p { margin: 0 0 var(--s3); }
 .pg-claim .truths + p.cited-note { margin: var(--s3) 0 0; }
 
@@ -148,12 +147,16 @@ blockquote.claimtext { font: 400 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .holdings ul { margin: 0 0 var(--s4); }
 .pg-claim .holdings li { overflow-wrap: anywhere; }
 
-/* one piece of evidence: how it bears and where it comes from, the record, then the decision */
-.pg-claim .item, .pg-evidence .item { padding: var(--s3) 0 var(--s4); }
-.ev-tags { display: flex; flex-wrap: wrap; align-items: baseline; margin: 0 0 var(--s2); }
-.ev-tags .badge:first-child { font-size: var(--t2); line-height: var(--l2); font-weight: 600;
-  color: var(--ink); }
+/* one piece of evidence, a card (ui/theme.py .item): how it bears and where it comes from,
+   the record, then the decision. Its conversation runs to the card's edges, so the record
+   under review sits on a band the width of the card. */
+.ev-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1);
+  margin: 0 0 var(--s2); }
+.ev-tags .badge + .badge { margin-left: 0; }
+.ev-tags .badge:first-child { font-weight: 600; color: var(--ink); }
 .ev-tags .badge.b-against:first-child { color: var(--signal); }
+.item .thread { margin: var(--s3) calc(-1 * var(--s5)); }
+.item .thread .msg { padding-left: var(--s5); padding-right: var(--s5); border-radius: 0; }
 .item blockquote { margin: 0 0 var(--s2); }
 .item p.quoted { margin: var(--s2) 0 var(--s1); }
 p.ev-same, p.ev-rec { margin: var(--s1) 0 0; max-width: 80ch; font-size: var(--t1);
@@ -172,12 +175,10 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 
 /* a decided item as one row: its stance and tier on the left, the quote and the record line
    beside them, everything else in one Details fold under the quote */
-.pg-claim .item:has(> .ev-row) { padding: var(--s3) 0; }
+.pg-claim .item:has(> .ev-row) { padding: var(--s3) var(--s5); }
 .pg-claim .ev-row { display: grid; grid-template-columns: 14rem minmax(0, 1fr);
   gap: 0 var(--s4); }
 .ev-row .ev-tags { flex-direction: column; align-items: flex-start; gap: var(--s1); margin: 0; }
-.ev-row .ev-tags .badge:first-child { font-size: var(--t2); line-height: var(--l2); }
-.ev-row .ev-tags .badge + .badge::before { content: none; }
 .ev-row .badge.b-dismissed { color: var(--ink); font-weight: 600; }
 .ev-row .ev-body { min-width: 0; }
 .ev-row p.ev-q { margin: 0; max-width: 72ch; }
@@ -199,8 +200,7 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .pg-claim p.ev-said strong { color: var(--ink); }
 @media (max-width: 600px) {
   .pg-claim .ev-row { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
-  .ev-row .ev-tags { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0; }
-  .ev-row .ev-tags .badge + .badge::before { content: "·"; }
+  .ev-row .ev-tags { flex-direction: row; flex-wrap: wrap; align-items: center; }
 }
 
 /* a decision's form: the reason field and its buttons on one line */
@@ -236,8 +236,8 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .pg-claim .claim-main section.wording h2 { margin: var(--s7) 0 var(--s1); }
 .pg-claim form.wording-acts { margin: var(--s2) 0 var(--s3); }
 .pg-claim form.wording-acts.done button[value=accepted] { color: var(--ink);
-  background: var(--line); border-color: var(--line); }
-.pg-claim form.wording-acts.done button[value=accepted]:hover { border-color: var(--accent); }
+  background: var(--surface); border-color: var(--line-strong); font-weight: 600; }
+.pg-claim form.wording-acts.done button[value=accepted]:hover { background: var(--well); }
 
 /* the side ledger keeps the open claim in view. A ledger link lands on that claim's row
    (#lg-<id>), which scrolls the ledger to it, a third of the way down; the window stays at
@@ -261,13 +261,17 @@ html:not(:has(:is(input, textarea, select, button,
   summary):focus)):has(.pg-claim aside.side .ledger li:target) {
   scroll-padding-top: 100vh; }
 
-/* ---- one evidence item */
 /* the claims before and after this one, at the end of its column */
 .pg-claim nav.prevnext { display: flex; flex-wrap: wrap; justify-content: space-between;
   gap: var(--s2) var(--s4); margin: var(--s6) 0 0; padding: var(--s3) 0 0;
   border-top: 1px solid var(--line); }
 .pg-claim nav.prevnext a.next { margin-left: auto; }
+/* ---- one evidence item: its card, then the conversation around it on a card of its own */
 .pg-evidence { max-width: 820px; }
+.pg-evidence > .thread { padding: var(--s4) 0; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+.pg-evidence > .thread .msg { padding-left: var(--s5); padding-right: var(--s5);
+  border-radius: 0; }
 .pg-evidence p.ev-of { color: var(--muted); }
 .pg-evidence h2 + p.muted { margin-bottom: var(--s3); }
 
@@ -280,6 +284,11 @@ html:not(:has(:is(input, textarea, select, button,
   .pg-claim aside.side .ledger li.on { position: relative; }
 }
 @media (max-width: 600px) {
+  blockquote.claimtext { font-size: var(--t4); line-height: var(--l4); }
+  .item { padding: var(--s3) var(--s4); }
+  .pg-claim .item:has(> .ev-row) { padding: var(--s3) var(--s4); }
+  .item .thread { margin: var(--s3) calc(-1 * var(--s4)); }
+  .item .thread .msg { padding-left: var(--s3); padding-right: var(--s3); }
   .pg-claim .checklist > li { grid-template-columns: minmax(0, 1fr); }
   .pg-claim .checklist > li > .said { justify-self: start; margin-top: var(--s1); }
   .ev-foot .ev-around { margin-left: 0; }
