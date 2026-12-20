@@ -36,7 +36,12 @@
     seven. Examples: "tel:+1...", "sip:+1...@carrier", "+1...;ext=4", "919/555/0102",
     "+44 ...", the number on a chat app or in a WhatsApp id. Rows the check already reads as
     between the two are not held again. A quote copy on such an account also keeps the time
-    check from failing and the weekday check from passing (`form_accounts`).
+    check from failing and the weekday check from passing (`form_accounts`). Such rows are
+    read on the claim's channels as the parties' own rows are: a message that may be on the
+    service named (`channel_maybe`: no stored service on a phone's own messages app, an iOS
+    "SMS", an SMS for an MMS) holds too, so a held form never passes where the linked
+    account's row would not (overseer grid on ecb575b: "at most 0 SMS with Y" passed over an
+    SMS from tel:+1...).
   - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
     sender's own number is no receiver (`_receivers`). A UFDR import stored an incoming SMS
     with its sender, written without "+1", as the recipient (a12 11 messages, a13 1), so the
@@ -68,6 +73,9 @@
     other digits, a different number, and a different full-width number still pass. The
     sender test fails with the fold but without the sender's own-accounts rule. The rest check that nothing is written,
     nothing else folds, and a short code still passes.
+  - tests/checks/test_number_forms_channels.py (31 tests), the overseer's grid built from
+    parts: every stored service, every channel list, 3 folded and 6 held spellings. 10 fail
+    before the channel read (60 of 540 cells passed where the linked account held open).
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,

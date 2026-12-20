@@ -464,8 +464,10 @@ def other_form_rows(
     """Rows on the sources and channels, in the window or undated, that hold an account
     `other_forms` finds for one side beside the other side, or beside nothing either side
     names: they may be contact between the two in a form of a number the checks do not fold,
-    so an absence or an "at most" count does not pass over them. Returns them and the line
-    that says so ("" when none). Rows in `skip` are left out."""
+    so an absence or an "at most" count does not pass over them. A row is read on the channels
+    as the parties' own rows are: `channel_ok`, or `channel_maybe` (a message that may be on the
+    service named), since such a row holds them open too. Returns them and the line that says
+    so ("" when none). Rows in `skip` are left out."""
     forms = (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
     every = forms[0] | forms[1]
     if not every:
@@ -480,7 +482,10 @@ def other_form_rows(
         for r in pool
         if r.id not in skipped
         and r.source_id in wanted
-        and channel_ok(r, channels)
+        # read through the same channel read as the parties' own rows: one that may be on the
+        # channel named holds too, so a held form never passes where the linked account's row
+        # would not (overseer grid on ecb575b)
+        and (channel_ok(r, channels) or channel_maybe(r, channels))
         and (r.ts_utc is None or in_window(r.ts_utc, window))
         and any(
             r.accounts & forms[i]
