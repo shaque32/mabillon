@@ -81,6 +81,7 @@ ICONS: dict[str, str] = {
     "pen": "<path d='M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4'/>",
     "plus": "<path d='M12 5v14M5 12h14'/>",
     "check": "<path d='M5 12.5l4.5 4.5L19 7.5'/>",
+    "code": "<path d='M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5'/>",
     # marks in a ring
     "ring": "<circle cx='12' cy='12' r='9'/>",
     "info": "<circle cx='12' cy='12' r='9'/><path d='M12 16v-4.5M12 8h.01'/>",

@@ -347,10 +347,8 @@ def test_a_fill_is_a_checked_fill_and_text_is_a_text_color() -> None:
 
 
 # Rules that set white text without a fill of their own, each inside an element another rule
-# fills solid: a claim listed under its verdict that also waits on the expert sits in the accent
-# tag (.gap.you), and the "(no text)" note sits in the phone's own ink bubble.
+# fills solid: the "(no text)" note sits in the phone's own ink bubble.
 LIGHT_ON_A_SOLID_ABOVE = {
-    ".pg-claims .ledger .gap.you": "--accent",
     ".bub.out .body .muted": "--ink",
 }
 
