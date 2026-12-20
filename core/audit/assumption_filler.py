@@ -4931,6 +4931,100 @@ _CALL_FREE_WORDS = frozenset(
     "username users utc was wednesday were which who whom with write writes writing "
     "written wrote zone".split()
 )
+# The closed list of whole sentence shapes a call claim may take beside a call row with no
+# caller row (validation overseer, 2026-12-20, after the Claude duet found possessive
+# contractions on #312): the closed word list and the side rules above read words one at a
+# time, and each review round found a new way to say who placed a call with words that are
+# each on the list. A shape is the claim with each side (a person, account, number or the
+# phone) written S, each named app A, a tested length L, a count N, and every time frame (its
+# dates, times, weekdays, zones and their link words) taken out. A claim whose shape is not
+# one of these keeps a part no check reads, whatever its words. Measured on the 279 replay
+# claims that fill rows (2026-12-20): six reach this gate, all in these shapes, so the list
+# moves none. The word and side rules stay underneath it.
+_SHAPE_SIDE = r"(?:the )?S"
+_SHAPE_COUNT = (
+    r"(?:\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen"
+    r"|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+)
+_SHAPE_CALLS = rf"(?:a|{_SHAPE_COUNT}) (?:A )?(?:(?:phone|telephone) )?calls?"
+_SHAPE_BY_PHONE = r"(?:by|on the) (?:phone|telephone)"
+_DIRECTION_FREE_SHAPES_RE = re.compile(
+    # "On dev:item1, PETROV and REYES had 3 Telegram calls": the phone whose records hold it
+    rf"(?:on {_SHAPE_SIDE} (?:, )?)?(?:"
+    + "|".join(
+        (
+            # "the TARGET PHONE had eight Telegram calls with SUBJECT-2", "ORLOV had a call
+            # with DIAZ", "Item 1 logged a call with DIAZ"
+            rf"{_SHAPE_SIDE} (?:had|logged) {_SHAPE_CALLS}"
+            rf" (?:with {_SHAPE_SIDE}|between {_SHAPE_SIDE} and {_SHAPE_SIDE})",
+            # "PETROV talked with REYES on their call"
+            rf"{_SHAPE_SIDE} (?:spoke|talked) with {_SHAPE_SIDE}"
+            rf"(?: {_SHAPE_BY_PHONE}| on their (?:(?:phone|telephone) )?call)?",
+            # "ORLOV and DIAZ had a call (EDT); they spoke by telephone"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} had {_SHAPE_CALLS}"
+            rf"(?: ; they spoke {_SHAPE_BY_PHONE})?",
+            # "FERRO and OKAFOR spoke by phone", "ORLOV and DIAZ spoke on the phone"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} spoke {_SHAPE_BY_PHONE}",
+            # "Marcus Reyes and PETROV were on a 90 second WhatsApp call", "... were on a call on
+            # WhatsApp that connected for about one minute and 30 seconds"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} were on (?:a|{_SHAPE_COUNT}) (?:L )?(?:A )?"
+            r"(?:(?:phone|telephone) )?calls?(?: on A)?(?: that (?:lasted|connected for|was "
+            r"connected and lasted) (?:(?:about|approximately|around|roughly) )?L)?",
+            # "On Item 1, a call with DIAZ (was logged)"
+            rf"on {_SHAPE_SIDE} (?:, )?{_SHAPE_CALLS} with {_SHAPE_SIDE}(?: (?:was|were) logged)?",
+            # "The call between ORLOV and DIAZ was ...", "The March 12, 2026 phone call between
+            # FERRO and OKAFOR lasted about ten minutes"
+            rf"the (?:A )?(?:(?:phone|telephone) )?calls? between {_SHAPE_SIDE} and {_SHAPE_SIDE}"
+            r" (?:was|were|lasted (?:(?:about|approximately|around|roughly) )?L)",
+        )
+    )
+    + ")"
+)
+# A time frame in a shape: times (T) and the words that lead into or join them only
+_SHAPE_FRAME_LEAD = (
+    r"(?:(?:on|at|between|from|approximately|about|around|roughly|circa|prior to|before|after"
+    r"|since|until|till|through|during) )"
+)
+_SHAPE_FRAME_RE = re.compile(
+    rf"{_SHAPE_FRAME_LEAD}*T(?: (?:(?:,|and|to|-|–|—|through|thru|until|till) )?"
+    rf"{_SHAPE_FRAME_LEAD}*T)*"
+)
+# the words of a time frame no other rule names: a region's zone, "local time"
+_SHAPE_ZONE_RE = re.compile(
+    rf"{_ZONE}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
+    r"(?:\s+time)?|local\s+time|utc|gmt)\b)"
+)
+_SHAPE_WEEKDAY_RE = re.compile(rf"\b(?:{_WD_RE})\b", re.IGNORECASE)
+
+
+def _call_shape(bare: str, typed: Iterable[tuple[int, int, str]]) -> str:
+    """The claim as a sentence shape: each typed span (S a side, A a named app, L a tested
+    length, T a date, time, weekday or zone; later spans win, and spans of one kind that
+    overlap or touch are one) written as its letter, the rest in lower case with its
+    punctuation apart, then every time frame taken out."""
+    label: list[str | None] = [None] * len(bare)
+    for a, b, kind in typed:
+        label[a:b] = [kind] * (b - a)
+    out: list[str] = []
+    for i, ch in enumerate(bare):
+        if label[i] is None:
+            out.append(ch.casefold())
+        elif i == 0 or label[i - 1] != label[i]:  # spans that overlap or touch are one
+            out.append(f" {label[i]} ")
+    shape = re.sub(r"([,;:()\[\]!?]|\.(?=\s|$))", r" \1 ", "".join(out))
+    shape = re.sub(r"[(\[] T [)\]]", "T", " ".join(shape.split()))
+    kept: list[str] = []
+    for w in _SHAPE_FRAME_RE.sub("T", shape).split():
+        if w == "T" or (w == "," and (not kept or kept[-1] in (",", ";"))):
+            continue  # a time frame, and a comma it leaves at an edge or doubled
+        if w in (";", ".") and kept and kept[-1] == ",":
+            kept.pop()
+        kept.append(w)
+    while kept and kept[-1] in (",", "."):
+        kept.pop()
+    return " ".join(kept)
+
+
 # The words that may stand right beside a side in a call claim beside a call row with no caller
 # row (validation overseer probe on 0fa1047, #312): a word that only joins the two sides ("with",
 # "and", "between"), names what the side is ("number", "account"), starts what the two did
@@ -5656,6 +5750,7 @@ class LocalAssumptionFiller:
             if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None:
                 cut.append((h.start(1), h.end(2) if h.group(2) else h.end(1)))
         lengths: list[str] = []
+        length_spans: list[tuple[int, int]] = []  # the lengths a row tests, where written
         if "length" in tests and tested_lengths:
             # a length the claim states is read only where it is the length a row tests: "a
             # second WhatsApp call that lasted two minutes" keeps "a second" (an ordinal), and
@@ -5663,6 +5758,7 @@ class LocalAssumptionFiller:
             # check reads (CodeRabbit and Claude review on #279)
             spans, untested = _tested_lengths_in(bare, tested_lengths)
             cut += spans
+            length_spans = spans
             # "for" right before a tested length ("connected for about two minutes") says how
             # long, not who the call was for (Claude duet on be8aeb3, #312)
             cut += [
@@ -5778,6 +5874,39 @@ class LocalAssumptionFiller:
             lambda m: " " * len(m.group(0)),
             words,
         )
+        unshaped = False
+        if "call" in tests and "direction" not in tests:
+            # the whole sentence, read as a shape: one of a closed list, or held
+            # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
+            typed = [
+                (*m.span(), "T")
+                for rx in (
+                    _DATE_RE,
+                    _NUM_DATE_RE,
+                    _TIME_RE,
+                    _TIME24_RE,
+                    _YEAR_RE,
+                    _SHAPE_WEEKDAY_RE,
+                    _SHAPE_ZONE_RE,
+                )
+                for m in rx.finditer(bare)
+            ]
+            typed += [
+                (h.start(1), h.end(2) if h.group(2) else h.end(1), "T")
+                for m in _TIME_RE.finditer(bare)
+                if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None
+            ]
+            # a named app only: the phone's own messages app is no call's app
+            shown = {c.casefold() for c in self.channels()} | set(APP_ALIASES)
+            shown |= {a.casefold() for names in APP_ALIASES.values() for a in names}
+            # "Phone", an account's app, is also the shapes' own word ("spoke by phone")
+            shown -= {CALL_CHANNEL, "native messages", "phone", "telephone"}
+            shown -= {a.casefold() for a in APP_ALIASES.get("native messages", ())}
+            typed += [(*sp, "A") for n in sorted(shown) for sp in self._app_mentions(bare, n)]
+            typed += [(a, b, "S") for a, b in parties + phones]
+            typed += [(a, b, "L") for a, b in length_spans]
+            shape = _call_shape(bare, typed)  # empty: a time frame alone
+            unshaped = bool(shape) and not _DIRECTION_FREE_SHAPES_RE.fullmatch(shape)
         out = plain_tokens(words, phrases, tests)
         if "connected" not in out and connected_with_object(bare):
             out.append("connected")
@@ -5795,7 +5924,7 @@ class LocalAssumptionFiller:
         )
         # "his contact" beside "his contact number" is the same side, named once (Claude
         # review on #282)
-        return [
+        unread = [
             w
             for w in named
             if not (
@@ -5804,6 +5933,7 @@ class LocalAssumptionFiller:
                 and any(v != w and v.startswith(w + " ") for v in named)
             )
         ]
+        return unread or (["a call sentence of no direction-free shape"] if unshaped else [])
 
     @staticmethod
     def _count_mentions(words: str) -> list[int | None]:
