@@ -24,7 +24,7 @@
   60/30; `session_account` 2/1; `fcm_kik_blanks` 20/10), each every row exactly twice. That
   phone is rooted with Magisk but lists no mirror path; a Magisk mirror is the same shape and is
   covered by synthetic tests only: the Magisk part is unverified on a real package.
-- Where: PR #341 (branch claude/project-thread-jc9qvd)
+- Where: main (#341, merged 2026-12-20)
 - Verified: after the Claude review on #341: an MMS from parts not all held twice is flagged; a
   Windows (backslash) path, a path with a folder before `data/user/0/`, and a Magisk mirror beside
   its own path under an extraction folder (even one called `data`) name one file, in the importer
@@ -52,8 +52,4 @@
   in any value that is not one of its listed paths (none seen) keeps every row, each flagged. The other LEAPP fixes (PR L) are a separate PR. Version: 0.3.3 is #337's and 0.4.0 #289's
   (both merged first); #307 and #336 also bump the LEAPP importer and renumber after this.
 - Affects: capabilities (LEAPP packages that list a database twice now import once per record)
-- Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with
-  "iLEAPP and ALEAPP output `leapp` 0.4.1", and replace "names one zone only): phone messages"
-  with "names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
-  LEAPP read under two paths, such as a Magisk mirror, stores each record once): phone
-  messages". After #289's own edit, its "iLEAPP and ALEAPP `leapp` 0.4.0" line reads 0.4.1.
+- Status doc: applied 2026-12-20
