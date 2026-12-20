@@ -21,7 +21,7 @@
   handle tied to a named person is the account case (Claude review on #289). `unbound_person`
   keeps its behavior; its name and binding reads moved into `_named_people`, `_stated_spans`
   and `_binders`. No signed file changes.
-- Where: PR #311
+- Where: main (#311, merged 2026-12-20)
 - Verified: new tests in `tests/test_assumption_filler.py`, including the #288 gap case built
   failing first (filler 20 rows plus an open label: SUPPORTED under rules 0.7.0; filler 21:
   UNPROVEN, and CONTRADICTED when the time check fails). Free replay of stored filler answers
@@ -51,7 +51,4 @@
   reads them by `person_ids` alone; closing that needs a rules change Arsh signs. Synthetic and
   public data, not real-case validation.
 - Affects: capabilities (fewer code-checked SUPPORTED claims in this one shape)
-- Status doc: pending: where the #288 entry's rule 3d'' edit lands, add after it "Filler 21 adds
-  a core identity row, which needs the expert, to a checked claim with a time row when a person
-  it names is tied to the records only through an account, so 3d'' never reads such a claim as
-  naming no person."
+- Status doc: applied 2026-12-20
