@@ -56,7 +56,13 @@
   none of its 9 sent MMS has a From that is a receiver on the row or sent the phone an MMS.
   Replay again on bd3f631 against main 0547d25 (663 claims with X6): 0 verdict moves, 0 false,
   V019 tier only. Claude duet on bd3f631: the time check's direction and Native Messages
-  guards each have a test that fails without them (tests/checks/test_unit.py).
+  guards each have a test that fails without them (tests/checks/test_unit.py). Claude duet on
+  fb295bf: every guard of `owners_messages` that changes what is read (LEAPP source, Native
+  Messages, incoming, no receiver stored, both sides resolved to accounts, sender on the other
+  side only, one phone per source) has a test that fails when it is removed; the "another
+  importer" step now sits in a Native Messages thread, so only the source guard holds it. Three
+  are redundant and kept: two sides (the caller passes only two), a message row (a call row has
+  no direction) and a set sender (a sender on the other side is set).
   Re-import of v5's Android 14 package with importer 0.4.1 (cloud container, 2026-12-15): no
   Native Messages account is marked as the phone's own, because the phone's own line is listed
   among the receivers of its received MMS, which now counts as a party. So the simulated V160,

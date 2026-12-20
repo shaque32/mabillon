@@ -1168,12 +1168,14 @@ def test_time_reads_a_received_message_with_no_receiver_as_to_the_phones_owner()
         " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
     )
     common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
-    # Another importer's blank receiver is left as it is (Claude review on #307).
+    # Another importer's blank receiver is left as it is (Claude review on #307), even in a
+    # Native Messages thread, as a UFDR stores a phone's messages (Claude duet on fb295bf).
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
     r = check(conn, "record_time", window=w, **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
     # LEAPP's phone messages (Native Messages on a LEAPP source) store no receiver when received.
     conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
-    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
     r = check(conn, "record_time", window=w, **common)
     assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:r1",), r.detail
     assert "stores no receiver" in r.detail and "device_owner" in r.detail
@@ -1231,6 +1233,51 @@ def test_time_never_reads_an_incoming_chat_app_row_as_to_the_phones_owner() -> N
               person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "stores no receiver" not in r.detail
+
+
+def _owner_read_case() -> sqlite3.Connection:
+    # Bee's received LEAPP phone message on Ay's phone, with the words outside the window: the
+    # row `owners_messages` reads as to the phone's owner, so the time check fails on it.
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r3', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    return conn
+
+
+def test_time_reads_a_message_as_to_the_phones_owner_only_inside_every_guard() -> None:
+    # Claude duet on fb295bf (#307): each guard of `owners_messages` that changes what is read
+    # has a case that fails without it. The base case is read as to Ay and fails.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(_owner_read_case(), "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.FAIL and "stores no receiver" in r.detail, r.detail
+    # A row that names its receiver is read by that receiver, never as to the phone's owner.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('msg:p1:r3', 'a:p1:c')"
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # The owner's side with no account: both sides must resolve before a row is read as between
+    # them.
+    conn = _owner_read_case()
+    conn.execute("UPDATE accounts SET device_id = NULL WHERE id = 'a:p1:own'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # A sender an expert also tied to the owner may be the owner's own message: never read so.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:b', ?, 'confirmed', 'confirmed',"
+        " 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')",
+        (A,),
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.FAIL and "stores no receiver" not in r.detail, r.detail
 
 
 def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:

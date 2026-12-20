@@ -287,11 +287,16 @@ Direction and parties:
 - ALEAPP `Type` (SMS) or `Direction` (MMS) `Received` is incoming and `Sent` outgoing. Draft,
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
   (`not_sent_or_received`), so none counts as sent. A received SMS or MMS is stored with no
-  receivers: ALEAPP does not say which number is the phone's own line, so the numbers an MMS
-  names may leave it out. The time check reads such a row as to the phone's owner when the
-  source holds one phone, its one confirmed device_owner stipulation makes one party the owner,
-  and the sender is an account of the other party only; otherwise the checks hold the row open
-  as possibly to anyone.
+  receivers: ALEAPP names the phone's own line only as a sent MMS's `From Address` (marked as
+  the owner's under the guards in the importer's module docstring: a number of 7 or more digits
+  that no message names as a party, at most two such numbers, every messages table read), never
+  on a received row, so the numbers an MMS names may leave it out.
+- The time check reads a received phone message stored with no receivers (ALEAPP's received
+  SMS and MMS, and iLEAPP's `received_without_own_account` rows) as to the phone's owner when
+  the row is incoming, in Native Messages on a LEAPP source that holds one phone, that phone's
+  one confirmed device_owner stipulation makes one party the owner, and the sender is an account
+  of the other party only. Any other row with no receiver (another importer's, a chat app's, or
+  one of unknown direction) is held open as possibly to anyone.
 - iLEAPP incoming calls with `Answered` No are missed. ALEAPP call types 1, 2 and 3 are
   incoming, outgoing and missed, and 5 (rejected on the phone) is missed too, since the other side
   placed it and it was not answered; any other (voicemail, blocked, answered elsewhere), and an
