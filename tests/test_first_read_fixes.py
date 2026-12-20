@@ -90,7 +90,9 @@ def test_an_untested_claim_leads_with_the_plain_reason_and_points_to_its_paragra
 
 def test_an_absence_gap_shows_what_was_searched_in_the_verdict_box(app):
     body = _get(app, "/claim", id="D01")
-    verdict = body.split("<div class='card' id='verdict'>", 1)[1].split("id='evidence'", 1)[0]
+    verdict = body.split("<section class='vcard' id='verdict' aria-label='Verdict'>", 1)[1]
+    verdict = verdict.split("</section>", 1)[0]  # in view in the verdict card, in no fold
+    assert "<details class='fold'" not in verdict
     assert "<b>Searched</b>" in verdict
     assert "cannot show that something is absent" in verdict
 

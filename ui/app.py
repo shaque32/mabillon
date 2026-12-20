@@ -646,7 +646,7 @@ class App:
         if p == "/claims":
             return self._html(pages.claims_queue(conn, page, self._next_step(conn)))
         if p == "/claim":
-            body = pages.claim_page(conn, page, req.query.get("id", ""))
+            body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
             # a refused add refills the form once; with no name yet it is kept, since saving

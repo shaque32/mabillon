@@ -557,27 +557,140 @@ def test_a_form_brings_the_expert_back_to_what_they_acted_on(db, conn):
     assert 'value="/#audit"' in get(app, "/").text and "id='audit'" in get(app, "/").text
 
 
-def test_the_side_ledger_keeps_the_open_claim_in_view(db, conn):
-    """Each ledger link lands on its own row, so opening C10 from the ledger scrolls the ledger
-    to C10 instead of back to C01; the CSS keeps the window at the top of the new claim, and
-    scroll-initial-target covers a load with no anchor (after a form, from the overview)."""
+def test_the_claim_page_steps_through_the_claims_and_has_no_side_ledger(db, conn):
+    """The list of every claim is the Claims page. The claim page's top row goes back to it,
+    steps to the claim before and after in the document's order, says the claim's place, and
+    links the next claim that waits on the expert, by the Claims page's own order."""
+    from core.review.status import claim_states
+    from ui.pages import needs_you
+
     app = App(db, expert="Test Expert", port=PORT)
+    ids = [s.claim.id for s in claim_states(conn)]
+    at = ids.index("C10")
     page = get(app, "/claim", id="C10").text
-    side = page.split("<aside class='side'>", 1)[1].split("</aside>", 1)[0]
-    assert "<li id='lg-C10' class=on>" in side
-    assert "<a href='/claim?id=C10#lg-C10'>" in side
-    assert "<li id='lg-C01'>" in side and "<a href='/claim?id=C01#lg-C01'>" in side
-    assert ".pg-claim aside.side .ledger li.on { scroll-initial-target: nearest;" in page
-    # the padding holds only until a field has focus: with it, Safari scrolled the window up
-    # at the first key typed in a reason box (Arsh, 2026-12-09)
+    assert "<aside class='side'>" not in page and "class='ledger'" not in page
+    assert "id='lg-C" not in page
+    nav = page.split("<nav class='crumbs' aria-label='Claims, one at a time'>", 1)[1]
+    nav = nav.split("</nav>", 1)[0]
+    assert "<a class='back' href='/claims'>" in nav and "All claims</a>" in nav
+    assert f"<span class='pos' aria-current='page'>C10 of {len(ids)}</span>" in nav
+    assert f"<a class='arr' href='/claim?id={ids[at - 1]}' aria-label='Previous claim, " in nav
+    assert f"<a class='arr' href='/claim?id={ids[at + 1]}' aria-label='Next claim, " in nav
+    # the next claim needing the expert: the queue's order, starting after this claim
+    waiting = [s.claim.id for s in queue(conn) if needs_you(s)]
+    assert "C10" in waiting and len(waiting) > 1
+    nxt = waiting[(waiting.index("C10") + 1) % len(waiting)]
+    assert f"<a class='nextup' href='/claim?id={nxt}'>Next needing you: {nxt}<" in nav
+    # the first claim has no claim before it, the last none after
+    first = get(app, "/claim", id=ids[0]).text.split("<nav class='crumbs'", 1)[1]
+    assert "aria-label='Previous claim, " not in first.split("</nav>", 1)[0]
+    last = get(app, "/claim", id=ids[-1]).text.split("<nav class='crumbs'", 1)[1]
+    assert "aria-label='Next claim, " not in last.split("</nav>", 1)[0]
+    # the run banner sits above the two columns, never inside one
+    assert "class='banner'" not in page.split("<div class='pg-claim'>", 1)[1]
+
+
+def _viewer_card(page: str, item_id: str) -> str:
+    card = page.split(f"<article class='v-item' id='{html.escape(item_id, quote=True)}'", 1)[1]
+    return card.split("</article>", 1)[0]
+
+
+def test_the_viewer_holds_every_open_item_and_the_item_parameter_picks_one(db, conn):
+    """One open item shows at a time, by radio inputs and the stylesheet alone: every item and
+    its decision form is in the page. A form that leaves an item open comes back to that item
+    through the item parameter; an id that is not an open item of the claim picks the first."""
+    app = App(db, expert="Test Expert", port=PORT)
+    st = claim_state(conn, "C05")
+    waiting = [x for x in st.evidence if x.status == EvidenceStatus.AI_ACCEPTED]
+    assert len(waiting) > 1
+    page = get(app, "/claim", id="C05").text
+    shown = [html.unescape(x) for x in re.findall(r"<article class='v-item' id='([^']*)'", page)]
+    assert sorted(shown) == sorted(x.id for x in waiting)
+    n = len(shown)
+    assert page.count("<input type='radio' class='vpick ") == n
+    assert re.findall(r"name='vpick' id='pick-(\d+)' checked", page) == ["1"]
+    assert "<script" not in page and " popover" not in page
+    for i, item_id in enumerate(shown, 1):
+        card = _viewer_card(page, item_id)
+        assert f"<span class='pos'>{i} of {n}</span>" in card
+        # the same decision form as before: action, field names and values
+        assert 'action="/evidence/decide"' in card
+        assert f"<input type='hidden' name='id' value='{html.escape(item_id, quote=True)}'>" in card
+        assert "name='reason' required maxlength='500'" in card
+        assert "<button type='submit' name='status' value='accepted'>Accept</button>" in card
+        assert "<button type='submit' name='status' value='dismissed'>Dismiss</button>" in card
+        assert card.count("<span class='lbl'>Judged for</span> <b>") == 1
+        assert f"<label class='nextitem' for='pick-{i % n + 1}'>Next item" in card
+    second = get(app, "/claim", id="C05", item=shown[1]).text
+    assert re.findall(r"name='vpick' id='pick-(\d+)' checked", second) == ["2"]
+    other = get(app, "/claim", id="C05", item="ev:not-an-item").text
+    assert re.findall(r"name='vpick' id='pick-(\d+)' checked", other) == ["1"]
+    # deciding an item is the same post as ever, and the item leaves the viewer for its row
+    post(app, "/evidence/decide", id=shown[0], status="accepted", reason="Read it.")
+    after = get(app, "/claim", id="C05").text
+    gone = html.escape(shown[0], quote=True)
+    assert f"<article class='v-item' id='{gone}'" not in after
+    assert f"<li id='{gone}'>" in after.split("<section class='decided' id='decided'>", 1)[1]
+
+
+def test_an_ai_or_counsel_acceptance_never_takes_the_confirmed_look(db, conn):
+    """What the AI reviewer or counsel accepted waits in the viewer under its own chip and
+    tier; the confirmed badge and the solid tick belong to an expert's acceptance alone."""
+    app = App(db, expert="Test Expert", port=PORT)
+    st = claim_state(conn, "C05")
+    item = next(x for x in st.evidence if x.status == EvidenceStatus.AI_ACCEPTED)
+    main = get(app, "/claim", id="C05").text.split("<div class='pg-claim'>", 1)[1]
+    assert "<span class='badge b-ai'>AI-accepted, awaiting your decision</span>" in main
+    assert "<span class='badge b-ai'>ai_reviewed: AI-reviewed, not confirmed</span>" in main
+    assert "confirmed: accepted by an expert" not in main and "b-conf" not in main
+    assert "data-tier='confirmed'" not in main and "b-decided" not in main
+    assert "Accepted by an expert" not in main
+    # counsel accepts one: it reads as counsel's, still waits on the expert, and is not confirmed
+    seq = conn.execute(
+        "SELECT MAX(seq) + 1 FROM evidence_reviews WHERE evidence_id = ?", (item.id,)
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
+        " reason, decided_at_utc) VALUES (?, ?, ?, 'counsel', 'counsel:Test Counsel',"
+        " 'counsel_accepted', 'Fits.', ?)",
+        (f"rv:{item.id}#{seq}", item.id, seq, RUN_TIME.isoformat()),
+    )
+    conn.commit()
+    main = get(app, "/claim", id="C05").text.split("<div class='pg-claim'>", 1)[1]
+    card = _viewer_card(main, item.id)
     assert (
-        "html:not(:has(:is(input, textarea, select, button,\n"
-        "  summary):focus)):has(.pg-claim aside.side .ledger li:target) {\n"
-        "  scroll-padding-top: 100vh; }"
-    ) in page
-    # an overflow:hidden ledger would itself be the nearest scroll box and nothing would move
-    assert ".pg-claim aside.side .ledger { overflow: clip; }" in page
-    # Safari has no scroll-initial-target: the open claim's row is pinned to the ledger's edge
-    assert ".pg-claim aside.side .ledger li.on { position: sticky; top: 0; bottom: 0;" in page
-    # the run banner sits in the claim's column, so the ledger starts at the top and fits
-    assert "class='banner'" not in page.split("<div class='split pg-claim'>", 1)[0]
+        "<span class='badge b-counsel'>Accepted by counsel, awaiting your decision</span>" in card
+    )
+    assert "Accepted by counsel Test Counsel, not an expert" in card
+    assert "b-conf" not in card and "confirmed: accepted" not in card and "b-decided" not in card
+    assert "name='status' value='accepted'>Accept</button>" in card  # the expert still decides
+    assert "data-tier='confirmed'" not in main and "confirmed: accepted by an expert" not in main
+
+
+def test_only_what_an_expert_accepted_gets_the_tick_in_what_has_to_be_true(db, conn):
+    """A part the records or the AI reviewer cover carries a plain list mark and its tier in
+    words; the tick is for a part whose evidence an expert accepted (the confirmed tier)."""
+    from ui.icons import icon
+
+    app = App(db, expert="Test Expert", port=PORT)
+    tick, plain = icon("check-ring"), icon("list")
+
+    def parts(page: str) -> list[str]:
+        truths = page.split("<section class='truths'>", 1)[1].split("</section>", 1)[0]
+        return re.split(r"<li class='(?=(?:ok|con|no|na)[ '])", truths)[1:]
+
+    before = parts(get(app, "/claim", id="C05").text)
+    assert before and not any("data-tier='confirmed'" in p for p in before)
+    for p in before:
+        assert f"<span class='st'>{tick}</span>" not in p
+        if p.startswith("ok"):
+            assert f"<span class='st'>{plain}</span>" in p
+    for item_id in key_items(conn, "C05"):
+        post(app, "/evidence/decide", id=item_id, status="accepted", reason="Read it.")
+    post(app, "/redecide")
+    after = parts(get(app, "/claim", id="C05").text)
+    confirmed = [p for p in after if "data-tier='confirmed'" in p]
+    assert confirmed
+    for p in after:
+        # the tick, on the confirmed tier and nowhere else
+        assert (f"<span class='st'>{tick}</span>" in p) == (p in confirmed)
