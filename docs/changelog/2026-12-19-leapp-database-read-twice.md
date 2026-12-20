@@ -34,7 +34,8 @@
   by it is no independent evidence; the frozen-commit LEAPP re-check builds its own. An artifact
   whose listed paths name one file twice, but whose rows are not all held that multiple and are
   keyed by a message id, still stops the import on the repeated id, as on main (its plain
-  sentence for the examiner is parked in PR L). The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
+  sentence for the examiner is parked in PR L). A table whose listed paths name one file twice but whose copies differ
+  in a value other than a path (none seen) shows no repeat, so it is stored twice with no flag. The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
   #289, #307 and #336 also bump the LEAPP importer and renumber after this.
 - Affects: capabilities (LEAPP packages that list a database twice now import once per record)
 - Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with
