@@ -42,12 +42,13 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
+from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
 from core.enrich.records import call_text
 from core.enrich.text import digits, extract_terms, normalize, quoted, term_matches, tokens
 
-RETRIEVER_VERSION = "0.2.0"
+RETRIEVER_VERSION = "0.3.0"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -235,6 +236,23 @@ def claim_text(conn: sqlite3.Connection, claim_id: str) -> str | None:
     return row[0] if row else None
 
 
+def _channel_apps(conn: sqlite3.Connection, channels: Iterable[str]) -> tuple[str, ...]:
+    """The apps a query searches for these channels. A phone message service ('imessage',
+    'sms'; contracts 0.10.0) is no app name: it searches every app of a phone's own messages
+    ("Native Messages", "SMS"), whatever service a record there was, so the labeler sees the
+    records the checks read and those whose service the source did not give. Retrieval is a
+    search aid; the checks decide which service a record was."""
+    given = tuple(channels)
+    if not {c.strip().casefold() for c in given} & SERVICE_CHANNELS:
+        return given
+    held = [
+        app
+        for (app,) in conn.execute("SELECT DISTINCT app FROM threads WHERE app IS NOT NULL")
+        if phone_message_app(app)
+    ]
+    return _uniq([*given, *sorted(held, key=str.casefold)])
+
+
 def query_for(
     assumption: Assumption, conn: sqlite3.Connection, claim: str | None = None
 ) -> RetrievalQuery:
@@ -289,7 +307,7 @@ def query_for(
         contact_ids=con,
         sides=tuple(sides) if len(sides) > 1 else (),
         source_ids=_sources_of_devices(conn, p.device_ids),
-        apps=tuple(p.channels),
+        apps=_channel_apps(conn, p.channels),
         start_utc=window.start_utc.astimezone(UTC) if window else None,
         end_utc=window.end_utc.astimezone(UTC) if window else None,
         keywords=tuple(keywords),

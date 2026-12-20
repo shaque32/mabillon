@@ -166,7 +166,7 @@ def test_the_request_letter_sits_beside_the_report_in_the_menu(app):  # noqa: F8
     assert [h for h, _ in first] == ["/", "/claims", "/report", "/request-letter"]
     assert "/request-letter" not in [h for h, _ in closer]
     assert sum(len(g) for g in pages.TAB_GROUPS) == 13
-    nav = get(app, "/").split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
+    nav = get(app, "/").split("<nav class='tabs' aria-label='Case'>", 1)[1].split("</nav>", 1)[0]
     assert nav.index(">Report<") < nav.index(">Request letter<") < nav.index("class='sep'")
 
 

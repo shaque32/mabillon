@@ -38,6 +38,9 @@ _ROWS: dict[str, str] = {
     "locations": "source_id = ?",
     "govdocs": "source_id = ?",
     "govdoc_paragraphs": "govdoc_id IN (SELECT id FROM govdocs WHERE source_id = ?)",
+    # a message's service and a call's kind, where the source stated them (schema 0.10.0)
+    "message_services": "message_id IN (SELECT id FROM messages WHERE source_id = ?)",
+    "call_kinds": "call_id IN (SELECT id FROM calls WHERE source_id = ?)",
 }
 TABLES = tuple(_ROWS)
 
@@ -103,6 +106,10 @@ def digest(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
     tables: dict[str, Any] = {}
     for table in TABLES:
         columns = _columns(conn, table)
+        if not columns:
+            # a side table a case made before schema 0.10.0 lacks: it holds no rows, and
+            # verify notes a table the digest does not name
+            continue
         rows, sha = table_digest(conn, table, source_id, columns)
         tables[table] = {"columns": columns, "rows": rows, "sha256": sha}
     return {"source_id": source_id, "tables": tables}
