@@ -51,7 +51,11 @@ What the tables say, and how it is read:
   ALEAPP rejected call (type 5, declined on the phone); any other ALEAPP call type (voicemail,
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
-  on sent rows) and from ALEAPP's `Phone Account Address`, and marked as the owner's.
+  on sent rows), from ALEAPP's `Phone Account Address` and from a sent ALEAPP MMS's `From
+  Address`, and marked as the owner's. A sent MMS's From is read so only when it is a number of
+  7 or more digits, no SMS, MMS or Google Messages row names it as a party (the same number
+  however it is written), the sent MMS give at most two such numbers, and every messages table
+  and manifest entry that may hold records was read; otherwise it is flagged and left unmarked.
 - A message's service is stored where the table says it (contracts and schema 0.10.0,
   `message_services`): iLEAPP's `Service` ("iMessage", "SMS", "RCS"; iOS writes "SMS" for an
   MMS too), and SMS or MMS for a row of ALEAPP's SMS or MMS table, which hold only that service.
@@ -130,7 +134,10 @@ IMPORTER_NAME = "leapp"
 # schema 0.10.0).
 # 0.4.1: a table LEAPP filled by reading one database twice, under two paths that name one file
 # (`times_read`), keeps one row of each set of copies (`Lava.copies`).
-IMPORTER_VERSION = "0.4.1"
+# 0.4.2: a sent MMS's From is the phone's own account, only when it is a number no SMS, MMS or
+# Google Messages row on the phone names as a party, at most two of them, and every messages
+# table was read (#307)
+IMPORTER_VERSION = "0.4.2"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -1093,6 +1100,22 @@ def _android_mms(c: _Ctx) -> None:
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         groups[_text(r.get("MSG ID")) or f"rowid:{rowid}"].append((rowid, r))
+    # Every party the phone's SMS and MMS name as the other side: a sent MMS whose From is one
+    # of them is not read as the phone's own line (Claude review and Grok review on #307).
+    others = _native_correspondents(c)
+    unread = others is None
+    others = others or set()
+    # The numbers sent MMS give as their From: two at most (a dual-SIM phone) are read as the
+    # phone's own lines; more say the column holds something else, and none is (Grok review
+    # on fcdd721, #307).
+    sent_from = {
+        _same_number_key(k)
+        for rows in groups.values()
+        if _android_direction(c, rows[0][1].get("Direction"), "", count=False)
+        is MessageDirection.OUTGOING
+        and (k := _party_key(rows[0][1].get("From Address")))
+    }
+    too_many = len(sent_from - others) > 2
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
@@ -1107,7 +1130,30 @@ def _android_mms(c: _Ctx) -> None:
             # names receivers may leave it out; like a received SMS, it stores none and the
             # checks hold it open as possibly to anyone (Claude review, #264).
             to = []
-        sender = _party(frm) if frm and frm.lower() != "insert-address-token" else None
+        # A sent MMS's From is the phone's own line (Android writes it there, or the token
+        # below), so its account is one of the phone's own, as iLEAPP's Destination Caller ID is
+        # for a sent iMessage; the device_owner stipulation then reads it as the owner's. Only
+        # a number (a display name such as "Mom" never is), never one the phone's SMS or MMS
+        # name as the other side anywhere (`_native_correspondents`, the same number however it
+        # is written), and only while sent MMS give at most two such numbers. Otherwise the From
+        # is flagged and left unmarked (Claude review and Grok review on #307). Each From read
+        # as the phone's own is counted (`sent_mms_from_read_as_own`).
+        own = False
+        if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
+            key = _party_key(frm)
+            if key is None or "@" in key or len(key.lstrip("+")) < 7:
+                # a display name, an email or a short code (Grok review on 82d1cbb)
+                c.flag("sent_mms_from_not_a_number", loc)
+            elif unread:
+                c.flag("sent_mms_from_messages_not_read", loc)
+            elif _is_correspondent(_same_number_key(key), others):
+                c.flag("sent_mms_from_is_also_a_correspondent", loc)
+            elif too_many:
+                c.flag("sent_mms_from_more_than_two_numbers", loc)
+            else:
+                own = True
+                c.flag("sent_mms_from_read_as_own", loc)
+        sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)
@@ -1118,6 +1164,103 @@ def _android_mms(c: _Ctx) -> None:
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
+
+
+def _same_number_key(key: str) -> str:
+    """A party key as compared for one phone line: a number's last ten digits ("+15550000003"
+    and "5550000003" are one line), an email or a short code as it is."""
+    if "@" in key:
+        return key
+    digits = key.lstrip("+")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def _is_correspondent(key: str, others: set[str]) -> bool:
+    """True when `key` (a `_same_number_key`) is one of `others`, or when one of the two is
+    written with 7 to 9 digits and is the end of the other (a number stored without its area
+    code, on either side; Grok reviews on 82d1cbb and 495a8b6)."""
+
+    def short(x: str) -> bool:
+        return x.isdigit() and 7 <= len(x) <= 9
+
+    return key in others or any(
+        o.isdigit()
+        and key.isdigit()
+        and ((short(o) and key.endswith(o)) or (short(key) and o.endswith(key)))
+        for o in others
+    )
+
+
+def _native_correspondents(c: _Ctx) -> set[str] | None:
+    """`_same_number_key` of every party the phone's messages name, but a sent MMS's From:
+    each SMS's Address in either direction, a received MMS's From, To, Cc and Bcc, a sent
+    MMS's To, Cc and Bcc (Grok review on fcdd721, #307), and Google Messages' sender of a
+    received message and its Other Participant/Conversation Name when that is a number or an
+    email (Grok review on 82d1cbb). A received MMS that lists the phone's own line among its
+    receivers leaves that line unmarked: the safe side, since a group member's number sits in
+    the same columns. None when the phone's messages are not read in full: one of these tables
+    could not be read, or a manifest entry for the phone's messages names no table and may hold
+    records (a key of `_NATIVE_MESSAGE_KEYS` or of these tables, or no key at all). No From is
+    then read as the phone's own."""
+    out: set[str] = set()
+    probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
+
+    def add(into: set[str], values: list[str]) -> None:
+        for v in values:
+            if v.lower() != "insert-address-token" and (k := _party_key(v)):
+                into.add(_same_number_key(k))
+
+    gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
+    # the columns read from each table; a table that may hold records but is not there, was
+    # refused, or lacks one of them is a table not read, so no From is marked (Claude duet on
+    # cb5344a, #307)
+    reads = {
+        "get_sms_mms": ("Address",),
+        "get_sms_mms_mms": ("Direction", "From Address", "To Address", "Cc", "Bcc"),
+        "get_googleMessages": gm,
+    }
+    # an entry with no table to read: unless the manifest counts it empty, it may hold the
+    # very message that names the From as a correspondent (Claude duet on 855aeb7, #307). An
+    # entry with no key cannot be told apart from a messages entry, whatever its category, so
+    # it counts as one (Claude duet on e89d864, #307).
+    for t in c.lava.tableless:
+        if t["records"] != 0 and (
+            t["key"] is None or t["key"] in _NATIVE_MESSAGE_KEYS | set(reads)
+        ):
+            return None
+    try:
+        for art in c.lava.artifacts:
+            cols = reads.get(art.key)
+            if cols is None:
+                continue
+            if (
+                not c.lava.has_table(art)
+                or id(art) in c.lava.refused
+                or not set(cols) <= c.lava.headers(art)
+            ):
+                if _may_hold_records(c.lava, art):
+                    return None
+                continue
+            if art.key == "get_sms_mms":
+                for _, r in c.lava.rows(art):
+                    add(out, _split(r.get("Address")))
+            elif art.key == "get_sms_mms_mms":
+                for _, r in c.lava.rows(art):
+                    d = _android_direction(probe, r.get("Direction"), "", count=False)
+                    named = [p for k in ("To Address", "Cc", "Bcc") for p in _split(r.get(k))]
+                    add(out, named)
+                    if d is not MessageDirection.OUTGOING:
+                        add(out, _split(r.get("From Address")))
+            elif art.key == "get_googleMessages":
+                for _, r in c.lava.rows(art):
+                    convo = _text(r.get("Other Participant/Conversation Name"))
+                    if convo and _IDENT_RE.match(convo):
+                        add(out, [convo])
+                    if (_text(r.get("Direction")) or "").lower() != "outgoing":
+                        add(out, [s] if (s := _ident(r.get("Message Sender"))) else [])
+    except (ValueError, *db_errors.Error):
+        return None
+    return out
 
 
 def _mms_parts(c: _Ctx, rows: list[tuple[int, dict[str, Any]]], loc: str) -> tuple[str, list[str]]:

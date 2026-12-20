@@ -616,6 +616,33 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "are not all known; none were recorded, and a check holds {them} open as possibly to "
         "anyone.",
     ),
+    # LEAPP sent MMS From (importer 0.4.2, Grok review on #307)
+    "sent_mms_from_read_as_own": (
+        "info",
+        "{n} {be} sent MMS whose From was read as the phone's own line, so that account is marked "
+        "as one of the phone's own. This is inferred from the From of sent MMS; {tool} does not "
+        "say which number is the phone's.",
+    ),
+    "sent_mms_from_not_a_number": (
+        "info",
+        "{n} {be} sent MMS whose From is a display name, an email or a short code, so it was not "
+        "read as the phone's own line.",
+    ),
+    "sent_mms_from_is_also_a_correspondent": (
+        "info",
+        "{n} {be} sent MMS whose From is a number the phone's messages also name as a party, so "
+        "it may be a correspondent's and was not read as the phone's own line.",
+    ),
+    "sent_mms_from_more_than_two_numbers": (
+        "info",
+        "{n} {be} sent MMS among more than two different From numbers, so none was read as the "
+        "phone's own line.",
+    ),
+    "sent_mms_from_messages_not_read": (
+        "info",
+        "{n} {be} sent MMS whose From was not read as the phone's own line, because a message "
+        "table needed to tell it from a correspondent's number could not be read.",
+    ),
     "sender_name_only": (
         "info",
         "{n} name{s0} the sender by display name only. A display name is not taken as an "

@@ -15,18 +15,18 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
   box-shadow: var(--shadow-1); }
 
-/* the group's shared bits: a quiet back link */
-.pg-exhibit p.back, .pg-match p.back, .pg-context p.back { margin: 0 0 var(--s3);
-  font-size: var(--t1); line-height: var(--l1); }
-.pg-exhibit p.back a, .pg-match p.back a, .pg-context p.back a { color: var(--muted); }
-/* the same way back again under a long conversation, so its end is not a dead end */
+/* the group's shared bits: the quiet link back (ui/theme.py) again under a long conversation,
+   so its end is not a dead end */
 .pg-match p.back.end, .pg-context p.back.end { margin: var(--s5) 0 0; }
 
 /* Exhibits: the list, then one form with one main action */
 .pg-exhibits table.exhibits td.n { white-space: nowrap; }
 .pg-exhibits table.exhibits td.meta { color: var(--muted); font-size: var(--t1);
   line-height: var(--l1); }
+.pg-exhibits table.exhibits td:first-child { font-weight: 600; }
+.pg-exhibits table.exhibits, .pg-exhibits p.warn { max-width: 760px; }
 .pg-exhibits form.box { max-width: 760px; }
+.pg-exhibits form.box > p { max-width: none; }
 .pg-exhibits form.box .fields { display: grid; gap: 0 var(--s4);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .pg-exhibits form.box .fields label { display: grid; margin: 0 0 var(--s3); }
@@ -47,7 +47,7 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   line-height: var(--l1); }
 .pg-exhibit .exhibit > p:nth-of-type(2) { font-weight: 600; margin: var(--s3) 0 0; }
 .pg-exhibit .exhibit > h4 { margin: var(--s6) 0 var(--s2); padding-top: var(--s5);
-  border-top: 1px solid var(--line); }
+  border-top: 1px solid var(--line); font-size: var(--t3); line-height: var(--l3); }
 .pg-exhibit .exhibit > blockquote { margin: 0 0 var(--s3); }
 .pg-exhibit .item { padding: var(--s3) var(--s4); margin: var(--s2) 0; }
 .pg-exhibit .item > p:first-child { max-width: none; margin: 0 0 var(--s2);
@@ -61,6 +61,9 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   gap: var(--s3) var(--s6); margin: var(--s5) 0 0; }
 .pg-exhibit form.act { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s1) var(--s3); font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
+.pg-exhibit .actions { padding-top: var(--s5); border-top: 1px solid var(--line); }
+.pg-exhibit, main:has(> .pg-exhibit) > .banner { max-width: 880px; }
+.pg-exhibit pre.exhibit-text { margin: var(--s2) 0 0; }
 
 /* A match in context: what the exhibit prints, how it matched, then the conversation */
 .pg-match p.prints { margin: var(--s4) 0 var(--s1); }
@@ -76,6 +79,7 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
 .pg-letter .letter-head > div { flex: 1 1 420px; }
 .pg-letter .letter-head p { margin: 0; }
 .pg-letter a.button { flex: none; }
+main:has(> .pg-letter) > .banner { max-width: 840px; }
 .pg-letter pre.letter { max-width: 840px; margin: var(--s5) 0 0; padding: var(--s6);
   color: var(--ink); }
 @media (max-width: 600px) {
@@ -138,5 +142,6 @@ details.related { margin: var(--s5) 0 var(--s2); }
   .pg-match table.recs td.what, .pg-context table.recs td.what { grid-area: what; }
   .pg-match table.recs td.tier, .pg-context table.recs td.tier { grid-area: tier; }
   .pg-match table.recs tr.target, .pg-context table.recs tr.target { background: var(--sunk); }
+  .pg-match table.recs tr.target td, .pg-context table.recs tr.target td { animation: none; }
 }
 """

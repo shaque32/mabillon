@@ -264,7 +264,9 @@ def test_import_copies_hashes_and_makes_each_file_read_only(app, inputs):
 def test_refused_uploads_store_nothing_and_leave_no_file(app, inputs):
     case = _make_case(app, inputs)
     before = sorted(case.inputs.iterdir())
-    assert send_file(app, inputs["item1"], "report").status == 303
+    r = send_file(app, inputs["item1"], "report")
+    # it comes back to Set up with the Files row open, beside the form that sent it
+    assert r.status == 303 and r.header("Location") == "/setup?open=files#files"
     assert "already in the case" in flash(app)
     assert send_file(app, inputs["item1"], "govdoc", name="item1.xlsx").status == 303
     assert "imported from a PDF" in flash(app)
@@ -329,7 +331,10 @@ def test_proposed_claims_must_be_decided_and_owners_confirmed_before_the_audit(a
         assert label in actions
     assert "<details><summary>Edit the wording</summary>" in row.split(actions, 1)[1]
     claim_page = get(app, "/claim", id=proposed[0]).text
-    assert f"<h1>{name} " in claim_page and proposed[0] in claim_page  # the id stays findable
+    # the top row names it; the id stays findable, and its wording reads as not yet accepted
+    assert f"<span class='pos' aria-current='page'>{name}" in claim_page
+    assert f"<span class='mono'>{proposed[0]}</span>" in claim_page
+    assert "<span>wording proposed (model-proposed)</span>" in claim_page
     post(app, "/audit/start", next="/run")
     assert "not ready" in get(app, "/").text
     assert app.jobs.current.kind == "propose"  # type: ignore[union-attr]
