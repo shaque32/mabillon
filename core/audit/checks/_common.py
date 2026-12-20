@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -791,6 +792,49 @@ def owners_calls(
         named = r.accounts
         other = party_ids[1 - owner_at]
         if len(named) == 1 and named <= other and not named & party_ids[owner_at]:
+            out.add(r.id)
+    return out
+
+
+def owners_messages(
+    data: CaseData, p: AssumptionParams, rows: list[Row], party_ids: list[set[str]]
+) -> set[str]:
+    """Messages between two parties, one of them the phone's owner, on rows that store no
+    receiver: an incoming message on a phone's own extraction was received there, so the phone's
+    owner is one of its receivers when the phone's one confirmed device_owner stipulation makes
+    one party its owner and the row's sender is an account of the other party only (LEAPP never
+    names the phone's own line on a received SMS or MMS). A group message still has the owner
+    among its receivers, so it is between the two as `involves_all` reads it. Only LEAPP's
+    phone messages (Native Messages on a LEAPP source), where that holds; another importer's
+    blank receiver is left as it is (Claude review on #307)."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2 or not all(party_ids):
+        return set()
+    leapp = {sid for (sid,) in data.conn.execute("SELECT id FROM sources WHERE kind = 'leapp'")}
+    blank = [
+        r
+        for r in rows
+        if r.kind == "message"
+        and r.source_id in leapp
+        and r.app == "Native Messages"
+        and r.direction == "incoming"
+        and r.sender is not None
+        and not r.recipients
+    ]
+    if not blank:
+        return set()
+    phones: dict[str, list[str]] = defaultdict(list)
+    for did, sid in data.conn.execute("SELECT id, source_id FROM devices"):
+        phones[sid].append(did)
+    out: set[str] = set()
+    for r in blank:
+        on = phones.get(r.source_id, [])
+        # a source that holds more than one phone does not say which one received it
+        owner_at = phone_side(data, on[0], pids) if len(on) == 1 else None
+        if owner_at is None:
+            continue
+        other = party_ids[1 - owner_at]
+        if r.sender in other and r.sender not in party_ids[owner_at]:
             out.add(r.id)
     return out
 

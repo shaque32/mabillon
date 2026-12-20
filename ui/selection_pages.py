@@ -34,6 +34,7 @@ from core.review.status import ClaimState, claim_states
 from core.selection.audit import Mark, SelectionAudit, Unit, selection_audit
 from core.selection.paired import paired_check
 from core.timeline.settings import Settings
+from ui.icons import icon
 from ui.pages import Page, _folded, e, link, q, read_more
 from ui.restore_pages import conversation
 
@@ -267,13 +268,16 @@ def _back(marks: list[Mark], came_from: str) -> str:
     unit = unit or next((u for u in units if u.kind == "document"), None)
     unit = unit or next(iter(units), None)
     if unit is None:
-        return "<a href='/selection'>Back to the selection audit</a>"
+        return f"<a href='/selection'>{icon('back')}Back to the selection audit</a>"
     name = {
         "document": paragraph_name(unit),
         "exhibit": exhibit_name(unit.label, True),
         "tags": "Examiner tags",
     }[unit.kind]
-    return f"<a href='/selection#{e(anchor(unit.id))}'>Back to {name} in the selection audit</a>"
+    return (
+        f"<a href='/selection#{e(anchor(unit.id))}'>{icon('back')}Back to {name} in the "
+        "selection audit</a>"
+    )
 
 
 def context_page(

@@ -1,7 +1,7 @@
 """The review screen's design system ("Case file"): the tokens, the app chrome and every shared
 control.
 
-One spacing scale, one type scale, one radius scale, three shadows and eighteen colors
+One spacing scale, one type scale, one radius scale, three shadows and nineteen colors
 (TOKENS_CSS). Every rule in this file and in ui/css/ draws from them, and
 tests/test_design_system.py fails on anything else: an off-scale margin, a font size outside the
 scale, a color literal, a gradient, a shadow or a radius that is not a token. The app's pages
@@ -96,6 +96,9 @@ TOKENS_CSS = """
   --surface: #FFFFFF; /* cards, fields and the top bar */
   --well: #F3F1ED;    /* a quiet fill: notices, table heads, received messages, hover */
   --sunk: #EEEBE6;    /* one step quieter: the open tab, a neutral pill, the row asked about */
+  --neutral: #B4AEA3; /* the fill of a mark that means "neither way": an Unproven claim's
+                         segment in a verdict bar. Only ever a mark's fill: never text, never
+                         behind text, never an edge of anything else */
   --line: #E8E4DD;    /* hairlines and card edges; never a fill */
   --line-strong: #D6D1C8;  /* the edge of a field, a button or a pill */
   --accent: #3336A6;  /* yours to act on, and where you are: the main action, links, focus,
@@ -548,6 +551,16 @@ details.readmore > :last-child { margin-bottom: 0; }
 .v-unp { background: var(--sunk); border-color: var(--sunk); }
 .v-unp::before { border-color: var(--muted); }
 .verdict.v-nt::before { border-style: dashed; border-width: 1px; }
+/* A verdict pill that carries an icon (ui/icons.py) in place of the dot: the Claims list, the
+   case page and the audit's progress. The icon takes the verdict's color; the words (.w) stay
+   ink. Green only with v-earned, as above. An Unproven ring is dashed. */
+.verdict:has(> svg.i) { gap: var(--s1); font-weight: 500; color: var(--muted); }
+.verdict:has(> svg.i)::before { content: none; }
+.verdict .w { color: var(--ink); }
+.verdict:has(> svg.i).v-con, .verdict:has(> svg.i).v-confirm { color: var(--signal); }
+.verdict:has(> svg.i).v-await { color: var(--accent); }
+.verdict:has(> svg.i).v-earned { color: var(--support); }
+.verdict.v-unp svg.i { stroke-dasharray: 3.2 3.4; }
 /* every other tag is a small chip: white with a quiet edge. Against the claim takes the signal
    tint; what an expert confirmed is ink and bold; a count of none recedes. */
 .badge, .stpill, .chip, .tag, .sel-n { display: inline-flex; align-items: center;
@@ -568,6 +581,14 @@ details.readmore > :last-child { margin-bottom: 0; }
 .stpill.zero { background: var(--sunk); border-color: var(--sunk); }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
 .counts .stpill + .stpill { margin-left: 0; }
+/* a chip's icon; a chip that waits on you (the accent wash, behind a ring unless it has an
+   icon); a chip that only notes something (the quiet fill) */
+.chip svg.i { width: 14px; height: 14px; }
+.chip.todo { background: var(--accent-wash); border-color: var(--accent-line); }
+.chip.todo::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
+  margin-right: var(--s1); border-radius: 50%; border: 2px solid var(--accent); }
+.chip.todo:has(svg)::before { content: none; }
+.chip.plain { background: var(--sunk); border-color: var(--sunk); }
 /* the one filled tag: this waits on you */
 .gap.you { display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--s3);
   border-radius: var(--radius-pill); background: var(--accent); color: var(--surface);
@@ -648,6 +669,26 @@ details.case-settings { margin: var(--s3) 0 var(--s5); }
 .inline-actions .muted { flex: 1 1 260px; font-size: var(--t1); line-height: var(--l1); }
 .inline-actions button + button, .inline-actions button + a.button { margin-left: 0; }
 
+/* ---- a page's head and its blocks. Under the page-top notices the serif title starts a step
+   lower, so the notices stand clear of the page. A sheet is the white card for a block
+   that is one unit and is not a list or a table: a form, a status, a set of facts. A count
+   beside a section's heading is a small quiet pill. */
+:where(main:has(> .banner, > .ov-notices)) h1 { margin-top: var(--s6); }
+.sheet, form.box.sheet { margin: 0 0 var(--s5); padding: var(--s5); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+.sheet > :first-child { margin-top: 0; }
+.sheet > :last-child { margin-bottom: 0; }
+h2 .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px;
+  margin-left: var(--s1); padding: 0 var(--s2); border-radius: var(--radius-pill);
+  background: var(--sunk); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
+  font-variant-numeric: tabular-nums; vertical-align: 2px; }
+/* the link up to the page above this one: quiet, behind an arrow, over the title */
+p.back { margin: 0 0 var(--s3); font: 500 var(--t1)/var(--l1) var(--sans); }
+p.back a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted);
+  text-decoration: none; }
+p.back a:hover { color: var(--ink); }
+p.back + h1 { margin-top: 0; }
+
 /* ---- narrower windows. Under 1100px the bar keeps only More, which then holds every page
    and names the open one. Under 820px the bar is two rows: the wordmark, the case and More,
    then a slim strip with where the model runs, the reviewer and Help. Under 600px tables
@@ -689,6 +730,7 @@ details.case-settings { margin: var(--s3) 0 var(--s5); }
   input[type=text], input[type=password] { min-width: 0; width: 100%; }
   dl.record { grid-template-columns: minmax(0, 1fr); gap: 0; }
   dl.record dd { margin: 0 0 var(--s2); }
+  .sheet, form.box.sheet { padding: var(--s4); }
 }
 """
 )

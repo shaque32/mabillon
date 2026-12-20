@@ -12,6 +12,7 @@ from core.casework import cases
 from core.llm import cloud
 from eval import demo
 from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
+from tests.test_read_more_setup import in_view, step, step_kind
 from ui import pages
 from ui.app import App, Request
 
@@ -70,7 +71,11 @@ def test_a_step_still_to_do_in_the_run_checklist_links_to_its_step(app: App):  #
     assert all("<a href='#model'>" in t for t in todo if "where the AI runs" in t)
     for anchor in re.findall(r"href='#(\w+)'", ready):
         assert f"id='{anchor}'" in page  # each link lands on a step that is there
-    assert "<a " not in "".join(re.findall(r"<li class='ok'>(.*?)</li>", ready))  # done stays plain
+    # what is done is not listed again under Run: each done step is its own row of the rail
+    assert "<li class='ok'>" not in ready and "Done:" not in in_view(step(page, "run"))
+    for name in ("files", "claims", "owners"):
+        assert step_kind(page, name) == "row done"
+        assert "aria-label='Done'" in step(page, name).split("</summary>", 1)[0]
 
 
 # ---------------------------------------------------------------- claims
@@ -110,15 +115,22 @@ def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
 def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch):
     post(own, "/expert", name="Dana Reyes")
     page = get(own, "/setup")
-    assert "<h3>The local model</h3>" in page  # no choice yet: it may be needed
-    assert "Check the model now" in visible(page)
+    # no choice yet: the local model may be needed, so its state is in view under the choice
+    # that needs it, and its check opens there
+    local = page.split("<div class='opt'>")[2]
+    assert "value='local'" in local
+    fold = local.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
+    assert "not used while Fast is chosen" not in fold
+    assert "Needed only for a case that runs on this computer." in fold
+    assert "Check the model now" in fold
+    assert "The local model" in in_view(step(page, "model"))
     post(own, "/cloud/key", api_key=KEY)
     post(own, "/cloud/case", mode="fast", allowed="1")
-    page = get(own, "/setup")
-    assert "<h3>The local model</h3>" not in page
+    page = get(own, "/setup", open="model")
     fold = page.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
     # "chosen", not "runs on": Fast can be chosen and unable to run (its key removed)
     assert "The local model: not used while Fast is chosen for this case" in fold
+    assert "Needed only for a case that runs on this computer." not in fold
     assert "Check the model now" in fold and "Check the model now" not in visible(page)
     # while a check runs the page reloads itself, so the fold is drawn open to be read
     real = pages.setup_page
@@ -128,7 +140,9 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch
     assert "<details class='fold' id='local-model' open>" in get(own, "/setup")
     monkeypatch.undo()
     post(own, "/cloud/case", mode="local")
-    assert "<h3>The local model</h3>" in get(own, "/setup")
+    page = get(own, "/setup", open="model")
+    assert "not used while Fast is chosen" not in page
+    assert "Needed only for a case that runs on this computer." in page
 
 
 # ---------------------------------------------------------------- audit progress
@@ -146,7 +160,8 @@ def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F81
     assert "table.runlist thead" in phone and "clip-path: inset(50%)" in phone
     assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
     desktop = setup_css.CSS.split("@media")[0]
-    assert "attr(data-label)" in phone and "attr(data-label)" not in desktop
+    # (Set up's own stacked tables name their cells at every width; the run table only here)
+    assert "attr(data-label)" in phone and "table.runlist tbody td[data-label]" not in desktop
     # a claim not labeled yet has an empty cell: no "Labeled" with nothing after it
     assert "td[data-label]:not(:empty)::before" in phone
 
@@ -202,14 +217,90 @@ def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_
     assert get(app, "/cases").count("class='primary'") == 1
 
 
-# ---------------------------------------------------------------- the step strip
+# ---------------------------------------------------------------- the rail
 
 
-def test_the_step_still_to_do_reads_as_a_link_to_its_section(app: App):  # noqa: F811
+def test_the_step_still_to_do_is_the_one_open_card(app: App):  # noqa: F811
     from ui.css import setup as setup_css
 
     page = get(app, "/setup")
-    strip = page.split("<ol class='steps'", 1)[1].split("</ol>", 1)[0]
-    todo = re.findall(r"<li class='step todo'><a href='#(\w+)'>", strip)
-    assert todo == ["model"] and "<h2 id='model'>" in page
-    assert "ol.steps .todo a .name { text-decoration: underline 1px;" in setup_css.CSS
+    rail = page.split("<ol class='steps'", 1)[1].split("</ol><h2 class='cf-head'>", 1)[0]
+    now = re.findall(
+        r"<li class='step now'><div class='panel'><div class='phead'>.*?<h2 id='(\w+)'>", rail
+    )
+    assert now == ["model"]
+    assert "<span class='chip todo'>Not chosen yet</span>" in step(page, "model")
+    assert "<button type='submit' class='primary'>Save the choice</button>" in step(page, "model")
+    assert page.count("class='primary'") == 1  # the page's one main action
+    # the raised card, and only it, takes the larger shadow and the accent edge
+    assert (
+        ".step.now .panel { padding: var(--s5); border-color: var(--accent-line);\n"
+        "  border-radius: var(--radius-xl); box-shadow: var(--shadow-2); }" in setup_css.CSS
+    )
+
+
+def test_the_headline_says_what_the_page_waits_for(app: App, monkeypatch):  # noqa: F811
+    real = pages.setup_page
+
+    def with_(**over: object) -> str:
+        monkeypatch.setattr(pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, **over}))
+        page = get(app, "/setup")
+        monkeypatch.undo()
+        return page.split("<header class='hero'>", 1)[1].split("</header>", 1)[0]
+
+    assert "<h1>1 step needs you</h1>" in with_()
+    assert "<h1>The audit is running</h1>" in with_(job_kind="audit")
+    assert "<h1>Checking the model</h1>" in with_(job_kind="model_check")
+    # never audited: Run waits too
+    assert "<h1>2 steps need you</h1>" in with_(audited=None)
+
+
+def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypatch):
+    """A case with nothing in it: Files is the one open card with its upload forms in view;
+    the other steps are quiet rows, each with what it waits for, and Run waits, locked. After
+    the choice of where the AI runs, that step is a done card, still open, and nothing about it
+    is lost."""
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    fresh = App(home=tmp_path / "cases", port=PORT, model_check=None,
+                cloud_config=tmp_path / "cloud.json")  # fmt: skip
+    post(fresh, "/expert", name="Dana Reyes")
+    post(fresh, "/case/new", name="Fresh case")
+    page = get(fresh, "/setup")
+    assert "<h1>Start with the files</h1>" in page
+    assert "aria-label='0 of 5 steps done'" in page
+    assert step_kind(page, "files") == "now"
+    files = in_view(step(page, "files"))
+    assert "Import the government document. Import at least one phone report." in files
+    assert "No files yet." in files
+    # the upload forms are in view, not behind a click
+    assert "<details class='add-files' open>" in step(page, "files")
+    assert step(page, "files").count("action='/case/import'") == 2
+    assert step_kind(page, "claims") == "row todo"
+    assert "Add claims: propose them with the model, or add your own." in in_view(
+        step(page, "claims")
+    )
+    assert step_kind(page, "owners") == "row idle"
+    # the choice never shuts (its two consent boxes stay in view): a quiet open card, no row
+    assert step_kind(page, "model") == "card todo"
+    assert "Not chosen yet" in in_view(step(page, "model"))
+    assert "<div class='consent'>" in step(page, "model")
+    assert "<details class='panel" not in step(page, "model")
+    assert page.count(" class='primary'") == 1  # Save the choice is not the page's main action
+    assert step_kind(page, "run") == "later"
+    run = step(page, "run")
+    assert re.search(
+        r"<button type='submit' class='primary' disabled>.*Start the audit</button>", run
+    )
+    assert "sidecard audit" not in page  # nothing audited: no verdict bar is drawn
+    assert "<dd>None yet</dd>" in page  # no file, so no hash is claimed
+
+    post(fresh, "/cloud/case", mode="local")
+    page = get(fresh, "/setup")
+    assert step_kind(page, "model") == "card done"
+    assert "On this computer." in in_view(step(page, "model"))
+    assert "This case then runs only on this computer. If unsure, tick it." in in_view(
+        step(page, "model")
+    )
+    assert step_kind(page, "files") == "now"
+    # a form inside the done card comes back to it
+    assert 'name="next" value="/setup?open=model#cloud"' in step(page, "model")
