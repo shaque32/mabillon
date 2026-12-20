@@ -30,7 +30,9 @@
   path; rows are grouped by a digest of their values, so a large table read twice holds only row
   ids in memory. Review 4: a Google Messages message whose later part is held twice is flagged;
   the scorer maps a gold key citing a copy row to the kept row's record, and works out each
-  table's copies once. New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
+  table's copies once. Review 5: the validation run's call-log gate (`hickman_run.call_log_check`)
+  counts a copy set aside as read, so a call log LEAPP read twice no longer stops the run (it did
+  on the first push; on main the doubled package passed with every call stored twice). New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
   naming different files, rows not all held twice) fail on main (the Magisk case stops on
   `UNIQUE constraint failed: messages.id`; the data/user/0 case stores 6 calls for 3) and pass
   here; tests/test_import_check.py: a package with every table read twice through a mirror

@@ -981,6 +981,21 @@ def test_the_call_log_check_reads_only_what_the_stored_case_says(tmp_path):
 
     assert check(counted_all)[0] is None  # a count its table gave every row for passes
 
+    def counted_twice(n):  # noqa: ANN001, ANN202
+        # LEAPP read the call log twice and the importer set the copy aside (Claude review on
+        # #341): the manifest counts both rows, so the copy counts as read
+        def edit(p):  # noqa: ANN001, ANN202
+            for a in p["leapp"]["artifacts_read"]:
+                a["records"] = n if a["key"] == "get_calllog" else a["records"]
+            for t in p["tables"]:
+                if t.get("header_locator") == "get_calllog":
+                    t["rows_skipped"] = {"same_database_read_twice": 1}
+
+        return edit
+
+    assert check(counted_twice(2))[0] is None
+    assert "counts 3 records in its manifest but 2 were read" in (check(counted_twice(3))[0] or "")
+
     def keyless(p):  # noqa: ANN001, ANN202
         p["not_imported"].append({"table": "calls_x", "records": 3, "reason": "missing columns"})
 
@@ -2382,3 +2397,16 @@ def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole(
     assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
     cut = {**claim, "text": claim["text"] + " And more the reader lost."}
     assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])
+
+
+def test_a_call_log_leapp_read_twice_passes_the_call_log_gate(tmp_path):
+    # Claude review on #341: the copies the importer sets aside are counted as read, so a phone
+    # whose call log LEAPP read under two names is not stopped for unread calls.
+    from tests.test_leapp import _CALLLOG, _read_twice_zip
+
+    zipped = _read_twice_zip(
+        tmp_path, {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    )
+    args = ["--phone", f"item1={zipped}", "--claims", str(_claims(tmp_path)), "--out",
+            str(tmp_path / "out"), "--fake", "--phone-zone", "America/New_York"]  # fmt: skip
+    assert hickman_run.main(args) == 0
