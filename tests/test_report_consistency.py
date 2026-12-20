@@ -54,6 +54,7 @@ from tests.test_review_screen import (
     key_items,
     post,
 )
+from ui import pages
 from ui.app import App
 
 START = datetime(2026, 10, 7, tzinfo=UTC)
@@ -154,15 +155,20 @@ def _report_claims(text: str) -> dict[str, dict]:
 def _screen_claims(app: App, conn: sqlite3.Connection) -> dict[str, dict]:
     """The same, read from the claims queue and each claim's page on the review screen."""
     body = get(app, "/claims").text
-    # the overview's next-up card and every group's ledger, in page order
+    # the Needs you cards and every group's rows, in page order
     ledger = "".join(
-        re.findall(r"<section class='nextup' id='next'>.*?</section>", body)
+        re.findall(r"<ul class='needcards'>.*?</ul>", body)
         + re.findall(r"<ul class='ledger'>.*?</ul>", body)
     )
     out: dict[str, dict] = {}
-    for href, css, label in re.findall(
-        r"<a href='([^']*)'>[^<]*</a>.*?<span class='verdict ([^']*)'>(.*?)</span>", ledger
+    for href, css, word, basis in re.findall(
+        r"<a (?:class='cover' )?href='([^']*)'.*?<span class='verdict ([^']*)'><svg [^>]*>.*?"
+        r"</svg><span class='w'>(.*?)</span></span>"
+        r"<span class='basis'>((?:<span>[^<]*</span>)*)</span>",
+        ledger,
     ):
+        # the queue shows a label as a pill and the words beside it (ui/pages.py, short_label)
+        shown = (html.unescape(word), tuple(re.findall(r"<span>(.*?)</span>", basis)))
         cid = parse_qs(urlparse(html.unescape(href)).query)["id"][0]
         page = get(app, "/claim", id=cid).text
         main = page.split("<div class='pg-claim'>", 1)[1]  # past the top bar
@@ -170,20 +176,20 @@ def _screen_claims(app: App, conn: sqlite3.Connection) -> dict[str, dict]:
         pill = re.search(r"<span class='verdict ([^']*)'>(.*?)</span>", card)
         # an item is on the page once: its card in the viewer while it waits on the expert,
         # its row under "Already decided" after, or a card under Evidence for one no part owns
-        shown = (
+        listed = (
             re.findall(r"<article class='v-item' id='([^']*)'", main)
             + re.findall(r"<ol class='d-rows'>.*?</ol>", main, re.S)
             + re.findall(r"<div class='item' id='([^']*)'>", main)
         )
         ids: list[str] = []
-        for x in shown:
+        for x in listed:
             ids.extend(re.findall(r"<li id='([^']*)'>", x) if x.startswith("<ol") else [x])
         out[cid] = {
             "status": re.search(r">Edit this claim \(wording ([a-z_]+)", main).group(1),
             "label": html.unescape(pill.group(2)),
             "css": pill.group(1),
             "evidence": [html.unescape(x) for x in ids],
-            "ledger": (html.unescape(label), css),
+            "ledger": (shown, css),
         }
     return out
 
@@ -195,7 +201,11 @@ def _assert_agree(app: App, conn: sqlite3.Connection) -> Counter:
     assert set(screen) == set(report), "the screen and the report list different claims"
     for cid, r in report.items():
         s = screen[cid]
-        assert s["ledger"] == (s["label"], s["css"]), f"{cid}: queue and claim page differ"
+        (word, basis), css = s["ledger"]
+        short, rest = pages.short_label(s["label"])
+        assert (word, basis[: len(rest)], css) == (short, rest, s["css"]), (
+            f"{cid}: queue and claim page differ"
+        )
         # the screen adds one class of its own to a verdict's: v-earned, which lets a Supported
         # verdict take the support green (ui/pages.py, _vcls). It is never on a verdict the
         # report does not also show as supported on an expert's, counsel's or the checks' word.

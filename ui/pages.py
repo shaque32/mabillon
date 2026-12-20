@@ -78,7 +78,11 @@ from core.review.status import (
     AGENT_STEP,
     CONTRADICTION_FOUND,
     GAP_TOPICS,
+    NOT_TESTED,
+    OWNER_ONLY,
     STALE,
+    SUPPORTED_CHECKED,
+    SUPPORTED_EXPERT,
     ClaimState,
     _agent,
     _where,
@@ -944,31 +948,98 @@ def _verdict_group(st: ClaimState) -> str:
     return "unp"
 
 
+# what the pill and the words beside it say for the three labels the queue shortens: the verdict
+# word in the pill, what it rests on beside it. Every other label stays whole in the pill.
+SHORT_LABEL: dict[str, tuple[str, tuple[str, ...]]] = {
+    SUPPORTED_EXPERT: ("Supported", ("expert-confirmed",)),
+    SUPPORTED_CHECKED: ("Supported", ("code checks", "not confirmed")),
+    NOT_TESTED: ("Unproven", ("not tested", "no record was searched")),
+}
+# how the Supported count splits, in the legend and the group's heading: the words for each
+# kind of Supported verdict, keyed by its class. Only the first is an expert's confirmation.
+SUPPORT_BASIS = {
+    "v-sup": "expert-confirmed",
+    "v-supchk": "code checks",
+    "v-supcou": "reviewed by counsel",
+    "v-supai": "AI-reviewed",
+}
+BAR_STEPS = 60  # the verdict bar's widths are classes fx1..fx60 (ui/css/claims.py)
+
+
+def short_label(label: str) -> tuple[str, tuple[str, ...]]:
+    """A status label as the queue shows it: the pill's words, then the words beside the pill."""
+    return SHORT_LABEL.get(label, (label, ()))
+
+
+def _verdict_icon(st: ClaimState) -> str:
+    """The pill's icon. A tick in a ring only for an expert-confirmed Supported; brackets for
+    support by the code checks; a cross in a ring for Contradicted; a ring for everything else,
+    support that rests on counsel or the AI reviewer included."""
+    group = _verdict_group(st)
+    if group == "con":
+        return "x-ring"
+    if group == "sup" and st.css == "v-sup":
+        return "check-ring"
+    if group == "sup" and st.css == "v-supchk":
+        return "code"
+    return "ring"
+
+
+def _pill(st: ClaimState) -> str:
+    """The claim's verdict as a pill: its icon and its words (short_label)."""
+    return (
+        f"<span class='verdict {_vcls(st)}'>{icon(_verdict_icon(st))}"
+        f"<span class='w'>{e(short_label(st.label)[0])}</span></span>"
+    )
+
+
+def _basis(st: ClaimState) -> list[str]:
+    """The words beside the pill: what a shortened label left out, what a Contradicted verdict
+    rests on (a failed check on the records, or contradicting records an expert accepted), then
+    the topics that leave a claim unproven or say its verdict is not current."""
+    out = list(short_label(st.label)[1])
+    d = st.decision
+    if d is not None and d.verdict == Verdict.CONTRADICTED and d.override_note is None:
+        if any(c.outcome is CheckOutcome.FAIL for c in st.checks):
+            out.append("records check failed")
+        if any(
+            x.stance == Stance.CONTRADICTS
+            and x.status == EvidenceStatus.ACCEPTED
+            and st.last_reviewer.get(x.id) == "expert"
+            for x in st.evidence
+        ):
+            out.append("expert-accepted records")
+    out += [topic for topic, _ in st.explain_lines()]
+    return out
+
+
+def _verdict_words(st: ClaimState) -> str:
+    """The pill, then its basis words. The basis element is written even when empty."""
+    words = "".join(f"<span>{e(w)}</span>" for w in _basis(st))
+    return f"{_pill(st)}<span class='basis'>{words}</span>"
+
+
+def _place(where: str) -> str:
+    """Where the claim sits in the document, short for a row ("p. 2 ¶ 7"); the full words stay
+    for a screen reader. A place that is not a plain page and paragraph is shown whole."""
+    m = re.fullmatch(r"page (\d+), paragraph (\S+)", where)
+    if m is None:
+        return e(where)
+    short = f"p. {e(m[1])} ¶ {e(m[2])}"
+    return f"<span aria-hidden='true'>{short}</span><span class='vh'>{e(where)}</span>"
+
+
 def _claim_row(st: ClaimState, group: str, changed: bool = False) -> str:
-    """One claim on the overview, laid out like the site's ledger: its name, the claim, its status
-    at the right, then small lines saying where it is, the one thing it needs from the expert and
-    the topics that leave it unproven. A status that repeats its group's heading word for word is
-    left to the heading. The standing "verdict not yet confirmed" reminder is left out here; the
-    claim page shows it."""
-    note = ""
-    if group == "you":  # why it waits on the expert: the most urgent need, in its words
-        lines = _you_lines(st)
-        note = f"<div class='needs'>{e(lines[0])}</div>" if lines else ""
-    elif needs_you(st):  # listed under its verdict too: say it is also in the to-do above
-        note = "<span class='gap you'>Needs you</span>"
-    if group in ("you", "unp"):  # why it is unproven: the topics; the claim page says the rest
-        note += "".join(f"<span class='gap'>{e(topic)}</span>" for topic, _ in st.explain_lines())
-    # a status that repeats its group's heading word for word is left to the heading
-    same = group != "you" and st.label == dict(GROUPS)[group]
-    pill = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
+    """One claim in its group's card: its name, the claim, its verdict pill and the words it
+    rests on, where it sits in the document, and a chevron. The whole row is the link to the
+    claim. The standing "verdict not yet confirmed" reminder is left out here; the claim page
+    shows it."""
     return (
         f"<li{' class=changed' if changed else ''}><div class='row'><span class='cid'>"
         f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a></span>"
         f"<div class='text'>{q(st.claim.text)}</div>"
-        # the heading says it on screen; the words stay for a screen reader and for tools
-        + (f"<span class='vh'>{pill}</span>" if same else pill)
-        + f"<div class='sub'><span class='meta'>{e(st.where)} · "
-        f"{e(st.claim.claim_type.value.replace('_', ' '))}</span>{note}</div></div></li>"
+        f"<span class='v'>{_verdict_words(st)}</span>"
+        f"<span class='pg'>{_place(st.where)}</span>{icon('right')}</div></li>"
     )
 
 
@@ -988,45 +1059,227 @@ def _you_lines(st: ClaimState) -> list[str]:
     return lines
 
 
-def _tile(group: str, name: str, n: int) -> str:
-    """A count; it links to its section when there is one (Needs you starts at the next-up card)."""
-    inner = f"<span class='name'>{e(name)}</span><span class='n'>{n}</span>"
-    if not n:
-        return f"<div class='tile t-{group} empty'>{inner}</div>"
-    href = "#next" if group == "you" else f"#{group}"
-    return f"<a class='tile t-{group}' href='{href}'>{inner}</a>"
+def _n(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
-def _next_up(st: ClaimState) -> str:
-    """The first claim waiting on the expert, with each thing it needs on its own line."""
-    lines = "".join(f"<p>{e(t)}</p>" for t in _you_lines(st))
+def _need_chips(st: ClaimState) -> str:
+    """What waits on the expert for this claim, as short chips: counts of the claim's items and
+    the one-line names of its other needs. The full sentences (needs() in core/review/status.py)
+    are in the card's "What to do" fold, and on the claim page."""
+    todo: list[str] = []
+    note = ""
+    if st.edited_after_run:
+        todo.append("Claim text changed: run the full audit again")
+    if st.css == "v-supai":
+        todo.append("Rests on AI review, not an expert's acceptance")
+    if st.untested and st.agent_waiting:
+        todo.append(f"{icon('spark')}Assumptions proposed by agent")
+        note = "<span class='note'>Nothing is used until you accept</span>"
+    elif st.untested:
+        todo.append("Check this claim yourself")
+    if st.withheld_waiting:
+        todo.append(_n(st.withheld_waiting, "rationale withheld", "rationales withheld"))
+    if st.contradiction_found:
+        waiting = st.open_contradicts + len(st.agent_fails)
+        todo.append(f"{waiting} to confirm")
+    open_items = st.open_support + st.open_against
+    if not st.contradiction_found:
+        open_items += st.open_contradicts
+    if open_items:
+        todo.append(_n(open_items, "item not reviewed", "items not reviewed"))
+    if st.ai_accepted:
+        todo.append(f"{st.ai_accepted} accepted by the AI reviewer, not by you")
+    if st.ai_dismissed:
+        todo.append(f"{st.ai_dismissed} dismissed by the AI reviewer, not by you")
+    if st.owner_only and any(text == OWNER_ONLY[1] for _, text in st.needs()):
+        todo.append("Check who used the phone")
+    if not st.edited_after_run and (st.decided_after_run or st.explain_lines() == [STALE]):
+        todo.append("Waits on a re-run")
+    dismissed = sum(
+        1
+        for x in st.evidence
+        if x.stance != Stance.IRRELEVANT
+        and x.status == EvidenceStatus.DISMISSED
+        and st.last_reviewer.get(x.id) == "expert"
+    )
+    chips = "".join(f"<span class='chip todo'>{t}</span>" for t in dict.fromkeys(todo))
+    if dismissed:
+        chips += f"<span class='chip plain'>{dismissed} dismissed</span>"
+    return chips + note
+
+
+def _need_card(st: ClaimState, changed: bool = False) -> str:
+    """A claim that waits on the expert, as a card: its name and place, the claim, its verdict
+    and what it rests on, then what waits (short chips, with the full sentences in a fold under
+    them) and the one main action, Review, which opens the claim."""
+    href = e(link("/claim", id=st.claim.id))
+    lines = "".join(f"<p>{e(t)}</p>" for t in _you_lines(st)) + _gap_lines(st)
+    more = (
+        "<details class='readmore'><summary>What to do"
+        f"<span class='vh'>: {e(st.name)}</span></summary>{lines}</details>"
+        if lines
+        else ""
+    )
     return (
-        "<section class='nextup' id='next'><div class='head'><span class='meta'>Next up · "
-        f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a> · {e(st.where)}</span>"
-        f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
-        f"<blockquote class='claimtext'>{q(st.claim.text)}</blockquote>"
-        f"<div class='todo'>{lines}{_gap_lines(st)}</div>"
-        f"<a class='button primary' href='{e(link('/claim', id=st.claim.id))}'>Review it</a>"
-        "</section>"
+        f"<li class='ncard{' changed' if changed else ''}' "
+        f"id='need-{e(urlquote(st.claim.id, safe=''))}'>"
+        # the whole card opens the claim for a pointer; the keyboard and a screen reader use
+        # Review
+        f"<a class='cover' href='{href}' tabindex='-1' aria-hidden='true'></a>"
+        f"<div class='meta'><span class='idtag'>{e(st.name)}</span>"
+        f"<span class='loc'>{icon('doc')}{e(st.where)}</span></div>"
+        f"<p class='cq'>{q(st.claim.text)}</p>"
+        f"<div class='vrow'>{_verdict_words(st)}</div>"
+        f"<div class='foot'><div class='waits'><div class='chips'>{_need_chips(st)}</div>{more}"
+        f"</div><a class='button primary' href='{href}' aria-label='Review {e(st.name)}'>"
+        f"Review{icon('forward')}</a></div></li>"
     )
 
 
-def _group_rows(
-    rows: list[ClaimState], g: str, folded: bool, changed: frozenset[str] = frozenset()
+def _names(names: list[str]) -> str:
+    """'C16', 'C16 and D03', 'C05, C16 and D03'."""
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _splits(rows: list[ClaimState], named: bool = False) -> list[str]:
+    """How a verdict group's count splits, in words: for Supported, how many rest on an expert's
+    confirmation, the code checks, counsel or the AI reviewer; for any group, how many an expert
+    overrode, were not tested, or are not current. named: every Supported kind that is not an
+    expert's confirmation says so and names its claims (the folded group's heading)."""
+    out: list[str] = []
+    plain = [st for st in rows if st.decision is None or st.decision.override_note is None]
+    for css, words in SUPPORT_BASIS.items():
+        of = [st for st in plain if _verdict_group(st) == "sup" and st.css == css]
+        if not of:
+            continue
+        line = f"{len(of)} {words}"
+        if named and css != "v-sup":
+            line += ", not confirmed" + (
+                f": {', '.join(st.name for st in of)}" if len(of) <= 6 else ""
+            )
+        out.append(line)
+    for n, words in (
+        (len(rows) - len(plain), "expert override"),
+        (sum(1 for st in rows if st.untested), "not tested"),
+        (sum(1 for st in rows if st.explain_lines() == [STALE]), "not current"),
+    ):
+        if n:
+            out.append(f"{n} {words}")
+    return out
+
+
+def _share(n: int, total: int) -> int:
+    """A group's width step in the verdict bar: its count, scaled down when the case has more
+    claims than the bar has steps. A group with a claim never gets no width."""
+    return n if total <= BAR_STEPS else max(1, round(n * BAR_STEPS / total))
+
+
+# the diagonal strokes of a "not tested" segment, drawn inline (the page allows no image)
+_HATCH = (
+    "<svg class='hatch' viewBox='0 0 48 16' preserveAspectRatio='xMidYMid slice' "
+    "aria-hidden='true'><path d='"
+    + "".join(f"M{x} 18L{x + 14} -2" for x in range(-12, 52, 6))
+    + "'/></svg>"
+)
+VERDICT_GROUPS = tuple((g, name) for g, name in GROUPS if g != "you")
+_GROUP_ICON = {"con": "x-ring", "unp": "ring", "sup": "check-ring", "not": "ring"}
+
+
+def _segment(st: ClaimState, group: str) -> str:
+    """One claim in the verdict bar. Its look comes from its verdict's classes (_vcls), so only
+    an earned Supported is green; a claim that waits on the expert is outlined, one nothing
+    tested is hatched. Its words are the bar's label and the legend; this adds a hover title."""
+    words = ", ".join([short_label(st.label)[0], *_basis(st)])
+    cls = f"s s-{group} {_vcls(st)}" + (" you" if needs_you(st) else "")
+    title = f"{st.name} · {words}" + (", needs you" if needs_you(st) else "")
+    return f"<span class='{cls}' title='{e(title)}'>{_HATCH if st.untested else ''}</span>"
+
+
+def _tally(by: dict[str, list[ClaimState]], total: int) -> str:
+    """The verdict bar and its legend: one segment per claim, grouped Contradicted, Unproven,
+    Supported (then Not audited), and under each group its count, its icon, its name and how the
+    count splits. The legend's words carry the meaning; the bar is one image with a label that
+    says the same counts."""
+    shown = [(g, name) for g, name in VERDICT_GROUPS if by[g]]
+    bar, legend, said_words = [], [], []
+    for g, name in shown:
+        rows = sorted(by[g], key=lambda st: (not needs_you(st), _earned(st) and st.css == "v-sup"))
+        fx = f"fx{_share(len(rows), total)}"
+        bar.append(f"<span class='g {fx}'>{''.join(_segment(st, g) for st in rows)}</span>")
+        splits = _splits(by[g])
+        sub = "".join(f"<span>{e(s)}</span>" for s in splits)
+        legend.append(
+            f"<a class='tile t-{g} {fx}' href='#{g}'><span class='n'>{len(rows)}</span>"
+            f"<span class='name'>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></span>"
+            + (f"<span class='sub'>{sub}</span>" if sub else "")
+            + "</a>"
+        )
+        said_words.append(f"{len(rows)} {name}" + (f" ({', '.join(splits)})" if splits else ""))
+    for g, name in VERDICT_GROUPS:
+        if not by[g] and g != "not":  # a verdict no claim has: its count, with no bar above it
+            legend.append(
+                f"<div class='tile t-{g} empty'><span class='n'>0</span>"
+                f"<span class='name'>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></span></div>"
+            )
+    label = f"{_n(total, 'claim', 'claims')} by verdict: {'; '.join(said_words)}"
+    return (
+        "<section class='tally' aria-label='Verdicts'>"
+        f"<div class='vbar' role='img' aria-label='{e(label)}'>{''.join(bar)}</div>"
+        f"<nav class='legend' aria-label='Claims by verdict'>{''.join(legend)}</nav></section>"
+    )
+
+
+def _group_section(
+    g: str,
+    name: str,
+    states: list[ClaimState],
+    folded: bool,
+    changed: frozenset[str] = frozenset(),
 ) -> str:
-    """A group's claims; settled groups fold while claims still wait on the expert. A fold
-    holding a claim whose verdict the re-run just changed opens, so the change is in view."""
+    """A verdict's claims: a heading (icon, name, count, and for Supported how the count
+    splits), then a card of rows. A claim that waits on the expert is a card under "Needs you"
+    and is not listed again; the heading says which those are. Supported is a fold whose heading
+    keeps its count and its basis split in view; it is shut while claims wait on the expert,
+    unless the re-run just changed one of its verdicts."""
+    above = [st for st in states if needs_you(st)]
+    rows = [st for st in states if not needs_you(st)]
+    head = (
+        f"<h2>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></h2>"
+        f"<span class='count'>{len(states)}</span>"
+    )
+    if g == "sup":
+        head += (
+            "<span class='basis'>"
+            + "".join(f"<span>{e(s)}</span>" for s in _splits(states, named=True))
+            + "</span>"
+        )
+    tail = ""
+    if above:
+        tail = f"{_names([st.name for st in above])} {'is' if len(above) == 1 else 'are'} above"
     ul = (
         "<ul class='ledger'>"
         + "".join(_claim_row(st, g, st.claim.id in changed) for st in rows)
         + "</ul>"
+        if rows
+        else ""
     )
-    if not folded:
-        return ul
-    n = len(rows)
-    show = f"Show {n} claim{'s' if n != 1 else ''}"
-    opened = " open" if any(st.claim.id in changed for st in rows) else ""
-    return f"<details class='fold'{opened}><summary>{show}</summary>{ul}</details>"
+    if g != "sup" or not rows:
+        tail = f"<span class='tail'>{e(tail)}</span>" if tail else ""
+        return (
+            f"<section class='group' id='{g}'><div class='ghead'>{head}{tail}</div>{ul}</section>"
+        )
+    opened = " open" if not folded or any(st.claim.id in changed for st in rows) else ""
+    show = f"Show {_n(len(rows), 'claim', 'claims')}"
+    return (
+        f"<section class='group' id='{g}'><details class='grp'{opened}><summary class='ghead'>"
+        f"{head}<span class='tail'>"
+        + (f"<span class='above'>{e(tail)}</span>" if tail else "")
+        + f"<span class='c'>{show}</span><span class='o'>Hide</span></span>{icon('down')}"
+        f"</summary>{ul}</details></section>"
+    )
 
 
 def _finds(st: ClaimState, words: str) -> bool:
@@ -1037,10 +1290,11 @@ def _finds(st: ClaimState, words: str) -> bool:
 
 def _find_form(words: str) -> str:
     """Find a claim: a plain GET form, so the result has its own address (Back, reload and a
-    copied link all keep it) and the page still runs no script."""
+    copied link all keep it) and the page still runs no script. It sits in the page's header:
+    one field behind a magnifier, and its button."""
     return (
         "<form method='get' action='/claims' role='search' class='find'>"
-        "<label><span class='vh'>Find a claim by its name or wording</span>"
+        f"<label>{icon('search')}<span class='vh'>Find a claim by its name or wording</span>"
         f"<input type='search' name='q' value='{e(words)}' maxlength='{FIND_MAX}' "
         "placeholder='Find a claim' autocomplete='off' spellcheck='false'></label>"
         "<button type='submit'>Find</button></form>"
@@ -1089,16 +1343,13 @@ def claims_queue(
         lede = f"<p class='lede'>Next: {e(next_step)} <a href='/setup'>Set up and run</a>.</p>"
     out = [
         f"<div class='pg-claims{_support_mark(states)}'>"
-        f"<div class='overview-head'><h1>{e(head)}</h1>"
-        "<span class='head-acts'><a href='/help#words'>What the words mean</a> "
-        "<a class='button' href='/claim/new'>Add a claim</a></span></div>" + lede,
-        (_find_form(find) if total else ""),
-        # the counts sum up the whole case, so a Find hides them rather than show partial ones
-        ""
-        if find
-        else "<nav class='tiles' aria-label='Claims by finding'>"
-        + "".join(_tile(g, name, len(by[g])) for g, name in GROUPS if by[g] or g != "not")
-        + "</nav>",
+        "<header class='hero'><div>"
+        + (f"<p class='total'>{_n(total, 'claim', 'claims')}</p>" if total else "")
+        + f"<h1>{e(head)}</h1></div>"
+        "<span class='head-acts'>"
+        + (_find_form(find) if total else "")
+        + f"<a class='words' href='/help#words'>{icon('book')}What the words mean</a> "
+        f"<a class='button' href='/claim/new'>{icon('plus')}Add a claim</a></span></header>" + lede
     ]
     if find:
         n = len(states)
@@ -1107,29 +1358,27 @@ def claims_queue(
             f"<p class='found' role='status'>{shown} “{said(find)}” in the name or wording. "
             "<a href='/claims'>Show all claims</a></p>"
         )
+    elif total:
+        # the bar and its counts sum up the whole case, so a Find hides them rather than show
+        # partial ones; the line above says how many matched
+        out.append(_tally(by, total))
     if by["you"]:
-        out.append(_next_up(by["you"][0]))
-    for g, name in GROUPS:
-        rows = by[g][1:] if g == "you" else by[g]
-        if g == "you" and not rows:
-            continue
-        if not by[g]:
-            continue
-        title = "Also waiting on you" if g == "you" else name
-        folded = g == "sup" and bool(by["you"])  # contradicted stays open: the key findings
-        # the heading keeps only the count; a folded group leaves it to its "Show N claims" line
-        count = "" if folded else f"{len(rows)} claim{'s' if len(rows) != 1 else ''}"
         out.append(
-            f"<section class='group' id='{g}'><div class='ghead'><h2>{e(title)}</h2>"
-            + (f"<span class='muted'>{count}</span>" if count else "")
-            + "</div>"
-            + _group_rows(rows, g, folded=folded, changed=page.changed)
-            + "</section>"
+            "<section class='group' id='you'><div class='ghead'><h2><span>Needs you</span></h2>"
+            f"<span class='count you'>{len(by['you'])}</span></div><ul class='needcards'>"
+            + "".join(_need_card(st, st.claim.id in page.changed) for st in by["you"])
+            + "</ul></section>"
         )
+    for g, name in VERDICT_GROUPS:
+        if by[g]:
+            # contradicted stays open: the key findings
+            # (a Find opens Supported: a claim that matched is never left in a shut fold)
+            folded = bool(by["you"]) and not find
+            out.append(_group_section(g, name, by[g], folded, page.changed))
     removed = [c for c in pipeline.load_claims(conn, include_removed=True) if c.status == "removed"]
     if removed:
         out.append(
-            "<p class='muted'>Removed claims: "
+            "<p class='muted removed'>Removed claims: "
             + ", ".join(
                 f"<a href='{e(link('/claim', id=c.id))}'>"
                 f"{e(claim_name(conn, c.id, c.paragraph_id))}</a>"

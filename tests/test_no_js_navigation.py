@@ -14,8 +14,9 @@ from ui import pages
 
 
 def _rows(page: str) -> list[str]:
-    """The claim names listed in the claims overview's groups (not the Next up card)."""
-    return re.findall(
+    """The claim names the Claims list shows: each claim once, as a card under Needs you or a
+    row under its verdict."""
+    return re.findall(r"<span class='idtag'>([^<]+)<", page) + re.findall(
         r"<li(?: class=changed)?><div class='row'><span class='cid'><a [^>]*>([^<]+)<", page
     )
 
@@ -25,11 +26,14 @@ def test_find_a_claim_is_a_get_form_with_its_own_address(app):  # noqa: F811
     form = page.split("<form method='get' action='/claims' role='search' class='find'>", 1)[1]
     form = form.split("</form>", 1)[0]
     assert "type='search' name='q' value=''" in form and "<span class='vh'>" in form
+    # it sits in the page's header, with the page's other actions
+    assert "<span class='head-acts'><form method='get' action='/claims' role='search'" in page
     assert "<script" not in page and "onsubmit" not in page and "token" not in form
 
 
 def test_find_keeps_only_matching_claims_and_says_how_many(app):  # noqa: F811
     every = get(app, "/claims")
+    assert len(_rows(every)) == len(set(_rows(every)))  # each claim is listed once
     total = len(set(_rows(every)))
     page = get(app, "/claims", q="c10")
     assert set(_rows(page)) == {"C10"}
@@ -37,9 +41,8 @@ def test_find_keeps_only_matching_claims_and_says_how_many(app):  # noqa: F811
     assert "<a href='/claims'>Show all claims</a>" in page
     assert "value='c10'" in page
     # the whole-case counts give way to the line saying how many matched
-    assert (
-        "aria-label='Claims by finding'" in every and "aria-label='Claims by finding'" not in page
-    )
+    assert "aria-label='Claims by verdict'" in every and "class='vbar'" in every
+    assert "aria-label='Claims by verdict'" not in page and "class='vbar'" not in page
     # the headline still counts every claim, so it never reads as fewer waiting than there are
     head = re.search(r"<h1>([^<]+)</h1>", page).group(1)
     assert head == re.search(r"<h1>([^<]+)</h1>", every).group(1)

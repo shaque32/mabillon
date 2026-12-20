@@ -36,27 +36,54 @@ def _get(app: App, path: str, **query: str) -> str:
 
 
 def _tiles(body: str) -> dict[str, int]:
-    return {
+    """The Claims page's counts: each verdict's, from the legend under the verdict bar, and
+    "Needs you", from its section's heading."""
+    counts = {
         name: int(n)
-        for name, n in re.findall(
-            r"<span class='name'>([^<]+)</span><span class='n'>(\d+)</span>", body
+        for n, name in re.findall(
+            r"<span class='n'>(\d+)</span><span class='name'><svg [^>]*>.*?</svg>"
+            r"<span>([^<]+)</span>",
+            body,
         )
     }
+    you = re.search(r"<h2><span>Needs you</span></h2><span class='count you'>(\d+)</span>", body)
+    counts["Needs you"] = int(you.group(1)) if you else 0
+    return counts
 
 
 def test_verdict_counts_add_up_to_every_claim_and_needs_you_counts_across_them(app):
     body = _get(app, "/claims")
     tiles = _tiles(body)
     conn = connect(app.case_db)  # type: ignore[attr-defined]
-    total = len(claim_states(conn))
+    states = claim_states(conn)
+    total = len(states)
     verdicts = sum(n for name, n in tiles.items() if name != "Needs you")
     assert verdicts == total, tiles
     assert 0 < tiles["Needs you"] < total
-    # a claim that waits on the expert is listed under its verdict too, tagged
-    assert "<span class='gap you'>Needs you</span>" in body
+    # the verdict bar has one segment per claim, and outlines the ones that wait on the expert
+    bar = body.split("<div class='vbar'", 1)[1].split("</div>", 1)[0]
+    assert bar.count("<span class='s ") == total
+    assert len(re.findall(r"<span class='s [^']* you'", bar)) == tiles["Needs you"]
+    assert f"aria-label='{total} claims by verdict: " in bar
+    # every claim is listed once: as a card when it waits on the expert, else as a row under
+    # its verdict, whose heading counts both and says which are above
+    for st in states:
+        assert body.count(f"href='/claim?id={st.claim.id}'>{st.name}</a>") == (
+            0 if pages.needs_you(st) else 1
+        ), st.claim.id
+        assert body.count(f"<li class='ncard' id='need-{st.claim.id}'>") == (
+            1 if pages.needs_you(st) else 0
+        ), st.claim.id
+    assert re.search(r"<span class='tail'>[^<]* (is|are) above</span>", body)
     # contradicted claims stay open; only supported folds while claims wait
     con = body.split("<section class='group' id='con'>", 1)[1].split("</section>", 1)[0]
-    assert "<details class='fold'>" not in con
+    assert "<details" not in con
+    sup = body.split("<section class='group' id='sup'>", 1)[1].split("</section>", 1)[0]
+    assert "<details class='grp'><summary class='ghead'>" in sup
+    # the folded group's heading keeps its count and how the count splits in view
+    head = sup.split("</summary>", 1)[0]
+    assert f"<span class='count'>{tiles['Supported']}</span>" in head
+    assert f"<span class='basis'><span>{tiles['Supported']} expert-confirmed</span></span>" in head
 
 
 def test_case_page_counts_match_the_claims_tiles(app):
