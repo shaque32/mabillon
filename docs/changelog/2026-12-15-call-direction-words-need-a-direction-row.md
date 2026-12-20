@@ -171,7 +171,7 @@
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
-- Where: PR #312 (branch claude/project-thread-c8s1lx)
+- Where: main (#312, merged 2026-12-20)
 - Verified: in the cloud container, 2026-12-15.
   - New tests/test_call_direction_words.py: R009 with its exact words on case03 (the time check
     passes on the incoming Call Log!10, and the claim stays unproven); a direction-free control
@@ -293,18 +293,4 @@
 - Affects: capabilities (fewer code-checked call claims; none of the probed wordings passes
   wrongly, though reviews kept finding new ones through 162406d);
   customer-facing claims unchanged; no privacy or performance change.
-- Status doc: pending: in the assumption filler section, change "filler 22" to "filler 23" and
-  add "beside a call row with no caller row, words that say which way the call went keep a
-  core event (an expert carries the direction); beside such a row a call claim is
-  code-checked only in one of a closed list of direction-free sentence shapes
-  (`_DIRECTION_FREE_SHAPES_RE`), and any other sentence keeps a core event; only a closed list
-  of direction-free words may stand there (`_CALL_FREE_WORDS`), a word beside a side must be a
-  neutral link, and quoted words a row does not read keep a core event; in every claim, a
-  length unit with no number, a bare "second" and a span word (until, through, since) outside
-  the kept window are words no check reads". In "Merge gate (model-free, `make eval`)", after
-  the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
-  with no expert, report only (not gated); 0 false supported in each." In the "5. Assumptions"
-  row, replace "though added sentence punctuation (. , ; : ! ? or a lone dash or apostrophe)
-  does not (filler 22, #354)" with "though added sentence punctuation (. , ; : or a lone dash
-  or apostrophe) does not; a ? or ! inside the quote holds the claim (filler 22, #354; filler
-  23, #312)".
+- Status doc: applied 2026-12-20
