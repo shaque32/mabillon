@@ -72,6 +72,10 @@
   - Claude duet on 9d1718d (Blocking 1): a call-log row ("unknown") naming neither side
     now holds a caller result on a named app open; another named app's row still changes
     nothing. One test, failing on 9d1718d.
+  - Claude duet on 6fe478e (Blocking 1): on a phone with no confirmed owner, or one a third
+    person owns, a row that sets one side only and names only one party's accounts holds a
+    caller fail open and is cited; a row outside the window or with a third party on it
+    changes nothing. Two of the four tests fail on 6fe478e. Free replay (663 claims): 0 moves.
   - G1 replay (no model call, cloud container, 2026-12-16) on the Android 13 and iOS 15
     development runs, v5 and the X6 claim-extraction runs: 0 outcomes move, and 0 false
     supported or contradicted. Only the detail lines of iOS 15 B06 and B07 name the rows.
@@ -99,5 +103,5 @@
 - Status doc: pending: in "Other versions (main)", set the absence check to 1.2.1, the count
   check to 1.5.1 and the caller check to 1.0.1; in the "6. Checks" row of section 2 (Pipeline),
   add "a call row that names neither side holds an absence, an exact or at-most call count and
-  a caller open, and is cited; a call row that names only the phone's own side holds a caller
-  open".
+  a caller open, and is cited; a call row that names only the phone's own side, or on a phone
+  no party owns one that sets only one party's side, holds a caller open".

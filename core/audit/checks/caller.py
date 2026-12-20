@@ -43,15 +43,16 @@ class CallerCheck(TemplateCheck):
     direction 'unknown', a row whose parties sit on the wrong side for its direction, a call
     with no usable time, a phone with no one confirmed owner among the parties, calls both
     ways in the window, or a call on the phone in the window that names neither side or only
-    the phone's own side (it may be this call with its other side left off) leave it
-    inconclusive. A 'missed' row agrees with a claim that the other
-    side called and is never a fail on its own. The check speaks about the phone and its
-    accounts; whether a person placed the call by hand is a separate question.
+    the phone's own side, or, on a phone no party owns, sets only one party's side (it may be
+    this call with its other side left off) leave it inconclusive. A 'missed' row agrees with
+    a claim that the other side called and is never a fail on its own. The check speaks about
+    the phone and its accounts; whether a person placed the call by hand is a separate question.
     """
 
     name = "caller"
     # 1.0.1: a call that names neither side in the window holds it open (overseer, 2026-12-15),
-    # and so does a call that names only the phone's own side (import check, 2026-12-16).
+    # and so does a call that names only the phone's own side (import check, 2026-12-16), or,
+    # on a phone no party owns, only one party's side (Claude duet on 6fe478e).
     version = "1.0.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
