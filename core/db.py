@@ -29,6 +29,7 @@ __all__ = [
     "OperationalError",
     "apply_schema",
     "connect",
+    "ensure_side_tables",
     "is_encrypted",
     "upgrade_verdicts",
 ]
@@ -101,6 +102,25 @@ def _schema_table(name: str) -> str:
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     start = text.index(f"CREATE TABLE {name} (")
     return text[start : text.index("\n);", start) + 3]
+
+
+# Tables a case made before them lacks, where no row means the source did not say (schema
+# 0.10.0): a missing table reads the same as an empty one, so it is made, empty, from
+# core/schema.sql's own statement before anything writes to it or a bundle dumps it.
+SIDE_TABLES = ("message_services", "call_kinds")
+
+
+def ensure_side_tables(conn: sqlite3.Connection) -> list[str]:
+    """Make each of SIDE_TABLES the case lacks, empty, from core/schema.sql; returns those
+    made. A current case is left alone."""
+    made = []
+    for name in SIDE_TABLES:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone():
+            conn.execute(_schema_table(name))
+            made.append(name)
+    return made
 
 
 def upgrade_verdicts(conn: sqlite3.Connection) -> bool:
