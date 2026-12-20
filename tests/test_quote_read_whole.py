@@ -51,6 +51,15 @@ LONGER = {
     "ARROW": f'DIAZ texted ORLOV "{DIAZ_SMS} \u2192" {_AT}.',
     "LONGER_WORD": f'DIAZ texted ORLOV "same. bring them thursday" {_AT}.',
 }
+# A claim with no quote row: a call's time row alone (DIAZ's incoming Item 1 Call Log!10)
+CALL_AT = "at about 11:40 p.m. on March 9, 2026"
+CALL_ROW = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], channels=["call"],
+                 window={"as_written": CALL_AT, "start": "2026-03-09T23:32",
+                         "end": "2026-03-09T23:47", "zone": "phone"})]  # fmt: skip
+NO_QUOTE_ROW = {
+    "CALL_WORDS": f'ORLOV and DIAZ spoke by phone {CALL_AT}, "his call".',
+    "CALL_ARROW": f'ORLOV and DIAZ spoke by phone {CALL_AT}, "\u2192".',
+}
 EXACT = {
     "EXACT": f'DIAZ texted ORLOV "{DIAZ_SMS}" {_AT}.',
     "EXACT_COMMA": f'DIAZ texted ORLOV "{DIAZ_SMS}," {_AT}.',
@@ -68,7 +77,12 @@ def case03(tmp_path_factory):
         for line in (ROOT / "eval/gold/case03/gold.jsonl").read_text("utf-8").splitlines()
         if '"C04"' in line
     )
-    claims = {**LONGER, **EXACT}
+    claims = {
+        **LONGER,
+        **EXACT,
+        **NO_QUOTE_ROW,
+        "CALL_PLAIN": f"ORLOV and DIAZ spoke by phone {CALL_AT}.",
+    }
     gold = out / "gold.jsonl"
     gold.write_text(
         "".join(json.dumps({**c04, "claim_id": k, "text": v}) + "\n" for k, v in claims.items()),
@@ -109,6 +123,20 @@ def test_a_quote_longer_than_the_rows_read_holds_the_claim(case03, claim_id):
 def test_the_rows_exact_words_still_stand(case03, claim_id):
     # the control: the claim quotes only what the rows read, its own comma or full stop aside
     made, _, decision = _audit(case03, claim_id, SENDER_AND_TIME)
+    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
+    assert decision.verdict is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("claim_id", sorted(NO_QUOTE_ROW))
+def test_a_quote_no_row_reads_holds_a_claim_with_no_quote_row(case03, claim_id):
+    # claim-wide (overseer, 2026-12-20): SUPPORTED on main on the call's time row alone
+    made, _, decision = _audit(case03, claim_id, CALL_ROW)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_the_same_call_claim_with_no_quote_still_stands(case03):
+    made, _, decision = _audit(case03, "CALL_PLAIN", CALL_ROW)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
     assert decision.verdict is Verdict.SUPPORTED
 
