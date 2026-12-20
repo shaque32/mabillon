@@ -96,6 +96,7 @@ from core.zones import given_zones
 from ui import log_words
 from ui import records as screen_records
 from ui.css import PAGE_CSS
+from ui.icons import icon
 from ui.theme import FONT_CSS, MARK, THEME_CSS
 
 CONTEXT_WINDOW = 10  # messages either side: about 20 messages of context
@@ -176,9 +177,10 @@ class Page:
         wide: bool = False,
     ) -> str:
         who = (
-            f"<span class='who' title='Your name goes with every decision'>{e(self.expert)}</span>"
+            "<span class='who' title='Your name goes with every decision'>"
+            f"{icon('user')}{e(self.expert)}</span>"
             if self.expert
-            else "<a class='who' href='/'>Enter your name</a>"
+            else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
         flash = ""
         if self.flash:
@@ -189,13 +191,6 @@ class Page:
         groups = TAB_GROUPS if self.case_name is not None else []
         if self.many_cases and self.case_name is None:
             groups = [[("/cases", "Cases")]]
-        links = "<span class='sep' aria-hidden='true'></span>".join(
-            "".join(
-                f"<a href='{href}'{' class=on' if _tab(self.path) == href else ''}>{label}</a>"
-                for href, label in group
-            )
-            for group in groups
-        )
         case = ""
         if self.case_name is not None:  # the case's name; with a cases folder, a way back to it
             tag, href = (
@@ -212,7 +207,8 @@ class Page:
             "</head><body>"
             "<header class='top'><div class='bar'>"
             f"<a class='brand' href='{'/' if self.case_name is not None else '/cases'}'>"
-            f"{MARK}<span>Mabillon</span></a>{case}<div class='right'>"
+            f"{MARK}<span>Mabillon</span></a>{case}"
+            f"<nav class='tabs'>{_nav(groups, _tab(self.path))}</nav><div class='right'>"
             + (
                 "<a class='pill' href='/setup#cloud' title='One question at a time goes to "
                 "Anthropic'>Fast: Opus</a>"
@@ -221,9 +217,14 @@ class Page:
                 "On this computer</span>"
             )
             + who
-            + ("<a href='/account' class='help'>Account</a>" if self.account else "")
-            + "<a href='/help' class='help'>Help</a></div></div>"
-            f"<nav class='tabs'>{links}</nav></header>"
+            + (
+                f"<a href='/account' class='help{' on' if self.path == '/account' else ''}'>"
+                "Account</a>"
+                if self.account
+                else ""
+            )
+            + f"<a href='/help' class='help{' on' if self.path == '/help' else ''}'>Help</a>"
+            "</div></div></header>"
             f"<main{' class=wide' if wide else ''}>"
             f"{notice}{flash}{self.stand_in}{banner}{body}</main>"
             "</body></html>"
@@ -253,6 +254,8 @@ TAB_GROUPS = [
     ],
     [("/cases", "All cases")],  # switching case is the most common move between sessions
 ]
+# the pages on the top bar itself; every page, these included, is under More
+PRIMARY_TABS = ("/claims", "/report", "/setup")
 
 
 def _tab(path: str) -> str:
@@ -266,6 +269,47 @@ def _tab(path: str) -> str:
     if path == "/run":
         return "/setup"
     return path
+
+
+def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
+    """The top bar's page links. The pages used most (PRIMARY_TABS) sit on the bar; More holds
+    every page of the case, in its groups, so nothing is reachable only from the bar. More is a
+    <details> element: it opens with no script and from the keyboard, and the Mac window's
+    WebKit, which may not know the popover attribute, never shows it open by mistake.
+
+    The stylesheet (ui/theme.py) shows each page once: on a wide window the menu leaves out the
+    bar's own links (class pri); on a narrow one the bar keeps only More, and the menu shows them
+    all. More's button names the open page when that page is in the menu only (class on), and
+    on a narrow window when it is one of the bar's (class here)."""
+    tabs = [tab for group in groups for tab in group]
+    if len(tabs) < 2:  # no case is open: at most the one link to the cases
+        return "".join(
+            f"<a href='{href}'{' class=on' if current == href else ''}>{label}</a>"
+            for href, label in tabs
+        )
+    bar = "".join(
+        f"<a href='{href}'{' class=on' if current == href else ''}>{label}</a>"
+        for href, label in tabs
+        if href in PRIMARY_TABS
+    )
+
+    def item(href: str, label: str) -> str:
+        cls = [c for c, yes in (("pri", href in PRIMARY_TABS), ("on", current == href)) if yes]
+        attr = (
+            "" if not cls else f" class={cls[0]}" if len(cls) == 1 else f" class='{' '.join(cls)}'"
+        )
+        return f"<a href='{href}'{attr}>{label}</a>"
+
+    menu = "<span class='sep' aria-hidden='true'></span>".join(
+        "".join(item(href, label) for href, label in group) for group in groups
+    )
+    here = next((label for href, label in tabs if href == current), "")
+    state = "" if not here else " class=here" if current in PRIMARY_TABS else " class=on"
+    return (
+        f"{bar}<details class='navmore'><summary{state}><span class='lbl'>More</span>"
+        + (f"<span class='cur'>{here}</span>" if here else "")
+        + f"{icon('down')}</summary><div class='navmenu'>{menu}</div></details>"
+    )
 
 
 # ---------------------------------------------------------------- banners
