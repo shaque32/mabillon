@@ -14,12 +14,15 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
 5. bundle.json: what it says that follows from the tables (run, models, inputs, contents, the
    timeline settings the log records, log head) is recomputed and must match; METHOD.md must
    be the note it gives.
-6. Inputs: each import entry in the log names the file hash stored for that source; with
-   --inputs, files there are hashed and compared.
+6. Inputs: each import entry in the log names the file hash stored for that source, and each
+   source's rows are the ones its import.rows entry digested (core/ingest/rows_digest.py);
+   every stored time is written as Mabillon writes one; with --inputs, files there are hashed
+   and compared.
 7. Run and rows: the run's row is the one its pipeline.run entry recorded (run_sha256); the
    assumptions, check results, evidence items and AI reviews behind each verdict, the records
    they cite (with the rows shown beside them) and the model runs they name are the ones its
-   claim's audit-log entry recorded (pipeline.claim's rows_sha256).
+   claim's audit-log entry recorded (pipeline.claim's rows_sha256), and so is each claim's
+   progress row (progress_sha256).
 8. Labels: each evidence item's id still matches its content and it cites its record's source;
    its label is the model's answer as stored (tables/model_calls.jsonl), exactly or as the
    pipeline rewrites it, and its quote is found word for word in the record. Each AI review
@@ -42,7 +45,9 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    assumptions the testability step proposed and the expert's confirms of their failed checks,
    read as the audit read them), give every verdict exactly
    (verdict, basis, reasons, coverage, citations) at the logged time, and the expert's
-   confirmations and overrides in the log replay to the stored outcome.
+   confirmations and overrides in the log replay to the stored outcome. Verdict JSON is stored
+   exactly as written, and each pasted exhibit's excerpts and matches are what matching gives
+   again. NOT_BOUND lists what no check binds.
 12. Report: the report rendered from these tables is byte for byte the report in the bundle.
    A bundle exported with another report version names the commit to verify it with.
 """
@@ -89,12 +94,38 @@ from core.db import apply_schema
 from core.enrich.records import get_record
 from core.hypotheses import explain
 from core.identity import aliases, links
-from core.ingest import forwarded
+from core.ingest import forwarded, rows_digest
 from core.llm import cloud
 from core.report import html as report_html
+from core.restore import match as restore_match
+from core.restore import store
 from core.review import audit_log
 
 PASS, FAIL, NOTE = "pass", "fail", "note"
+
+# What a bundle holds that no check binds, with the reason. Every other field of every table is
+# bound: editing it, even with bundle.json's hashes rewritten, fails a check
+# (tests/test_bundle_fields.py edits each one). docs/bundle.md lists these too.
+NOT_BOUND: dict[str, str] = {
+    "translations": (
+        "no released step writes translations (core/audit/translation.py is not wired in); "
+        "retrieval reads them, and the evidence it found is bound by each claim's digests"
+    ),
+    "withheld.jsonl at_utc, actor, action": (
+        "a log entry a scoped bundle left out is kept in the hash chain by its hashes; its "
+        "payload is not in the bundle, so its time, actor and action are as the export listed "
+        "them (verify reports the bundle as partly verified)"
+    ),
+    "withheld.jsonl why": (
+        "which left-out part an evidence item belongs to (dismissed, irrelevant, history) is "
+        "checked only to name a part the bundle left out: the item itself is not in the bundle"
+    ),
+    "a government document read before documents were logged": (
+        "a source that holds only a document and its paragraphs, with no import in the log, "
+        "comes from a case made before the reader logged its import; its paragraphs are bound "
+        "only where a claim cites them (verify notes the source)"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -225,6 +256,9 @@ def _checks(
     known = export.withheld_known(withheld)
     _manifest(conn, zf, manifest, run, out, withheld)
     _inputs(conn, out, inputs_dir)
+    _import_rows(conn, out, withheld)
+    _times(conn, out)
+    _progress(conn, manifest, run, out)
     _rows(conn, run, out, known)
     _labels(conn, run, out, known)
     _ai_reviews(conn, out)
@@ -238,6 +272,8 @@ def _checks(
     _challenge(conn, run, manifest, out)
     _testability(conn, run, manifest, out)
     _verdicts(conn, run, out)
+    _verdict_json(conn, out)
+    _exhibits(conn, manifest, out, withheld)
     _report(conn, zf, manifest, out, withheld)
 
 
@@ -365,7 +401,7 @@ def _tables(zf: zipfile.ZipFile, manifest: dict[str, Any], out: _Out) -> sqlite3
                 out.add(FAIL, "tables", f"{name} is missing")
                 continue
             rows = []
-            for n, line in enumerate(zf.read(name).decode("utf-8").splitlines(), 1):
+            for n, line in enumerate(export.jsonl_lines(zf.read(name).decode("utf-8")), 1):
                 row = json.loads(line)
                 if not isinstance(row, dict) or sorted(row) != sorted(cols):
                     out.add(FAIL, "tables", f"{name} line {n} does not have the schema's columns")
@@ -409,6 +445,15 @@ def _withheld_line(w: Any) -> bool:
         return False
     if w.get("kind") in ("evidence", "model_call"):
         return isinstance(w.get("id"), str) and _hash(w.get("sha256"))
+    if w.get("kind") == "rows":  # an import's rows left out, by hash (import.rows)
+        hashes = w.get("sha256")
+        return (
+            isinstance(w.get("source_id"), str)
+            and w.get("table") in rows_digest.TABLES
+            and isinstance(hashes, list)
+            and bool(hashes)
+            and all(_hash(h) for h in hashes)
+        )
     if w.get("kind") == "audit_log":
         return (
             isinstance(w.get("seq"), int)
@@ -426,7 +471,9 @@ def _withheld(
     """withheld.jsonl: what a scoped bundle left out that the audit log names. A full bundle's
     is empty; a scoped one's names nothing the bundle also holds."""
     try:
-        lines = [json.loads(x) for x in zf.read(export.WITHHELD).decode("utf-8").splitlines()]
+        lines = [
+            json.loads(x) for x in export.jsonl_lines(zf.read(export.WITHHELD).decode("utf-8"))
+        ]
     except (ValueError, UnicodeDecodeError) as e:
         out.add(FAIL, "scope", f"{export.WITHHELD} cannot be read ({e})")
         return None
@@ -453,7 +500,9 @@ def _withheld(
     ):
         out.add(FAIL, "scope", "bundle.json's scope is neither full nor a scope Mabillon writes")
         return None
-    keys = [(w["kind"], w.get("id", w.get("seq"))) for w in lines]
+    keys = [
+        (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table")) for w in lines
+    ]
     if len(keys) != len(set(keys)):
         out.add(FAIL, "scope", f"{export.WITHHELD} lists the same item twice")
         return None
@@ -474,6 +523,20 @@ def _withheld(
                 out.add(FAIL, "scope", f"{kind} {key} is both left out and in the bundle")
                 return None
     left = [p for p in export.PARTS if p not in scope["included"]]
+    # Only the records part leaves an import's rows out, and only record rows: a rows line for
+    # a phone, the document or a record table while records are included hides an edit.
+    if any(
+        w["kind"] == "rows" and ("records" not in left or w["table"] not in export.WITHHELD_ROWS)
+        for w in lines
+    ):
+        out.add(FAIL, "scope", f"{export.WITHHELD} leaves out rows this scope ships whole")
+        return None
+    # An item's reason names a part the bundle left out. Which of those parts cannot be
+    # checked from the bundle (the item is not in it): NOT_BOUND lists it.
+    why_ok = {p for p in ("dismissed", "irrelevant", "history") if p in left}
+    if any(w["kind"] == "evidence" and w.get("why") not in why_ok for w in lines):
+        out.add(FAIL, "scope", f"{export.WITHHELD} gives a reason that is not a part left out")
+        return None
     n = {k: sum(w["kind"] == k for w in lines) for k in ("evidence", "model_call")}
     out.add(
         NOTE,
@@ -698,6 +761,190 @@ def _inputs(conn: sqlite3.Connection, out: _Out, inputs_dir: Path | None) -> Non
             + ", ".join(unchecked)
             + "; compare its hash with the original file (pass --inputs <folder>)",
         )
+
+
+_DOCUMENT_TABLES = frozenset({"sources", "govdocs", "govdoc_paragraphs"})
+
+
+def _import_rows(conn: sqlite3.Connection, out: _Out, withheld: list[dict[str, Any]]) -> None:
+    """Each source's rows (its own row, devices, accounts, threads, messages and recipients,
+    attachments, calls, contacts, locations, the document and its paragraphs) are the ones its
+    import logged a digest of (import.rows, core/ingest/rows_digest.py), recomputed from the
+    rows the bundle holds and the hashes withheld.jsonl lists for those a scope left out. A
+    source imported before the digest is noted, and so is a table or column added since."""
+    logged = rows_digest.logged([(act, p) for _s, _a, _c, act, p in _log(conn)])
+    left: dict[tuple[str, str], list[str]] = {
+        (w["source_id"], w["table"]): w["sha256"] for w in withheld if w["kind"] == "rows"
+    }
+    stored = [sid for (sid,) in conn.execute("SELECT id FROM sources ORDER BY rowid")]
+    bad = checked = 0
+    unlisted: set[str] = set()
+    for sid in stored:
+        if sid not in logged:  # imported before import digests: noted below
+            continue
+        tables = logged[sid].get("tables")
+        if not isinstance(tables, dict):
+            out.add(FAIL, "import rows", f"source {sid}: its import digest is malformed")
+            bad += 1
+            continue
+        for table in rows_digest.TABLES:
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            want = tables.get(table)
+            if want is None:  # a table added to the digest after this import
+                unlisted.add(table)
+                continue
+            cols = want.get("columns") if isinstance(want, dict) else None
+            if not isinstance(cols, list) or not set(cols) <= have:
+                out.add(FAIL, "import rows", f"source {sid}: its {table} digest is malformed")
+                bad += 1
+                continue
+            unlisted |= {f"{table}.{c}" for c in have - set(cols)}
+            hashes = [
+                *rows_digest.row_hashes(conn, table, sid, cols).values(),
+                *left.get((sid, table), []),
+            ]
+            if len(hashes) != want.get("rows") or rows_digest.combine(hashes) != want.get("sha256"):
+                out.add(
+                    FAIL,
+                    "import rows",
+                    f"source {sid}: its {table} rows are not the ones its import logged "
+                    f"({len(hashes)} rows held or listed, {want.get('rows')} logged)",
+                )
+                bad += 1
+            else:
+                checked += 1
+    for sid in sorted(set(logged) - set(stored)):
+        out.add(FAIL, "import rows", f"source {sid}: its rows are logged, but it is missing")
+        bad += 1
+    for sid, table in sorted(set(left) - {(s, t) for s in logged for t in rows_digest.TABLES}):
+        out.add(
+            FAIL,
+            "import rows",
+            f"{export.WITHHELD} lists {table} rows of source {sid}, which no import digest names",
+        )
+        bad += 1
+    # A source with no digest was imported before this release, so its import is logged
+    # ("import", or the screen's "case.import"). One with neither is made up after the fact,
+    # unless it is a government document read before documents were logged: a source holding
+    # nothing but its document and paragraphs (Grok on #299, rounds 1 and 2).
+    imported: set[str] = set()
+    for _s, _a, _c, act, p in _log(conn):
+        sid = p.get("source_id")
+        if act in ("import", "case.import") and isinstance(sid, str):
+            imported.add(sid)
+        elif act == "case.remove_file" and isinstance(sid, str):
+            imported.discard(sid)
+    documents = {
+        sid
+        for (sid,) in conn.execute("SELECT DISTINCT source_id FROM govdocs")
+        if not any(
+            rows_digest.has_rows(conn, table, sid)
+            for table in rows_digest.TABLES
+            if table not in _DOCUMENT_TABLES
+        )
+    }
+    for sid in stored:
+        if sid not in logged and sid not in imported and sid not in documents:
+            out.add(FAIL, "import rows", f"source {sid}: no import of it is in the log")
+            bad += 1
+    unbound = [sid for sid in stored if sid not in logged and (sid in imported or sid in documents)]
+    if unbound:
+        out.add(
+            NOTE,
+            "import rows",
+            f"{len(unbound)} sources were imported before import row digests ("
+            + ", ".join(unbound[:5])
+            + (" ..." if len(unbound) > 5 else "")
+            + "), so their devices, records and paragraphs are bound only where a verdict "
+            "cites them",
+        )
+    if unlisted:
+        out.add(
+            NOTE,
+            "import rows",
+            "tables or columns added after the import are not bound: "
+            + ", ".join(sorted(unlisted)),
+        )
+    if not bad and checked:
+        out.add(PASS, "import rows", f"{checked} source tables are the rows their import logged")
+
+
+_TIME_COLUMNS_SQL = (
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+)
+
+
+def _times(conn: sqlite3.Connection, out: _Out) -> None:
+    """Every stored UTC time is written exactly as Mabillon writes one (core/pipeline.py iso):
+    a check that compares parsed times would otherwise let its text change (Python reads any
+    character between the date and the time)."""
+    bad = 0
+    for (table,) in conn.execute(_TIME_COLUMNS_SQL).fetchall():
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[1].endswith("_utc")]
+        for col in cols:
+            for (v,) in conn.execute(f"SELECT {col} FROM {table} WHERE {col} IS NOT NULL"):  # noqa: S608
+                try:
+                    ok = isinstance(v, str) and pipeline.iso(_dt(v)) == v
+                except ValueError:
+                    ok = False
+                if not ok:
+                    out.add(
+                        FAIL,
+                        "times",
+                        f"{table}.{col}: {str(v)[:40]!r} is not a time Mabillon writes",
+                    )
+                    bad += 1
+                    break
+    if not bad:
+        out.add(PASS, "times", "every stored time is written as Mabillon writes it")
+
+
+def _progress(
+    conn: sqlite3.Connection, manifest: dict[str, Any], run: dict[str, Any], out: _Out
+) -> None:
+    """Each claim's run_claims row (state, counts, new model calls, start and finish) is the one
+    its pipeline.claim entry recorded (progress_sha256)."""
+    want = {
+        (p.get("run_id"), p.get("claim_id")): p["progress_sha256"]
+        for _s, _a, _c, act, p in _log(conn)
+        if act == pipeline.CLAIM_ACTION and isinstance(p.get("progress_sha256"), str)
+    }
+    rows = conn.execute(
+        "SELECT pipeline_run_id, claim_id FROM run_claims ORDER BY rowid"
+    ).fetchall()
+    bad = unbound = 0
+    for run_id, claim_id in rows:
+        sha = want.get((run_id, claim_id))
+        if sha is None:
+            unbound += 1
+        elif pipeline.progress_digest(conn, run_id, claim_id) != sha:
+            out.add(
+                FAIL,
+                "progress",
+                f"{claim_id} in {run_id}: its counts or times are not the ones its audit-log "
+                "entry recorded",
+            )
+            bad += 1
+    # A bundle without `history` leaves earlier audits' progress rows out; the exported
+    # audit's (and the one a verdict re-run took its evidence from) must all be there.
+    scope = manifest.get("scope")
+    history = not isinstance(scope, dict) or "history" in (scope.get("included") or [])
+    runs = {run["run_id"], run.get("evidence_from_run", run["run_id"])}
+    missing = {k for k in set(want) - {tuple(r) for r in rows} if history or k[0] in runs}
+    for run_id, claim_id in sorted(missing):
+        out.add(
+            FAIL, "progress", f"{claim_id} in {run_id}: logged, but its progress row is missing"
+        )
+        bad += 1
+    if unbound:
+        out.add(
+            NOTE,
+            "progress",
+            f"{unbound} claim progress rows (times, counts) have no logged digest: an audit "
+            "before this release, or a claim that failed",
+        )
+    if not bad and len(rows) > unbound:
+        out.add(PASS, "progress", f"{len(rows) - unbound} claim progress rows match the log")
 
 
 # ---------------------------------------------------------------- the run
@@ -1250,14 +1497,17 @@ def _identity(conn: sqlite3.Connection, out: _Out) -> None:
     state: dict[str, tuple[str, str | None, str | None, str | None]] = {}
     basis: dict[str, str] = {}
     person_names: dict[str, Any] = {}  # person id -> the name its logged action gave
+    person_by: dict[str, str] = {}  # person id -> the expert whose logged action wrote it
     for _s, at, actor, act, p in _log(conn):
         if act == "person.add":
             person_names[p.get("person_id")] = p.get("name")
+            person_by[str(p.get("person_id"))] = actor
         elif act == "stipulation.confirm" and str(p.get("stipulation_id", "")).startswith(
             "stip:device_owner:"
         ):
             device = str(p["stipulation_id"]).removeprefix("stip:device_owner:")
             person_names[f"person:{device}:owner"] = p.get("person")
+            person_by[f"person:{device}:owner"] = actor
         if act == links.PROPOSE_ACTION:
             for lid in p.get("added") or []:
                 state.setdefault(lid, ("proposed", None, None, None))
@@ -1279,6 +1529,12 @@ def _identity(conn: sqlite3.Connection, out: _Out) -> None:
         " FROM identity_links ORDER BY id"
     ).fetchall()
     names = dict(conn.execute("SELECT id, name FROM persons"))
+    for pid, by in conn.execute("SELECT id, created_by FROM persons ORDER BY id"):
+        if pid in person_by and by != person_by[pid]:
+            out.add(
+                FAIL, "identity links", f"{pid}: not added by the expert its logged action names"
+            )
+            bad += 1
     for pid in sorted({r[2] for r in stored if r[3] == "confirmed"}):
         if pid in person_names and names.get(pid) != person_names[pid]:
             out.add(FAIL, "identity links", f"{pid}: not the name the expert's logged action gave")
@@ -2005,6 +2261,123 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
     if not out.failed("verdicts"):
         extra = f"; {overridden} then set by the expert, as logged" if overridden else ""
         out.add(PASS, "verdicts", f"the rules give all {n} verdicts exactly{extra}")
+
+
+def _exhibits(
+    conn: sqlite3.Connection, manifest: dict[str, Any], out: _Out, withheld: list[dict[str, Any]]
+) -> None:
+    """Each pasted exhibit's excerpts and matches are what matching it gives again on the
+    bundle's messages (core/restore/store.py derived_rows), searched over the sources and with
+    the matcher version its latest exhibit_match entry logged. An exhibit matched before a
+    source was added or removed, or by another matcher, is noted; so is a bundle that left
+    messages out."""
+    if not store.has_restore_tables(conn):
+        return
+    exhibits = store.load_exhibits(conn)
+    if not exhibits:
+        return
+    # Matching reads every message, so a bundle that left messages out (withheld.jsonl lists
+    # them by hash; a source imported before import digests lists none) cannot re-derive them.
+    scope = manifest.get("scope")
+    undigested = set(r[0] for r in conn.execute("SELECT id FROM sources")) - set(
+        rows_digest.logged([(act, p) for _s, _a, _c, act, p in _log(conn)])
+    )
+    records_left = isinstance(scope, dict) and "records" not in (scope.get("included") or [])
+    if records_left and (
+        undigested or any(w["kind"] == "rows" and w["table"] == "messages" for w in withheld)
+    ):
+        out.add(
+            NOTE,
+            "exhibits",
+            f"{len(exhibits)} exhibits' matches are not re-derived: the bundle left messages out",
+        )
+        return
+    logged: dict[str, dict[str, Any]] = {}
+    for _s, _a, _c, act, p in _log(conn):
+        if act == "exhibit_match" and isinstance(p.get("exhibit_id"), str):
+            logged[p["exhibit_id"]] = p
+    index = restore_match.Index.from_db(conn)
+    _, now_ids = store.searched_statement(conn)
+    bad = stale = 0
+    for ex in exhibits:
+        held_exc = conn.execute(
+            "SELECT id, exhibit_id, seq, char_start, char_end, text, searched, source_ids_json,"
+            " matcher_version FROM exhibit_excerpts WHERE exhibit_id = ? ORDER BY seq",
+            (ex.id,),
+        ).fetchall()
+        held_m = conn.execute(
+            "SELECT m.id, m.excerpt_id, m.record_id, m.source_id, m.locator, m.method,"
+            " m.spans_json, m.excerpt_spans_json, m.matcher_version FROM exhibit_matches m"
+            " JOIN exhibit_excerpts x ON x.id = m.excerpt_id WHERE x.exhibit_id = ?",
+            (ex.id,),
+        ).fetchall()
+        entry = logged.get(ex.id) or {}
+        if any(
+            json.loads(e[7]) != entry.get("source_ids") or e[8] != entry.get("matcher_version")
+            for e in held_exc
+        ):
+            out.add(
+                FAIL,
+                "exhibits",
+                f"{ex.label}: its excerpts name other sources or another matcher than its "
+                "matching logged",
+            )
+            bad += 1
+            continue
+        if entry.get("matcher_version") != restore_match.MATCHER_VERSION or set(
+            entry.get("source_ids") or ()
+        ) != set(now_ids):
+            stale += 1
+            continue
+        excerpts, matches, _ids, _dropped = store.derived_rows(conn, ex, index)
+        if [tuple(e) for e in held_exc] != excerpts or sorted(map(tuple, held_m)) != sorted(
+            matches
+        ):
+            out.add(
+                FAIL,
+                "exhibits",
+                f"{ex.label}: its excerpts or matches are not what matching it gives again",
+            )
+            bad += 1
+    if stale:
+        out.add(
+            NOTE,
+            "exhibits",
+            f"{stale} exhibits were matched before a source was added or removed, or by another "
+            "matcher, so their matches are not re-derived",
+        )
+    if not bad and len(exhibits) > stale:
+        out.add(
+            PASS,
+            "exhibits",
+            f"{len(exhibits) - stale} exhibits' excerpts and matches are what matching gives again",
+        )
+
+
+_CITED_KEYS = {"evidence", "checks", "stipulations"}
+
+
+def _verdict_json(conn: sqlite3.Connection, out: _Out) -> None:
+    """Every verdict's reasons, coverage and citations are stored exactly as the pipeline
+    writes them (canonical JSON, the citations under their three keys only), so an edit that
+    keeps their meaning, or adds a key nothing reads, still fails."""
+    bad = 0
+    for vid, *cols in conn.execute(
+        "SELECT id, reasons_json, coverage_json, cited_json FROM verdicts ORDER BY rowid"
+    ):
+        try:
+            parsed = [json.loads(c) for c in cols]
+            ok = all(canonical_json(p) == c for p, c in zip(parsed, cols, strict=True))
+            ok = ok and isinstance(parsed[2], dict) and set(parsed[2]) == _CITED_KEYS
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            out.add(
+                FAIL, "verdicts", f"{vid}: its reasons, coverage or citations are not as written"
+            )
+            bad += 1
+    if not bad:
+        out.add(PASS, "verdicts", "every verdict's reasons, coverage and citations are as written")
 
 
 def _decided_at(log: list, run: dict[str, Any]) -> dict[str, str]:

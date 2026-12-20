@@ -23,9 +23,11 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, testability
 from core.audit.context import ContextLine, build_context
+from core.claims import guard as claim_guard
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
+    Claim,
     ClaimType,
     EvidenceItem,
     EvidenceStatus,
@@ -79,6 +81,7 @@ from core.review.status import (
     STALE,
     ClaimState,
     _agent,
+    _where,
     agent_fail_step,
     case_holdings,
     claim_name,
@@ -90,6 +93,7 @@ from core.review.status import (
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
 from core.zones import given_zones
+from ui import log_words
 from ui import records as screen_records
 from ui.css import PAGE_CSS
 from ui.theme import FONT_CSS, MARK, THEME_CSS
@@ -121,8 +125,12 @@ class Page:
         case_key: str = "",
         stand_in: str = "",
         account: bool = False,
+        changed: frozenset[str] = frozenset(),
     ):
         self.token = token
+        # claims whose verdict the re-run just before this page changed: their rows are marked
+        # once (ui/theme.py, .changed)
+        self.changed = changed
         self.account = account  # sign-in is on: the header links the Account page
         self.case_key = case_key  # names the open case in every form, so a stale tab's post
         # for another case is refused (ui/app.py, App._stale_case)
@@ -512,17 +520,36 @@ def _case_setup(conn: sqlite3.Connection) -> str:
 
 
 def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dict) -> str:
-    """The run, its versions, the audit log, flags and the files' hashes: the record behind the
-    verdicts, kept quiet."""
+    """The record behind the verdicts, kept quiet: one line (when the audit ran and how, the
+    rule version, the audit log's state, the flags), then the run id, the stored start time and
+    every version in a fold, and the files' hashes in another."""
     rows: list[tuple[str, str]] = []
+    line: list[str] = []
     if run is not None:
-        mode = (
-            f"verdict rules re-run after expert review, from {e(run['from_run'])}"
-            if run.get("mode") == "rules_only"
+        rerun = run.get("mode") == "rules_only"
+        how = (
+            "verdict rules re-run after expert review"
+            if rerun
             else "audit not finished, labeling incomplete"
             if run.get("partial")
             else "full audit"
         )
+        mode = f"{how}, from {e(run['from_run'])}" if rerun else how
+        started = screen_records.stamp(run["started_at_utc"])
+        ran = f"Audit run {started} ({how})"
+        if rerun:
+            # a re-run of the rules reuses an earlier audit's evidence: its own start is not
+            # when the case was audited (cases.audited_on), so the line gives both times
+            source = conn.execute(
+                "SELECT started_at_utc FROM pipeline_runs WHERE id = ?",
+                (run.get("evidence_from_run"),),
+            ).fetchone()
+            ran = f"Verdict rules re-run {started} after expert review"
+            if source is not None:
+                ran = (
+                    f"Audit run {screen_records.stamp(source[0])}, verdict rules re-run "
+                    f"{started} after expert review"
+                )
         rows += [
             (
                 "Latest run",
@@ -536,19 +563,23 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
                 f"check {e(quote_check_label(run))}, contracts {e(run['contracts_version'])}",
             ),
         ]
+        line += [ran, f"rule version {e(run['rule_version'])}"]
+    chain = "verified" if summary["chain_ok"] else "<strong>FAILED VERIFICATION</strong>"
     rows.append(
-        (
-            "Audit log",
-            f"<a href='/log'>{summary['entries']} entries</a>, hash chain "
-            f"{'verified' if summary['chain_ok'] else '<strong>FAILED VERIFICATION</strong>'}",
-        )
+        ("Audit log", f"<a href='/log'>{summary['entries']} entries</a>, hash chain {chain}")
     )
     active = F.active_flags(conn)
     rows.append(("Flags", f"<a href='/log#flags'>{len(active)}</a>"))
+    line += [
+        f"<a href='/log'>audit log</a> {chain}, {summary['entries']} entries",
+        f"<a href='/log#flags'>{len(active)} flag{'' if len(active) == 1 else 's'}</a>",
+    ]
     out = [
-        "<section class='ov-record'><h2 id='record'>Record</h2><dl class='record'>"
+        f"<section class='ov-record'><h2 id='record'>Record</h2><p class='rec-line'>"
+        f"{' · '.join(line)}</p><details class='custody'><summary>Record details (run, "
+        "versions)</summary><dl class='record'>"
         + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows)
-        + "</dl>"
+        + "</dl></details>"
     ]
     srcs = sources(conn)
     out.append(
@@ -557,10 +588,12 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
         "<th>Extraction</th><th>SHA-256</th><th>Tool</th><th>Imported (UTC)</th></tr></thead>"
     )
     for s in srcs:
+        # kind, coverage and extraction in the report's words, not the stored ids
         out.append(
-            f"<tr><td>{q(s[4])}<br><span class='mono'>{e(s[0])}</span></td><td>{e(s[1])}</td>"
-            f"<td>{e(s[2])}</td><td>{e(s[3])}</td><td class='mono'>{e(s[5])}</td>"
-            f"<td>{e(s[6])} {e(s[7])}</td><td>{e(s[8])}</td></tr>"
+            f"<tr><td>{q(s[4])}<br><span class='mono'>{e(s[0])}</span></td>"
+            f"<td>{e(SOURCE_KIND.get(s[1], s[1]))}</td><td>{e(COVERAGE.get(s[2], s[2]))}</td>"
+            f"<td>{e(EXTRACTION.get(s[3], s[3]))}</td><td class='mono'>{e(s[5])}</td>"
+            f"<td>{e(s[6])} {e(s[7])}</td><td>{screen_records.stamp(s[8])}</td></tr>"
         )
     out.append("</table></details>")
     if page.expert:
@@ -653,7 +686,7 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     for dev_id, label, model, source_id in devices:
         st = stips.get(dev_id)
         if st is not None and st.status == StipulationStatus.CONFIRMED:
-            by = e(st.decided_by.removeprefix("expert:"))
+            by = e(screen_records.by(st.decided_by))
             who = f"{q(st.statement)}<br><span class='muted'>Stipulated by {by}</span>"
             withdraw = page.form(
                 "/stipulation/withdraw",
@@ -819,13 +852,18 @@ def _ledger_anchor(claim_id: str) -> str:
     return "lg-" + urlquote(claim_id, safe="")
 
 
-def _ledger(states: list[ClaimState], current: str | None = None) -> str:
+def _ledger(
+    states: list[ClaimState], current: str | None = None, changed: frozenset[str] = frozenset()
+) -> str:
     """The claims beside a claim page: each claim's name and status, then its text."""
     rows = []
     for st in states:
         anchor = _ledger_anchor(st.claim.id)
+        cls = " class=on" if st.claim.id == current else ""
+        if st.claim.id in changed:  # its verdict changed in the re-run just before
+            cls = f" class='{'on ' if cls else ''}changed'"
         rows.append(
-            f"<li id='{e(anchor)}'{' class=on' if st.claim.id == current else ''}>"
+            f"<li id='{e(anchor)}'{cls}>"
             "<div class='row'><div class='head'><span class='meta'>"
             f"<a href='{e(link('/claim', id=st.claim.id))}#{e(anchor)}'>{e(st.name)}</a></span>"
             f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
@@ -879,7 +917,7 @@ def _verdict_group(st: ClaimState) -> str:
     return "unp"
 
 
-def _claim_row(st: ClaimState, group: str) -> str:
+def _claim_row(st: ClaimState, group: str, changed: bool = False) -> str:
     """One claim on the overview, laid out like the site's ledger: its name, the claim, its status
     at the right, then small lines saying where it is, the one thing it needs from the expert and
     the topics that leave it unproven. A status that repeats its group's heading word for word is
@@ -897,7 +935,7 @@ def _claim_row(st: ClaimState, group: str) -> str:
     same = group != "you" and st.label == dict(GROUPS)[group]
     pill = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
     return (
-        "<li><div class='row'><span class='cid'>"
+        f"<li{' class=changed' if changed else ''}><div class='row'><span class='cid'>"
         f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a></span>"
         f"<div class='text'>{q(st.claim.text)}</div>"
         # the heading says it on screen; the words stay for a screen reader and for tools
@@ -946,14 +984,22 @@ def _next_up(st: ClaimState) -> str:
     )
 
 
-def _group_rows(rows: list[ClaimState], g: str, folded: bool) -> str:
-    """A group's claims; settled groups fold while claims still wait on the expert."""
-    ul = f"<ul class='ledger'>{''.join(_claim_row(st, g) for st in rows)}</ul>"
+def _group_rows(
+    rows: list[ClaimState], g: str, folded: bool, changed: frozenset[str] = frozenset()
+) -> str:
+    """A group's claims; settled groups fold while claims still wait on the expert. A fold
+    holding a claim whose verdict the re-run just changed opens, so the change is in view."""
+    ul = (
+        "<ul class='ledger'>"
+        + "".join(_claim_row(st, g, st.claim.id in changed) for st in rows)
+        + "</ul>"
+    )
     if not folded:
         return ul
     n = len(rows)
     show = f"Show {n} claim{'s' if n != 1 else ''}"
-    return f"<details class='fold'><summary>{show}</summary>{ul}</details>"
+    opened = " open" if any(st.claim.id in changed for st in rows) else ""
+    return f"<details class='fold'{opened}><summary>{show}</summary>{ul}</details>"
 
 
 def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = None) -> str:
@@ -1011,7 +1057,7 @@ def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = N
             f"<section class='group' id='{g}'><div class='ghead'><h2>{e(title)}</h2>"
             + (f"<span class='muted'>{count}</span>" if count else "")
             + "</div>"
-            + _group_rows(rows, g, folded=folded)
+            + _group_rows(rows, g, folded=folded, changed=page.changed)
             + "</section>"
         )
     removed = [c for c in pipeline.load_claims(conn, include_removed=True) if c.status == "removed"]
@@ -1640,7 +1686,8 @@ def _flags_section(page: Page, items: list[F.Flag], back: str, run_id: str | Non
         rows.append(
             f"<li><strong>{e(F.KINDS[f.kind])}</strong>: "
             + _flag_target(f)
-            + f".{note} <span class='muted'>{e(f.actor)}, {e(f.at_utc)}"
+            + f".{note} <span class='muted'>{e(screen_records.by(f.actor))}, "
+            + screen_records.stamp(f.at_utc)
             + (", made on an earlier run" if f.at_flag.get("run_id") != run_id else "")
             + "</span>"
             + page.form(
@@ -1989,7 +2036,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
 
     out.append(_edit_claim_form(page, st, back))
     states = claim_states(conn)
-    side = f"<aside class='side'>{_ledger(states, c.id)}</aside>"
+    side = f"<aside class='side'>{_ledger(states, c.id, page.changed)}</aside>"
     # The run banner sits in the claim's column, so the ledger starts at the top of the page and
     # fits the window: its last rows, and the open claim's row pinned to its edge, stay on screen.
     main = run_banner(conn, page, back) + "".join(out)
@@ -2347,7 +2394,7 @@ def _agent_card(
         form = page.form("/testability/decide", fields + accept + reject, back=back, anchor="agent")
     else:
         action, actor = x.decided
-        who = e(actor.removeprefix("expert:"))
+        who = e(screen_records.by(actor))
         if action == testability.ACCEPT_ACTION:
             state = (
                 f"<p><strong>Accepted by {who}.</strong> The next audit tests the claim with "
@@ -2851,7 +2898,9 @@ FLAGS_EXPLAINED = (
 
 def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: bool = False) -> str:
     """The audit log, newest first. Page views (action `view`) are left out unless asked for;
-    the Activity page shows them with the expert's actions."""
+    the Activity page shows them with the expert's actions. Each entry reads as one sentence
+    (ui/log_words.py), its time to the second; the stored entry, which the hash chain covers,
+    is in the row's fold with its action id and its time in full."""
     summary = audit_log_summary(conn)
     views = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = ?", (VIEW,)).fetchone()[0]
     rows: Iterable[tuple] = conn.execute(
@@ -2918,22 +2967,23 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         "<h2>Entries</h2>",
         f"<div class='logbar'>{''.join(controls)}</div>",
         "<table class='logtable'><thead><tr><th>#</th><th>When (UTC)</th><th>Actor</th>"
-        "<th>Action</th><th>Details</th></tr></thead>",
+        "<th>What happened</th><th>Stored entry</th></tr></thead>",
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
         who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
+        # the sentence; where this screen has none for the action, its id and the start of
+        # the stored payload, as the page showed every entry before
+        said = log_words.say(action, payload) or (
+            f"<span class='mono'>{e(action)}</span> "
+            f"<span class='mono short'>{q(_short(payload, 120))}</span>"
+        )
         out.append(
-            f"<tr><td>{seq}</td><td class='when'>{e(at)}</td><td>{who}</td>"
-            f"<td>{e(action)}</td>"
-            f"<td class='payload'><span class='mono'>{q(_short(payload, 120))}</span>"
-            + (
-                "<details><summary>Full entry</summary>"
-                f"<div class='mono'>{q(payload)}</div></details>"
-                if len(payload) > 120
-                else ""
-            )
-            + "</td></tr>"
+            f"<tr><td>{seq}</td><td class='when'>{screen_records.stamp(at)}</td><td>{who}</td>"
+            f"<td>{said}</td>"
+            "<td class='payload'><details><summary>Full entry</summary>"
+            f"<div class='mono'>{e(action)} · {e(at)}</div>"
+            f"<div class='mono'>{q(payload)}</div></details></td></tr>"
         )
     out.append("</table>" + flags_overview(conn) + "</div>")
     return page.wrap("Audit log", "".join(out))
@@ -3012,8 +3062,8 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
             f"{'s' if total['sessions'] != 1 else ''}, by {e(', '.join(total['examiners']))}, "
-            f"from <span class='t'>{e(total['first_at'])}</span> to "
-            f"<span class='t'>{e(total['last_at'])}</span> (UTC)."
+            f"from {screen_records.stamp(total['first_at'])} to "
+            f"{screen_records.stamp(total['last_at'])}."
         )
     else:
         seen = "No page views are recorded for this case yet."
@@ -3052,8 +3102,8 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
             continue
         out.append(
             f"<tr><td><a href='{e(link('/activity', claim=cid))}'>{e(cid)}</a></td>"
-            f"<td>{a.opened}</td><td class='when'>{e(a.first_at or '')}</td>"
-            f"<td class='when'>{e(a.last_at or '')}</td>"
+            f"<td>{a.opened}</td><td class='when'>{screen_records.stamp(a.first_at)}</td>"
+            f"<td class='when'>{screen_records.stamp(a.last_at)}</td>"
             f"<td>{e(activity.time_on_pages(a))}</td>"
             f"<td>{len(a.evidence_opened)}</td><td>{e(activity.listed_count(a))}</td>"
             f"<td>{a.actions}</td></tr>"
@@ -3085,9 +3135,17 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     )
     for s in shown[cut:]:
         when = activity.duration(s.seconds, s.away) if s.is_view else ""
+        # a page by its name; an action as the Audit log says it, without the reason given
+        # (the log has it), or its id where it has no sentence
+        said = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
+        what = said or e(s.where)
+        # only a page view has a time on the page: an action's item takes that cell's room too
+        last = f"<td>{_step_item(s)}</td><td class='dur'>{e(when)}</td>"
+        if not s.is_view:
+            last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
-            f"<tr><td>{s.seq}</td><td class='when'>{e(s.at_utc)}</td><td>{e(s.examiner)}</td>"
-            f"<td>{e(s.where)}</td><td>{_step_item(s)}</td><td>{e(when)}</td></tr>"
+            f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
+            f"<td>{e(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -3384,6 +3442,7 @@ def setup_page(
     model_ok: bool | None = None,  # the last model check passed, failed, or none ran
     audited: str | None = None,  # the date of the last finished audit, if one finished
     backup_root: str | None = None,  # where a backup goes by default; None: no backup here
+    open_claims: bool = False,  # the request asked for the folded claims table open
 ) -> str:
     busy = job_kind is not None
     audit_busy = job_kind == "audit"
@@ -3560,7 +3619,24 @@ def setup_page(
                 anchor="claims",
             )
         )
-    if order or any(c.status.value == "removed" for c in claims.values()):
+    removed = [c for c in claims.values() if c.status.value == "removed"]
+    if order or removed:
+        waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
+        # After an audit with nothing left to decide, the table is reference: it folds. The
+        # screen runs no scripts and the server never sees a fragment, so a form in the table
+        # comes back with ?claims=1 and the table is drawn open again. That holds while a claim
+        # still waits too: deciding the last one folds the table, and the row must stay in view.
+        # While any job runs the page reloads itself, which would close a fold opened by hand,
+        # so the table stays in view then.
+        folded = audited is not None and not waiting and not busy
+        back = "/setup?claims=1" if audited is not None and not audit_busy else "/setup"
+        if folded:
+            n_c, n_r = len(order), len(removed)
+            said = f"{n_c} claim{'' if n_c == 1 else 's'}" + (f" and {n_r} removed" if n_r else "")
+            out.append(
+                f"<details class='fold' id='claims-table'{' open' if open_claims else ''}>"
+                f"<summary>{said}: reword, reorder or remove one</summary>"
+            )
         out.append(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
@@ -3576,28 +3652,45 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}</td>"
+                f"<td>{q(c.text)}{_claim_paragraph(conn, c)}</td>"
                 f"<td class='decide'>"
-                f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy)}</td></tr>"
+                f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, back)}"
+                "</td></tr>"
             )
         out.append("</table>")
-        waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
         if waiting and not audit_busy:
-            n_w = len(waiting)
+            n_held = sum(
+                claim_guard.names_no_record(claims[cid].text, claims[cid].claim_type)
+                for cid in waiting
+            )
+            n_w = len(waiting) - n_held
+            one = n_held == 1
+            held_note = (
+                f" {n_held} name{'s' if one else ''} no record of {'its' if one else 'their'} own"
+                f" and wait{'s' if one else ''} for you one by one, with"
+                f" {'its' if one else 'their'} paragraph open."
+                if n_held
+                else ""
+            )
             out.append(
                 page.form(
                     "/claims/accept_all",
                     f"<input type='hidden' name='claims' value='{e(','.join(waiting))}'>"
-                    "<div class='inline-actions'><button type='submit'>Accept all "
-                    f"{n_w} proposed claim{'s' if n_w != 1 else ''} as written</button>"
-                    "<span class='muted'>Read them first. Each acceptance is logged under your "
-                    "name.</span></div>",
+                    "<div class='inline-actions'>"
+                    + (
+                        "<button type='submit'>Accept all "
+                        f"{n_w} proposed claim{'s' if n_w != 1 else ''} as written</button>"
+                        if n_w
+                        else ""
+                    )
+                    + "<span class='muted'>"
+                    + ("Read them first. Each acceptance is logged under your name." if n_w else "")
+                    + f"{held_note if n_w else held_note.lstrip()}</span></div>",
                     "plain",
                     back="/setup",
                     anchor="claims",
                 )
             )
-        removed = [c for c in claims.values() if c.status.value == "removed"]
         if removed:
             out.append(
                 "<div class='removed'><p class='muted'>Removed, not audited.</p><ul>"
@@ -3613,7 +3706,7 @@ def setup_page(
                             "<button type='submit' name='status' value='accepted'>Put back"
                             "</button>",
                             "inline",
-                            "/setup",
+                            back,
                             "claims",
                         )
                     )
@@ -3622,6 +3715,8 @@ def setup_page(
                 )
                 + "</ul></div>"
             )
+        if folded:
+            out.append("</details>")
 
     if has_paras:
         out.append(_events_box(conn, page, audit_busy))
@@ -3854,7 +3949,7 @@ def cloud_section(
             anchor="cloud",
         ),
     ]
-    from core.llm.cloud import key_env_in_use, key_from_environment
+    from core.llm.cloud import NO_KEY, key_env_in_use, key_from_environment
 
     if key_problem is None and key_from_environment():
         out.append(
@@ -3873,25 +3968,39 @@ def cloud_section(
         out.append(
             "An Anthropic key is saved on this computer, not encrypted.</summary><p "
             "class='muted'>Every case without a key of its own uses it."
-            + (" Save a key below to seal one in this case instead." if encrypted else "")
+            + (
+                " To seal a key in this case instead, save it below for this case only."
+                if encrypted
+                else ""
+            )
             + "</p>"
         )
-    elif key_problem.startswith("no Anthropic key"):
+    elif key_problem.startswith(NO_KEY):
         out.append(
-            "No cloud key yet</summary><p class='muted'>Paste your firm's Anthropic key below.</p>"
+            "No cloud key yet</summary><p class='muted'>Paste the key Mabillon gave you below.</p>"
         )
     else:
         out.append(f"No usable cloud key</summary><p class='muted'>{e(key_problem)}.</p>")
     out.append(
         page.form(
             "/cloud/key",
-            "<div class='inline-actions'><input type='password' name='api_key' required "
-            "autocomplete='off' placeholder='sk-ant-...' aria-label='Your Anthropic API key'>"
-            f"<button type='submit'{off}>Save the key</button></div><p class='muted'>Your own "
-            "key, from your firm's Anthropic account (ask for zero data retention). In an "
-            "encrypted case it is saved in the case, encrypted with the case's key; otherwise only "
-            "on this "
-            "computer, readable by your user account. It is never shown again.</p>",
+            (
+                "<fieldset class='checks'><legend>Use it for</legend>"
+                "<label><input type='radio' name='scope' value='computer'"
+                f"{'' if key_from == 'case' else ' checked'}> Every case on this computer</label>"
+                "<label><input type='radio' name='scope' value='case'"
+                f"{' checked' if key_from == 'case' else ''}> Only this case, encrypted with the "
+                "case's key</label></fieldset>"
+                if encrypted
+                else ""
+            )
+            + "<div class='inline-actions'><input type='password' name='api_key' required "
+            "autocomplete='off' placeholder='sk-ant-...' aria-label='Cloud key'>"
+            f"<button type='submit'{off}>Save the key</button></div>"
+            "<p class='muted'>The key Mabillon gave you, or your firm's own key if its "
+            "Anthropic account has zero data retention in writing. For every case it is saved "
+            "on this computer, readable by your user account; for one encrypted case, inside "
+            "that case, encrypted. It is never shown again.</p>",
             back="/setup",
             anchor="cloud",
         )
@@ -4133,6 +4242,25 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool) -> str:
     return "".join(out) + "</details>"
 
 
+def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
+    """The paragraph a proposed claim was read from, folded under the claim's text, so the
+    examiner can see what the claim left out before accepting it (claim extraction check X6:
+    a claim right for its own words can be narrower than its paragraph). The text and place
+    are the claim page's own (`_where`). Open for a claim Accept all leaves to be decided one
+    by one; closed otherwise."""
+    if c.status.value != "proposed":
+        return ""
+    where, text = _where(conn, c.paragraph_id)
+    if not text:
+        return ""
+    held = claim_guard.names_no_record(c.text, c.claim_type)
+    return (
+        f"<details class='claim-para'{' open' if held else ''}>"
+        f"<summary>Paragraph as printed ({e(where)})</summary>"
+        f"<blockquote>{q(text)}</blockquote></details>"
+    )
+
+
 def _where_short(conn: sqlite3.Connection, paragraph_id: str) -> str:
     r = conn.execute(
         "SELECT page, para_no, label FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
@@ -4142,7 +4270,9 @@ def _where_short(conn: sqlite3.Connection, paragraph_id: str) -> str:
     return f"p. {r[0]}, para {r[2] if r[2] else '#' + str(r[1])}"
 
 
-def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -> str:
+def _claim_buttons(
+    page: Page, cid: str, status: str, text: str, locked: bool, back: str = "/setup"
+) -> str:
     """Accept, move up, move down and Remove sit on one row; Edit the wording opens below."""
     if locked:
         return "<span class='muted'>Locked while the audit runs.</span>"
@@ -4155,7 +4285,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
     return (
         "<div class='claim-actions'>"
         + (
-            page.form("/claim/edit", hidden + accept, "inline", "/setup", f"claim-{cid}")
+            page.form("/claim/edit", hidden + accept, "inline", back, f"claim-{cid}")
             if accept
             else ""
         )
@@ -4166,7 +4296,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             "<button type='submit' name='delta' value='1' aria-label='Move down' "
             "title='Move down'>↓</button>",
             "inline",
-            "/setup",
+            back,
             f"claim-{cid}",
         )
         # A removed claim leaves the table, so its form comes back to the section instead.
@@ -4174,7 +4304,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             "/claim/edit",
             hidden + "<button type='submit' name='status' value='removed'>Remove</button>",
             "inline",
-            "/setup",
+            back,
             "claims",
         )
         + "</div><details><summary>Edit the wording</summary>"
@@ -4183,7 +4313,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             hidden + "<input type='hidden' name='status' value='edited'>"
             f"<textarea name='text' rows='3' required>{e(text)}</textarea><br>"
             "<button type='submit'>Save</button>",
-            back="/setup",
+            back=back,
             anchor=f"claim-{cid}",
         )
         + "</details>"
@@ -4218,6 +4348,13 @@ def run_page(
                 f"<p><strong>Running: {getattr(job, 'done', 0)} of {getattr(job, 'total', 0)} "
                 f"claims finished.</strong> {e(getattr(job, 'message', ''))} {e(left)}</p>"
             )
+            total = int(getattr(job, "total", 0) or 0)
+            if total > 0:  # the same count as a bar; it moves on each refresh of this page
+                done = min(int(getattr(job, "done", 0) or 0), total)
+                out.append(
+                    f"<progress class='run' max='{total}' value='{done}' "
+                    f"aria-label='Claims finished'>{done} of {total}</progress>"
+                )
             hashed = getattr(job, "hashed", None)
             if hashed and getattr(job, "components", None) is None:
                 out.append(
@@ -4257,8 +4394,9 @@ def run_page(
             out.append("<p>No audit has run on this case. <a href='/setup'>Set up and run</a>.</p>")
         return page.wrap("Audit progress", "".join(out), refresh=5 if running else None)
     out.append(
-        f"<p>Run <span class='mono'>{e(run['id'])}</span>, started {e(run['started_at_utc'])}, "
-        f"status <strong>{e(run['status'])}</strong>."
+        f"<p>Audit started {screen_records.stamp(run['started_at_utc'])}, status "
+        f"<strong>{e(run['status'])}</strong>. <span class='muted'>Run "
+        f"<span class='mono'>{e(run['id'])}</span></span>"
         + (f" <span class='muted'>Note: {e(run['note'])}.</span>" if run.get("note") else "")
         + "</p>"
     )

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from core.contracts import CheckOutcome, CheckResult
+from core.contracts import CheckOutcome, CheckResult, Verdict
 from eval.rulepacks import carrier, check_layout, harness, reader
 from eval.rulepacks.carrier_claims import CLAIMS
 from eval.rulepacks.pack import Guard, RulePack, Signature, load
@@ -37,6 +37,29 @@ def test_the_reference_pack_passes_with_zero_false_supported(report: harness.Rep
     assert set(report.layouts) == {"carrier-a", "carrier-b"}
     for rows in report.layouts.values():
         assert len(rows) == len(CLAIMS) and all(r["expected"] == r["got"] for r in rows)
+
+
+def test_with_rule_3c_double_prime_a_true_claim_about_the_line_owner_waits_for_an_expert(
+    pack: RulePack,
+) -> None:
+    """The harness sets rule 3c'' aside (rules 0.8.0); the product does not. SUBJECT-1 holds the
+    TARGET LINE only by a phone-owner stipulation, so checks alone never carry these claims."""
+    loaded = carrier.load_case(pack, "carrier-a")
+    for claim in CLAIMS:
+        o = harness.decide(claim, loaded.conn, pack.guards, loaded.record_types, owner_rule=True)
+        assert o.got is not Verdict.SUPPORTED, claim.id
+        if claim.expected is Verdict.SUPPORTED:
+            assert any(r.startswith("Rule 3c'':") for r in o.reasons), claim.id
+
+
+def test_the_report_says_on_its_face_that_rule_3c_double_prime_was_set_aside(
+    report: harness.Report,
+) -> None:
+    n = sum(len(rows) for rows in report.layouts.values())
+    assert report.owner_rule == (
+        "rule 3c'' set aside (phone-owner stipulations left out of the verdict); with it, "
+        f"0 of {n} claim runs are Supported by code"
+    )
 
 
 def test_each_guard_blocks_the_traps_it_names(report: harness.Report) -> None:

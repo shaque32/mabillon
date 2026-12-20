@@ -46,8 +46,9 @@ from openpyxl import load_workbook
 
 from core.contracts import Fidelity, Source, SourceKind
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
+    _OWNER_RE,
     HEADER_SCAN_ROWS,
     Cell,
     Coverage,
@@ -75,8 +76,13 @@ from core.review import audit_log
 
 IMPORTER_NAME = "axiom"
 # 0.2.0: forwarded and quoted messages marked, copies imported. 0.2.1: records the format
-# check (core/ingest/tested.py).
-IMPORTER_VERSION = "0.2.1"
+# check (core/ingest/tested.py). 0.3.0: missed and declined incoming calls
+# (stated_call_direction). 0.3.1: logs import.rows, a digest of the rows it wrote
+# (core/ingest/rows_digest.py). 0.3.2: a call kind is skipped, and direction columns that
+# disagree leave a call with no direction. 0.3.3: shared mapper (cellebrite 0.4.3): a chat
+# member with the sender's identifier is never a receiver. 0.3.4: shared mapper (cellebrite
+# 0.4.4): the sides table, docs/ingest/sides.md.
+IMPORTER_VERSION = "0.3.4"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -579,9 +585,21 @@ class _HitRow(Row):
     """A Row whose parties are built from separate identifier and name fields."""
 
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
+    # each party field's cells as written (identifier, then name), so a recipient cell that
+    # names no party readable still reads as written (F1 of the scored import check)
+    written_cells: dict[str, str] = field(default_factory=dict)
 
     def parties(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
+
+    def written(self, f: str) -> bool:
+        return bool(self.party_lists.get(f)) or f in self.written_cells
+
+    def marked_owner(self, f: str) -> bool:
+        t = self.written_cells.get(f)
+        return any(p.owner for p in self.party_lists.get(f, [])) or (
+            t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
+        )
 
 
 def _parties(ident: Cell, name: Cell) -> list[Party]:
@@ -839,12 +857,16 @@ class _Mapper:
                 self._flag(artifact, tc, "carved", loc)
         values: dict[str, Cell] = {}
         parties: dict[str, list[Party]] = {}
+        written: dict[str, str] = {}
         attachments: list[str] = []
         if kind in (RecordKind.CHATS, RecordKind.SMS):
             senders = _parties(get("from_id"), get("from_name"))
             to = _parties(get("to_id"), get("to_name"))
             partner = _parties(get("partner_id"), get("partner_name"))
             parties = {"from": senders, "to": to}
+            to_cells = "\n".join(t for t in (text(get("to_id")), text(get("to_name"))) if t)
+            if to_cells:
+                written["to"] = to_cells
             if kind is RecordKind.CHATS:
                 parties["participants"] = partner
             else:
@@ -913,6 +935,7 @@ class _Mapper:
             {k: i for i, k in enumerate(values)},
             list(range(len(values), len(cells))),
             party_lists=parties,
+            written_cells=written,
         )
 
     def _forwarded(
@@ -1212,6 +1235,7 @@ class AxiomImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if rep.fmt == "xml" and sha256_file(path) != sha:
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "
@@ -1272,7 +1296,12 @@ def _attach_copies(w: _Writer, mp: _Mapper) -> None:
 
 def _table_dict(tc: TableCoverage, mp: _Mapper) -> dict[str, object]:
     d = tc.as_dict()
-    d["flag_counts"] = dict(mp.flag_counts.get(tc.name, {}))
+    counts = dict(mp.flag_counts.get(tc.name, {}))
+    # the shared mapper's own listings (a record whose sides disagree, a forwarded label):
+    # counted past the listed locators (Claude review on #325)
+    for reason, n in tc.flag_counts.items():
+        counts[reason] = max(counts.get(reason, 0), n)
+    d["flag_counts"] = counts
     return d
 
 

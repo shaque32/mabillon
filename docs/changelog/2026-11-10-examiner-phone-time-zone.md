@@ -21,7 +21,7 @@
   - Found on 2026-11-10: the public Android 12 and Android 13 Hickman packages
     (report.xml-only UFDRs) record no device zone, so the Android 12 shakedown tested 0 of 16
     claims.
-- Where: PR #253
+- Where: main (#253, merged 2026-11-10)
 - Verified: `tests/test_device_zone.py` covers:
   - no range is read before the zone is given, and every reader agrees after;
   - the newest entry wins, and an empty one clears;
@@ -39,5 +39,4 @@
   not check it against the records (for example, a phone that changed zones while travelling).
 - Affects: capabilities (timed claims on such phones can now be tested); customer-facing (a new
   setup step and a new Limitations line). No privacy, network or verdict-rule change.
-- Status doc: pending: under case setup, add "The examiner can give a phone's time zone when
-  its extraction records none (listed in Limitations as the examiner's statement)."
+- Status doc: applied 2026-12-17

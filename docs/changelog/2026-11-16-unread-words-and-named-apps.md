@@ -243,7 +243,7 @@
     review of that round: "sent texts" is read like "sent messages" (also where an account or a person's alias is
     shown as "Texts"), and a phone number joined
     to a name ("PETROV and +1 (212) 555-0122 wrote") is a second writer.
-- Where: PR #265 (after #263 and #264, both merged; main merged in, with #267, #268 and #270)
+- Where: main (#265, merged 2026-11-20)
 - Verified: new tests in `tests/test_assumption_filler.py` (plain claims get no event, twelve
   unread tails, a named app bound, an app or email the case lacks, seconds and lengths, six
   absence wordings, a plain-word app, short names and handles, texted on two apps, spans) and
@@ -285,11 +285,4 @@
 - Affects: verdicts (fewer code-checked SUPPORTED; claims naming an app the case lacks, or
   naming one kind of contact in an absence, go untested; counts over look-alike rows go
   inconclusive); customer-facing claims: none. No privacy or network change.
-- Status doc: pending: header "Other versions": filler 12, count 1.3.1 (this entry's 1.3.0 plus #264's 1.2.1 guard; it replaces #264's count 1.2.1), testability step 0.3.0. Section 2, step 5
-  (Assumptions): add "a communication, timing or count claim with words no check reads gets a
-  code-made event that only an expert can carry; a message row gets the app the claim names;
-  a row a check reads gets no minute range for a time stated to the second". Section on the count check: add "since
-  1.3.0, rows repeating another row's words within 2 seconds, on any app and from any sender,
-  make the count inconclusive when merging them could change the answer; since 1.3.1 they are
-  read over both sides before a count of one side's messages, and beside timed rows just
-  outside the window, which are never counted".
+- Status doc: applied 2026-12-17

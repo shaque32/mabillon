@@ -7,7 +7,7 @@
   over-broad guard), on a guard that blocks no trap or names a trap no claim has (rule-kill), or
   on a supported claim that survives mutation of its records. First step of
   `baker/plans/rule-drafting.md` (AI-drafted rule packs per evidence type).
-- Where: PR #260 (branch claude/project-thread-zweeky)
+- Where: main (#260, merged 2026-11-17)
 - Verified: `pytest tests/test_rulepacks.py` (26 tests) on the cloud container, 2026-11-15 and 2026-11-17.
   Harness on the reference pack: 10/10 claims as expected in both layouts, 0 false supported,
   each guard blocks its named traps, no insensitive supported claim. Reading a UTC or Central

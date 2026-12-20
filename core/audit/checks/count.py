@@ -54,10 +54,13 @@ def look_alikes_matter(n: int, twins: int, want: int, op: str) -> bool:
 
 
 def look_alike_groups(rows: list[Row]) -> list[list[Row]]:
-    """The rows that repeat one another's words (folded case and spaces, never empty), each
-    within TWIN_S seconds of the one before, in groups of two or more in time order: rows a
-    count may hold as one message. The rows chain on purpose: a group only holds a count open,
-    never passes or fails it, so a longer group errs toward the expert (CodeRabbit on #265).
+    """The rows that repeat one another's words (folded case and spaces), each within TWIN_S
+    seconds of the one before, in groups of two or more in time order: rows a count may hold
+    as one message. Rows with no words (a picture-only MMS, an attachment) repeat one another
+    too: one such message stored twice would otherwise count as two, and "at least 2" pass on
+    it (count 1.4.1, import check 2026-12-19). The rows chain on purpose: a group only holds a
+    count open, never passes or fails it, so a longer group errs toward the expert (CodeRabbit
+    on #265).
     The app, sender and direction are left out on purpose: one message's copies in two stores
     can carry different labels ("Native Messages" in one, a number written "9198887386" or no
     sender at all in the other, as on the Android 13 development phone), so a group may be one
@@ -66,8 +69,6 @@ def look_alike_groups(rows: list[Row]) -> list[list[Row]]:
     groups: list[list[Row]] = []
     for r in sorted((r for r in rows if r.ts_utc is not None), key=lambda r: r.ts_utc):
         words = " ".join((r.text or "").casefold().split())
-        if not words:
-            continue
         group = last.get(words)
         if group is not None and (r.ts_utc - group[-1].ts_utc).total_seconds() <= TWIN_S:
             group.append(r)  # rows are in time order, so the latest copy is the nearest
@@ -206,6 +207,7 @@ class CountCheck(TemplateCheck):
     # never counted (CodeRabbit on #265).
     # 1.4.0: a call on the phone that names only the other side is counted as a call with the
     # phone's owner (`owners_calls`), not left unplaced.
+    # 1.4.1 (main): rows with no words are held as look-alikes too.
     # 1.5.0 (contracts 0.10.0): a count on a phone message service ('imessage', 'sms') counts
     # the messages stored as that service, and a message that may be of it (no stored service,
     # or an SMS for an MMS) holds "exactly" and "at most" open; a count of calls keeps only the
@@ -461,9 +463,21 @@ class CountCheck(TemplateCheck):
         lo = n - twins
         twins_open = look_alikes_matter(n, twins, want, op)
         if twins:
+            # say why when rows with no words were read as repeats (count 1.4.1): an expert
+            # sees a picture or attachment alone stored twice, or two sent a second apart
+            wordless = any(
+                not (g[0].text or "").strip() for g in groups if any(x.id in mine_ids for x in g)
+            )
             lines.append(
                 f"{twins} of the counted messages repeat another one's words and time "
-                f"(within {TWIN_S} seconds), so the count may hold one message twice"
+                f"(within {TWIN_S} seconds)"
+                + (
+                    ", or have no words beside another row with none (a picture or attachment "
+                    "alone, which may be one message stored twice)"
+                    if wordless
+                    else ""
+                )
+                + ", so the count may hold one message twice"
                 + (
                     " or the other side's message"
                     if p.sent_by and twins > look_alike(counted)

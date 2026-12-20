@@ -86,11 +86,14 @@ the claim's results are rolled back and the run stops.
 
 ## 3. The expert gate
 
-Nothing is Supported on a model's label. Under rules 0.7.0 a claim becomes Supported when the
+Nothing is Supported on a model's label. Under rules 0.8.0 a claim becomes Supported when the
 examiner accepts its supporting evidence, when defense counsel does ("Supported (reviewed by
 counsel)", work product, never shown as confirmed), or, for communication, timing and count
 claims only, when every core assumption passed all its deterministic checks against the records
-("Supported by the records (code checks)", no model label and no reviewer). There, since rules
+("Supported by the records (code checks)", no model label and no reviewer). Since rules 0.8.0
+(rule 3c''), the checks alone never carry a claim whose core assumption names a person that a
+confirmed phone-owner stipulation covers: whose phone it is does not say who used it, so such a
+claim is Supported only once the examiner (or counsel) accepts its supporting record. There, since rules
 0.6.0, a model's "complicates" label does not block when all of these hold: nobody has reviewed
 it, it sits on a core time assumption whose checks all passed and named their records, every
 other "complicates" on that time that nobody dismissed is also unreviewed, the claim has a core

@@ -55,6 +55,7 @@ from core.audit.invariants import InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.claims import guard as claim_guard
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -266,6 +267,11 @@ class App:
             raise FileNotFoundError(f"no case database at {db_path}")
         self.home = None if db_path is not None else Path(home)  # type: ignore[arg-type]
         self.single = None if db_path is None else cases.Case(Path(db_path))
+        if self.home is not None:
+            # Cases and backups made before folders were owner-only, listed or not, in
+            # Mabillon's own ~/Mabillon/cases and ~/Mabillon/backups only.
+            cases.tighten_home(self.home)
+            backup.tighten_backups(cases.paths.user_folder(backup.BACKUPS_FOLDER))
         self.case: cases.Case | None = None
         self.recovery: tuple[Path, str] | None = None  # a recovery key to show once
         self.token = secrets.token_urlsafe(32)
@@ -275,6 +281,9 @@ class App:
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._added: str | None = None
+        # the claims whose verdict the last re-run changed, for the next page only, so their
+        # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
+        self._changed: tuple[str, frozenset[str]] | None = None
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
@@ -335,6 +344,12 @@ class App:
             raise
         finally:
             conn.close()
+        if (
+            self.home is not None
+            and cases.is_mabillons_own(self.home, "cases")
+            and case.folder.parent.resolve() == self.home.resolve()
+        ):  # a case made before folders were owner-only, in Mabillon's own folder only
+            cases.tighten_case_folder(case.folder)
         self.case = case
         self.last_check = None
 
@@ -509,10 +524,12 @@ class App:
             return
         # the card a conversation was opened from is the screen's way back, not part of the
         # view: it is neither stored nor counted as a field the page does not read
+        # the same holds for `claims` on Set up, which a form in the folded claims table comes
+        # back with so the table is drawn open: a view of /setup is stored as before
         query = {
             k: v
             for k, v in req.query.items()
-            if not (req.path == "/selection/context" and k == "from")
+            if (req.path, k) not in (("/selection/context", "from"), ("/setup", "claims"))
         }
         key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()
@@ -581,6 +598,12 @@ class App:
 
     def _page(self) -> pages.Page:
         flash, self.flash = self.flash, None
+        marked, self._changed = self._changed, None
+        changed = (
+            marked[1]
+            if marked is not None and self.case is not None and marked[0] == str(self.case.db)
+            else frozenset()
+        )
         notice, busy = "", False
         job = self._job()
         if job is not None and job.running:
@@ -606,6 +629,7 @@ class App:
             case_key="" if self.case is None else _case_key(self.case),
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
+            changed=changed,
         )
 
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:
@@ -613,7 +637,7 @@ class App:
         if p == "/cases":
             return self._cases()
         if p == "/setup":
-            return self._html(self._setup(conn))
+            return self._html(self._setup(conn, req.query.get("claims") == "1"))
         if p == "/run":
             return self._html(self._run(conn))
         page = self._page()
@@ -1020,8 +1044,10 @@ class App:
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits)."""
-        shown = [c for c in f.get("claims", "").split(",") if c]
+        proposed after the page was drawn was not read, so it waits), except a communication
+        or timing claim that names no record of its own (core/claims/guard.py), which waits to
+        be decided one by one."""
+        shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
             for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")
@@ -1029,15 +1055,30 @@ class App:
         }
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
+        held: list[str] = []  # name no record of their own (core/claims/guard.py): one by one
         for cid in shown:
-            if cid in still:
-                actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+            if cid not in still:
+                continue
+            text, kind = conn.execute(
+                "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
+            ).fetchone()
+            if claim_guard.names_no_record(text, kind):
+                held.append(cid)
+                continue
+            actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+        done = len(still) - len(held)
         left = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-        return f"Accepted {len(still)} claim{'s' if len(still) != 1 else ''} as written." + (
-            f" {left} more proposed since that page was drawn; decide on them below."
-            if left
-            else ""
-        )
+        out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
+        if held:
+            out += (
+                f" {len(held)} left for you to decide one by one:"
+                f" {', '.join(_named(conn, c) for c in held)}. Each has no quote, clock time,"
+                " telephone number, account or file name of its own to say which record it"
+                " means. Accept it as written, edit it, or remove it."
+            )
+        if (newer := left - len(held)) > 0:
+            out += f" {newer} more proposed since that page was drawn; decide on them below."
+        return out
 
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         cid = f.get("id", "").strip()
@@ -1353,7 +1394,7 @@ class App:
 
     # -- set up and run
 
-    def _setup(self, conn: sqlite3.Connection) -> str:
+    def _setup(self, conn: sqlite3.Connection, open_claims: bool = False) -> str:
         case = self._open()
         page = self._page()
         job = self._job()
@@ -1440,6 +1481,7 @@ class App:
             cloud_key=self._cloud_key_state(),
             cloud_key_from=self._cloud_key_source(),
             audited=_audited(conn),
+            open_claims=open_claims,
             backup_root=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
             model_ok=None
             if check is None or (job is not None and job.running and job.kind == "model_check")
@@ -1589,18 +1631,29 @@ class App:
         if len(key) < 20 or any(c.isspace() for c in key):
             raise ReviewError("that key is too short or has a space in it: paste the whole key")
         case_db = self.case.db if self.case is not None else None
+        # An encrypted case asks where the key goes; every case on this computer is the default,
+        # so a pilot examiner pastes the key Mabillon gave them once, not once per case. A case
+        # that already holds a sealed key keeps sealing unless "every case" is chosen, so a key
+        # replaced without a choice never moves out of the case's encryption.
+        sealed_now = self._cloud_key_source() == "case"
+        every_case = f.get("scope", "case" if sealed_now else "computer") == "computer"
         try:
-            where = cloud_llm.save_key(key, self.cloud_config, case_db=case_db)
+            where = cloud_llm.save_key(
+                key, self.cloud_config, case_db=case_db, every_case=every_case
+            )
         except cloud_llm.CloudConfigError as err:
             raise ReviewError(str(err)) from err
         if case_db is not None and where == encryption.secret_path(
             Path(case_db), cloud_llm.CASE_SECRET
         ):
             return (
-                "Saved your Anthropic key in this case, encrypted with the case's key: it can be"
-                " read only while the case is unlocked."
+                "Saved the key in this case only, encrypted with the case's key: it can be read"
+                " only while the case is unlocked."
             )
-        return "Saved your Anthropic key on this computer, readable by your user account only."
+        return (
+            "Saved the key on this computer, readable by your user account only. Every case"
+            " without a key of its own uses it."
+        )
 
     def _start_audit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         case = self._open()
@@ -1853,8 +1906,18 @@ class App:
         )
 
     def _redecide(self, conn: sqlite3.Connection) -> str:
+        before = _shown_verdicts(conn)
         result = redecide(conn, self.actor)
         msg = f"Verdicts re-run with the rules ({len(result.decisions)} claims)."
+        after = _shown_verdicts(conn)
+        # a claim the re-run left out (edited or added since the audit) was not decided again:
+        # its status moves to not audited, which is no verdict change
+        changed = (
+            frozenset(cid for cid, label in after.items() if before.get(cid) != label)
+            - set(result.skipped)
+            if before is not None and after is not None
+            else frozenset()
+        )
         if result.carried:
             n = len(result.carried)
             msg += f" Your verdict decision{'s' if n > 1 else ''} on {n} unchanged claim" + (
@@ -1869,6 +1932,14 @@ class App:
             )
         if result.skipped:
             msg += " Needs a full audit: " + ", ".join(claim_names(conn, result.skipped)) + "."
+        if changed - set(result.lapsed):  # in words too: the row's mark fades
+            msg += (
+                " Verdict changed on "
+                + ", ".join(claim_names(conn, sorted(changed - set(result.lapsed))))
+                + "."
+            )
+        if changed and self.case is not None:
+            self._changed = (str(self.case.db), changed)
         return msg
 
     # -- help and the bug report
@@ -2005,6 +2076,17 @@ class App:
         )
 
 
+def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
+    """Each claim's status as the screen shows it, to tell which ones a verdict re-run changed.
+    None when the statuses cannot be read (the stored verdicts the re-run repairs, or any other
+    error): nothing is marked then. The mark is best effort, so a failure here never blocks a
+    re-run or makes one that committed read as not run."""
+    try:
+        return {st.claim.id: st.label for st in claim_states_now(conn)}
+    except Exception:  # noqa: BLE001 - only the mark is lost
+        return None
+
+
 def _chain_problem(case: cases.Case) -> str | None:
     """Why this (unlocked) case cannot be opened for review, or None when its chain verifies."""
     try:
@@ -2093,8 +2175,11 @@ def _lock_state(case: cases.Case) -> str:
 
 def _drain(stream: BinaryIO, n: int) -> None:
     """Read and drop the rest of a refused upload so the browser sees the answer, not a reset."""
-    while n > 0:
-        chunk = stream.read(min(n, 1 << 20))
-        if not chunk:
-            return
-        n -= len(chunk)
+    try:
+        while n > 0:
+            chunk = stream.read(min(n, 1 << 20))
+            if not chunk:
+                return
+            n -= len(chunk)
+    except OSError:
+        return  # the browser stopped sending (TimeoutError included): the answer still goes

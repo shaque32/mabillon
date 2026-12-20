@@ -2,7 +2,7 @@
 # GitHub's zip, unzipped by macOS; "Install Mabillon.command" as docs/install-mac.md says; a second
 # run (the update path); a third over the folders the installer used when the product was called
 # Baker (the model and its setting are kept where they are); then both Desktop launchers and a headless-Chromium look at the start
-# screen and the demo case. The fresh Windows install is the smoke-test job in
+# screen and the demo case, and the first-case walk (packaging/first_case_ui.py) on the installed copy. The fresh Windows install is the smoke-test job in
 # windows-installer.yml.
 #
 # The real model is 9 GB, so this installs a 1 MB stub served from 127.0.0.1 through the same
@@ -152,6 +152,23 @@ jobs:
           python -m playwright install chromium
           python packaging/smoke_ui.py --serve http://127.0.0.1:8765 --demo http://127.0.0.1:8766 \
             --screenshots "$RUNNER_TEMP/ui"
+
+      # The first-case walk (first-case.yml) on the installed copy: its own Python, packages and
+      # files serve the real screen, with the model's answers scripted from the signed case01 key
+      # (eval/first_case_standin.py), so no model loads and nothing is sent.
+      - name: First case on the installed copy (headless Chromium, scripted model answers)
+        run: |
+          out="$RUNNER_TEMP/ui/first-case"
+          mkdir -p "$out"
+          (cd ~/Mabillon/app/baker && PATH="$PILOT_PATH" nohup ~/Mabillon/app/.venv/bin/python \
+            -m eval.first_case_standin --home "$RUNNER_TEMP/fc/cases" --inputs "$RUNNER_TEMP/fc/inputs" \
+            --port 8770 --cloud-pause-after 60 > "$out/standin.log" 2>&1 &)
+          status=0
+          python packaging/first_case_ui.py --base http://127.0.0.1:8770 \
+            --inputs "$RUNNER_TEMP/fc/inputs" --expect-pause --claims 20 --out "$out" || status=$?
+          pkill -f "eval.first_case_standin" || true
+          tail -n 40 "$out/standin.log"
+          exit "$status"
 
       # Safari is a pilot's default browser. Report only while the Safari behavior is measured.
       - name: Safari on the demo case, does an action land where it was taken

@@ -197,7 +197,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
         for ex, (found, total), stale in rows:
             out.append(
                 f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
-                f"<td class='n'>{found} of {total}</td><td class='meta'>{e(ex.added_by)}, "
+                f"<td class='n'>{found} of {total}</td>"
+                f"<td class='meta'>{e(screen_records.by(ex.added_by))}, "
                 f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
                 + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
                 + "</tr>"

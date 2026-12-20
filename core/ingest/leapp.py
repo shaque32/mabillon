@@ -83,7 +83,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -102,7 +102,7 @@ from core.contracts import (
     Timestamp,
 )
 from core.encryption import open_input
-from core.ingest import tested
+from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     Coverage,
@@ -118,8 +118,12 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
+from core.zones import same_clock
 
 IMPORTER_NAME = "leapp"
+# 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
+# 0.3.3: an ALEAPP phone whose zone tables recorded no zone takes it from Samsung Digital
+# Wellbeing's zone change log when that log names one zone only (ZONE_CHANGE_LOGS).
 # 0.4.0: each message's service and each call's kind, where the table states it (contracts and
 # schema 0.10.0).
 IMPORTER_VERSION = "0.4.0"
@@ -753,6 +757,9 @@ def _ident(v: object) -> str | None:
     return _ACCOUNT_PREFIX_RE.sub("", s).strip() or None if s else None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _time(v: object) -> Timestamp:
     """LEAPP's UTC epoch (seconds) as stored; anything else is kept raw with no time."""
     raw = _text(v)
@@ -762,9 +769,13 @@ def _time(v: object) -> Timestamp:
         sec = float(raw)
     except ValueError:
         return Timestamp(utc=None, offset_min=None, raw=raw)
+    # The epoch plus the seconds, not the platform's fromtimestamp: Windows refuses times before
+    # 1970 or after year 3000 that Linux and macOS read, so one file stored different rows on
+    # different systems. One rule everywhere: any time in datetime's range (years 1-9999),
+    # rounded to the microsecond as fromtimestamp rounds it.
     try:
-        utc = datetime.fromtimestamp(sec, tz=UTC)
-    except (OverflowError, OSError, ValueError):
+        utc = _EPOCH + timedelta(seconds=sec)
+    except (OverflowError, ValueError):  # outside years 1-9999, NaN or infinite
         return Timestamp(utc=None, offset_min=None, raw=raw)
     return Timestamp(utc=utc, offset_min=0, raw=f"{raw} (LEAPP UTC epoch)")
 
@@ -2013,6 +2024,14 @@ ZONE_SOURCES: dict[tuple[str, str], tuple[str, str] | tuple[str, str, str]] = {
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
     ("ALEAPP", "get_battery_usage_v9"): ("Timestamp", "Timezone"),
 }
+# A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
+# zone header). ALEAPP swellbeing.py at ed1b63d writes `samsung_wellbeing_timezone` ("Samsung
+# Digital Wellbeing - Timezone Changes") from dwbCommon.db's Logging rows for
+# UsageDataManager::timeZoneChanged(). Read only when ZONE_SOURCES recorded no zone value at all
+# (`_zone_from_change_log`).
+ZONE_CHANGE_LOGS: dict[tuple[str, str], tuple[str, str, str]] = {
+    ("ALEAPP", "samsung_wellbeing_timezone"): ("Timestamp", "Previous Timezone", "New Timezone"),
+}
 # Where LEAPP writes the phone's OS version: (tool, artifact) -> (property header, value header,
 # properties joined in order).
 OS_SOURCES: dict[tuple[str, str], tuple[str, str, tuple[str, ...]]] = {
@@ -2030,6 +2049,48 @@ def _zone(name: str | None) -> str | None:
     except (ZoneInfoNotFoundError, ValueError):
         return None
     return name
+
+
+def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
+    else None; what the logs read when they named a zone but set none, else None). A change log
+    names a zone it changed from and one it changed to, so it fails closed: no zone when no log
+    row is there, when any value in either column is missing or not a zone name `_zone` reads,
+    or when more than one zone appears across both columns. The second value says which (the
+    tables, every zone name read and how many values were not read), so the coverage line says
+    what was found instead of that nothing was; it never sets a zone."""
+    found: dict[str, Any] | None = None
+    names: set[str] = set()
+    not_read = 0
+    for art in lava.artifacts:
+        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if src is None:
+            continue
+        for _rowid, r in lava.rows(art):
+            for col in src[1:]:
+                name = _zone(_text(r.get(col)))
+                if name is None:
+                    not_read += 1
+                else:
+                    names.add(name)
+            when = _time(r.get(src[0])).utc
+            if found is None:
+                found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
+            found["rows"] += 1
+            if art.table not in found["tables"]:
+                found["tables"].append(art.table)
+            if when is not None:
+                w = _iso(when)
+                found["first"] = min(filter(None, (found["first"], w)))
+                found["last"] = max(filter(None, (found["last"], w)))
+    if found is None:
+        return None, None
+    if not_read or len(names) != 1:
+        log = {"tables": found["tables"], "rows": found["rows"], "zones": sorted(names),
+               "values_not_read": not_read}  # fmt: skip
+        return None, log
+    found["zone"] = next(iter(names))
+    return found, None
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2075,18 +2136,98 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    change_log: dict[str, Any] | None = None
+    if not zones and not invalid:
+        # no zone source recorded any value: a change log that names one zone only gives it
+        logged, change_log = _zone_from_change_log(lava)
+        if logged is not None:
+            zones[logged["zone"]] = logged
     found = sorted(zones)
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
-    return {
+    facts = {
         "timezone": found[0] if len(found) == 1 and not invalid else None,
         "zones_seen": [zones[n] for n in found],
         "zones_not_read": dict(invalid),
         "os_version": os_version,
         "os_version_table": os_from,
     }
+    if change_log is not None:
+        # a change log that named zones but set none, for the coverage line only: it is never
+        # in zones_seen, so _one_clock never reads it
+        facts["zone_change_log"] = change_log
+    return facts
+
+
+def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
+    """Set the zone of a phone that recorded several zone names when they are one clock over
+    its records: every name keeps the same UTC offset at every instant from the phone's earliest
+    dated record to its latest (messages, calls, locations and the zone rows themselves, a day
+    wider at each end), checked by core.zones.same_clock on offsets, not on which names this
+    tzdata build lists as links. Names that differ at any instant in that span, a zone value
+    this reader cannot read, or a phone with no dated record keep the zone unset, as before.
+
+    The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
+    a name with no dated row, sends it to the name first in alphabetical order). Every name stays in
+    zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
+    True when the zone was set."""
+    names = [z["zone"] for z in device["zones_seen"]]
+    if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
+        return False
+    ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
+    for table in _DATED_TABLES:
+        lo, hi = conn.execute(
+            f"SELECT MIN(ts_utc), MAX(ts_utc) FROM {table} WHERE source_id = ?",  # noqa: S608  (a fixed table name)
+            (source_id,),
+        ).fetchone()
+        ends += [w for w in (lo, hi) if w]
+    times = [t for t in (_parse_utc(w) for w in ends) if t is not None]
+    if not times:
+        return False
+    try:
+        first, last = min(times) - _DAY, max(times) + _DAY
+    except OverflowError:  # a record dated at the very edge of the calendar (year 1 or 9999)
+        return False
+    # a span over 100 years holds a bad time, not a span to read zones over: the zone stays
+    # unset, as before, and the check never walks centuries (Claude review on #297)
+    if last - first > _LONGEST_SPAN or not same_clock(names, first, last):
+        return False
+    # The name on the latest dated zone row, when every name has a dated row and one is
+    # latest; else the first name in alphabetical order. A name seen only undated (iOS's Last
+    # Bootstrap Timezone) may be the latest, so no name is called the last then (Claude review
+    # on #297).
+    by_name = sorted(device["zones_seen"], key=lambda z: z["zone"])
+    latest = max((z["last"] or "" for z in by_name), default="")
+    at_latest = [z for z in by_name if z["last"] == latest]
+    by_time = all(z["last"] for z in by_name) and len(at_latest) == 1
+    device["timezone"] = (at_latest[0] if by_time else by_name[0])["zone"]
+    device["same_clock"] = {
+        "names": sorted(names),
+        "first": _iso(first),
+        "last": _iso(last),
+        "chosen_by": "recorded_last" if by_time else "first_by_name",
+    }
+    return True
+
+
+_DAY = timedelta(days=1)
+# The longest span of dated records _one_clock reads zones over (since 1970 is 57 years).
+_LONGEST_SPAN = timedelta(days=100 * 366)
+# Every table in core/schema.sql with a record time (ts_utc). A check passes or fails only on a
+# stored record, so every record a check can cite lies inside the span (Grok review on #297);
+# tests/test_zone_same_clock.py fails if a table with ts_utc is added and not listed here.
+_DATED_TABLES = ("messages", "calls", "locations")
+
+
+def _parse_utc(text: str) -> datetime | None:
+    """A stored UTC time ('2024-03-01T15:00:00Z', fractions allowed), else None."""
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t.astimezone(UTC) if t.tzinfo else t.replace(tzinfo=UTC)
 
 
 # ---------------------------------------------------------------- importer
@@ -2333,6 +2474,10 @@ class LeappImporter:
                             f"{tc.rows_read} rows."
                         )
             w.flush()
+            if _one_clock(conn, src, device):
+                conn.execute(
+                    "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
+                )
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,
@@ -2386,6 +2531,7 @@ class LeappImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_input(path) != sha:
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "

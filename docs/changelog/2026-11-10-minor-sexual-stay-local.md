@@ -23,7 +23,7 @@
   extractions themselves and the case database never leave this computer."
   Arsh approved all six texts on 2026-11-10 19:12Z ("i approve the rest",
   plans/minor-sexual-stay-local.md).
-- Where: PR #256 (merges after #254)
+- Where: main (#256, merged 2026-11-10)
 - Verified: make check (see PR). New tests in `tests/test_cloud.py`: the attestation and box
   texts are pinned; a marked case stays local with the exact reason and keeps the words ticked;
   a case marked under the earlier box still stays local; a case attested before the new
@@ -38,10 +38,4 @@
   question for a lawyer; this is not legal advice.
 - Affects: privacy (fewer cases may use Fast), customer-facing claims (setup box, attestation,
   the security and privacy doc)
-- Status doc: pending: in section 4, "When Opus is used", replace "the case is not marked as
-  possibly containing CSAM" with "the case is not marked as concerning sexual material or
-  conduct involving a minor, or someone presented as one (CSAM, enticement, sextortion or
-  trafficking)"; in section 5, the "Plan C" bullet, replace "local mode stays for cases marked
-  as possibly containing CSAM and strict protective orders" with "local mode stays for cases
-  marked as concerning sexual material or conduct involving a minor, and for strict protective
-  orders".
+- Status doc: applied 2026-12-17

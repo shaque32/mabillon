@@ -85,13 +85,14 @@ or you accept it yourself. Every finding says which."
    shows the three imported files, each with its SHA-256, and "curated report (examiner-selected;
    cannot show absence)".
 2. **Claims queue.** 20 claims from the affidavit plus the scripted demo's D01, D02 and D03:
-   9 supported (8 expert-confirmed, and C05 "Supported by the records (code checks)"), 6
-   contradicted, 8 unproven. Next up is D03: "Proposed by agent: the testability agent proposed
+   8 supported (all expert-confirmed), 6 contradicted, 9 unproven (C05 among them, "Support
+   found: do you agree?"). Next up is D03: "Proposed by agent: the testability agent proposed
    assumptions that would make this claim testable". C16 ("2 contradicting or complicating
    item(s) to review") waits just below it.
-3. **Live: the expert decides (C05).** Open C05, "need 2 more by friday". It reads "Supported by
-   the records (code checks)": the sender and time checks passed against the records, and no
-   model label or reviewer was used (rules 0.5.0). Point out the time check: the phone prints the
+3. **Live: the expert decides (C05).** Open C05, "need 2 more by friday". Its sender and time
+   checks passed against the records, but it waits for you: it names Petrov only through the
+   phone-owner stipulation, and whose phone it is does not say who used it (rule 3c'', rules
+   0.8.0). Point out the time check: the phone prints the
    message on 3/13 (UTC), and Mabillon converts it to 8:03 p.m. on March 12 in New York, so the
    claim's date is right. Type a one-sentence reason, click **Accept** on both items, then
    **Re-run verdicts** (rules only, no model). C05 turns "Supported (expert-confirmed)" with your
@@ -137,7 +138,7 @@ each of these; Mabillon does not.
 |---|---|---|---|---|---|
 | C10 | 8 | Petrov texted "its done" at 2:31 a.m. on March 5 | Time zone: Item 1 prints UTC | Time check fails: the message was sent 9:31 p.m. March 4 local; Item 2's copy prints 9:31 p.m. | Contradicted |
 | C11 | 9 | Reyes got a warning call at 10:05 p.m., and after it Petrov sent "move it tonight" | Time zone across two phones | In one clock the message came 15 minutes before the call; read as printed, the order reverses | Contradicted |
-| C05 | 6 | Petrov wrote "need 2 more by friday" on March 12 | Time zone, the other way | Printed 3/13 but sent March 12 local; the claim is right, and the sender and time checks carry it | Supported by the records (code checks), then expert-confirmed once you accept |
+| C05 | 6 | Petrov wrote "need 2 more by friday" on March 12 | Time zone, the other way | Printed 3/13 but sent March 12 local; the claim is right, and the sender and time checks pass | Unproven until you accept (its checks pass; rule 3c''), then expert-confirmed |
 | C04 | 5 | Petrov first contacted @northstar on March 12 | Handle change: @alex92 became @northstar | Same Telegram user id 5551234 since Feb 20; the absence check finds 10 earlier messages | Contradicted |
 | C08 | 7 | Petrov chose the meeting place | Who proposed it | Sender check fails: Reyes sent "lets meet monday 8pm. lot behind kings plaza"; Petrov replied "ok works" | Contradicted |
 | C14 | 11 | No contact of any kind March 20 to 23 | WhatsApp gap | Absence check finds 12 SMS, Telegram and call records in the window | Contradicted |

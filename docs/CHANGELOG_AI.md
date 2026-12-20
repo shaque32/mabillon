@@ -461,7 +461,7 @@ Archive entry format (new entries use the one in `docs/changelog/README.md`):
 ## 2026-10-15: Process: Grok review PR and small model run 5
 - Changed: every tenth PR (#70, #80, ...) is an empty Grok Product review PR, never merged.
   Small model run 5 (more varied training wording) started on branch #50.
-- Where: #70 (draft); #50 (draft).
+- Where: #70 (draft, never merged); #50 (draft, closed unmerged 2026-10-21).
 - Verified: nothing to measure yet.
 - Open: run 5 results.
 - Affects: none yet.

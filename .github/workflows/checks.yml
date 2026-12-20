@@ -17,20 +17,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The tests run in parts at once, split by test file (tools/pytest_shard.py): 2 on Ubuntu, 4 on
+  # Windows. One Windows run of the whole suite took 29 to 42 minutes by 2026-12-15 (about 5,800
+  # tests), and main must be green before the next merge (docs/MERGING.md), so that run set the
+  # pace of every merge. Lint and the eval gate run once per OS, in part 1. The last job,
+  # make-check-all, checks that the parts together ran every collected test exactly once and
+  # that each part passed; it is the one result to read.
   make-check:
     # A pull request from a branch of this repository is already checked by its push.
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository
+    name: make-check (${{ matrix.os }}, part ${{ matrix.part }} of ${{ matrix.of }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, part: 1, of: 2 }
+          - { os: ubuntu-latest, part: 2, of: 2 }
+          - { os: windows-latest, part: 1, of: 4 }
+          - { os: windows-latest, part: 2, of: 4 }
+          - { os: windows-latest, part: 3, of: 4 }
+          - { os: windows-latest, part: 4, of: 4 }
     runs-on: ${{ matrix.os }}
-    # Passing Windows runs of the same tree took 14 to 26 minutes (2026-10-21), and two runs of
-    # main 355d2fb hit 30 with no test failing, so 30 left no headroom. The steps below print
-    # each step's time and the slowest tests, so the cause can be fixed rather than waited out.
-    timeout-minutes: 45
+    # The whole suite in one Windows job took 29 to 42 minutes by 2026-12-15 (limit 75, #313). A
+    # part took 7 to 15 minutes on this split's first runs; 30 leaves room for a slow runner and
+    # still stops a hung test early.
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -60,15 +73,72 @@ jobs:
         if: runner.os == 'Windows'
         run: command -v make || choco install make --no-progress -y
 
+      # The cloud extra too, so the tests that drive the real Anthropic SDK (on a stand-in
+      # transport, no network) run here rather than skip: its logging and certificate settings
+      # are part of the privacy promise (tests/test_privacy_leaks.py).
       - name: Install
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev,cloud]"
 
-      # make check = lint, test, eval; run as three steps so each step's time shows in the log.
+      # make check = lint, test, eval; run as separate steps so each step's time shows in the log.
       - name: Lint (make lint)
+        if: matrix.part == 1
         run: make lint PY=python
 
-      - name: Tests (make test), with the 40 slowest listed
-        run: make test PY=python PYTEST_ARGS=--durations=40
+      - name: Tests (make test), part ${{ matrix.part }} of ${{ matrix.of }}, with the 40 slowest listed
+        run: >-
+          make test PY=python
+          PYTEST_ARGS="--durations=40 -p tools.pytest_shard --shard ${{ matrix.part }}/${{ matrix.of }}
+          --shard-out build/test-shard/${{ runner.os }}-${{ matrix.part }}.json"
 
       - name: Eval gate (make eval)
+        if: matrix.part == 1
         run: make eval PY=python
+
+      # What this part collected, kept and ran, for make-check-all. Kept even when a test failed.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-shard-${{ runner.os }}-${{ matrix.part }}
+          path: build/test-shard/
+          retention-days: 7
+          if-no-files-found: warn
+
+  make-check-all:
+    # Same condition as make-check, so both are skipped together on a pull_request run.
+    if: >-
+      !cancelled() && (
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    name: make-check (all parts, every test once)
+    needs: make-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: test-shard-*
+          path: build/test-shard
+
+      # Fails on a missing part, a part that collected a different suite, a test run twice or
+      # in no part, or a part whose pytest did not pass. Prints each part's size and seconds.
+      - name: The parts together ran every collected test exactly once
+        run: python3 tools/pytest_shard.py check build/test-shard --expect Linux=2 --expect Windows=4
+
+      # Seconds per test file on Windows, to refresh tools/test_shard_weights.json when the parts
+      # drift apart (the table only balances them; it never decides what runs). Printed in the
+      # log as well as uploaded, so it can be copied without downloading the artifact.
+      - name: Windows time table
+        run: |
+          python3 tools/pytest_shard.py weights build/test-shard --platform Windows > test_shard_weights.json
+          cat test_shard_weights.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-shard-weights
+          path: test_shard_weights.json
+          retention-days: 7
+
+      - name: Every part passed
+        run: test "${{ needs.make-check.result }}" = success

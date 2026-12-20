@@ -1403,7 +1403,11 @@ def test_hiding_an_item_a_verdict_rests_on_fails(scoped, tmp_path):
         ),
         f"{export.TABLES}audit_log.jsonl": _lines(lambda rs: [r for r in rs if r not in decided]),
         export.WITHHELD: _lines(
-            lambda rs: [*rs, {"kind": "evidence", "id": eid, "sha256": sha}, *stubs]
+            lambda rs: [
+                *rs,
+                {"kind": "evidence", "id": eid, "why": "dismissed", "sha256": sha},
+                *stubs,
+            ]
         ),
     }
     findings = verify_bundle(_rewrite_many(path, tmp_path / "b.zip", edits))
@@ -1478,7 +1482,7 @@ def test_a_run_records_the_pipeline_version_that_writes_digests(hosted):
     from core import pipeline
 
     conn, path = hosted
-    assert pipeline.PIPELINE_VERSION == "0.2.0"
+    assert pipeline.PIPELINE_VERSION == "0.2.1"
     stored = {v for (v,) in conn.execute("SELECT baker_version FROM pipeline_runs")}
     assert stored == {pipeline.PIPELINE_VERSION}
     manifest = json.loads(zipfile.ZipFile(path).read(export.MANIFEST))

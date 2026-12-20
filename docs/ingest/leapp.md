@@ -1,6 +1,6 @@
 # iLEAPP and ALEAPP import (unverified)
 
-Importer: `core/ingest/leapp.py` (`LeappImporter`, importer `leapp` 0.3.0). It implements
+Importer: `core/ingest/leapp.py` (`LeappImporter`, importer `leapp` 0.3.1). It implements
 `EvidenceImporter` and writes the same canonical rows as the other importers, through the same
 writer (`_Writer` in `core/ingest/cellebrite_common.py`), so retrieval, checks, rules, the review
 screen and the report work unchanged. `core/ingest/pick.py` chooses it for a `.zip` that holds a
@@ -307,6 +307,12 @@ milliseconds are dropped), so each time is stored as UTC with offset 0, and the 
 marked `(LEAPP UTC epoch)`, is the raw value. A timing claim closer than a second needs the
 phone's own value, from the source path LEAPP names.
 
+The epoch is read as 1970-01-01 UTC plus its seconds (importer 0.3.1), never through the
+platform's `fromtimestamp`, which on Windows refuses times before 1970 or after year 3000 that
+Linux and macOS read. Any time in years 1-9999 is stored, rounded to the microsecond, on every
+system; a value outside that range, NaN or infinite keeps its raw text and no time. Times in
+ordinary ranges are stored exactly as before.
+
 ## The phone's time zone and OS
 
 `devices.timezone` is the IANA zone the phone's own tables recorded: iLEAPP's `powerlogTimeZone`
@@ -323,6 +329,42 @@ another zone before that span still gets the one zone, and a weekday or local-ti
 an earlier record may be read in the wrong zone; the expert can set the zone. The coverage record keeps every zone seen,
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
+
+Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
+output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's
+`swellbeing.py` at ed1b63d: Timestamp, Previous Timezone, New Timezone, from dwbCommon.db) can
+give the zone. A change log names the zone it changed from and the zone it changed to, so it
+fails closed: the zone is set only when every value in both columns, over every row, is a zone
+name the standard library knows and they are all one zone. An empty log, a missing or unknown
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
+reads the log, and the log never joins the several-names check below. When it gives the zone,
+`zones_seen` holds its one entry (rows, first and last time, table).
+
+Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
+when the names are one clock over its records: every name has the same UTC offset at every
+instant from the phone's earliest dated record to its latest (messages, calls, locations and the
+zone rows themselves), widened by a day at each end (`core.zones.same_clock`, called from
+`leapp._one_clock`). It compares offsets, at both ends, every hour and at the exact second of
+every offset change found between hours; it does not ask whether this tzdata build lists one
+name as a link to another. So `Asia/Calcutta` and `Asia/Kolkata` are one clock, and so are
+`America/New_York` and `America/Toronto` over 2020-2024 (both follow the same daylight-time rules
+since 1976), but not over 1974, when the US kept daylight time in winter and Ontario did not.
+`America/New_York` and `America/Chicago` never are. A change that a zone makes and undoes within
+one hour is not looked for; no zone has done that. The zone stored is the name the phone recorded
+last (its latest dated zone row; a tie, or a name with only undated rows such as iOS's Last
+Bootstrap Timezone, sends it to the first name in alphabetical order), never a name it did not
+record. A span over 100 years (a record with a bad date) or one at the calendar's edge sets no
+zone. `leapp.device.same_clock` keeps the names, the span and
+how the name was chosen, and the coverage page shows an info item naming every name
+(`leapp_timezone_same_clock`). A zone value this reader cannot read, or a phone with no dated
+record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a
+phone in that zone, and a zone given for it may be any of its names.
+
+UFDR and Cellebrite Excel give one device zone field, so a phone cannot record two names there;
+nothing changed for them.
 
 `devices.os_version` is iLEAPP's `last_build` ProductName and ProductVersion ("iPhone OS
 15.3.1") or ALEAPP's `usagestatsVersion` Android Version ("Android 13").

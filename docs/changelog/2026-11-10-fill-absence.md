@@ -28,7 +28,7 @@
   - Review fix (Greptile on #255): a model channel the claim names only inside the phone's name
     ("Phone" in "the TARGET PHONE") is dropped, so the claim's open scope is read and contact on
     another app is not missed.
-- Where: PR #255
+- Where: main (#255, merged 2026-11-10)
 - Verified: `tests/test_fill_absence.py`, 23 tests on synthetic case01, and the existing filler
   and check tests. Replay of stored model answers from two practice phones (no model call), 2026-11-10: per-claim results are in the validation fix-round notes in project files, not in the repo. `make check` on the merged branch: see the PR.
 - Open: The phone's side is a person id (the owner), so the text names that person where the
@@ -39,10 +39,4 @@
 - Affects: capabilities (more no-contact claims tested); verdicts (a check can now fail, so the
   verdict is contradicted, on claims that were untested; a party with no account on a named app
   can no longer pass)
-- Status doc: pending: section 2, step 5 (Assumptions): after "open no-contact ranges (...) to
-  the extraction's first or last dated record", add "; a no-contact claim between one phone and
-  one other party reads the phone as its own accounts, through its exact owner by confirmed
-  stipulation, with the other party read from the claim's words (a number on every app the
-  claim leaves open, an address only on an app it names), and refuses otherwise". Section 2,
-  step 6 (Checks): add "the absence check is inconclusive, never a pass, when a party holds no
-  account on an app the claim names".
+- Status doc: applied 2026-12-17

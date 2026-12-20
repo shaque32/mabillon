@@ -45,9 +45,10 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
+    PHONE_TEXT_APPS,
     Cell,
     Coverage,
     DateOrder,
@@ -61,16 +62,31 @@ from core.ingest.cellebrite_common import (
     _messages,
     _slug,
     _Writer,
+    apply_deferred_owner_marks,
     coverage_payload,
     is_forwarded_label,
+    message_sides_disagree,
     norm,
     parse_time,
+    party_key,
+    settle_owner_directions,
+    stash_owner_pending,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
 
 IMPORTER_NAME = "ufdr"
-IMPORTER_VERSION = "0.3.2"  # 0.3.2: records the format check (core/ingest/tested.py)
+# 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
+# missed (cellebrite 0.4.0); a message held twice (the same message id, or Google Messages' copy
+# of a message-store row) is imported once, and one that may be held twice is flagged (_Copy).
+# 0.4.1: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py). 0.4.2:
+# call kinds skipped and disagreeing direction columns read as no direction (shared mapper).
+# 0.4.3: a To naming only the owner, with no identifier, stores no receivers instead of the chat's
+# other members, and a chat member with the sender's identifier is never a receiver (shared
+# mapper; F1 and F2 of the scored import check). 0.4.4: shared mapper (cellebrite 0.4.4): the
+# sides table, docs/ingest/sides.md; the record's own and its chat's owner marks on the sender
+# are read together (sender_owner).
+IMPORTER_VERSION = "0.4.4"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -145,16 +161,18 @@ ATT_HASH_FIELDS = ("sha256", "sha-256", "hash")
 # listed in coverage as a field Mabillon does not read.
 _KNOWN = {
     "Chat": {
-        *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS, "source", "participants", "messages",
-        "starttime", "lastactivity", "account", "chattype", "photos", "isrelated",
+        *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS, "source", "serviceidentifier", "participants",
+        "messages", "starttime", "lastactivity", "account", "chattype", "photos", "isrelated",
     },
     "message": {
-        *TS_FIELDS, *BODY_FIELDS, "source", "from", "to", "parties", "participants", "status",
+        *TS_FIELDS, *BODY_FIELDS, "source", "serviceidentifier", "from", "to", "parties",
+        "participants", "status",
         "direction", "folder", "attachments", "attachment", "dateread", "datedelivered",
         "label", "position", "identifier", "smsc", "messagetype", "type", "subject",
     },
     "Call": {
-        *CALL_TS_FIELDS, "source", "parties", "from", "to", "duration", "direction", "type",
+        *CALL_TS_FIELDS, "source", "serviceidentifier", "parties", "from", "to", "duration",
+        "direction", "type",
         "status", "videocall", "account", "countrycode", "networkcode", "networkname",
     },
     "Contact": {"name", "source", "entries", "account", "group", "notes", "photos", "type"},
@@ -195,6 +213,7 @@ META_KEYS: dict[str, tuple[str, ...]] = {
 
 _TIMESPAN_RE = re.compile(r"^(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$")
 _TRUE = {"true", "1", "yes"}
+_FALSE = {"false", "0", "no"}
 PICTURE_TYPE_RE = re.compile(r"picture|photo", re.IGNORECASE)
 
 
@@ -651,9 +670,17 @@ class _ModelRow(Row):
     """A Row whose parties come from Party models, not from a text cell."""
 
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
+    # party fields the record writes, readable or not (a To that is only the owner's mark)
+    written_parties: frozenset[str] = frozenset()
 
     def parties(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
+
+    def written(self, f: str) -> bool:
+        return bool(self.party_lists.get(f)) or f in self.written_parties
+
+    def marked_owner(self, f: str) -> bool:
+        return f"{f}:owner" in self.written_parties
 
 
 def _row(
@@ -661,6 +688,7 @@ def _row(
     values: dict[str, Cell],
     parties: dict[str, list[Party]],
     attachments: list[str] | None = None,
+    written: frozenset[str] = frozenset(),
 ) -> _ModelRow:
     cells: list[Cell] = [*values.values(), *(attachments or [])]
     return _ModelRow(
@@ -669,7 +697,103 @@ def _row(
         {k: i for i, k in enumerate(values)},
         list(range(len(values), len(cells))),
         party_lists=parties,
+        written_parties=written,
     )
+
+
+_RECEIVER_ROLES = ("to", "cc", "bcc")
+
+
+def _sender_owner(
+    m: _Model, chat: _Model | None, senders: list[Party], app: str, *own: str
+) -> str | None:
+    """What the record says about whether its sender is the phone's owner
+    (docs/ingest/sides.md): the IsPhoneOwner marks on the sender's identifier (compared as
+    party_key compares two parties of one record in `app`) across the message's own parties
+    (`own` party fields) and its chat's members: "both" when marked true and false (a TikTok
+    message on the public Android 13 phone: its From says false, its chat says true), "yes" or
+    "no" when marked one way; with no mark on the sender, "other" when another identifier there is
+    marked as the owner's (a received Line message on the public Android 12 phone whose Status
+    says Sent), but not on the phone's own messaging (PHONE_TEXT_APPS), where one owner writes
+    from two ids; else None."""
+    said: set[bool] = set()
+    # the sender's own entries say it even when they name no one by an identifier (a From of
+    # only the owner's mark, or a name); with a sender named by an identifier, a From naming
+    # another identifier is not the sender's (its mark is another id's, below), nor is a From
+    # naming none beside other Froms (Claude review on #325: a second From marked the owner's
+    # made the first From's message outgoing)
+    roled = [y for y in m.models(*own) if (y.text("role") or "").lower() == "from"]
+    froms = list({id(y): y for y in m.models("from") + roled}.values())
+    first = senders[0] if senders else None
+    for x in froms:
+        ident = x.text("identifier")
+        if len(froms) > 1 and first is not None:
+            # several Froms: only the sender's own (by identifier, or by name when the sender
+            # has none) says it (Claude review on #325, rounds 2 and 7)
+            if first.identifier is not None:
+                if ident is None or party_key(ident, app) != party_key(first.identifier, app):
+                    continue
+            elif ident is not None or x.text("name") != first.name:
+                continue
+        mark = (x.text("isphoneowner") or "").lower()
+        if mark in _TRUE:
+            said.add(True)
+        elif mark in _FALSE:
+            said.add(False)
+    models = m.models(*own) + (chat.models("participants") if chat else [])
+    if not senders or senders[0].identifier is None:
+        if said:
+            return "both" if said == {True, False} else ("yes" if True in said else "no")
+        # a sender named only by name, with no mark, beside an identifier marked the owner's:
+        # "other" as for a sender with an identifier (Claude review on #325)
+        other = senders and any(
+            x.text("identifier") is not None and (x.text("isphoneowner") or "").lower() in _TRUE
+            for x in models
+        )
+        return "other" if other and (app or "").strip().lower() not in PHONE_TEXT_APPS else None
+    key = party_key(senders[0].identifier, app)
+    other_owner = False
+    for x in models:
+        mark = (x.text("isphoneowner") or "").lower()
+        ident = x.text("identifier")
+        if ident is None or party_key(ident, app) != key:
+            other_owner = other_owner or (ident is not None and mark in _TRUE)
+            continue
+        if mark in _TRUE:
+            said.add(True)
+        elif mark in _FALSE:
+            said.add(False)
+    if said == {True, False}:
+        return "both"
+    if said:
+        return "yes" if True in said else "no"
+    # another id marked as the owner's: "other", an inference that only makes a stated Sent
+    # disagree (row M4), never a direction; not on the phone's own messaging, where the owner
+    # writes from a number and an Apple ID e-mail alike (Claude review on #325)
+    if other_owner and (app or "").strip().lower() not in PHONE_TEXT_APPS:
+        return "other"
+    return None
+
+
+def _owner_named(m: _Model, chat: _Model | None, *own: str) -> bool:
+    """Whether the record's own parties or its chat's members mark anyone as the phone's owner:
+    the owner is then identified for this record, so a party marked false is not the owner's
+    (row M12 of docs/ingest/sides.md). A tool may write false on every party it has not
+    identified (overseer on #325)."""
+    models = m.models(*own) + (chat.models("participants") if chat else [])
+    return any((x.text("isphoneowner") or "").lower() in _TRUE for x in models)
+
+
+def _to_written(m: _Model, *roled_in: str) -> frozenset[str]:
+    """{"to"} when the record has a To party, or a party in `roled_in` with a receiver's role,
+    even one that names no one (only the owner's mark): its receivers are then stated, never the
+    chat's members. Also "to:owner" when such a party carries the owner's mark."""
+    written = m.models("to") + [x for x in m.models(*roled_in)
+                                if (x.text("role") or "").lower() in _RECEIVER_ROLES]  # fmt: skip
+    if not written:
+        return frozenset()
+    marked = any((x.text("isphoneowner") or "").lower() in _TRUE for x in written)
+    return frozenset({"to", "to:owner"}) if marked else frozenset({"to"})
 
 
 def _party(m: _Model) -> Party | None:
@@ -678,12 +802,9 @@ def _party(m: _Model) -> Party | None:
     if ident is None and name is None:
         return None
     role = (m.text("role") or "").lower()
-    return Party(
-        ident,
-        name,
-        (m.text("isphoneowner") or "").lower() in _TRUE,
-        role if role in ("from", "to") else None,
-    )
+    mark = (m.text("isphoneowner") or "").lower()
+    return Party(ident, name, mark in _TRUE, role if role in ("from", "to") else None,
+                 not_owner=mark in _FALSE)  # fmt: skip
 
 
 def _parties(models: list[_Model]) -> Iterator[tuple[Party, str]]:
@@ -723,6 +844,12 @@ class _StreamWriter(_Writer):
         self.new_threads: list[str] = []
         self.att_meta: dict[str, tuple[str | None, str | None]] = {}  # att id -> (mime, sha)
         self.totals: Counter[str] = Counter()
+        # display names first seen while mapping one message that may be dropped as a copy
+        self.names_journal: list[tuple[str, str]] | None = None
+
+    def name_added(self, aid: str, name: str) -> None:
+        if self.names_journal is not None:
+            self.names_journal.append((aid, name))
 
     def account(self, app: str, party: Party, locator: str, scope: str) -> str:
         known = len(self.accounts)
@@ -772,6 +899,7 @@ class _StreamWriter(_Writer):
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
             self.messages,
         )
+        stash_owner_pending(self)  # memory follows one batch (settled in flush)
         before = c.total_changes
         c.executemany(
             "INSERT OR IGNORE INTO message_recipients (message_id, account_id) VALUES (?, ?)",
@@ -813,7 +941,10 @@ class _StreamWriter(_Writer):
         return loc, self.dev, app, title
 
     def flush(self) -> None:
+        apply_deferred_owner_marks(self)  # row M2: before the accounts' owner marks are written
         self.write_pending()
+        # every record read: messages the phone's own accounts settle are decided again
+        self.totals["message_recipients"] += settle_owner_directions(self)
         multi = [a for a, names in self.account_names.items() if len(names) > 1]
         if multi:
             self.cov.counters["accounts_with_multiple_display_names"] = len(multi)
@@ -1012,6 +1143,9 @@ class UfdrImporter:
         w = _StreamWriter(conn, src, dev, cov)
         pkg = _Package(z, report)
         rd = _RecordMapper(w, pkg, tables, tctx, scan.tagged_paths, scan.tagged_conflicts)
+        w.flag_hook = rd._flag  # the shared mapper's listings, as the reader's own
+        w.lists_message_sides = True
+        w.keeps_copy_sig = True
         if scan.tagged_conflicts:
             cov.counters["tagged_file_ids_repeated"] = len(scan.tagged_conflicts)
         with conn:
@@ -1057,6 +1191,7 @@ class UfdrImporter:
                 hashing = _HashingReader(f)
                 reader.read(hashing)
             rd.finish_related()
+            rd.finish_held_twice()
             w.flush()
             chat_read = tables["Chat"].rows_read if "Chat" in tables else 0
             if not scan.chat_messages == reader.chat_messages == chat_read:
@@ -1109,6 +1244,9 @@ class UfdrImporter:
                     "model_counts": dict(sorted(scan.counts.items())),
                     "deleted_state_values": dict(sorted(rd.deleted_states.items())),
                     "related_copies_by_type": dict(sorted(rd.related_counts.items())),
+                    # every message not imported because it is held twice: its locator -> the
+                    # locator of the message imported (uncapped; ufdr-check verifies each)
+                    "held_twice": dict(rd.held_twice),
                 },
             )
             forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
@@ -1126,6 +1264,7 @@ class UfdrImporter:
             )
             audit_log.append(conn, source.imported_at_utc, "system", "import", payload)
             audit_log.append(conn, source.imported_at_utc, "system", tested.ACTION, check.payload())
+            rows_digest.log(conn, source.imported_at_utc, source.id)  # after the last write
             if sha256_file(path) != sha:  # the package changed while it was read: store nothing
                 raise ValueError(
                     f"{path.name} changed while Mabillon read it; nothing was imported. Nothing "
@@ -1159,6 +1298,204 @@ def _scan(z: zipfile.ZipFile, report: zipfile.ZipInfo) -> _Scan:
 
 
 # ---------------------------------------------------------------- models -> canonical rows
+
+
+# A message held twice in one package (found on the public Reader 7.48 test phones, 2026-12-15):
+# - the same message id twice: iOS 15 writes each iMessage and SMS in two chats with the same
+#   GUID; Android 13 writes some Google Messages rows twice with the same content:// id;
+# - Google Messages' copy of a row in Android's message store: an Identifier
+#   'content://sms/N' or 'content://mms/N' names the store's row N (an MMS store row's
+#   Identifier is N; an SMS store row has none, so it is matched by its words).
+# The later one is imported only when it says what the earlier one says (_Copy.same_as); one
+# that may be the same message but differs is imported and flagged, so a count over it stays
+# open (count check: numbered copies).
+_GUID_RE = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+_STORE_ROW_RE = re.compile(r"content://(sms|mms)/(\d+)")
+COPY_WITHIN_S = 2  # seconds: as LEAPP matches Google Messages copies (core/ingest/leapp.py)
+
+
+@dataclass(slots=True)
+class _Copy:
+    """What a message says, as imported, for matching a later copy of it."""
+
+    mid: str
+    locator: str
+    sender: str | None
+    direction: str
+    ts: datetime | None
+    body: bytes  # blake2b of the body as imported
+    # each attachment as imported: (file name, MIME type, SHA-256 of the file found), sorted
+    attachments: tuple[tuple[str, str | None, str | None], ...]
+    recipients: frozenset[str]
+    state: str | None  # deleted state as written, lower case
+    # forwarded, carrying an embedded message, recovered by carving or decoded with less than
+    # high confidence: never dropped as a copy, since the kept row would not show it
+    marked: bool
+    mirror: bool  # Google Messages' copy (content:// id), not the message store's row
+    thread: str = ""
+    matched: bool = False  # a store row and its Google Messages copy pair once
+    # what the record states about its sides (sender and receivers as written, the direction
+    # its columns state and whether only Status states it, owner marks, whether it contradicts
+    # itself), for a message stored with no side or waiting on the owner's accounts: two such
+    # copies are compared on it instead of the stored sides (Claude review on #325)
+    written: tuple[object, ...] | None = None
+    others: frozenset[str] = frozenset()  # a top-level SMS's role-less parties (copy_others)
+
+    def same_as(self, o: _Copy) -> bool:
+        """Whether `o` says exactly what this message says, record state included (an unknown
+        state matches only an unknown one): only then is it dropped as a copy."""
+        mixed = (self.written is None) != (o.written is None)
+        both = self.written is not None and o.written is not None
+        return (
+            self.others == o.others  # role-less parties differ: listed at most, never dropped
+            and not (self.marked or o.marked)
+            and self.state == o.state
+            and self.same_words(o)
+            and (not mixed or self._same_stored(o))
+            # both wait on the owner or contradict themselves: dropped only when they state the
+            # same; else listed (they may settle alike: Claude review on #325)
+            and (not both or self.written == o.written)
+        )
+
+    def _same_stored(self, o: _Copy) -> bool:
+        return (
+            self.sender == o.sender
+            and self.direction == o.direction
+            and self.recipients == o.recipients
+        )
+
+    def same_words(self, o: _Copy) -> bool:
+        """Whether `o` says what this message says, apart from its record state and marks."""
+        if self.ts is None or o.ts is None:
+            return False
+        a, b = self.others, o.others
+        if not (a <= b or b <= a):
+            return False  # role-less parties to different people: two messages
+        if self.written is not None or o.written is not None:
+            # one copy waits on the owner's accounts or contradicts itself and the other does
+            # not: dropped only when both hold the same sides when read (same_as), else listed
+            # as one that may be held twice, so a count over it holds open (Claude review, #325);
+            # the direction stays open, but the parties one names (wherever they are placed) must
+            # all be among the other's, as written where both wait (rounds 3, 11 and 13)
+            waits, read = (self, o) if self.written is not None else (o, self)
+            said = waits.written or (None, ())
+            named = {said[0], *said[1]} | waits.others  # type: ignore[misc]
+            if read.written is not None:
+                rsaid = read.written
+                stored = {rsaid[0], *rsaid[1]} | read.others  # type: ignore[misc]
+            else:
+                stored = {read.sender, *read.recipients} | read.others
+            named.discard(None)
+            stored.discard(None)
+            sides = named <= stored or stored <= named
+        else:
+            sides = self._same_stored(o)
+        return (
+            sides
+            and self.body == o.body
+            and self.attachments == o.attachments
+            and abs((self.ts - o.ts).total_seconds()) <= COPY_WITHIN_S
+        )
+
+
+@dataclass(slots=True)
+class _Added:
+    """What reading and mapping one message that may be a copy added, taken back if dropped."""
+
+    counters: Counter[str]
+    unmapped: Counter[str]
+    flags: list[tuple[str, str, str]]  # (record type, flag reason, locator), listed if kept
+    accounts: list[str]  # accounts first made for it
+    owners: list[str]  # accounts it first marked as the phone owner's
+    names: list[tuple[str, str]]  # (account, display name) it first gave an account
+    # (app slug, identifier) it first named as the phone owner's (a chat member's mark beside a
+    # To that names no one readable)
+    owner_idents: list[tuple[str, str]] = field(default_factory=list)
+    # the owner marks it holds back until every record is read (row M2; deferred_journal)
+    deferred: list[tuple[tuple[str, str | None, bool], tuple]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class _Ident:
+    """What _note_ident reads from a message for the copy match."""
+
+    ident: str | None  # the Identifier field
+    kind: str  # its Type, else the model type, lower case
+    state: str | None  # deleted state as written
+    marked: bool  # see _Copy.marked
+
+
+def _kind(m: _Model) -> str:
+    """A message's Type, else its model type for a standalone SMS or MMS, lower case."""
+    return (m.text("type") or (m.type if m.type in ("SMS", "MMS") else "")).strip().lower()
+
+
+def _indexed(ident: str | None, kind: str) -> bool:
+    """Whether a message is matched as a copy at all (see _copy_keys)."""
+    return kind in ("sms", "mms") or bool(
+        ident and (_GUID_RE.fullmatch(ident) or ident.startswith("content://"))
+    )
+
+
+def _copy_keys(
+    app: str, thread: str, ident: str | None, kind: str, c: _Copy
+) -> list[tuple[str, tuple[object, ...]]]:
+    """The keys a message is indexed under as a copy: ('id', ...) for its message id (the
+    thread too, unless the id is a GUID or a content:// row, which name one message wherever
+    they are), ('row', ...) for the store row it is or copies, ('text', ...) for an SMS by its
+    words and the 2-second slot of its time (_lookup_keys also looks in the slots beside it).
+    An app's own message numbers are per chat in many apps, so they never match across
+    threads. Only the phone's own texts (SMS, MMS) and messages with a GUID or a content://
+    id are indexed: the index holds one small entry per such message (docs/ingest/ufdr.md)."""
+    keys: list[tuple[str, tuple[object, ...]]] = []
+    if not _indexed(ident, kind):
+        return keys
+    if ident:
+        row = _STORE_ROW_RE.fullmatch(ident)
+        if row or _GUID_RE.fullmatch(ident):
+            keys.append(("id", (app, ident)))
+        else:
+            keys.append(("id", (app, thread, ident)))
+        if row:
+            keys.append(("row", (app, row[1], row[2])))
+        elif kind in ("sms", "mms") and ident.isdigit():
+            keys.append(("row", (app, kind, ident)))
+    if kind == "sms" and c.ts is not None and (not ident or ident.startswith("content://sms/")):
+        slot = int(c.ts.timestamp()) // COPY_WITHIN_S
+        # sides, direction and thread are left to same_as / same_words: a copy whose direction
+        # waits on the owner's accounts, threaded by what it wrote, is found beside one that
+        # states it (Claude review on #325)
+        keys.append(("text", (app, c.body, slot)))
+    return keys
+
+
+_CopyKey = tuple[str, tuple[object, ...]]
+
+
+def _lookup_keys(keys: list[_CopyKey]) -> list[_CopyKey]:
+    """The keys an earlier copy may be indexed under: a 'text' key in its own 2-second slot and
+    the slots on either side, so any copy within COPY_WITHIN_S is found without scanning every
+    earlier message with the same words."""
+    out: list[_CopyKey] = []
+    for kind, key in keys:
+        slot = key[-1]
+        if kind == "text" and isinstance(slot, int):
+            out += [(kind, (*key[:-1], slot + d)) for d in (0, -1, 1)]
+        else:
+            out.append((kind, key))
+    return out
+
+
+_party_key_for_copy = party_key  # the copy match compares accounts as parties are
+
+
+def _utc(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 class _RecordMapper:
@@ -1197,6 +1534,21 @@ class _RecordMapper:
         self.chat_context: dict[str, bytes] = {}  # holder chat locator -> _chat_context
         self.record_keys: dict[str, bytes] = {}  # holder locator -> its content key
         self.chat_keys: dict[str, list[bytes]] = {}  # holder chat locator -> its messages' keys
+        # messages held twice (_Copy): what each message read so far says, by key, and each
+        # copy not imported -> the message it copies
+        self.msg_ident: dict[str, _Ident] = {}  # locator -> what _note_ident read
+        self.copy_index: dict[tuple[str, tuple[object, ...]], list[_Copy]] = {}
+        self.held_twice: dict[str, str] = {}
+        # threads that keep a message, and each thread a copy was dropped from -> that copy:
+        # a thread whose every message was held twice is flagged (finish_held_twice)
+        self.threads_kept: set[str] = set()
+        self.threads_of_copies: dict[str, str] = {}
+        # what reading each such message's row added (_begin_row): counters, then its flags
+        self.row_added: dict[str, tuple[Counter[str], list[tuple[str, str, str]]]] = {}
+        self.row_flags: list[tuple[str, str, str]] | None = None
+        # messages with an attachment that names no file and no name: no copy match can
+        # compare it, so such a message is never dropped as a copy (CodeRabbit on #297)
+        self.att_unrepresented: set[str] = set()
 
     def _repeat(self, table: str, m: _Model, locator: str) -> bool:
         """True for a message or call whose model id an earlier record already had: the same
@@ -1221,9 +1573,15 @@ class _RecordMapper:
             self.cov.counters["picture_entries_not_identifiers"] += n
 
     def _flag(self, table: str, reason: str, locator: str) -> None:
-        """A record the expert should open: counted per record type, first locators listed."""
+        """A record the expert should open: counted per record type, first locators listed. A
+        message that may be dropped as a copy lists its locator only once it is kept
+        (_held_twice), so a dropped copy never takes one of the listed places (CodeRabbit on
+        #297)."""
         self.flag_counts.setdefault(table, Counter())[reason] += 1
-        _listed(self.tables[table].flagged_locators, reason, locator)
+        if self.row_flags is not None:
+            self.row_flags.append((table, reason, locator))
+        else:
+            _listed(self.tables[table].flagged_locators, reason, locator)
 
     # bookkeeping ---------------------------------------------------------
 
@@ -1491,7 +1849,241 @@ class _RecordMapper:
         tc = self.tables[table]
         tc.rows_read += n
         tc.rows_imported += n
-        _messages(self.w, kind, rows, self.tctx[table], None)
+        w = self.w
+        cov = self.cov
+        plain: list[_ModelRow] = []
+
+        def map_plain() -> None:
+            if plain:
+                starts = (len(w.messages), len(w.recipients), len(w.attachments))
+                _messages(w, kind, plain, self.tctx[table], None)
+                self._held_twice(*starts, {})
+                plain.clear()
+
+        for r in rows:
+            meta = self.msg_ident.get(r.locator)
+            if meta is None or not _indexed(meta.ident, meta.kind):
+                plain.append(r)
+                continue
+            map_plain()
+            # A message that may be a copy is mapped and kept or dropped before the next row
+            # is mapped: what it added (counters, accounts, an account it marked as the phone
+            # owner's) is taken back before any later message reads it (CodeRabbit on #297).
+            starts = (len(w.messages), len(w.recipients), len(w.attachments))
+            c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
+            n_accounts = len(w.new_accounts)
+            owners0 = set(w.owner_accounts)
+            idents0 = set(w.owner_idents)
+            w.names_journal = []
+            w.deferred_journal = []
+            _messages(w, kind, [r], self.tctx[table], None)
+            names, w.names_journal = w.names_journal, None
+            waiting, w.deferred_journal = w.deferred_journal, None
+            read, flags = self.row_added.pop(r.locator, (Counter(), []))
+            added = _Added(
+                (cov.counters - c0) + read,
+                cov.unmapped_direction_values - u0,
+                flags,
+                w.new_accounts[n_accounts:],
+                sorted(w.owner_accounts - owners0),
+                names,
+                sorted(w.owner_idents - idents0),
+                waiting,
+            )
+            self._held_twice(*starts, {r.locator: added})
+        map_plain()
+
+    def _held_twice(self, m0: int, r0: int, a0: int, added: dict[str, _Added]) -> None:
+        """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
+        recipients and attachments, and take it back out of the counters and flag lists;
+        flag each that may be one but says something else."""
+        w = self.w
+        recips: dict[str, set[str]] = {}
+        for mid, aid in w.recipients[r0:]:
+            recips.setdefault(mid, set()).add(aid)
+        atts: dict[str, list[tuple[str, str | None, str | None]]] = {}
+        for a in w.attachments[a0:]:
+            mime, sha = w.att_meta.get(str(a[0]), (None, None))
+            atts.setdefault(str(a[3]), []).append((str(a[4]), mime, sha))
+        drop: set[str] = set()
+        for t in w.messages[m0:]:
+            mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
+            sig = w.copy_sig.pop(mid, None)
+            others = w.copy_others.pop(mid, frozenset())
+            meta = self.msg_ident.pop(loc, None)
+            if meta is None or not _indexed(meta.ident, meta.kind):
+                self.threads_kept.add(tid)  # an embedded original, or never a copy
+                continue
+            ident = meta.ident
+            app = w.threads[tid][1]
+            body = (t[9] or "") if isinstance(t[9], str) else ""
+            sender = self._copy_party(t[4])
+            me = _Copy(
+                mid, loc, sender, direction, _utc(t[6]),
+                hashlib.blake2b(body.encode(), digest_size=16).digest(),
+                tuple(sorted(atts.get(mid, ()), key=repr)),
+                frozenset(self._copy_party(a) for a in recips.get(mid, ())),
+                meta.state.strip().lower() if meta.state is not None else None,
+                meta.marked or loc in self.att_unrepresented,
+                bool(ident and ident.startswith("content://")), tid,
+                written=None if sig is None else (
+                    self._copy_party(sig[0]) if sig[0] else None,
+                    frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
+                others=others,
+            )  # fmt: skip
+            self.att_unrepresented.discard(loc)
+            keys = _copy_keys(app, tid, ident, meta.kind, me)
+            hit, possible = self._find_copy(keys, me)
+            if hit is not None:
+                drop.add(mid)
+                self._unmap(loc, meta, added.get(loc))
+                self.held_twice[loc] = hit.locator
+                self.threads_of_copies.setdefault(tid, loc)
+                if hit.thread != tid:
+                    # the message stays in the chat that held it first, not in this one
+                    self.cov.counters["messages_held_twice_kept_in_another_chat"] += 1
+                    self._flag(loc.split("[", 1)[0], "held_twice_kept_in_another_chat", loc)
+                # a further copy with this one's id is a copy of the message kept
+                for k in keys:
+                    if k[0] == "id" and hit not in self.copy_index.setdefault(k, []):
+                        self.copy_index[k].append(hit)
+                continue
+            self.threads_kept.add(tid)
+            for table_, reason, loc_ in added[loc].flags if loc in added else ():
+                _listed(self.tables[table_].flagged_locators, reason, loc_)
+            if possible is not None:
+                self._flag(loc.split("[", 1)[0], "may_be_held_twice", loc)
+                self.cov.numbered_copy_records += [possible.mid, mid]
+                self.cov.counters["messages_that_may_be_held_twice"] += 1
+            for k in keys:
+                self.copy_index.setdefault(k, []).append(me)
+        if not drop:
+            return
+        w.messages[m0:] = [t for t in w.messages[m0:] if t[0] not in drop]
+        w.recipients[r0:] = [r for r in w.recipients[r0:] if r[0] not in drop]
+        kept = []
+        for a in w.attachments[a0:]:
+            if a[3] in drop:
+                w.att_meta.pop(str(a[0]), None)
+            else:
+                kept.append(a)
+        w.attachments[a0:] = kept
+        # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
+        # no forwarded list names one
+        # an account first made for a dropped copy, which no message kept names, goes too
+        dropped = [x for loc, x in added.items() if f"msg:{w.src}:{loc}" in drop]
+        made = {a for x in dropped for a in x.accounts}
+        used = {t[4] for t in w.messages[m0:]} | {r[1] for r in w.recipients[r0:]}
+        gone = made - used
+        # a dropped copy's waiting mark (row M2) never counts
+        for key, marks in (d for x in dropped for d in x.deferred):
+            w.owner_deferred[key].subtract(marks)
+        # an account a dropped copy alone marked as the phone owner's is not the owner's; one
+        # that is not stored at all is counted only as such, below (Claude review on #297). One
+        # a kept message's waiting mark (row M2) names is given back once every record is read:
+        # taken back here, but not counted
+        waiting = {aid for c in w.owner_deferred.values() for (aid, _i), n in c.items() if n > 0}
+        for aid in {a for x in dropped for a in x.owners} - gone:
+            w.owner_accounts.discard(aid)
+            # not owner before this row, so the row alone made it dirty: the next batch must
+            # not write the mark (Claude review on #297)
+            w.dirty_accounts.discard(aid)
+            if aid in w.accounts:
+                loc_, app_, ident_, _dev, name_ = w.accounts[aid]
+                w.accounts[aid] = (loc_, app_, ident_, None, name_)
+            if aid not in waiting:
+                self.cov.counters["owner_marks_only_on_messages_held_twice"] += 1
+        # an identifier a dropped copy alone named as the owner's is not the owner's either
+        for key in {k for x in dropped for k in x.owner_idents}:
+            w.owner_idents.discard(key)
+        # a display name only a dropped copy gave an account that stays is taken back, so it
+        # never makes an account look as if it had several names (Claude review on #297)
+        for aid, name in (n for x in dropped for n in x.names):
+            names_ = w.account_names.get(aid)
+            if names_ and name in names_:
+                names_.remove(name)
+        if gone:
+            for aid in gone:
+                w.accounts.pop(aid, None)
+                w.account_names.pop(aid, None)
+                w.owner_accounts.discard(aid)
+            w.new_accounts[:] = [a for a in w.new_accounts if a not in gone]
+            self.cov.counters["accounts_only_on_messages_held_twice"] += len(gone)
+
+    def _unmap(self, loc: str, meta: _Ident, added: _Added | None) -> None:
+        """Count a dropped copy as skipped, held twice, and take back what reading and mapping
+        it added: its deleted state, the mapper's counters and any flag list naming it (a copy
+        that is forwarded, carved or the like is never dropped, so those flags never name
+        one)."""
+        table = loc.split("[", 1)[0]
+        tc = self.tables[table]
+        tc.rows_imported -= 1
+        tc.rows_skipped["held_twice"] += 1
+        _listed(tc.skipped_locators, "held_twice", loc)
+        for listed in tc.flagged_locators.values():
+            if loc in listed:
+                listed.remove(loc)
+        for table_, reason, _loc in added.flags if added else ():
+            counts = self.flag_counts[table_]
+            counts[reason] -= 1
+            if counts[reason] <= 0:
+                del counts[reason]
+        if meta.state is not None:
+            self.deleted_states[meta.state] -= 1
+            if self.deleted_states[meta.state] <= 0:
+                del self.deleted_states[meta.state]
+        cov = self.cov
+        for have, minus in zip(
+            (cov.counters, cov.unmapped_direction_values),
+            (added.counters, added.unmapped) if added else (Counter(), Counter()),
+            strict=True,
+        ):
+            for k, n in minus.items():
+                have[k] -= n
+                if have[k] <= 0:
+                    del have[k]
+        cov.counters["messages_held_twice_imported_once"] += 1
+
+    def finish_held_twice(self) -> None:
+        """Flag each thread whose every message was a copy dropped as held twice: the chat is
+        still there, empty, and its messages are imported in the chat that held them first
+        (the payload's held_twice names both locators)."""
+        for tid, loc in self.threads_of_copies.items():
+            if tid not in self.threads_kept:
+                self.cov.counters["threads_holding_only_messages_held_twice"] += 1
+                self._flag(loc.split("[", 1)[0], "thread_holds_only_messages_held_twice", loc)
+        self.threads_of_copies.clear()
+
+    def _copy_party(self, aid: object) -> str | None:
+        """A party as the copy match compares it: its identifier (else name), or, with
+        neither, the account itself, so two unnamed parties are never taken for one."""
+        if not isinstance(aid, str) or aid not in self.w.accounts:
+            return None
+        acc = self.w.accounts[aid]
+        return _party_key_for_copy(acc[2], acc[1]) or aid
+
+    def _find_copy(
+        self, keys: list[tuple[str, tuple[object, ...]]], me: _Copy
+    ) -> tuple[_Copy | None, _Copy | None]:
+        """(the earlier message this one copies, else None; one it may copy, else None). A
+        message id names one message, so any number of copies match it; a store row and its
+        Google Messages copy pair once, and only across the two."""
+        possible: _Copy | None = None
+        for k in _lookup_keys(keys):
+            for c in self.copy_index.get(k, ()):
+                if k[0] != "id" and (c.matched or c.mirror == me.mirror):
+                    continue
+                if c.same_as(me):
+                    if k[0] != "id":
+                        c.matched = me.matched = True
+                    return c, None
+                if possible is None and (k[0] != "text" or c.same_words(me)):
+                    # the same id or store row saying something else, or the same words in
+                    # another record state
+                    # it does not use up the store row's one pairing: only a confirmed copy does
+                    # (CodeRabbit on #297)
+                    possible = c
+        return None, possible
 
     # chats ---------------------------------------------------------------
 
@@ -1532,6 +2124,7 @@ class _RecordMapper:
         that message's app and, outside a chat, its parties as the thread's participants, so it
         lands in the same thread; never its sender or direction."""
         table = "Chat" if chat is not None else "InstantMessage"
+        snap = self._begin_row(m) if embedded_in is None else None
         self._fields(table, "message", m)
         state = self._flags(table, m, locator, embedded_in)
         senders = [p for p, _r in _parties(m.models("from"))]
@@ -1544,14 +2137,19 @@ class _RecordMapper:
         participants = [p for p, _r in _parties(chat.models("participants"))] if chat else []
         if embedded_in is not None and chat is None:
             participants = [p for p, _r in _parties(embedded_in.models("from", "to", "parties"))]
-        app = (
-            m.text("source")
-            or (embedded_in.text("source") if embedded_in is not None else None)
-            or (chat.text("source") if chat else None)
-        )
+        holders = [x for x in (m, embedded_in, chat) if x is not None]
+        app = next((x.text("source") for x in holders if x.text("source")), None)
+        if app is None:
+            self._app_not_stated(table, locator, holders)
+        own = ("from", "to", "parties")
+        owner = _sender_owner(m, chat, senders, app or "unknown", *own)
         values: dict[str, Cell] = {
             "app": app,
             "chat_id": chat.text(*CHAT_ID_FIELDS) if chat else None,
+            # read only for a chat with no id and no members: its messages are one thread
+            "chat_record": locator.split("/", 1)[0] if chat is not None else None,
+            "sender_owner": owner,
+            "owner_named": "yes" if _owner_named(m, chat, *own) else None,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
             "body": m.raw(*BODY_FIELDS),
@@ -1567,9 +2165,56 @@ class _RecordMapper:
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
             self._record_key(locator, m)
-        return _row(locator, values, parties, self.attachments(table, locator, m))
+            self._note_ident(locator, m)
+        row = _row(locator, values, parties, self.attachments(table, locator, m),
+                   _to_written(m, "parties"))  # fmt: skip
+        self._flag_sides(table, row)
+        self._end_row(locator, snap)
+        return row
+
+    def _flag_sides(self, table: str, row: _ModelRow) -> None:
+        """List a message the mapper stores with no side and direction unknown because its
+        statements disagree (message_sides_disagree), under the reason; through _flag, so a
+        copy dropped as held twice is taken back out of the count."""
+        # the app the shared mapper reads the record under (a top-level SMS or MMS: SMS)
+        app = row.text("app") or ("SMS" if TABLE_KIND.get(table) is RecordKind.SMS else "unknown")
+        why = message_sides_disagree(row, app, _slug(app) in self.w.account_apps)
+        if why is not None:
+            self._flag(table, why, row.locator)  # rows M7 and M8: listed once settled
+
+    def _app_not_stated(self, table: str, locator: str, holders: list[_Model]) -> None:
+        """A record that names no app but gives a service id (ServiceIdentifier, such as
+        net.whatsapp.WhatsApp): imported under app unknown, and counted so it never reads
+        silently as no app (overseer's ruling, 2026-12-16). The id is not mapped to an app."""
+        if any(x.text("serviceidentifier") for x in holders):
+            self.cov.counters["records_app_given_only_as_service_id"] += 1
+            self._flag(table, "app_given_only_as_service_id", locator)
+
+    def _begin_row(self, m: _Model) -> Counter[str] | None:
+        """For a message that may be a copy (_indexed): the counters before its row is read,
+        and from now its flags, so a dropped copy is taken back out of both (_unmap)."""
+        if not _indexed(m.text("identifier"), _kind(m)):
+            return None
+        self.row_flags = []
+        return Counter(self.cov.counters)
+
+    def _end_row(self, locator: str, snap: Counter[str] | None) -> None:
+        if snap is not None:
+            self.row_added[locator] = (self.cov.counters - snap, self.row_flags or [])
+            self.row_flags = None
+
+    def _note_ident(self, locator: str, m: _Model) -> None:
+        """What the copy match (_held_twice) needs that the mapped row does not keep."""
+        kind = _kind(m)
+        marked = (
+            _forwarded(m)
+            or bool(m.models("embeddedinstantmessage"))
+            or any(_recovery(m.attrs, m.text("carved", "iscarved")))
+        )
+        self.msg_ident[locator] = _Ident(m.text("identifier"), kind, _deleted_state(m), marked)
 
     def sms_row(self, table: str, locator: str, m: _Model) -> _ModelRow:
+        snap = self._begin_row(m)
         self._fields(table, "message", m)
         state = self._flags(table, m, locator)
         senders = [p for p, _r in _parties(m.models("from"))]
@@ -1582,8 +2227,13 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
+        # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
+        own = ("from", "to", "parties", "participants")
+        owner = _sender_owner(m, None, senders, m.text("source") or "SMS", *own)
         values: dict[str, Cell] = {
             "app": m.text("source"),
+            "sender_owner": owner,
+            "owner_named": "yes" if _owner_named(m, None, *own) else None,
             "body": m.raw(*BODY_FIELDS),
             "ts": self._time(table, m, locator, TS_FIELDS),
             "direction": m.text("direction"),
@@ -1593,8 +2243,13 @@ class _RecordMapper:
         }
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
+        self._note_ident(locator, m)
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
-        return _row(locator, values, parties, self.attachments(table, locator, m))
+        row = _row(locator, values, parties, self.attachments(table, locator, m),
+                   _to_written(m, "parties", "participants"))  # fmt: skip
+        self._flag_sides(table, row)
+        self._end_row(locator, snap)
+        return row
 
     def attachments(self, table: str, locator: str, m: _Model) -> list[str]:
         """File names for the shared mapper, in order; the MIME type and SHA-256 of each go to
@@ -1616,6 +2271,9 @@ class _RecordMapper:
             if not name:
                 self.cov.counters["attachments_without_name_or_file"] += 1
                 self._flag(table, "attachment_without_name", locator)
+                meta = self.msg_ident.get(locator)
+                if meta is not None and _indexed(meta.ident, meta.kind):
+                    self.att_unrepresented.add(locator)
                 continue
             name = " ".join(name.splitlines()).strip()
             sha = None
@@ -1655,6 +2313,8 @@ class _RecordMapper:
             self._flag(table, "duration_unread", locator)
         senders = [p for p, _r in _parties(m.models("from"))]
         to = [p for p, _r in _parties(m.models("to"))]
+        if m.text("source") is None:
+            self._app_not_stated(table, locator, [m])
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "ts": self._time(table, m, locator, CALL_TS_FIELDS),
@@ -1708,6 +2368,7 @@ class _RecordMapper:
         app = m.text("source") or "unknown"
         aid = self.w.account(app, Party(ident, m.text("name"), True, None), el.locator, "")
         self.w.owner_idents.add((_slug(app), ident))
+        self.w.account_apps.add(_slug(app))
         self.w.mark_owner(aid)
 
 
@@ -1760,6 +2421,7 @@ def _content_key(m: _Model) -> bytes:
             # every field the call mapper reads a direction from (stated_call_direction)
             (m.raw("direction"), m.raw("type"), m.raw("status")),
             parties,
+            _unnamed_marks(m),
             _deleted_state(m),
             _recovery(m.attrs, m.text("carved", "iscarved")),
         )
@@ -1800,6 +2462,7 @@ def _content_key(m: _Model) -> bytes:
             senders,
             to,
             others,
+            _unnamed_marks(m),
             _deleted_state(m),
             attachments,
             _forwarded(m),  # the record is marked forwarded from this
@@ -1840,7 +2503,10 @@ def _chat_context(chat: _Model) -> bytes:
     """What a chat says around its messages, as written: the message mapper reads its app,
     id, name and participants."""
     parts = [_party_key(p) for p, _r in _parties(chat.models("participants"))]
-    ctx = (chat.raw("source"), chat.raw(*CHAT_ID_FIELDS), chat.raw(*CHAT_NAME_FIELDS), parts)
+    # a member of only the owner's mark names the owner for its messages (row M12)
+    unnamed = [x for x in _unnamed_marks(chat) if x[0] == "participants"]
+    ctx = (chat.raw("source"), chat.raw(*CHAT_ID_FIELDS), chat.raw(*CHAT_NAME_FIELDS), parts,
+           unnamed)  # fmt: skip
     return repr(ctx).encode("utf-8", "surrogatepass")
 
 
@@ -1912,7 +2578,18 @@ def _entries(m: _Model) -> list[str]:
 def _party_key(p: Party) -> tuple[str | None, str | None, bool]:
     """A party in a content key: identifier and name kept apart, as written, and whether it
     says it is the phone's owner (the mapper reads direction and accounts from that)."""
-    return (p.identifier, p.name, p.owner)
+    return (p.identifier, p.name, p.owner, p.not_owner)
+
+
+def _unnamed_marks(m: _Model) -> list[tuple[str, str | None, str | None]]:
+    """The IsPhoneOwner of each party that names no one, with its holder and role: a From or
+    To of only the owner's mark changes what the sides table stores (Claude review on #325)."""
+    return [
+        (holder, x.raw("role"), x.raw("isphoneowner"))
+        for holder in ("from", "to", "parties", "participants")
+        for x in m.models(holder)
+        if x.text("identifier") is None and x.text("name") is None
+    ]
 
 
 def _party_text(p: Party) -> str:
