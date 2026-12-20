@@ -64,8 +64,8 @@ or is only reported in a changelog entry or project record, it says so.
   #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299, 0.3.3 #337: an ALEAPP phone with no
   battery-table zone takes it from Samsung Digital Wellbeing's zone change log when that log
   names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
-  LEAPP read under two paths, such as a Magisk mirror, stores each record once; 0.4.2 #307: a sent MMS's From is the phone's own account only when it is a number no message
-  row on the phone names as a party, at most two such numbers, and every messages table was read): phone messages, calls and
+  LEAPP read under two paths, such as a Magisk mirror, stores each record once; 0.4.2 #307: a sent MMS's From is the phone's own account only when it is a number of 7 or more
+  digits that no message row on the phone names as a party, at most two such numbers, and every messages table was read): phone messages, calls and
   contacts,
   and the chat and app call tables that matched a UFDR of the same public phone; every other
   artifact is listed as not imported, and a table missing a column it reads is not read; a LAVA
@@ -87,7 +87,7 @@ or is only reported in a changelog entry or project record, it says so.
   (`core/audit/checks/`): same_account 1.0.2 (#289), contact 1.0.0, absence 1.2.0 (1.0.2 #264: a
   record with no receiver, or a source that read only some apps, blocks PASS; 1.1.0 call-only
   absences #287; 1.2.0 #289), sender 1.3.0 (1.2.0 #257, 1.3.0 #289), weekday 1.1.1 (1.0.3 #264,
-  1.1.1 #289), time 1.3.0 (1.1.0 #257; 1.1.1 #264:
+  1.1.1 #289), time 1.4.0 (1.1.0 #257; 1.1.1 #264:
   a message or call that names no sender or no receiver holds them open; 1.2.0 a call row that
   leaves the phone's side blank is the phone owner's, #273; 1.2.1 #287; 1.3.0 #289; 1.4.0 #307: a received Android message from LEAPP that stores no
   receiver is to the phone's owner, by the device_owner stipulation), count 1.5.0 (1.2.1
