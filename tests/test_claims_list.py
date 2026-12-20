@@ -54,3 +54,39 @@ def test_names_read_as_a_sentence() -> None:
     assert pages._names(["C16"]) == "C16"
     assert pages._names(["C16", "D03"]) == "C16 and D03"
     assert pages._names(["D03", "C05", "C16"]) == "D03, C05 and C16"
+
+
+def _st(css: str, stale: bool = False):
+    from types import SimpleNamespace
+
+    decision = SimpleNamespace(reasons=[], override_note=None)
+    return SimpleNamespace(
+        css=css,
+        stale=stale,
+        decision=decision,
+        incomplete=False,
+        untested=False,
+        explain_lines=lambda: [],
+    )
+
+
+def test_the_tick_is_only_for_a_current_expert_confirmed_supported():
+    from ui import pages
+
+    assert pages._verdict_icon(_st("v-sup")) == "check-ring"
+    # a confirmation a later change made not current, and support that rests on anything but
+    # an expert's acceptance, never take the confirmed tick
+    for st in (_st("v-sup", stale=True), _st("v-supai"), _st("v-supcou")):
+        assert pages._verdict_icon(st) != "check-ring"
+    assert pages._group_icon("sup", [_st("v-sup"), _st("v-sup")]) == "check-ring"
+    for rows in ([_st("v-sup"), _st("v-supai")], [_st("v-sup"), _st("v-sup", stale=True)], []):
+        assert pages._group_icon("sup", rows) == "ring"
+
+
+def test_a_confirmation_that_is_not_current_is_not_counted_as_expert_confirmed():
+    from ui import pages
+
+    said = pages._splits([_st("v-sup"), _st("v-sup", stale=True)])
+    assert "1 expert-confirmed" in said
+    assert "1 expert-confirmed before a later change, not current" in said
+    assert "2 expert-confirmed" not in said

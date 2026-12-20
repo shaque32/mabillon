@@ -264,7 +264,9 @@ def test_import_copies_hashes_and_makes_each_file_read_only(app, inputs):
 def test_refused_uploads_store_nothing_and_leave_no_file(app, inputs):
     case = _make_case(app, inputs)
     before = sorted(case.inputs.iterdir())
-    assert send_file(app, inputs["item1"], "report").status == 303
+    r = send_file(app, inputs["item1"], "report")
+    # it comes back to Set up with the Files row open, beside the form that sent it
+    assert r.status == 303 and r.header("Location") == "/setup?open=files#files"
     assert "already in the case" in flash(app)
     assert send_file(app, inputs["item1"], "govdoc", name="item1.xlsx").status == 303
     assert "imported from a PDF" in flash(app)

@@ -475,6 +475,11 @@ class App:
         finally:
             conn.close()
 
+    def _setup_files(self) -> str:
+        """Where an upload comes back to: Set up with the Files step drawn open, so the file
+        just added (or the reason it was not) is beside the form that sent it."""
+        return "/setup?open=files#files"
+
     def _stale_page(self) -> Response:
         """A post whose token this screen never issued: almost always a tab left open from
         before Mabillon was restarted (each start makes a new token). Nothing was saved."""
@@ -1845,7 +1850,7 @@ class App:
                 cases.discard(p)
             _drain(stream, length - counted.read_bytes)
             self.flash = (f"Not imported: {err}", True)
-            return self._redirect("/setup#files")
+            return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
         conn = connect(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
@@ -1869,7 +1874,7 @@ class App:
             self.flash = (f"Not imported: {err}", True)
         finally:
             conn.close()
-        return self._redirect("/setup#files")
+        return self._redirect(self._setup_files())
 
     # -- Context Restore
 

@@ -980,7 +980,7 @@ def _verdict_icon(st: ClaimState) -> str:
     group = _verdict_group(st)
     if group == "con":
         return "x-ring"
-    if group == "sup" and st.css == "v-sup":
+    if group == "sup" and st.css == "v-sup" and _earned(st):
         return "check-ring"
     if group == "sup" and st.css == "v-supchk":
         return "code"
@@ -1157,6 +1157,11 @@ def _splits(rows: list[ClaimState], named: bool = False) -> list[str]:
     plain = [st for st in rows if st.decision is None or st.decision.override_note is None]
     for css, words in SUPPORT_BASIS.items():
         of = [st for st in plain if _verdict_group(st) == "sup" and st.css == css]
+        if css == "v-sup":  # an expert's confirmation counts as one only while it is current
+            later = [st for st in of if st.stale]
+            of = [st for st in of if not st.stale]
+            if later:
+                out.append(f"{len(later)} expert-confirmed before a later change, not current")
         if not of:
             continue
         line = f"{len(of)} {words}"
@@ -1189,7 +1194,17 @@ _HATCH = (
     + "'/></svg>"
 )
 VERDICT_GROUPS = tuple((g, name) for g, name in GROUPS if g != "you")
-_GROUP_ICON = {"con": "x-ring", "unp": "ring", "sup": "check-ring", "not": "ring"}
+_GROUP_ICON = {"con": "x-ring", "unp": "ring", "sup": "ring", "not": "ring"}
+
+
+def _group_icon(g: str, rows: list[ClaimState]) -> str:
+    """A verdict group's icon in a legend or heading. Supported takes the tick in a ring only
+    when every claim in it is expert-confirmed and current (the pill's own test, _verdict_icon);
+    a group that holds support by the code checks, counsel or the AI reviewer, or a verdict that
+    is not current, keeps a plain ring, so it never reads as confirmed."""
+    if g == "sup" and rows and all(_verdict_icon(st) == "check-ring" for st in rows):
+        return "check-ring"
+    return _GROUP_ICON[g]
 
 
 def _segment(st: ClaimState, group: str) -> str:
@@ -1217,7 +1232,7 @@ def _tally(by: dict[str, list[ClaimState]], total: int) -> str:
         sub = "".join(f"<span>{e(s)}</span>" for s in splits)
         legend.append(
             f"<a class='tile t-{g} {fx}' href='#{g}'><span class='n'>{len(rows)}</span>"
-            f"<span class='name'>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></span>"
+            f"<span class='name'>{icon(_group_icon(g, rows))}<span>{e(name)}</span></span>"
             + (f"<span class='sub'>{sub}</span>" if sub else "")
             + "</a>"
         )
@@ -1251,7 +1266,7 @@ def _group_section(
     above = [st for st in states if needs_you(st)]
     rows = [st for st in states if not needs_you(st)]
     head = (
-        f"<h2>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></h2>"
+        f"<h2>{icon(_group_icon(g, states))}<span>{e(name)}</span></h2>"
         f"<span class='count'>{len(states)}</span>"
     )
     if g == "sup":
@@ -2445,6 +2460,7 @@ def _decided_rows(
         one_quote = len(said_quotes) == 1
         group.sort(key=lambda x: order.get(x.assumption_id or "", len(order)))
         for i, x in enumerate(group, 1):
+            back = link("/claim", id=st.claim.id, item=x.id)  # Reopen opens this item
             withheld = W.for_item(conn, x)
             who, reason = _decided_by(conn, x)
             stance_cls = "b-against" if x.stance in AGAINST else "b-open"
@@ -4435,9 +4451,8 @@ def _audit_card(conn: sqlite3.Connection, audited: str) -> str:
         for i, st in enumerate(by[g]):
             cls = _vcls(st) if g == "sup" else ("v-nt" if g == "not" or st.untested else "")
             marks.append(f"<i class='s {g}{' first' if i == 0 else ''} {cls}'></i>")
-    marks_of = {"con": "x-ring", "unp": "ring", "sup": "check-ring", "not": "ring"}
     legend = "".join(
-        f"<li class='{g}'><span class='n'>{len(by[g])}</span>{icon(marks_of[g])}"
+        f"<li class='{g}'><span class='n'>{len(by[g])}</span>{icon(_group_icon(g, by[g]))}"
         f"<span>{e(name)}</span></li>"
         for g, name in GROUPS
         if g != "you" and by[g]
@@ -4695,7 +4710,7 @@ def setup_page(
                     + ("Read them first. Each acceptance is logged under your name." if n_w else "")
                     + f"{held_note if n_w else held_note.lstrip()}</span></div>",
                     "plain",
-                    back="/setup",
+                    back=cback,
                     anchor="claims",
                 )
             )

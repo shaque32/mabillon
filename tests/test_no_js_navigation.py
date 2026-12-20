@@ -132,3 +132,23 @@ def test_the_menu_marks_the_open_page_for_screen_readers(app):  # noqa: F811
     nav = nav.split("</nav>", 1)[0]
     assert nav.count("aria-current=page") == 1
     assert "<a href='/claims' class=on aria-current=page>" in nav
+
+
+def test_changing_a_decided_item_comes_back_with_that_item_open(app):  # noqa: F811
+    from urllib.parse import unquote
+
+    for cid in ("C16", "C05", "C01", "C02"):
+        page = get(app, "/claim", id=cid)
+        if "<section class='decided' id='decided'>" not in page:
+            continue
+        decided = page.split("<section class='decided' id='decided'>", 1)[1]
+        decided = decided.split("</section>", 1)[0]
+        nexts = [html.unescape(n) for n in re.findall(r'name="next" value="([^"]+)"', decided)]
+        assert nexts, cid
+        # every form on a decided row comes back to /claim with that very item opened
+        for n in nexts:
+            assert n.startswith(f"/claim?id={cid}&item="), n
+            item = unquote(n.split("&item=", 1)[1].split("#", 1)[0])
+            assert item and item in html.unescape(page)
+        return
+    raise AssertionError("no demo claim has a decided item")
