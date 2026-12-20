@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import ssl
 import stat
 import sys
@@ -715,9 +716,28 @@ def _cloud_entry(app) -> dict:  # noqa: ANN001
         conn.close()
 
 
+def _choice(page: str) -> str:
+    """The choice of where the case's AI runs: its two cards and the two consent boxes. The cards
+    hold forms of their own (the key, the model check), so the choice's fields sit outside their
+    form and name it; each must, or the browser would not send it with Save the choice."""
+    box = page.split("<div id='cloud'>", 1)[1]
+    fields, form = box.split("<form id='cloud-choice' ", 1)
+    assert form.startswith('method="post" action="/cloud/case"')
+    assert "Save the choice</button>" in form.split("</form>", 1)[0]
+    for name in ("mode", "allowed", "csam"):
+        tags = re.findall(rf"<input [^>]*name='{name}'[^>]*>", fields)
+        assert tags and all("form='cloud-choice'" in t for t in tags), name
+    assert len(re.findall(r"<input [^>]*name='mode'", fields)) == 2
+    # the consent boxes are whole and in view: neither sits in a fold
+    consent = fields.split("<div class='consent'>", 1)[1]
+    assert "<details" not in consent and "</details>" not in consent
+    # what the cards fold (the key, the local model's check) is not part of the choice
+    return re.sub(r"<details\b.*?</details>", "", fields, flags=re.S)
+
+
 def test_a_new_case_has_no_choice_made_and_nothing_is_pre_ticked(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
+    form = _choice(get("/setup").text)
     assert " checked" not in form  # neither side, nor the attestation, is chosen for the expert
     assert cloud_policy.ATTESTATION.split(" (", 1)[0] in html.unescape(form)
     assert _cloud_entry(app) == {}
@@ -731,8 +751,9 @@ def test_fast_needs_the_attestation_ticked_and_never_takes_a_csam_case(tmp_path,
     assert _cloud_entry(app) == {}  # nothing was saved
     post("/cloud/case", mode="fast", allowed="1")
     assert _cloud_entry(app)["allowed"] is True
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
-    assert "name='allowed' value='1'>" in form  # shown unticked again, even once attested
+    form = _choice(get("/setup").text)
+    # shown unticked again, even once attested
+    assert "name='allowed' value='1' form='cloud-choice'>" in form
     post("/cloud/case", mode="local")
     entry = _cloud_entry(app)
     assert entry["chosen"] is True and entry["allowed"] is False
@@ -742,9 +763,9 @@ def test_the_setup_box_keeps_any_sexual_case_involving_a_minor_on_this_computer(
     tmp_path, monkeypatch
 ):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
+    form = _choice(get("/setup").text)
     form = html.unescape(form)
-    assert f"For Fast: {cloud_policy.ATTESTATION}</label>" in form
+    assert f"For Fast: {cloud_policy.ATTESTATION}</span></label>" in form
     assert (
         f"{cloud_policy.CSAM_NOTE} This case then runs only on this computer. If unsure, tick it."
         in form
@@ -1176,7 +1197,7 @@ def test_the_cloud_choice_and_key_cannot_change_while_claims_are_proposed(tmp_pa
     assert entry["allowed"] is True and entry["csam"] is False  # nothing changed mid-proposal
     assert cloud.load_config(tmp_path / "cloud.json").api_key == KEY
     form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
-    assert "disabled" in form
+    assert "disabled>Save the choice</button>" in form
     job.end("done", "finished")
     post("/cloud/case", mode="local", csam="1")
     assert _cloud_entry(app)["csam"] is True
