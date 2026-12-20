@@ -1,5 +1,5 @@
 ## 2026-12-19: LEAPP: one database read under two paths stores each record once (#341)
-- Changed: LEAPP importer 0.3.4. When the paths an artifact's manifest entry lists name one
+- Changed: LEAPP importer 0.4.1. When the paths an artifact's manifest entry lists name one
   file more than once (`times_read`, `file_names`: two plain paths equal with `data/user/0/` read
   as `data/data/`, or a Magisk mirror path whose part after `.magisk/mirror/` is the end of a
   plain path, whatever extraction folder either sits in; either slash; a row value is compared
@@ -47,10 +47,11 @@
   whose listed paths name one file twice, but whose rows are not all held that multiple and are
   keyed by a message id, still stops the import on the repeated id, as on main (its plain
   sentence for the examiner is parked in PR L). A table whose listed paths name one file twice but whose copies differ
-  in any value that is not one of its listed paths (none seen) keeps every row, each flagged. The other LEAPP fixes (PR L) stay parked. Version: 0.3.3 is #337's (merged first);
-  #289, #307 and #336 also bump the LEAPP importer and renumber after this.
+  in any value that is not one of its listed paths (none seen) keeps every row, each flagged. The other LEAPP fixes (PR L) are a separate PR. Version: 0.3.3 is #337's and 0.4.0 #289's
+  (both merged first); #307 and #336 also bump the LEAPP importer and renumber after this.
 - Affects: capabilities (LEAPP packages that list a database twice now import once per record)
 - Status doc: pending: in "Formats" replace "iLEAPP and ALEAPP output `leapp` 0.3.3" with
-  "iLEAPP and ALEAPP output `leapp` 0.3.4", and replace "names one zone only): phone messages"
-  with "names one zone only; 0.3.4 #341: a database LEAPP read under two paths, such as a Magisk
-  mirror, stores each record once): phone messages".
+  "iLEAPP and ALEAPP output `leapp` 0.4.1", and replace "names one zone only): phone messages"
+  with "names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
+  LEAPP read under two paths, such as a Magisk mirror, stores each record once): phone
+  messages". After #289's own edit, its "iLEAPP and ALEAPP `leapp` 0.4.0" line reads 0.4.1.

@@ -2484,6 +2484,136 @@ def test_a_temporary_copy_sqlite_cannot_open_is_not_called_a_bad_database(
     assert list(temp.iterdir()) == []
 
 
+# ---------------------------------------------------------------- services and call kinds
+
+
+def _services(conn: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    return conn.execute(
+        "SELECT m.locator, s.service, s.raw FROM message_services s"
+        " JOIN messages m ON m.id = s.message_id ORDER BY m.locator"
+    ).fetchall()
+
+
+def _kinds(conn: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    return conn.execute(
+        "SELECT c.ts_utc, k.kind, k.raw FROM call_kinds k JOIN calls c ON c.id = k.call_id"
+        " ORDER BY c.ts_utc"
+    ).fetchall()
+
+
+def test_ios_messages_keep_the_service_and_calls_the_kind_leapp_wrote(tmp_path: Path) -> None:
+    # contracts and schema 0.10.0: iLEAPP's Service and Call Type, as the public iOS 15 and 17
+    # phones write them ("iMessage", "SMS"; "Phone Call", "FaceTime Audio", "FaceTime Video")
+    lv = _ios()
+    for row_id, service in (("21", "SMS"), ("22", "iMessageLite")):
+        lv.add(
+            "sms",
+            **{
+                "Message Timestamp": "2024-02-03T10:00:00Z",
+                "From Me": "0",
+                "Sender": ALICE,
+                "Chat Contact ID": ALICE,
+                "Message": f"row {row_id}",
+                "Chat Participants": ALICE,
+                "Service": service,
+                "Destination Caller ID": OWNER,
+                "Message Row ID": row_id,
+                "Chat ID": "3",
+            },
+        )
+    for at, kind in (("2024-02-01T18:00:00Z", "FaceTime Video"),
+                     ("2024-02-01T19:00:00Z", "FaceTime Audio"),
+                     ("2024-02-01T20:00:00Z", "Third-Party App")):  # fmt: skip
+        lv.add(
+            "callHistory",
+            **{
+                "Starting Timestamp": at,
+                "Service Provider": "com.apple.FaceTime",
+                "Call Type": kind,
+                "Call Direction": "Outgoing",
+                "Phone Number": ALICE,
+                "Answered": "Yes",
+                "Call Duration": "00:01:00",
+            },
+        )
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(lv.write_zip(tmp_path / "i.zip"), conn)
+    assert _services(conn) == [
+        ("sms/message_row_id=11", "imessage", "iMessage"),
+        ("sms/message_row_id=12", "imessage", "iMessage"),
+        ("sms/message_row_id=13", "imessage", "iMessage"),
+        ("sms/message_row_id=21", "sms", "SMS"),
+        # a value Mabillon does not read is no service, never a guess
+    ]
+    assert _kinds(conn) == [
+        ("2024-02-01T16:00:00Z", "voice", "Phone Call"),
+        ("2024-02-01T17:00:00Z", "voice", "Phone Call"),
+        ("2024-02-01T18:00:00Z", "video", "FaceTime Video"),
+        ("2024-02-01T19:00:00Z", "voice", "FaceTime Audio"),
+        # "Third-Party App" says nothing of voice or video: no kind
+    ]
+    tables = {t["name"]: t for t in coverage.load(conn, "ios").payload["tables"]}
+    (sms,) = [t for n, t in tables.items() if "sms" in n.lower() or "message" in n.lower()]
+    assert sms["flag_counts"]["service_not_read"] == 1
+
+
+def test_android_sms_and_mms_tables_name_their_service_and_type_4_is_a_voicemail(
+    tmp_path: Path,
+) -> None:
+    lv = _android()
+    lv.add(
+        "get_calllog",
+        **{
+            "Call Date": "2024-03-01T16:00:00Z",
+            "Phone Account Address": OWNER,
+            "Phone Account Package": "com.android.phone",
+            "Partner": ALICE,
+            "Raw Call Type (as stored)": "4",
+            "Type": "Voicemail<i>icon</i>",
+            "Duration in Secs": "20",
+            "Deleted": "0",
+        },
+    )
+    conn = _db()
+    LeappImporter(source_id="and").import_source(lv.write_zip(tmp_path / "a.zip"), conn)
+    assert _services(conn) == [
+        # Google Messages names no service per row (RCS chiefly, not only): none stored
+        ("get_sms_mms/msg_id=5", "sms", None),
+        ("get_sms_mms/msg_id=6", "sms", None),
+        ("get_sms_mms/msg_id=7", "sms", None),
+        ("get_sms_mms_mms/msg_id=40", "mms", None),
+    ]
+    # ALEAPP exports no column for video, so an incoming, missed or rejected call has no kind
+    assert _kinds(conn) == [("2024-03-01T16:00:00Z", "voicemail", "4")]
+
+
+def test_a_case_made_before_the_service_tables_gets_them_on_import(tmp_path: Path) -> None:
+    conn = _db()
+    conn.execute("DROP TABLE message_services")
+    conn.execute("DROP TABLE call_kinds")
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "i.zip"), conn)
+    assert len(_services(conn)) == 3 and len(_kinds(conn)) == 2
+
+
+def test_the_import_digest_binds_each_service_and_kind_row(tmp_path: Path) -> None:
+    # rows_digest (#299) covers the side tables, so a service changed after import fails verify;
+    # a case made before them digests none (verify notes a table the digest does not name)
+    from core.ingest import rows_digest
+
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "i.zip"), conn)
+    tables = rows_digest.digest(conn, "ios")["tables"]
+    assert (tables["message_services"]["rows"], tables["call_kinds"]["rows"]) == (3, 2)
+    conn.execute(
+        "UPDATE message_services SET service = 'sms'"
+        " WHERE rowid = (SELECT min(rowid) FROM message_services)"
+    )
+    again = rows_digest.digest(conn, "ios")["tables"]
+    assert again["message_services"]["sha256"] != tables["message_services"]["sha256"]
+    conn.execute("DROP TABLE message_services")
+    assert "message_services" not in rows_digest.digest(conn, "ios")["tables"]
+
+
 # ---------------------------------------------------------------- Samsung zone change log
 
 
@@ -2624,11 +2754,17 @@ _MMSSMS = "data/user_de/0/com.android.providers.telephony/databases/mmssms.db"
 _CALLLOG = "data/data/com.android.providers.contacts/databases/calllog.db"
 
 
-def _read_twice_zip(tmp_path: Path, paths: dict[str, str], times: int = 2, once: int = 0) -> Path:
-    """The Android fixture as LEAPP writes it after reading each named table's database `times`
-    times (every row that many times, its manifest naming the paths given), but `once` rows of
-    the first named table, held only once."""
-    lv = _android()
+def _read_twice_zip(
+    tmp_path: Path,
+    paths: dict[str, str],
+    times: int = 2,
+    once: int = 0,
+    lv: Lava | None = None,
+) -> Path:
+    """The Android fixture (or `lv`) as LEAPP writes it after reading each named table's
+    database `times` times (every row that many times, its manifest naming the paths given), but
+    `once` rows of the first named table, held only once."""
+    lv = lv or _android()
     for n, key in enumerate(paths):
         rows = lv.tables[key]
         lv.tables[key] = rows[:once] + rows * times if n == 0 else rows * times
@@ -2854,3 +2990,23 @@ def test_a_table_read_twice_with_no_repeats_flags_every_record(tmp_path: Path) -
     assert calls["flag_counts"]["may_be_read_twice"] == 3
     copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
     assert copies == {f"call:and:get_calllog/rowid={r}" for r in (1, 2, 3)}
+
+
+def test_a_copy_set_aside_leaves_no_service_or_call_kind_row(tmp_path: Path) -> None:
+    # #289's side tables (message_services, call_kinds, LEAPP 0.4.0) are written from the same
+    # rows: a copy set aside writes none, so each table holds what the undoubled phone gives.
+    want = _db()
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "a.zip"), want)
+    db = "private/var/mobile/Library/SMS/sms.db"
+    calls = "private/var/mobile/Library/CallHistoryDB/CallHistory.storedata"
+    mirror = "sbin/.magisk/mirror/"  # any second name for one file reads the same way
+    paths = {"sms": f"{db}\n{mirror}{db}", "callHistory": f"{calls}\n{mirror}{calls}"}
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(_read_twice_zip(tmp_path, paths, lv=_ios()), conn)
+
+    def side(c: sqlite3.Connection, table: str) -> list[tuple]:  # type: ignore[type-arg]
+        return c.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()  # noqa: S608  (fixed)
+
+    for table in ("message_services", "call_kinds"):
+        assert side(conn, table) == side(want, table) and side(want, table)
+    assert _stored(conn) == _stored(want)
