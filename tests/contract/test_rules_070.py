@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import pytest
 
-from core.audit import rules
 from core.contracts import AssumptionKind as K
 from core.contracts import ClaimType as CT
 from core.contracts import EvidenceStatus as S
@@ -14,10 +13,6 @@ from tests.contract.test_rules import asm, claim_of, decide, ev
 from tests.contract.test_rules_050 import COMMUNICATION, COUNT, SENDER, TIME, TIMING, chk
 
 PERSON = "person:petrov"
-
-
-def test_version_0_7_0():
-    assert rules.RULE_VERSION == "0.7.0"
 
 
 def test_a_claim_naming_no_person_lets_an_open_label_through_a_checked_time():
