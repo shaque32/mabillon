@@ -1513,6 +1513,8 @@ def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
 
 
+# names the records give, as the claims below write them (`_names_written`)
+NAMES = ("PETROV", "REYES", "SUBJECT-2", "SECOND PHONE")
 V025 = (
     "On July 22, 2024, at approximately 4:00 p.m., after SUBJECT-2 requested a ride, the"
     ' SECOND PHONE received the text "Your Uber code is 8550."'
@@ -1540,7 +1542,7 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
     # the time and the quote belong to the main clause around the set-off clause (V025); in
     # D063 the quote and time come before the second act
     assert not _clock_time_of_another_act(
-        V025, "at approximately 4:00 p.m.", "Your Uber code is 8550."
+        V025, "at approximately 4:00 p.m.", "Your Uber code is 8550.", NAMES
     )
     assert not _clock_time_of_another_act(D063, "at 9:05 a.m.", "You there?")
     # a time inside the clause, or another act after the main clause, still refuses
@@ -1564,15 +1566,17 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
             "thereafter.", "eventually.", "after a delay.", "an hour on.", "at last.")  # fmt: skip
     for end in ends:
         text = f'{at}, after REYES called him, PETROV wrote "ok" {end}'
-        assert _clock_time_of_another_act(text, at, "ok"), text
+        assert _clock_time_of_another_act(text, at, "ok", NAMES), text
     for main in ('PETROV eventually wrote "ok".', 'PETROV waited an hour and wrote "ok".',
                  'PETROV slept until 6 and wrote "ok".'):  # fmt: skip
         text = f"{at}, after REYES called him, {main}"
-        assert _clock_time_of_another_act(text, at, "ok"), text
+        assert _clock_time_of_another_act(text, at, "ok", NAMES), text
     for main in ('PETROV wrote "ok".', 'PETROV texted REYES "ok".',
                  'PETROV sent REYES the text "ok".', 'he wrote to REYES: "ok".'):  # fmt: skip
         text = f"{at}, after REYES called him, {main}"
-        assert not _clock_time_of_another_act(text, at, "ok"), text
+        assert not _clock_time_of_another_act(text, at, "ok", NAMES), text
+        # a name the records do not give fills no name slot
+        assert _clock_time_of_another_act(text, at, "ok"), text
     # the set-off clause held the only act verb that showed a second act (Claude duet note)
     text = 'At 9:10 p.m., PETROV went offline and, after REYES called him, wrote "ok".'
     assert _clock_time_of_another_act(text, AT_910, "ok")
@@ -1584,9 +1588,9 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
 
 
 # A main clause around a set-off act clause that dates, delays or negates its own act: the
-# leading time is not kept for the quote (overseer probe on 27fd5f0). Subject and recipient
-# slots take only capitalized names, pronouns and role words, and no day, month or time word
-# may stand anywhere in the main clause.
+# leading time is not kept for the quote (overseer probes on 27fd5f0 and 1e841b3). Subject and
+# recipient slots take only the names the records give, pronouns and role words, the verb is a
+# plain send or receive verb, and no day, month or time word may stand in the main clause.
 _PROBE_AT = "At 9:10 p.m."
 _PROBE_PRE = f"{_PROBE_AT}, after REYES called him, "
 
@@ -1625,10 +1629,30 @@ _PROBE_PRE = f"{_PROBE_AT}, after REYES called him, "
         'PETROV wrote and deleted "ok".',
         'PETROV, at 11:40 p.m., wrote "ok".',
         'PETROV wrote at 11:40 p.m. "ok".',
+        'MONDAY PETROV wrote "ok".',
+        'PETROV texted REYES FRIDAY "ok".',
+        'PETROV LATER wrote "ok".',
+        'EVENTUALLY PETROV wrote "ok".',
+        'the NEXT DAY PETROV wrote "ok".',
+        'PETROV wrote to REYES SATURDAY: "ok".',
+        'PETROV sent REYES TOMORROW the text "ok".',
+        'PETROV NEVER wrote "ok".',
+        'PETROV ALREADY wrote "ok".',
+        'PETROV PREVIOUSLY wrote "ok".',
+        'PETROV BELATEDLY wrote "ok".',
+        'HOURS LATER PETROV wrote "ok".',
+        'PETROV LATER WROTE "ok".',
+        'MONDAY PETROV WROTE "ok".',
+        'PETROV NEVER WROTE "ok".',
+        'PETROV WROTE REYES FRIDAY "ok".',
+        'PETROV EVENTUALLY SENT REYES THE TEXT "ok".',
+        'PETROV forwarded REYES the text "ok".',
+        'PETROV ALREADY  wrote "ok".',
+        'REYES PETROV wrote "ok".',
     ],
 )
 def test_a_main_clause_that_dates_or_delays_its_act_does_not_keep_the_time(main):
-    assert _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok")
+    assert _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok", NAMES)
 
 
 @pytest.mark.parametrize(
@@ -1640,21 +1664,45 @@ def test_a_main_clause_that_dates_or_delays_its_act_does_not_keep_the_time(main)
         'he wrote to REYES: "ok".',
         'the SECOND PHONE received the text "ok".',
         'PETROV sent a WhatsApp message to REYES: "ok".',
+        'SUBJECT-2 wrote "ok".',
+        'the user sent the SECOND PHONE the text "ok".',
+        'PETROV WROTE REYES THE TEXT "ok".',
     ],
 )
 def test_a_plain_main_clause_keeps_the_time(main):
-    assert not _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok")
+    assert not _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok", NAMES)
+    # with no names from the records, a capitalized word fills no name slot
+    if "PETROV" in main or "SECOND" in main or "SUBJECT" in main:
+        assert _clock_time_of_another_act(_PROBE_PRE + main, _PROBE_AT, "ok")
 
 
 @pytest.mark.parametrize(
     ("main", "word"),
-    [('PETROV did not write "ok".', "not"), ('PETROV deleted the text "ok".', "deleted")],
+    [
+        ('PETROV did not write "ok".', "not"),
+        ('PETROV deleted the text "ok".', "deleted"),
+        ('PETROV drafted the text "ok".', "drafted"),
+    ],
 )
 def test_a_kept_time_beside_a_negated_or_other_act_leaves_a_word_unread(conn, main, word):
-    # these keep the time (no second act is found), but no check reads "not" or "deleted",
-    # so an event is kept and the claim never passes on the checks alone
+    # code finds no second act in these, so the time is the claim's one act's; but no check
+    # reads "not", "deleted" or "drafted", so an event is kept and the claim never passes on
+    # the checks alone
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=PROMPT)
     assert word in filler.unread_words(_PROBE_PRE + main, (), {"message"})
+
+
+def test_the_names_that_fill_a_main_clause_come_from_the_records(conn):
+    # case01's expert-created persons are read as names; a word in capitals the records do
+    # not give is none, so "MONDAY PETROV wrote" keeps no time on the real path
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=PROMPT)
+    text = _PROBE_PRE + 'MONDAY PETROV wrote "ok".'
+    names = filler._names_written(text)
+    assert {"PETROV", "REYES"} <= names
+    assert "MONDAY" not in names
+    assert _clock_time_of_another_act(text, _PROBE_AT, "ok", names)
+    plain = _PROBE_PRE + 'PETROV texted REYES "ok".'
+    assert not _clock_time_of_another_act(plain, _PROBE_AT, "ok", filler._names_written(plain))
 
 
 @pytest.mark.parametrize(

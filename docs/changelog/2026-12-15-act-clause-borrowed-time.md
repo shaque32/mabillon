@@ -16,18 +16,23 @@
   clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
   the clause's act and keeps no time (`_in_after_clause`). Only a plain main clause keeps the
-  time: between the set-off clause's comma and the quote, a subject (an all-capitals name, with or
-  without "the", a pronoun, or "the" and a role word such as "phone" or "user"), one act verb, and an optional
-  recipient (the same slots) and message noun ("the text", "a WhatsApp message"); after the
-  quote's closing mark, closing punctuation alone (`_PLAIN_MAIN_CLAUSE_RE`, `_QUOTE_TAIL_RE`).
-  Any other word (a date, "eventually", "and", "on the 21st") refuses it, and so does any day,
-  month, time or negation word or digit anywhere in that main clause, names aside
-  (`_MAIN_TIME_WORD_RE`), since it may put the quote's act at another time. This replaces a
-  list of day words (Claude duet on e85a1b5 and 576ccc8; Grok note on PR 100; overseer probe
-  on 27fd5f0: "Monday PETROV wrote", "the Next Day PETROV wrote", "PETROV sent the Morning
-  message" and 28 more now refuse). "PETROV did not write" and "PETROV deleted the text" still
-  keep the time, but "not" and "deleted" stay words no check reads, so the claim keeps an
-  event and never passes on the checks alone (tested). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
+  time: between the set-off clause's comma and the quote, a subject (a name the case's records
+  give, as the claim writes it, with or without "the": a person the expert created or their
+  alias, or a phone's name, `_names_written`; a pronoun; or "the" and a role word such as
+  "phone" or "user"), one plain send or receive verb ("wrote", "sent", "texted", "received",
+  "replied" and the like; not "forwarded" or "drafted"), and an optional recipient (the same
+  slots) and message noun ("the text", "a WhatsApp message"); after the quote's closing mark,
+  closing punctuation alone (`_plain_main_clause_re`, `_QUOTE_TAIL_RE`). A word in capitals the
+  records do not give is no name, so "MONDAY PETROV wrote" and "PETROV ALREADY wrote" fail the
+  shape whatever list they are on. Any day, month, time or negation word anywhere in the main
+  clause, names included, also refuses it, and so does a digit outside a name
+  (`_MAIN_TIME_WORD_RE`), since it may put the quote's act at another time. This replaces a list
+  of day words (Claude duet on e85a1b5 and 576ccc8; Grok note on PR 100; overseer probes on
+  27fd5f0 and 1e841b3: 58 of 61 wordings now refuse, 8 of 8 plain controls keep the time). The
+  3 left ("PETROV did not write", "PETROV deleted the text", "PETROV drafted the text") hold no
+  second act code finds, so they keep the time on main too; "not", "deleted" and "drafted" stay
+  words no check reads, so the claim keeps an event and never passes on the checks alone
+  (tested). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
   keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
   "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
   clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
@@ -65,12 +70,12 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8 and against 27fd5f0: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0 and 1e841b3: no change, 0 false; `make
   eval` the same.
 - Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
   act verb, recipient, message noun, quote); any other main clause, however plain, is
-  refused (a lost time, safe side). A subject or recipient name in mixed case ("Petrov") is
-  refused the same way. The subject and verb lists are fail-open for other wordings (a lowercase subject of
+  refused (a lost time, safe side). A name written in lower case, a name the records do not
+  give, or a handle in a name slot is refused the same way. The subject and verb lists are fail-open for other wordings (a lowercase subject of
   two or more words, an irregular verb not on the list); an "until", "since" or "while" clause
   is not read; an after-clause whose verb is on no act list, with no comma before the main
   clause and after the clock time ('At 9:10 p.m. after REYES left PETROV wrote "ok"'), is read

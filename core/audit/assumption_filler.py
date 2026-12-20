@@ -2574,7 +2574,9 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     return spans[0] if len(spans) == 1 else None
 
 
-def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
+def _clock_time_of_another_act(
+    claim_text: str, range_words: str, quote: str = "", names: Collection[str] = ()
+) -> bool:
     """Whether a clock-time range may belong to another act than the records it would time.
     A range of whole days is not refused here: a day dates both acts. Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
@@ -2582,7 +2584,8 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     the second act, with every clock time in its first clause ('At 9:10 p.m. PETROV wrote
     "...", then went offline'). A row with no quote is refused, since code cannot tell which
     act it times. The act after the first gets no range of its own: "after which" sets no end,
-    so any end code chose could fail a true claim (Claude review on #283 and #285)."""
+    so any end code chose could fail a true claim (Claude review on #283 and #285). `names`
+    are the names the case's records give, as the claim writes them (`_main_clause_quote`)."""
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
     flat = _flat(_nfc(claim_text))
@@ -2600,7 +2603,7 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
         return False
     if quote.strip():
         span = _quote_span(flat, quote)
-        if span is not None and _main_clause_quote(flat, span):
+        if span is not None and _main_clause_quote(flat, span, names):
             return False
         return not (
             span is not None
@@ -2622,7 +2625,7 @@ _EMBEDDED_ACT_CLAUSE_RE = re.compile(
 )
 
 
-def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
+def _main_clause_quote(flat_claim: str, span: tuple[int, int], names: Collection[str] = ()) -> bool:
     """True when the claim's only second act is one comma-set "after/before X verbed" clause
     that comes after every clock time, and the quoted row's quote is in the main clause after
     it, with no other second act: blanking that clause leaves a claim of one act. A row with
@@ -2647,10 +2650,17 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int]) -> bool:
     # another time ("on the 21st", "eventually", "waited an hour and wrote"), so a list of
     # words that rule a time out never closes it (Claude duet on e85a1b5 and 576ccc8, #303).
     main = bare[c.end() : span[0]]
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+    unnamed = main
+    for n in written:
+        unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+    # The word refusal reads the clause with the names in it (a name never hides a time word);
+    # only a digit inside a name ("SUBJECT-2") is not a time.
     if (
-        not _PLAIN_MAIN_CLAUSE_RE.fullmatch(main)
+        not _plain_main_clause_re(written).fullmatch(main)
         or not _QUOTE_TAIL_RE.fullmatch(flat_claim[span[1] :])
-        or _MAIN_TIME_WORD_RE.search(_MAIN_NAME_RE.sub(" ", main))
+        or _MAIN_TIME_WORD_RE.search(main)
+        or re.search(r"\d", unnamed)
     ):
         return False
     blanked = (
@@ -2674,31 +2684,44 @@ _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECAS
 
 _DAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE}|noon|midnight|today|yesterday|tonight)\b", re.I)
 # A plain main clause after a comma-set act clause (`_main_clause_quote`), every slot closed
-# (validation overseer probe on 27fd5f0, #303: "Monday PETROV wrote", "PETROV sent a Tuesday
-# text" passed as names): a subject (a name in capitals, "SUBJECT-2", "the SECOND PHONE", a
-# pronoun, or "the" and a role noun), one act verb, then an optional recipient (the same, or
-# "him") and message noun ("the text", "a WhatsApp message": a named app only), up to the
-# quote's opening mark.
-_MAIN_NAME = r"(?-i:[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*)(?:\s+(?-i:[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*))*"
+# (validation overseer probes on 27fd5f0 and 1e841b3, #303): a subject, one send or receive
+# verb, then an optional recipient and message noun ("the text", "a WhatsApp message": a named
+# app only), up to the quote's opening mark. A subject or recipient is a pronoun, "the" and a
+# role noun, or a name the case's records give (`names`: a person the expert created or an
+# alias of theirs, a phone's name, as the claim writes it, with or without "the"). A word in
+# capitals the records do not give ("MONDAY PETROV wrote", "PETROV ALREADY wrote") is no name,
+# so it fails the shape whatever list it is on. The verb is a plain past form that times the
+# message's own sending or receipt: "forwarded", "drafted", "deleted" or "did not write" may
+# put the quote's message at another time.
 _MAIN_ROLE = r"(?:user|owner|phone|device|handset|caller|sender|recipient|subject|target|account)"
-_MAIN_SUBJECT = rf"(?:(?:the\s+)?{_MAIN_NAME}|he|she|they|i|we|you|the\s+{_MAIN_ROLE})"
-_MAIN_RECIPIENT = (
-    rf"(?:(?:to|from)\s+)?(?:(?:the\s+)?{_MAIN_NAME}|him|her|them|me|us|the\s+{_MAIN_ROLE})"
-)
-_MAIN_NAME_RE = re.compile(_MAIN_NAME)
+_MAIN_SEND_VERB = r"(?:wrote|sent|texted|messaged|received|replied|responded|answered)"
 _MAIN_APP = (
     r"(?-i:WhatsApp|Telegram|Signal|Viber|Messenger|iMessage|SMS|MMS|Snapchat|Instagram|Wickr"
     r"|Kik|Teams|LINE|WeChat|Skype|Facebook|Discord|Slack)"
 )
-_PLAIN_MAIN_CLAUSE_RE = re.compile(
-    rf"\s*{_MAIN_SUBJECT}\s+(?:{_MAIN_ACT_VERB_RE.pattern})"
-    rf"(?:\s+{_MAIN_RECIPIENT})?"
-    rf"(?:\s+(?:the|a|an)\s+(?:{_MAIN_APP}\s+)?(?:text|message|reply|sms|imessage|e-?mail"
-    r"|dm|note)s?)?"
-    rf"(?:\s+(?:to|from)\s+(?:{_MAIN_NAME}|him|her|them|the\s+{_MAIN_ROLE}))?"
-    r"\s*[,:]?\s*",
-    re.IGNORECASE,
-)
+
+
+@functools.lru_cache(maxsize=256)
+def _plain_main_clause_re(names: tuple[str, ...]) -> re.Pattern[str]:
+    """The plain main clause's shape, its name slots holding only `names` (exact, as written)."""
+    name = (
+        r"(?:the\s+)?(?-i:" + "|".join(re.escape(n) for n in names) + r")(?![\w-])"
+        if names
+        else r"(?!)"
+    )
+    subject = rf"(?:{name}|he|she|they|i|we|you|the\s+{_MAIN_ROLE})"
+    recipient = rf"(?:(?:to|from)\s+)?(?:{name}|him|her|them|me|us|the\s+{_MAIN_ROLE})"
+    return re.compile(
+        rf"\s*{subject}\s+{_MAIN_SEND_VERB}"
+        rf"(?:\s+{recipient})?"
+        rf"(?:\s+(?:the|a|an)\s+(?:{_MAIN_APP}\s+)?(?:text|message|reply|sms|imessage|e-?mail"
+        r"|dm|note)s?)?"
+        rf"(?:\s+(?:to|from)\s+(?:{name}|him|her|them|the\s+{_MAIN_ROLE}))?"
+        r"\s*[,:]?\s*",
+        re.IGNORECASE,
+    )
+
+
 # Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,
 # part of day, number or time word may put the quote's act at another time (validation
 # overseer, 2026-12-20: shape and refusal together, so a miss in one is caught by the other)
@@ -2707,7 +2730,7 @@ _MAIN_TIME_WORD_RE = re.compile(
     r"|night|noon|midnight|dawn|dusk|daybreak|sunrise|sunset|nightfall|overnight|later|earlier"
     r"|eventually|soon|thereafter|afterwards?|subsequently|next|following|then|finally|ago"
     r"|before|after|until|till|since|meanwhile|again|once|last|first|hours?|minutes?|days?"
-    r"|weeks?|months?|years?|weekend|holiday|christmas|eve|not|never|no)\b|\b\d",
+    r"|weeks?|months?|years?|weekend|holiday|christmas|eve|not|never|no)\b",
     re.IGNORECASE,
 )
 # after the quote's closing mark: closing punctuation alone
@@ -6480,7 +6503,7 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
-        if _clock_time_of_another_act(claim.text, w.raw, quote):
+        if _clock_time_of_another_act(claim.text, w.raw, quote, self._names_written(claim.text)):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -7806,6 +7829,19 @@ class LocalAssumptionFiller:
             return [sp for spans in self._person_spans(text).values() for sp in spans]
         except Reject:
             return []
+
+    def _names_written(self, text: str) -> frozenset[str]:
+        """The names the case's records give, as the claim writes them outside quotes: a
+        person the expert created or an alias of theirs (`_person_spans`), and a phone's name
+        (`_phone_spans`). None when a name is written in lower case (`_person_spans` refuses
+        it), so no name slot of `_main_clause_quote` is filled (safe side)."""
+        bare = _unquoted(_flat(_nfc(text)))
+        try:
+            persons = [sp for spans in self._person_spans(bare).values() for sp in spans]
+        except Reject:
+            return frozenset()
+        at = [*persons, *((st, en) for _, st, en in self._phone_spans(bare))]
+        return frozenset(bare[st:en].strip() for st, en in at if bare[st:en].strip())
 
     def _person_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         """Person id -> where the text names that person the expert created: their name
@@ -9347,7 +9383,9 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
-        if _clock_time_of_another_act(claim_text, w.as_written, quote):
+        if _clock_time_of_another_act(
+            claim_text, w.as_written, quote, self._names_written(claim_text)
+        ):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
