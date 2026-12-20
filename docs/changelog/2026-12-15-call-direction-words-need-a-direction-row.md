@@ -152,6 +152,21 @@
     case03 (each failing on 1d93e2b); a whole-quote control, also with its comma inside the
     closing mark, stays SUPPORTED. Free replay (663 claims) against 1d93e2b: no change (0
     verdict or tier moves, X6 0).
+  - One quote read for every claim, with a guard (Claude duet on 5db49b6, the third return;
+    overseer ruling): `_unquoted` pairs quotes on text whose leads ("reading", "that read",
+    "the two", "displayed as", "the records show") are already blanked, so a straight quote
+    glued to one ("reading'ORLOV called DIAZ'") was blanked but never read, and the claim was
+    SUPPORTED on the time row (on main 30970e5 too, also for a message claim's second quote,
+    '..., reading'with the cash''). `unread_words` now reads the union of the spans the
+    claim's text pairs and the spans `_unquoted` pairs, in every claim the fill step reads
+    (it passes the tested rows' quotes; #354's separate read in the fill step is folded into
+    it), and any character `_unquoted` blanks outside a read span keeps a core event at run
+    time. Away from call rows a party's name in quotes is skipped, as before. "?" and "!"
+    no longer pass inside a quote beside the rows' words: they change what a message says.
+    Tests built from parts: 8 blanked leads x glued, spaced or colon, on call claims (time
+    row, and time and sender rows) and message claims (sender and time rows); the glued forms
+    fail on main. Free replay (663 claims) against 5db49b6 and against main 30970e5 (#312's
+    own moves only): no change, X6 0; dropping "?" and "!" moved nothing.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.

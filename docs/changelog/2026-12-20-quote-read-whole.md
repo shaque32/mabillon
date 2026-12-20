@@ -9,7 +9,8 @@
   was also SUPPORTED on main): once each row's words are blanked (case-folded), anything left but
   whitespace, the claim's own `. , ; : ! ?` or a lone dash or apostrophe is "a quoted phrase no
   row reads", a core event only an expert carries, so the claim stays Unproven. It fails
-  closed: a word, a digit, an emoji, "$", an arrow, a guillemet or an ellipsis holds it, and so
+  closed: a word, a digit, an emoji, "$", an arrow, a guillemet or the one-character ellipsis (…) holds it (three full stops pass, as the
+  claim's own punctuation), and so
   does a span no row reads at all. Only one occurrence of one row's words is read in a span: a
   message holds them once, so a quote writing them twice or three times, or joining two rows'
   words, holds the claim (overseer probe on #354). A party's name in quotes (`_quote_is_a_party`) is no

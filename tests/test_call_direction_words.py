@@ -241,6 +241,17 @@ SYMBOL_AFTER = {
     "TWICE_AFTER": f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}; {DIAZ_SMS}".',
 }
 WHOLE_COMMA = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS},".'
+# Claude duet on 5db49b6 (third return; overseer ruling: tests built from parts): every lead
+# the filler blanks before it pairs quotes, with the quote glued to it, after a space or after
+# a colon. A glued straight quote is paired only once its lead is blanked.
+BLANKED_LEADS = ["reading", "that read", "which read", "the two", "displayed as",
+                 "display name", "the records show", "the log showed"]  # fmt: skip
+QUOTE_JOINS = {"GLUED": "", "SPACED": " ", "COLON": ":"}
+LEAD_QUOTES = {
+    f"LEAD_{i}_{join}": f"ORLOV and DIAZ spoke by phone {_AT}, {lead}{sep}'from ORLOV'."
+    for i, lead in enumerate(BLANKED_LEADS)
+    for join, sep in QUOTE_JOINS.items()
+}
 
 
 @pytest.fixture(scope="module")
@@ -269,6 +280,7 @@ def case03(tmp_path_factory):
         **SYMBOL_ALONE,
         **SYMBOL_AFTER,
         "WHOLE_COMMA": WHOLE_COMMA,
+        **LEAD_QUOTES,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -692,4 +704,14 @@ def test_a_sides_own_call_built_from_parts_is_held(
         monkeypatch.setattr(f, "_CALL_DIRECTION_PHRASE_RE", re.compile(r"(?!x)x"))
     made, _, decision = _audit(case03_parts, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], POSSESSIVE_PARTS[claim_id]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(LEAD_QUOTES))
+@pytest.mark.parametrize("answer", [BOTH, BOTH_AND_SENDER], ids=["time", "time_and_sender"])
+def test_a_quote_after_a_blanked_lead_holds_the_claim(case03, claim_id, answer):
+    # SUPPORTED on 5db49b6 and on main 30970e5 for the glued form: `_unquoted` paired the
+    # quote once its lead was blanked, and the per-span read looked only at the claim's text
+    made, _, decision = _audit(case03, claim_id, answer)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN

@@ -1186,7 +1186,7 @@ def _without_claims_comma(words: str, text: str) -> str:
 
 # What may stand in a quoted span beside the words the rows read: the claim's own sentence
 # punctuation, or a dash or an apostrophe standing alone (Claude duet on #312).
-_QUOTE_PUNCT = ".,;:!?"
+_QUOTE_PUNCT = ".,;:"
 _LONE_MARKS = frozenset({"-", "\u2013", "\u2014", "'", "\u2019"})
 
 
@@ -1206,6 +1206,11 @@ def _quote_left_unread(inner: str, read: Collection[str]) -> bool:
 
     span = " ".join(_nfc(inner).casefold().split())
     return unread(span) and all(unread(span.replace(q, " ", 1)) for q in read if q)
+
+
+def _name_key(x: str) -> str:
+    """A name read without case, spaces or punctuation, to tell a quoted party's name."""
+    return re.sub(r"[\W_]+", "", _nfc(x).casefold())
 
 
 def _in_quotes(value: str, text: str) -> bool:
@@ -5509,7 +5514,7 @@ class LocalAssumptionFiller:
         expected: Collection[int] | None = None,
         devices: Collection[str] | None = None,
         tested_lengths: Collection[tuple[int, int]] = (),
-        read_quotes: Collection[str] = (),
+        read_quotes: Collection[str] | None = None,
     ) -> list[str]:
         """The words of a claim, outside quoted words, that no check reads (`plain_tokens`):
         what is left once code blanks the persons, phones, numbers, handles, account names and
@@ -5565,6 +5570,13 @@ class LocalAssumptionFiller:
             flat = rx.sub(lambda m: " " * len(m.group(0)), flat)
         # every apostrophe-like mark after a word ("ORLOV‘s", "DIAZ´s", "REYES` call") reads as
         # an apostrophe, once, before anything reads the claim (Claude duet on d5c08af, #312)
+        # the text `_unquoted` pairs quotes on: a word blanked above can open a quote glued to
+        # it ("reading'ORLOV called DIAZ'"), which the claim's own text does not pair (Claude
+        # duet on 5db49b6)
+        paired = re.sub(r"\s", " ", flat)
+        quote_blanked = [
+            i for i, (x, y) in enumerate(zip(flat, _unquoted(flat), strict=True)) if x != y
+        ]
         bare = _apostrophes(_unquoted(flat))
         cut: list[tuple[int, int]] = []
         ranges: list[tuple[int, int]] = []  # every kept range's words, blanked or not
@@ -5941,21 +5953,42 @@ class LocalAssumptionFiller:
             words,
         )
         unshaped = quoted = False
-        if "call" in tests and "direction" not in tests:
-            # quoted words are blanked before either list reads the claim: beside call rows,
-            # a quote's words no row reads are a part no check reads ('ORLOV had a call with
-            # DIAZ at 11:40 p.m., "his call"', Claude duet on dc4c5a6). Each quoted span is read
-            # apart: a row that reads part of it leaves the rest unread ('"ORLOV called DIAZ.
-            # same. bring them thurs"' beside a row reading "same. bring them thurs", Claude
-            # duet on 3ef246f).
-            # The read fails closed (`_quote_left_unread`): once the rows' words are blanked,
-            # anything left but whitespace, the claim's own sentence punctuation or a lone dash
-            # or apostrophe holds the claim, so an emoji, "$$$" or an arrow after the words,
-            # and a quote of an arrow alone, hold (Claude duet on 1d93e2b).
-            read = [q for x in read_quotes if (q := " ".join(_nfc(x).casefold().split()))]
-            for m in _QUOTE_SPAN_RE.finditer(_flat(_nfc(text))):
-                if _quote_left_unread(m.group()[1:-1], read):
-                    quoted = True
+        beside_call = "call" in tests and "direction" not in tests
+        # Every quoted span is read apart, in every claim, and fails closed
+        # (`_quote_left_unread`): a span the rows' quotes do not read in full is a quoted
+        # phrase no row reads. Quoted words are blanked before either list reads the claim, so
+        # beside call rows 'ORLOV had a call with DIAZ at 11:40 p.m., "his call"' passed on
+        # the time row (Claude duet on dc4c5a6); a row reading part of a quote left the rest
+        # unread (on 3ef246f); an emoji, "$$$" or an arrow after the words, or a quote of an
+        # arrow alone, passed a letters-or-digits test (on 1d93e2b). The spans read are those
+        # the claim's own text pairs and those `_unquoted` pairs once words are blanked, so a
+        # quote glued to a blanked word ("reading'ORLOV called DIAZ'", "the two'...'",
+        # "displayed as'...'") is read too (on 5db49b6). Away from call rows a party's name
+        # in quotes is no message (as in the fill step's two-quote rule); beside them every
+        # span is read.
+        # Read only where the caller names the quotes its rows read (the fill step does), and
+        # always beside call rows.
+        reading = beside_call or read_quotes is not None
+        whole = _flat(_nfc(text))
+        read = [q for x in read_quotes or () if (q := " ".join(_nfc(x).casefold().split()))]
+        names = set() if beside_call else {_name_key(n) for n in self._names(text)}
+        spans = (
+            {m.span() for src in (whole, paired) for m in _QUOTE_SPAN_RE.finditer(src)}
+            if reading
+            else set()
+        )
+        for a, b in sorted(spans):
+            inner = whole[a + 1 : b - 1]
+            if (k := _name_key(inner)) and k in names and _quote_is_a_party(whole, a, b):
+                continue
+            if _quote_left_unread(inner, read):
+                quoted = True
+        # The guard (overseer ruling on the third return): a character `_unquoted` blanks that
+        # lies in no span read above is a quoted phrase no row reads, so the blanking and the
+        # read can never part again.
+        if reading and any(not any(a <= i < b for a, b in spans) for i in quote_blanked):
+            quoted = True
+        if beside_call:
             # the whole sentence, read as a shape: one of a closed list, or held
             # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
             typed = [
@@ -7935,7 +7968,11 @@ class LocalAssumptionFiller:
             devices=devices,
             tested_lengths=lengths,
             # the words each quote row reads (Claude duet on 3ef246f, #312)
-            read_quotes=[str(q) for p in core if (q := p.params.get("quoted_text"))],
+            read_quotes=[
+                str(q)
+                for p in core
+                if _tested(p.template_id) and (q := p.params.get("quoted_text"))
+            ],
         )
         if not words and any(p.template_id not in WHOLE_APP_TEMPLATES for p in core):
             # "wrote on Telegram and Viber": a row searched on both apps finds the message on
@@ -7979,31 +8016,6 @@ class LocalAssumptionFiller:
             ]
             if len(quotes) > 1:
                 words = ["a second quoted message"]
-        if not words:
-            # 'DIAZ texted ORLOV "same. bring them thurs with the cash"' beside a sender row and
-            # a time row that read only "same. bring them thurs": a check finds a row's words
-            # inside a longer message, so the words the claim quotes beyond them were never
-            # read, and the claim passed on a quote the record does not hold (Claude duet on
-            # #312, on main). Every quoted span of every claim is read apart and fails closed
-            # (`_quote_left_unread`): a span the rows a check reads do not read in full keeps
-            # the claim's event, whatever rows the claim has, and a span no such row reads at
-            # all keeps it whenever it holds anything (overseer, 2026-12-20). A party's name in
-            # quotes is no message, as above.
-            read = [
-                q
-                for p in core
-                if _tested(p.template_id)
-                and (q := " ".join(_nfc(str(p.params.get("quoted_text") or "")).casefold().split()))
-            ]
-            flat = _flat(claim.text)
-            names = {key(n) for n in self._names(claim.text)}
-            for m in _QUOTE_SPAN_RE.finditer(flat):
-                q = " ".join(_nfc(m.group(0)[1:-1]).casefold().split())
-                if key(q) and key(q) in names and _quote_is_a_party(flat, m.start(), m.end()):
-                    continue
-                if _quote_left_unread(m.group(0)[1:-1], read):
-                    words = ["a quoted phrase no row reads"]
-                    break
         if not words:
             return out
         if "event" not in allowed_ids:
