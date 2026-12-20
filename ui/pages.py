@@ -78,13 +78,18 @@ from core.review.status import (
     AGENT_STEP,
     CONTRADICTION_FOUND,
     GAP_TOPICS,
+    NOT_TESTED,
+    OWNER_ONLY,
     STALE,
+    SUPPORTED_CHECKED,
+    SUPPORTED_EXPERT,
     ClaimState,
     _agent,
     _where,
     agent_fail_step,
     case_holdings,
     claim_name,
+    claim_sort_key,
     claim_state,
     claim_states,
     queue,
@@ -93,8 +98,10 @@ from core.review.status import (
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
 from core.zones import given_zones
+from ui import log_words
 from ui import records as screen_records
 from ui.css import PAGE_CSS
+from ui.icons import icon
 from ui.theme import FONT_CSS, MARK, THEME_CSS
 
 CONTEXT_WINDOW = 10  # messages either side: about 20 messages of context
@@ -124,8 +131,12 @@ class Page:
         case_key: str = "",
         stand_in: str = "",
         account: bool = False,
+        changed: frozenset[str] = frozenset(),
     ):
         self.token = token
+        # claims whose verdict the re-run just before this page changed: their rows are marked
+        # once (ui/theme.py, .changed)
+        self.changed = changed
         self.account = account  # sign-in is on: the header links the Account page
         self.case_key = case_key  # names the open case in every form, so a stale tab's post
         # for another case is refused (ui/app.py, App._stale_case)
@@ -171,9 +182,10 @@ class Page:
         wide: bool = False,
     ) -> str:
         who = (
-            f"<span class='who' title='Your name goes with every decision'>{e(self.expert)}</span>"
+            "<span class='who' title='Your name goes with every decision'>"
+            f"{icon('user')}{e(self.expert)}</span>"
             if self.expert
-            else "<a class='who' href='/'>Enter your name</a>"
+            else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
         flash = ""
         if self.flash:
@@ -184,13 +196,6 @@ class Page:
         groups = TAB_GROUPS if self.case_name is not None else []
         if self.many_cases and self.case_name is None:
             groups = [[("/cases", "Cases")]]
-        links = "<span class='sep' aria-hidden='true'></span>".join(
-            "".join(
-                f"<a href='{href}'{' class=on' if _tab(self.path) == href else ''}>{label}</a>"
-                for href, label in group
-            )
-            for group in groups
-        )
         case = ""
         if self.case_name is not None:  # the case's name; with a cases folder, a way back to it
             tag, href = (
@@ -207,18 +212,25 @@ class Page:
             "</head><body>"
             "<header class='top'><div class='bar'>"
             f"<a class='brand' href='{'/' if self.case_name is not None else '/cases'}'>"
-            f"{MARK}<span>Mabillon</span></a>{case}<div class='right'>"
+            f"{MARK}<span>Mabillon</span></a>{case}"
+            f"<nav class='tabs' aria-label='Case'>{_nav(groups, _tab(self.path))}</nav>"
+            "<div class='right'>"
             + (
-                "<a class='pill' href='/setup#cloud' title='One question at a time goes to "
-                "Anthropic'>Fast: Opus</a>"
+                "<a class='pill' href='/setup?open=model#cloud' title='One question at a time "
+                "goes to Anthropic'>Fast: Opus</a>"
                 if self.cloud
                 else "<span class='pill' title='Every model step runs on this computer'>"
                 "On this computer</span>"
             )
             + who
-            + ("<a href='/account' class='help'>Account</a>" if self.account else "")
-            + "<a href='/help' class='help'>Help</a></div></div>"
-            f"<nav class='tabs'>{links}</nav></header>"
+            + (
+                f"<a href='/account' class='help{' on' if self.path == '/account' else ''}'>"
+                "Account</a>"
+                if self.account
+                else ""
+            )
+            + f"<a href='/help' class='help{' on' if self.path == '/help' else ''}'>Help</a>"
+            "</div></div></header>"
             f"<main{' class=wide' if wide else ''}>"
             f"{notice}{flash}{self.stand_in}{banner}{body}</main>"
             "</body></html>"
@@ -248,6 +260,8 @@ TAB_GROUPS = [
     ],
     [("/cases", "All cases")],  # switching case is the most common move between sessions
 ]
+# the pages on the top bar itself; every page, these included, is under More
+PRIMARY_TABS = ("/claims", "/report", "/setup")
 
 
 def _tab(path: str) -> str:
@@ -261,6 +275,54 @@ def _tab(path: str) -> str:
     if path == "/run":
         return "/setup"
     return path
+
+
+def _on(yes: bool) -> str:
+    """The open page's link: lit, and named as the current page for a screen reader."""
+    return " class=on aria-current=page" if yes else ""
+
+
+def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
+    """The top bar's page links. The pages used most (PRIMARY_TABS) sit on the bar; More holds
+    every page of the case, in its groups, so nothing is reachable only from the bar. More is a
+    <details> element: it opens with no script and from the keyboard, and the Mac window's
+    WebKit, which may not know the popover attribute, never shows it open by mistake.
+
+    The stylesheet (ui/theme.py) shows each page once: on a wide window the menu leaves out the
+    bar's own links (class pri); on a narrow one the bar keeps only More, and the menu shows them
+    all. More's button names the open page when that page is in the menu only (class on), and
+    on a narrow window when it is one of the bar's (class here)."""
+    tabs = [tab for group in groups for tab in group]
+    if len(tabs) < 2:  # no case is open: at most the one link to the cases
+        return "".join(
+            f"<a href='{href}'{_on(current == href)}>{label}</a>" for href, label in tabs
+        )
+    bar = "".join(
+        f"<a href='{href}'{_on(current == href)}>{label}</a>"
+        for href, label in tabs
+        if href in PRIMARY_TABS
+    )
+
+    def item(href: str, label: str) -> str:
+        cls = [c for c, yes in (("pri", href in PRIMARY_TABS), ("on", current == href)) if yes]
+        attr = (
+            "" if not cls else f" class={cls[0]}" if len(cls) == 1 else f" class='{' '.join(cls)}'"
+        )
+        # the open page is named once for a screen reader: on the bar when it is one of the
+        # bar's links, else here in the menu
+        cur = " aria-current=page" if current == href and href not in PRIMARY_TABS else ""
+        return f"<a href='{href}'{attr}{cur}>{label}</a>"
+
+    menu = "<span class='sep' aria-hidden='true'></span>".join(
+        "".join(item(href, label) for href, label in group) for group in groups
+    )
+    here = next((label for href, label in tabs if href == current), "")
+    state = "" if not here else " class=here" if current in PRIMARY_TABS else " class=on"
+    return (
+        f"{bar}<details class='navmore'><summary{state}><span class='lbl'>More</span>"
+        + (f"<span class='cur'>{here}</span>" if here else "")
+        + f"{icon('down')}</summary><div class='navmenu'>{menu}</div></details>"
+    )
 
 
 # ---------------------------------------------------------------- banners
@@ -515,17 +577,36 @@ def _case_setup(conn: sqlite3.Connection) -> str:
 
 
 def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dict) -> str:
-    """The run, its versions, the audit log, flags and the files' hashes: the record behind the
-    verdicts, kept quiet."""
+    """The record behind the verdicts, kept quiet: one line (when the audit ran and how, the
+    rule version, the audit log's state, the flags), then the run id, the stored start time and
+    every version in a fold, and the files' hashes in another."""
     rows: list[tuple[str, str]] = []
+    line: list[str] = []
     if run is not None:
-        mode = (
-            f"verdict rules re-run after expert review, from {e(run['from_run'])}"
-            if run.get("mode") == "rules_only"
+        rerun = run.get("mode") == "rules_only"
+        how = (
+            "verdict rules re-run after expert review"
+            if rerun
             else "audit not finished, labeling incomplete"
             if run.get("partial")
             else "full audit"
         )
+        mode = f"{how}, from {e(run['from_run'])}" if rerun else how
+        started = screen_records.stamp(run["started_at_utc"])
+        ran = f"Audit run {started} ({how})"
+        if rerun:
+            # a re-run of the rules reuses an earlier audit's evidence: its own start is not
+            # when the case was audited (cases.audited_on), so the line gives both times
+            source = conn.execute(
+                "SELECT started_at_utc FROM pipeline_runs WHERE id = ?",
+                (run.get("evidence_from_run"),),
+            ).fetchone()
+            ran = f"Verdict rules re-run {started} after expert review"
+            if source is not None:
+                ran = (
+                    f"Audit run {screen_records.stamp(source[0])}, verdict rules re-run "
+                    f"{started} after expert review"
+                )
         rows += [
             (
                 "Latest run",
@@ -539,19 +620,23 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
                 f"check {e(quote_check_label(run))}, contracts {e(run['contracts_version'])}",
             ),
         ]
+        line += [ran, f"rule version {e(run['rule_version'])}"]
+    chain = "verified" if summary["chain_ok"] else "<strong>FAILED VERIFICATION</strong>"
     rows.append(
-        (
-            "Audit log",
-            f"<a href='/log'>{summary['entries']} entries</a>, hash chain "
-            f"{'verified' if summary['chain_ok'] else '<strong>FAILED VERIFICATION</strong>'}",
-        )
+        ("Audit log", f"<a href='/log'>{summary['entries']} entries</a>, hash chain {chain}")
     )
     active = F.active_flags(conn)
     rows.append(("Flags", f"<a href='/log#flags'>{len(active)}</a>"))
+    line += [
+        f"<a href='/log'>audit log</a> {chain}, {summary['entries']} entries",
+        f"<a href='/log#flags'>{len(active)} flag{'' if len(active) == 1 else 's'}</a>",
+    ]
     out = [
-        "<section class='ov-record'><h2 id='record'>Record</h2><dl class='record'>"
+        f"<section class='ov-record'><h2 id='record'>Record</h2><p class='rec-line'>"
+        f"{' · '.join(line)}</p><details class='custody'><summary>Record details (run, "
+        "versions)</summary><dl class='record'>"
         + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows)
-        + "</dl>"
+        + "</dl></details>"
     ]
     srcs = sources(conn)
     out.append(
@@ -560,10 +645,12 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
         "<th>Extraction</th><th>SHA-256</th><th>Tool</th><th>Imported (UTC)</th></tr></thead>"
     )
     for s in srcs:
+        # kind, coverage and extraction in the report's words, not the stored ids
         out.append(
-            f"<tr><td>{q(s[4])}<br><span class='mono'>{e(s[0])}</span></td><td>{e(s[1])}</td>"
-            f"<td>{e(s[2])}</td><td>{e(s[3])}</td><td class='mono'>{e(s[5])}</td>"
-            f"<td>{e(s[6])} {e(s[7])}</td><td>{e(s[8])}</td></tr>"
+            f"<tr><td>{q(s[4])}<br><span class='mono'>{e(s[0])}</span></td>"
+            f"<td>{e(SOURCE_KIND.get(s[1], s[1]))}</td><td>{e(COVERAGE.get(s[2], s[2]))}</td>"
+            f"<td>{e(EXTRACTION.get(s[3], s[3]))}</td><td class='mono'>{e(s[5])}</td>"
+            f"<td>{e(s[6])} {e(s[7])}</td><td>{screen_records.stamp(s[8])}</td></tr>"
         )
     out.append("</table></details>")
     if page.expert:
@@ -656,7 +743,7 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     for dev_id, label, model, source_id in devices:
         st = stips.get(dev_id)
         if st is not None and st.status == StipulationStatus.CONFIRMED:
-            by = e(st.decided_by.removeprefix("expert:"))
+            by = e(screen_records.by(st.decided_by))
             who = f"{q(st.statement)}<br><span class='muted'>Stipulated by {by}</span>"
             withdraw = page.form(
                 "/stipulation/withdraw",
@@ -714,11 +801,13 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
         # The model line is left out when the label already is the model.
         shown_model = "" if not model or model == label else f"<br>{q(model)}"
         out.append(
-            f"<tr id='dev-{e(dev_id)}'><td>{q(label)}{shown_model}<br>"
+            f"<tr id='dev-{e(dev_id)}'><td class='dev'>{q(label)}{shown_model}<br>"
             f"<span class='mono muted'>{e(dev_id)}</span></td>"
-            f"<td class='mono'>{e(source_id)}</td><td>{who}</td>"
+            f"<td class='mono' data-label='Source'>{e(source_id)}</td>"
+            f"<td data-label='Stipulated user'>{who}</td>"
             f"<td class='controls'>{change}</td>"
-            f"<td class='controls'><div class='row-actions'>{names}</div></td></tr>"
+            "<td class='controls' data-label='Document names'>"
+            f"<div class='row-actions'>{names}</div></td></tr>"
         )
     out.append("</table>")
     if not devices:
@@ -816,27 +905,6 @@ def _support_mark(states: list[ClaimState]) -> str:
     return " sup-confirmed" if all(st.css == "v-sup" for st in sup) else " sup-earned"
 
 
-def _ledger_anchor(claim_id: str) -> str:
-    """The id of a claim's row in the side ledger. A ledger link lands on it, so the browser
-    scrolls the ledger to the claim just opened instead of back to the first claim."""
-    return "lg-" + urlquote(claim_id, safe="")
-
-
-def _ledger(states: list[ClaimState], current: str | None = None) -> str:
-    """The claims beside a claim page: each claim's name and status, then its text."""
-    rows = []
-    for st in states:
-        anchor = _ledger_anchor(st.claim.id)
-        rows.append(
-            f"<li id='{e(anchor)}'{' class=on' if st.claim.id == current else ''}>"
-            "<div class='row'><div class='head'><span class='meta'>"
-            f"<a href='{e(link('/claim', id=st.claim.id))}#{e(anchor)}'>{e(st.name)}</a></span>"
-            f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
-            f"<div class='text'>{q(st.claim.text)}</div></div></li>"
-        )
-    return f"<ul class='ledger'>{''.join(rows)}</ul>"
-
-
 # where a claim sits on the overview: what waits on the expert first, then the findings
 GROUPS = (
     ("you", "Needs you"),
@@ -882,31 +950,98 @@ def _verdict_group(st: ClaimState) -> str:
     return "unp"
 
 
-def _claim_row(st: ClaimState, group: str) -> str:
-    """One claim on the overview, laid out like the site's ledger: its name, the claim, its status
-    at the right, then small lines saying where it is, the one thing it needs from the expert and
-    the topics that leave it unproven. A status that repeats its group's heading word for word is
-    left to the heading. The standing "verdict not yet confirmed" reminder is left out here; the
-    claim page shows it."""
-    note = ""
-    if group == "you":  # why it waits on the expert: the most urgent need, in its words
-        lines = _you_lines(st)
-        note = f"<div class='needs'>{e(lines[0])}</div>" if lines else ""
-    elif needs_you(st):  # listed under its verdict too: say it is also in the to-do above
-        note = "<span class='gap you'>Needs you</span>"
-    if group in ("you", "unp"):  # why it is unproven: the topics; the claim page says the rest
-        note += "".join(f"<span class='gap'>{e(topic)}</span>" for topic, _ in st.explain_lines())
-    # a status that repeats its group's heading word for word is left to the heading
-    same = group != "you" and st.label == dict(GROUPS)[group]
-    pill = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
+# what the pill and the words beside it say for the three labels the queue shortens: the verdict
+# word in the pill, what it rests on beside it. Every other label stays whole in the pill.
+SHORT_LABEL: dict[str, tuple[str, tuple[str, ...]]] = {
+    SUPPORTED_EXPERT: ("Supported", ("expert-confirmed",)),
+    SUPPORTED_CHECKED: ("Supported", ("code checks", "not confirmed")),
+    NOT_TESTED: ("Unproven", ("not tested", "no record was searched")),
+}
+# how the Supported count splits, in the legend and the group's heading: the words for each
+# kind of Supported verdict, keyed by its class. Only the first is an expert's confirmation.
+SUPPORT_BASIS = {
+    "v-sup": "expert-confirmed",
+    "v-supchk": "code checks",
+    "v-supcou": "reviewed by counsel",
+    "v-supai": "AI-reviewed",
+}
+BAR_STEPS = 60  # the verdict bar's widths are classes fx1..fx60 (ui/css/claims.py)
+
+
+def short_label(label: str) -> tuple[str, tuple[str, ...]]:
+    """A status label as the queue shows it: the pill's words, then the words beside the pill."""
+    return SHORT_LABEL.get(label, (label, ()))
+
+
+def _verdict_icon(st: ClaimState) -> str:
+    """The pill's icon. A tick in a ring only for an expert-confirmed Supported; brackets for
+    support by the code checks; a cross in a ring for Contradicted; a ring for everything else,
+    support that rests on counsel or the AI reviewer included."""
+    group = _verdict_group(st)
+    if group == "con":
+        return "x-ring"
+    if group == "sup" and st.css == "v-sup" and _earned(st):
+        return "check-ring"
+    if group == "sup" and st.css == "v-supchk":
+        return "code"
+    return "ring"
+
+
+def _pill(st: ClaimState) -> str:
+    """The claim's verdict as a pill: its icon and its words (short_label)."""
     return (
-        "<li><div class='row'><span class='cid'>"
+        f"<span class='verdict {_vcls(st)}'>{icon(_verdict_icon(st))}"
+        f"<span class='w'>{e(short_label(st.label)[0])}</span></span>"
+    )
+
+
+def _basis(st: ClaimState) -> list[str]:
+    """The words beside the pill: what a shortened label left out, what a Contradicted verdict
+    rests on (a failed check on the records, or contradicting records an expert accepted), then
+    the topics that leave a claim unproven or say its verdict is not current."""
+    out = list(short_label(st.label)[1])
+    d = st.decision
+    if d is not None and d.verdict == Verdict.CONTRADICTED and d.override_note is None:
+        if any(c.outcome is CheckOutcome.FAIL for c in st.checks):
+            out.append("records check failed")
+        if any(
+            x.stance == Stance.CONTRADICTS
+            and x.status == EvidenceStatus.ACCEPTED
+            and st.last_reviewer.get(x.id) == "expert"
+            for x in st.evidence
+        ):
+            out.append("expert-accepted records")
+    out += [topic for topic, _ in st.explain_lines()]
+    return out
+
+
+def _verdict_words(st: ClaimState) -> str:
+    """The pill, then its basis words. The basis element is written even when empty."""
+    words = "".join(f"<span>{e(w)}</span>" for w in _basis(st))
+    return f"{_pill(st)}<span class='basis'>{words}</span>"
+
+
+def _place(where: str) -> str:
+    """Where the claim sits in the document, short for a row ("p. 2 ¶ 7"); the full words stay
+    for a screen reader. A place that is not a plain page and paragraph is shown whole."""
+    m = re.fullmatch(r"page (\d+), paragraph (\S+)", where)
+    if m is None:
+        return e(where)
+    short = f"p. {e(m[1])} ¶ {e(m[2])}"
+    return f"<span aria-hidden='true'>{short}</span><span class='vh'>{e(where)}</span>"
+
+
+def _claim_row(st: ClaimState, group: str, changed: bool = False) -> str:
+    """One claim in its group's card: its name, the claim, its verdict pill and the words it
+    rests on, where it sits in the document, and a chevron. The whole row is the link to the
+    claim. The standing "verdict not yet confirmed" reminder is left out here; the claim page
+    shows it."""
+    return (
+        f"<li{' class=changed' if changed else ''}><div class='row'><span class='cid'>"
         f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a></span>"
         f"<div class='text'>{q(st.claim.text)}</div>"
-        # the heading says it on screen; the words stay for a screen reader and for tools
-        + (f"<span class='vh'>{pill}</span>" if same else pill)
-        + f"<div class='sub'><span class='meta'>{e(st.where)} · "
-        f"{e(st.claim.claim_type.value.replace('_', ' '))}</span>{note}</div></div></li>"
+        f"<span class='v'>{_verdict_words(st)}</span>"
+        f"<span class='pg'>{_place(st.where)}</span>{icon('right')}</div></li>"
     )
 
 
@@ -926,49 +1061,285 @@ def _you_lines(st: ClaimState) -> list[str]:
     return lines
 
 
-def _tile(group: str, name: str, n: int) -> str:
-    """A count; it links to its section when there is one (Needs you starts at the next-up card)."""
-    inner = f"<span class='name'>{e(name)}</span><span class='n'>{n}</span>"
-    if not n:
-        return f"<div class='tile t-{group} empty'>{inner}</div>"
-    href = "#next" if group == "you" else f"#{group}"
-    return f"<a class='tile t-{group}' href='{href}'>{inner}</a>"
+def _n(n: int, one: str, many: str = "") -> str:
+    """A count with its noun: "1 claim", "3 claims". `many`: the plural, when it is not the
+    singular with an s ("rationales withheld")."""
+    return f"{n} {one if n == 1 else many or one + 's'}"
 
 
-def _next_up(st: ClaimState) -> str:
-    """The first claim waiting on the expert, with each thing it needs on its own line."""
-    lines = "".join(f"<p>{e(t)}</p>" for t in _you_lines(st))
+def _need_chips(st: ClaimState) -> str:
+    """What waits on the expert for this claim, as short chips: counts of the claim's items and
+    the one-line names of its other needs. The full sentences (needs() in core/review/status.py)
+    are in the card's "What to do" fold, and on the claim page."""
+    todo: list[str] = []
+    note = ""
+    if st.edited_after_run:
+        todo.append("Claim text changed: run the full audit again")
+    if st.css == "v-supai":
+        todo.append("Rests on AI review, not an expert's acceptance")
+    if st.untested and st.agent_waiting:
+        todo.append(f"{icon('spark')}Assumptions proposed by agent")
+        note = "<span class='note'>Nothing is used until you accept</span>"
+    elif st.untested:
+        todo.append("Check this claim yourself")
+    if st.withheld_waiting:
+        todo.append(_n(st.withheld_waiting, "rationale withheld", "rationales withheld"))
+    if st.contradiction_found:
+        waiting = st.open_contradicts + len(st.agent_fails)
+        todo.append(f"{waiting} to confirm")
+    open_items = st.open_support + st.open_against
+    if not st.contradiction_found:
+        open_items += st.open_contradicts
+    if open_items:
+        todo.append(_n(open_items, "item not reviewed", "items not reviewed"))
+    if st.ai_accepted:
+        todo.append(f"{st.ai_accepted} accepted by the AI reviewer, not by you")
+    if st.ai_dismissed:
+        todo.append(f"{st.ai_dismissed} dismissed by the AI reviewer, not by you")
+    if st.owner_only and any(text == OWNER_ONLY[1] for _, text in st.needs()):
+        todo.append("Check who used the phone")
+    if not st.edited_after_run and (st.decided_after_run or st.explain_lines() == [STALE]):
+        todo.append("Waits on a re-run")
+    dismissed = sum(
+        1
+        for x in st.evidence
+        if x.stance != Stance.IRRELEVANT
+        and x.status == EvidenceStatus.DISMISSED
+        and st.last_reviewer.get(x.id) == "expert"
+    )
+    chips = "".join(f"<span class='chip todo'>{t}</span>" for t in dict.fromkeys(todo))
+    if dismissed:
+        chips += f"<span class='chip plain'>{dismissed} dismissed</span>"
+    return chips + note
+
+
+def _need_card(st: ClaimState, changed: bool = False) -> str:
+    """A claim that waits on the expert, as a card: its name and place, the claim, its verdict
+    and what it rests on, then what waits (short chips, with the full sentences in a fold under
+    them) and the one main action, Review, which opens the claim."""
+    href = e(link("/claim", id=st.claim.id))
+    lines = "".join(f"<p>{e(t)}</p>" for t in _you_lines(st)) + _gap_lines(st)
+    more = (
+        "<details class='readmore'><summary>What to do"
+        f"<span class='vh'>: {e(st.name)}</span></summary>{lines}</details>"
+        if lines
+        else ""
+    )
     return (
-        "<section class='nextup' id='next'><div class='head'><span class='meta'>Next up · "
-        f"<a href='{e(link('/claim', id=st.claim.id))}'>{e(st.name)}</a> · {e(st.where)}</span>"
-        f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
-        f"<blockquote class='claimtext'>{q(st.claim.text)}</blockquote>"
-        f"<div class='todo'>{lines}{_gap_lines(st)}</div>"
-        f"<a class='button primary' href='{e(link('/claim', id=st.claim.id))}'>Review it</a>"
-        "</section>"
+        f"<li class='ncard{' changed' if changed else ''}' "
+        f"id='need-{e(urlquote(st.claim.id, safe=''))}'>"
+        # the whole card opens the claim for a pointer; the keyboard and a screen reader use
+        # Review
+        f"<a class='cover' href='{href}' tabindex='-1' aria-hidden='true'></a>"
+        f"<div class='meta'><span class='idtag'>{e(st.name)}</span>"
+        f"<span class='loc'>{icon('doc')}{e(st.where)}</span></div>"
+        f"<p class='cq'>{q(st.claim.text)}</p>"
+        f"<div class='vrow'>{_verdict_words(st)}</div>"
+        f"<div class='foot'><div class='waits'><div class='chips'>{_need_chips(st)}</div>{more}"
+        f"</div><a class='button primary' href='{href}' aria-label='Review {e(st.name)}'>"
+        f"Review{icon('forward')}</a></div></li>"
     )
 
 
-def _group_rows(rows: list[ClaimState], g: str, folded: bool) -> str:
-    """A group's claims; settled groups fold while claims still wait on the expert."""
-    ul = f"<ul class='ledger'>{''.join(_claim_row(st, g) for st in rows)}</ul>"
-    if not folded:
-        return ul
-    n = len(rows)
-    show = f"Show {n} claim{'s' if n != 1 else ''}"
-    return f"<details class='fold'><summary>{show}</summary>{ul}</details>"
+def _names(names: list[str]) -> str:
+    """'C16', 'C16 and D03', 'C05, C16 and D03'."""
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = None) -> str:
+def _splits(rows: list[ClaimState], named: bool = False) -> list[str]:
+    """How a verdict group's count splits, in words: for Supported, how many rest on an expert's
+    confirmation, the code checks, counsel or the AI reviewer; for any group, how many an expert
+    overrode, were not tested, or are not current. named: every Supported kind that is not an
+    expert's confirmation says so and names its claims (the folded group's heading)."""
+    out: list[str] = []
+    plain = [st for st in rows if st.decision is None or st.decision.override_note is None]
+    for css, words in SUPPORT_BASIS.items():
+        of = [st for st in plain if _verdict_group(st) == "sup" and st.css == css]
+        if css == "v-sup":  # an expert's confirmation counts as one only while it is current
+            later = [st for st in of if st.stale]
+            of = [st for st in of if not st.stale]
+            if later:
+                out.append(f"{len(later)} expert-confirmed before a later change, not current")
+        if not of:
+            continue
+        line = f"{len(of)} {words}"
+        if named and css != "v-sup":
+            line += ", not confirmed" + (
+                f": {', '.join(st.name for st in of)}" if len(of) <= 6 else ""
+            )
+        out.append(line)
+    for n, words in (
+        (len(rows) - len(plain), "expert override"),
+        (sum(1 for st in rows if st.untested), "not tested"),
+        (sum(1 for st in rows if st.explain_lines() == [STALE]), "not current"),
+    ):
+        if n:
+            out.append(f"{n} {words}")
+    return out
+
+
+def _share(n: int, total: int) -> int:
+    """A group's width step in the verdict bar: its count, scaled down when the case has more
+    claims than the bar has steps. A group with a claim never gets no width."""
+    return n if total <= BAR_STEPS else max(1, round(n * BAR_STEPS / total))
+
+
+# the diagonal strokes of a "not tested" segment, drawn inline (the page allows no image)
+_HATCH = (
+    "<svg class='hatch' viewBox='0 0 48 16' preserveAspectRatio='xMidYMid slice' "
+    "aria-hidden='true'><path d='"
+    + "".join(f"M{x} 18L{x + 14} -2" for x in range(-12, 52, 6))
+    + "'/></svg>"
+)
+VERDICT_GROUPS = tuple((g, name) for g, name in GROUPS if g != "you")
+_GROUP_ICON = {"con": "x-ring", "unp": "ring", "sup": "ring", "not": "ring"}
+
+
+def _group_icon(g: str, rows: list[ClaimState]) -> str:
+    """A verdict group's icon in a legend or heading. Supported takes the tick in a ring only
+    when every claim in it is expert-confirmed and current (the pill's own test, _verdict_icon);
+    a group that holds support by the code checks, counsel or the AI reviewer, or a verdict that
+    is not current, keeps a plain ring, so it never reads as confirmed."""
+    if g == "sup" and rows and all(_verdict_icon(st) == "check-ring" for st in rows):
+        return "check-ring"
+    return _GROUP_ICON[g]
+
+
+def _segment(st: ClaimState, group: str) -> str:
+    """One claim in the verdict bar. Its look comes from its verdict's classes (_vcls), so only
+    an earned Supported is green; a claim that waits on the expert is outlined, one nothing
+    tested is hatched. Its words are the bar's label and the legend; this adds a hover title."""
+    words = ", ".join([short_label(st.label)[0], *_basis(st)])
+    cls = f"s s-{group} {_vcls(st)}" + (" you" if needs_you(st) else "")
+    title = f"{st.name} · {words}" + (", needs you" if needs_you(st) else "")
+    return f"<span class='{cls}' title='{e(title)}'>{_HATCH if st.untested else ''}</span>"
+
+
+def _tally(by: dict[str, list[ClaimState]], total: int) -> str:
+    """The verdict bar and its legend: one segment per claim, grouped Contradicted, Unproven,
+    Supported (then Not audited), and under each group its count, its icon, its name and how the
+    count splits. The legend's words carry the meaning; the bar is one image with a label that
+    says the same counts."""
+    shown = [(g, name) for g, name in VERDICT_GROUPS if by[g]]
+    bar, legend, said_words = [], [], []
+    for g, name in shown:
+        rows = sorted(by[g], key=lambda st: (not needs_you(st), _earned(st) and st.css == "v-sup"))
+        fx = f"fx{_share(len(rows), total)}"
+        bar.append(f"<span class='g {fx}'>{''.join(_segment(st, g) for st in rows)}</span>")
+        splits = _splits(by[g])
+        sub = "".join(f"<span>{e(s)}</span>" for s in splits)
+        legend.append(
+            f"<a class='tile t-{g} {fx}' href='#{g}'><span class='n'>{len(rows)}</span>"
+            f"<span class='name'>{icon(_group_icon(g, rows))}<span>{e(name)}</span></span>"
+            + (f"<span class='sub'>{sub}</span>" if sub else "")
+            + "</a>"
+        )
+        said_words.append(f"{len(rows)} {name}" + (f" ({', '.join(splits)})" if splits else ""))
+    for g, name in VERDICT_GROUPS:
+        if not by[g] and g != "not":  # a verdict no claim has: its count, with no bar above it
+            legend.append(
+                f"<div class='tile t-{g} empty'><span class='n'>0</span>"
+                f"<span class='name'>{icon(_GROUP_ICON[g])}<span>{e(name)}</span></span></div>"
+            )
+    label = f"{_n(total, 'claim', 'claims')} by verdict: {'; '.join(said_words)}"
+    return (
+        "<section class='tally' aria-label='Verdicts'>"
+        f"<div class='vbar' role='img' aria-label='{e(label)}'>{''.join(bar)}</div>"
+        f"<nav class='legend' aria-label='Claims by verdict'>{''.join(legend)}</nav></section>"
+    )
+
+
+def _group_section(
+    g: str,
+    name: str,
+    states: list[ClaimState],
+    folded: bool,
+    changed: frozenset[str] = frozenset(),
+) -> str:
+    """A verdict's claims: a heading (icon, name, count, and for Supported how the count
+    splits), then a card of rows. A claim that waits on the expert is a card under "Needs you"
+    and is not listed again; the heading says which those are. Supported is a fold whose heading
+    keeps its count and its basis split in view; it is shut while claims wait on the expert,
+    unless the re-run just changed one of its verdicts."""
+    above = [st for st in states if needs_you(st)]
+    rows = [st for st in states if not needs_you(st)]
+    head = (
+        f"<h2>{icon(_group_icon(g, states))}<span>{e(name)}</span></h2>"
+        f"<span class='count'>{len(states)}</span>"
+    )
+    if g == "sup":
+        head += (
+            "<span class='basis'>"
+            + "".join(f"<span>{e(s)}</span>" for s in _splits(states, named=True))
+            + "</span>"
+        )
+    tail = ""
+    if above:
+        tail = f"{_names([st.name for st in above])} {'is' if len(above) == 1 else 'are'} above"
+    ul = (
+        "<ul class='ledger'>"
+        + "".join(_claim_row(st, g, st.claim.id in changed) for st in rows)
+        + "</ul>"
+        if rows
+        else ""
+    )
+    if g != "sup" or not rows:
+        tail = f"<span class='tail'>{e(tail)}</span>" if tail else ""
+        return (
+            f"<section class='group' id='{g}'><div class='ghead'>{head}{tail}</div>{ul}</section>"
+        )
+    opened = " open" if not folded or any(st.claim.id in changed for st in rows) else ""
+    show = f"Show {_n(len(rows), 'claim', 'claims')}"
+    return (
+        f"<section class='group' id='{g}'><details class='grp'{opened}><summary class='ghead'>"
+        f"{head}<span class='tail'>"
+        + (f"<span class='above'>{e(tail)}</span>" if tail else "")
+        + f"<span class='c'>{show}</span><span class='o'>Hide</span></span>{icon('down')}"
+        f"</summary>{ul}</details></section>"
+    )
+
+
+def _finds(st: ClaimState, words: str) -> bool:
+    """Whether a claim's name, id, place or wording contains every word typed, in any case."""
+    hay = " ".join((st.name, st.claim.id, st.where, st.claim.text)).casefold()
+    return all(w in hay for w in words.casefold().split())
+
+
+def _find_form(words: str) -> str:
+    """Find a claim: a plain GET form, so the result has its own address (Back, reload and a
+    copied link all keep it) and the page still runs no script. It sits in the page's header:
+    one field behind a magnifier, and its button."""
+    return (
+        "<form method='get' action='/claims' role='search' class='find'>"
+        f"<label>{icon('search')}<span class='vh'>Find a claim by its name or wording</span>"
+        f"<input type='search' name='q' value='{e(words)}' maxlength='{FIND_MAX}' "
+        "placeholder='Find a claim' autocomplete='off' spellcheck='false'></label>"
+        "<button type='submit'>Find</button></form>"
+    )
+
+
+FIND_MAX = 200  # characters kept from a Find a claim search
+
+
+def claims_queue(
+    conn: sqlite3.Connection, page: Page, next_step: str | None = None, find: str = ""
+) -> str:
     """next_step: before the first audit, the setup step that comes next (the overview then
-    says so instead of "Nothing waits on you")."""
-    states = queue(conn)
+    says so instead of "Nothing waits on you"). find: words typed in Find a claim; the groups
+    then hold only the claims that match, the counts give way to a line saying how many
+    matched, and the headline still counts every claim."""
+    every = queue(conn)
+    find = " ".join(find.split())[:FIND_MAX]
+    states = [st for st in every if _finds(st, find)] if find else every
     by: dict[str, list[ClaimState]] = {g: [] for g, _ in GROUPS}
     for st in states:  # each claim under its verdict; one that waits on you is also under "you"
         if needs_you(st):
             by["you"].append(st)
         by[_verdict_group(st)].append(st)
-    you, total = len(by["you"]), len(states)
+    you = sum(1 for st in every if needs_you(st))
+    total = len(every)
     proposed = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
     if not total:
         head = "No claims yet"
@@ -991,36 +1362,42 @@ def claims_queue(conn: sqlite3.Connection, page: Page, next_step: str | None = N
         lede = f"<p class='lede'>Next: {e(next_step)} <a href='/setup'>Set up and run</a>.</p>"
     out = [
         f"<div class='pg-claims{_support_mark(states)}'>"
-        f"<div class='overview-head'><h1>{e(head)}</h1>"
-        "<span class='head-acts'><a href='/help#words'>What the words mean</a> "
-        "<a class='button' href='/claim/new'>Add a claim</a></span></div>" + lede,
-        "<nav class='tiles' aria-label='Claims by finding'>"
-        + "".join(_tile(g, name, len(by[g])) for g, name in GROUPS if by[g] or g != "not")
-        + "</nav>",
+        "<header class='hero'><div>"
+        + (f"<p class='total'>{_n(total, 'claim', 'claims')}</p>" if total else "")
+        + f"<h1>{e(head)}</h1></div>"
+        "<span class='head-acts'>"
+        + (_find_form(find) if total else "")
+        + f"<a class='words' href='/help#words'>{icon('book')}What the words mean</a> "
+        f"<a class='button' href='/claim/new'>{icon('plus')}Add a claim</a></span></header>" + lede
     ]
-    if by["you"]:
-        out.append(_next_up(by["you"][0]))
-    for g, name in GROUPS:
-        rows = by[g][1:] if g == "you" else by[g]
-        if g == "you" and not rows:
-            continue
-        if not by[g]:
-            continue
-        title = "Also waiting on you" if g == "you" else name
-        folded = g == "sup" and bool(by["you"])  # contradicted stays open: the key findings
-        # the heading keeps only the count; a folded group leaves it to its "Show N claims" line
-        count = "" if folded else f"{len(rows)} claim{'s' if len(rows) != 1 else ''}"
+    if find:
+        n = len(states)
+        shown = f"{n} of {total} claims have" if n else f"None of the {total} claims has"
         out.append(
-            f"<section class='group' id='{g}'><div class='ghead'><h2>{e(title)}</h2>"
-            + (f"<span class='muted'>{count}</span>" if count else "")
-            + "</div>"
-            + _group_rows(rows, g, folded=folded)
-            + "</section>"
+            f"<p class='found' role='status'>{shown} “{said(find)}” in the name or wording. "
+            "<a href='/claims'>Show all claims</a></p>"
         )
+    elif total:
+        # the bar and its counts sum up the whole case, so a Find hides them rather than show
+        # partial ones; the line above says how many matched
+        out.append(_tally(by, total))
+    if by["you"]:
+        out.append(
+            "<section class='group' id='you'><div class='ghead'><h2><span>Needs you</span></h2>"
+            f"<span class='count you'>{len(by['you'])}</span></div><ul class='needcards'>"
+            + "".join(_need_card(st, st.claim.id in page.changed) for st in by["you"])
+            + "</ul></section>"
+        )
+    for g, name in VERDICT_GROUPS:
+        if by[g]:
+            # contradicted stays open: the key findings
+            # (a Find opens Supported: a claim that matched is never left in a shut fold)
+            folded = bool(by["you"]) and not find
+            out.append(_group_section(g, name, by[g], folded, page.changed))
     removed = [c for c in pipeline.load_claims(conn, include_removed=True) if c.status == "removed"]
     if removed:
         out.append(
-            "<p class='muted'>Removed claims: "
+            "<p class='muted removed'>Removed claims: "
             + ", ".join(
                 f"<a href='{e(link('/claim', id=c.id))}'>"
                 f"{e(claim_name(conn, c.id, c.paragraph_id))}</a>"
@@ -1135,13 +1512,13 @@ def evidence_card(
     challenged: frozenset[str] = frozenset(),
     around_link: bool = True,
     same_as: str | None = None,
-    compact: bool = False,
-    review_said: bool = False,
     sources: screen_records.Sources | None = None,
     row: screen_records.Row | None = None,
     times: list[str] | None = None,
 ) -> str:
-    """claim_id: the claim page shows the card; it then carries the optional label flag.
+    """One evidence item as a card, on the item's own page (the claim page draws its items in
+    the evidence viewer: _viewer_item).
+    claim_id: the claim page shows the card; it then carries the optional label flag.
     same_as: the card above on the page for the same record (another assumption's item); this
     card then shows the verified quote and points up, rather than drawing the messages again.
     confirm: a contradiction waiting for the expert (rule 1b), shown with the confirm step.
@@ -1152,15 +1529,7 @@ def evidence_card(
     sources, row: the page's cache of files and zones and the record's row, when the page read
     every card's record in one call. times: gathers the times of the messages the card draws
     around the record, for the page's one note on how to read times.
-    Once the expert has decided an item, its conversation and its decision form fold.
-    compact (the claim page): a decided item is one row, its stance, tier, quote and record,
-    with everything else in one Details fold (decided_row). review_said: the group above the
-    row already says this item's review, word for word, so the row leaves it to the fold."""
-    if compact and last_kind == "expert" and item.status != EvidenceStatus.OPEN and not confirm:
-        return decided_row(
-            conn, page, item, back, found, claim_id, flagged, run_id, around, threads,
-            challenged, same_as, review_said, sources, row, times,
-        )  # fmt: skip
+    Once the expert has decided an item, its conversation and its decision form fold."""
     flag = ""
     if claim_id is not None:
         flag = _flag_label_form(page, claim_id, item, back, run_id)
@@ -1269,98 +1638,6 @@ def _exported(
         f"<p class='muted'>{source_line(conn, item.ref.source_id, item.ref.locator)}</p>"
         f"<p><span class='mono'>{e(item.ref.source_id)} {e(item.ref.locator)} · "
         f"{e(item.record_id)}</span></p>"
-    )
-
-
-def decided_row(
-    conn: sqlite3.Connection,
-    page: Page,
-    item: EvidenceItem,
-    back: str,
-    found: dict[str, str] | None,
-    claim_id: str | None,
-    flagged: bool,
-    run_id: str | None,
-    around: int,
-    threads: dict[str, list[str]] | None,
-    challenged: frozenset[str],
-    same_as: str | None,
-    review_said: bool,
-    sources: screen_records.Sources | None = None,
-    row: screen_records.Row | None = None,
-    times: list[str] | None = None,
-) -> str:
-    """An item the expert has decided, as one row of the claim page: its stance and tier, the
-    quote and who sent it when, and where it sits in the file. Its review shows unless the
-    group above says it for every row. One Details fold holds the rest: the messages around
-    it, the review, the form to change the decision, the values as exported, the model's note
-    and the label flag. Nothing is dropped: it is the card's content, folded. A withheld
-    rationale or a forwarded copy's caution stays in view. times: gathers the times of the
-    messages the fold draws around the record, for the page's one note on how to read times."""
-    withheld = W.for_item(conn, item)
-    # a message the page already drew for another assumption: its conversation is in that
-    # row's fold, as the full card leaves it out
-    drawn = around and not same_as
-    lines = build_context(conn, item.record_id, around, threads=threads) if drawn else []
-    if times is not None:
-        times.extend(ln.local_time for ln in lines)
-    thread = f"<div class='thread mini'>{_msgs(lines)}</div>" if len(lines) >= 2 else ""
-    sources = sources or screen_records.Sources(conn)
-    row = row or screen_records.record_rows(conn, [item.record_id], strip=True, sources=sources)[0]
-    rec = screen_records.line(
-        conn,
-        item.record_id,
-        sources,
-        place=(item.ref.source_id, item.ref.locator),
-        quoted=item.quote,
-        row=row,
-    )
-    caution = screen_records.warning(conn, item.record_id, found)
-    # a quote that is part of its message says so: beside the sender and the time it would
-    # otherwise read as the whole message. Only a message is judged: a call's line here is its
-    # text with "[call]" before it, and an attachment's is the message that carries it.
-    body = next((ln.body for ln in lines if ln.is_target), None)
-    part = item.record_id.startswith("msg:") and body is not None
-    part = part and body.strip() != item.quote.strip()
-    mark = "<span class='muted'>Quoted:</span> " if part else ""
-    # the same record, drawn above for another assumption: said once, pointed to here
-    head = (
-        f"<p class='ev-q ev-same'>The same {_kind_word(item.record_id)} as "
-        f"<a href='#{e(same_as)}'>the item above</a> "
-        f"({q(item.quote)}), judged here for this assumption.</p>"
-        if same_as
-        else f"<p class='ev-q'>{mark}{q(item.quote)}</p><p class='ev-rec'>{rec}</p>"
-    )
-    review = f"<p class='ev-review'><strong>Review:</strong> {review_words(conn, item)}</p>"
-    flag = _flag_label_form(page, claim_id, item, back, run_id) if claim_id is not None else ""
-    return (
-        f"<div class='item' id='{e(item.id)}'><div class='ev-row'>"
-        f"<div class='ev-tags'>{_tags(item, 'expert', flagged, withheld, challenged, True)}</div>"
-        f"<div class='ev-body'>{head}"
-        + (f"<p class='ev-rec'><strong class='warn'>{caution}</strong></p>" if caution else "")
-        + (
-            f"<p>{rationale_html(item, withheld)}</p>"
-            + ("" if withheld.acknowledged else _acknowledge_form(page, item, back))
-            if withheld
-            else ""
-        )
-        + ("" if review_said else review)
-        + "<details class='ev-detail'><summary>Details</summary>"
-        + (
-            f"<p class='ev-sub'>The messages around it ({_neighbours(lines)})</p>{thread}"
-            if thread
-            else ""
-        )
-        + (review if review_said else "")
-        + f"<p class='ev-sub'>Change your decision</p>{_decide_form(page, item, True, back)}"
-        + "<p class='ev-sub'>Exported values and model note</p>"
-        + (f"<p>{rec}</p>" if same_as else "")
-        + _exported(conn, item, found, row)
-        + f"<p class='muted'>{e(labelled_by(conn, item.model_run_id))}."
-        + ("" if withheld else f" {rationale_html(item, None)}")
-        + "</p>"
-        + f"<p><a href='{e(link('/evidence', id=item.id))}'>Open this item on its own page, "
-        "with more of the conversation</a></p>" + f"{flag}</details></div></div></div>"
     )
 
 
@@ -1515,71 +1792,68 @@ def _note_field() -> str:
 
 
 def _flag_label_form(
-    page: Page, claim_id: str, item: EvidenceItem, back: str, run_id: str | None
+    page: Page,
+    claim_id: str,
+    item: EvidenceItem,
+    back: str,
+    run_id: str | None,
+    folded: bool = True,
 ) -> str:
+    """folded=False: the form sits inside a fold already (a decided row's), under a heading."""
     labels = {**{s.value: STANCE_LABEL[s] for s in Stance}, F.NOT_SURE: "Not sure"}
-    return (
-        "<details class='flag'><summary>Flag this label</summary>"
-        + page.form(
-            "/flag/add",
-            _flag_fields(claim_id, F.WRONG_LABEL, run_id)
-            + f"<input type='hidden' name='evidence' value='{e(item.id)}'>"
-            "It should be: <select name='should_be'>"
-            + _choices(
-                [
-                    F.NOT_SURE,
-                    *(v for v in F.STANCE_CHOICES if v not in (item.stance.value, F.NOT_SURE)),
-                ],
-                labels,
-            )
-            + "</select> "
-            + _note_field()
-            + "<button type='submit'>Save flag</button>",
-            back=back,
-            anchor=item.id,
+    form = page.form(
+        "/flag/add",
+        _flag_fields(claim_id, F.WRONG_LABEL, run_id)
+        + f"<input type='hidden' name='evidence' value='{e(item.id)}'>"
+        "It should be: <select name='should_be'>"
+        + _choices(
+            [
+                F.NOT_SURE,
+                *(v for v in F.STANCE_CHOICES if v not in (item.stance.value, F.NOT_SURE)),
+            ],
+            labels,
         )
-        + "</details>"
+        + "</select> "
+        + _note_field()
+        + "<button type='submit'>Save flag</button>",
+        back=back,
+        anchor=item.id,
     )
+    if not folded:
+        return f"<p class='ev-sub'>Flag this label</p>{form}"
+    return f"<details class='flag'><summary>Flag this label</summary>{form}</details>"
 
 
 def _flag_verdict_form(conn: sqlite3.Connection, page: Page, st: ClaimState, back: str) -> str:
     labels = {v.value: v.value.capitalize() for v in Verdict} | {F.NOT_SURE: "Not sure"}
     d = st.decision
     gave = F.baker_verdict(conn, st.claim.id, st.run_id, d.verdict.value) if d else None
-    return (
-        "<details class='flag'><summary>Flag this verdict</summary>"
-        + page.form(
-            "/flag/add",
-            _flag_fields(st.claim.id, F.VERDICT, st.run_id)
-            + "It should be: <select name='should_be'>"
-            + _choices(
-                [F.NOT_SURE, *(v for v in F.VERDICT_CHOICES if v not in (F.NOT_SURE, gave))],
-                labels,
-            )
-            + "</select> "
-            + _note_field()
-            + "<button type='submit'>Save flag</button>",
-            back=back,
-            anchor="verdict",
+    return "<p class='ev-sub'>Flag this verdict</p>" + page.form(
+        "/flag/add",
+        _flag_fields(st.claim.id, F.VERDICT, st.run_id)
+        + "It should be: <select name='should_be'>"
+        + _choices(
+            [F.NOT_SURE, *(v for v in F.VERDICT_CHOICES if v not in (F.NOT_SURE, gave))],
+            labels,
         )
-        + "</details>"
+        + "</select> "
+        + _note_field()
+        + "<button type='submit'>Save flag</button>",
+        back=back,
+        anchor="verdict",
     )
 
 
 def _flag_missed_form(page: Page, st: ClaimState, back: str) -> str:
-    return (
-        "<details class='flag' id='flag-missed'><summary>Flag a record Mabillon missed</summary>"
-        + page.form(
-            "/flag/add",
-            _flag_fields(st.claim.id, F.MISSED_RECORD, st.run_id)
-            + f"<input type='text' class='wide' name='record' maxlength='{F.RECORD_MAX}' "
-            "placeholder='Where it is, for example the file and row (optional)'><br>"
-            + _note_field()
-            + "<button type='submit'>Save flag</button>",
-            back=back,
-            anchor="flag-missed",
-        )
-        + "</details>"
+    return "<p class='ev-sub'>Flag a record Mabillon missed</p>" + page.form(
+        "/flag/add",
+        _flag_fields(st.claim.id, F.MISSED_RECORD, st.run_id)
+        + f"<input type='text' class='wide' name='record' maxlength='{F.RECORD_MAX}' "
+        "placeholder='Where it is, for example the file and row (optional)'><br>"
+        + _note_field()
+        + "<button type='submit'>Save flag</button>",
+        back=back,
+        anchor="flag-missed",
     )
 
 
@@ -1609,24 +1883,26 @@ def _irrelevant_list(
         + "</li>"
         for x in items
     )
-    shown = " open" if any(x.id in withheld for x in items) else ""
     # how to read the lines' times and Excel rows; left out when no line gives either
     how = screen_records.note((of[x.record_id] for x in items if x.record_id in of), sources)
     tier = f"Tier: {e(one.value)}, for every record." if one else ""
     how = " ".join(x for x in (tier, how) if x)
-    return (
-        f"<details id='irrelevant'{shown}><summary>{len(items)} retrieved records were labeled "
-        "irrelevant</summary>"
-        + (f"<p class='muted cited-note'>{how}</p>" if how else "")
-        + f"<ul>{rows}</ul></details>"
+    return _fold(
+        "list",
+        f"{len(items)} retrieved records were labeled irrelevant",
+        (f"<p class='muted cited-note'>{how}</p>" if how else "") + f"<ul>{rows}</ul>",
+        "irrelevant",
+        opened=any(x.id in withheld for x in items),
     )
 
 
 def _flag_target(f: F.Flag) -> str:
     if f.kind == F.WRONG_LABEL:
         was = e(f.at_flag.get("stance") or "?")
+        # the viewer shows one item at a time: the link opens the page on this one
+        here = e(link("/claim", id=f.claim_id, item=f.evidence_id or ""))
         return (
-            f"label {was} on <a href='#{e(f.evidence_id)}'>this item</a>, should be "
+            f"label {was} on <a href='{here}#{e(f.evidence_id)}'>this item</a>, should be "
             f"{e(f.should_be)}"
         )
     if f.kind == F.VERDICT:
@@ -1643,7 +1919,8 @@ def _flags_section(page: Page, items: list[F.Flag], back: str, run_id: str | Non
         rows.append(
             f"<li><strong>{e(F.KINDS[f.kind])}</strong>: "
             + _flag_target(f)
-            + f".{note} <span class='muted'>{e(f.actor)}, {e(f.at_utc)}"
+            + f".{note} <span class='muted'>{e(screen_records.by(f.actor))}, "
+            + screen_records.stamp(f.at_utc)
             + (", made on an earlier run" if f.at_flag.get("run_id") != run_id else "")
             + "</span>"
             + page.form(
@@ -1686,6 +1963,7 @@ def flags_overview(conn: sqlite3.Connection) -> str:
 
 
 COUNSEL_GROUP = "Accepted by counsel, awaiting your decision"
+DECIDED_GROUP = "Evidence the expert already decided"
 
 
 def _groups(st: ClaimState) -> list[tuple[str, list[EvidenceItem]]]:
@@ -1696,14 +1974,14 @@ def _groups(st: ClaimState) -> list[tuple[str, list[EvidenceItem]]]:
         "Supporting, not reviewed": [],
         "Contradicting or complicating": [],
         "Dismissed by the AI reviewer, not reviewed by you": [],
-        "Evidence the expert already decided": [],
+        DECIDED_GROUP: [],
     }
     for x in st.evidence:
         if x.stance == Stance.IRRELEVANT:
             continue
         by_expert = st.last_reviewer.get(x.id) == "expert" and x.status != EvidenceStatus.OPEN
         if by_expert:
-            groups["Evidence the expert already decided"].append(x)
+            groups[DECIDED_GROUP].append(x)
         elif st.contradiction_found and st.to_confirm(x):
             groups[CONTRADICTION_FOUND].append(x)
         elif x.stance in AGAINST:
@@ -1743,73 +2021,622 @@ def _selection_note(conn: sqlite3.Connection, st: ClaimState) -> str:
     return (note or "") + paired
 
 
-def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | None:
+def _fold(lead: str, label: str, body: str, id_: str = "", opened: bool = False) -> str:
+    """One labeled fold of the claim page's "More about this claim" card: an icon, the label
+    (HTML), and the chevron at the right edge. "" when it has nothing to hold."""
+    if not body:
+        return ""
+    return (
+        f"<details class='fold'{f' id={id_!r}' if id_ else ''}{' open' if opened else ''}>"
+        f"<summary>{icon(lead)}<span>{label}</span>{icon('down')}</summary>"
+        f"<div class='body'>{body}</div></details>"
+    )
+
+
+def _claim_nav(conn: sqlite3.Connection, st: ClaimState) -> tuple[str, str]:
+    """The claim page's top row: back to every claim, the claim before and after this one in the
+    document's order with its place ("C16 of 23"), and the next claim that waits on the expert
+    (needs_you, in the Claims page's order: most urgent first, wrapping after this one). Also
+    that next claim's link on its own, for the foot of the page. No list of claims: that is
+    the Claims page."""
+    states = claim_states(conn)
+    ids = [s.claim.id for s in states]
+    here = ids.index(st.claim.id) if st.claim.id in ids else None
+
+    def arrow(s: ClaimState | None, word: str, name: str) -> str:
+        if s is None:
+            return f"<span class='arr off' aria-hidden='true'>{icon(name)}</span>"
+        rel = "prev" if word == "Previous" else "next"  # the claims in order, with no script
+        return (
+            f"<a rel='{rel}' class='arr' href='{e(link('/claim', id=s.claim.id))}' "
+            f"aria-label='{word} claim, {e(s.name)}' title='{word}: {e(s.name)}'>{icon(name)}</a>"
+        )
+
+    if here is None:  # a removed claim: it has no place among the claims
+        pager = (
+            f"<span class='pager'><span class='pos' aria-current='page'>{e(st.name)}</span></span>"
+        )
+    else:
+        before = states[here - 1] if here else None
+        after = states[here + 1] if here + 1 < len(states) else None
+        pager = (
+            "<span class='pager'>"
+            + arrow(before, "Previous", "left")
+            + f"<span class='pos' aria-current='page'>{e(st.name)} of {len(states)}</span>"
+            + arrow(after, "Next", "right")
+            + "</span>"
+        )
+    waiting = [
+        s
+        for s in sorted(states, key=lambda s: (s.priority, claim_sort_key(s.claim.id)))
+        if needs_you(s)
+    ]
+    at = next((i for i, s in enumerate(waiting) if s.claim.id == st.claim.id), None)
+    if at is not None:
+        waiting = waiting[at + 1 :] + waiting[:at]
+    nextup = ""
+    if waiting:
+        nextup = (
+            f"<a class='nextup' href='{e(link('/claim', id=waiting[0].claim.id))}'>"
+            f"Next needing you: {e(waiting[0].name)}{icon('forward')}</a>"
+        )
+    return (
+        "<nav class='crumbs' aria-label='Claims, one at a time'>"
+        f"<a class='back' href='/claims'>{icon('back')}All claims</a>{pager}{nextup}</nav>",
+        nextup,
+    )
+
+
+def _limit_chip(conn: sqlite3.Connection, st: ClaimState) -> tuple[str, str]:
+    """The claim's format notices (the report's: claim_format_notices) as (chip, in view).
+    An untested export format is a chip beside the verdict that opens every notice in full,
+    word for word; notices that name no untested format stay in view as they were."""
+    notices = claim_format_notices(conn, st)
+    n = notices.count("<p class='format-notice")
+    untested = notices.count("<p class='format-notice warn'")
+    if not untested:
+        return "", _claim_notices(conn, st)
+    head = (
+        f"<p><strong>{untested} of {n} files come from an untested export format</strong></p>"
+        if n > 1
+        else ""
+    )
+    return (
+        f"<details class='limit'><summary>{icon('flask')}Limit: untested export format"
+        f"{icon('down')}</summary><div class='limit-body'>{head}{notices}</div></details>",
+        "",
+    )
+
+
+def _src_crumbs(sources: screen_records.Sources, source_id: str, locator: str) -> str:
+    """Where a record sits in its file, as steps: the file, then the sheet and the Excel row
+    for an Excel report, else the place as the importer wrote it."""
+    name = q(sources.get(source_id)[0])
+    m = _EXCEL_ROW.match(locator)
+    if sources.sheet(source_id, locator) is not None and m:
+        steps = [name, f"{q(m['sheet'])} sheet", f"Excel row {e(m['row'])}"]
+    else:
+        steps = [name, f"at <span class='mono'>{e(locator)}</span>"]
+    return (
+        f"<span class='v-src'>{icon('table')}"
+        + "".join(f"<span>{step}</span>" for step in steps)
+        + "</span>"
+    )
+
+
+def _bubbles(lines: list[ContextLine], target_who: str = "", app: str = "") -> str:
+    """The evidence viewer's conversation: every message carries its sender, its direction in
+    words and its full time, and the record under review is marked "This record". target_who:
+    the record's own sender line with the account's display name from the source ("+1212...
+    (account name Ilya)"), as the record's row gives it. app: the thread's app, named in the
+    viewer's header, so the senders leave it off."""
+    others = {ln.sender for ln in lines if ln.direction != "outgoing"}
+    out: list[str] = []
+    for ln in lines:
+        # an outgoing message to the one account seen answering here needs no "to"
+        to = "" if others == {ln.to} else ln.to
+        who = (
+            target_who
+            if ln.is_target and target_who
+            else sender_words(ln.sender, ln.shown_as, app or None)
+        )
+        own = ""
+        if who.endswith(" (this phone)"):
+            who = who.removesuffix(" (this phone)")
+            own = "<span class='own'>this phone</span>"
+        if ln.direction == "outgoing":
+            way = f"{icon('sent')}Sent"
+        elif ln.direction == "incoming":
+            way = f"{icon('received')}Received"
+        else:
+            way = f"direction {e(ln.direction)}"
+        pin = f"<span class='cited'>{icon('pin')}This record</span>" if ln.is_target else ""
+        side = " out" if ln.direction == "outgoing" else ""
+        out.append(
+            f"<li class='msg{side}{' target' if ln.is_target else ''}'>"
+            f"<div class='who2' title='{e(ln.direction)}'>{pin}<span>{who}"
+            + (f" to {q(to)}" if to else "")
+            + f"</span>{own}<span class='way'>{way}</span></div>"
+            f"<div class='body'>{q(ln.body)}</div>"
+            f"<div class='t'>{screen_records.when(ln.local_time)}</div></li>"
+        )
+    return f"<ol class='msgs'>{''.join(out)}</ol>"
+
+
+RECORD_ICON = {"msg": "chat", "call": "phone", "contact": "user", "att": "doc"}
+NO_PART = "No part listed above"  # an item whose assumption is not on the claim's list
+
+
+def _decided_by(conn: sqlite3.Connection, item: EvidenceItem) -> tuple[str, str]:
+    """Who last decided an item, with their role, and their reason, both as HTML: ("Dismissed
+    by an expert: Dana", the reason as typed). Counsel's acceptance keeps its own words: work
+    product, never an expert's. An item nobody but the AI reviewer has touched reads as the
+    report says it (review_label), with no reason apart."""
+    r = conn.execute(
+        "SELECT reviewer_kind, reviewer, status, reason FROM evidence_reviews"
+        " WHERE evidence_id = ? ORDER BY seq DESC LIMIT 1",
+        (item.id,),
+    ).fetchone()
+    if r is None or r[0] == "ai":
+        return review_label(conn, item), ""
+    kind, who, status, reason = r
+    words = f"\u201c{said(reason)}\u201d" if reason and reason.strip() else ""
+    if kind == "counsel":
+        what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
+        return f"{what} by counsel {e(str(who).removeprefix('counsel:'))}, not an expert", words
+    what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
+    return f"{what} by an expert: {e(str(who).removeprefix('expert:'))}", words
+
+
+def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -> str:
+    """An open item's review state as a chip, in the words its group carried: what waits on the
+    expert is the accent chip; the AI reviewer's and counsel's sorting keep their own look and
+    never the confirmed one."""
+    if confirm:
+        return f"<span class='badge b-todo'>{e(CONTRADICTION_FOUND)}</span>"
+    if item.status == EvidenceStatus.AI_ACCEPTED:
+        return "<span class='badge b-ai'>AI-accepted, awaiting your decision</span>"
+    if item.status == EvidenceStatus.COUNSEL_ACCEPTED:
+        return f"<span class='badge b-counsel'>{e(COUNSEL_GROUP)}</span>"
+    if item.status == EvidenceStatus.DISMISSED:
+        return "<span class='badge b-ai'>Dismissed by the AI reviewer, not reviewed by you</span>"
+    if review_label(conn, item) != "Not reviewed":
+        return "<span class='badge b-todo'>Reopened</span>"
+    return "<span class='badge b-todo'>Not reviewed</span>"
+
+
+def _rec_line(
+    conn: sqlite3.Connection,
+    item: EvidenceItem,
+    sources: screen_records.Sources,
+    row: screen_records.Row,
+) -> str:
+    """The record's one line of facts (who, when, where in the file), as the rows give it."""
+    return screen_records.line(
+        conn,
+        item.record_id,
+        sources,
+        place=(item.ref.source_id, item.ref.locator),
+        quoted=item.quote,
+        row=row,
+    )
+
+
+def _viewer_item(
+    conn: sqlite3.Connection,
+    page: Page,
+    st: ClaimState,
+    item: EvidenceItem,
+    n: int,
+    total: int,
+    part: str,
+    part_n: int,
+    picked: bool,
+    found: dict[str, str] | None,
+    flagged: bool,
+    threads: dict[str, list[str]],
+    challenged: frozenset[str],
+    sources: screen_records.Sources,
+    row: screen_records.Row | None,
+    times: list[str],
+    confirm: bool = False,
+    decided: bool = False,
+) -> str:
+    """One evidence item in the claim page's viewer: a radio input, then the item's card. Every
+    item is in the page, so each form works; the stylesheet shows only the one whose radio is
+    checked, and with no stylesheet they stack. The card names the record's thread and file,
+    its place among the items ("1 of 2", with labels that pick the item before and after), its
+    stance and review state; then the record in its conversation, pinned and marked; the
+    record's tier and place in the file with the values as exported folded; and the docked
+    review bar: the part the item is judged for, in full, the instruction, and the reason field
+    with Accept and Dismiss. n, total: its place. part: that part's wording (HTML), part_n
+    its row in "What has to be true" (0: none). picked: this item's radio starts checked.
+    decided: an item an expert accepted, shown when nothing waits on the expert: read only,
+    with a link to its row under "Already decided", where the decision can be changed."""
+    cid = st.claim.id
+    back = link("/claim", id=cid)
+    # a form that leaves the item open (a flag, an acknowledgment) comes back to this item
+    back_here = link("/claim", id=cid, item=item.id)
+    withheld = W.for_item(conn, item)
+    row = row or screen_records.record_rows(conn, [item.record_id], strip=True, sources=sources)[0]
+    prefix = item.record_id.split(":", 1)[0]
+    is_msg = prefix == "msg"
+    lines = build_context(conn, item.record_id, AROUND, threads=threads)
+    drawn = len(lines) >= 2
+    file_name = q(sources.get(item.ref.source_id)[0])
+    if row.thread:
+        title = f"{q(row.app)} thread {screen_records.titled(row.title)}"
+    else:
+        title = e(_kind_word(item.record_id).capitalize())
+    sub = f"<span>{file_name}</span>" + (
+        f"<span>{e(challenge.FOUND_MARK)}</span>" if item.id in challenged else ""
+    )
+    stance_cls = "b-against" if item.stance in AGAINST else "b-open"
+    state = (
+        "<span class='badge b-decided'>Accepted by an expert</span>"
+        if decided
+        else _review_state(conn, item, confirm)
+    )
+    labels = (
+        f"<span class='badge {stance_cls}'>{e(STANCE_LABEL[item.stance])}</span>{state}"
+        + ("<span class='badge b-flag'>flagged by you</span>" if flagged else "")
+        + ("<span class='badge b-withheld'>needs expert review</span>" if withheld else "")
+    )
+    before, after = (n - 1 or total), (n % total + 1)
+
+    def step(to: int, word: str, name: str, off: bool) -> str:
+        if off:
+            return f"<span class='arr off' aria-hidden='true'>{icon(name)}</span>"
+        return (
+            f"<label class='arr' for='pick-{to}' title='{word} item'>"
+            f"<span class='vh'>{word} item</span>{icon(name)}</label>"
+        )
+
+    pager = (
+        ""
+        if total == 1
+        else (
+            f"<span class='pager' role='group' aria-label='Item {n} of {total}'>"
+            + step(before, "Previous", "left", n == 1)
+            + f"<span class='pos'>{n} of {total}</span>"
+            + step(after, "Next", "right", n == total)
+            + "</span>"
+        )
+    )
+    head = (
+        "<header class='v-head'>"
+        f"<div class='v-title'><span class='app'>{icon(RECORD_ICON.get(prefix, 'doc'))}</span>"
+        f"<div><b>{title}</b><span class='sub'>{sub}</span></div></div>"
+        f"<span class='v-lab'>{labels}</span>{pager}</header>"
+    )
+    own_page = e(link("/evidence", id=item.id))
+    if drawn:
+        times.extend(ln.local_time for ln in lines)
+        # the quote is the whole pinned message unless it says otherwise. A call's or an
+        # attachment's bubble is its text after a mark ("[call] ..."): the quote is in it whole
+        whole = any(
+            ln.is_target
+            and (
+                ln.body.strip() == item.quote.strip()
+                or (not is_msg and ln.body.strip().endswith(item.quote.strip()))
+            )
+            for ln in lines
+        )
+        quoted = (
+            ""
+            if whole
+            else f"<p class='quoted'><span class='muted'>Quoted:</span> {q(item.quote)}</p>"
+        )
+        thread = (
+            f"<div class='v-thread'><a class='earlier' href='{own_page}'>{icon('arrow-up')}"
+            "More of this conversation</a>"
+            + _bubbles(lines, row.who.removesuffix(f" · {e(row.way)}") if is_msg else "", row.app)
+            + quoted
+            # a call or an attachment among the messages near it keeps its own line of facts
+            + ("" if is_msg else f"<p class='ev-rec'>{_rec_line(conn, item, sources, row)}</p>")
+            + "</div>"
+        )
+    else:
+        # no neighbours (a contact, a call, a lone message): the quote and the record's line
+        rec = _rec_line(conn, item, sources, row)
+        thread = (
+            f"<div class='v-thread solo'><blockquote class='v-quote'>{q(item.quote)}</blockquote>"
+            f"<p class='ev-rec'>{rec}</p>"
+            f"<p class='ev-own'><a href='{own_page}'>Open this item on its own page</a></p></div>"
+        )
+    caution = screen_records.warning(conn, item.record_id, found)
+    facts = (
+        f"<div class='v-facts'>{_tier_badge(item, st.last_reviewer.get(item.id))}"
+        + _src_crumbs(sources, item.ref.source_id, item.ref.locator)
+        + (f"<strong class='warn'>{caution}</strong>" if caution else "")
+        + "<details class='more'><summary>Exported values and model note</summary>"
+        # the card's time is the phone's local time; this keeps the export's own values, as
+        # the report prints them
+        + _exported(conn, item, found, row)
+        + f"<p class='muted'>{e(labelled_by(conn, item.model_run_id))}."
+        + ("" if withheld else f" {rationale_html(item, None)}")
+        + "</p></details>"
+        + ("" if decided else _flag_label_form(page, cid, item, back_here, st.run_id))
+        + "</div>"
+    )
+    held = ""
+    if withheld:  # a withheld rationale stays in view, with its acknowledgment
+        held = (
+            f"<div class='v-held'><p>{rationale_html(item, withheld)}</p>"
+            + ("" if withheld.acknowledged else _acknowledge_form(page, item, back_here))
+            + "</div>"
+        )
+    judged = f"<p class='for'><span class='lbl'>Judged for</span> <b>{part}</b></p>"
+    if decided:
+        review = (
+            f"<div class='v-review'>{judged}"
+            f"<p class='ev-review'><strong>Review:</strong> {review_words(conn, item)}</p>"
+            f"<p class='hint'><a href='#{e(item.id)}'>Change your decision</a>, under Already "
+            "decided.</p></div>"
+        )
+    else:
+        stance = e(STANCE_LABEL[item.stance])
+        verb = "Confirm contradiction" if confirm else "Accept"
+        said_ = review_words(conn, item)
+        form = (
+            _confirm_form(page, item, back)
+            if confirm
+            else _decide_form(page, item, st.last_reviewer.get(item.id) == "expert", back)
+        )
+        review = (
+            f"<div class='v-review'>{judged}"
+            + (
+                f"<p class='ev-review'><strong>Review:</strong> {said_}</p>"
+                if said_ != "Not reviewed"
+                else ""
+            )
+            + f"<p class='hint'>{verb} if this record {stance} the part above; Dismiss if it "
+            "does not.</p>"
+            f"<div class='row'>{form}"
+            + (
+                f"<label class='nextitem' for='pick-{after}'>Next item{icon('right')}</label>"
+                if total > 1
+                else ""
+            )
+            + "</div></div>"
+        )
+    # an accepted item's id stays on its row under "Already decided"
+    anchor = "" if decided else f" id='{e(item.id)}'"
+    return (
+        f"<input type='radio' class='vpick i{n} p{part_n}' name='vpick' id='pick-{n}'"
+        f"{' checked' if picked else ''} aria-label='Show item {n} of {total}'>"
+        f"<article class='v-item'{anchor} aria-label='Item {n} of {total}'>"
+        f"{head}{thread}{facts}{held}{review}</article>"
+    )
+
+
+def _decided_rows(
+    conn: sqlite3.Connection,
+    page: Page,
+    st: ClaimState,
+    items: list[EvidenceItem],
+    parts: dict[str, str],
+    found: dict[str, str] | None,
+    flagged: set[str | None],
+    threads: dict[str, list[str]],
+    challenged: frozenset[str],
+    sources: screen_records.Sources,
+    of: dict[str, screen_records.Row],
+    times: list[str],
+) -> str:
+    """The items an expert has decided, under "Already decided": one card per record, the record
+    shown once (its words, who sent it when, where it sits in the file), then one row per part
+    it was judged for, with that part's full wording, the item's stance and tier, and who
+    decided it, with their role. The reason, the form to change the decision, the values as
+    exported, the model's note and the label flag fold under the row. Nothing is dropped. A
+    withheld rationale or a forwarded copy's caution stays in view."""
+    if not items:
+        return ""
+    back = link("/claim", id=st.claim.id)
+    order = {aid: i for i, aid in enumerate(parts)}  # the rows follow the checklist's order
+    by_record: dict[str, list[EvidenceItem]] = {}
+    for x in items:
+        by_record.setdefault(x.record_id, []).append(x)
+    cards: list[str] = []
+    for rid, group in by_record.items():
+        first = group[0]
+        row = of.get(rid) or screen_records.record_rows(conn, [rid], strip=True, sources=sources)[0]
+        is_msg = rid.startswith("msg:")
+        lines = build_context(conn, rid, AROUND, threads=threads)
+        times.extend(ln.local_time for ln in lines)
+        around = (
+            "<details class='ev-thread'><summary>The messages around it "
+            f"({_neighbours(lines)})</summary>"
+            + _bubbles(lines, row.who.removesuffix(f" · {e(row.way)}") if is_msg else "", row.app)
+            + "</details>"
+            if len(lines) >= 2
+            else ""
+        )
+        # a quote that is part of its message says so: beside the sender and the time it would
+        # otherwise read as the whole message
+        body = next((ln.body for ln in lines if ln.is_target), None)
+        rows: list[str] = []
+        said_quotes = {x.quote.strip() for x in group}
+        one_quote = len(said_quotes) == 1
+        group.sort(key=lambda x: order.get(x.assumption_id or "", len(order)))
+        for i, x in enumerate(group, 1):
+            back = link("/claim", id=st.claim.id, item=x.id)  # Reopen opens this item
+            withheld = W.for_item(conn, x)
+            who, reason = _decided_by(conn, x)
+            stance_cls = "b-against" if x.stance in AGAINST else "b-open"
+            tags = (
+                f"<span class='badge {stance_cls}'>{e(STANCE_LABEL[x.stance])}</span>"
+                f"{_tier_badge(x, 'expert')}"
+                + ("<span class='badge b-flag'>flagged by you</span>" if x.id in flagged else "")
+                + ("<span class='badge b-withheld'>needs expert review</span>" if withheld else "")
+                + (
+                    f"<span class='badge b-challenge'>{e(challenge.FOUND_MARK)}</span>"
+                    if x.id in challenged
+                    else ""
+                )
+            )
+            dismissed = x.status == EvidenceStatus.DISMISSED
+            rec = screen_records.line(
+                conn, rid, sources, place=(x.ref.source_id, x.ref.locator), quoted=x.quote, row=row
+            )
+            rows.append(
+                f"<li id='{e(x.id)}'><span class='n'>{i}</span>"
+                f"<span class='nm'>{parts.get(x.assumption_id or '', NO_PART)}</span>"
+                f"<span class='tags'>{tags}</span>"
+                # each row says its own quote when the record's rows do not all quote the same
+                + ("" if one_quote else f"<p class='ev-q'>Quoted: {q(x.quote)}</p>")
+                + (
+                    f"<div class='v-held'><p>{rationale_html(x, withheld)}</p>"
+                    + ("" if withheld.acknowledged else _acknowledge_form(page, x, back))
+                    + "</div>"
+                    if withheld
+                    else ""
+                )
+                + f"<details class='why'><summary>{icon('x-ring' if dismissed else 'check-ring')}"
+                f"<span class='by'>{who}</span><span class='tog'>Reason and details"
+                f"{icon('down')}</span></summary>"
+                + (f"<p class='reason'>{reason}</p>" if reason else "")
+                + f"<p class='ev-sub'>Change your decision</p>{_decide_form(page, x, True, back)}"
+                + "<p class='ev-sub'>Exported values and model note</p>"
+                + f"<p>{rec}</p>"
+                + _exported(conn, x, found, row)
+                + f"<p class='muted'>{e(labelled_by(conn, x.model_run_id))}."
+                + ("" if withheld else f" {rationale_html(x, None)}")
+                + "</p>"
+                + f"<p><a href='{e(link('/evidence', id=x.id))}'>Open this item on its own page, "
+                "with more of the conversation</a></p>"
+                + _flag_label_form(page, st.claim.id, x, back, st.run_id, folded=False)
+                + "</details></li>"
+            )
+        part_quote = (
+            rid.startswith("msg:") and body is not None and body.strip() != first.quote.strip()
+        )
+        mark = "<span class='muted'>Quoted:</span> " if part_quote else ""
+        caution = screen_records.warning(conn, rid, found)
+        rec = screen_records.line(
+            conn,
+            rid,
+            sources,
+            place=(first.ref.source_id, first.ref.locator),
+            quoted=first.quote,
+            row=row,
+        )
+        out_ = " out" if row.thread and "this phone" in row.who else ""
+        cards.append(
+            f"<div class='d-card'><div class='d-rec{out_}{' msg' if row.thread else ''}'>"
+            + (f"<p class='ev-q'>{mark}{q(first.quote)}</p>" if one_quote else "")
+            + f"<p class='ev-rec'>{rec}</p>"
+            + (f"<p class='ev-rec'><strong class='warn'>{caution}</strong></p>" if caution else "")
+            + around
+            + f"</div><ol class='d-rows'>{''.join(rows)}</ol></div>"
+        )
+    n, recs = len(items), len(by_record)
+    return (
+        "<section class='decided' id='decided'><div class='h2row'><h2>Already decided</h2>"
+        f"<span class='meta'>{n} item{'' if n == 1 else 's'} on {recs} "
+        f"record{'' if recs == 1 else 's'}</span></div>{''.join(cards)}</section>"
+    )
+
+
+def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = "") -> str | None:
+    """One claim, as an argument beside its evidence. Left: where the claim is in the document,
+    the claim as the headline, the verdict with its reason and limits, then "What has to be
+    true", one row per assumption. Right: the evidence viewer, one open item at a time, with
+    the reason field, Accept and Dismiss docked under the record. Under the checklist: the
+    items already decided, then every other section of the claim as one card of labeled folds.
+    item: the evidence item the viewer opens on (a form that leaves an item open comes back to
+    it); the first open item otherwise."""
     st = claim_state(conn, claim_id)
     if st is None:
         return None
     back = link("/claim", id=claim_id)
     c, d = st.claim, st.decision
-    out = [
-        "<div class='claim-head'>"
-        f"<h1>{e(st.name)} <span class='muted'>· {e(st.where)} · "
-        f"{e(c.claim_type.value.replace('_', ' '))} · wording {e(c.status.value)}"
-        f"{' by the expert' if c.model_run_id is None else ' (model-proposed)'}</span></h1>"
-        + (f"<span class='mono muted'>Claim id {e(c.id)}</span>" if st.name != c.id else "")
-        + "</div>",
-        f"<blockquote class='claimtext'>{q(c.text)}</blockquote>",
-    ]
-    out.append(
-        "<div class='card' id='verdict'><div class='in'><div class='vhead'><h2>Verdict</h2>"
-        f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span></div>"
+    crumbs, nextup = _claim_nav(conn, st)
+    wording = f"wording {e(c.status.value)}" + (
+        " by the expert" if c.model_run_id is None else " (model-proposed)"
     )
+    settled = c.status.value == "accepted" and c.model_run_id is None
+    head = [
+        crumbs,
+        f"<p class='loc'>{icon('doc')}<span>{e(st.where)}</span>"
+        f"<span>{e(c.claim_type.value.replace('_', ' '))}</span>"
+        # a wording the expert has not accepted says so beside the claim; an accepted one keeps
+        # its state on the Edit fold
+        + (f"<span>{wording}</span>" if settled is False else "")
+        + "</p>",
+        f"<h1 class='claimtext'>{q(c.text)}</h1>",
+    ]
+    # ---- the verdict: the stamp with its signed name, the reason, and every limit
+    chip, notices = _limit_chip(conn, st)
+    verdict = [
+        "<section class='vcard' id='verdict' aria-label='Verdict'><div class='vhead'>"
+        f"<h2 class='vh'>Verdict</h2><span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
+        f"{chip}</div>"
+    ]
     # the standing "not yet confirmed" reminder is the Confirm fold's job; an untested claim's
-    # why and the agent's proposal each show in full under Evidence
+    # why and the agent's proposal each show in full beside the claim
     needs = [
         t
         for t in _you_lines(st)
         if not (st.untested and (t.startswith("Not tested:") or t == AGENT_STEP))
     ]
     if needs:
-        out.append("<ul class='needs'>" + "".join(f"<li>{e(t)}</li>" for t in needs) + "</ul>")
-    out.append(_gap_lines(st))  # the same lines as the report
-    out.append(_coverage_lines(conn, st))
-    out.append(_claim_notices(conn, st))
-    out.append(forwarded_warning(conn, st))
-    out.append(mixed_app_note(conn, st))
+        verdict.append("<ul class='needs'>" + "".join(f"<li>{e(t)}</li>" for t in needs) + "</ul>")
+    gaps = _gap_lines(st)  # the same lines as the report
+    verdict.append(gaps)
+    verdict.append(_coverage_lines(conn, st))  # an absence claim: what was searched, in view
+    verdict.append(notices)
+    verdict.append(forwarded_warning(conn, st))
+    verdict.append(mixed_app_note(conn, st))
+    tech = ""
     if d is not None:
-        out.append(_why(conn, st, d))
+        # the plain reasons answer "why": they are the verdict's reason when no line above
+        # gives one, and fold under it when one does
+        why_html = _why(conn, st, d)
+        if needs or gaps:
+            n_why = why_html.split("<details", 1)[0].count("<li>")
+            verdict.append(
+                f"<details class='why-tech why-all'><summary>Why ({n_why})</summary>"
+                f"{why_html}</details>"
+            )
+        else:
+            verdict.append(why_html)
+        tech = _why_tech(conn, st, d)
         signed = signoff(conn, d)
         if signed:
             note = f" Note: {said(d.override_note)}" if d.override_note else ""
-            out.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
-        out.append(
-            f"</div><div class='in vacts'>{_verdict_forms(page, st, back)}"
-            f"{_flag_verdict_form(conn, page, st, back)}"
-        )
-    out.append("</div></div>")
-    if st.paragraph_text:  # after the verdict, so the answer sits right under the claim
-        out.append(
-            "<div class='claim-src'>"
-            f"<details><summary>Paragraph as printed ({e(st.where)})</summary>"
-            f"<blockquote>{q(st.paragraph_text)}</blockquote></details>"
-            f"{_selection_note(conn, st)}</div>"
-        )
-    truths_at = len(out)  # the lines, with their evidence under them, go here once drawn
-    out.append(_alternatives(conn, st))
-    if st.agent_fails:
-        proposed = testability.proposals(conn, pipeline.view_run(conn)).get(c.id)
-        out.append(_agent_fail_card(page, conn, st, proposed, back))
+            verdict.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
+    verdict.append("</section>")
+    head.append("".join(verdict))
 
-    # Each assumption's evidence is drawn under its line in "What has to be true", so the
-    # assumption is written once. Evidence that names no assumption on the list, an untested
-    # claim's search and the agent's proposal stay under Evidence.
+    # ---- the evidence: open items go to the viewer, decided ones under the checklist
     lead: list[str] = []
-    ev: list[str] = []
+    ev: list[str] = []  # what is neither an item nor under a line
     under: dict[str, list[str]] = {}
     claim_flags = F.active_flags(conn, c.id)
     flagged = {f.evidence_id for f in claim_flags if f.evidence_id}
-    d0 = st.decision
-    if st.unlabeled and d0 is not None and d0.verdict is Verdict.CONTRADICTED and not st.stale:
+    groups = _groups(st)
+    decided_items = dict(groups).get(DECIDED_GROUP, [])
+    by_assumption = {a.id: a for a in st.assumptions}
+    # the lines as "What has to be true" lists them: core ones first, and among those the
+    # ones with items that wait for the expert
+    waits = {x.assumption_id for t, g in groups if t != DECIDED_GROUP for x in g}
+    in_order = sorted(st.assumptions, key=lambda a: (not a.is_core, a.id not in waits))
+    # the viewer's items, in the page's order: line by line, each line's groups in their
+    # usual order; then the items that name no listed line
+    open_items: list[tuple[EvidenceItem, str]] = []
+    for a in in_order:
+        for title, group in groups:
+            if title != DECIDED_GROUP:
+                open_items.extend((x, title) for x in group if x.assumption_id == a.id)
+    for title, group in groups:
+        if title != DECIDED_GROUP:
+            open_items.extend((x, title) for x in group if x.assumption_id not in by_assumption)
+    beside = not open_items  # nothing to review: the viewer's column shows what fits instead
+    if st.agent_fails:
+        proposed = testability.proposals(conn, pipeline.view_run(conn)).get(c.id)
+        ev.append(_agent_fail_card(page, conn, st, proposed, back))
+    if st.unlabeled and d is not None and d.verdict is Verdict.CONTRADICTED and not st.stale:
         # The run's own note (pipeline.unlabeled_reason) stays in the report; here, plainly,
         # and only while the verdict the rules gave is the contradiction that note leads to.
         failed_checks = [
@@ -1821,26 +2648,27 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
         what = "What that check cites" if ids_only else "The records that check cites"
         if len(failed_checks) > 1:
             what = "What each failed check cites"
-        # a check on a listed line draws its records under that line (_failed_check_records);
-        # any other check's records are drawn below, under Evidence
+        # beside the claim the records sit right under this sentence, each with its
+        # assumption; with items to review they are drawn under the line the check failed on
+        # (_failed_check_records), or below where it has none
         listed = {a.id for a in st.assumptions}
         on_line = [ch.assumption_id in listed for ch in failed_checks]
         if not failed_checks:  # no failed check cites anything: no evidence to point to
             pointer = "The model was not asked to label any evidence."
         else:
-            if all(on_line):
-                where = "under the line it failed on" if len(on_line) == 1 else "under its line"
-            elif any(on_line):
-                where = "under its line, or below where it has none"
-            else:
+            if beside or not any(on_line):
                 where = "below"
+            elif all(on_line):
+                where = "under the line it failed on" if len(on_line) == 1 else "under its line"
+            else:
+                where = "under its line, or below where it has none"
             verb = "are" if what == "The records that check cites" else "is"
             pointer = f"{what}, {where}, {verb} the evidence; the model was not asked to label any."
-        lead.append(
+        ev.append(
             "<p class='muted'>A check on the phone records failed on a core part of this claim, "
             f"so the verdict rules contradict it whatever the evidence says. {pointer}</p>"
         )
-        ev.append(_failed_check_records(conn, st, nested=under))
+        ev.append(_failed_check_records(conn, st, nested=None if beside else under))
     elif st.unlabeled:
         ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
     if st.untested:
@@ -1856,12 +2684,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
                 page, conn, testability.proposals(conn, pipeline.view_run(conn)).get(c.id), back
             )
         )
-    groups = _groups(st)
     failed_cited = any(ch.outcome is CheckOutcome.FAIL and ch.record_ids for ch in st.checks)
-    if not groups and not st.untested and not (st.unlabeled and failed_cited):
-        # an untested claim searched nothing, as it says above; a failed check's records show
-        # under the line they failed on
-        ev.append("<p class='muted'>No relevant evidence items.</p>")
+    none_found = not groups and not st.untested and not (st.unlabeled and failed_cited)
     # every card's and irrelevant line's record, read in one call for the page
     sources = screen_records.Sources(conn)
     of = {
@@ -1871,86 +2695,90 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
         )
     }
     around: list[str] = []
-    by_assumption = {a.id: a for a in st.assumptions}
     found = forwarded.affected(conn)
     threads: dict[str, list[str]] = {}  # each thread read once for the page's cards
     challenged = challenge.found_items(conn, pipeline.view_run(conn))
-    drawn: dict[str, str] = {}  # record id -> the first card on the page that draws it
-    # a decided group whose items all carry the same review says it once, above the lines
-    said_once = False
-    for title, group in groups:
-        # said once only above the lines, so only when every item is drawn under one of them;
-        # otherwise each card says its own review
-        if (
-            title == "Evidence the expert already decided"
-            and len(group) > 1
-            and all(x.assumption_id in by_assumption for x in group)
-        ):
-            reviews = {review_words(conn, x) for x in group}
-            said_once = len(reviews) == 1
-            if said_once:
-                lead.append(
-                    f"<p class='ev-review ev-said'><strong>Review of the {len(group)} items the "
-                    "expert already decided:</strong> "
-                    f"{next(iter(reviews))}</p>"
-                )
+    part_n = {a.id: i for i, a in enumerate(in_order, 1)}
+    part_text = {a.id: plain_ids(conn, a.text) for a in in_order}
 
-    def card(x: EvidenceItem, title: str) -> str:
-        html = evidence_card(
-            conn,
-            page,
-            x,
-            st.last_reviewer.get(x.id),
-            back,
-            found,
-            claim_id=c.id,
-            flagged=x.id in flagged,
-            run_id=st.run_id,
-            confirm=title == CONTRADICTION_FOUND,
-            around=AROUND,
-            threads=threads,
-            challenged=challenged,
-            same_as=drawn.get(x.record_id),
-            compact=True,
-            review_said=said_once and title == "Evidence the expert already decided",
-            sources=sources,
-            row=of.get(x.record_id),
-            times=around,
+    def cards(shown: list[tuple[EvidenceItem, str]], decided: bool = False) -> str:
+        first = next((i for i, (x, _) in enumerate(shown, 1) if x.id == item), 1)
+        return "".join(
+            _viewer_item(
+                conn,
+                page,
+                st,
+                x,
+                i,
+                len(shown),
+                part_text.get(x.assumption_id or "", NO_PART),
+                part_n.get(x.assumption_id or "", 0),
+                i == first,
+                found,
+                x.id in flagged,
+                threads,
+                challenged,
+                sources,
+                of.get(x.record_id),
+                around,
+                confirm=title == CONTRADICTION_FOUND,
+                decided=decided,
+            )
+            for i, (x, title) in enumerate(shown, 1)
         )
-        drawn.setdefault(x.record_id, x.id)
-        return html
 
-    # in the page's order: the lines as "What has to be true" lists them, then each line's
-    # groups in their usual order, so "the item above" is above
-    in_order = sorted(st.assumptions, key=lambda a: not a.is_core)
-    # a contradiction waiting for the expert's confirmation (rule 1b) led the old Evidence
-    # list; under the lines it can sit low, so the lead links to the first one
-    waiting = dict(groups).get(CONTRADICTION_FOUND, [])
+    if open_items:
+        viewer = f"<div class='v-card'>{cards(open_items)}</div>"
+        fill = " fill"
+    else:
+        accepted = [
+            (x, DECIDED_GROUP) for x in decided_items if x.status == EvidenceStatus.ACCEPTED
+        ]
+        blocks = "".join(ev)
+        ev = []
+        n_dec = len(decided_items)
+        empty = (
+            f"<div class='v-empty'>{icon('info')}<div>"
+            "<p><strong>No evidence item waits for your decision on this claim.</strong></p>"
+            + ("<p class='muted'>No relevant evidence items.</p>" if none_found else "")
+            + (
+                f"<p class='muted'>{n_dec} item{' is' if n_dec == 1 else 's are'} listed under "
+                "<a href='#decided'>Already decided</a>.</p>"
+                if n_dec
+                else ""
+            )
+            + "</div></div>"
+        )
+        # an untested claim's proposal and an agent's failed check wait on the expert in
+        # the blocks below: the line would read as if nothing did
+        viewer = (
+            ("" if st.untested or st.agent_fails else empty)
+            + (f"<div class='v-blocks'>{blocks}</div>" if blocks else "")
+            + (
+                f"<h2 class='v-h'>Accepted by an expert <span>({len(accepted)})</span></h2>"
+                f"<div class='v-card'>{cards(accepted, decided=True)}</div>"
+                if accepted
+                else ""
+            )
+        )
+        fill = ""
+    # a contradiction waiting for the expert's confirmation (rule 1b): the lead picks the first
+    waiting = [i for i, (_, title) in enumerate(open_items, 1) if title == CONTRADICTION_FOUND]
     if waiting:
-        rank = {a.id: i for i, a in enumerate(in_order)}
-        first = min(waiting, key=lambda x: rank.get(x.assumption_id or "", len(rank)))
         lead.append(
             f"<p class='ev-review'><strong>{e(CONTRADICTION_FOUND)} ({len(waiting)}):</strong> "
-            f"<a href='#{e(first.id)}'>go to the first</a>.</p>"
+            f"<label class='golabel' for='pick-{waiting[0]}'>go to the first</label>.</p>"
         )
-    for a in in_order:
-        for title, group in groups:
-            mine = [x for x in group if x.assumption_id == a.id]
-            if not mine:
-                continue
-            under.setdefault(a.id, []).append(
-                f"<h3 class='ev-group'>{e(title)} <span>({len(mine)})</span></h3>"
-            )
-            under[a.id].extend(card(x, title) for x in mine)
-    for title, group in groups:
-        rest = [x for x in group if x.assumption_id not in by_assumption]
-        if rest:
-            ev.append(f"<h3 class='ev-group'>{e(title)} <span>({len(rest)})</span></h3>")
-            ev.extend(card(x, title) for x in rest)
+    elif none_found and open_items:
+        ev.append("<p class='muted'>No relevant evidence items.</p>")
+    decided_html = _decided_rows(
+        conn, page, st, decided_items, part_text, found, flagged, threads, challenged,
+        sources, of, around,
+    )  # fmt: skip
     note = ""
     if groups:
-        # the cards give times and Excel rows in reading words: say once, under the lines, how
-        # to read them, the messages drawn around each record included
+        # the cards give times and Excel rows in reading words: say once how to read them, the
+        # messages drawn around each record included
         carded = [x for _, group in groups for x in group]
         how = screen_records.note(
             (of[x.record_id] for x in carded if x.record_id in of),
@@ -1962,42 +2790,79 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str) -> str | Non
             f"<p class='muted cited-note'>{how}{' ' if how else ''}Each card's fold gives the "
             "values as exported.</p>"
         )
+    picks = {
+        a.id: [i for i, (x, _) in enumerate(open_items, 1) if x.assumption_id == a.id]
+        for a in in_order
+    }
+    counts = {a.id: sum(1 for x in decided_items if x.assumption_id == a.id) for a in in_order}
     truths = _must_be_true(
         conn,
         st,
         testability.used_repairs(conn, pipeline.view_run(conn)),
         under=under,
         lead="".join(lead),
+        picks=picks,
+        decided=counts,
     )
-    if truths:
-        out.insert(truths_at, truths + note)
-    else:  # no assumptions: the lead and the note go with the cards, under Evidence
-        ev[:0] = [*lead, note]
-    if any(ev):
-        out.append("<h2 id='evidence'>Evidence</h2>")
-        out.extend(ev)
-    hidden = [x for x in st.evidence if x.stance == Stance.IRRELEVANT]
-    out.append("<div class='claim-more'>")
-    if hidden:
-        out.append(
-            _irrelevant_list(
-                conn, hidden, flagged, {w.evidence_id for w in st.withheld}, sources, of
-            )
-        )
-    out.append(_working(st, Names(conn).for_claim(st.claim.text)))
-    if d is not None:  # a flag is about an audited claim
-        out.append(_flag_missed_form(page, st, back))
-    out.append("</div>")
-    out.append(_flags_section(page, claim_flags, back, st.run_id))
+    head.append(truths if truths else "".join(lead))
 
-    out.append(_edit_claim_form(page, st, back))
-    states = claim_states(conn)
-    side = f"<aside class='side'>{_ledger(states, c.id)}</aside>"
-    # The run banner sits in the claim's column, so the ledger starts at the top of the page and
-    # fits the window: its last rows, and the open claim's row pinned to its edge, stay on screen.
-    main = run_banner(conn, page, back) + "".join(out)
-    body = f"<div class='split pg-claim'>{side}<div class='claim-main'>{main}</div></div>"
-    return page.wrap(st.name, body, wide=True)
+    # ---- under the checklist: the decided items, then the rest of the claim as labeled folds
+    rest = [decided_html, note]
+    if any(ev):
+        rest.append("<h2 id='evidence'>Evidence</h2>")
+        rest.extend(ev)
+    alts = _alternatives(conn, st)
+    if alts and not alts.startswith("<details"):  # a note that they wait for a re-run
+        rest.append(alts)
+        alts = ""
+    hidden = [x for x in st.evidence if x.stance == Stance.IRRELEVANT]
+    selection = _selection_note(conn, st) if st.paragraph_text else ""
+    folds = [
+        _fold("check-ring", "Confirm or override the verdict", _verdict_forms(page, st, back),
+              "confirm") if d is not None else "",
+        _fold(
+            "doc",
+            f"Paragraph as printed ({e(st.where)})",
+            f"<blockquote>{q(st.paragraph_text)}</blockquote>" if st.paragraph_text else "",
+        ),
+        # what the selection audit found stays in view unless it found nothing left out
+        _fold("eye", "Selection audit", selection, "selection",
+              opened="is quoted in the document" not in selection or selection.count("<p") > 1),
+        alts,
+        _irrelevant_list(conn, hidden, flagged, {w.evidence_id for w in st.withheld}, sources, of)
+        if hidden
+        else "",
+        _working(st, Names(conn).for_claim(st.claim.text)),
+        # a flag is about an audited claim
+        _fold(
+            "flag",
+            "Flag this verdict, or a record Mabillon missed",
+            _flag_verdict_form(conn, page, st, back) + _flag_missed_form(page, st, back),
+            "flag-missed",
+        )
+        if d is not None
+        else "",
+        _fold(
+            "hash",
+            "Technical details: rules applied, run, claim id",
+            tech + f"<p class='muted'>Claim id <span class='mono'>{e(c.id)}</span></p>",
+            "technical",
+        ),
+        _fold("pen", f"Edit this claim ({wording})", _edit_claim_form(page, st, back), "edit"),
+    ]  # fmt: skip
+    rest.append(
+        "<section class='more-about'><h2>More about this claim</h2>"
+        f"<div class='folds'>{''.join(folds)}</div></section>"
+    )
+    rest.append(_flags_section(page, claim_flags, back, st.run_id))
+    if nextup:
+        rest.append(f"<p class='next'>{nextup}</p>")
+    body = (
+        f"<div class='pg-claim'><div class='c-head'>{''.join(head)}</div>"
+        f"<aside class='viewer{fill}' aria-label='Evidence'>{viewer}</aside>"
+        f"<div class='c-rest'>{''.join(rest)}</div></div>"
+    )
+    return page.wrap(st.name, body, run_banner(conn, page, back), wide=True)
 
 
 AROUND = 1  # messages either side of each evidence record on the claim page
@@ -2226,8 +3091,8 @@ BACKED_TIERS = frozenset({"observed", "derived", "confirmed"})  # parts the "Why
 
 
 def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
-    """Why the verdict: one plain line per reason (core/report/why.py), then the reasons exactly
-    as the rules stored them, with the rule version and run, folded as Technical details."""
+    """Why the verdict: one plain line per reason (core/report/why.py). The reasons exactly as
+    the rules stored them are the page's Technical details fold (_why_tech)."""
 
     def href(rid: str, assumption: str | None, stance: Stance | None) -> str | None:
         """A record's link: its evidence item on this claim for the line's assumption (the one
@@ -2280,10 +3145,19 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
             if folded
             else ""
         )
-        + "<details class='why-tech'><summary>Technical details</summary><ul>"
+        + "</div>"
+    )
+
+
+def _why_tech(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
+    """The reasons exactly as the rules stored them, with the rule version and the run: the
+    claim page's Technical details fold."""
+    names = Names(conn).for_claim(st.claim.text)
+    return (
+        "<ul>"
         + "".join(f"<li>{names.cite(r)}</li>" for r in d.reasons)
         + f"</ul><p class='muted'>Rule version {e(d.rule_version)}, run "
-        f"{e(d.pipeline_run_id)}.</p></details></div>"
+        f"{e(d.pipeline_run_id)}.</p>"
     )
 
 
@@ -2350,7 +3224,7 @@ def _agent_card(
         form = page.form("/testability/decide", fields + accept + reject, back=back, anchor="agent")
     else:
         action, actor = x.decided
-        who = e(actor.removeprefix("expert:"))
+        who = e(screen_records.by(actor))
         if action == testability.ACCEPT_ACTION:
             state = (
                 f"<p><strong>Accepted by {who}.</strong> The next audit tests the claim with "
@@ -2460,21 +3334,35 @@ def _opposed(st: ClaimState) -> set[str]:
     return out
 
 
+# the mark beside each line of "What has to be true", by its state. A tick only where an expert
+# accepted the evidence (the confirmed tier): a part the records, counsel or the AI reviewer
+# cover is a plain list mark, so "Records found (derived)" never reads as a finding.
+PART_ICON = {"ok": "list", "con": "x-ring", "no": "ring", "na": "ring"}
+
+
 def _must_be_true(
     conn: sqlite3.Connection,
     st: ClaimState,
     repaired: dict[str, testability.Used] | None = None,
     under: dict[str, list[str]] | None = None,
     lead: str = "",
+    picks: dict[str, list[int]] | None = None,
+    decided: dict[str, int] | None = None,
 ) -> str:
-    """What has to be true for the claim, one line per assumption, core ones first, with what the
+    """What has to be true for the claim, one row per assumption, core ones first, with what the
     verdict rules found. Read from the stored coverage; it decides nothing. `repaired`: the
     assumptions the shown audit took from the testability step under an examiner's acceptance
-    (testability.used_repairs, as the report reads it). `under`: each assumption's evidence on
-    the claim page, drawn under its line, so the assumption is written once. `lead`: what the
-    page says once above the lines (a review every decided item shares)."""
+    (testability.used_repairs, as the report reads it). `under`: what the claim page draws
+    under a line (the records a failed check cites, while items wait in the viewer). `lead`:
+    what the page says once above the lines. `picks`: each assumption's open items by their
+    number in the evidence viewer; the row counts them ("2 to review") and carries a label per
+    item that shows it there. `decided`: how many of each assumption's items an expert has
+    decided. The row whose item is on display in the viewer takes the accent bar (span.own:
+    ui/css/claim.py pairs it with the checked item's radio)."""
     under = under or {}
     repaired = repaired or {}
+    picks = picks or {}
+    decided = decided or {}
     if not st.assumptions:
         return ""
     d = st.decision
@@ -2490,9 +3378,13 @@ def _must_be_true(
     awaiting = {c.assumption_id for c in st.agent_fails}
     opposed = _opposed(st)
     rows = []
-    for a in sorted(st.assumptions, key=lambda a: not a.is_core):
+    tally: Counter[str] = Counter()
+    # core lines first, and among those the ones with items that wait for the expert
+    order = sorted(st.assumptions, key=lambda a: (not a.is_core, not picks.get(a.id)))
+    for n, a in enumerate(order, 1):
         cv = coverage.get(a.id) if current else None
         tier_attr = ""
+        mark_icon = ""
         if cv is None:
             mark, said_ = "na", "Not current" if d is not None and st.stale else "Not computed"
         elif cv.covered:
@@ -2503,25 +3395,45 @@ def _must_be_true(
             # nothing stands against carries the class its rule hangs on
             if a.id not in opposed:
                 mark = "ok unopposed"
+                if cv.tier is ProvenanceTier.CONFIRMED:  # an expert accepted its evidence
+                    mark_icon = "check-ring"
         elif a.id in failed:
             mark, said_ = "con", "Contradicted by the records"
         elif a.id in awaiting:
             mark, said_ = "no", "A check failed: waiting for you to confirm"
         else:
             mark, said_ = "no", "Not established"
+        tally[said_.split(" (")[0]] += 1
         role = "core" if a.is_core else "context, not needed for the verdict"
         if a.id in repaired:
             role += f" · {repaired[a.id].mark()}"
+        mine = picks.get(a.id, [])
+        done = decided.get(a.id, 0)
+        state = (f"<span class='badge b-todo'>{len(mine)} to review</span>" if mine else "") + (
+            f"<a class='done' href='#decided'>{done} decided</a>" if done else ""
+        )
+        labels = "".join(
+            f"<label class='pick i{i}' for='pick-{i}'>Item {i}{icon('forward')}</label>"
+            for i in mine
+        )
         rows.append(
-            f"<li class='{mark}'{tier_attr}><span class='mark'></span>"
-            f"<div><div>{plain_ids(conn, a.text)}</div>"
-            f"<div class='meta'>{e(GAP_TOPICS[a.kind])} · {e(role)}</div></div>"
+            f"<li class='{mark}'{tier_attr}><span class='own p{n}'></span>"
+            f"<span class='st'>{icon(mark_icon or PART_ICON[mark.split()[0]])}</span>"
+            f"<div class='ttl'>{plain_ids(conn, a.text)}</div>"
             f"<span class='said'>{e(said_)}</span>"
+            + (f"<span class='counts'>{state}</span>" if state else "")
+            + f"<div class='meta'>{e(GAP_TOPICS[a.kind])} · {e(role)}</div>"
+            + (f"<div class='picks'>{labels}</div>" if labels else "")
             + (f"<div class='asm-ev'>{''.join(under[a.id])}</div>" if under.get(a.id) else "")
             + "</li>"
         )
+    # the header counts the lines by state, in words: never pips that could read as "done"
+    counts = (
+        "".join(f"<span>{e(word)} {n}</span>" for word, n in tally.items()) if len(rows) > 1 else ""
+    )
     return (
-        f"<section class='truths'><h2>What has to be true</h2>{lead}"
+        "<section class='truths'><div class='h2row'><h2>What has to be true</h2>"
+        f"<span class='tally'>{counts}</span></div>{lead}"
         f"<ul class='checklist'>{''.join(rows)}</ul></section>"
     )
 
@@ -2565,9 +3477,7 @@ def _working(st: ClaimState, names: Names) -> str:
             )
         out.append("</table>")
 
-    if not out:
-        return ""
-    return f"<details class='working'><summary>Rules' working</summary>{''.join(out)}</details>"
+    return _fold("table", "Rules' working", "".join(out), "working")
 
 
 def _context_link(f: explain.Fit) -> str | None:
@@ -2586,22 +3496,24 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:
         return ""
-    # Folded under one line per lead; the report's fragment is shown whole when opened, its
-    # headings one level under this section's.
-    titles = "".join(f"<span>{e(a.title)}</span>" for a in alts)
+    # One fold, labeled with each lead's title; the report's fragment is shown whole when
+    # opened, its headings one level under this section's.
+    titles = "; ".join(e(a.title) for a in alts)
     full = alternatives_html(alts, _context_link).replace("<h4>", "<h3>").replace("</h4>", "</h3>")
-    return (
-        "<details class='alts-fold' id='alternatives'><summary>"
-        f"<h2>Other explanations to check ({len(alts)})</h2>"
-        f"<span class='alt-titles'>{titles}</span></summary>{full}</details>"
+    return _fold(
+        "help", f"Other explanations to check ({len(alts)}): {titles}", full, "alternatives"
     )
 
 
 def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
+    """The expert's sign-off, inside the claim page's "Confirm or override the verdict" fold:
+    how it works first, then the two forms."""
     cid = e(st.claim.id)
     options = "".join(f"<option value='{v.value}'>{v.value}</option>" for v in Verdict)
     return (
-        "<details><summary>Confirm or override the verdict</summary>"
+        "<p class='muted'>A confirmation or override applies to this run's verdict. After "
+        "re-running the verdicts, confirm again. Supported needs supporting evidence you "
+        "accepted on this claim, which the verdict then cites.</p>"
         + page.form(
             "/verdict",
             f"<input type='hidden' name='claim' value='{cid}'>"
@@ -2622,9 +3534,6 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
             back=back,
             anchor="verdict",
         )
-        + "<p class='muted'>A confirmation or override applies to this run's verdict. After "
-        "re-running the verdicts, confirm again. Supported needs supporting evidence you "
-        "accepted on this claim, which the verdict then cites.</p></details>"
     )
 
 
@@ -2635,13 +3544,13 @@ def _holdings(conn: sqlite3.Connection) -> str:
 
 
 def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
-    """The claim's wording: accept or remove it on one line, the new wording folded. Once the
-    wording is accepted, Accept as written stays as a quiet button, not the page's main one."""
+    """The claim's wording, inside the claim page's "Edit this claim" fold: accept or remove it
+    on one line, then the new wording. Once the wording is accepted, Accept as written stays as
+    a quiet button, not the page's main one."""
     cid = e(st.claim.id)
     done = " done" if st.claim.status.value == "accepted" else ""
     return (
-        "<section class='wording'><h2 id='edit'>Edit this claim</h2>"
-        + page.form(
+        page.form(
             "/claim/edit",
             f"<input type='hidden' name='claim' value='{cid}'>"
             "<button type='submit' name='status' value='accepted'>Accept as written</button>"
@@ -2650,7 +3559,7 @@ def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
             back=back,
             anchor="edit",
         )
-        + "<details class='edit-text'><summary>Change the wording</summary>"
+        + "<p class='ev-sub'>Change the wording</p>"
         + page.form(
             "/claim/edit",
             f"<input type='hidden' name='claim' value='{cid}'>"
@@ -2660,7 +3569,6 @@ def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
             back=back,
             anchor="edit",
         )
-        + "</details></section>"
     )
 
 
@@ -2692,8 +3600,12 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
     out = ["<div class='pg-evidence'><h1>Evidence item</h1>"]
     if claim_id:
         out.append(
-            f"<p class='ev-of'>Claim <a href='{e(link('/claim', id=claim_id[0]))}'>"
-            f"{e(claim_id[0])}</a>. Assumption: {plain_ids(conn, claim_id[1])}</p>"
+            # back to this item on the claim page, not the top of it: `item` opens it in the
+            # evidence viewer when it is still open, and the fragment is the item's own id (its
+            # card in the viewer, or its row under "Already decided")
+            f"<p class='ev-of'>Claim <a href='{e(link('/claim', id=claim_id[0], item=item.id))}"
+            f"#{e(urlquote(item.id, safe=''))}'>{e(claim_id[0])}</a>. Assumption: "
+            f"{plain_ids(conn, claim_id[1])}</p>"
         )
     flagged = any(f.evidence_id == item.id for f in F.active_flags(conn))
     # Flag only an item in the audit on screen; one an older run dropped is not counted.
@@ -2827,6 +3739,7 @@ def new_claim_page(
             f" <label>Type <select name='type'>{types}</select></label></p>"
             "<p class='act'><button type='submit' class='primary'>Add claim</button>"
             "<span class='muted'>Set up lists it as added by the expert, not the model.</span></p>",
+            "box sheet",
             # a refused add comes back here, to the refilled form; an added one opens its claim
             back="/claim/new",
         )
@@ -2854,7 +3767,9 @@ FLAGS_EXPLAINED = (
 
 def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: bool = False) -> str:
     """The audit log, newest first. Page views (action `view`) are left out unless asked for;
-    the Activity page shows them with the expert's actions."""
+    the Activity page shows them with the expert's actions. Each entry reads as one sentence
+    (ui/log_words.py), its time to the second; the stored entry, which the hash chain covers,
+    is in the row's fold with its action id and its time in full."""
     summary = audit_log_summary(conn)
     views = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = ?", (VIEW,)).fetchone()[0]
     rows: Iterable[tuple] = conn.execute(
@@ -2864,7 +3779,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     )
     n_flags = len(F.active_flags(conn))
     status = (
-        "<p class='chain ok'>Hash chain verified</p>"
+        f"<p class='chain ok'>{icon('check-ring')}Hash chain verified</p>"
         if summary["chain_ok"]
         else "<div class='flash err chain'><strong>Hash chain failed verification.</strong> The "
         "log was changed outside Mabillon.</div>"
@@ -2913,30 +3828,32 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
         "<div class='pg-log'>",
         "<h1>Audit log</h1>",
         read_more(e(LOG_SHORT), f"<p>{e(LOG_EXPLAINED)}</p>", "about the audit log"),
+        "<div class='chaincard'>",
         status,
         # the flags tool waits under the entries; its count here links down to it
         f"<p class='chainmeta'>{summary['entries']} entries · <a href='#flags'>{n_flags} flag"
         f"{'' if n_flags == 1 else 's'}</a> · last hash <span class='mono'>"
-        f"{e(summary['last_hash'])}</span></p>",
+        f"{e(summary['last_hash'])}</span></p></div>",
         "<h2>Entries</h2>",
         f"<div class='logbar'>{''.join(controls)}</div>",
         "<table class='logtable'><thead><tr><th>#</th><th>When (UTC)</th><th>Actor</th>"
-        "<th>Action</th><th>Details</th></tr></thead>",
+        "<th>What happened</th><th>Stored entry</th></tr></thead>",
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
         who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
+        # the sentence; where this screen has none for the action, its id and the start of
+        # the stored payload, as the page showed every entry before
+        said = log_words.say(action, payload) or (
+            f"<span class='mono'>{e(action)}</span> "
+            f"<span class='mono short'>{q(_short(payload, 120))}</span>"
+        )
         out.append(
-            f"<tr><td>{seq}</td><td class='when'>{e(at)}</td><td>{who}</td>"
-            f"<td>{e(action)}</td>"
-            f"<td class='payload'><span class='mono'>{q(_short(payload, 120))}</span>"
-            + (
-                "<details><summary>Full entry</summary>"
-                f"<div class='mono'>{q(payload)}</div></details>"
-                if len(payload) > 120
-                else ""
-            )
-            + "</td></tr>"
+            f"<tr><td>{seq}</td><td class='when'>{screen_records.stamp(at)}</td><td>{who}</td>"
+            f"<td>{said}</td>"
+            "<td class='payload'><details><summary>Full entry</summary>"
+            f"<div class='mono'>{e(action)} · {e(at)}</div>"
+            f"<div class='mono'>{q(payload)}</div></details></td></tr>"
         )
     out.append("</table>" + flags_overview(conn) + "</div>")
     return page.wrap("Audit log", "".join(out))
@@ -3015,8 +3932,8 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
             f"{'s' if total['sessions'] != 1 else ''}, by {e(', '.join(total['examiners']))}, "
-            f"from <span class='t'>{e(total['first_at'])}</span> to "
-            f"<span class='t'>{e(total['last_at'])}</span> (UTC)."
+            f"from {screen_records.stamp(total['first_at'])} to "
+            f"{screen_records.stamp(total['last_at'])}."
         )
     else:
         seen = "No page views are recorded for this case yet."
@@ -3055,8 +3972,8 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
             continue
         out.append(
             f"<tr><td><a href='{e(link('/activity', claim=cid))}'>{e(cid)}</a></td>"
-            f"<td>{a.opened}</td><td class='when'>{e(a.first_at or '')}</td>"
-            f"<td class='when'>{e(a.last_at or '')}</td>"
+            f"<td>{a.opened}</td><td class='when'>{screen_records.stamp(a.first_at)}</td>"
+            f"<td class='when'>{screen_records.stamp(a.last_at)}</td>"
             f"<td>{e(activity.time_on_pages(a))}</td>"
             f"<td>{len(a.evidence_opened)}</td><td>{e(activity.listed_count(a))}</td>"
             f"<td>{a.actions}</td></tr>"
@@ -3088,9 +4005,17 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     )
     for s in shown[cut:]:
         when = activity.duration(s.seconds, s.away) if s.is_view else ""
+        # a page by its name; an action as the Audit log says it, without the reason given
+        # (the log has it), or its id where it has no sentence
+        said = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
+        what = said or e(s.where)
+        # only a page view has a time on the page: an action's item takes that cell's room too
+        last = f"<td>{_step_item(s)}</td><td class='dur'>{e(when)}</td>"
+        if not s.is_view:
+            last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
-            f"<tr><td>{s.seq}</td><td class='when'>{e(s.at_utc)}</td><td>{e(s.examiner)}</td>"
-            f"<td>{e(s.where)}</td><td>{_step_item(s)}</td><td>{e(when)}</td></tr>"
+            f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
+            f"<td>{e(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -3149,6 +4074,10 @@ LOCK_LABEL = {
     "partial": "Encryption not finished: part of this case is still readable on disk",
     "partial-locked": "Encryption not finished: part of this case is still readable on disk",
 }
+
+
+# the drawing beside a case's encryption state: an open padlock while any of it is readable
+LOCK_ICON = {"plain": "unlock", "partial": "unlock", "partial-locked": "unlock"}
 
 
 def _unlock_fields(slug: str) -> str:
@@ -3215,7 +4144,8 @@ def cases_page(
             out.append(
                 f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
-                f"<td class='lock lock-{e(lock)}'>{e(LOCK_LABEL.get(lock, lock))}</td>"
+                f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
+                f"{e(LOCK_LABEL.get(lock, lock))}</td>"
                 "<td class='go'>" + page.form("/case/open", fields, "inline") + "</td></tr>"
             )
         out.append("</tbody></table>")
@@ -3237,6 +4167,7 @@ def cases_page(
             "placeholder='The passphrase again' aria-label='The passphrase again'></div>"
             f"<p class='muted'>{e(PASSPHRASE_HINT)} The case name is not encrypted.</p></div>"
             f"<button type='submit'{'' if rows else solid}>Make the case</button>",
+            "box sheet",
         )
         + "</section></div>"
     )
@@ -3326,42 +4257,212 @@ def _upload_form(
     )
 
 
-def _step_strip(
-    ready: list, audit_busy: bool, model_ok: bool | None = None, local: bool = True
-) -> str:
-    """The five steps as one row of links, each marked done or to do from the readiness checks
-    (core.casework.cases.readiness, by each check's step). `local`: the case runs on this
-    computer (or has not chosen), so the local model's check counts for step 4."""
+STEPS = (
+    ("files", "Files"),
+    ("claims", "Claims"),
+    ("owners", "Who used each phone"),
+    ("model", "The model"),
+    ("run", "Run the audit"),
+)
+# A file's limit, as the chip a closed Files row keeps in view: the untested notice's own opening
+# words (core/ingest/tested.py), so the chip cannot drift from the notice.
+_UNTESTED_HEAD = tested.NOT_TESTED.split(":", 1)[0]  # "Untested export format"
+UNTESTED_CHIP = "Limit: " + _UNTESTED_HEAD[0].lower() + _UNTESTED_HEAD[1:]
+# The coverage limit's own words (core/report/html.py COVERAGE), as its chip
+NO_ABSENCE = "cannot show absence"
+NO_ABSENCE_CHIP = NO_ABSENCE[0].upper() + NO_ABSENCE[1:]
+IMPORT_CHIP = "Import needs review"
+# A stipulation's standing limit: the words of the sentence that opens the step
+# ("A stipulation you make, not a finding."), short
+STIPULATED_CHIP = "Stipulated, not a finding"
+
+
+def _step_states(
+    ready: list, model_ok: bool | None = None, local: bool = True
+) -> dict[str, bool | None]:
+    """Each set-up step as done (True), to do (False) or with nothing to say yet (None), from
+    the readiness checks (core.casework.cases.readiness, by each check's step). `local`: the
+    case runs on this computer (or has not chosen), so the local model's check counts for the
+    model step."""
 
     def step(name: str) -> bool | None:
         oks = [r.ok for r in ready if getattr(r, "step", "") == name]
         return all(oks) if oks else None
 
-    files = step("files") or False
-    claims = step("claims") or False
-    people = step("owners")
     chosen = step("model")
-    model = model_ok if chosen is None else chosen and (model_ok is not False or not local)
-    steps = [
-        ("files", "Files", files),
-        ("claims", "Claims", claims),
-        ("owners", "Who used each phone", people),
-        ("model", "The model", model),
-        ("run", "Run", True if audit_busy else None),
-    ]
-    items = []
-    for n, (anchor, name, ok) in enumerate(steps, 1):
-        state = "" if ok is None else (" ok" if ok else " todo")
-        note = "" if ok is None else ("Done" if ok else "To do")
-        if anchor == "run" and audit_busy:
-            note = "Running"
-        items.append(
-            f"<li class='step{state}'><a href='#{anchor}'><span class='n'>{n}</span>"
-            f"<span class='name'>{e(name)}</span>"
-            + (f"<span class='state'>{note}</span>" if note else "")
-            + "</a></li>"
+    return {
+        "files": step("files") or False,
+        "claims": step("claims") or False,
+        "owners": step("owners"),
+        "model": model_ok if chosen is None else chosen and (model_ok is not False or not local),
+    }
+
+
+def _chips(*chips: str) -> str:
+    """Limit chips for a step's closed row. Each chip is (text) or already markup."""
+    return "".join(c for c in chips if c)
+
+
+def _chip(text: str, mark: str = "", title: str = "") -> str:
+    tip = f" title='{e(title)}'" if title else ""
+    return f"<span class='chip'{tip}>{icon(mark) if mark else ''}{e(text)}</span>"
+
+
+def _step(
+    name: str,
+    title: str,
+    state: str,
+    fact: str,
+    body: str,
+    chips: str = "",
+    is_open: bool = False,
+    fold: bool = True,
+) -> str:
+    """One step of the rail. `state`: "now" is the step that needs the examiner, drawn as the
+    one raised card, always open. Every other step is one row that opens in place (a native
+    fold): "done", "todo" (still to do, after the one that needs you) or "idle" (nothing to do
+    yet). `fact` and `chips` are HTML: the row's key fact and the limits it keeps in view.
+    `fold` False: the step never shuts. Outside its turn it is a quiet open card, not a row:
+    the model step, whose two consent boxes stay in view in every state."""
+    head = f"<h2 id='{e(name)}'>{e(title)}</h2>"
+    if state == "now":
+        return (
+            f"<li class='step now'><div class='panel'><div class='phead'>"
+            "<span class='node cur' role='img' aria-label='To do'></span>"
+            f"{head}"
+            + (f"<p class='fact'>{fact}</p>" if fact else "")
+            + (f"<span class='chips'>{chips}</span>" if chips else "")
+            + f"</div>{body}</div></li>"
         )
-    return f"<ol class='steps' aria-label='Steps'>{''.join(items)}</ol>"
+    node = {
+        "done": f"<span class='node ok' role='img' aria-label='Done'>{icon('check')}</span>",
+        "todo": "<span class='node wait' role='img' aria-label='To do'></span>",
+    }.get(state, "<span class='node wait' role='img' aria-label='Not yet'></span>")
+    if not fold:
+        return (
+            f"<li class='step card {state}'><div class='panel'><div class='phead'>{node}{head}"
+            + (f"<p class='fact'>{fact}</p>" if fact else "")
+            + (f"<span class='chips'>{chips}</span>" if chips else "")
+            + f"</div>{body}</div></li>"
+        )
+    return (
+        f"<li class='step row {state}'><details class='panel srow'{' open' if is_open else ''}>"
+        f"<summary>{node}{head}<span class='fact'>{fact}</span>"
+        + (f"<span class='chips'>{chips}</span>" if chips else "")
+        + f"<span class='chev'>{icon('down')}</span></summary>"
+        f"<div class='body'>{body}</div></details></li>"
+    )
+
+
+def _file_rows(
+    conn: sqlite3.Connection, srcs: list, govdocs: dict, counts: dict[str, int]
+) -> tuple[list[str], list[str], str]:
+    """The Files step's rows, the hash table's rows, and the limit chips its closed row keeps
+    in view: an untested export format, a report that cannot show absence, an import with
+    something to review."""
+    rows: list[str] = []
+    hashes: list[str] = []
+    untested = review = False
+    absence: list[str] = []
+    for nth, (sid, kind, fidelity, extraction, fname, sha, tool, tver, at) in enumerate(srcs, 1):
+        when = f"<span class='when' title='{e(at)}'>Imported {e(at[:19].replace('T', ' '))} UTC"
+        when += "</span>"
+        if sid in govdocs:
+            n = conn.execute(
+                "SELECT COUNT(*) FROM govdoc_paragraphs p JOIN govdocs g ON g.id = p.govdoc_id"
+                " WHERE g.source_id = ?",
+                (sid,),
+            ).fetchone()[0]
+            rows.append(
+                f"<li>{icon('doc')}<b>{q(fname)}</b><span class='num'>{_n(n, 'paragraph')}</span>"
+                f"<div class='more'><span class='mono'>{e(sid)}</span>"
+                f"<div>government document: {q(govdocs[sid][1])} ({e(govdocs[sid][2])})</div>"
+                f"{when}</div></li>"
+            )
+        else:
+            ext = {"unknown": ", extraction type not known", "not_applicable": ""}.get(
+                extraction, f", {EXTRACTION.get(extraction, extraction).lower()} extraction"
+            )
+            what = (
+                f"<div>{e(SOURCE_KIND.get(kind, kind))}{e(ext)}</div>"
+                f"<div class='coverage made-by' title='{e(kind)}, {e(extraction)}'>Made by "
+                f"{e(tool)} {e(tver or '')}</div>"
+            )
+            # One short line per limit stays in view (an untested format, a report that
+            # cannot show absence, an import with something to review); the full notice,
+            # a clean import's headline and the records note wait in the row's Read more.
+            folded = []
+            fc = tested.for_source(conn, sid)
+            if fc is not None and not fc.tested:
+                untested = True
+                what += f"<p class='format-short'><strong>{e(UNTESTED_SHORT)}</strong></p>"
+                folded.append(format_notice(fc))
+            elif fc is not None:
+                what += format_notice(fc)
+            shown, quiet = _import_coverage(conn, sid)
+            said = COVERAGE.get(fidelity, fidelity)
+            if NO_ABSENCE in said.lower() and said not in absence:
+                absence.append(said)
+            cov = e(said) + shown
+            folded.append(quiet)
+            note = _records_note(conn, sid, counts.get(sid, 0))
+            beside = ""
+            if note and ("not stored as records" in note or shown):
+                # rows the import dropped stay in view beside the count they explain, and
+                # so does any note whose import headline is in view (it explains why the
+                # count differs from that headline's)
+                beside = f"<span class='muted rec-note'>{note}</span>"
+            else:  # a clean import: rows kept as accounts, or a row holding two records
+                folded.append(f"<p>{note}.</p>" if note else "")
+            review = review or bool(shown) or "not stored as records" in (note or "")
+            if any(folded):
+                # numbered, so no two folds on the page read the same to a screen reader
+                cov += read_more("", "".join(folded), f"about file {nth}")
+            rows.append(
+                f"<li>{icon('table')}<b>{q(fname)}</b>"
+                f"<span class='num'>{_n(counts.get(sid, 0), 'record')}</span>"
+                f"<div class='more'><span class='mono'>{e(sid)}</span>{beside}{what}"
+                f"<div class='coverage'>{cov}</div>{when}</div></li>"
+            )
+        hashes.append(f"<tr><td>{q(fname)}</td><td class='mono hash'>{e(sha)}</td></tr>")
+    chips = _chips(
+        _chip(UNTESTED_CHIP, "flask", UNTESTED_SHORT) if untested else "",
+        _chip(NO_ABSENCE_CHIP, title="; ".join(absence)) if absence else "",
+        _chip(IMPORT_CHIP) if review else "",
+    )
+    return rows, hashes, chips
+
+
+def _audit_card(conn: sqlite3.Connection, audited: str) -> str:
+    """The last finished audit, beside the steps: its date and one mark per claim, by verdict,
+    as a link to Claims. A Supported mark is green only where its verdict earned it (_vcls), so
+    support that rests on the AI reviewer, or is not current, stays ink here too."""
+    states = queue(conn)
+    by: dict[str, list[ClaimState]] = {g: [] for g, _ in GROUPS}
+    for st in states:
+        by[_verdict_group(st)].append(st)
+    if not states:
+        return ""
+    marks, said = [], []
+    for g, name in GROUPS:
+        if g == "you" or not by[g]:
+            continue
+        said.append(f"{len(by[g])} {name}")
+        for i, st in enumerate(by[g]):
+            cls = _vcls(st) if g == "sup" else ("v-nt" if g == "not" or st.untested else "")
+            marks.append(f"<i class='s {g}{' first' if i == 0 else ''} {cls}'></i>")
+    legend = "".join(
+        f"<li class='{g}'><span class='n'>{len(by[g])}</span>{icon(_group_icon(g, by[g]))}"
+        f"<span>{e(name)}</span></li>"
+        for g, name in GROUPS
+        if g != "you" and by[g]
+    )
+    return (
+        f"<a class='sidecard audit' href='/claims' aria-label='Audited {e(audited)}: "
+        f"{e(', '.join(said))}. Open Claims'><span class='hd'><span class='lbl'>Audited</span>"
+        f"<span>{e(audited)}</span></span><span class='tally' aria-hidden='true'>"
+        f"{''.join(marks)}</span><ul class='legend'>{legend}</ul></a>"
+    )
 
 
 def setup_page(
@@ -3387,83 +4488,68 @@ def setup_page(
     model_ok: bool | None = None,  # the last model check passed, failed, or none ran
     audited: str | None = None,  # the date of the last finished audit, if one finished
     backup_root: str | None = None,  # where a backup goes by default; None: no backup here
+    open_claims: bool = False,  # the request asked for the folded claims table open
+    open_step: str = "",  # the request asked for this step's (or fold's) row open
 ) -> str:
+    """Set up and run as a rail of five steps. A done step is one row (its name, its key fact
+    and the limits it keeps in view) that opens in place; the step that needs the examiner is
+    the one raised card, open; a step still to do after it is a quiet row. Beside the rail, the
+    case's facts and the last audit; under it, the case file's housekeeping (name, encryption,
+    backup)."""
     busy = job_kind is not None
     audit_busy = job_kind == "audit"
-    out = [
-        "<h1>Set up and run</h1>",
-        recovery_box(page, recovery_key, recovery_unconfirmed),
-        name_form(page, "/setup"),
-    ]
-    local = not (cloud_case or {}).get("allowed")
-    out.append(_step_strip(ready, audit_busy, model_ok, local))
+    saved = cloud_case or {}
+    local = not saved.get("allowed")
+    # No refresh while the recovery key is on screen: it must not vanish mid-copy.
+    refresh = 10 if busy and recovery_key is None else None
+    state = _step_states(ready, model_ok, local)
+    where = [r for r in ready if getattr(r, "step", "") == "model"]
+    unready = [r for r in where if not r.ok]
+    blocking = [r for r in ready if not r.ok and r.blocks and r.acknowledge is None]
+
+    # which step needs the examiner: the first still to do. Claims are proposed on the case's
+    # model, so with no claim yet and no choice of where the AI runs, that choice comes first.
+    todo = [name for name, _ in STEPS[:4] if state[name] is False]
+    now = todo[0] if todo else None
+    if now == "claims" and not order and unready and state["model"] is False:
+        now = "model"
+    run_waits = audited is None or bool(resumable)
+    if now is None and (run_waits or audit_busy) and not blocking:
+        now = "run"
+
+    def kind(name: str) -> str:
+        if name == now:
+            return "now"
+        return {True: "done", False: "todo"}.get(state[name], "idle")  # type: ignore[arg-type]
+
+    def shown(name: str) -> bool:
+        """The step's row is drawn open: it was asked for, or the page reloads itself (a reload
+        would snap shut a row opened by hand)."""
+        return bool(refresh) or open_step == name or (name == "claims" and open_claims)
+
+    def back(name: str) -> str:
+        """Where a form in the step comes back to. The screen runs no scripts and the server
+        never sees a fragment, so a form in a row that opens in place says which row to draw
+        open again."""
+        return "/setup" if name == now else f"/setup?open={name}"
+
+    steps: list[str] = []
 
     # 1. files
-    out.append("<h2 id='files'>Files</h2>")
     srcs = sources(conn)
-    hashes: list[str] = []
     govdocs = {r[0]: r for r in conn.execute("SELECT source_id, title, doc_kind FROM govdocs")}
-    if srcs:
-        out.append(
-            "<table class='tidy files'><thead><tr><th>File</th><th>What it is</th>"
-            "<th>Records</th><th>Imported (UTC)</th></tr></thead>"
-        )
-        for nth, (sid, kind, fidelity, extraction, fname, sha, tool, tver, at) in enumerate(
-            srcs, 1
-        ):
-            if sid in govdocs:
-                what = f"government document: {q(govdocs[sid][1])} ({e(govdocs[sid][2])})"
-                cov = "not applicable"
-                n = conn.execute(
-                    "SELECT COUNT(*) FROM govdoc_paragraphs p JOIN govdocs g ON g.id = p.govdoc_id"
-                    " WHERE g.source_id = ?",
-                    (sid,),
-                ).fetchone()[0]
-                recs = f"{n} paragraphs"
-            else:
-                ext = {"unknown": ", extraction type not known", "not_applicable": ""}.get(
-                    extraction, f", {EXTRACTION.get(extraction, extraction).lower()} extraction"
-                )
-                what = (
-                    f"{e(SOURCE_KIND.get(kind, kind))}{e(ext)}"
-                    f"<div class='coverage made-by' title='{e(kind)}, {e(extraction)}'>Made by "
-                    f"{e(tool)} {e(tver or '')}</div>"
-                )
-                # One short line per limit stays in view (an untested format, a report that
-                # cannot show absence, an import with something to review); the full notice,
-                # a clean import's headline and the records note wait in the row's Read more.
-                folded = []
-                fc = tested.for_source(conn, sid)
-                if fc is not None and not fc.tested:
-                    what += f"<p class='format-short'><strong>{e(UNTESTED_SHORT)}</strong></p>"
-                    folded.append(format_notice(fc))
-                elif fc is not None:
-                    what += format_notice(fc)
-                shown, quiet = _import_coverage(conn, sid)
-                cov = e(COVERAGE.get(fidelity, fidelity)) + shown
-                folded.append(quiet)
-                recs = str(counts.get(sid, 0))
-                note = _records_note(conn, sid, counts.get(sid, 0))
-                if note and ("not stored as records" in note or shown):
-                    # rows the import dropped stay in view beside the count they explain, and
-                    # so does any note whose import headline is in view (it explains why the
-                    # count differs from that headline's)
-                    recs += f"<span class='muted rec-note'>{note}</span>"
-                else:  # a clean import: rows kept as accounts, or a row holding two records
-                    folded.append(f"<p>{note}.</p>" if note else "")
-                if any(folded):
-                    # numbered, so no two folds on the page read the same to a screen reader
-                    cov += read_more("", "".join(folded), f"about file {nth}")
-            out.append(
-                f"<tr><td>{q(fname)}<br><span class='mono'>{e(sid)}</span></td>"
-                f"<td>{what}<div class='coverage'>{cov}</div></td>"
-                f"<td class='nowrap'>{recs}</td>"
-                f"<td class='when' title='{e(at)}'>{e(at[:19].replace('T', ' '))}</td></tr>"
-            )
-            hashes.append(f"<tr><td>{q(fname)}</td><td class='mono hash'>{e(sha)}</td></tr>")
-        out.append("</table>")
+    rows, hashes, file_chips = _file_rows(conn, srcs, govdocs, counts)
+    n_gov = sum(1 for s in srcs if s[0] in govdocs)
+    n_rep = len(srcs) - n_gov
+    if state["files"]:
+        files_fact = e(f"{_n(n_rep, 'phone report')}, {_n(n_gov, 'government document')}")
     else:
-        out.append("<p class='muted'>No files yet.</p>")
+        files_fact = e(
+            " ".join(r.text for r in ready if getattr(r, "step", "") == "files" and not r.ok)
+        )
+    out = [
+        f"<ul class='files'>{''.join(rows)}</ul>" if rows else "<p class='muted'>No files yet.</p>"
+    ]
     out.append(
         "<details class='fold'><summary>Hashes and where the copies are kept</summary>"
         "<p class='muted'>Read-only copies in "
@@ -3494,24 +4580,15 @@ def setup_page(
                 "<input type='text' name='reason' required maxlength='500' size='40' "
                 "placeholder='Why, in one sentence' aria-label='Why the file is removed'> "
                 f"<button type='submit'{' disabled' if busy else ''}>Remove the file</button>",
-                back="/setup",
+                back=back("files"),
                 anchor="files",
             )
             + "</details>"
         )
-    has_report = any(s[0] not in govdocs for s in srcs)
     out.append(
-        f"<details class='add-files'{'' if has_report else ' open'}><summary>Add a file"
+        f"<details class='add-files'{'' if n_rep else ' open'}><summary>Add a file"
         "</summary><div class='uploads'>"
-    )
-    out.append(
-        _upload_form(
-            page,
-            "govdoc",
-            "Government document (PDF)",
-            ".pdf",
-            busy,
-        )
+        + _upload_form(page, "govdoc", "Government document (PDF)", ".pdf", busy)
         + _upload_form(
             page,
             "report",
@@ -3522,9 +4599,12 @@ def setup_page(
         )
         + "</div></details>"
     )
+    steps.append(
+        _step("files", "Files", kind("files"), files_fact, "".join(out), file_chips, shown("files"))
+    )
 
     # 2. claims
-    out.append("<h2 id='claims'>Claims</h2>")
+    out = []
     claims = {c.id: c for c in pipeline.load_claims(conn, include_removed=True)}
     has_paras = conn.execute("SELECT 1 FROM govdoc_paragraphs LIMIT 1").fetchone() is not None
     if not has_paras:
@@ -3532,9 +4612,6 @@ def setup_page(
     else:
         # Claims are proposed on the case's model, so the button names it, and waits (with a
         # link to step 4) until where the AI runs is chosen and can run: the app refuses then.
-        where = [r for r in ready if getattr(r, "step", "") == "model"]
-        unready = [r for r in where if not r.ok]
-        saved = cloud_case or {}
         on = (
             ""
             if unready or saved.get("chosen") is not True
@@ -3549,10 +4626,12 @@ def setup_page(
             if unready
             else ""
         )
+        # the step's one main action, while the case has no claim and the step needs you
+        lead = " class='primary'" if now == "claims" and not order else ""
         out.append(
             page.form(
                 "/claims/propose",
-                "<div class='inline-actions'><button type='submit'"
+                f"<div class='inline-actions'><button type='submit'{lead}"
                 + (" disabled" if busy or unready else "")
                 + f">Propose claims{on}</button>"
                 "<a class='button' href='/claim/new'>Add a claim yourself</a></div>"
@@ -3563,28 +4642,45 @@ def setup_page(
                 anchor="claims",
             )
         )
-    if order or any(c.status.value == "removed" for c in claims.values()):
+    removed = [c for c in claims.values() if c.status.value == "removed"]
+    waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
+    if order or removed:
+        # After an audit with nothing left to decide, the table is reference: it folds. The
+        # screen runs no scripts and the server never sees a fragment, so a form in the table
+        # comes back with ?claims=1 and the table (and its step's row) is drawn open again.
+        # That holds while a claim still waits too: deciding the last one folds the table, and
+        # the row must stay in view. While any job runs the page reloads itself, which would
+        # close a fold opened by hand, so the table stays in view then.
+        folded = audited is not None and not waiting and not busy
+        cback = "/setup?claims=1" if audited is not None and not audit_busy else back("claims")
+        if folded:
+            n_c, n_r = len(order), len(removed)
+            said = f"{n_c} claim{'' if n_c == 1 else 's'}" + (f" and {n_r} removed" if n_r else "")
+            out.append(
+                f"<details class='fold' id='claims-table'{' open' if open_claims else ''}>"
+                f"<summary>{said}: reword, reorder or remove one</summary>"
+            )
         out.append(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
         )
         for n, cid in enumerate(order, 1):
             c = claims[cid]
-            where = _where_short(conn, c.paragraph_id)
+            place = _where_short(conn, c.paragraph_id)
             out.append(
                 f"<tr id='claim-{e(cid)}'><td class='brief'>{n}</td><td class='brief'>"
                 f"<a href='{e(link('/claim', id=cid))}'>"
                 f"{e(claim_name(conn, cid, c.paragraph_id))}</a>"
-                f"<span class='where'>{e(where)}</span>"
+                f"<span class='where'>{e(place)}</span>"
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
                 f"<td>{q(c.text)}{_claim_paragraph(conn, c)}</td>"
                 f"<td class='decide'>"
-                f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy)}</td></tr>"
+                f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
+                "</td></tr>"
             )
         out.append("</table>")
-        waiting = [cid for cid in order if claims[cid].status.value == "proposed"]
         if waiting and not audit_busy:
             n_held = sum(
                 claim_guard.names_no_record(claims[cid].text, claims[cid].claim_type)
@@ -3614,11 +4710,10 @@ def setup_page(
                     + ("Read them first. Each acceptance is logged under your name." if n_w else "")
                     + f"{held_note if n_w else held_note.lstrip()}</span></div>",
                     "plain",
-                    back="/setup",
+                    back=cback,
                     anchor="claims",
                 )
             )
-        removed = [c for c in claims.values() if c.status.value == "removed"]
         if removed:
             out.append(
                 "<div class='removed'><p class='muted'>Removed, not audited.</p><ul>"
@@ -3634,7 +4729,7 @@ def setup_page(
                             "<button type='submit' name='status' value='accepted'>Put back"
                             "</button>",
                             "inline",
-                            "/setup",
+                            cback,
                             "claims",
                         )
                     )
@@ -3643,99 +4738,182 @@ def setup_page(
                 )
                 + "</ul></div>"
             )
-
+        if folded:
+            out.append("</details>")
     if has_paras:
-        out.append(_events_box(conn, page, audit_busy))
+        out.append(_events_box(conn, page, audit_busy, back("claims")))
+    if state["claims"]:
+        claims_fact = e(f"{_n(len(order), 'claim')} to audit")
+    else:
+        claims_fact = e(
+            " ".join(r.text for r in ready if getattr(r, "step", "") == "claims" and not r.ok)
+        )
+    steps.append(
+        _step("claims", "Claims", kind("claims"), claims_fact, "".join(out), "", shown("claims"))
+    )
 
     # 3. owners, then the other people the document names
-    out.append("<h2 id='owners'>Who used each phone</h2>")
-    out.append(_devices(conn, page, "/setup", heading=False))
-    out.append(_identities_step(conn))
+    people = [
+        name
+        for (name,) in conn.execute(
+            "SELECT p.name FROM stipulations s JOIN persons p ON p.id = s.person_id"
+            " WHERE s.kind = 'device_owner' AND s.status = 'confirmed' ORDER BY s.subject_id"
+        )
+    ]
+    if state["owners"]:
+        owners_fact = q(", ".join(dict.fromkeys(people)))
+    elif state["owners"] is False:
+        owners_fact = e(
+            " ".join(r.text for r in ready if getattr(r, "step", "") == "owners" and not r.ok)
+        )
+    else:
+        owners_fact = "No devices imported."
+    steps.append(
+        _step(
+            "owners",
+            "Who used each phone",
+            kind("owners"),
+            owners_fact,
+            _devices(conn, page, back("owners"), heading=False) + _identities_step(conn),
+            _chip(STIPULATED_CHIP) if people else "",
+            shown("owners"),
+        )
+    )
 
     # 4. where the AI runs (chosen first: claims are proposed on it), then the local model
-    out.append("<h2 id='model'>The model</h2>")
+    out = []
+    check_form = page.form(
+        "/model/check",
+        "<div class='inline-actions'><button type='submit'"
+        + (" disabled" if busy else "")
+        + ">Check the model now</button></div>",
+        "plain",
+        back=back("model"),
+        anchor="model",
+    )
+    lines = (
+        "<ul>"
+        + "".join(
+            f"<li>{'' if lvl == 'ok' else '<strong>'}{e(msg)}"
+            f"{'' if lvl == 'ok' else '</strong>'}</li>"
+            for lvl, msg in model_lines
+        )
+        + "</ul>"
+        if model_lines
+        else ""
+    )
+    model_fold = True
+    unchecked = model_note.startswith(NOT_CHECKED + " ")
+    if model_ok is False:
+        local_said = "Local model failed its check"
+    elif model_ok:
+        local_said = "Local model passed its check"
+    elif unchecked:
+        local_said = "Local model not checked yet"
+    else:
+        local_said = "The local model"
     if cloud is not None:
+        # The check of the local model sits under the choice that needs it. With Fast chosen
+        # the local model is not used, and the line says so. It says chosen, not runs: Fast may
+        # be chosen and unable to run (no key). Open while a check runs or has a result to
+        # read: the page reloads itself during a check, and a reload would close a fold the
+        # expert opened; a failed check's lines are never left folded.
+        opened = " open" if model_lines or job_kind == "model_check" or model_ok is False else ""
+        local_fold = (
+            f"<details class='fold' id='local-model'{opened}><summary>"
+            + (
+                f"{icon('computer')}{e(local_said)}"
+                if local
+                else "The local model: not used while Fast is chosen for this case"
+            )
+            + "</summary>"
+            + (
+                "<p class='muted'>Needed only for a case that runs on this computer.</p>"
+                if local
+                else ""
+            )
+            + lines
+            + f"<p class='muted'>{e(model_note)}</p>"
+            + check_form
+            + "</details>"
+        )
         out.append(
             cloud_section(
                 page,
                 cloud,
-                cloud_case or {},
+                saved,
                 cloud_key,
                 job_kind in ("audit", "propose"),
                 key_from=cloud_key_from,
                 encrypted=protection != "plain",
+                local_model=local_fold,
+                back=back("model"),
+                lead=now == "model",
             )
         )
-        if local:
-            out.append("<h3>The local model</h3>")
-            out.append("<p class='muted'>Needed only for a case that runs on this computer.</p>")
-        else:
-            # With Fast chosen the local model is not used: its check folds away under one
-            # line. The line says chosen, not runs: Fast may be chosen and unable to run (no key).
-            shown = " open" if model_lines or job_kind == "model_check" else ""
+        model_title = "Where this case's AI runs" if now == "model" else "The model"
+        # The choice never shuts: the consent box and the box about sexual material involving
+        # a minor stay in view in every state, also once the choice is saved. Outside its turn
+        # the step is a quiet open card, not a row, and the card's own first line says where
+        # the AI runs, so the step's head carries no fact of its own.
+        model_fold = False
+        model_fact = ""
+        model_chip = ""
+        if saved.get("chosen") is not True:
+            model_chip = "Not chosen yet"
+        elif unready:
+            model_chip = "Cannot run yet"
+        elif model_ok is False and local:
+            model_chip = "The model failed its check"
+    else:  # no choice to make on this screen: the local model, as before
+        out.append(lines)
+        if unchecked:
+            # "Not checked yet." shows; how the check runs and how long the first takes fold.
             out.append(
-                # open while a check runs or has a result to read: the page reloads itself
-                # during a check, and a reload would close a fold the expert opened
-                f"<details class='fold' id='local-model'{shown}><summary>The local model: not used "
-                "while Fast is chosen for this case</summary>"
+                read_more(e(NOT_CHECKED), f"<p>{e(model_note)}</p>", "about the model check")
             )
-    if model_lines:
-        out.append(
-            "<ul>"
-            + "".join(
-                f"<li>{'' if lvl == 'ok' else '<strong>'}{e(msg)}"
-                f"{'' if lvl == 'ok' else '</strong>'}</li>"
-                for lvl, msg in model_lines
-            )
-            + "</ul>"
-        )
-    if model_note.startswith(NOT_CHECKED + " "):
-        # "Not checked yet." shows; how the check runs and how long the first one takes fold.
-        out.append(read_more(e(NOT_CHECKED), f"<p>{e(model_note)}</p>", "about the model check"))
-    else:
-        out.append(f"<p class='muted'>{e(model_note)}</p>")
-    out.append(
-        page.form(
-            "/model/check",
-            "<div class='inline-actions'><button type='submit'"
-            + (" disabled" if busy else "")
-            + ">Check the model now</button></div>",
-            "plain",
-            back="/setup",
-            anchor="model",
+        else:
+            out.append(f"<p class='muted'>{e(model_note)}</p>")
+        out.append(check_form)
+        model_title = "The model"
+        model_fact = e(local_said)
+        model_chip = "The model failed its check" if model_ok is False else ""
+    steps.append(
+        _step(
+            "model",
+            model_title,
+            kind("model"),
+            model_fact,
+            "".join(out),
+            f"<span class='chip todo'>{e(model_chip)}</span>" if model_chip else "",
+            shown("model"),
+            model_fold,
         )
     )
-    if cloud is not None and not local:
-        out.append("</details>")
 
-    out.append("<h2 id='run'>Run the audit</h2>")
-    blocking = [r for r in ready if not r.ok and r.blocks and r.acknowledge is None]
-    # A line still to do links to its step above, so the list is also the way there.
-    steps = {"files": "files", "claims": "claims", "owners": "owners", "model": "model"}
+    # 5. run
+    out = []
+    # A line still to do links to its step above, so the list is also the way there. The done
+    # lines are the rows of the rail, each with its fact.
+    anchors = {"files": "files", "claims": "claims", "owners": "owners", "model": "model"}
 
-    def todo(text: str, step: str) -> str:
-        anchor = steps.get(step)
+    def todo_line(text: str, step: str) -> str:
+        anchor = anchors.get(step)
         return f"<a href='#{anchor}'>{text}</a>" if anchor else text
 
-    out.append(
-        "<ul class='ready'>"
-        + "".join(
-            f"<li class='ok'>Done: {e(r.text)}</li>"
-            if r.ok
-            else "<li class='todo'><strong>To do</strong>: "
-            f"{todo(e(r.text), getattr(r, 'step', ''))}</li>"
-            for r in ready
-        )
-        + (
-            ""
-            if model_ok is None or not local
-            else "<li class='ok'>Done: the model passed its check.</li>"
-            if model_ok
-            else "<li class='todo'><strong>To do</strong>: the model failed its check. "
+    waits = [
+        "<li class='todo'><strong>To do</strong>: "
+        f"{todo_line(e(r.text), getattr(r, 'step', ''))}</li>"
+        for r in ready
+        if not r.ok
+    ]
+    if model_ok is False and local:
+        waits.append(
+            "<li class='todo'><strong>To do</strong>: the model failed its check. "
             "<a href='#model'>See step 4.</a></li>"
         )
-        + "</ul>"
-    )
+    if waits:
+        out.append(f"<ul class='ready'>{''.join(waits)}</ul>")
     if resumable:
         out.append(f"<p><strong>{e(resumable)}</strong></p>")
     # "Rough estimate for 23 claims: about 6 h 52 min." shows; how it was worked out (calls per
@@ -3775,6 +4953,9 @@ def setup_page(
                 "about running the audit again",
             )
         off = " disabled" if (busy or blocking) else ""
+        # the page's main action while the audit is what waits; running a finished audit
+        # again is not, so that button is a plain one
+        lead = " class='primary'" if run_waits else ""
         out.append(
             page.form(
                 "/audit/start",
@@ -3786,17 +4967,88 @@ def setup_page(
                 "type='checkbox' name='no_challenge' value='1'> Skip the challenge step, code's "
                 "search for what undercuts a claim close to supported.</label></div></details>"
                 "<div class='inline-actions'>"
-                f"<button type='submit' class='primary'{off}>{start}</button>"
+                f"<button type='submit'{lead}{off}>"
+                f"{icon('lock') if blocking else ''}{start}</button>"
                 "</div>",
                 back="/run",
             )
         )
-    out.append(encryption_section(page, protection, busy, recovery_key is not None))
-    if backup_root is not None:
-        out.append(backup_section(page, busy, backup_root, protection))
-    # No refresh while the recovery key is on screen: it must not vanish mid-copy.
-    refresh = 10 if busy and recovery_key is None else None
-    body = "".join(out)
+    run_done = bool(audited) and not resumable and not audit_busy
+    if now == "run":
+        node = "<span class='node cur' role='img' aria-label='To do'></span>"
+    elif run_done and not todo:
+        node = f"<span class='node ok' role='img' aria-label='Done'>{icon('check')}</span>"
+    else:
+        node = (
+            "<span class='node wait' role='img' aria-label='Not yet'>"
+            f"{icon('lock') if blocking else ''}</span>"
+        )
+    steps.append(
+        f"<li class='step {'now' if now == 'run' else 'later'}'><div class='panel'>"
+        f"<div class='phead'>{node}<h2 id='run'>Run the audit</h2></div>{''.join(out)}</div></li>"
+    )
+
+    # the headline: what the page waits for
+    needs = len(todo) + (1 if run_waits and not audit_busy else 0)
+    if busy:
+        headline = {
+            "audit": "The audit is running",
+            "propose": "Proposing claims",
+            "model_check": "Checking the model",
+        }.get(job_kind or "", "Working in the background")
+    elif not srcs:
+        headline = "Start with the files"
+    elif needs:
+        headline = f"{needs} step{'s' if needs > 1 else ''} need{'' if needs > 1 else 's'} you"
+    else:
+        headline = "Every step is done"
+    marks = [
+        "you"
+        if name == now
+        else ""
+        if state.get(name) or (name == "run" and run_done and not todo)
+        else "o"
+        for name, _ in STEPS
+    ]
+    pips = "".join(f"<i class='{m}'></i>" if m else "<i></i>" for m in marks)
+    hero = (
+        "<header class='hero'><p class='eyebrow'><span>Set up and run</span>"
+        f"<span class='pips' role='img' aria-label='{marks.count('')} of {len(STEPS)} steps done'>"
+        f"{pips}</span></p><h1>{e(headline)}</h1></header>"
+    )
+
+    # the case file: housekeeping that is not a step
+    name_row = name_form(page, "/setup")
+    casefile = (
+        (f"<div class='cfrow' id='name'>{icon('user')}{name_row}</div>" if name_row else "")
+        + encryption_section(page, protection, busy, recovery_key is not None, shown("encryption"))
+        + (
+            backup_section(page, busy, backup_root, protection, shown("backup"))
+            if backup_root is not None
+            else ""
+        )
+    )
+    locked = {"plain": "Not encrypted", "partial": "Not finished"}.get(protection, "Encrypted")
+    side = (
+        "<aside class='side' aria-label='This case'><div class='sidecard'><h2>This case</h2>"
+        "<dl class='kv'>"
+        f"<div><dt>{icon('doc')}Files</dt><dd>{len(srcs)}</dd></div>"
+        f"<div><dt>{icon('hash')}Hashes</dt><dd>{'SHA-256' if srcs else 'None yet'}</dd></div>"
+        f"<div><dt>{icon('list')}Claims</dt><dd>{len(order)}</dd></div>"
+        f"<div><dt>{icon('unlock' if protection == 'plain' else 'lock')}Encryption</dt>"
+        f"<dd>{locked}</dd></div></dl></div>"
+        + (_audit_card(conn, audited) if audited else "")
+        + "</aside>"
+    )
+    body = (
+        "<div class='pg-setup'>"
+        + hero
+        + recovery_box(page, recovery_key, recovery_unconfirmed)
+        + f"<div class='cols'><div class='rail'><ol class='steps' aria-label='Steps'>"
+        f"{''.join(steps)}</ol>"
+        f"<h2 class='cf-head'>Case file</h2><div class='casefile'>{casefile}</div></div>"
+        f"{side}</div></div>"
+    )
     if refresh:
         # A page that reloads itself every few seconds would snap an opened fold shut each
         # time, so while a job runs the folds are drawn open: the long text shows, as before.
@@ -3813,6 +5065,24 @@ def setup_page(
 FAST_SHORT = ("With Fast, Mabillon sends one question at a time to Anthropic.",)
 
 
+def _cloud_now(choice: object, saved: dict) -> str:
+    """Where the case's AI runs now, in one line: not chosen, Fast, Fast that cannot run yet, or
+    this computer, each with the choice's own reason."""
+    from core.casework.cloud import FAST, LOCAL
+
+    why = str(getattr(choice, "why", ""))
+    if saved.get("chosen") is not True:
+        return (
+            "Not chosen yet. Choose where this case's AI runs before proposing claims or "
+            "running the audit."
+        )
+    if getattr(choice, "use", False):
+        return f"{FAST}. {why}"
+    if saved.get("allowed") is True:
+        return f"{FAST} is chosen, but it cannot run yet. {why.removeprefix('Local model: ')}"
+    return f"{LOCAL}. {why.removeprefix('Local model: ')}"
+
+
 def cloud_section(
     page: Page,
     choice: object,
@@ -3821,114 +5091,130 @@ def cloud_section(
     busy: bool,
     key_from: str | None = None,
     encrypted: bool = False,
+    local_model: str = "",
+    back: str = "/setup",
+    lead: bool = False,
 ) -> str:
-    """Step 4's choice of where the case's AI runs: Fast (Opus through Anthropic, recommended)
-    or on this computer, then the key. Nothing is pre-chosen and the attestation is never
-    pre-ticked: it is the expert's own statement, made each time Fast is chosen."""
+    """The model step's choice of where the case's AI runs: Fast (Opus through Anthropic,
+    recommended) or on this computer, as two cards, each with what it needs under it (the key;
+    the local model's check, `local_model`). Nothing is pre-chosen and the attestation is never
+    pre-ticked: it is the expert's own statement, made each time Fast is chosen. The two consent
+    boxes sit under the cards, whole and never folded. The cards hold forms of their own (the
+    key, the model check), and a form cannot sit inside a form, so the choice's fields name
+    their form (the form attribute) and the form itself is the row with the Save button.
+    `lead`: this step is the one that needs the examiner, so Save is the page's main action."""
     from core.casework.cloud import ATTESTATION, CSAM_NOTE, FAST, FAST_EXPLAINED, LOCAL
+    from core.llm.cloud import NO_KEY, key_env_in_use, key_from_environment
 
-    use = bool(getattr(choice, "use", False))
-    why = str(getattr(choice, "why", ""))
     off = " disabled" if busy else ""
     chosen = saved.get("chosen") is True
     allowed = saved.get("allowed") is True
     csam = saved.get("csam") is True
-    if not chosen:
-        now = (
-            "Not chosen yet. Choose where this case's AI runs before proposing claims or "
-            "running the audit."
-        )
-    elif use:
-        now = f"{FAST}. {why}"
-    elif allowed:
-        now = f"{FAST} is chosen, but it cannot run yet. {why.removeprefix('Local model: ')}"
-    else:
-        now = f"{LOCAL}. {why.removeprefix('Local model: ')}"
     fast_pick = " checked" if chosen and allowed else ""
     local_pick = " checked" if chosen and not allowed else ""
-    out = [
-        "<div id='cloud'><h3>Where this case's AI runs</h3>",
-        f"<p><strong>{e(now)}</strong></p>",
-        # The whole signed explanation stays on the page, in the fold. The line above it is
-        # its own first sentence, word for word, so nothing new is said about privacy.
-        read_more(
-            e(" ".join(FAST_SHORT)),
-            f"<p>{e(FAST_EXPLAINED)}</p>",
-            "what Fast sends and what is kept",
-        ),
-        page.form(
-            "/cloud/case",
-            "<fieldset class='checks'><legend>Choose one</legend>"
-            f"<label><input type='radio' name='mode' value='fast' required{fast_pick}> "
-            f"{e(FAST)} (recommended). Every model step runs on Opus.</label>"
-            f"<label><input type='radio' name='mode' value='local' required{local_pick}> "
-            f"{e(LOCAL)}. Every model step runs on the local model; slower.</label>"
-            "</fieldset><div class='checks'>"
-            "<label><input type='checkbox' name='allowed' value='1'> "
-            f"For Fast: {e(ATTESTATION)}</label>"
-            "<label><input type='checkbox' name='csam' value='1'"
-            f"{' checked' if csam else ''}> {e(CSAM_NOTE)} This case then runs only on this "
-            "computer. If unsure, tick it.</label></div>"
-            f"<div class='inline-actions'><button type='submit'{off}>Save the choice"
-            "</button></div>",
-            back="/setup",
-            anchor="cloud",
-        ),
-    ]
-    from core.llm.cloud import key_env_in_use, key_from_environment
+    of = " form='cloud-choice'"
+    main = " class='primary'" if lead else ""
 
+    # the key, under the choice that needs it
     if key_problem is None and key_from_environment():
-        out.append(
-            "<p>The Anthropic key in use comes from "
+        key = (
+            "<p class='keynote'>The Anthropic key in use comes from "
             f"<span class='mono'>{e(key_env_in_use())}</span>. "
-            "Change or unset it there; a key saved here would not be used.</p></div>"
-        )
-        return "".join(out)
-    # The key form folds away until the case opts in: a local-only case does not need it.
-    out.append(f"<details class='fold'{' open' if allowed else ''}><summary>")
-    if key_problem is None and key_from == "case":
-        out.append(
-            "An Anthropic key is saved in this case, encrypted with the case's key.</summary>"
-        )
-    elif key_problem is None:
-        out.append(
-            "An Anthropic key is saved on this computer, not encrypted.</summary><p "
-            "class='muted'>Every case without a key of its own uses it."
-            + (" Save a key below to seal one in this case instead." if encrypted else "")
-            + "</p>"
-        )
-    elif key_problem.startswith("no Anthropic key"):
-        out.append(
-            "No cloud key yet</summary><p class='muted'>Paste your firm's Anthropic key below.</p>"
+            "Change or unset it there; a key saved here would not be used.</p>"
         )
     else:
-        out.append(f"No usable cloud key</summary><p class='muted'>{e(key_problem)}.</p>")
-    out.append(
-        page.form(
+        # The key form folds away until the case opts in: a local-only case does not need it.
+        key = f"<details class='fold keyfold'{' open' if allowed else ''}><summary>{icon('key')}"
+        if key_problem is None and key_from == "case":
+            key += (
+                "An Anthropic key is saved in this case, encrypted with the case's key.</summary>"
+            )
+        elif key_problem is None:
+            key += (
+                "An Anthropic key is saved on this computer, not encrypted.</summary><p "
+                "class='muted'>Every case without a key of its own uses it."
+                + (
+                    " To seal a key in this case instead, save it below for this case only."
+                    if encrypted
+                    else ""
+                )
+                + "</p>"
+            )
+        elif key_problem.startswith(NO_KEY):
+            key += (
+                "No cloud key yet</summary><p class='muted'>Paste the key Mabillon gave you "
+                "below.</p>"
+            )
+        else:
+            key += f"No usable cloud key</summary><p class='muted'>{e(key_problem)}.</p>"
+        key += page.form(
             "/cloud/key",
-            "<div class='inline-actions'><input type='password' name='api_key' required "
-            "autocomplete='off' placeholder='sk-ant-...' aria-label='Your Anthropic API key'>"
-            f"<button type='submit'{off}>Save the key</button></div><p class='muted'>Your own "
-            "key, from your firm's Anthropic account (ask for zero data retention). In an "
-            "encrypted case it is saved in the case, encrypted with the case's key; otherwise only "
-            "on this "
-            "computer, readable by your user account. It is never shown again.</p>",
-            back="/setup",
+            (
+                "<fieldset class='checks'><legend>Use it for</legend>"
+                "<label><input type='radio' name='scope' value='computer'"
+                f"{'' if key_from == 'case' else ' checked'}> Every case on this computer</label>"
+                "<label><input type='radio' name='scope' value='case'"
+                f"{' checked' if key_from == 'case' else ''}> Only this case, encrypted with the "
+                "case's key</label></fieldset>"
+                if encrypted
+                else ""
+            )
+            + "<div class='inline-actions'><input type='password' name='api_key' required "
+            "autocomplete='off' placeholder='sk-ant-...' aria-label='Cloud key'>"
+            f"<button type='submit'{off}>Save the key</button></div>"
+            "<p class='muted'>The key Mabillon gave you, or your firm's own key if its "
+            "Anthropic account has zero data retention in writing. For every case it is saved "
+            "on this computer, readable by your user account; for one encrypted case, inside "
+            "that case, encrypted. It is never shown again.</p>",
+            back=back,
             anchor="cloud",
         )
-    )
-    if key_problem is None and key_from in ("case", "file"):
-        out.append(
-            page.form(
+        if key_problem is None and key_from in ("case", "file"):
+            key += page.form(
                 "/cloud/key/remove",
                 f"<button type='submit'{off}>Remove the saved key</button>",
                 "inline",
-                back="/setup",
+                back=back,
                 anchor="cloud",
             )
+        key += "</details>"
+
+    return (
+        "<div id='cloud'>"
+        # the card's own headline asks the question when this step is the one that needs you
+        + ("" if lead else "<h3>Where this case's AI runs</h3>")
+        + f"<p class='now'><strong>{e(_cloud_now(choice, saved))}</strong></p>"
+        "<fieldset class='opts'><legend class='vh'>Choose one</legend>"
+        "<div class='opt'><label><input type='radio' name='mode' value='fast' required"
+        f"{fast_pick}{of}><span class='name'>{e(FAST)}</span>"
+        "<span class='desc'>Every model step runs on Opus.</span></label>"
+        f"<div class='foot'><span class='chip plain'>recommended</span>{key}</div></div>"
+        "<div class='opt'><label><input type='radio' name='mode' value='local' required"
+        f"{local_pick}{of}><span class='name'>{e(LOCAL)}</span>"
+        "<span class='desc'>Every model step runs on the local model; slower.</span></label>"
+        f"<div class='foot'>{local_model}</div></div></fieldset>"
+        # The whole signed explanation stays on the page, in the fold. The line above it is
+        # its own first sentence, word for word, so nothing new is said about privacy.
+        + read_more(
+            e(" ".join(FAST_SHORT)),
+            f"<p>{e(FAST_EXPLAINED)}</p>",
+            "what Fast sends and what is kept",
         )
-    out.append("</details></div>")
-    return "".join(out)
+        + "<div class='consent'>"
+        f"<label class='tick'><input type='checkbox' name='allowed' value='1'{of}>"
+        f"<span>For Fast: {e(ATTESTATION)}</span></label>"
+        "<label class='tick'><input type='checkbox' name='csam' value='1'"
+        f"{' checked' if csam else ''}{of}><span>{e(CSAM_NOTE)} This case then runs only on this "
+        "computer. If unsure, tick it.</span></label></div>"
+        + page.form(
+            "/cloud/case",
+            f"<div class='pfoot'><button type='submit'{main}{off}>Save the choice</button></div>",
+            "choice",
+            back=back,
+            anchor="cloud",
+        ).replace("<form ", "<form id='cloud-choice' ", 1)
+        + "</div>"
+    )
 
 
 def recovery_box(page: Page, key: str | None, unconfirmed: bool = False) -> str:
@@ -3940,7 +5226,7 @@ def recovery_box(page: Page, key: str | None, unconfirmed: bool = False) -> str:
             "may have no usable recovery key.</strong> One was made, but Mabillon stopped or the "
             "case was locked before anyone said it was written down. If you did not write it "
             "down, make a new one now: without it, a lost passphrase loses the case. "
-            "<a href='/setup#encryption'>Make a new recovery key</a></p></div>"
+            "<a href='/setup?open=encryption#encryption'>Make a new recovery key</a></p></div>"
         )
     return (
         "<div class='flash recovery' id='recovery' role='alert'><h2>Recovery key</h2>"
@@ -3959,7 +5245,20 @@ def recovery_box(page: Page, key: str | None, unconfirmed: bool = False) -> str:
     )
 
 
-def backup_section(page: Page, busy: bool, root: str, protection: str) -> str:
+def _cfold(name: str, mark: str, title: str, said: str, body: str, is_open: bool) -> str:
+    """One row of the case file that opens in place: its name and, in view while it is closed,
+    the one line that must not be missed (`said`, HTML)."""
+    return (
+        f"<details class='cfold'{' open' if is_open else ''}><summary>{icon(mark)}"
+        f"<h2 id='{e(name)}'>{e(title)}</h2><span class='said'>{said}</span>"
+        f"<span class='chev'>{icon('down')}</span></summary><div class='body'>{body}</div>"
+        "</details>"
+    )
+
+
+def backup_section(
+    page: Page, busy: bool, root: str, protection: str, is_open: bool = False
+) -> str:
     """Back up this case (core/casework/backup.py): a verified copy of the whole folder."""
     off = " disabled" if busy else ""
     wait = "<p class='muted'>Wait until the background work finishes.</p>" if busy else ""
@@ -3971,41 +5270,46 @@ def backup_section(page: Page, busy: bool, root: str, protection: str) -> str:
     }.get(
         protection, "The backup stays encrypted and opens with the same passphrase or recovery key."
     )
-    # The short line keeps the warning that a backup is not (or not all) encrypted in view;
-    # what is copied, where to keep it and how to restore fold.
+    # The row's line keeps the warning that a backup is not (or not all) encrypted in view;
+    # what is copied, where to keep it and how to restore open with the row.
     short = "Makes a new folder with a verified copy of this case." + (
         f" {kept}" if protection in ("plain", "partial") else ""
     )
-    return (
-        "<h2 id='backup'>Backup</h2>"
-        + read_more(
-            e(short),
-            "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
-            f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
-            "computer. To restore, copy the backup folder whole into the cases folder; it opens "
-            "as a case.</p>",
-            "about the backup",
-        )
+    return _cfold(
+        "backup",
+        "book",
+        "Back up this case",
+        e(short),
+        "<p>Makes a new folder with a verified copy of this case: its database, audit log, "
+        f"settings and file copies. {e(kept)} Copy that folder to a drive kept off this "
+        "computer. To restore, copy the backup folder whole into the cases folder; it opens "
+        "as a case.</p>"
         + wait
         + page.form(
             "/case/backup",
             "<label>Folder to make the backup in <input type='text' name='to' size='40' "
             f"placeholder='{e(root)}' aria-label='Folder to make the backup in'></label> "
             f"<button type='submit'{off}>Back up this case</button>",
-            back="/setup",
+            back="/setup?open=backup",
             anchor="backup",
-        )
+        ),
+        is_open,
     )
 
 
-def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool = False) -> str:
-    out = ["<h2 id='encryption'>Encryption</h2>"]
+def encryption_section(
+    page: Page, protection: str, busy: bool, key_shown: bool = False, is_open: bool = False
+) -> str:
     off = " disabled" if busy else ""
     wait = "<p class='muted'>Wait until the background work finishes.</p>" if busy else ""
+    back = "/setup?open=encryption"
     if protection == "plain":
-        out.append(
-            "<p>This case is <strong>not encrypted</strong>.</p>"
-            "<details class='fold'><summary>Encrypt this case</summary>"
+        # the lost-passphrase warning is in view on the closed row, and again by the button
+        return _cfold(
+            "encryption",
+            "unlock",
+            "Encrypt this case",
+            f"This case is <strong>not encrypted</strong>. {e(PASSPHRASE_HINT.split('. ', 1)[1])}",
             "<p class='muted'>Locks the database and the file copies with a passphrase "
             "(AES-256). One way; it can take a few minutes, so keep this page open.</p>"
             + wait
@@ -4017,14 +5321,16 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
                 "placeholder='The passphrase again' aria-label='The passphrase again'>"
                 f"<p class='muted'>{e(PASSPHRASE_HINT)}</p>"
                 f"<button type='submit'{off}>Encrypt this case</button>",
-                back="/setup",
+                back=back,
                 anchor="encryption",
-            )
-            + "</details>"
+            ),
+            is_open,
         )
-        return "".join(out)
     if protection == "partial":
-        out.append(
+        # a warning at the moment of acting: whole and in view, never a row that opens
+        return (
+            f"<div class='cfrow open'>{icon('unlock')}<h2 id='encryption'>Encryption</h2>"
+            "<div class='body'>"
             "<p><strong>Encryption did not finish.</strong> Part of this case is still not "
             "encrypted. Enter the passphrase chosen when it started (or the recovery key) to "
             "finish; nothing is lost either way.</p>"
@@ -4038,12 +5344,12 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
                 back="/setup",
                 anchor="encryption",
             )
+            + "</div></div>"
         )
-        return "".join(out)
-    out.append(
-        "<p>This case is <strong>encrypted</strong>. It stays unlocked until you lock it or stop "
-        "Mabillon.</p>"
-        + wait
+    return (
+        f"<div class='cfrow'>{icon('lock')}<h2 id='encryption'>Encryption</h2>"
+        "<span class='said'>This case is <strong>encrypted</strong>. It stays unlocked until you "
+        "lock it or stop Mabillon.</span>"
         + (
             "<p class='muted'>Write down the recovery key at the top of this page before you "
             "lock the case.</p>"
@@ -4054,39 +5360,47 @@ def encryption_section(page: Page, protection: str, busy: bool, key_shown: bool 
                 back="/cases",
             )
         )
-        + "<h3>Change the passphrase</h3>"
-        + page.form(
-            "/case/passphrase",
-            "<input type='password' name='current' required size='34' "
-            "autocomplete='current-password' "
-            "placeholder='Current passphrase or recovery key' "
-            "aria-label='Current passphrase or recovery key'><br>"
-            "<input type='password' name='new' required minlength='12' "
-            "autocomplete='new-password' placeholder='New passphrase' "
-            "aria-label='New passphrase'> "
-            "<input type='password' name='new2' required autocomplete='new-password' "
-            "placeholder='The new passphrase again' aria-label='The new passphrase again'><br>"
-            "<button type='submit'>Change the passphrase</button> <span class='muted'>The "
-            "recovery key stays the same.</span>",
-            back="/setup",
-            anchor="encryption",
-        )
-        + "<h3>Make a new recovery key</h3>"
-        + page.form(
-            "/case/recovery/new",
-            "<p class='muted'>For a lost or never written down recovery key. The new key is "
-            "shown once at the top of this page; the old one stops opening the case.</p>"
-            "<input type='password' name='passphrase' required size='34' "
-            "autocomplete='current-password' placeholder='Passphrase' aria-label='Passphrase'> "
-            f"<button type='submit'{off}>Make a new recovery key</button>",
-            back="/setup",
-            anchor="recovery",
+        + "</div>"
+        + _cfold(
+            "passphrase",
+            "key",
+            "Passphrase and recovery key",
+            "Change the passphrase, or make a new recovery key.",
+            wait
+            + "<h3>Change the passphrase</h3>"
+            + page.form(
+                "/case/passphrase",
+                "<input type='password' name='current' required size='34' "
+                "autocomplete='current-password' "
+                "placeholder='Current passphrase or recovery key' "
+                "aria-label='Current passphrase or recovery key'><br>"
+                "<input type='password' name='new' required minlength='12' "
+                "autocomplete='new-password' placeholder='New passphrase' "
+                "aria-label='New passphrase'> "
+                "<input type='password' name='new2' required autocomplete='new-password' "
+                "placeholder='The new passphrase again' aria-label='The new passphrase again'><br>"
+                "<button type='submit'>Change the passphrase</button> <span class='muted'>The "
+                "recovery key stays the same.</span>",
+                back=back,
+                anchor="encryption",
+            )
+            + "<h3>Make a new recovery key</h3>"
+            + page.form(
+                "/case/recovery/new",
+                "<p class='muted'>For a lost or never written down recovery key. The new key is "
+                "shown once at the top of this page; the old one stops opening the case.</p>"
+                "<input type='password' name='passphrase' required size='34' "
+                "autocomplete='current-password' placeholder='Passphrase' aria-label='Passphrase'> "
+                f"<button type='submit'{off}>Make a new recovery key</button>",
+                back="/setup",
+                anchor="recovery",
+            ),
+            is_open,
         )
     )
-    return "".join(out)
 
 
-def _events_box(conn: sqlite3.Connection, page: Page, locked: bool) -> str:
+def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = "/setup") -> str:
     """The events the document defines and claims are dated by ("the SEARCH"), as the expert
     entered them, with a form to add one (core/review/actions.add_event)."""
     from core.audit import case_events
@@ -4119,7 +5433,7 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool) -> str:
                     f"<input type='hidden' name='name' value='{e(ev.name)}'>"
                     "<button type='submit'>Remove</button>",
                     "inline",
-                    "/setup",
+                    back,
                     anchor="events",
                 )
             )
@@ -4147,7 +5461,7 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool) -> str:
             "<textarea name='defined_as' maxlength='2000' rows='2' required></textarea></label> "
             "<button type='submit'>Add event</button>",
             "box",
-            "/setup",
+            back,
             anchor="events",
         )
     )
@@ -4182,7 +5496,9 @@ def _where_short(conn: sqlite3.Connection, paragraph_id: str) -> str:
     return f"p. {r[0]}, para {r[2] if r[2] else '#' + str(r[1])}"
 
 
-def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -> str:
+def _claim_buttons(
+    page: Page, cid: str, status: str, text: str, locked: bool, back: str = "/setup"
+) -> str:
     """Accept, move up, move down and Remove sit on one row; Edit the wording opens below."""
     if locked:
         return "<span class='muted'>Locked while the audit runs.</span>"
@@ -4195,7 +5511,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
     return (
         "<div class='claim-actions'>"
         + (
-            page.form("/claim/edit", hidden + accept, "inline", "/setup", f"claim-{cid}")
+            page.form("/claim/edit", hidden + accept, "inline", back, f"claim-{cid}")
             if accept
             else ""
         )
@@ -4206,7 +5522,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             "<button type='submit' name='delta' value='1' aria-label='Move down' "
             "title='Move down'>↓</button>",
             "inline",
-            "/setup",
+            back,
             f"claim-{cid}",
         )
         # A removed claim leaves the table, so its form comes back to the section instead.
@@ -4214,7 +5530,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             "/claim/edit",
             hidden + "<button type='submit' name='status' value='removed'>Remove</button>",
             "inline",
-            "/setup",
+            back,
             "claims",
         )
         + "</div><details><summary>Edit the wording</summary>"
@@ -4223,7 +5539,7 @@ def _claim_buttons(page: Page, cid: str, status: str, text: str, locked: bool) -
             hidden + "<input type='hidden' name='status' value='edited'>"
             f"<textarea name='text' rows='3' required>{e(text)}</textarea><br>"
             "<button type='submit'>Save</button>",
-            back="/setup",
+            back=back,
             anchor=f"claim-{cid}",
         )
         + "</details>"
@@ -4258,6 +5574,13 @@ def run_page(
                 f"<p><strong>Running: {getattr(job, 'done', 0)} of {getattr(job, 'total', 0)} "
                 f"claims finished.</strong> {e(getattr(job, 'message', ''))} {e(left)}</p>"
             )
+            total = int(getattr(job, "total", 0) or 0)
+            if total > 0:  # the same count as a bar; it moves on each refresh of this page
+                done = min(int(getattr(job, "done", 0) or 0), total)
+                out.append(
+                    f"<progress class='run' max='{total}' value='{done}' "
+                    f"aria-label='Claims finished'>{done} of {total}</progress>"
+                )
             hashed = getattr(job, "hashed", None)
             if hashed and getattr(job, "components", None) is None:
                 out.append(
@@ -4287,18 +5610,23 @@ def run_page(
                         f"{'</strong>' if lvl == 'fail' else ''}</li>"
                         for lvl, m in check.lines
                     )
-                    + "</ul><p><a href='/setup#model'>Check the model again on Set up</a> once "
-                    "it is fixed, then start the audit.</p>"
+                    + "</ul><p><a href='/setup?open=model#model'>Check the model again on Set up"
+                    "</a> once it is fixed, then start the audit.</p>"
                 )
             else:
                 out.append(f"<div class='{cls}'>{e(getattr(job, 'message', ''))}</div>")
     if run is None:
         if not running and not check_failed:
             out.append("<p>No audit has run on this case. <a href='/setup'>Set up and run</a>.</p>")
-        return page.wrap("Audit progress", "".join(out), refresh=5 if running else None)
+        return page.wrap(
+            "Audit progress",
+            f"<div class='pg-run'>{''.join(out)}</div>",
+            refresh=5 if running else None,
+        )
     out.append(
-        f"<p>Run <span class='mono'>{e(run['id'])}</span>, started {e(run['started_at_utc'])}, "
-        f"status <strong>{e(run['status'])}</strong>."
+        f"<p>Audit started {screen_records.stamp(run['started_at_utc'])}, status "
+        f"<strong>{e(run['status'])}</strong>. <span class='muted'>Run "
+        f"<span class='mono'>{e(run['id'])}</span></span>"
         + (f" <span class='muted'>Note: {e(run['note'])}.</span>" if run.get("note") else "")
         + "</p>"
     )
@@ -4341,7 +5669,10 @@ def run_page(
     for pos, cid, state, total, labeled, calls in rows:
         st = labels.get(cid)
         if state == "done" and st is not None and not st.incomplete:
-            finding = f"<span class='verdict {_vcls(st)}'>{e(st.label)}</span>"
+            finding = (
+                f"<span class='verdict {_vcls(st)}'>{icon(_verdict_icon(st))}"
+                f"<span class='w'>{e(st.label)}</span></span>"
+            )
         elif state == "done":
             finding = ""
         else:
@@ -4355,4 +5686,8 @@ def run_page(
             f"<td>{finding}</td></tr>"
         )
     out.append("</table>")
-    return page.wrap("Audit progress", "".join(out), refresh=10 if running else None)
+    return page.wrap(
+        "Audit progress",
+        f"<div class='pg-run'>{''.join(out)}</div>",
+        refresh=10 if running else None,
+    )

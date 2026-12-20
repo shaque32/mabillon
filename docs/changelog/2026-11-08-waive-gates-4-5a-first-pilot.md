@@ -9,7 +9,7 @@
   resting on one stays Unproven with its warning), the UFDR importer keeps
   `FORMAT_SUPPORT = "unverified"`, and the pilot rule (only UFDR from Cellebrite Reader 7.48;
   every other format shows "Untested export format") still holds.
-- Where: branch claude/project-thread-a2qum8
+- Where: main (#248, merged 2026-11-10)
 - Verified: docs only; `make check` run on this branch.
 - Open: the separate author and forwarder fields, the second embedded level and the Reader-count
   comparison are still not done; nothing may say the UFDR import is checked against Cellebrite
@@ -17,6 +17,4 @@
   (on 2026-11-09 changed to Opus on Mabillon's zero-retention Anthropic account), which adds
   steps outside this file's gate list.
 - Affects: customer-facing claims (pilot readiness); no capability, privacy or performance change.
-- Status doc: pending: section 11, after the gate count sentence ("N of 19 met (...)"), add "Gates 4 and 5a are waived for
-  the first pilot (Arsh, 2026-11-08); they stay not met, and the gates still open for the first
-  pilot are 9 and 16."
+- Status doc: applied 2026-12-17

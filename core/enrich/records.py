@@ -153,6 +153,30 @@ def get_record(conn: sqlite3.Connection, record_id: str) -> Record | None:
     return None
 
 
+# A record's side row (schema 0.10.0): a message's service, a call's kind, where the source said.
+_SIDE_TABLES = {"message": ("message_services", "message_id"), "call": ("call_kinds", "call_id")}
+
+
+def side_row(conn: sqlite3.Connection, record_id: str) -> dict[str, str | None] | None:
+    """A message's stored service or a call's stored kind, with the value the source wrote
+    (`value`, `raw`): None when the source said none, the record is of another kind, or the
+    case was made before the side tables."""
+    table, col = _SIDE_TABLES.get(kind_of(record_id) or "", (None, None))
+    if (
+        table is None
+        or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()
+    ):
+        return None
+    value = "service" if table == "message_services" else "kind"
+    row = conn.execute(
+        f"SELECT {value}, raw FROM {table} WHERE {col} = ?",  # noqa: S608  (fixed names)
+        (record_id,),
+    ).fetchone()
+    return {"value": row[0], "raw": row[1]} if row else None
+
+
 def record_text(conn: sqlite3.Connection, record_id: str) -> str | None:
     """The text a quote about this record must appear in verbatim, or None if no such record."""
     rec = get_record(conn, record_id)

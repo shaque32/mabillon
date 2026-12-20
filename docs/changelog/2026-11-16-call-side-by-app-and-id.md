@@ -40,7 +40,7 @@
   items, no contradicts item, no failed check, and no core assumption left open (every check
   on it inconclusive, or no check and no supporting item). v4's measure and v4's bars are
   unchanged. Tests in `tests/test_validation_score.py`.
-- Where: PR #263
+- Where: main (#263, merged 2026-11-17)
 - Verified: `tests/test_dump_lava.py` (synthetic LAVA output made in the test). New tests in
   `tests/test_fill_calls.py` (three wordings that get a caller and
   pass its check; five that name no caller, each reaching the caller step with its time row
@@ -65,4 +65,4 @@
   A call with one call each way in the stated window stays inconclusive, by design.
 - Affects: verdicts (more call claims get a caller check, which fails closed to
   inconclusive); customer-facing claims: none. No privacy or network change.
-- Status doc: pending: header "Other versions": filler 11; "validation scorer 1.4.1" becomes "validation scorer 1.5.0".
+- Status doc: applied 2026-12-17

@@ -11,20 +11,29 @@ from __future__ import annotations
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SERVICE_CHANNELS,
+    SIDELESS_SHOWN,
     CaseData,
+    Party,
     Row,
     calls_for_accounts,
+    calls_with_no_side,
+    channel_maybe,
     channel_ok,
     in_window,
     incomplete,
     incomplete_beside,
     involves_all,
+    kind_maybe,
+    kind_ok,
     local_str,
     may_be_between,
     messages_for_accounts,
     other_form_rows,
     owners_calls,
     parties,
+    placed_by,
+    read_apps_for,
     sentences,
     window_str,
     zone_notes,
@@ -38,11 +47,17 @@ class AbsenceCheck(TemplateCheck):
     # 1.1.0: a call on the phone that names only the other side is a call with the phone's
     # owner when the phone's one confirmed device_owner stipulation makes one party its owner,
     # as the time and caller checks read it (`owners_calls`): found, not left unplaced.
-    # 1.2.0: one North American number written two ways on phone apps is one party's
+    # 1.2.0 (contracts 0.10.0): on a phone message service ('imessage', 'sms') a message stored
+    # as that service is contact, and one that may be of it (no stored service, or an SMS for
+    # an MMS) is left unplaced; calls keep only the side that placed them (`called_by`) and the
+    # kinds named (`call_kinds`), and a call whose side or kind the source did not give is left
+    # unplaced. The coverage of a service is its stored messages, not an app of that name.
+    # 1.2.1: a call that names neither side holds it open (overseer, 2026-12-15; #308).
+    # 1.3.0: one North American number written two ways on phone apps is one party's
     # (`number_of`, `_fold_numbers`), and rows in a form not folded hold it open
     # (`other_form_rows`); a recipient that writes the sender's own number is no receiver
     # (`_receivers`, import check 2026-12-16 F1).
-    version = "1.2.0"
+    version = "1.3.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -53,12 +68,30 @@ class AbsenceCheck(TemplateCheck):
         on = ", ".join(p.channels) if p.channels else "every channel, calls included"
         # a call-only absence reads calls alone, on every app (Claude review on #287)
         calls_only = [c.strip().lower() for c in p.channels] == [CALL_CHANNEL]
-        kinds = "Calls on every app" if calls_only else f"Messages and calls on {on}"
+        kinds = ", ".join(str(k) for k in p.call_kinds)
+        of_kind = f" ({kinds} calls)" if kinds else ""
+        what = (
+            f"Calls on every app{of_kind}" if calls_only else f"Messages and calls on {on}{of_kind}"
+        )
         searched = (
-            f"{kinds} between {a.describe()} and {b.describe()} in "
+            f"{what} between {a.describe()} and {b.describe()} in "
             f"{', '.join(sources) or 'no sources'}; window {window_str(p.window)}."
         )
         notes = a.notes + b.notes + zone_notes(data, p.window, sources)
+        if (p.called_by or p.call_kinds) and {c.strip().lower() for c in p.channels} != {
+            CALL_CHANNEL
+        }:
+            # a side or a kind of call says nothing of messages, so the absence reads calls only
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    "A side or a kind of call is read only for an absence of calls alone", notes
+                ),
+                [],
+                sources,
+            )
         if not a_ids or not b_ids:
             return self.done(
                 assumption_id,
@@ -73,16 +106,64 @@ class AbsenceCheck(TemplateCheck):
                 sources,
             )
 
+        caller_ids: set[str] | None = None
+        if p.called_by:
+            side = _calling_side(p, a, b)
+            if side is None or a_ids & b_ids:
+                return self.done(
+                    assumption_id,
+                    CheckOutcome.INCONCLUSIVE,
+                    searched,
+                    sentences(
+                        "Cannot read the side that placed a call: "
+                        + (
+                            "called_by is not exactly one side"
+                            if side is None
+                            else "the two sides share an account"
+                        ),
+                        notes,
+                    ),
+                    [],
+                    sources,
+                )
+            caller_ids = a_ids if side is a else b_ids
+            searched += f" Only calls {side.describe()} placed."
+
         everyone = a_ids | b_ids
         # a call-only absence reads call rows alone: a message whose app is named "Call" (a
         # UFDR source label) is no call (CodeRabbit on #287)
         rows: list[Row] = calls_for_accounts(data, everyone)
         if not calls_only:
             rows = messages_for_accounts(data, everyone) + rows
-        rows = [r for r in rows if r.source_id in sources and channel_ok(r, p.channels)]
+        # a message that may be on a service the channels name, but is not stored as it, is
+        # read too: it can only be left unplaced, never found (`channel_maybe`)
+        rows = [
+            r
+            for r in rows
+            if r.source_id in sources
+            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
+        ]
         found: list[Row] = []
         unplaced: list[Row] = []
         owner_rows = owners_calls(data, p, rows, [a_ids, b_ids])
+
+        def maybe(r: Row) -> bool:
+            """A row that may be contact of the kind the claim names but does not say so: a
+            message not stored as the service named, or a call whose kind or calling side the
+            source did not give. Such a row with both sides on it is left unplaced."""
+            if r.kind == "message":
+                return channel_maybe(r, p.channels)
+            return kind_maybe(r, p.call_kinds) or (
+                caller_ids is not None and placed_by(r, caller_ids, owner_rows) is None
+            )
+
+        def excluded(r: Row) -> bool:
+            """A call of another kind than those named, or one the other side placed."""
+            return r.kind == "call" and (
+                (not kind_ok(r, p.call_kinds) and not kind_maybe(r, p.call_kinds))
+                or (caller_ids is not None and placed_by(r, caller_ids, owner_rows) is False)
+            )
+
         # A message in a chat with a party that names neither side, such as the phone's own
         # message in a LEAPP chat (Greptile on #264): it may be contact too.
         seen = {r.id for r in rows}
@@ -91,12 +172,14 @@ class AbsenceCheck(TemplateCheck):
             for r in incomplete_beside(data, everyone)
             if r.id not in seen
             and r.source_id in sources
-            and channel_ok(r, p.channels)
+            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
             and (not calls_only or r.kind == "call")
         ]
         for r in rows:
+            if excluded(r):
+                continue
             if r.id in owner_rows:
-                if r.ts_utc is None:
+                if r.ts_utc is None or (maybe(r) and in_window(r.ts_utc, p.window)):
                     unplaced.append(r)
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
@@ -110,7 +193,7 @@ class AbsenceCheck(TemplateCheck):
                 if r.ts_utc is None or in_window(r.ts_utc, p.window):
                     unplaced.append(r)
             elif involves_all(r, [a_ids, b_ids]):
-                if r.ts_utc is None:
+                if r.ts_utc is None or (maybe(r) and in_window(r.ts_utc, p.window)):
                     unplaced.append(r)
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
@@ -130,6 +213,16 @@ class AbsenceCheck(TemplateCheck):
         unplaced += forms
         if forms_line:
             notes = [*notes, forms_line]
+        # A call that names neither side (an Android voicemail row, a withheld number with no
+        # line of the phone's own) may be a call between the two parties: it is never read as
+        # absent, so the absence stays open and the rows are named (overseer, 2026-12-15).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        sideless = [
+            r
+            for r in calls_with_no_side(data, sources, p.device_ids, pids)
+            if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+
         if found:
             shown = "; ".join(
                 f"{r.id} ({r.kind} on {r.app}) at {local_str(data, r)}" for r in found
@@ -145,13 +238,30 @@ class AbsenceCheck(TemplateCheck):
 
         gaps = _coverage_gaps(data, p.window, p.channels, sources)
         gaps += _party_gaps(data, p.channels, sources, [(a.label, a_ids), (b.label, b_ids)])
-        lines = ["Found none"]
+        lines = (
+            ["No record inside the window names both parties"]
+            if unplaced or sideless
+            else ["Found none"]
+        )
         if unplaced:
             lines.append(
                 f"{len(unplaced)} rows could not be placed in the window or tied to both "
                 f"parties: {', '.join(r.id for r in unplaced)}"
             )
-        if not unplaced and not gaps:
+        if sideless:
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(sideless)} calls in the searched sources, in the window or with no usable "
+                f"time, name neither side (no account is stored on either side of the row, "
+                f"though the source row may state a number), so any of them may be a call "
+                f"between the parties: {shown}{more}"
+            )
+        if not unplaced and not sideless and not gaps:
             lines.append("Every source is a full extraction whose records span the window")
             return self.done(
                 assumption_id, CheckOutcome.PASS, searched, sentences(lines, notes), [], sources
@@ -163,7 +273,7 @@ class AbsenceCheck(TemplateCheck):
             CheckOutcome.INCONCLUSIVE,
             searched,
             sentences(lines, notes),
-            [r.id for r in unplaced],
+            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN]],
             sources,
         )
 
@@ -183,11 +293,17 @@ def _party_gaps(
     for app in channels:
         if app.strip().lower() == CALL_CHANNEL:
             continue
+        # a service ('imessage') is on whichever apps hold messages stored as it
+        holders = (
+            _service_apps(data, app.strip().lower(), sources)
+            if app.strip().lower() in SERVICE_CHANNELS
+            else set()
+        ) | {app.strip().lower()}
         for label, ids in sides:
             if not any(
                 (acc := data.accounts.get(i)) is not None
                 and acc.source_id in searched
-                and acc.app.strip().lower() == app.strip().lower()
+                and acc.app.strip().lower() in holders
                 for i in ids
             ):
                 gaps.append(
@@ -227,7 +343,10 @@ def _coverage_gaps(
                 "), so contact on any other app was not searched there"
             )
         for app in channels:
-            if read is not None and app.strip().lower() not in read:
+            service = app.strip().lower() in SERVICE_CHANNELS
+            # a service ('imessage') is read in full when every app on the source that may
+            # hold it is (`read_apps_for`), as LEAPP lists "native messages", never a service
+            if read is not None and read_apps_for(data, sid, [app]) - read:
                 gaps.append(
                     f"{sid} did not read every {app} record (only some apps' records were "
                     "imported from it), so contact there is not ruled out"
@@ -236,6 +355,28 @@ def _coverage_gaps(
                 (n,) = data.conn.execute(
                     "SELECT count(*) FROM calls WHERE source_id = ?", (sid,)
                 ).fetchone()
+            elif service:
+                # the messages the source stored as that service, beside an app of its name
+                # (counted in SQL by source, copies left out: Claude review on #289); a case
+                # made before the side tables stores none
+                stored = (
+                    data.conn.execute(
+                        "SELECT count(*) FROM messages m JOIN message_services s"  # noqa: S608  (constant SQL; values are bound)
+                        " ON s.message_id = m.id WHERE m.source_id = ? AND s.service = ?"
+                        f" AND {NOT_COPY}",
+                        (sid, app.strip().lower()),
+                    ).fetchone()[0]
+                    if data.services
+                    else 0
+                )
+                n = (
+                    stored
+                    + data.conn.execute(
+                        "SELECT count(*) FROM messages m JOIN threads t ON t.id = m.thread_id"  # noqa: S608  (constant SQL; values are bound)
+                        f" WHERE m.source_id = ? AND lower(t.app) = lower(?) AND {NOT_COPY}",
+                        (sid, app),
+                    ).fetchone()[0]
+                )
             else:
                 (n,) = data.conn.execute(
                     "SELECT (SELECT count(*) FROM messages m JOIN threads t ON t.id = m.thread_id"  # noqa: S608  (constant SQL; values are bound)
@@ -247,3 +388,34 @@ def _coverage_gaps(
             if n == 0:
                 gaps.append(f"{sid} has no {app} records at all, so {app} may not be covered")
     return gaps
+
+
+def _service_apps(data: CaseData, service: str, sources: list[str]) -> set[str]:
+    """The apps (lowercase) of the searched sources' threads that hold a message stored as the
+    service."""
+    ids = {mid for mid, sv in data.services.items() if sv == service}
+    if not ids:
+        return set()
+    out: set[str] = set()
+    for mid, app, sid in data.conn.execute(
+        "SELECT m.id, t.app, m.source_id FROM messages m JOIN threads t ON t.id = m.thread_id"
+        " JOIN message_services s ON s.message_id = m.id WHERE s.service = ?",
+        (service,),
+    ):
+        if mid in ids and sid in sources:
+            out.add(str(app).strip().lower())
+    return out
+
+
+def _calling_side(p: AssumptionParams, a: Party, b: Party) -> Party | None:
+    """The one party `called_by` names, in `parties` order (each person, then the accounts
+    together): one person, or exactly the accounts; else None (as the count check reads
+    `sent_by`)."""
+    order = [*p.person_ids, *(["accounts"] if p.account_ids or p.handles else [])]
+    if len(p.called_by) == 1 and p.called_by[0] in p.person_ids:
+        at = order.index(p.called_by[0])
+    elif set(p.called_by) == set(p.account_ids) and not set(p.called_by) & set(p.person_ids):
+        at = order.index("accounts")
+    else:
+        return None
+    return (a, b)[at] if at < 2 else None

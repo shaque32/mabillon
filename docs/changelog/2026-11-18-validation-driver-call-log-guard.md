@@ -138,7 +138,7 @@
   every call claim on it would stay unproven after a paid run. Stopping a paid run is run
   policy, so the check sits in the driver and not in the importer (agreed with the importer
   thread).
-- Where: PR #269 (branch claude/project-thread-ds0ify)
+- Where: main (#269, merged 2026-11-20)
 - Verified: `tests/test_validation_run.py` covers each case below. Each new test fails on the
   commit before its fix.
   - An Android call log whose rows were all placed by another package, or all have no
@@ -253,8 +253,4 @@
   absence check on it that would have passed becomes inconclusive. This is the safer reading
   and did not change the coverage of the G2 development phones.
   No privacy or network change, and no customer-facing claim.
-- Status doc: pending: section 9 (Known limitations), LEAPP import: add "A LEAPP manifest in
-  which two entries Mabillon reads name one table (in any ASCII case) is refused. An entry
-  that names no table is listed as not imported and, unless its count is 0, makes its app (or
-  the call log) not read in full. A call duration Mabillon cannot read is stored as unknown and
-  flagged in the coverage." (#269)
+- Status doc: applied 2026-12-17

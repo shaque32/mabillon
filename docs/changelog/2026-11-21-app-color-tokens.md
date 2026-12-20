@@ -80,7 +80,7 @@
   because it accepts what the item shows, for or against the claim. A pressed choice button
   (Confirm or Reject on an identity link) keeps its pale navy look under the pointer. A row
   reached by its anchor (a Timeline row, a table row) keeps the grey fill it had before.
-- Where: PR #276
+- Where: main (#276, merged 2026-11-23)
 - Verified: `tests/test_design_system.py` now pins the 11 tokens and adds two tests. One
   computes WCAG contrast for all 30 pairs of the five text colors on the six fills (paper, the
   quiet fill, the three washes and the highlighter) and for every rule that sets a text color
@@ -177,7 +177,4 @@
   when one lands that test and this green must count counsel's rows too. The exported report
   keeps its own colors and REPORT_VERSION.
 - Affects: none (look of the local screen; no verdict, rule, label, report or privacy change)
-- Status doc: pending: in section 8 ("Implemented features"), in the list of merged PRs, after
-  "app look (#222, #226)" (and after "app design system on one token block (#266)" once that
-  pending edit is applied) add "app color tokens: navy accent, green only for earned support
-  (#276)".
+- Status doc: applied 2026-12-17

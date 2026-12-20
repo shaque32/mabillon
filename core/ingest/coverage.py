@@ -59,6 +59,12 @@ _SKIP_REASON_WORDS = {
         "attachments (each by name, MIME type and file hash) and record state within two "
         "seconds. The first one was imported"
     ),
+    "same_database_read_twice": (
+        "repeated another row of the table in every value: LEAPP read one database twice, under "
+        "two paths that name the same file (data/user/0/ and data/data/, or a rooted phone's "
+        "Magisk mirror), and every row of the table was there that many times. One of each was "
+        "imported"
+    ),
     "same_as_an_sms_or_mms_message": (
         "are the same messages as SMS or MMS messages already imported from the phone's message "
         "store (the same direction, text, other party and number of attachments within two "
@@ -134,6 +140,52 @@ _ATTENTION_COUNTERS = {
     "attachments_without_file_reference": (
         "Attachments the package names without pointing to a file inside it (no file hash)"
     ),
+    "messages_owner_marks_disagree": (
+        "Messages whose sender the package marks both as the phone owner and as not (in the "
+        "record and its chat, or in the record and the phone's own accounts), imported with no "
+        "direction and no sender or receiver (the package contradicts itself, so no side is "
+        "guessed)"
+    ),
+    "messages_not_owner_mark_without_known_owner": (
+        "Messages whose sender is marked not the phone owner on an app where the package names "
+        "no owner (no account of the phone's and no party marked as the owner's), imported with "
+        "no direction: a tool may mark every party it has not identified that way"
+    ),
+    "messages_direction_columns_disagree": (
+        "Messages whose direction columns disagree (one says sent, another received), imported "
+        "with no direction and no sender or receiver"
+    ),
+    "messages_direction_disagrees_with_owner_marks": (
+        "Messages whose stated direction disagrees with the phone owner's marks (for example "
+        "Status Sent on a message whose sender is not the owner), imported with no direction "
+        "and no sender or receiver"
+    ),
+    "calls_owner_marks_disagree": (
+        "Calls that mark the phone's owner on both sides, imported with no direction and no "
+        "caller or callee"
+    ),
+    "calls_direction_disagrees_with_owner_marks": (
+        "Calls whose stated direction disagrees with the phone owner's marks (for example an "
+        "Incoming call whose caller is marked as the owner), imported with no direction and no "
+        "caller or callee"
+    ),
+    "messages_sender_also_receiver": (
+        "Messages whose sender is also listed among their receivers, imported with no "
+        "direction and no sender or receiver (the package contradicts itself on who sent them)"
+    ),
+    "messages_direction_only_in_status": (
+        "Messages whose direction only the Status column states, with no owner mark saying the "
+        "same, imported with no direction (on the public test phones Status Sent was written on "
+        "messages the phone received)"
+    ),
+    "calls_one_party_both_sides": (
+        "Calls naming one party as both caller and callee, imported with no direction and no "
+        "caller or callee"
+    ),
+    "records_app_given_only_as_service_id": (
+        "Messages and calls that name no app but give a service id (such as "
+        "net.whatsapp.WhatsApp), imported under app unknown, so no check reads them as that app"
+    ),
     "owner_marks_only_on_messages_held_twice": (
         "Accounts the package marks as the phone owner's only on a message held twice and not "
         "imported, so they are stored as not the owner's (the message kept does not say so)"
@@ -142,7 +194,8 @@ _ATTENTION_COUNTERS = {
 _INFO_COUNTERS = {
     "calls_direction_columns_disagree": (
         "Calls whose direction columns disagree (for example Direction Outgoing with Type "
-        "Incoming, or Missed with Status Established), imported with no direction; each "
+        "Incoming, or Missed with Status Established), imported with no direction and no caller "
+        "or callee; each "
         "disagreeing value is listed with the direction values not read"
     ),
     "incoming_calls_status_not_read": (
@@ -189,6 +242,13 @@ _INFO_COUNTERS = {
         "Times read with the offset in their column name, having no offset of their own"
     ),
     "direction_unknown": "Messages with no stated or derivable direction",
+    "recipients_written_without_identifier": (
+        "Messages whose To names no one Mabillon can read (only the phone owner's mark, with no "
+        "number or name), stored with no receivers, so checks hold them open as to anyone"
+    ),
+    "threads_keyed_by_chat_record": (
+        "Messages in chats with no id and no members, kept together as one thread per chat"
+    ),
     "parties_name_only": "Parties shown by name only, with no number or handle",
     "pdf_tables_kind_from_columns": "Tables under no heading, classified by their columns",
     "pdf_tables_continued_from_previous_page": (
@@ -332,6 +392,37 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    log = device.get("zone_change_log")
+    if log:
+        # core/ingest/leapp._zone_from_change_log: the log named zones but set none
+        zones = list(log.get("zones") or [])
+        missed = int(log.get("values_not_read") or 0)
+        if len(zones) == 1:
+            named = f"the zone {zones[0]}"
+        elif zones:
+            named = f"{len(zones)} zones ({', '.join(zones)})"
+        else:
+            named = "no zone name this reader knows"
+        if missed:
+            named += (
+                f", and {_n(missed, 'values')} in it "
+                + ("is" if missed == 1 else "are")
+                + " missing or not a zone name this reader knows"
+            )
+        return [
+            CoverageItem(
+                "attention",
+                "leapp_zone_change_log_not_used",
+                (
+                    _t(
+                        "The phone's zone change log ("
+                        + ", ".join(log.get("tables") or [])
+                        + f") was read but set no zone: it names {named}. A log of zone "
+                        "changes gives the zone only when every value in it is the same zone." + fix
+                    ),
+                ),
+            )
+        ]
     return [
         CoverageItem(
             "attention",
@@ -344,6 +435,59 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
 # {be}, {have}, {s0} and {them} agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
+    "not_owner_mark_without_known_owner": (
+        "attention",
+        "{n} {be} marked as not sent by the phone's owner on an app where the package names no "
+        "owner, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
+    ),
+    "owner_marks_disagree": (
+        "attention",
+        "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
+        "own entry disagrees with its chat or the phone's own accounts), so {them} {have} no "
+        "direction and no sender or receiver; open each in {tool} before reading who sent "
+        "{them}.",
+    ),
+    "direction_columns_disagree": (
+        "attention",
+        "{n} {have} direction columns that disagree (one says sent, another received), so "
+        "{them} {have} no direction and no sender or receiver; open each in {tool}.",
+    ),
+    "direction_disagrees_with_owner_marks": (
+        "attention",
+        "{n} {have} a stated direction that disagrees with the phone owner's marks (such as "
+        "Status Sent on a message the owner did not send), so {them} {have} no direction and "
+        "no sender or receiver; open each in {tool} before reading who sent {them}.",
+    ),
+    "sender_also_receiver": (
+        "attention",
+        "{n} {be} written with the sender also among the receivers, so {them} {have} no "
+        "direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
+    ),
+    "call_sides_disagree": (
+        "attention",
+        "{n} {have} statements that disagree on who called whom (direction columns that "
+        "disagree, owner marks against the stated direction, the owner on both sides, or one "
+        "party on both sides), so {them} {have} no direction and no caller or callee; open "
+        "each in {tool}.",
+    ),
+    "call_party_unattributed": (
+        "attention",
+        "{n} {have} parties with no caller or callee role and no stated direction, so {them} "
+        "{have} no caller or callee; open each in {tool}.",
+    ),
+    "direction_only_in_status": (
+        "attention",
+        "{n} {have} a direction only the Status column states, with no owner mark saying the "
+        "same, so {them} {have} no direction; open each in {tool} before reading which way "
+        "{them} went.",
+    ),
+    "app_given_only_as_service_id": (
+        "attention",
+        "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so "
+        "{them} {be} under app unknown and no check reads {them} as that app; open each in "
+        "{tool} to see the app.",
+    ),
     "numbered_as_copy": (
         "attention",
         "{n} {be} numbered by the tool that made the report as a further copy of another row "
@@ -451,6 +595,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "unknown and neither side recorded; no check finds {them}, so the call log is not "
         "treated as read in full.",
     ),
+    "service_not_read": (
+        "attention",
+        "{n} {have} a message service Mabillon does not read (not iMessage, SMS or RCS), so "
+        "{them} {be} imported with no service and no check counts {them} toward a service a "
+        "claim names.",
+    ),
     "sent_without_own_account": (
         "attention",
         "{n} {be} sent from the phone but name no account or number for it, so no sender was "
@@ -465,6 +615,33 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {be} received but do not name the phone's own number or account, so the receivers "
         "are not all known; none were recorded, and a check holds {them} open as possibly to "
         "anyone.",
+    ),
+    # LEAPP sent MMS From (importer 0.4.2, Grok review on #307)
+    "sent_mms_from_read_as_own": (
+        "info",
+        "{n} {be} sent MMS whose From was read as the phone's own line, so that account is marked "
+        "as one of the phone's own. This is inferred from the From of sent MMS; {tool} does not "
+        "say which number is the phone's.",
+    ),
+    "sent_mms_from_not_a_number": (
+        "info",
+        "{n} {be} sent MMS whose From is a display name, an email or a short code, so it was not "
+        "read as the phone's own line.",
+    ),
+    "sent_mms_from_is_also_a_correspondent": (
+        "info",
+        "{n} {be} sent MMS whose From is a number the phone's messages also name as a party, so "
+        "it may be a correspondent's and was not read as the phone's own line.",
+    ),
+    "sent_mms_from_more_than_two_numbers": (
+        "info",
+        "{n} {be} sent MMS among more than two different From numbers, so none was read as the "
+        "phone's own line.",
+    ),
+    "sent_mms_from_messages_not_read": (
+        "info",
+        "{n} {be} sent MMS whose From was not read as the phone's own line, because a message "
+        "table needed to tell it from a correspondent's number could not be read.",
     ),
     "sender_name_only": (
         "info",
@@ -512,6 +689,13 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have} a direction or result other than the incoming, outgoing or missed calls "
         "checked against a UFDR, so {them} {be} imported with direction unknown and neither "
         "side recorded; the app's calls are not treated as read in full.",
+    ),
+    "may_be_read_twice": (
+        "attention",
+        "{n} {be} from a table LEAPP read from one database under two paths that name the same "
+        "file, but its rows are not each held that many times, so no copy was set aside and "
+        "any of them may be one; a count of messages over {them} is inconclusive, and a call "
+        "count is held open when two calls fall within a minute, as a copy and its row do.",
     ),
     "may_be_several_messages": (
         "attention",

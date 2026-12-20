@@ -16,7 +16,7 @@
   Identity labels keep blocking because they are the only guard against someone else using an
   account on filler-made sender and caller assumptions. Not caught: a record saying the device
   clock was wrong; the flag stays listed.
-- Where: PR #275
+- Where: main (#275, merged 2026-11-21)
 - Verified: free replay of stored v4 labels and filler answers (no model call, cloud container,
   2026-11-21, recount tool in baker/validation/coverage-recount): A13 SUPPORTED with stored labels
   3 -> 6 (D077, D093, D122), 0 false Supported, 0 false Contradicted; D064 and D133 stay
@@ -27,14 +27,4 @@
   held-out run is the real test. Synthetic and public data, not real-case validation.
 - Affects: capabilities (a verdict path); customer-facing claims (more claims can show
   "Supported by the records (code checks)" with a model flag listed)
-- Status doc: pending: Header "Rule version" line: 0.6.0 on main (add "0.6.0 #275"). Section 4
-  bullet "Verdicts come from code or the expert": "rules 0.6.0". Section 4 "Opus's influence on
-  verdicts": add a sub-bullet after the first: "A 'complicates' label blocks SUPPORTED except one nobody
-  reviewed on a core time assumption whose checks all passed and named records, with every
-  non-dismissed 'complicates' on that time unreviewed, on a code-checked claim with a core
-  identity assumption and no accepted support on an observed record of a core assumption; that one is listed for the expert (rule 3d', rules 0.6.0, #275)." Pipeline table row 11: "applies rules 0.6.0 (0.5.0 #228, 0.6.0 #275)".
-  Outcome table heading: "(rules 0.6.0)", and in the code-checked Supported row add "a model's
-  'complicates' nobody reviewed, on a core time assumption whose checks all passed and named
-  records, with every non-dismissed 'complicates' on that time unreviewed, in a claim with a
-  core identity assumption and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other
-  open label blocks". Claims table rows 1 and 8: `RULE_VERSION = "0.6.0"`.
+- Status doc: applied 2026-12-17

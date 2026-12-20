@@ -658,7 +658,7 @@ def call_log_check(  # noqa: ANN001
     build stops the run."""
     from core.audit.checks.caller import _PLACED_BY_OTHER, _PLACED_BY_PHONE
     from core.ingest import coverage
-    from core.ingest.leapp import IMPORTER_NAME, IOS_CALL_APPS, NATIVE_CALL_KEYS
+    from core.ingest.leapp import IMPORTER_NAME, IOS_CALL_APPS, NATIVE_CALL_KEYS, READ_TWICE
 
     def is_native(key: object) -> bool:  # any ASCII case, as the importer reads it (CodeRabbit)
         return isinstance(key, str) and key.isascii() and key.lower() in native_keys
@@ -764,7 +764,10 @@ def call_log_check(  # noqa: ANN001
     for t in p.get("tables") or []:
         if isinstance(t, dict) and t.get("kind") == "calls":
             loc = str(t.get("header_locator") or "")
-            got[loc] = got.get(loc, 0) + int(t.get("rows_read") or 0)
+            # a copy left by LEAPP reading one database twice was read and set aside: the
+            # manifest counts it, and the row it copies was imported (Claude review on #341)
+            twice = int((t.get("rows_skipped") or {}).get(READ_TWICE) or 0)
+            got[loc] = got.get(loc, 0) + int(t.get("rows_read") or 0) + twice
     for a in leapp.get("artifacts_read") or []:
         n = a.get("records")
         if is_native(a.get("key")) and isinstance(n, int) and n > 0:
@@ -1761,7 +1764,11 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     if a.cloud and not a.fake:
         from core.llm import cloud
 
-        cfg = cloud.load_config()
+        try:
+            cfg = cloud.load_config()
+        except cloud.CloudConfigError as e:
+            hint = f" {cloud.NO_KEY_CLI}" if str(e).startswith(cloud.NO_KEY) else ""
+            raise SystemExit(f"--cloud: {e}.{hint}") from None
         cfg = cloud.CloudConfig(
             api_key=cfg.api_key, model=a.cloud, effort=a.effort or cloud.DEFAULT_EFFORT
         )

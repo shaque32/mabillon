@@ -384,8 +384,8 @@ def test_a_second_after_digits_is_a_length(conn, length):
     # "a 90 second WhatsApp call": a length the row tests, never an ordinal, as "a ninety
     # second WhatsApp call" reads (Claude review on #279)
     text = (
-        f"On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes placed a {length} WhatsApp call"
-        " to PETROV."
+        f"On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes and PETROV were on a {length}"
+        " WhatsApp call."
     )
     made, f = fill(conn, text, ClaimType.TIMING, channels=["call", "WhatsApp"],
                    duration={"as_written": length},
@@ -654,9 +654,21 @@ def verdict(conn, text: str, day_: int, **change):
     return decide_verdict(c, assumptions, [], checks, load_stipulations(conn), "run")
 
 
+def checks_carry(v) -> bool:
+    """Every core assumption is covered by its passing checks (tier derived), and only rule 3c''
+    (rules 0.8.0) holds the claim back: it names PETROV or REYES, phone owners only by confirmed
+    stipulation, so the expert accepts its record before it is supported."""
+    return (
+        v.verdict is Verdict.UNPROVEN
+        and any(r.startswith("Rule 3c'':") for r in v.reasons)
+        and bool(v.coverage)
+        and all(c.covered and c.tier.value == "derived" for c in v.coverage)
+    )
+
+
 def test_a_reversed_claim_is_contradicted_and_a_true_one_supported_by_checks(conn):
     true = verdict(conn, f"{AT} Item 1 called (212) 555-0199.", 1)
-    assert true.verdict is Verdict.SUPPORTED, true.reasons
+    assert checks_carry(true), true.reasons
     reversed_ = verdict(conn, f"{AT} (212) 555-0199 called Item 1.", 1)
     assert reversed_.verdict is Verdict.CONTRADICTED, reversed_.reasons
     # calls both ways in the window: neither reading is decided
@@ -1730,7 +1742,7 @@ def test_answered_or_connected_before_a_tested_length_still_names_the_caller(
     assert made["caller"].params.duration_s == made["record_time"].params.duration_s
     assert "event" not in made, made["event"].text  # "answered"/"connected" are read
     v = verdict(conn, text, 1, duration={"as_written": LENGTH})
-    assert v.verdict is Verdict.SUPPORTED, v.reasons
+    assert checks_carry(v), v.reasons
     # the same words with the other side calling: the log says the phone placed it
     reversed_ = text.replace(
         "Item 1 placed a call to (212) 555-0199", "(212) 555-0199 placed a call to Item 1"
@@ -1769,10 +1781,11 @@ def test_only_the_call_s_own_connected_needs_no_event_on_a_fill(
     conn: sqlite3.Connection, joined: str, read: bool
 ) -> None:
     # CodeRabbit on #273: through the whole fill, a connecting act no row tests gets a core
-    # event, and the call's own "connected" beside a tested length does not.
+    # event, and the call's own "connected" beside a tested length does not. The call's words
+    # say no direction, which the time row alone does not read (X6 R009).
     length = "about one minute and 30 seconds"
     text = (
-        "On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes placed a call to PETROV on"
+        "On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes and PETROV were on a call on"
         f" WhatsApp {joined} {length}."
     )
     made, f = fill(conn, text, channels=["call", "WhatsApp"],
@@ -1827,11 +1840,11 @@ def test_an_owner_identity_naming_no_account_is_refused(conn: sqlite3.Connection
     assumptions = list(made.values())
     checks = [r for a in assumptions for r in run_checks(a, conn)]
     v = decide_verdict(claim(text), assumptions, [], checks, load_stipulations(conn), "run")
-    assert v.verdict is Verdict.SUPPORTED, v.reasons
+    assert checks_carry(v), v.reasons
     # before: the owner row stood beside them, untestable, and the claim stayed unproven
     kept = [*assumptions, instantiate("X", "person_identity", {"person_ids": [PETROV]})]
     v = decide_verdict(claim(text), kept, [], checks, load_stipulations(conn), "run")
-    assert v.verdict is Verdict.UNPROVEN
+    assert v.verdict is Verdict.UNPROVEN and not checks_carry(v)
 
 
 def test_an_identity_naming_an_account_or_a_person_who_owns_no_phone_is_kept(

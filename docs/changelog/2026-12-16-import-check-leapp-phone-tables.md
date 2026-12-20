@@ -17,7 +17,7 @@
   `i2.phone_tables_pass`, so it never reads as a plain I2 pass. The UFDR walk is shared and
   unchanged. `IMPORT_CHECK_RUN.md` names the LEAPP zips (v5 a14.zip, ios17.zip) with hashes, the
   seed (this PR's merge commit) and a 30-record hand read from the LAVA database.
-- Where: branch claude/project-thread-jc9qvd (PR to be opened)
+- Where: main (#321, merged 2026-12-16)
 - Verified: tests/test_import_check.py on synthetic LAVA only (eval/synthetic/leapp.py): a clean
   Android and iOS import pass with every field checked, including an unread time, an unknown
   SMS direction, an MSG ID that is empty, an MMS with To, Cc and Bcc and an

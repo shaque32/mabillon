@@ -27,7 +27,7 @@
   date; it shows the date again.
   Kept on purpose: every verdict word, review-state name, provenance tier and source line; the
   demo and untested-format notices; the picked-message and "This record" outlines.
-- Where: PR #266
+- Where: main (#266, merged 2026-11-17)
 - Verified: new `tests/test_design_system.py` (fails on any color, spacing, type size, radius,
   gradient or shadow from outside the tokens, on a font size paired with another step's line
   height, and on a style attribute anywhere under `ui/` except the bare error page in
@@ -52,5 +52,4 @@
   from unproven by the ring's color and the words, which no examiner has tried.
 - Affects: none (look of the local screen and one wrong date line; no verdict, rule, label,
   report or privacy change)
-- Status doc: pending: in section 8 ("Implemented features"), in the list of merged PRs that
-  reads "app look (#222, #226)", add "app design system on one token block (#266)" after it.
+- Status doc: applied 2026-12-17

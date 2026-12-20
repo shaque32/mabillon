@@ -31,9 +31,10 @@ from core.contracts import Assumption, AssumptionKind, CheckResult, EvidenceItem
 from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
+from core.review.owner_rule import owner_rule_alone
 
-_RULE = re.compile(r"^Rule (\w+'?): ")
-_RECORD = re.compile(r"^Rule \w+'?: (\S+) (contradicts|complicates) ")
+_RULE = re.compile(r"^Rule (\w+'{0,2}): ")
+_RECORD = re.compile(r"^Rule \w+'{0,2}: (\S+) (contradicts|complicates) ")
 _COUNTED = re.compile(r"Counted (\d+) (\w+); the claim says ([^.]+)")
 _WAITING = re.compile(r"; (\d+) AI-accepted item\(s\) await (?:an expert|review)")
 _COVERED_AT = re.compile(r"covered at tier (\w+) by ")
@@ -229,6 +230,8 @@ class _Writer:
         self.checks = checks
         self.evidence = evidence
         self.href = href
+        # rule 3c'' is the only rule holding the claim (set by `lines`)
+        self.owner_rule_alone = True
 
     # ---- pieces
 
@@ -458,6 +461,19 @@ class _Writer:
                 "phone records. No model label and no reviewer was used, and no expert has "
                 "confirmed it. You can confirm or override it."
             )
+        if rule == "3c''" and a is not None:  # rules 0.8.0
+            # "waits for an expert to accept a supporting record" only where nothing else holds
+            # the claim: an accepted record lifts no other rule (Claude duet on e764eda)
+            then = (
+                "so the claim waits for an expert to accept a supporting record."
+                if self.owner_rule_alone
+                else "so its checks alone cannot make it supported."
+            )
+            return None, (
+                f"Passed Mabillon's checks against the phone records, but it names a person "
+                f"only through the phone-owner stipulation: {self.said(a)}. "
+                + e(f"Whose phone it is does not say who used it, {then}")
+            )
         if rule == "3" and "reviewed by counsel" in reason:
             return None, e(
                 "Every part of the claim that has to be true is backed, and some of the support "
@@ -545,6 +561,7 @@ def lines(
     """The verdict's reasons as plain lines, in the rules' order, each with the reasons it
     stands for. `href` maps a record id to the page that shows it (None: no link)."""
     w = _Writer(conn, assumptions, checks, evidence, names or Names(conn), href)
+    w.owner_rule_alone = owner_rule_alone(reasons)
     out: list[Line] = []
     groups: dict[tuple[str, ...], tuple[Line, list[str]]] = {}
     for reason in reasons:

@@ -72,6 +72,17 @@ SMS, MMS and RCS together, so a claim about texts or iMessages is searched acros
 (the app is in `assumption_filler.WIDER_APPS`), and an absence check never passes because a
 message was stored under another of the phone's own services.
 
+Since importer 0.4.0 (contracts and schema 0.10.0) each message also keeps which of those
+services it was, where the source says so, in the side table `message_services`: iLEAPP's
+`Service` (`iMessage`, `SMS`, `RCS`), `sms` for an ALEAPP SMS row and `mms` for an ALEAPP MMS
+row. Google Messages rows get none, and an iLEAPP service the import does not know is kept as
+none and flagged (`service_not_read`). Calls keep their kind in `call_kinds`: iLEAPP's
+`Call Type` (`Phone Call` and `FaceTime Audio` are voice, `FaceTime Video` is video) and
+ALEAPP's raw call type 4 (voicemail). No row means the source did not say. A claim that writes
+only "iMessage" or only "SMS" is then searched on that service (filler 19); a message with no
+stored service is never taken as that service, so it holds a count or an absence open and
+never passes a sender. "Texted" or "a text message" still searches the whole app.
+
 Google Messages holds most of the phone's SMS and MMS a second time. A Google Messages message
 is skipped and counted (`same_as_an_sms_or_mms_message`) when an SMS or MMS within two seconds
 has the same direction, text, number of attachments and other party, so such a repeat is not
@@ -276,8 +287,16 @@ Direction and parties:
 - ALEAPP `Type` (SMS) or `Direction` (MMS) `Received` is incoming and `Sent` outgoing. Draft,
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
   (`not_sent_or_received`), so none counts as sent. A received SMS or MMS is stored with no
-  receivers: ALEAPP does not say which number is the phone's own line, so the numbers an MMS
-  names may leave it out, and the checks hold such a row open as possibly to anyone.
+  receivers: ALEAPP names the phone's own line only as a sent MMS's `From Address` (marked as
+  the owner's under the guards in the importer's module docstring: a number of 7 or more digits
+  that no message names as a party, at most two such numbers, every messages table read), never
+  on a received row, so the numbers an MMS names may leave it out.
+- The time check reads a received phone message stored with no receivers (ALEAPP's received
+  SMS and MMS, and iLEAPP's `received_without_own_account` rows) as to the phone's owner when
+  the row is incoming, in Native Messages on a LEAPP source that holds one phone, that phone's
+  one confirmed device_owner stipulation makes one party the owner, and the sender is an account
+  of the other party only. Any other row with no receiver (another importer's, a chat app's, or
+  one of unknown direction) is held open as possibly to anyone.
 - iLEAPP incoming calls with `Answered` No are missed. ALEAPP call types 1, 2 and 3 are
   incoming, outgoing and missed, and 5 (rejected on the phone) is missed too, since the other side
   placed it and it was not answered; any other (voicemail, blocked, answered elsewhere), and an
@@ -319,6 +338,19 @@ an earlier record may be read in the wrong zone; the expert can set the zone. Th
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
 
+Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
+output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's
+`swellbeing.py` at ed1b63d: Timestamp, Previous Timezone, New Timezone, from dwbCommon.db) can
+give the zone. A change log names the zone it changed from and the zone it changed to, so it
+fails closed: the zone is set only when every value in both columns, over every row, is a zone
+name the standard library knows and they are all one zone. An empty log, a missing or unknown
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
+reads the log, and the log never joins the several-names check below. When it gives the zone,
+`zones_seen` holds its one entry (rows, first and last time, table).
+
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
 instant from the phone's earliest dated record to its latest (messages, calls, locations and the
@@ -347,6 +379,31 @@ nothing changed for them.
 
 On the two public development phones both read `America/New_York`, the zone their UFDRs give
 (the Android 13 UFDR gives none).
+
+### One database read twice
+
+LEAPP can read one database twice when the extraction holds it under two names, and then writes
+every row of its table twice. The manifest's `source_path` lists both paths, one per line (either
+slash). Two plain paths name one file when they are equal with `data/user/0/` read as
+`data/data/` (Android's two names for an app's private folder). A rooted phone's Magisk mirror
+path names the file of a plain path that is, or ends with `/`, the part after its mirror prefix
+(everything up to `.magisk/mirror/`), so an extraction folder before either path, even one
+called `data`, is no matter. On the public Android 13 development phone, ALEAPP lists
+`data/user/0/<app>` beside `data/data/<app>` for four tables it reads (Google call screen,
+Session's two tables, a Kik FCM queue, none read by Mabillon), and each holds every row exactly
+twice. When the paths an artifact lists name one file k times (`times_read`), and every distinct
+row of its table (equal in every value; a value that is one of the listed paths is compared as
+the file it names, and no other text is read as a path) is there a multiple of k times, Mabillon
+keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
+`same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
+row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
+every row, and fails closed: each message or call stored from any of its rows is flagged
+`may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
+is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
+Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table
+read twice holds only row ids in memory. One path written twice the same way is one read, and
+paths that name different files (`data/data/` and `data/user_de/0/`, or two extraction folders'
+plain paths) set nothing aside.
 
 ## Coverage and absence
 
@@ -400,4 +457,6 @@ iLEAPP (commit in the PR) on the public iOS 15 test phone, the same way and day:
 - No table list says which of an app's LEAPP tables hold no messages or calls, so an app with any
   other table holding records is never read in full.
 - The device's model is not read.
+- A UFDR or Cellebrite report does not yet keep message services or call kinds (no rows), so
+  claims on those cases keep the whole-app reading.
 - Forwarded and quoted messages are not marked; iLEAPP's SMS table does not state them.

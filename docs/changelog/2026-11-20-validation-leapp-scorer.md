@@ -41,7 +41,7 @@
     tables. The UFDR path and every measure are unchanged; `score.json` gains `source`, whose
     `kinds_sha256` is the hash of the very bytes of the kinds file the phones were read with. The phones'
     LAVA copies are made in a folder beside the score, not in the system's temporary folder.
-- Where: branch `claude/project-thread-ds0ify`, its own PR on main after #265 and #269 merged.
+- Where: main (#271, merged 2026-11-21)
 - Verified: `tests/test_score_leapp.py` (87 tests, cloud container, 2026-11-20): row-to-record
   mapping on both phones of one case (multi-row MMS, RCS and iOS attachment rows, a skipped
   copy, a table name in other case), every refusal reason, bar 8 passing and failing (a missing
@@ -70,5 +70,4 @@
   around it (" 5" beside "5") is two values to the reader and one to the importer, so it can
   make a correct table FAIL (never PASS); none occurs on the development pair.
 - Affects: the validation scorer (`eval/`) only. No capability, privacy, model or customer claim.
-- Status doc: pending: header "Other versions": "validation scorer 1.5.0" (as the 2026-11-16
-  entry's pending edit sets it) becomes "validation scorer 1.6.0" (#271)
+- Status doc: applied 2026-12-17

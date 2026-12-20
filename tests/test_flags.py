@@ -238,7 +238,9 @@ def test_irrelevant_records_can_be_flagged_on_their_own_page(db, conn):
     eid = next(x.id for x in claim_state(conn, "C05").evidence if x.stance.value == "irrelevant")
     app = App(db, expert="Test Expert", port=PORT)
     page = get(app, "/claim", id="C05").text
-    assert "labeled irrelevant</summary>" in page and "Open, or flag this label" in page
+    fold = page.split("<details class='fold' id='irrelevant'>", 1)[1].split("</details>", 1)[0]
+    assert " retrieved records were labeled irrelevant</span>" in fold.split("</summary>", 1)[0]
+    assert "Open, or flag this label" in fold
     ev = get(app, "/evidence", id=eid).text
     assert "Flag this label" in ev
     post(app, "/flag/add", claim="C05", kind="wrong_label", evidence=eid, should_be="supports")

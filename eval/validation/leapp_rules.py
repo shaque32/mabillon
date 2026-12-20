@@ -6,12 +6,15 @@ docs/ingest/leapp.md ("What is read", "Direction and parties", "Times") for the 
 tables, and imports nothing from core/: the rows come from eval/validation/dump_lava.py, which
 reads the LAVA database with sqlite3 only.
 
-Covered here (the phone's own tables, which an absence check rests on):
-- iLEAPP `sms` (grouped by Message Row ID), `callHistory`, `addressBook`;
-- ALEAPP `get_sms_mms`, `get_sms_mms_mms` (grouped by MSG ID), `get_googleMessages` (grouped
-  by conversation, time, direction and sender), `get_calllog`, `contacts`.
-The app chat and call tables (CHAT_SPECS, CALL_SPECS) are not restated yet: the check lists
-the records stored from them as not covered.
+Covered here:
+- the phone's own tables, which an absence check rests on: iLEAPP `sms` (grouped by Message
+  Row ID), `callHistory`, `addressBook`; ALEAPP `get_sms_mms`, `get_sms_mms_mms` (grouped by
+  MSG ID), `get_googleMessages` (grouped by conversation, time, direction and sender),
+  `get_calllog`, `contacts`;
+- the app tables (docs "Other chat apps" and "App calls"): each chat artifact in CHATS, read
+  through LEAPP's conversation view (ALEAPP Telegram through the columns the docs name), whose
+  call notices are calls; each app call table in APP_CALLS.
+Any other table the import stores records from is not covered, and the check lists it.
 
 A table that lacks a column its reader needs is not read by the importer (docs: "A table is read
 only when it has every column its reader uses"), so none of its records should be stored.
@@ -25,7 +28,8 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -158,7 +162,12 @@ def _held(n: int | None) -> int | None:
 
 
 def _message(
-    sender: str | None, recips: list[str], direction: str, ts: dict[str, Any], body: str
+    sender: str | None,
+    recips: list[str],
+    direction: str,
+    ts: dict[str, Any],
+    body: str,
+    app: str = NATIVE_MESSAGES,
 ) -> dict[str, Any]:
     # a receiver that is the sender's own account is not stored as a receiver
     to = sorted({r for r in recips if r and r != sender})
@@ -167,7 +176,7 @@ def _message(
         "direction": direction,
         **ts,
         "text": body,
-        "app": NATIVE_MESSAGES,
+        "app": app,
     }
 
 
@@ -345,39 +354,266 @@ READERS = {
 }
 
 
+# ---------------------------------------------------------------- app tables
+
+
+@dataclass(frozen=True)
+class Chat:
+    """A chat artifact as docs/ingest/leapp.md ("Other chat apps") says it is read."""
+
+    app: str
+    sender_id: str | None = None  # the column holding the sender's account id
+    sent_too: bool = False  # that column names the owner on sent rows too ("sent and received")
+    view: dict[str, str] | None = None  # the columns, by header, when LEAPP publishes no view
+    live: tuple[str, str] | None = None  # (header, value) of a live row; others are recovered
+    call_notices: bool = False  # rows whose whole text is a call notice are calls
+
+
+CHATS: dict[tuple[str, str], Chat] = {
+    ("ALEAPP", "instagramDirectMessages"): Chat("Instagram", "Sender ID", True),
+    ("ALEAPP", "kik_messages"): Chat("Kik Messenger", "Partner JID"),
+    ("ALEAPP", "get_snapchat_arroyo_messages"): Chat("Snapchat", "Sender ID", True),
+    ("ALEAPP", "get_tikTok"): Chat("TikTok"),
+    ("ALEAPP", "get_whatsapp_one_to_one_messages"): Chat("WhatsApp", "Sending Party JID"),
+    ("ALEAPP", "get_telegramMessages"): Chat(
+        "Telegram", "Sender ID", True,
+        view={"textColumn": "Message", "directionColumn": "Direction",
+              "directionSentValue": "Outgoing", "timeColumn": "Timestamp",
+              "conversationDiscriminatorColumn": "Dialog ID", "conversationLabelColumn": "Chat",
+              "senderColumn": "Sender", "mediaColumn": "Recorded Media Path"},
+        live=("Record Origin", "Live"), call_notices=True),
+    ("iLEAPP", "DiscordChatsA"): Chat("Discord", "Sender ID", True),
+    ("iLEAPP", "facebookMessengerChats"): Chat("Facebook Messenger", "Sender ID", True),
+    ("iLEAPP", "groupMeMessages"): Chat("GroupMe"),
+    ("iLEAPP", "instagram_threads"): Chat("Instagram", "Sender ID", True),
+    ("iLEAPP", "kikMessages"): Chat("Kik Messenger"),
+    ("iLEAPP", "get_signalIOSMessages"): Chat("Signal", "Author"),
+    ("iLEAPP", "snapchatMessages"): Chat("Snapchat", "Sender Username", True,
+                                         live=("Record Origin", "Live")),
+    ("iLEAPP", "telegramMessages"): Chat("Telegram"),
+    ("iLEAPP", "tiktok_messages"): Chat("TikTok", "Sender", True),
+    ("iLEAPP", "viber_chats"): Chat("Viber", "Sender (Phone)"),
+    ("iLEAPP", "whatsAppMessages"): Chat("WhatsApp", "From ID"),
+}  # fmt: skip
+# the view's keys for the columns a chat table is read through
+_VIEW = {"text": "textColumn", "direction": "directionColumn", "time": "timeColumn",
+         "sender": "senderColumn", "conversation": "conversationDiscriminatorColumn",
+         "label": "conversationLabelColumn", "media": "mediaColumn"}  # fmt: skip
+_RECEIVED = {"incoming", "received", "inbound", "in"}
+# the whole text of a call notice ALEAPP's Telegram writes; anything else is a message
+_NOTICE = re.compile(
+    r"\[Phone call \(call id -?\d+"
+    r"(?:, outcome (?P<outcome>missed|disconnected|hung up|busy|unknown))?"
+    r"(?:, duration seconds (?P<seconds>-?\d+))?\)\]"
+)
+
+
+def chat_columns(chat: Chat, data_views: dict[str, Any], column_map: dict[str, str]
+                 ) -> tuple[dict[str, str | None], object] | None:  # fmt: skip
+    """({role: header}, the sent value) a chat table is read through; None when its view names
+    no text, direction or time column (the table is then not read)."""
+    conv = data_views.get("conversation")
+    view: dict[str, Any] = chat.view or (conv if isinstance(conv, dict) else {})
+    names = {} if chat.view else column_map  # LEAPP's view names columns as the database does
+    cols = {role: (names.get(str(view[k]), str(view[k])) if view.get(k) else None)
+            for role, k in _VIEW.items()}  # fmt: skip
+    if not (cols["text"] and cols["direction"] and cols["time"]):
+        return None
+    return cols, view.get("directionSentValue")
+
+
+def chat_needs(chat: Chat, cols: dict[str, str | None]) -> tuple[str, ...]:
+    """Every column a chat table must have to be read: its view's, the sender id, the live mark."""
+    named = [*cols.values(), chat.sender_id, chat.live[0] if chat.live else None]
+    return tuple(h for h in named if h)
+
+
+def chat_direction(v: object, sent: object) -> str:
+    t = text(v)
+    if t is None:
+        return "unknown"
+    if sent is not None and t == str(sent).strip():
+        return "outgoing"
+    if str(sent).strip() in ("1", "True", "true") and t in ("0", "False", "false"):
+        return "incoming"
+    return "incoming" if t.lower() in _RECEIVED else "unknown"
+
+
+def chat_ident(v: object) -> str | None:
+    """A sender id; a WhatsApp group's id (@g.us) or a placeholder is no person's account."""
+    s = ident(v)
+    if s is None or s.endswith("@g.us") or s.lower() in ("signed-in account", "local user"):
+        return None
+    return s
+
+
+def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str, rows: Rows
+              ) -> Iterator[tuple[str, str, dict[str, Any]]]:  # fmt: skip
+    """(kind, locator, want) for each row: a message, or a call for a call notice."""
+    for rowid, r in rows:
+        loc = f"{table}/rowid={rowid}"
+        direction = chat_direction(r.get(cols["direction"]), sent)
+        sid = chat_ident(r.get(chat.sender_id)) if chat.sender_id else None
+        if direction == "outgoing":
+            sender = sid if chat.sent_too else None
+        else:
+            sender = sid if direction == "incoming" else None
+        ts = time(r.get(cols["time"]))
+        body = str(r.get(cols["text"]) or "")
+        notice = _NOTICE.fullmatch(body) if chat.call_notices else None
+        if notice is None:
+            yield "message", loc, _message(sender, [], direction, ts, body, chat.app)
+            continue
+        recovered = chat.live is not None and text(r.get(chat.live[0])) != chat.live[1]
+        secs = notice["seconds"]
+        answered = notice["outcome"] == "hung up" and secs is not None and secs[0] != "-"
+        # only a live notice of an answered call, in a stated direction, with a sender, has a side
+        sided = answered and not recovered and sender is not None and direction != "unknown"
+        yield "call", loc, _call(chat.app, sender if sided else None, None,
+                                 direction if sided else "unknown", ts,
+                                 whole_seconds(secs) if answered else None)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class AppCalls:
+    """An app call table as docs/ingest/leapp.md ("App calls") says it is read."""
+
+    app: str
+    time: str
+    direction: str
+    other: str
+    duration: str | None = None
+    end: str | None = None  # the length is the end less the start
+    owner: str | None = None
+    group: str | None = None  # a value makes the call a group call
+    missed: str | None = None  # Yes on an incoming call: missed; any value but No: unknown
+    expect: tuple[tuple[str, str], ...] = ()  # (header, value) every read call shows
+    empty: tuple[str, ...] = ()  # headers empty on every read call
+
+    def needs(self) -> tuple[str, ...]:
+        named = [self.time, self.direction, self.other, self.duration, self.end, self.owner,
+                 self.group, self.missed, *(h for h, _ in self.expect), *self.empty]  # fmt: skip
+        return tuple(h for h in named if h)
+
+
+APP_CALLS: dict[tuple[str, str], AppCalls] = {
+    ("ALEAPP", "get_whatsapp_call_logs"): AppCalls(
+        "WhatsApp", "Call Start Timestamp", "Call Direction", "Caller JID",
+        duration="Call Duration", group="Group Name"),
+    ("ALEAPP", "get_Viber"): AppCalls(
+        "Viber", "Call Start Time", "Call Direction", "Phone Number",
+        end="Call End Time (computed: start + duration)"),
+    ("ALEAPP", "get_line_calls"): AppCalls(
+        "Line", "Start Time", "Direction", "From ID", end="End Time", empty=("To ID",)),
+    ("iLEAPP", "whatsAppCallHistory"): AppCalls(
+        "WhatsApp", "Starting Timestamp", "Direction", "Contact ID", duration="Duration H:M:S",
+        group="Group JID", missed="Missed"),
+    ("iLEAPP", "lineCalls"): AppCalls(
+        "Line", "Call Started", "Direction", "Contact MID", duration="Duration (seconds)",
+        owner="Account ID", expect=(("Result (as stored)", "NORMAL"),)),
+}  # fmt: skip
+
+
+def app_call_rows(spec: AppCalls, table: str, rows: Rows
+                  ) -> Iterator[tuple[str, str, dict[str, Any]]]:  # fmt: skip
+    for rowid, r in rows:
+        loc = locator(table, "rowid", rowid, rowid)
+        d = (text(r.get(spec.direction)) or "").lower()
+        direction = d if d in ("incoming", "outgoing") else "unknown"
+        if spec.missed:
+            missed = (text(r.get(spec.missed)) or "").lower()
+            if missed == "yes" and direction == "incoming":
+                direction = "missed"
+            elif missed != "no":
+                direction = "unknown"
+        shown = all(text(r.get(h)) == v for h, v in spec.expect)
+        shown = shown and not any(text(r.get(h)) for h in spec.empty)
+        if not shown or (spec.group and text(r.get(spec.group))):
+            direction = "unknown"  # a shape the checks were not shown, or a group call
+        other = ident(r.get(spec.other))
+        owner = ident(r.get(spec.owner)) if spec.owner else None
+        sides = {"outgoing": (owner, other), "unknown": (None, None)}
+        frm, to = sides.get(direction, (other, owner))
+        start = time(r.get(spec.time))
+        length = duration(r.get(spec.duration)) if spec.duration else None
+        if spec.end and start["ts_utc"] is not None:
+            end = time(r.get(spec.end))["ts_utc"]
+            if end is not None and end >= start["ts_utc"]:
+                length = _held(int((end - start["ts_utc"]).total_seconds()))
+        yield "call", loc, _call(spec.app, frm, to, direction, start, length)
+
+
 # ---------------------------------------------------------------- a package
 
 
-def phone_records(lava_dir: Path) -> dict[str, Any]:
-    """Every record the phone's own tables should store, by kind and locator, and what was
-    found of each covered table: {"tool", "records": {kind: {locator: want}}, "tables":
-    {table: {"key", "kind", "rows", "records", "read"}}}. "read" is False, with why, for a table
-    the importer does not read (missing from the database, or lacking a column it needs)."""
+Read = Callable[[str, Rows], Iterable[tuple[str, str, dict[str, Any]]]]
+
+
+def _plan(tool: str, key: str, art: dict[str, Any]) -> tuple[str, tuple[str, ...], Read] | str:
+    """(the table's kind, the columns it must have, its reader), or why it is not read."""
+    if (tool, key) in TABLES:
+        kind, needed = TABLES[(tool, key)]
+        phone = READERS[(tool, key)]
+        return kind, needed, lambda t, rows: ((kind, loc, w) for loc, w in phone(t, rows))
+    if (tool, key) in CHATS:
+        chat = CHATS[(tool, key)]
+        seen = chat_columns(chat, art.get("data_views") or {}, art["column_map"])
+        if seen is None:
+            return "its conversation view names no text, direction or time column"
+        cols, sent = seen
+        return "message", chat_needs(chat, cols), lambda t, rows: chat_rows(chat, cols, sent, t,
+                                                                            rows)  # fmt: skip
+    spec = APP_CALLS[(tool, key)]
+    return "call", spec.needs(), lambda t, rows: app_call_rows(spec, t, rows)
+
+
+def package_records(lava_dir: Path) -> dict[str, Any]:
+    """Every record the covered tables should store, by kind and locator, and what was found of
+    each covered table: {"tool", "records": {kind: {locator: want}} (the phone's own tables),
+    "app_records": (the same, for the app tables), "tables": {table: {"key", "group" ("phone"
+    or "app"), "kind", "rows", "records", "read"}}}. "read" is False, with why, for a table the
+    importer does not read (missing from the database, lacking a column it needs, or a chat
+    table whose view names no text, direction or time column)."""
     records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
+    app_records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
     tables: dict[str, dict[str, Any]] = {}
     with dump_lava.connect(lava_dir) as conn:
         raw_tool, arts = dump_lava.artifacts(lava_dir, conn)
         tool = TOOLS.get(raw_tool.strip().lower(), raw_tool)
-        known = {k.lower(): k for t, k in TABLES if t == tool}
+        known = {k.lower(): k for t, k in (*TABLES, *CHATS, *APP_CALLS) if t == tool}
         for art in arts:
             key = known.get(art["key"].lower()) if art["key"].isascii() else None
             if key is None:
                 continue
-            kind, needed = TABLES[(tool, key)]
-            info: dict[str, Any] = {"key": key, "kind": kind, "rows": 0, "records": 0}
+            group = "phone" if (tool, key) in TABLES else "app"
+            info: dict[str, Any] = {"key": key, "group": group, "rows": 0, "records": 0}
+            name = art["table"] or str(art["key"])
+            plan = _plan(tool, key, art)
+            if isinstance(plan, str):
+                tables[name] = {**info, "kind": "message", "read": False, "why": plan}
+                continue
+            kind, needed, read = plan
+            info["kind"] = kind
             if art["table"] is None:
-                tables[str(art["key"])] = {**info, "read": False, "why": "not in the database"}
+                tables[name] = {**info, "read": False, "why": "not in the database"}
                 continue
             heads = _headers(conn, art["table"], art["column_map"])
             missing = [c for c in needed if c not in heads]
             if missing:
-                tables[art["table"]] = {**info, "read": False, "why": f"no column {missing[0]}"}
+                tables[name] = {**info, "read": False, "why": f"no column {missing[0]}"}
                 continue
-            rows = list(dump_lava.table_rows(conn, art["table"], art["column_map"]))
-            got = dict(READERS[(tool, key)](art["table"], rows))
-            records[kind].update(got)
-            tables[art["table"]] = {**info, "rows": len(rows), "records": len(got), "read": True}
-    return {"tool": tool, "records": records, "tables": tables}
+            # a repeat left by LEAPP reading one file under two names is no record
+            copies = dump_lava.read_twice_copies(conn, art["table"], art.get("source_path"))
+            rows = [r for r in dump_lava.table_rows(conn, art["table"], art["column_map"])
+                    if r[0] not in copies]  # fmt: skip
+            into = records if group == "phone" else app_records
+            got = 0
+            for k, loc, want in read(art["table"], rows):
+                into[k][loc] = want
+                got += 1
+            tables[name] = {**info, "rows": len(rows), "records": got, "read": True,
+                            "read_twice_copies": len(copies)}  # fmt: skip
+    return {"tool": tool, "records": records, "app_records": app_records, "tables": tables}
 
 
 def _headers(conn: sqlite3.Connection, table: str, column_map: dict[str, str]) -> set[str]:

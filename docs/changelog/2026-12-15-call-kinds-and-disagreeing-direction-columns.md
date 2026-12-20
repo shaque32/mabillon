@@ -17,7 +17,7 @@
   reads both the same way. Cellebrite importer 0.4.2, UFDR 0.4.2, AXIOM 0.3.2, ufdr-check
   0.4.1 (renumbered after #299, which took Cellebrite and UFDR 0.4.1 and AXIOM 0.3.1 for its
   rows digest).
-- Where: PR #318
+- Where: main (#318, merged 2026-12-15)
 - Verified: tests/test_import_traps.py (21 mapper cases, a kind-only call, one UFDR import plus
   ufdr-check, and every mix of 5 directions, 5 types and 9 statuses imported and checked: 0
   differences; the import and ufdr-check also agree on all 686 mixes of a wider set, scratch run);
@@ -32,6 +32,4 @@
   direction (fails closed).
 - Affects: capabilities (UFDR, Excel and AXIOM call direction); none on privacy, performance or
   customer-facing claims.
-- Status doc: pending: in the import section, after the #297 sentence on missed calls, add "A
-  call kind written in Type (Voice, Video) does not change a call's direction, and direction
-  columns that disagree leave a call with no direction (Cellebrite importer 0.4.2)."
+- Status doc: applied 2026-12-17
