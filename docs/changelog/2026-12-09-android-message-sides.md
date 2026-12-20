@@ -11,7 +11,7 @@
   another importer's blank receiver is left as it is. A row of unknown direction is never read
   so. A row read as the owner's is judged by its own time and no longer also holds the check
   open as unplaced; any other row with no sender or receiver still holds it open, one-party
-  claims included. LEAPP importer 0.4.0 to 0.4.1 (`core/ingest/leapp.py`): a sent MMS's From is
+  claims included. LEAPP importer 0.4.1 to 0.4.2 (`core/ingest/leapp.py`): a sent MMS's From is
   marked as one of the phone's own accounts, as iLEAPP's Destination Caller ID already is for
   iOS, only when it is a number of 7 digits or more, no message on the phone names that number
   as a party (each SMS's Address in either direction, a received MMS's From, any MMS's To, Cc and
@@ -84,11 +84,11 @@
   MMS), so a group MMS is read as to the owner and never as to the other members. A phone whose
   own line appears in any MMS's receiver list (most phones that received an MMS) gets no owner
   account from its sent MMS: the safe side, since a group member's number sits in the same
-  columns; telling the two apart is open. A case made under importer 0.4.0 or earlier keeps the old
+  columns; telling the two apart is open. A case made under importer 0.4.1 or earlier keeps the old
   accounts until it is re-imported.
 - Affects: capabilities (more Android message claims tested); no privacy, performance or
   customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the LEAPP
-  importer to 0.4.1; in the checks row (section 6), add "the time check reads a received
+  importer to 0.4.2; in the checks row (section 6), add "the time check reads a received
   Android message (LEAPP) with no stored receiver as to the phone's owner by the device_owner
   stipulation".

@@ -33,8 +33,8 @@ CSS = """
 /* the report's text, folded */
 .pg-help details.filetext { margin: var(--s2) 0 var(--s4); }
 .pg-help pre.bugreport { margin: 0; max-height: 480px; overflow: auto; padding: var(--s3);
-  font: 400 var(--t1)/var(--l1) var(--mono); border: 1px solid var(--line);
-  border-radius: var(--radius); scrollbar-width: thin; }
+  font: 400 var(--t1)/var(--l1) var(--mono); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); scrollbar-width: thin; }
 
 /* what it does and does not, side by side when there is room */
 .pg-help .dodont { display: grid; gap: 0 var(--s6);

@@ -25,6 +25,7 @@ from core.ingest.leapp import LeappImporter, looks_like_leapp_zip
 from core.ingest.pick import report_importer
 from core.ingest.ufdr import UfdrImporter
 from eval.synthetic.leapp import Lava
+from eval.validation import dump_lava
 
 OWNER = "+19195550100"
 ALICE = "+19195550111"
@@ -610,7 +611,7 @@ def test_an_mms_keeps_every_receiver_it_names(tmp_path: Path) -> None:
 
 def test_a_sent_mmss_from_is_the_phones_own_account(tmp_path: Path) -> None:
     # importer 0.4.0: Android writes the phone's own line as a sent MMS's From, so that account
-    # (since 0.4.1, a number no other message names as a party) is one of the phone's own
+    # (since 0.4.2, a number no other message names as a party) is one of the phone's own
     # (device_id set), as a received MMS's From never is.
     lv = _android()
     for msg_id, direction, frm in (
@@ -3141,3 +3142,267 @@ def test_the_samsung_zone_log_is_read_only_from_aleapp(tmp_path: Path) -> None:
     conn = _db()
     LeappImporter(source_id="ios").import_source(lv.write_zip(tmp_path / "i.zip"), conn)
     assert ("Asia/Tokyo",) not in conn.execute("SELECT timezone FROM devices").fetchall()
+
+
+# ---------------------------------------------------------------- one database read twice
+
+_MMSSMS = "data/user_de/0/com.android.providers.telephony/databases/mmssms.db"
+_CALLLOG = "data/data/com.android.providers.contacts/databases/calllog.db"
+
+
+def _read_twice_zip(
+    tmp_path: Path,
+    paths: dict[str, str],
+    times: int = 2,
+    once: int = 0,
+    lv: Lava | None = None,
+) -> Path:
+    """The Android fixture (or `lv`) as LEAPP writes it after reading each named table's
+    database `times` times (every row that many times, its manifest naming the paths given), but
+    `once` rows of the first named table, held only once."""
+    lv = lv or _android()
+    for n, key in enumerate(paths):
+        rows = lv.tables[key]
+        lv.tables[key] = rows[:once] + rows * times if n == 0 else rows * times
+    manifest, data = lv.build()
+    for entries in manifest["artifacts"].values():
+        for e in entries:
+            if e["artifact_key"] in paths:
+                e["source_path"] = paths[e["artifact_key"]]
+    path = tmp_path / "twice.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("LEAPP_Reports_x/_lava_data.lava", json.dumps(manifest))
+        z.writestr("LEAPP_Reports_x/_lava_artifacts.db", data)
+    return path
+
+
+def _stored(conn: sqlite3.Connection) -> dict[str, int]:
+    return {
+        t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]  # noqa: S608  (fixed names)
+        for t in ("messages", "calls", "attachments", "message_recipients")
+    }
+
+
+def _coverage_payload(conn: sqlite3.Connection) -> dict:  # type: ignore[type-arg]
+    return json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
+
+
+@pytest.mark.parametrize(
+    "mirror",
+    [
+        "sbin/.magisk/mirror/",  # Magisk before 23
+        "/debug_ramdisk/.magisk/mirror/",  # a later Magisk root
+    ],
+)
+def test_a_database_read_again_through_a_magisk_mirror_stores_each_record_once(
+    tmp_path: Path, mirror: str
+) -> None:
+    # On main the SMS copies share their MSG ID locator and the import stops, and the calls and
+    # MMS parts are stored or joined twice. Each row is now kept once and every copy is listed.
+    want = _db()
+    LeappImporter(source_id="and").import_source(_android().write_zip(tmp_path / "a.zip"), want)
+    paths = {
+        "get_sms_mms": f"{_MMSSMS}\n{mirror}{_MMSSMS}",
+        "get_sms_mms_mms": f"{_MMSSMS}\n{mirror}{_MMSSMS}",
+        "get_calllog": f"{_CALLLOG}\n{mirror}{_CALLLOG}",
+    }
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert _stored(conn) == _stored(want)
+    assert (
+        conn.execute("SELECT body FROM messages ORDER BY id").fetchall()
+        == want.execute("SELECT body FROM messages ORDER BY id").fetchall()
+    )
+    p = _coverage_payload(conn)
+    tables = {t["name"]: t for t in p["tables"]}
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert calls["rows_skipped"] == {leapp.READ_TWICE: 3}
+    assert calls["skipped_locators"][leapp.READ_TWICE] == [
+        f"get_calllog/rowid={r}" for r in (4, 5, 6)
+    ]
+    assert not any(t.get("header_notes") for t in tables.values())
+    twice = {r["table"]: r for r in p["leapp"]["rows_read_twice"]}
+    assert twice["get_calllog"]["copies"] == {
+        "get_calllog/rowid=4": "get_calllog/rowid=1",
+        "get_calllog/rowid=5": "get_calllog/rowid=2",
+        "get_calllog/rowid=6": "get_calllog/rowid=3",
+    }
+    assert sum(len(r["copies"]) for r in twice.values()) == 3 + 3 + 3  # SMS, MMS parts, calls
+    assert "numbered_copy_records" not in p
+    s = coverage.summary(conn, "and")
+    assert s is not None
+    lines = [i for i in s.items if i.code == f"rows_skipped_{leapp.READ_TWICE}"]
+    assert len(lines) == 3 and {i.level for i in lines} == {"attention"}
+    assert "3 rows were not imported" in lines[0].plain and "Magisk mirror" in lines[0].plain
+
+
+def test_the_android_data_user_0_name_is_the_same_file_as_data_data(tmp_path: Path) -> None:
+    # The shape seen on the public Android 13 development phone's ALEAPP run: data/user/0/<app>
+    # listed beside data/data/<app> (Android's two names for one folder), every row twice.
+    tele = "com.android.providers.contacts/databases/calllog.db"
+    paths = {"get_calllog": f"data/user/0/{tele}\ndata/data/{tele}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+    assert leapp.times_read(paths["get_calllog"]) == 2
+
+
+def test_paths_that_name_different_files_set_nothing_aside(tmp_path: Path) -> None:
+    # Two databases (data/data and data/user_de are not one folder), or one path written twice
+    # the same way, are not one file read twice: nothing is set aside.
+    assert leapp.times_read(f"data/data/x/mmssms.db\n{_MMSSMS}") == 1
+    assert leapp.times_read(f"{_MMSSMS}\n{_MMSSMS}") == 1
+    assert leapp.times_read(None) == 1
+    assert leapp.times_read(f"{_MMSSMS}\r\nsbin/.magisk/mirror/{_MMSSMS}") == 2
+
+
+def test_rows_not_all_held_twice_are_kept_and_hold_a_count_open(tmp_path: Path) -> None:
+    # One call row held three times beside rows held twice: not the shape of one file read
+    # twice, so no row is set aside; each call stored from a row held more than once is listed
+    # as a possible copy, so a count over it is inconclusive.
+    paths = {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, once=1), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 7
+    p = _coverage_payload(conn)
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert leapp.READ_TWICE not in (calls.get("rows_skipped") or {})
+    # every row is held more than once (the first three times), so every call is listed
+    assert calls["flag_counts"]["may_be_read_twice"] == 7
+    copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
+    assert copies == {f"call:and:get_calllog/rowid={r}" for r in range(1, 8)}
+
+
+def test_an_mms_from_parts_not_all_held_twice_is_listed_as_a_possible_copy(
+    tmp_path: Path,
+) -> None:
+    # Claude review on #341: an MMS is stored under its MSG ID locator, not a part's rowid, so
+    # the possible-copy flag must find it through the MSG ID of the parts held more than once.
+    paths = {"get_sms_mms_mms": f"{_MMSSMS}\nsbin/.magisk/mirror/{_MMSSMS}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, once=1), conn)
+    mms = {
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM messages WHERE locator LIKE 'get_sms_mms_mms/%'"
+        ).fetchall()
+    }
+    assert mms
+    p = _coverage_payload(conn)
+    assert mms <= set(p["numbered_copy_records"])
+    flagged = sum(t.get("flag_counts", {}).get("may_be_read_twice", 0) for t in p["tables"])
+    assert flagged == len(mms)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # a Windows LEAPP run writes backslashes (Claude review on #341)
+        ("data\\user\\0\\app\\databases\\a.db", "data\\data\\app\\databases\\a.db"),
+        # an extraction folder before data/user/0/ (Claude review on #341)
+        ("/ex/data/user/0/app/databases/a.db", "/ex/data/data/app/databases/a.db"),
+        ("C:\\ex\\data\\user\\0\\app\\a.db", "C:\\ex\\data\\data\\app\\a.db"),
+        # a Magisk mirror beside its own path, both under an extraction folder (review 2)
+        ("/ex/data/data/app/a.db", "/ex/sbin/.magisk/mirror/data/data/app/a.db"),
+        ("/data/case1/data/data/app/a.db", "/data/case1/sbin/.magisk/mirror/data/user/0/app/a.db"),
+        # an extraction folder itself called data (Claude review 3 on #341)
+        ("/data/data/data/app/a.db", "/data/sbin/.magisk/mirror/data/data/app/a.db"),
+        ("/data/data/user/0/app/a.db", "/data/data/data/app/a.db"),
+    ],
+)
+def test_two_spellings_of_one_file_are_one_file(first: str, second: str) -> None:
+    both = f"{first}\n{second}"
+    assert leapp.times_read(both) == 2
+    names = leapp.file_names(both)
+    assert len(set(names.values())) == 1
+    # a row value that is one listed spelling is compared as the other
+    assert leapp._row_key((first, 1), names) == leapp._row_key((second.strip(), 1), names)
+    # the import check's plain reader (no core imports) reads the spellings the same way
+    assert dump_lava.reads_of_one_file(both) == 2
+    assert len(set(dump_lava.files_named(both).values())) == 1
+
+
+def test_only_whole_listed_paths_are_read_as_paths() -> None:
+    # Claude review 3 on #341: free text holding a path is never folded, so two rows that differ
+    # only before such a path are two rows.
+    both = "data/data/com.a/x\nsbin/.magisk/mirror/data/data/com.a/x"
+    names = leapp.file_names(both)
+    assert leapp._row_key(("rm /data/data/com.a/x",), names) != leapp._row_key(
+        ("cat /data/data/com.a/x",), names
+    )
+    # a folder merely ending in "data/user/0" is not Android's second name, and two different
+    # extraction folders' plain paths are two files
+    assert leapp.times_read("x/mydata/user/0/a.db\nx/mydata/data/a.db") == 1
+    assert leapp.times_read("/ex1/data/data/app/a.db\n/ex2/data/data/app/a.db") == 1
+    assert dump_lava.reads_of_one_file("x/mydata/user/0/a.db\nx/mydata/data/a.db") == 1
+
+
+def test_a_prefixed_data_user_0_path_sets_the_copies_aside(tmp_path: Path) -> None:
+    tele = "com.android.providers.contacts/databases/calllog.db"
+    paths = {"get_calllog": f"/ex/data/user/0/{tele}\n/ex/data/data/{tele}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+
+
+def test_a_google_messages_message_whose_later_part_is_held_twice_is_listed(
+    tmp_path: Path,
+) -> None:
+    # Claude review 4 on #341: a Google Messages message carries its first part's locator, so a
+    # part held twice further down must still flag it. Parts: text (held once), image (twice).
+    lv = _android()
+    first, text, image = lv.tables["get_googleMessages"]
+    lv.tables["get_googleMessages"] = [first, first, text, image, image]
+    manifest, data = lv.build()
+    bugle = "data/data/com.google.android.apps.messaging/databases/bugle_db"
+    for entries in manifest["artifacts"].values():
+        for e in entries:
+            if e["artifact_key"] == "get_googleMessages":
+                e["source_path"] = f"{bugle}\nsbin/.magisk/mirror/{bugle}"
+    path = tmp_path / "gm.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("LEAPP_Reports_x/_lava_data.lava", json.dumps(manifest))
+        z.writestr("LEAPP_Reports_x/_lava_artifacts.db", data)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(path, conn)
+    p = _coverage_payload(conn)
+    gm = next(t for t in p["tables"] if t["name"] == "GoogleMessages")
+    listed = gm["flagged_locators"]["may_be_read_twice"]
+    assert listed == ["get_googlemessages/rowid=1", "get_googlemessages/rowid=3"]
+    assert "msg:and:get_googlemessages/rowid=3" in p["numbered_copy_records"]
+
+
+def test_a_table_read_twice_with_no_repeats_flags_every_record(tmp_path: Path) -> None:
+    # Claude review 6 on #341: the paths say one file was read twice, but no row repeats (a copy
+    # may differ in a value not compared as a path), so nothing is set aside and every call is
+    # listed as a possible copy: it fails closed.
+    paths = {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    conn = _db()
+    LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths, times=1), conn)
+    assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+    p = _coverage_payload(conn)
+    calls = next(t for t in p["tables"] if t["kind"] == "calls")
+    assert leapp.READ_TWICE not in (calls.get("rows_skipped") or {})
+    assert calls["flag_counts"]["may_be_read_twice"] == 3
+    copies = {r for r in p["numbered_copy_records"] if r.startswith("call:")}
+    assert copies == {f"call:and:get_calllog/rowid={r}" for r in (1, 2, 3)}
+
+
+def test_a_copy_set_aside_leaves_no_service_or_call_kind_row(tmp_path: Path) -> None:
+    # #289's side tables (message_services, call_kinds, LEAPP 0.4.0) are written from the same
+    # rows: a copy set aside writes none, so each table holds what the undoubled phone gives.
+    want = _db()
+    LeappImporter(source_id="ios").import_source(_ios().write_zip(tmp_path / "a.zip"), want)
+    db = "private/var/mobile/Library/SMS/sms.db"
+    calls = "private/var/mobile/Library/CallHistoryDB/CallHistory.storedata"
+    mirror = "sbin/.magisk/mirror/"  # any second name for one file reads the same way
+    paths = {"sms": f"{db}\n{mirror}{db}", "callHistory": f"{calls}\n{mirror}{calls}"}
+    conn = _db()
+    LeappImporter(source_id="ios").import_source(_read_twice_zip(tmp_path, paths, lv=_ios()), conn)
+
+    def side(c: sqlite3.Connection, table: str) -> list[tuple]:  # type: ignore[type-arg]
+        return c.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()  # noqa: S608  (fixed)
+
+    for table in ("message_services", "call_kinds"):
+        assert side(conn, table) == side(want, table) and side(want, table)
+    assert _stored(conn) == _stored(want)

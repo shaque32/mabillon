@@ -14,7 +14,7 @@ CSS = """
    up, then the groups as ruled rows. */
 .pg-claims .overview-head { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s3) var(--s6); }
-.pg-claims .overview-head h1 { margin: 0; }
+.pg-claims .overview-head h1 { margin: 0; font-size: var(--t7); line-height: var(--l7); }
 .pg-claims .head-acts { display: inline-flex; align-items: center; gap: var(--s4); }
 /* Find a claim: one search box and its button under the headline; the line under the counts
    says how many matched and how to show them all again */
@@ -54,12 +54,14 @@ CSS = """
 .pg-claims a.tile:hover .name { color: var(--ink); }
 .pg-claims .tile.empty .n { color: var(--muted); }
 
-/* next up: the claim in the large size, each thing to do on its own short line */
-.pg-claims .nextup { margin: 0 0 var(--s7); }
+/* next up: a raised card, the claim in the serif, each thing to do on its own short line */
+.pg-claims .nextup { margin: 0 0 var(--s7); padding: var(--s5); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-2); }
 .pg-claims .nextup .head { display: flex; flex-wrap: wrap; justify-content: space-between;
   gap: var(--s1) var(--s3); }
 .pg-claims .nextup .meta a { color: inherit; }
-.pg-claims .nextup blockquote.claimtext { margin: var(--s2) 0 var(--s3); }
+.pg-claims .nextup blockquote.claimtext { margin: var(--s2) 0 var(--s3); max-width: 36em;
+  font-size: var(--t4); line-height: var(--l4); }
 .pg-claims .nextup .todo { margin: 0 0 var(--s4); }
 .pg-claims .nextup .todo p { margin: 0 0 var(--s1); }
 .pg-claims .nextup .gap { margin-top: var(--s1); font-size: var(--t1); line-height: var(--l1);
@@ -101,10 +103,12 @@ CSS = """
   margin-top: var(--s1); }
 .pg-claims .ledger .gap + .gap::before { content: " · "; color: var(--muted); }
 /* a claim listed under its verdict that also waits on the expert: the one filled tag */
-.pg-claims .ledger .gap.you { display: inline-block; color: var(--paper); }
+.pg-claims .ledger .gap.you { display: inline-flex; color: var(--surface); }
 .pg-claims .ledger .gap.you + .gap::before { margin-left: var(--s1); }
 
 @media (max-width: 600px) {
+  .pg-claims .overview-head h1 { font-size: var(--t6); line-height: var(--l6); }
+  .pg-claims .nextup { padding: var(--s4); }
   .pg-claims .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--s4) var(--s5); }
   .pg-claims .ledger .row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -120,12 +124,13 @@ CSS = """
 .pg-newclaim form.box { max-width: 46rem; }
 .pg-newclaim form.box p { margin: 0 0 var(--s4); max-width: none; }
 .pg-newclaim .para-list { max-height: min(22rem, 40vh); overflow-y: auto; margin: 0 0 var(--s4);
-  border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+  padding: 0 var(--s4); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l); scrollbar-width: thin; }
 .pg-newclaim fieldset.paras { margin: 0; }
 .pg-newclaim fieldset.paras legend { padding: var(--s2) 0; margin: 0;
   font: 600 var(--t2)/var(--l2) var(--sans); }
 .pg-newclaim label.para-pick { display: grid; grid-template-columns: auto minmax(0, 1fr);
-  gap: 0 var(--s3); margin: 0; padding: var(--s2) 0; border-top: 1px solid var(--line); }
+  gap: 0 var(--s3); margin: 0; padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .pg-newclaim label.para-pick input { grid-row: 1 / span 2; }
 .pg-newclaim p.act { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s4); margin: var(--s1) 0 0; }

@@ -1652,3 +1652,39 @@ def test_planted_g1_and_g2_rows_are_caught(tmp_path):
     assert sorted(_wrong(r, "Chat[1]/Messages[1]")) == ["direction", "party"]
     assert _wrong(r, "Call[1]") == ["party"]
     assert not r["i2"]["pass"]
+
+
+class _ReadTwice(Lava):
+    """A package as LEAPP writes it after reading every database twice, at its own path and
+    again through a rooted phone's Magisk mirror: every row of every table twice."""
+
+    def build(self) -> tuple[dict, bytes]:  # type: ignore[override]
+        saved = self.tables
+        self.tables = {k: rows * 2 for k, rows in saved.items()}
+        try:
+            manifest, data = super().build()
+        finally:
+            self.tables = saved
+        for entries in manifest["artifacts"].values():
+            for e in entries:
+                own = f"data/data/app/databases/{e['artifact_key']}.db"
+                e["source_path"] = f"{own}\nsbin/.magisk/mirror/{own}"
+        return manifest, data
+
+
+@pytest.mark.parametrize("build", [_android_edges, _android_apps])
+def test_a_package_read_twice_through_a_mirror_passes_with_each_record_once(tmp_path, build):
+    # The importer keeps one row of each set of copies and the plain side sets the same rows
+    # aside on its own reading (dump_lava.read_twice_copies), so I1 and I2 hold; the plain count
+    # of each table is its rows less the copies.
+    once = build()
+    twice = _ReadTwice(leapp=once.leapp)
+    twice.tables = once.tables
+    r = _leapp(tmp_path, twice)
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"] is True
+    tables = r["i1"]["phone_tables_by_locator"]["tables"]
+    read = [t for t in tables.values() if t["read"]]
+    assert read and all(t["read_twice_copies"] == t["rows"] for t in read)
+    counted = r["i1"]["tables"]["tables"]
+    assert all(t["pass"] for t in counted.values()), counted
