@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from core.audit._llm_json import prompt_body
 from core.claims.extract import CLAIMS_SCHEMA, LocalClaimExtractor
 from core.contracts import ClaimExtractor, ClaimStatus, ClaimType, GovDocParagraph
@@ -69,7 +71,7 @@ def test_whole_output_dropped_is_recorded():
 
 
 def test_duplicates_dropped_and_empty_paragraph_skipped():
-    item = {"text": "Claim.", "claim_type": "event", "span": "None of them"}
+    item = {"text": "None of them mention money.", "claim_type": "event", "span": "None of them"}
     ex, model = extractor({"claims": [item, item]})
     empty = PARA.model_copy(update={"id": "para:gd1:6", "text": "  "})
     assert len(ex.extract([PARA, empty])) == 1
@@ -103,3 +105,360 @@ def test_span_across_a_pdf_line_break_is_kept():
     assert not span_in("The package is in the message", para)  # words still exact
     assert not span_in("the package in the message", para)  # case still exact
     assert not span_in("   ", para)
+
+
+def test_claim_quoting_words_the_paragraph_did_not_write_is_dropped():
+    """Claude review on #305: v1.1 keeps a message's quoted words in its claim, so the quote is
+    checked like the span: a tidied quote is dropped, never stored."""
+    para = GovDocParagraph(
+        id="para:gd1:6",
+        govdoc_id="gd1",
+        page=1,
+        para_no=6,
+        label="6",
+        char_start=0,
+        char_end=80,
+        text='6. On March 5, 2026, PETROV wrote to REYES: "u got the\nstuff?" REYES didn’t answer.',
+    )
+    span = "PETROV wrote to REYES"
+    reply = {
+        "claims": [
+            {
+                "text": 'On March 5, 2026, PETROV wrote to REYES "u got the stuff?".',
+                "claim_type": "communication",
+                "span": span,
+            },
+            {
+                "text": 'On March 5, 2026, PETROV wrote to REYES "you got the stuff?".',
+                "claim_type": "communication",
+                "span": span,
+            },
+            {"text": "REYES didn't answer PETROV.", "claim_type": "absence", "span": "REYES"},
+        ]
+    }
+    ex, _ = extractor(reply)
+    reply["claims"].append(
+        {
+            "text": '"U got the stuff?" was written by PETROV.',
+            "claim_type": "communication",
+            "span": span,
+        }
+    )  # a claim opening on the quote capitalizes it: kept
+    kept = [c.text for c in ex.extract([para])]
+    assert kept == [
+        'On March 5, 2026, PETROV wrote to REYES "u got the stuff?".',
+        "REYES didn't answer PETROV.",
+        '"U got the stuff?" was written by PETROV.',
+    ]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+
+
+def test_a_claim_with_a_long_quote_is_kept():
+    words = "word " * 150  # about 750 characters, over v1.0's 600 limit
+    text = f'6. PETROV wrote to REYES: "{words.strip()}".'
+    para = GovDocParagraph(
+        id="para:gd1:7",
+        govdoc_id="gd1",
+        page=1,
+        para_no=7,
+        label="6",
+        char_start=0,
+        char_end=len(text),
+        text=text,
+    )
+    claim = f'PETROV wrote to REYES "{words.strip()}".'
+    ex, _ = extractor(
+        {
+            "claims": [
+                {"text": claim, "claim_type": "communication", "span": "PETROV wrote to REYES"}
+            ]
+        }
+    )
+    assert [c.text for c in ex.extract([para])] == [claim]
+
+
+# ---------------------------------------------------------------- Grok review of #305, round 1
+
+NAMED = GovDocParagraph(
+    id="para:gd1:7",
+    govdoc_id="gd1",
+    page=1,
+    para_no=7,
+    label="7",
+    char_start=0,
+    char_end=120,
+    text="7. On March 5, 2026, PETROV sent REYES a message from the Item 1 phone. At 9:05 p.m. "
+    'the subject wrote "ok" to the other phone.',
+)
+
+
+def _claims(*texts: str, span: str = "PETROV sent REYES a message") -> dict:
+    return {"claims": [{"text": t, "claim_type": "communication", "span": span} for t in texts]}
+
+
+def test_a_claim_naming_a_handle_file_or_sender_the_paragraph_never_wrote_is_dropped():
+    """An invented handle, app, file or sender passed extraction and Accept all (Grok round 1
+    on #305); each is dropped as "name not in paragraph". A faithful claim is kept."""
+    faithful = "On March 5, 2026, PETROV sent REYES a message from the Item 1 phone."
+    ex, _ = extractor(
+        _claims(
+            "On March 5, 2026, PETROV sent REYES a message from Item 1 on Signal from"
+            " @northstar_ops.",
+            "On March 5, 2026, PETROV sent REYES a message with the file dropbox_map.jpg.",
+            faithful,
+        )
+    )
+    assert [c.text for c in ex.extract([NAMED])] == [faithful]
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['@northstar_ops', 'Signal']",
+        "name not in paragraph: ['dropbox_map.jpg']",
+    ]
+
+
+def test_an_invented_sender_with_a_real_quote_and_time_is_dropped():
+    """The paragraph says only "the subject": a claim that names a sender is not the
+    affidavit's claim, even with the quote and time it really printed."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:8",
+            "text": '8. At 9:05 p.m. the subject wrote "ok" to the other phone.',
+        }
+    )
+    kept = 'At 9:05 p.m. the subject wrote "ok" to the other phone.'
+    ex, _ = extractor(_claims('REYES sent "ok" at 9:05 p.m.', kept, span="the subject wrote"))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert [d.reason for d in ex.drops] == ["name not in paragraph: ['REYES']"]
+
+
+def test_an_unclosed_or_single_quoted_invented_quote_is_dropped():
+    ex, _ = extractor(
+        _claims(
+            'PETROV sent REYES a message "meet me at the garage',
+            "PETROV sent REYES a message reading 'meet me at the garage'.",
+            "PETROV's message to REYES came from the Item 1 phone.",
+        )
+    )
+    kept = [c.text for c in ex.extract([NAMED])]
+    assert kept == ["PETROV's message to REYES came from the Item 1 phone."]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 2
+
+
+# ---------------------------------------------------------------- Grok review of #305, round 2
+
+
+def test_an_underscore_account_the_paragraph_never_wrote_is_dropped():
+    """Without an "@", an invented account ("northstar_ops", "dave_92") passed the name check
+    while the Accept all guard counted it as the claim's own anchor (Grok round 2 on #305)."""
+    from core.claims import guard
+
+    invented = "PETROV sent REYES a message from Item 1 using northstar_ops."
+    assert guard.names_no_record(invented, ClaimType.COMMUNICATION) is False  # an anchor
+    ex, _ = extractor(_claims(invented, "PETROV sent REYES a message using the account dave_92."))
+    assert ex.extract([NAMED]) == []
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['northstar_ops']",
+        "name not in paragraph: ['dave_92']",
+    ]
+
+
+def test_an_underscore_account_the_paragraph_wrote_is_kept():
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:9",
+            "text": "9. On March 5, 2026, PETROV sent REYES a message as northstar_ops.",
+        }
+    )
+    kept = "PETROV sent REYES a message as northstar_ops."
+    ex, _ = extractor(_claims(kept))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert ex.drops == []
+
+
+def test_names_in_any_script_and_inner_capitals_are_checked():
+    """A name that does not open with an ASCII capital ("Émile", "Иван") or has an inner
+    capital ("iMessage") was never checked (Grok round 2 on #305)."""
+    ex, _ = extractor(
+        _claims(
+            "Émile sent REYES a message from Item 1.",
+            "Иван sent REYES a message from Item 1.",
+            "PETROV sent REYES a message from Item 1 on iMessage.",
+            "Émile sent REYES a message at 9:05 p.m.",
+        )
+    )
+    assert ex.extract([NAMED]) == []
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['Émile']",
+        "name not in paragraph: ['Иван']",
+        "name not in paragraph: ['iMessage']",
+        "name not in paragraph: ['Émile']",
+    ]
+
+
+def test_names_written_in_the_paragraph_in_the_same_script_are_kept():
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:10",
+            "text": "10. On March 5, 2026, Émile sent Иван a message on iMessage"
+            " from ＰＥＴＲＯＶ's phone.",
+        }
+    )
+    kept = [
+        "Émile sent Иван a message on iMessage.",
+        "ÉMILE sent ИВАН a message from PETROV's phone.",  # case-folded; NFKC on both sides
+    ]
+    ex, _ = extractor(_claims(*kept, span="sent"))
+    assert [c.text for c in ex.extract([para])] == kept
+    assert ex.drops == []
+
+
+# ---------------------------------------------------------------- Claude duet review of #305
+
+
+def test_a_quote_that_is_only_part_of_a_word_is_dropped():
+    """A quote matched inside a longer word: "no" from "not now" reverses the meaning, and
+    "ok" from "okay" (Claude duet review on 05de8a4). Whole words of a longer quote are kept."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:11",
+            "text": '11. PETROV wrote "not now" and "okay" to REYES, then "u got the stuff?"',
+        }
+    )
+    kept = 'PETROV wrote "u got the" to REYES.'
+    ex, _ = extractor(
+        _claims(
+            'PETROV wrote "no" to REYES.',
+            'PETROV wrote "ok" to REYES.',
+            'PETROV wrote "kay" to REYES.',
+            kept,
+            span="PETROV wrote",
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3
+
+
+def test_a_quote_cut_from_a_contraction_is_dropped_and_contractions_are_checked():
+    """Claude duet review on 2fcb36a: "I can" from "I can’t" passed the whole-word check (an
+    apostrophe counted as a word edge), and a single-quoted span holding a contraction was
+    never checked. Both are dropped; faithful quotes with contractions are kept."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:12",
+            "text": "12. PETROV wrote \"I can’t get it tonight\" and 'I don’t have it now'"
+            " to REYES.",
+        }
+    )
+    kept = [
+        'PETROV wrote "I can’t get it" to REYES.',
+        "PETROV wrote 'I don’t have it now' to REYES.",
+        "PETROV wrote 'I don't have it' to REYES.",  # apostrophe style aside
+    ]
+    ex, _ = extractor(
+        _claims(
+            'PETROV wrote "I can" to REYES.',
+            'PETROV wrote "t get it" to REYES.',
+            "PETROV wrote 'I don’t get it' to REYES.",
+            *kept,
+            span="PETROV wrote",
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == kept
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * 3
+
+
+# ---------------------------------------------------------------- Claude duet review of 1c36772
+
+EDGES = NAMED.model_copy(
+    update={
+        "id": "para:gd1:13",
+        "text": '13. At 9:14 p.m. PETROV sent REYES a message from Phone B reading "the price is '
+        "non-negotiable, no-show means no deal, I can’t, well—known, 2023–24, and/or v2.1, "
+        'my_bad ok...yes, meet at the dock at 5:30, bring 1,000 and the 2.5 grams".',
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "negotiable",  # hyphen
+        "the price is non",
+        "show means no deal",
+        "I can",  # apostrophe
+        "t",
+        "known",  # em dash
+        "well",
+        "24",  # en dash
+        "or",  # slash
+        "or v2.1",
+        "v2",  # period between alphanumerics
+        "1",
+        "my",  # underscore
+        "bad",
+        "ok",  # an ellipsis with no space: one token
+        "yes",
+        "meet at the dock at 5",  # clock time, number, decimal (duet review on 18971f5)
+        "bring 1",
+        "the 2.",
+        "30, bring",
+    ],
+)
+def test_a_quote_joined_to_a_longer_word_on_either_side_is_dropped(quote):
+    """Token boundaries, not an edge list (Claude duet reviews on 1c36772 and 18971f5): the
+    paragraph is cut into tokens at white space only, and a quote must start and end at a
+    token's edges, so it is never cut from a word, time, number or contraction."""
+    ex, _ = extractor(_claims(f'PETROV sent REYES a message reading "{quote}" at 9:14 p.m.'))
+    assert ex.extract([EDGES]) == []
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "non-negotiable",
+        "no-show means no deal",
+        "I can’t",
+        "well—known",
+        "2023–24",
+        "and/or v2.1",
+        "my_bad",
+        "ok...yes",
+        "the price is non-negotiable",
+        "meet at the dock at 5:30",
+        "bring 1,000",
+        "meet at the dock at 5:30, bring 1,000",
+        "the 2.5 grams",
+    ],
+)
+def test_a_quote_of_whole_words_is_kept(quote):
+    claim = f'PETROV sent REYES a message reading "{quote}" at 9:14 p.m.'
+    ex, _ = extractor(_claims(claim))
+    assert [c.text for c in ex.extract([EDGES])] == [claim]
+    assert ex.drops == []
+
+
+def test_a_wrong_phone_letter_or_item_number_is_dropped():
+    """A one-letter label was never checked ("Phone C" against "Phone B"), and a label's
+    number is checked with its label (Claude duet review on 1c36772)."""
+    para = NAMED.model_copy(
+        update={
+            "id": "para:gd1:14",
+            "text": "14. At 9:14 p.m. PETROV sent REYES a message from Phone B and Item 1.",
+        }
+    )
+    kept = [
+        "PETROV sent REYES a message from Phone B at 9:14 p.m.",
+        "PETROV sent REYES a message from Item 1 at 9:14 p.m.",
+    ]
+    ex, _ = extractor(
+        _claims(
+            "PETROV sent REYES a message from Phone C at 9:14 p.m.",
+            "PETROV sent REYES a message from Item 2 at 9:14 p.m.",
+            *kept,
+        )
+    )
+    assert [c.text for c in ex.extract([para])] == kept
+    assert [d.reason for d in ex.drops] == [
+        "name not in paragraph: ['Phone C']",
+        "name not in paragraph: ['Item 2']",
+    ]

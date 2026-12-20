@@ -227,13 +227,13 @@ def test_a_lone_region_word_passes_only_when_every_window_is_in_that_zone():
 
     bare = "SUBJECT-1 wrote at 8:41 a.m. Eastern"
     eastern = {"tz:America/New_York"}
-    assert _weekday_zone_app_words(bare, bare, eastern) == []
-    assert _weekday_zone_app_words(bare, bare, {"tz:America/Chicago"}) == ["eastern"]
-    assert _weekday_zone_app_words(bare, bare, eastern | {"tz:America/Chicago"}) == ["eastern"]
-    assert _weekday_zone_app_words(bare, bare, set()) == ["eastern"]
+    assert _weekday_zone_app_words(bare, eastern) == []
+    assert _weekday_zone_app_words(bare, {"tz:America/Chicago"}) == ["eastern"]
+    assert _weekday_zone_app_words(bare, eastern | {"tz:America/Chicago"}) == ["eastern"]
+    assert _weekday_zone_app_words(bare, set()) == ["eastern"]
     # "standard", "daylight", "zone" and "local" name no one zone: always held
     local = "SUBJECT-1 wrote at 8:41 a.m. local"
-    assert _weekday_zone_app_words(local, local, eastern) == ["local"]
+    assert _weekday_zone_app_words(local, eastern) == ["local"]
 
 
 @pytest.mark.parametrize("claim_id", sorted(WEEKDAY_ROW))

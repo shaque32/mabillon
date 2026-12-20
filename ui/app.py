@@ -644,7 +644,9 @@ class App:
         if p == "/":
             return self._html(pages.overview(conn, page))
         if p == "/claims":
-            return self._html(pages.claims_queue(conn, page, self._next_step(conn)))
+            return self._html(
+                pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
+            )
         if p == "/claim":
             body = pages.claim_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")

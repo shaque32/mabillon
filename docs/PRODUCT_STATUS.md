@@ -4,16 +4,17 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-20 (status refresh after #335)
-- **main:** `3cae9a2` (merge of #335, 2026-12-20). Everything merged through #335 is covered.
+- **As of:** 2026-12-20 (status refresh after #305 and #340)
+- **main:** `4eb28b0` (merge of #340, 2026-12-20). Everything merged through #340 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
-  except the four constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
+  except the five constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
+  claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   `leapp` 0.3.3 (#337), count 1.4.1 (#334) and citation tracer 0.3.0 (#331). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refresh those of #335 (#328 adds a developer review skill
-  and #330 a design doc, neither with an entry; #331 records no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335 and #305 (#328 and #340 change a developer review
+  skill and #330 adds a design doc, none with an entry; #331 records no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
   section 12 rows 1, 2, 6 and 8.
@@ -107,7 +108,7 @@ or is only reported in a changelog entry or project record, it says so.
   stamp says "uncommitted changes not checked", as does an installed copy recorded clean (its
   files cannot be rechecked). A rules-only re-run also names the build its evidence came from.
   GitHub's own "Download ZIP" should fill `core/BUILD_COMMIT` in the same way; not checked.
-- **Signed prompts on main:** stance v1.1 (local model) and v1.2 for a cloud model only (`stance_cloud.md`: v1.1 plus the told-frame sentences, signed 2026-10-15, #93), reviewer v1.1, claims v1.0, assumptions v1.0,
+- **Signed prompts on main:** stance v1.1 (local model) and v1.2 for a cloud model only (`stance_cloud.md`: v1.1 plus the told-frame sentences, signed 2026-10-15, #93), reviewer v1.1, claims v1.1 (signed 2026-12-15: keeps each record's details in one claim, keeps qualifiers and scope, types a claim by its strongest part; unmeasured; #305), assumptions v1.0,
   testability agent v1.2 (`agent_testability.md`, signed 2026-11-04; v1.0 #159, v1.2 #211)
   (`core/audit/prompts/`). Stance v1.4 (`eval/probe/stance_v1_4_draft.md`, #182) is v1.1
   reordered for speed; it is not signed, and its Mac test led to no prompt change (#187).
@@ -408,7 +409,11 @@ identity or event-relative claim, precision 88-90%. Bars B1 and B3-B6 fail
 (baker/validation/claim-extraction/2026-12-15/RESULTS.md). Since #301, "Accept all" leaves
 communication and timing proposals with no quote, clock time, telephone number, account or file
 name for one-by-one decisions (`core/claims/guard.py`), and the Claims table shows each proposed
-claim's paragraph in a fold, open for those claims.
+claim's paragraph in a fold, open for those claims. Since #305 (claims.md v1.1, unmeasured: the
+check above was on v1.0), a proposed claim is dropped when a double-quoted span in it, or a single-quoted span of three
+or more words, is not in its paragraph as whole words ("quote not verbatim in paragraph") or when it writes a capitalized
+name, handle, email address or file name its paragraph does not ("name not in paragraph"), and
+the length limit is 1,500 characters (`core/claims/extract.py`).
 
 **Local 14B speed (one timed case01 run on 2026-12-07; the other figures are per call or projected)**
 - Measured 2026-10-09: 43.0 s per stance call (plain runtime), MacBook Air M4 24 GB.
@@ -694,16 +699,17 @@ Merged 2026-12-17 to 2026-12-19: status refreshes (#327, #333, #338, #339); loca
 key once for every case (#302); web interface guidelines review skill (#328); screen motion that
 explains a change (#329); sides doc (#330); citation tracer 0.3.0 (#331); LEAPP Samsung zone log
 (#337); rules 0.8.0 (#316); count 1.4.1 (#334).
-Merged 2026-12-20: rules 0.8.1, no untrue Rule 3c' sentence where rule 3c'' holds a claim (#335).
+Merged 2026-12-20: rules 0.8.1, no untrue Rule 3c' sentence where rule 3c'' holds a claim (#335);
+status refresh (#342); claim prompt v1.1 with quote and name checks (#305); web interface
+guidelines skill follow-ups (#340).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20: #289 (contracts and schema 0.10.0),
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check 1.3.0 and 1.4.0,
-LEAPP 0.4.0), #305 (claim prompt v1.1), #308 (absence, count and caller fixes), #336
-(LEAPP zone sources), #340 (web interface guidelines skill follow-ups, developer tooling); drafts
+LEAPP 0.4.0), #308 (absence, count and caller fixes), #336 (LEAPP zone sources); drafts
 #203 (site), #240 (per-claim guidance), #241 (hosted
-agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4); Dependabot
+agent bench, eval only), #244 (plan C model server pieces), #323 (phone number forms), #341 (LEAPP 0.3.4), #344 (find a claim, previous and next claim); Dependabot
 #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
