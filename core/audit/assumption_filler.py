@@ -2697,9 +2697,14 @@ def _plain_lead(lead: str, range_words: str) -> bool:
 # and the passive shape right after the quote ("... "..." to SUBJECT-2 was sent at")
 _SEND_SAY_WORD_RE = re.compile(
     r"\b(?:wrote|sent|texted|messaged|received|replied|responded|answered|told|asked|said"
-    r"|stated|reacted|read|reads|reading|stating|asking|saying|writing|sending|writes|sends"
+    r"|stated|reacted|stating|asking|saying|writing|sending|writes|sends"
     r"|texts|messages|replies|replying|responds|responding|answers|answering|says|states|asks"
-    r"|tells|telling|reacts|reacting|receives|receiving|texting|messaging)\b",
+    r"|tells|telling|reacts|reacting|receives|receiving|texting|messaging)\b"
+    # "read" is a say word only right after a message noun, or its "to/from X" ("a text
+    # message reading", "an iMessage to SUBJECT-4 reading"): after a person or "was" it is a
+    # read receipt, an act after the sending (overseer probe run 7 on 0b88c3d)
+    r"|\b(?:text|message|sms|imessage|e-?mail|dm|note|post|reply)s?"
+    r"(?:\s+(?:to|from)\s+[^,;:.\"\u201c]{1,40}?)?,?\s+(?:read|reads|reading)\b",
     re.IGNORECASE,
 )
 _PASSIVE_SEND_AFTER_RE = re.compile(

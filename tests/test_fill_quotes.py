@@ -1790,6 +1790,10 @@ def test_a_plain_first_clause_keeps_its_time_beside_a_second_act(text, at):
         'At 4:00 p.m., PETROV unsent "sure".',
         # an upload's caption: no send or say word governs the quote (was kept before #303)
         'At 4:00 p.m., the message got uploaded with the caption "sure".',
+        # "read" after a person or "was" is a read receipt, not the sending (run 7)
+        'At 4:00 p.m., PETROV read "sure".',
+        'At 4:00 p.m., PETROV read REYES\'s text "sure".',
+        'At 4:00 p.m., PETROV was reading "sure".',
     ],
 )
 def test_a_quote_no_send_or_say_word_governs_keeps_no_time_in_a_one_act_claim(text):
@@ -1807,6 +1811,12 @@ def test_a_quote_no_send_or_say_word_governs_keeps_no_time_in_a_one_act_claim(te
         ('At 4:00 p.m., REYES told PETROV on Viber, "sure".', "At 4:00 p.m."),
         ('At 4:00 p.m., REYES asked on TikTok: "sure".', "At 4:00 p.m."),
         ('REYES\'s WhatsApp message "sure" was sent at 4:00 p.m.', "at 4:00 p.m."),
+        ('A text reading "sure" was sent at 4:00 p.m.', "at 4:00 p.m."),
+        (
+            "At 4:00 p.m., PETROV used the TARGET PHONE to send an iMessage to REYES reading,"
+            ' "sure".',
+            "At 4:00 p.m.",
+        ),
         ('On May 2, 2023, REYES\'s message "sure" to PETROV was sent at 4:00 p.m.', "at 4:00 p.m."),
     ],
 )

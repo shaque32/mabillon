@@ -29,14 +29,16 @@
   were on main too (validation overseer probe run 5 on ac8595b). In a claim of one act, a
   quoted row keeps a clock time only when a send or say word governs the quote, in one of two
   shapes, which are the whole rule: a word from a closed list (wrote, sent, texted, told,
-  asked, replied, reacted, read, reading, asking, stating and their other tense forms) in the
-  quote's own clause before it ("SUBJECT-1 wrote to SUBJECT-2 on WhatsApp, "..."", "a text
+  asked, replied, reacted, asking, stating and their other tense forms; "read" or "reading"
+  only right after a message noun or its "to/from X", since after a person or "was" it is a
+  read receipt) in the quote's own clause before it ("SUBJECT-1 wrote to SUBJECT-2 on WhatsApp, "..."", "a text
   message reading, "...""; a comma-set phrase that "despite", "with", "after" or another
   subordinating word opens is a clause of its own, an appositive is not); or the quote
   directly followed by "was" or "were" and "sent", "received" or "written" ("SUBJECT-1's
   WhatsApp message "..." was sent at"). "after his "sure"", "called REYES about "sure"",
   "despite "sure"", "did not write", "deleted the text", "drafted", "would send", "resent",
-  "unsent" and an upload's caption keep no time (overseer probe run 6 on 6f81660). Only a plain main clause keeps the
+  "unsent", an upload's caption and "PETROV read "..."" keep no time (overseer probe runs 6
+  and 7 on 6f81660 and 0b88c3d). Only a plain main clause keeps the
   time: between the set-off clause's comma and the quote, a subject (a name the case's records
   give, as the claim writes it, with or without "the": a person the expert created or their
   alias, or a phone's name, `_names_written`; a pronoun; or "the" and a role word such as
@@ -96,9 +98,13 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b and 6f81660: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660 and 0b88c3d: no change, 0 false; `make
   eval` the same.
-- Open: the second one-act shape ("... "..." was sent at") was read off the replay's own
+- Open: in a claim of one act, a quote governed by another act than sending (telling about,
+  opening, deleting, screenshotting) can still take the claim's clock time when a send or say
+  word stands before it ('PETROV told REYES about the text "..."', 'PETROV opened the chat
+  where REYES wrote "..."'). On main too; 0 of 663 replay claims. Post-v6 item. The second
+  one-act shape ("... "..." was sent at") was read off the replay's own
   claims (a13 D125, ios15 B38), which the first shape alone lost. Two replay claims change
   tier only, no verdict: a13 D147 ('The GroupMe conversation that "X" opened with "..."',
   no send word) and v5 V006 ('that read, in part, "..."', where "in part" is read as its own
