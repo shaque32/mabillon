@@ -667,7 +667,8 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "attention",
         "{n} {be} from a table LEAPP read from one database under two paths that name the same "
         "file, but its rows are not each held that many times, so no copy was set aside and "
-        "any of them may be one; a count over {them} is inconclusive.",
+        "any of them may be one; a count of messages over {them} is inconclusive, and a call "
+        "count is held open when two calls fall within a minute, as a copy and its row do.",
     ),
     "may_be_several_messages": (
         "attention",

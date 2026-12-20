@@ -106,6 +106,7 @@ from core.encryption import open_input
 from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
+    MAX_LISTED,
     Coverage,
     Party,
     RecordKind,
@@ -2729,15 +2730,17 @@ class LeappImporter:
                     # every skipped Google Messages message: its locator, its part rows (LAVA
                     # rowids), the SMS or MMS it matched and how many seconds apart
                     "google_messages_skipped": lava.dropped,
-                    # each read table whose listed paths name one file twice: every copy set
-                    # aside (its row -> the row kept), and how many rows were unsure
+                    # each read table whose listed paths name one file twice: how many copies
+                    # were set aside, the first MAX_LISTED of them (its row -> the row kept),
+                    # and how many rows were unsure (capped: duet review on #341)
                     "rows_read_twice": [
                         {
                             "table": t,
                             "times": rt.times,
+                            "copies_set_aside": len(rt.copies),
                             "copies": {
                                 f"{t}/rowid={c}": f"{t}/rowid={k}"
-                                for c, k in sorted(rt.copies.items())
+                                for c, k in sorted(rt.copies.items())[:MAX_LISTED]
                             },
                             "unsure": len(rt.unsure),
                         }

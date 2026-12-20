@@ -8,8 +8,10 @@
   aside (`rows_skipped` `same_database_read_twice`, on the attention line; copy -> kept row in
   `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from
   that table (any row, since a copy may differ in a value not compared as a path) is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
-  so a count over it is inconclusive (a message built from several rows is flagged when any of
-  them is). Why: on main such a package's SMS (and any table keyed by
+  so a message count over it is inconclusive (a message built from several rows is flagged when
+  any of them is); a call count stays open through the count check's 60-second twin rule, which
+  a copy and its row always meet. `leapp.rows_read_twice` lists the first 50 copies per table
+  and counts them all (`copies_set_aside`; duet note on e772055). Why: on main such a package's SMS (and any table keyed by
   a message id) stops the import on a repeated id, its MMS parts are joined twice into one text,
   and its calls and other row-keyed records are stored twice. Calls were already held open by
   the count check's 60-second twin rule, and texted messages by its look-alike rule, but a
