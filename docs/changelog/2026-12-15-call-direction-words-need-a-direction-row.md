@@ -134,6 +134,14 @@
     core event there; a quote beside a row that reads a quote is read as before. Five
     wordings end to end on case03 (each failing on dc4c5a6); the BETWEEN, SPOKE and FREE
     controls still pass. Free replay (663 claims) against dc4c5a6: no change.
+  - Each quoted span is read apart (Claude duet on 3ef246f): a row that reads part of a quote
+    leaves the rest unread, so '... spoke by phone at about 11:40 p.m., "ORLOV called DIAZ.
+    same. bring them thurs"' beside a sender row reading "same. bring them thurs" keeps a core
+    event (it was SUPPORTED, on main too). Every case-folded occurrence of a row's quoted
+    words is blanked inside each span; any letter or digit left is a quoted phrase no row
+    reads. A quote that is exactly a row's words reads as before. Four wordings end to end on
+    case03 (each failing on 3ef246f) and a whole-quote control that stays SUPPORTED. Free
+    replay (663 claims) against 3ef246f: no change.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -265,7 +273,8 @@
   code-checked only in one of a closed list of direction-free sentence shapes
   (`_DIRECTION_FREE_SHAPES_RE`), and any other sentence keeps a core event; only a closed list
   of direction-free words may stand there (`_CALL_FREE_WORDS`), a word beside a side must be a
-  neutral link, and quoted words keep a core event unless a row reads a quote; in every claim, a length unit with no number, a bare "second" and a span word
-  (until, through, since) outside the kept window are words no check reads". In "Merge gate (model-free, `make eval`)",
-  after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
+  neutral link, and quoted words a row does not read keep a core event; in every claim, a
+  length unit with no number, a bare "second" and a span word (until, through, since) outside
+  the kept window are words no check reads". In "Merge gate (model-free, `make eval`)", after
+  the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
   with no expert, report only (not gated); 0 false supported in each."

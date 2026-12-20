@@ -39,7 +39,7 @@
     Account (`ui/css/help.py`): sections are cards, the on-page links are pills.
   - Phone (390 px): no page scrolls sideways, also with every fold open on Timeline and Gaps
     (the settings fold used to push the page to 480 px).
-- Where: branch claude/project-thread-btye3y (PR #350)
+- Where: main (#350, merged 2026-12-20)
 - Verified: 2026-12-20, cloud container (Linux, Python 3.12). `ruff check .` and
   `ruff format --check .` pass. Whole suite without `tests/test_encryption.py`, run once:
   7,113 passed, 17 skipped, 1 expected failure, 31 failed: the container's 28 (22 need

@@ -217,6 +217,18 @@ QUOTED = {
     "QUOTED_FROM": f'ORLOV and DIAZ spoke by phone {_AT}, "from ORLOV".',
 }
 
+# Claude duet on 3ef246f: a quote row that reads only part of a quote leaves the rest unread
+DIAZ_SMS = "same. bring them thurs"
+BOTH_AND_SENDER = [*BOTH, _row("sender", people=["DIAZ"], phones=["Item 1"],
+                               quoted_text=DIAZ_SMS)]  # fmt: skip
+PART_QUOTED = {
+    "PART_CALLED": f'ORLOV and DIAZ spoke by phone {_AT}, "ORLOV called DIAZ. {DIAZ_SMS}".',
+    "PART_HIS_CALL": f'ORLOV and DIAZ spoke by phone {_AT}, "his call, {DIAZ_SMS}".',
+    "PART_FROM": f'ORLOV and DIAZ spoke by phone {_AT}, "from ORLOV: {DIAZ_SMS}".',
+    "PART_POSSESSIVE": f'ORLOV and DIAZ spoke by phone {_AT}, "ORLOV\'s call; {DIAZ_SMS}".',
+}
+WHOLE_QUOTED = f'ORLOV and DIAZ spoke by phone {_AT}, "{DIAZ_SMS}".'
+
 
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
@@ -239,6 +251,8 @@ def case03(tmp_path_factory):
         **FREE,
         **SHAPE,
         **QUOTED,
+        **PART_QUOTED,
+        "WHOLE_QUOTED": WHOLE_QUOTED,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -341,6 +355,19 @@ def test_quoted_words_beside_a_call_row_alone_hold_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(PART_QUOTED))
+def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03):
+    made, _, decision = _audit(case03, "WHOLE_QUOTED", BOTH_AND_SENDER)
+    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
+    assert decision.verdict is Verdict.SUPPORTED
 
 
 def test_the_direction_free_shapes_are_a_closed_list():

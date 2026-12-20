@@ -5520,6 +5520,7 @@ class LocalAssumptionFiller:
         devices: Collection[str] | None = None,
         tested_lengths: Collection[tuple[int, int]] = (),
         read_zones: Collection[str] = (),
+        read_quotes: Collection[str] = (),
     ) -> list[str]:
         """The words of a claim, outside quoted words, that no check reads (`plain_tokens`):
         what is left once code blanks the persons, phones, numbers, handles, account names and
@@ -5594,6 +5595,7 @@ class LocalAssumptionFiller:
                 expected=expected,
                 devices=devices,
                 tested_lengths=tested_lengths,
+                read_quotes=read_quotes,
             ):
                 cut += found
         extra: list[str] = []
@@ -5966,10 +5968,19 @@ class LocalAssumptionFiller:
         )
         unshaped = quoted = False
         if "call" in tests and "direction" not in tests:
-            # quoted words are blanked before either list reads the claim: beside call rows
-            # with no row that reads a quote, they are a part no check reads ('ORLOV had a call
-            # with DIAZ at 11:40 p.m., "his call"', Claude duet on dc4c5a6)
-            quoted = "quote" not in tests and bool(_QUOTE_SPAN_RE.search(_flat(_nfc(text))))
+            # quoted words are blanked before either list reads the claim: beside call rows,
+            # a quote's words no row reads are a part no check reads ('ORLOV had a call with
+            # DIAZ at 11:40 p.m., "his call"', Claude duet on dc4c5a6). Each quoted span is read
+            # apart: a row that reads part of it leaves the rest unread ('"ORLOV called DIAZ.
+            # same. bring them thurs"' beside a row reading "same. bring them thurs", Claude
+            # duet on 3ef246f).
+            read = [q.casefold() for q in (x.strip() for x in read_quotes) if q]
+            for m in _QUOTE_SPAN_RE.finditer(_flat(_nfc(text))):
+                left = m.group().casefold()
+                for q in read:
+                    left = left.replace(q, " ")
+                if re.search(r"[^\W_]", left):
+                    quoted = True
             # the whole sentence, read as a shape: one of a closed list, or held
             # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
             typed = [
@@ -7915,8 +7926,6 @@ class LocalAssumptionFiller:
             # "messaged each other": a message from each side, read only by a count that sets
             # each_way; a total between the two may all be one side's (CodeRabbit on #265)
             tests.add("both_ways")
-        if any(p.params.get("quoted_text") for p in core):
-            tests.add("quote")  # a row that reads a quote (Claude duet on dc4c5a6, #312)
         if any(p.params.get("duration_s") for p in core):
             tests.add("length")
         if any(p.template_id == "contact_entry" for p in core):
@@ -7970,6 +7979,8 @@ class LocalAssumptionFiller:
             # the core windows' own words: a zone the claim writes is read only where one of
             # them reads it (Claude duet on 1af1b61, #332)
             read_zones=[w.raw for p in core if (w := p.params.get("window")) is not None and w.raw],
+            # the words each quote row reads (Claude duet on 3ef246f, #312)
+            read_quotes=[str(q) for p in core if (q := p.params.get("quoted_text"))],
         )
         if not words and any(p.template_id not in WHOLE_APP_TEMPLATES for p in core):
             # "wrote on Telegram and Viber": a row searched on both apps finds the message on

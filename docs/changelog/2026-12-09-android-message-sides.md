@@ -29,7 +29,7 @@
   have words on the coverage page (`core/ingest/coverage.py`) (Claude review and Grok review on
   fcdd721 and 82d1cbb). No verdict rule,
   prompt, contract or schema changed.
-- Where: PR #307 (branch claude/project-thread-6j97yb)
+- Where: main (#307, merged 2026-12-20)
 - Verified: new tests in tests/checks/test_unit.py (a received LEAPP phone message with no
   receiver fails the time check on its time, and the same row on another importer's source stays
   open; another sender's row stays out; a row of unknown direction stays open; one party's row
@@ -97,7 +97,4 @@
   accounts until it is re-imported.
 - Affects: capabilities (more Android message claims tested); no privacy, performance or
   customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the LEAPP
-  importer to 0.4.2; in the checks row (section 6), add "the time check reads a received
-  Android message (LEAPP) with no stored receiver as to the phone's owner by the device_owner
-  stipulation".
+- Status doc: applied 2026-12-20
