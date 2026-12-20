@@ -366,6 +366,149 @@ def test_a_wider_app_named_by_a_narrower_word_refuses(conn):
         _refused(conn, claim, prop)
 
 
+def _native_with_services(conn: sqlite3.Connection) -> None:
+    """The phone's SMS app made iOS "Native Messages", which holds iMessage and SMS together,
+    with every message stored as SMS but one iMessage with someone else (LEAPP 0.4.0,
+    contracts and schema 0.10.0)."""
+    conn.executescript(
+        "UPDATE threads SET app = 'Native Messages' WHERE app = 'SMS';"
+        "UPDATE accounts SET app = 'Native Messages' WHERE app = 'SMS';"
+        "INSERT INTO message_services SELECT m.id, 'sms', 'SMS' FROM messages m"
+        " JOIN threads t ON t.id = m.thread_id WHERE t.app = 'Native Messages';"
+        "UPDATE message_services SET service = 'imessage', raw = 'iMessage' WHERE message_id ="
+        " (SELECT s.message_id FROM message_services s JOIN messages m ON m.id = s.message_id"
+        " WHERE m.sender_account_id NOT LIKE '%0144' ORDER BY s.message_id LIMIT 1);"
+    )
+
+
+EARLY_MARCH = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-03-11T00:00")
+
+
+@pytest.mark.parametrize(
+    ("word", "service", "outcome"),
+    [("iMessages", "imessage", CheckOutcome.PASS), ("SMS", "sms", CheckOutcome.INCONCLUSIVE)],
+)
+def test_an_absence_on_one_stored_service_reads_that_service(conn, word, service, outcome):
+    # The phone texted (212) 555-0144 by SMS in early March, never by iMessage. With the
+    # service stored per message, "no iMessages" reads the iMessage rows alone and passes; the
+    # texts iOS stored as "SMS" may be MMS, so "no SMS" is held open on them, never failed
+    # (Grok review on #289); the other service never counts.
+    _native_with_services(conn)
+    full_extraction(conn)
+    claim = (
+        f"The TARGET PHONE did not exchange any {word} with (212) 555-0144 between March 1 and"
+        " March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), filler = build(conn, claim, prop)
+    assert a.params.channels == (service,), filler.drops
+    r = run(conn, a)
+    assert r.outcome is outcome, text(r)
+
+
+@pytest.mark.parametrize(
+    ("claim", "app"),
+    [
+        (
+            'The TARGET PHONE did not exchange any "urgent" iMessages with (212) 555-0144'
+            " between March 1 and March 10, 2026.",
+            "Native Messages",
+        ),
+        (
+            'There was no "urgent" contact between the TARGET PHONE and (212) 555-0144 between'
+            " March 1 and March 10, 2026.",
+            "SMS",
+        ),
+    ],
+)
+def test_quoted_words_in_an_absence_are_refused(conn, claim, app):
+    # A quoted word narrows the scope (a topic, a kind) and was read as blank, so the absence
+    # check would fail on any message between the sides (CodeRabbit on #289).
+    if app == "Native Messages":
+        _native_with_services(conn)
+    prop = P(accounts=[acc("(212) 555-0144", app)], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    reasons = _refused(conn, claim, prop)
+    assert any("quotes words" in r for r in reasons), reasons
+
+
+def test_quoted_words_in_a_service_absence_are_refused_with_both_sides_given(conn):
+    # The model gives both sides, so code reads none, but the quoted word still narrows the
+    # iMessages the check would read in full (CodeRabbit on #289); without it, it is filled.
+    _native_with_services(conn)
+    window = W("between March 1 and March 10, 2026", "2026-03-01T00:00", "2026-03-11T00:00")
+    prop = P(people=["REYES"], accounts=[acc("(212) 555-0144", "Native Messages")],
+             phones=["TARGET PHONE"], window=window)  # fmt: skip
+    plain = (
+        "On the TARGET PHONE, REYES did not exchange any iMessages with (212) 555-0144 between"
+        " March 1 and March 10, 2026."
+    )
+    (a,), filler = build(conn, plain, prop)
+    assert a.params.channels == ("imessage",), filler.drops
+    quoted = plain.replace("any iMessages", 'any "urgent" iMessages')
+    reasons = _refused(conn, quoted, prop)
+    assert any("quotes words" in r for r in reasons), reasons
+
+
+def test_a_second_period_after_throughout_is_refused(conn):
+    # "as well as throughout the following month" is a second range the one window misses
+    # (CodeRabbit on #289)
+    _native_with_services(conn)
+    prop = P(people=["REYES"], accounts=[acc("(212) 555-0144", "Native Messages")],
+             phones=["TARGET PHONE"],
+             window=W("on March 7, 2026", "2026-03-07T00:00", "2026-03-08T00:00"))  # fmt: skip
+    claim = (
+        "On the TARGET PHONE, REYES did not exchange any iMessages with (212) 555-0144 on"
+        " March 7, 2026, as well as throughout the following month."
+    )
+    assert _refused(conn, claim, prop)
+
+
+@pytest.mark.parametrize(
+    ("words", "refused"),
+    [
+        ("any iMessages", None),
+        ('any "urgent" iMessages', "quotes words"),
+        ("any iMessages about the car", "says more than plain contact"),
+    ],
+)
+def test_a_service_absence_with_no_app_given_reads_only_plain_words(conn, words, refused):
+    # Both people given and no app: code puts the row on the iMessage service, and a quote or
+    # a topic is a scope the absence check cannot keep (Claude review on #289). Before the
+    # service was read, the app holding both services refused all three.
+    _native_with_services(conn)
+    prop = P(people=["REYES", "PETROV"], phones=["TARGET PHONE"], window=EARLY_MARCH)
+    claim = (
+        f"On the TARGET PHONE, REYES did not exchange {words} with PETROV between March 1 and"
+        " March 10, 2026."
+    )
+    if refused is None:
+        (a,), filler = build(conn, claim, prop)
+        assert a.params.channels == ("imessage",), filler.drops
+    else:
+        reasons = _refused(conn, claim, prop)
+        assert any(refused in r for r in reasons), reasons
+
+
+def test_a_message_whose_service_is_not_stored_holds_the_absence_open(conn):
+    # A message with the party whose service the source did not give may be an iMessage:
+    # never taken as absent.
+    _native_with_services(conn)
+    full_extraction(conn)
+    conn.execute("DELETE FROM message_services WHERE message_id = 'msg:item1:Chats!243'")
+    claim = (
+        "The TARGET PHONE did not exchange any iMessages with (212) 555-0144 between March 1"
+        " and March 10, 2026."
+    )
+    prop = P(accounts=[acc("(212) 555-0144", "Native Messages")], phones=["TARGET PHONE"],
+             window=EARLY_MARCH)  # fmt: skip
+    (a,), _ = build(conn, claim, prop)
+    r = run(conn, a)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
+    assert "msg:item1:Chats!243" in r.detail
+
+
 # ---------------------------------------------------------------- readings that do not change
 
 

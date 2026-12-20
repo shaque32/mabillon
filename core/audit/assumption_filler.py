@@ -137,6 +137,7 @@ from core.audit.assumptions import (
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SERVICE_CHANNELS,
     Account,
     CaseData,
     Key,
@@ -243,6 +244,11 @@ MAX_PROPOSALS = 8
 #      stored row it names (its first page part): one part alone could hold another date's
 #      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
 #      claim's "May 7" was read in 2025 (Grok round 1 on #300).
+#  20: a claim that writes only "iMessage" or only "SMS" for a phone's own messages reads, on
+#      an app that holds both (iOS "Native Messages"), the service the case stores per message
+#      (contracts and schema 0.10.0) instead of the whole app: no expert-only event for the
+#      word, and a count or an absence on that service alone. "Texted", "a text message" or a
+#      service the case does not store keep the old reading.
 #  21: an "after" or "before" clause with its own subject and past verb ('after SUBJECT-2
 #      requested a ride', '17 minutes after SUBJECT-2 left the group') is a second act, so a
 #      row with no quote keeps no clock time; a quote in the main clause around one such
@@ -3109,9 +3115,11 @@ _MORE_RELATIVE_DAY_RE = re.compile(
 )
 # a joining word, then at most a few filler words, right before a relative day: "or the
 # following day", "and again the day after", "as well as on the next day"
+# ("as well as throughout the following month": CodeRabbit on #289)
 _JOINED_BEFORE_RE = re.compile(
     r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
-    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even|the))*,?\s+$",
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|throughout|over|across|within|for|"
+    r"all|to|from|or|even|the))*,?\s+$",
     re.IGNORECASE,
 )
 # a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
@@ -3570,7 +3578,7 @@ _EXCEPT_RE = re.compile(
 )
 
 
-_COUNT_NOUNS = r"(?:messages?|texts?|calls?|times|emails?|chats?)"
+_COUNT_NOUNS = r"(?:messages?|imessages?|texts?|calls?|times|emails?|chats?)"  # iMessages: #289
 _APPROX = ("about", "approximately", "around", "roughly", "nearly", "almost", "some", "over",
            "more than", "fewer than", "less than", "under")  # fmt: skip
 
@@ -4863,6 +4871,16 @@ _SIDE_LATER_RE = re.compile(
 # A phone's own messages app written by the word that names it (never "texted" or "a text"):
 # "on Telegram and SMS" names two apps (CodeRabbit on #265).
 _PHONE_APP_WORD_RE = re.compile(r"(?i)\b(?:sms|mms|rcs|i-?messages?)\b")
+# The kinds of a phone's own messages ("iMessage", "SMS") an import may store per message
+# (contracts and schema 0.10.0, message_services). On an app that holds several (WIDER_APPS), a
+# row for a claim that names only these reads the service itself, as a channel the checks
+# admit (core/audit/checks/_common.py, SERVICE_CHANNELS), when the case stores it there.
+_SERVICE_KINDS = frozenset({"imessage", "sms"})
+# The words of an absence on those services that are plain ("did not exchange any iMessages
+# with X"): the service's words, and "exchange", either way, as the absence check reads it.
+_SERVICE_ABSENCE_WORDS = frozenset(
+    "imessage imessages sms exchange exchanged exchanging exchanges".split()
+)
 
 
 def _named_in(noun: str, words: list[str]) -> bool:
@@ -5202,6 +5220,7 @@ class LocalAssumptionFiller:
         self.drops: list[FillerDrop] = []
         self._case_events: list[case_events.CaseEvent] | None = None
         self._data: CaseData | None = None
+        self._services_on: dict[str, frozenset[str]] = {}
 
     # -- case vocabulary, read once
 
@@ -6081,7 +6100,21 @@ class LocalAssumptionFiller:
             params["handles"] = handles  # the checks resolve them from the data
         if account_ids:
             params["account_ids"] = sorted(account_ids)
-        if tpl.id in WHOLE_APP_TEMPLATES:
+        if tpl.id in WHOLE_APP_TEMPLATES and (
+            swap := self._as_services(
+                claim.text,
+                params.get("channels")
+                or sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower),
+            )
+        ):
+            # "175 iMessages from X" on an app that holds iMessage and SMS together: the count
+            # reads the iMessage service the case stores there (`_service_scope`). With no
+            # channel given, an account on such an app is searched on the services alone, not
+            # on every app (which would count or fail on the SMS beside them).
+            params["channels"] = (
+                swap if params.get("channels") else [c for c in swap if c in _SERVICE_KINDS]
+            )
+        elif tpl.id in WHOLE_APP_TEMPLATES:
             # However an account was found, on an app that holds more than the claim's word
             # names a count would count, and an absence fail on, messages it does not name.
             for app in sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower):
@@ -6187,6 +6220,15 @@ class LocalAssumptionFiller:
                 raise Reject("the duration's words are not written in the claim")
             params["duration_s"] = duration_range(p.duration.as_written, claim.text)
 
+        if (
+            tpl.id == "no_contact"
+            and set(params.get("channels") or ()) & SERVICE_CHANNELS
+            and _unquoted(_nfc(claim.text)) != _nfc(claim.text)
+        ):
+            # 'no "urgent" iMessages with X', both sides given: the quoted words narrow the
+            # service's messages, which the absence check reads every one of (CodeRabbit on
+            # #289; `_absence_parties` refuses it when code reads the sides)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         if tpl.id == "no_contact" and not (params.get("person_ids") or account_ids or handles):
             # "The TARGET PHONE never communicated with (919) 555-0142": the model named the
             # phone but no party; code reads both from the claim (validation ruling R5).
@@ -6800,6 +6842,14 @@ class LocalAssumptionFiller:
         # "wrote on his second line" names no Line: a code-made row is never bound to a plain
         # word, as `_bind_named_app` binds none (CodeRabbit on #265)
         named = self._scope_apps(self._named_apps(unphoned), _HANDLE_RE.sub(" ", words))
+        if (
+            named
+            and all(a.strip().casefold() in WIDER_APPS for a in named)
+            and (services := self._service_scope(_HANDLE_RE.sub(" ", words)))
+        ):
+            # "sent an iMessage" names the service the case stores on the app that holds
+            # iMessage and SMS together, not the whole app (`_service_scope`)
+            return services
         if _PHONE_APP_WORD_RE.search(_HANDLE_RE.sub(" ", words)) and not named:
             # "PETROV wrote an SMS" ("on his second line" too, on a case with Line): the kinds
             # the words name, as `_claim_scope` binds them, never the iMessage store beside it,
@@ -7103,13 +7153,85 @@ class LocalAssumptionFiller:
         """The case's apps of a phone's own messages that the words name by kind ("SMS",
         "MMS", "RCS", "iMessage"), each kind apart, and an app that holds several kinds
         ("Native Messages", WIDER_APPS), where the expert-only event then reads which kind a
-        row was (`_add_unread_event`)."""
+        row was (`_add_unread_event`). Such an app is read as the services the words name
+        instead ("imessage"), when the case stores them there (`_service_scope`)."""
         kinds = {_phone_kind(w) for w in _PHONE_APP_WORD_RE.findall(bare)}
-        return [
-            a
-            for a in self._phone_message_apps()
-            if a.strip().casefold() in WIDER_APPS or _phone_kind(a.strip()) in kinds
-        ]
+        services = self._service_scope(bare)
+        out: list[str] = []
+        for a in self._phone_message_apps():
+            if a.strip().casefold() in WIDER_APPS:
+                out += services or [a]
+            elif _phone_kind(a.strip()) in kinds:
+                out.append(a)
+        return list(dict.fromkeys(out))
+
+    def _stored_services(self, app: str) -> frozenset[str]:
+        """The services the case stores for messages on the app (contracts and schema 0.10.0,
+        message_services); none in a case made before that table."""
+        if app not in self._services_on:
+            if self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_services'"
+            ).fetchone():
+                rows = self.conn.execute(
+                    "SELECT DISTINCT s.service FROM message_services s JOIN messages m"
+                    " ON m.id = s.message_id JOIN threads t ON t.id = m.thread_id"
+                    " WHERE t.app = ?",
+                    (app,),
+                )
+                self._services_on[app] = frozenset(r[0] for r in rows)
+            else:
+                self._services_on[app] = frozenset()
+        return self._services_on[app]
+
+    def _service_scope(self, bare: str) -> list[str] | None:
+        """The services ("imessage", "sms") a claim's words name, which its rows on an app that
+        holds several (iOS "Native Messages", WIDER_APPS) read instead of the whole app: only
+        when every word it writes for a phone's own messages names one of `_SERVICE_KINDS`
+        ("sent an iMessage", "an SMS"; never "texted" or "a text message", which may be
+        either), no other word for that app is written, and the case stores each service on
+        every such app (contracts and schema 0.10.0). A message whose service the source did not
+        give is then never taken as found, and holds a count or an absence open
+        (core/audit/checks/_common.py, `channel_maybe`). None otherwise: the app's own reading
+        stands (an expert-only event, or no count or absence). `bare` is the claim with its
+        quotes, handles, addresses and phone names blanked."""
+        kinds = {_phone_kind(w) for w in _PHONE_APP_WORD_RE.findall(bare)}
+        if not kinds or not kinds <= _SERVICE_KINDS:
+            return None
+        if any(_phone_kind(m.group(0)) not in kinds for m in _TEXT_MESSAGE_RE.finditer(bare)):
+            return None  # "texted", "a text message": either service
+        wider = [a for a in self._phone_message_apps() if a.strip().casefold() in WIDER_APPS]
+        if not wider:
+            return None
+        for app in wider:
+            said = [
+                w
+                for w in APP_ALIASES.get(app.strip().casefold(), ())
+                if _has_alias(bare, w) and _phone_kind(w) not in kinds
+            ]
+            if said or not kinds <= self._stored_services(app):
+                return None
+        return sorted(kinds)
+
+    def _service_bare(self, claim_text: str) -> str:
+        """The claim as `_service_scope` reads it."""
+        text = self._without_phone_names(_nfc(claim_text))
+        return _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", _unquoted(text)))
+
+    def _as_services(self, claim_text: str, channels: Iterable[str]) -> list[str] | None:
+        """The channels with each app that holds several kinds of a phone's own messages
+        replaced by the services the claim names (`_service_scope`); None when no app is
+        replaced."""
+        given = [str(c) for c in channels]
+        if not any(c.strip().casefold() in WIDER_APPS for c in given):
+            return None
+        services = self._service_scope(self._service_bare(claim_text))
+        if not services:
+            return None
+        return list(
+            dict.fromkeys(
+                x for c in given for x in (services if c.strip().casefold() in WIDER_APPS else [c])
+            )
+        )
 
     def _phone_kinds_lacking(self, bare: str) -> list[str]:
         """The kinds of a phone's own messages the words name ("SMS or MMS") that no case app
@@ -7256,6 +7378,20 @@ class LocalAssumptionFiller:
         # a handle ("to @sms") names an account, not an app (CodeRabbit on #265)
         bare = _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", _unquoted(text)))
         apps = self._named_apps(text)
+        # "sent an iMessage" on an app that holds iMessage and SMS together: a row the model or
+        # code put on that app reads the iMessage service instead, when the case stores it
+        # (`_service_scope`, contracts 0.10.0)
+        for i in app_rows:
+            p = out[i]
+            if (swap := self._as_services(claim.text, p.params.get("channels") or ())) is not None:
+                out[i] = Proposal(
+                    p.template_id, {**p.params, "channels": swap}, is_core=p.is_core,
+                    code_made=True, unread=p.unread,
+                )  # fmt: skip
+        if self._service_scope(bare):
+            # the word that names the app ("iMessage" for "Native Messages") names its service
+            # here, which the kinds below bind; the app itself is no app the claim names
+            apps = [a for a in apps if a.strip().casefold() not in WIDER_APPS]
 
         def plain_word(app: str) -> bool:
             # "his second line": a plain word that may name no app at all
@@ -7293,6 +7429,10 @@ class LocalAssumptionFiller:
                 raise Reject(
                     "the claim names one kind of contact, and the absence check reads every kind"
                 )
+            if p.template_id == "no_contact" and set(p.params.get("channels") or ()) & (
+                SERVICE_CHANNELS
+            ):
+                self._service_absence_plain(claim, p)
             chosen = list(p.params.get("channels") or ()) or apps
             if bad := [a for a in chosen if plain_word(a)]:
                 shown = _as_written(claim.text, bad[0])
@@ -7469,6 +7609,9 @@ class LocalAssumptionFiller:
             made[i] = Proposal(
                 p.template_id, {**p.params, "channels": scope}, is_core=True, code_made=True
             )
+            if p.template_id == "no_contact" and set(scope) & SERVICE_CHANNELS:
+                # a row with no app that code puts on the service ("no iMessages with X")
+                self._service_absence_plain(claim, made[i])
         return _parties_reach(made)
 
     def _claim_scope(
@@ -8180,7 +8323,12 @@ class LocalAssumptionFiller:
                 raise Reject(f"channel {name!r} is not an app in this case")
             words = CHANNEL_WORDS.get(canon.casefold(), (canon.casefold(),))
             if not any(_has_word(claim_text, w) for w in words):
-                self._alias(claim_text, canon, vocab, template_id)
+                # a count or absence on an app that holds several services reads the one the
+                # claim names, when the case stores it (`_service_scope`); it is rebound later
+                services = template_id in WHOLE_APP_TEMPLATES and bool(
+                    self._as_services(claim_text, [canon])
+                )
+                self._alias(claim_text, canon, vocab, "" if services else template_id)
             out.append(canon)
         return sorted(set(out), key=str.lower)
 
@@ -9019,6 +9167,12 @@ class LocalAssumptionFiller:
         other side (`_phone_as_party`): it must be the party the claim's words give, the same
         person, or accounts with the same number or address."""
         bare = _unquoted(_nfc(claim.text))
+        if bare != _nfc(claim.text):
+            # 'no "urgent" iMessages with X': quoted words narrow the scope (a topic, a kind),
+            # which the absence check, reading every record between the sides, cannot keep;
+            # the words below are read with quotes blanked, so they would pass unread
+            # (CodeRabbit on #289)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         phones = sorted(set(device_ids) or self._written_phones(bare))
         if len(phones) != 1:
             raise Reject("no contact: the claim writes no one phone for its side")
@@ -9116,7 +9270,10 @@ class LocalAssumptionFiller:
         if call_scope:
             # the call channel alone: every app's calls with the party, and no message
             params["channels"] = [CALL_CHANNEL]
-        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope):
+        # "did not exchange any iMessages with X": the service the case stores on the app that
+        # holds iMessage and SMS together is the absence's one scope (`_service_scope`)
+        services = not call_scope and bool(self._service_scope(self._service_bare(claim.text)))
+        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope, services):
             # "never communicated with REYES about narcotics": a topic, or any word beyond
             # plain contact, is a scope the absence check cannot keep (Codex on #169).
             raise Reject("no contact: the claim says more than plain contact code can check")
@@ -9128,6 +9285,10 @@ class LocalAssumptionFiller:
             elif self._message_apps(scope) != []:
                 # "texted" or "by SMS" may be SMS or iMessage, and a phone app may hold calls
                 raise Reject("no contact by text: code reads no phone-message scope")
+        if swap := self._as_services(claim.text, params.get("channels", [])):
+            # "did not exchange any iMessages with X": the iMessage service the case stores on
+            # the app that holds iMessage and SMS together (`_service_scope`)
+            params["channels"] = swap
         for app in params.get("channels", []):
             # "never communicated by iMessage": iOS "Native Messages" holds SMS too, so an
             # absence there would fail on messages the claim does not name.
@@ -9148,6 +9309,9 @@ class LocalAssumptionFiller:
             return phones
         sources = set(self.data.sources_for(phones))
         apps = {c.casefold() for c in params.get("channels", []) if c != CALL_CHANNEL}
+        if apps & _SERVICE_KINDS:
+            # a service the claim names is on the app that holds it (`_service_scope`)
+            apps |= {a.casefold() for a in self._phone_message_apps() if a.casefold() in WIDER_APPS}
         if addresses:
             (address,) = addresses
             if not apps:
@@ -9241,13 +9405,39 @@ class LocalAssumptionFiller:
             for start, end in spans
         )
 
+    def _service_absence_plain(self, claim: Claim, p: Proposal) -> None:
+        """Raises Reject when an absence on a phone message service, its sides given by the
+        model or code, writes words the absence check cannot keep: a quote ('no "urgent"
+        iMessages') or any word beyond plain contact once the sides' names, numbers, handles
+        and addresses, the range's date and the phone are taken out ("no iMessages about the
+        car"). On an app that holds both services the old reading refused these (WIDER_APPS);
+        reading the service must not admit them (Claude review on #289)."""
+        whole = _nfc(claim.text)
+        bare = _unquoted(whole)
+        if bare != whole:
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
+        spans = [s for found in self._person_spans(bare).values() for s in found]
+        for pattern in (_PHONE_DIGITS_RE, _HANDLE_RE, _ADDRESS_RE, _ADDRESS_PARTY_RE):
+            spans += [m.span() for m in pattern.finditer(bare)]
+        phones = list(p.params.get("device_ids") or ())
+        if self._absence_leftover(bare, phones[0] if len(phones) == 1 else "", spans,
+                                  services=True):  # fmt: skip
+            raise Reject("no contact: the claim says more than plain contact code can check")
+
     def _absence_leftover(
-        self, bare: str, phone: str, spans: list[tuple[int, int]], calls: bool = False
+        self,
+        bare: str,
+        phone: str,
+        spans: list[tuple[int, int]],
+        calls: bool = False,
+        services: bool = False,
     ) -> bool:
         """True when the claim writes any word beyond plain no-contact wording, once the
         phone's name, the party, the range's date and the case's app names are taken out.
         With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
-        too ("no call history with", "logged no calls with")."""
+        too ("no call history with", "logged no calls with"); with `services` (an absence on
+        the phone message services the claim names, `_service_scope`) the service's own words
+        and "exchanged" (either way, which the absence check reads) are."""
         cut = [*spans, *_absence_range_dates(bare, spans)]
         months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
         if calls and len(months) == 1 and not _DATE_RE.search(bare):
@@ -9268,7 +9458,11 @@ class LocalAssumptionFiller:
             kept[start:end] = " " * (end - start)
         apps = {w for app in self.channels() for w in re.findall(r"[a-z0-9]+", app.casefold())}
         words = re.findall(r"[^\W_]+", "".join(kept).casefold())
-        plain = _PLAIN_CONTACT_WORDS | (_CALL_LOG_WORDS if calls else frozenset())
+        plain = (
+            _PLAIN_CONTACT_WORDS
+            | (_CALL_LOG_WORDS if calls else frozenset())
+            | (_SERVICE_ABSENCE_WORDS if services else frozenset())
+        )
         return any(w not in plain and w not in apps for w in words)
 
     @staticmethod
