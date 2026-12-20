@@ -210,12 +210,15 @@
     waits for an expert (unproven, = gold) because it names the stipulated owner; that is the
     rules, not this gate.
   - `make eval` identical to main. v5 replay results are regression evidence only.
-  - `make eval-signed-cases` on this branch (main ea8aec5, rules 0.8.0): case03 accuracy 0.71,
-    case04 0.54, case05 0.52, case06 0.50, 0 false supported each, the same as main.
+  - `make eval-signed-cases` on this branch (cloud container, 2026-12-20; level with main
+    d44fd02, rules 0.8.1; the same figures on main ea8aec5, rules 0.8.0): case03 accuracy 0.71,
+    case04 0.54, case05 0.52, case06 0.50, 0 false supported each, the same as main. Before
+    rules 0.8.0 (#316) it printed case03 0.71 with 3 false supported (C03, C04, C17), case04
+    0.69, case05 0.67, case06 0.62.
 - Open: "of" before a length ("a call of two minutes") is now unread beside a call row with no
   caller row (safe side; no replayed claim used it). A span word outside the kept window holds every
   claim, so "spoke through WhatsApp" now keeps an event (safe side, a lost code check; no
-  replayed claim used it). Under rules 0.8.0 rev 2 (unsigned) every
+  replayed claim used it). Under rules 0.8.0 (signed, #316) every
   call claim naming a stipulated owner already needs an expert's acceptance; the closed list is
   what holds claims that name only phones, numbers or people with no device_owner stipulation.
   Claims about a call that state its direction now need a caller row to be code-checked;
