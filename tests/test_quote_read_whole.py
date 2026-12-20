@@ -50,6 +50,7 @@ LONGER = {
     "DOLLARS": f'DIAZ texted ORLOV "{DIAZ_SMS} $$$" {_AT}.',
     "ARROW": f'DIAZ texted ORLOV "{DIAZ_SMS} \u2192" {_AT}.',
     "LONGER_WORD": f'DIAZ texted ORLOV "same. bring them thursday" {_AT}.',
+    "QUESTION": f'DIAZ texted ORLOV "{DIAZ_SMS}?" {_AT}.',
     # overseer probe on #354: a message holds the row's words once
     "TWICE_SEMI": f'DIAZ texted ORLOV "{DIAZ_SMS}; {DIAZ_SMS}" {_AT}.',
     "TWICE_SPACE": f'DIAZ texted ORLOV "{DIAZ_SMS} {DIAZ_SMS}" {_AT}.',
@@ -63,6 +64,15 @@ CALL_ROW = [_row("record_time", people=["ORLOV", "DIAZ"], phones=["Item 1"], cha
 NO_QUOTE_ROW = {
     "CALL_WORDS": f'ORLOV and DIAZ spoke by phone {CALL_AT}, "his call".',
     "CALL_ARROW": f'ORLOV and DIAZ spoke by phone {CALL_AT}, "\u2192".',
+}
+# A second quote after a lead the filler blanks (overseer ruling on #312's third return):
+# glued, spaced or after a colon, its words are read like any other quote's.
+BLANKED_LEADS = ["reading", "that read", "which read", "the two", "displayed as",
+                 "display name", "the records show", "the log showed"]  # fmt: skip
+LEAD_QUOTES = {
+    f"LEAD_{i}_{join}": f"DIAZ texted ORLOV \"{DIAZ_SMS}\" {_AT}, {lead}{sep}'with the cash'."
+    for i, lead in enumerate(BLANKED_LEADS)
+    for join, sep in {"GLUED": "", "SPACED": " ", "COLON": ":"}.items()
 }
 EXACT = {
     "EXACT": f'DIAZ texted ORLOV "{DIAZ_SMS}" {_AT}.',
@@ -85,6 +95,7 @@ def case03(tmp_path_factory):
         **LONGER,
         **EXACT,
         **NO_QUOTE_ROW,
+        **LEAD_QUOTES,
         "CALL_PLAIN": f"ORLOV and DIAZ spoke by phone {CALL_AT}.",
     }
     gold = out / "gold.jsonl"
@@ -123,6 +134,13 @@ def test_a_quote_longer_than_the_rows_read_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.parametrize("claim_id", sorted(LEAD_QUOTES))
+def test_a_second_quote_after_a_blanked_lead_holds_the_claim(case03, claim_id):
+    # the glued form was SUPPORTED on main 30970e5 ("..., reading'with the cash'")
+    made, _, decision = _audit(case03, claim_id, SENDER_AND_TIME)
+    assert decision.verdict is Verdict.UNPROVEN, [a.template_id for a in made]
+
+
 @pytest.mark.parametrize("claim_id", sorted(EXACT))
 def test_the_rows_exact_words_still_stand(case03, claim_id):
     # the control: the claim quotes only what the rows read, its own comma or full stop aside
@@ -150,7 +168,9 @@ def test_the_same_call_claim_with_no_quote_still_stands(case03):
     [
         (DIAZ_SMS, False),
         (f"{DIAZ_SMS},", False),
-        (f"{DIAZ_SMS}!?", False),
+        # "?" and "!" change what a message says: held (overseer ruling on #312)
+        (f"{DIAZ_SMS}!?", True),
+        (f"{DIAZ_SMS}?", True),
         (f"{DIAZ_SMS} - ", False),
         (f"{DIAZ_SMS} \u2019", False),
         ("SAME. Bring them THURS", False),
@@ -183,3 +203,16 @@ def test_a_span_no_row_reads_holds_whenever_it_holds_anything():
     assert _quote_left_unread("ok", [DIAZ_SMS]) is True
     assert _quote_left_unread("$", []) is True
     assert _quote_left_unread("", []) is False
+
+
+def test_the_runtime_guard_holds_a_blanked_character_no_read_span_covers(case03, monkeypatch):
+    # a tripwire: today every character `_unquoted` blanks lies in a read span, so the guard
+    # is reached only when the blanking and the read part, as forced here
+    from core.audit import assumption_filler as af
+
+    filler = LocalAssumptionFiller(FakeModel("{}"), case03, template=DRAFT)
+    text = f"DIAZ texted ORLOV {_AT}."
+    assert filler.unread_words(text, read_quotes=[]) == []
+    real = af._unquoted
+    monkeypatch.setattr(af, "_unquoted", lambda t: real(t).replace("texted", "      "))
+    assert filler.unread_words(text, read_quotes=[]) == ["a quoted phrase no row reads"]

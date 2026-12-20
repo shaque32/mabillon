@@ -3576,14 +3576,20 @@ def test_a_message_reading_its_words_is_no_act(conn):
 def test_a_spoken_length_is_plain_only_beside_a_row_that_tests_it(conn):
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     text = "At 7:58 p.m. on March 9, 2026, PETROV placed a call of about two minutes to REYES."
-    assert filler.unread_words(text, (), {"call", "length"}) == []
-    assert filler.unread_words(text, (), {"call"}) == ["two"]
+    assert filler.unread_words(text, (), {"call", "length", "direction"}) == []
+    assert filler.unread_words(text, (), {"call", "direction"}) == ["two"]
     assert "call" in filler.unread_words(text, (), ())
+    # with no row that reads the call's direction, the words that state it are unread (X6 R009)
+    # with no caller row, "of" is not on the closed direction-free list either ("the call of
+    # ORLOV"), even before a length (the safe side)
+    assert filler.unread_words(text, (), {"call", "length"}) == ["placed", "of", "to"]
     both = (
         "At 2:08 p.m. on December 2, 2022, PETROV called REYES, and the two spoke for two minutes."
     )
-    assert filler.unread_words(both, (), {"call", "length"}) == []
-    assert filler.unread_words(both.replace("the two spoke", "the two calls"), (), {"call"})
+    assert filler.unread_words(both, (), {"call", "length", "direction"}) == []
+    assert filler.unread_words(
+        both.replace("the two spoke", "the two calls"), (), {"call", "direction"}
+    )
 
 
 def test_a_name_that_folds_longer_does_not_move_later_spans(conn):
@@ -4373,8 +4379,8 @@ def test_an_answered_call_is_plain_only_beside_a_tested_length(conn):
     # is read (a call that lasted was answered), and elsewhere it is a word no check reads.
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     text = "At 7:58 p.m. on March 9, 2026, PETROV placed a call to REYES that was answered."
-    assert filler.unread_words(text, (), {"call", "length"}) == []
-    assert filler.unread_words(text, (), {"call"}) == ["answered"]
+    assert filler.unread_words(text, (), {"call", "length", "direction"}) == []
+    assert filler.unread_words(text, (), {"call", "direction"}) == ["answered"]
 
 
 def test_a_tested_length_does_not_hide_a_second_untested_one(conn):
@@ -4382,8 +4388,9 @@ def test_a_tested_length_does_not_hide_a_second_untested_one(conn):
     # and each of its words is plain alone (CodeRabbit on #265). "One minute" alone is read.
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     text = "At 7:58 p.m. on March 9, 2026, PETROV called REYES for one minute{}."
-    assert filler.unread_words(text.format(""), (), {"call", "length"}) == []
-    assert filler.unread_words(text.format(" and a quarter hour"), (), {"call", "length"}) == [
+    tests = {"call", "length", "direction"}
+    assert filler.unread_words(text.format(""), (), tests) == []
+    assert filler.unread_words(text.format(" and a quarter hour"), (), tests) == [
         "and a quarter hour"
     ]
 
@@ -5642,3 +5649,59 @@ def test_a_number_of_imessages_is_a_count_on_the_service(tmp_path, number):
     assert {a.params.channels for a in counts} == {("imessage",)}
     # the model's count left out: refused, as for any numbered claim
     assert not made(None)[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "unread"),
+    [
+        # v5 V063's shape: the phone's call log is no side's call, its outgoing call is
+        (
+            "Item 1's call log records its outgoing call to +1 (212) 555-0199 at 7:58 p.m. on"
+            " March 9, 2026.",
+            {"its outgoing call", "to"},
+        ),
+        ("At 7:58 p.m. on March 9, 2026, REYES answered PETROV's call.", {"answered", "'s call"}),
+        ("At 7:58 p.m. on March 9, 2026, a call by PETROV reached REYES.", {"call by", "reached"}),
+        ("At 7:58 p.m. on March 9, 2026, PETROV dialed REYES.", {"dialed"}),
+        # a bare possessive, one that ends the clause, a helper and a verb after a side
+        # (Claude review on #312)
+        ("REYES' call with PETROV was at about 7:58 p.m. on March 9, 2026.", {"' call"}),
+        ("At 7:58 p.m. on March 9, 2026, the call with PETROV was REYES's.", {"was 's"}),
+        ("At 7:58 p.m. on March 9, 2026, PETROV did call REYES.", {"did call"}),
+        ("At 7:58 p.m. on March 9, 2026, PETROV phones REYES.", {"phones"}),
+    ],
+)
+def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, text, unread):
+    # X6 R009 (2026-12-15): beside a call row and no caller row, the words that say who placed
+    # the call are a part no check reads; with a caller row they are read
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    assert unread <= set(filler.unread_words(text, (), {"call"}))
+    # ("answered" stays unread beside no tested length, as before)
+    assert not {
+        "to",
+        "outgoing",
+        "dialed",
+        "'s call",
+        "call by",
+        "its outgoing call",
+        "' call",
+        "was 's",
+        "did call",
+        "phones",
+    } & set(  # fmt: skip
+        filler.unread_words(text, (), {"call", "direction"})
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "At 7:58 p.m. on March 9, 2026, PETROV and REYES spoke by phone.",
+        "At 7:58 p.m. on March 9, 2026, Item 1 logged a call between PETROV and REYES.",
+        "At 7:58 p.m. on March 9, 2026, PETROV talked with REYES on their call.",
+        "Prior to 7:58 p.m. on March 9, 2026, PETROV and REYES spoke by phone.",
+    ],
+)
+def test_a_direction_free_call_claim_reads_whole_on_a_call_row(conn, text):
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
+    assert filler.unread_words(text, (), {"call"}) == []
