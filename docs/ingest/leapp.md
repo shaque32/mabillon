@@ -72,6 +72,17 @@ SMS, MMS and RCS together, so a claim about texts or iMessages is searched acros
 (the app is in `assumption_filler.WIDER_APPS`), and an absence check never passes because a
 message was stored under another of the phone's own services.
 
+Since importer 0.4.0 (contracts and schema 0.10.0) each message also keeps which of those
+services it was, where the source says so, in the side table `message_services`: iLEAPP's
+`Service` (`iMessage`, `SMS`, `RCS`), `sms` for an ALEAPP SMS row and `mms` for an ALEAPP MMS
+row. Google Messages rows get none, and an iLEAPP service the import does not know is kept as
+none and flagged (`service_not_read`). Calls keep their kind in `call_kinds`: iLEAPP's
+`Call Type` (`Phone Call` and `FaceTime Audio` are voice, `FaceTime Video` is video) and
+ALEAPP's raw call type 4 (voicemail). No row means the source did not say. A claim that writes
+only "iMessage" or only "SMS" is then searched on that service (filler 19); a message with no
+stored service is never taken as that service, so it holds a count or an absence open and
+never passes a sender. "Texted" or "a text message" still searches the whole app.
+
 Google Messages holds most of the phone's SMS and MMS a second time. A Google Messages message
 is skipped and counted (`same_as_an_sms_or_mms_message`) when an SMS or MMS within two seconds
 has the same direction, text, number of attachments and other party, so such a repeat is not
@@ -322,6 +333,19 @@ an earlier record may be read in the wrong zone; the expert can set the zone. Th
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
 
+Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
+output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's
+`swellbeing.py` at ed1b63d: Timestamp, Previous Timezone, New Timezone, from dwbCommon.db) can
+give the zone. A change log names the zone it changed from and the zone it changed to, so it
+fails closed: the zone is set only when every value in both columns, over every row, is a zone
+name the standard library knows and they are all one zone. An empty log, a missing or unknown
+value, or two zones anywhere in it sets no zone. An empty log leaves the attention item a phone
+with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used` instead, which
+names the table, the zone names it read and how many values were missing or unknown (payload
+`zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
+reads the log, and the log never joins the several-names check below. When it gives the zone,
+`zones_seen` holds its one entry (rows, first and last time, table).
+
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
 instant from the phone's earliest dated record to its latest (messages, calls, locations and the
@@ -403,4 +427,6 @@ iLEAPP (commit in the PR) on the public iOS 15 test phone, the same way and day:
 - No table list says which of an app's LEAPP tables hold no messages or calls, so an app with any
   other table holding records is never read in full.
 - The device's model is not read.
+- A UFDR or Cellebrite report does not yet keep message services or call kinds (no rows), so
+  claims on those cases keep the whole-app reading.
 - Forwarded and quoted messages are not marked; iLEAPP's SMS table does not state them.
