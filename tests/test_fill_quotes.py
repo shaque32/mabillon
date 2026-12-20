@@ -1851,10 +1851,49 @@ def test_an_after_phrase_before_the_main_clause_s_subject_stays_one_act(text):
             "At 4:00 p.m.",
             "where are you",
         ),  # fmt: skip
+        # with no comma after the quote, a main clause after it still makes the quote the
+        # clause's act (Claude duet on adb47f3)
+        (
+            'At 4:00 p.m., after REYES wrote "where are you" PETROV called him.',
+            "At 4:00 p.m.",
+            "where are you",
+        ),
+        (
+            'At 4:00 p.m., after REYES wrote "where are you" and PETROV called him.',
+            "At 4:00 p.m.",
+            "where are you",
+        ),
+        (
+            'At 4:00 p.m., before REYES wrote "where are you" PETROV called him.',
+            "At 4:00 p.m.",
+            "where are you",
+        ),
+        ('At 9:10 p.m. after he wrote "ok" REYES called him.', "At 9:10 p.m.", "ok"),
     ],
 )
 def test_a_time_or_quote_of_another_record_is_not_the_row_s(text, range_words, quote):
     assert _clock_time_of_another_act(text, range_words, quote)
+
+
+def test_a_quote_in_an_after_clause_with_no_comma_keeps_no_borrowed_time(conn):
+    # the text was sent at 2:22 p.m.; 4:00 p.m. is the main clause's ("he went offline"), so
+    # no record_time row may time the quote at 4:00 p.m. and the true claim is never
+    # CONTRADICTED (Claude duet on adb47f3)
+    quote = "dont text me about it, use telegram"
+    text = (
+        "On March 19, 2026, at approximately 4:00 p.m., after PETROV texted REYES"
+        f' "{quote}" he went offline.'
+    )
+    window = W("at approximately 4:00 p.m.", "2026-03-19T15:55", "2026-03-19T16:05")
+    props = [P("sender", people=["PETROV"], quoted_text=quote),
+             P("record_time", people=["PETROV"], quoted_text=quote, window=window)]  # fmt: skip
+    c, made, filler = build(conn, text, ClaimType.COMMUNICATION, props)
+    assert not any(
+        a.template_id == "record_time" and a.params.window and "4:00" in a.params.window.raw
+        for a in made
+    ), reasons(filler)
+    decision, _ = verdict(conn, c, made)
+    assert decision.verdict is not Verdict.CONTRADICTED
 
 
 @pytest.mark.parametrize(

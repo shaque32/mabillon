@@ -2186,16 +2186,38 @@ _AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
 _MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
 
 
-def _in_after_clause(flat_claim: str, span: tuple[int, int]) -> bool:
+def _in_after_clause(flat_claim: str, span: tuple[int, int], range_words: str = "") -> bool:
     """Whether a quote sits inside an "after/before X verbed" clause that a comma closes ('At
     4:00 p.m., after REYES wrote "where are you", PETROV wrote "here"'): the quoted message is
-    the clause's act, never the main clause's time (Claude review on #303)."""
+    the clause's act, never the main clause's time (Claude review on #303). With no comma, the
+    same holds when the quote follows the clause with no clause break before it and a main
+    clause follows the quote ('after PETROV texted REYES "..." he went offline', 'after REYES
+    wrote "where are you" and PETROV called him'): anything after the quote's closing mark, to
+    the sentence's end, past the range's own words, clock times, dates and closing punctuation,
+    fails closed (Claude duet on adb47f3)."""
     bare = _unquoted(flat_claim)
     for m in _AFTER_CLAUSE_RE.finditer(bare):
+        if m.start() >= span[0]:
+            continue
         end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
-        if end is not None and m.start() < span[0] and span[1] <= end.end():
+        if end is not None and span[1] <= end.end():
             return True
+        if m.end() <= span[0] and not _CLAUSE_END_RE.search(bare, m.end(), span[0]):
+            stop = _SENTENCE_END_RE.search(bare, span[1])
+            if _words_past_the_time(flat_claim[span[1] : stop.start() if stop else None],
+                                    range_words):  # fmt: skip
+                return True
     return False
+
+
+def _words_past_the_time(tail: str, range_words: str) -> bool:
+    """Whether the words after a quote hold more than the range's own words, clock times,
+    dates, "at", "on", "about", "around", "approximately" or "roughly", and punctuation."""
+    r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+    if r and (found := re.search(re.escape(r), tail, re.IGNORECASE)) is not None:
+        tail = tail[: found.start()] + " " + tail[found.end() :]
+    tail = _LEAD_DATE_RE.sub(" ", _ANY_TIME_RE.sub(" ", tail))
+    return not _LEAD_REST_RE.fullmatch(re.sub(r"[.!?\u2026\"'\u201d\u2019)\]]", " ", tail))
 
 
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
@@ -2595,7 +2617,7 @@ def _clock_time_of_another_act(
     if (
         quote.strip()
         and (span := _quote_span(flat, quote)) is not None
-        and _in_after_clause(flat, span)
+        and _in_after_clause(flat, span, range_words)
     ):
         return True
     at = _second_act_at(flat)

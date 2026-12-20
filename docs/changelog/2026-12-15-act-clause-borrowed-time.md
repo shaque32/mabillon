@@ -15,7 +15,13 @@
   group, SUBJECT-3 wrote ..." is two. A quoted row keeps the time when its quote is in the main
   clause around one such comma-set clause after every clock time (`_main_clause_quote`); a
   comma-set "after which" or "after that" is never that clause, and a quote inside the clause is
-  the clause's act and keeps no time (`_in_after_clause`). Only a plain main clause keeps the
+  the clause's act and keeps no time (`_in_after_clause`). That holds with no comma after the
+  quote too, when no clause break comes between the clause and the quote and a main clause
+  follows the quote: 'after PETROV texted REYES "..." he went offline' and 'after REYES wrote
+  "where are you" and PETROV called him' keep no time; past the quote's closing mark, any word
+  beyond the range's own words, clock times, dates and closing punctuation fails closed. This
+  was on main too: a true claim of that form was CONTRADICTED on case01 (Claude duet on
+  adb47f3; end-to-end test). Only a plain main clause keeps the
   time: between the set-off clause's comma and the quote, a subject (a name the case's records
   give, as the claim writes it, with or without "the": a person the expert created or their
   alias, or a phone's name, `_names_written`; a pronoun; or "the" and a role word such as
@@ -75,7 +81,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3 and fa6cada: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada and adb47f3: no change, 0 false; `make
   eval` the same.
 - Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
   act verb, recipient, message noun, quote); any other main clause, however plain, is
