@@ -204,59 +204,75 @@ class Artifact:
 # (/sbin/.magisk/mirror/data/..., or under another root on newer Magisk), and Android's own second
 # name for an app's private folder (data/user/0/<app> is data/data/<app>).
 _MIRROR = ".magisk/mirror/"
-_USER_0 = "data/user/0/"
-_DATA_DATA = "data/data/"
+_USER_0_RE = re.compile(r"(^|/)data/user/0/")
 
 
-# Where a phone path starts inside an extraction folder: the first whole data/<area>/ folder
-# Android keeps app and phone databases under (an extraction folder may come before it, and may
-# itself be called data). A path with none is compared as written.
-_ANCHOR_RE = re.compile(
-    r"(?:^|/)(data/(?:data|user|user_de|app|media|misc|system|system_ce|system_de|vendor)/)"
-)
+def _plain_path(path: str) -> str:
+    """A listed path with either slash, no surrounding space and no leading slash."""
+    return path.strip().replace("\\", "/").lstrip("/")
 
 
-def same_file(path: str) -> str:
-    """The file a path LEAPP lists names, whichever of its two names it was read under: the part
-    after a Magisk mirror prefix, from the first data/<area>/ folder on (an extraction folder
-    before it dropped), with data/user/0/ written data/data/; either slash."""
-    p = path.strip().replace("\\", "/").lstrip("/")
+def _one_name(path: str) -> tuple[str, bool]:
+    """(the path with data/user/0/ written data/data/, and for a Magisk mirror path only the part
+    after the mirror prefix; whether it was a mirror path)."""
+    p = _plain_path(path)
     at = p.rfind(_MIRROR)
-    if at >= 0:
+    mirror = at >= 0
+    if mirror:
         p = p[at + len(_MIRROR) :].lstrip("/")
-    m = _ANCHOR_RE.search(p)
-    if m:
-        p = p[m.start(1) :]
-    return _DATA_DATA + p[len(_USER_0) :] if p.startswith(_USER_0) else p
+    return _USER_0_RE.sub(r"\1data/data/", p), mirror
 
 
-def _as_file(v: object) -> object:
-    """A value as `copies` compares it: a path under either name (a source file column, with
-    either slash) as the file it names, any other value as stored."""
-    if isinstance(v, str):
-        p = v.replace("\\", "/")
-        if _MIRROR in p or _ANCHOR_RE.search(p):
-            return same_file(v)
-    return v
+def file_names(source_path: str | None) -> dict[str, str]:
+    """Each different path an artifact lists (one per line, as `_plain_path` writes it) -> a name
+    for the file it names, shared by every listed path that names the same file. Two plain paths
+    name one file when they are equal with data/user/0/ written data/data/ (Android's two names
+    for an app's folder, under the same extraction folder). A Magisk mirror path names the file of
+    a plain path that is, or ends with /, the part after its mirror prefix, so an extraction
+    folder before either (even one called data) is no matter. Only whole listed paths are
+    matched: no other text is read as a path (Claude review on #341)."""
+    lines = sorted({_plain_path(x) for x in re.split(r"[\r\n]+", source_path or "") if x.strip()})
+    named = {line: _one_name(line) for line in lines}
+    group = {line: line for line in lines}
 
+    def root(x: str) -> str:
+        while group[x] != x:
+            x = group[x]
+        return x
 
-def _row_key(vals: tuple[Any, ...]) -> bytes:
-    """A fixed-size key for a row's values as `copies` compares them, so a large table read
-    twice holds only row ids and digests in memory, not every value (Claude review on #341)."""
-    return hashlib.sha256(repr(tuple(_as_file(v) for v in vals)).encode()).digest()
+    for a in lines:
+        base_a, mirror_a = named[a]
+        for b in lines:
+            base_b, mirror_b = named[b]
+            if a >= b:
+                continue
+            if mirror_a or mirror_b:
+                m, other = (base_a, base_b) if mirror_a else (base_b, base_a)
+                same = other == m or other.endswith("/" + m)
+            else:
+                same = base_a == base_b
+            if same:
+                group[root(b)] = root(a)
+    return {line: root(line) for line in lines}
 
 
 def times_read(source_path: str | None) -> int:
-    """How many of the different paths an artifact lists (one per line) name one file, at most:
-    2 when LEAPP read a database at its own place and again through a second name for it. The
-    ALEAPP run on the public Android 13 development phone lists data/user/0/<app> beside
-    data/data/<app> for four tables (Google call screen, Session, a Kik FCM queue), each holding
-    every row twice; a Magisk mirror path is the same shape. One path written twice the same way
-    is one read."""
-    if not source_path:
-        return 1
-    paths = {p.strip() for p in re.split(r"[\r\n]+", source_path) if p.strip()}
-    return max(Counter(same_file(p) for p in paths).values(), default=1)
+    """How many of the different paths an artifact lists (one per line) name one file
+    (`file_names`), at most: 2 when LEAPP read a database at its own place and again through a
+    second name for it. The ALEAPP run on the public Android 13 development phone lists
+    data/user/0/<app> beside data/data/<app> for four tables (Google call screen, Session, a Kik
+    FCM queue), each holding every row twice; a Magisk mirror path is the same shape. One path
+    written twice the same way is one read."""
+    names = file_names(source_path)
+    return max(Counter(names.values()).values(), default=1)
+
+
+def _row_key(vals: tuple[Any, ...], names: dict[str, str]) -> bytes:
+    """A fixed-size key for a row's values as `copies` compares them: a value that is one of the
+    artifact's listed paths as the file it names (`file_names`), any other value as stored. Only
+    a digest is kept, so a large table read twice holds row ids, not every value."""
+    vals = tuple(names.get(_plain_path(v), v) if isinstance(v, str) else v for v in vals)
+    return hashlib.sha256(repr(vals).encode()).digest()
 
 
 @dataclass
@@ -341,17 +357,18 @@ class Lava:
 
     def copies(self, art: Artifact) -> ReadTwice | None:
         """For a table LEAPP filled from one database read twice (`times_read`): its rows that
-        repeat another row in every value (a path value compared as the file it names,
-        `same_file`), each mapped to the row kept. Set aside only when every distinct row is held
-        a multiple of that many times, as reading one file twice leaves it; else nothing is set
-        aside and the rows held more than once are listed as unsure."""
+        repeat another row in every value (a value that is one of its listed paths compared as
+        the file it names, `file_names`), each mapped to the row kept. Set aside only when every
+        distinct row is held a multiple of that many times, as reading one file twice leaves it;
+        else nothing is set aside and the rows held more than once are listed as unsure."""
         times = times_read(art.source_path)
         if times < 2 or not self.has_table(art):
             return None
         if art.table not in self.read_twice:
+            names = file_names(art.source_path)
             groups: dict[bytes, list[int]] = defaultdict(list)
             for rowid, _cols, vals in self._raw(art):
-                groups[_row_key(vals)].append(rowid)
+                groups[_row_key(vals, names)].append(rowid)
             rt = ReadTwice(art.table, times)
             if groups and all(len(g) % times == 0 for g in groups.values()):
                 for g in groups.values():

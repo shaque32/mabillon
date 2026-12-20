@@ -364,25 +364,27 @@ On the two public development phones both read `America/New_York`, the zone thei
 ### One database read twice
 
 LEAPP can read one database twice when the extraction holds it under two names, and then writes
-every row of its table twice. The manifest's `source_path` lists both paths, one per line. Two
-paths name one file when they match after a rooted phone's Magisk mirror prefix (everything up
-to `.magisk/mirror/`) is removed and `data/user/0/` is written `data/data/` (Android's two names
-for an app's private folder), with either slash. A folder the extraction was put in, before the
-first `data/<area>/` folder (`data/data/`, `data/user/`, `data/user_de/` and the like), is dropped
-from both, so a mirror path and its own path match under any extraction folder. On the public Android 13 development phone, ALEAPP lists
+every row of its table twice. The manifest's `source_path` lists both paths, one per line (either
+slash). Two plain paths name one file when they are equal with `data/user/0/` read as
+`data/data/` (Android's two names for an app's private folder). A rooted phone's Magisk mirror
+path names the file of a plain path that is, or ends with `/`, the part after its mirror prefix
+(everything up to `.magisk/mirror/`), so an extraction folder before either path, even one
+called `data`, is no matter. On the public Android 13 development phone, ALEAPP lists
 `data/user/0/<app>` beside `data/data/<app>` for four tables it reads (Google call screen,
 Session's two tables, a Kik FCM queue, none read by Mabillon), and each holds every row exactly
 twice. When the paths an artifact lists name one file k times (`times_read`), and every distinct
-row of its table (equal in every value, a path value compared as the file it names) is there a
-multiple of k times, Mabillon keeps the lowest row ids, one per k rows, and sets the rest aside:
-`rows_skipped` `same_database_read_twice` on the coverage summary's attention line, and each copy
-mapped to the row kept in `leapp.rows_read_twice`. A table whose rows are not all held that
-multiple keeps every row. Each message or call stored from a row held more than once is flagged
+row of its table (equal in every value; a value that is one of the listed paths is compared as
+the file it names, and no other text is read as a path) is there a multiple of k times, Mabillon
+keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
+`same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
+row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
+every row. Each message or call stored from a row held more than once is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
 is inconclusive; a message cited by its MSG ID or Message Row ID (an MMS by the id its parts
-share) is found through that id. Rows are compared by a digest of their values, so a large table read
-twice holds only row ids in memory. One path written twice the same way is one read, and paths that name different
-files (`data/data/` and `data/user_de/0/`) set nothing aside.
+share) is found through that id. Rows are compared by a digest of their values, so a large table
+read twice holds only row ids in memory. One path written twice the same way is one read, and
+paths that name different files (`data/data/` and `data/user_de/0/`, or two extraction folders'
+plain paths) set nothing aside.
 
 ## Coverage and absence
 

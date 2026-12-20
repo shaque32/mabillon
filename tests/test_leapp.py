@@ -2773,18 +2773,36 @@ def test_an_mms_from_parts_not_all_held_twice_is_listed_as_a_possible_copy(
         # a Magisk mirror beside its own path, both under an extraction folder (review 2)
         ("/ex/data/data/app/a.db", "/ex/sbin/.magisk/mirror/data/data/app/a.db"),
         ("/data/case1/data/data/app/a.db", "/data/case1/sbin/.magisk/mirror/data/user/0/app/a.db"),
+        # an extraction folder itself called data (Claude review 3 on #341)
+        ("/data/data/data/app/a.db", "/data/sbin/.magisk/mirror/data/data/app/a.db"),
+        ("/data/data/user/0/app/a.db", "/data/data/data/app/a.db"),
     ],
 )
 def test_two_spellings_of_one_file_are_one_file(first: str, second: str) -> None:
-    assert leapp.same_file(first) == leapp.same_file(second)
-    assert leapp.times_read(f"{first}\n{second}") == 2
-    assert leapp._as_file(first) == leapp._as_file(second)
-    # a folder merely ending in "data/user/0" is not Android's second name
-    assert leapp.same_file("x/mydata/user/0/a.db") == "x/mydata/user/0/a.db"
+    both = f"{first}\n{second}"
+    assert leapp.times_read(both) == 2
+    names = leapp.file_names(both)
+    assert len(set(names.values())) == 1
+    # a row value that is one listed spelling is compared as the other
+    assert leapp._row_key((first, 1), names) == leapp._row_key((second.strip(), 1), names)
     # the import check's plain reader (no core imports) reads the spellings the same way
-    assert dump_lava.one_file(first) == dump_lava.one_file(second)
-    assert dump_lava.reads_of_one_file(f"{first}\n{second}") == 2
-    assert dump_lava.one_file("x/mydata/user/0/a.db") == "x/mydata/user/0/a.db"
+    assert dump_lava.reads_of_one_file(both) == 2
+    assert len(set(dump_lava.files_named(both).values())) == 1
+
+
+def test_only_whole_listed_paths_are_read_as_paths() -> None:
+    # Claude review 3 on #341: free text holding a path is never folded, so two rows that differ
+    # only before such a path are two rows.
+    both = "data/data/com.a/x\nsbin/.magisk/mirror/data/data/com.a/x"
+    names = leapp.file_names(both)
+    assert leapp._row_key(("rm /data/data/com.a/x",), names) != leapp._row_key(
+        ("cat /data/data/com.a/x",), names
+    )
+    # a folder merely ending in "data/user/0" is not Android's second name, and two different
+    # extraction folders' plain paths are two files
+    assert leapp.times_read("x/mydata/user/0/a.db\nx/mydata/data/a.db") == 1
+    assert leapp.times_read("/ex1/data/data/app/a.db\n/ex2/data/data/app/a.db") == 1
+    assert dump_lava.reads_of_one_file("x/mydata/user/0/a.db\nx/mydata/data/a.db") == 1
 
 
 def test_a_prefixed_data_user_0_path_sets_the_copies_aside(tmp_path: Path) -> None:

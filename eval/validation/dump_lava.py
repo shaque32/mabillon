@@ -87,56 +87,63 @@ def quote(name: str) -> str:
 
 
 MAGISK_MIRROR = ".magisk/mirror/"
-DATA_DATA = "data/data/"
+USER_0 = re.compile(r"(^|/)data/user/0/")
 
 
-USER_0 = "data/user/0/"
-# the first whole data/<area>/ folder: where a phone path starts inside an extraction folder
-DATA_AREA = re.compile(
-    r"(?:^|/)(data/(?:data|user|user_de|app|media|misc|system|system_ce|system_de|vendor)/)"
-)
+def tidy(path: str) -> str:
+    """A listed path with either slash, trimmed, with no leading slash."""
+    return path.strip().replace("\\", "/").lstrip("/")
 
 
-def one_file(path: str) -> str:
-    """The file a listed path names: Android keeps one app folder at data/data/<app> and
-    data/user/0/<app>, and a rooted phone's Magisk shows every file again under
-    <root>/.magisk/mirror/, so each of those spellings is reduced to data/data/... (either slash;
-    an extraction folder before the first data/<area>/ folder is dropped)."""
-    p = path.strip().replace("\\", "/")
-    cut = p.rfind(MAGISK_MIRROR)
-    p = (p[cut + len(MAGISK_MIRROR) :] if cut >= 0 else p).lstrip("/")
-    area = DATA_AREA.search(p)
-    if area:
-        p = p[area.start(1) :]
-    return DATA_DATA + p[len(USER_0) :] if p.startswith(USER_0) else p
+def files_named(source_path: object) -> dict[str, str]:
+    """Each different path an artifact lists (one per line, `tidy`) -> one of the listed paths
+    naming the same file. Android keeps one app folder at data/data/<app> and data/user/0/<app>,
+    so two plain paths name one file when they match with data/user/0/ read as data/data/. A
+    rooted phone's Magisk shows every file again under <root>/.magisk/mirror/, so a mirror path
+    names the file of a plain path that is, or ends with /, the part after the mirror (whatever
+    extraction folder either sits in). No other text is read as a path."""
+    if not isinstance(source_path, str):
+        return {}
+    lines = sorted({tidy(x) for x in source_path.splitlines() if x.strip()})
+    spelled: dict[str, tuple[str, bool]] = {}
+    for line in lines:
+        cut = line.rfind(MAGISK_MIRROR)
+        rest = line[cut + len(MAGISK_MIRROR) :].lstrip("/") if cut >= 0 else line
+        spelled[line] = (USER_0.sub(r"\1data/data/", rest), cut >= 0)
+    same_as = {line: line for line in lines}
+    for i, a in enumerate(lines):
+        for b in lines[i + 1 :]:
+            (pa, ma), (pb, mb) = spelled[a], spelled[b]
+            if ma or mb:
+                mirror, plain = (pa, pb) if ma else (pb, pa)
+                match = plain == mirror or plain.endswith("/" + mirror)
+            else:
+                match = pa == pb
+            if match:
+                target = same_as[a]
+                for line, to in same_as.items():
+                    if to == same_as[b]:
+                        same_as[line] = target
+    return same_as
 
 
 def reads_of_one_file(source_path: object) -> int:
     """The most of an artifact's different listed paths (one per line) that name one file."""
-    if not isinstance(source_path, str):
-        return 1
-    seen: dict[str, set[str]] = {}
-    for line in source_path.splitlines():
-        if line.strip():
-            seen.setdefault(one_file(line), set()).add(line.strip())
-    return max((len(v) for v in seen.values()), default=1)
-
-
-def _a_path(v: object) -> bool:
-    if not isinstance(v, str):
-        return False
-    p = v.replace("\\", "/")
-    return MAGISK_MIRROR in p or DATA_AREA.search(p) is not None
+    groups: dict[str, int] = {}
+    for to in files_named(source_path).values():
+        groups[to] = groups.get(to, 0) + 1
+    return max(groups.values(), default=1)
 
 
 def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:
     """The row ids of the repeats left when a table was filled from one file read k > 1 times
-    (`reads_of_one_file`): every set of rows equal in every value (a value holding one of the two
-    path spellings compared as the file it names) keeps its lowest row ids, one per k rows; none
-    unless every such set has a multiple of k rows."""
+    (`reads_of_one_file`): every set of rows equal in every value (a value that is one of the
+    listed paths compared as the file it names, `files_named`) keeps its lowest row ids, one per
+    k rows; none unless every such set has a multiple of k rows."""
     k = reads_of_one_file(source_path)
     if k < 2:
         return set()
+    names = files_named(source_path)
     real = {fold(r[1]) for r in conn.execute(f"PRAGMA table_info({quote(table)})")}
     alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
     if alias is None:
@@ -144,7 +151,7 @@ def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object)
     # each row keyed by a digest of its compared values, so a large table holds only ids
     sets: dict[bytes, list[int]] = {}
     for row in conn.execute(f"SELECT {alias}, * FROM {quote(table)}"):  # noqa: S608 - quoted
-        vals = tuple(one_file(v) if _a_path(v) else v for v in tuple(row)[1:])
+        vals = tuple(names.get(tidy(v), v) if isinstance(v, str) else v for v in tuple(row)[1:])
         sets.setdefault(hashlib.sha256(repr(vals).encode()).digest(), []).append(int(row[0]))
     if not sets or any(len(ids) % k for ids in sets.values()):
         return set()
