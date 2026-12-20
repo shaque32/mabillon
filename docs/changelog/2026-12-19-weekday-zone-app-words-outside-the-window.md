@@ -43,7 +43,7 @@
   (`_DIRECTION_FREE_SHAPES_RE`), so such a claim fits no listed shape; one a row reads is part
   of the time frame (validation overseer, 2026-12-20). Overseer probe: 0 of 148 must-hold
   wordings fit a shape, the 7 controls do.
-- Where: PR #332 (branch claude/project-thread-s9m04q), based on main after #312 merged.
+- Where: main (#332, merged 2026-12-20)
 - Verified: in the cloud container, 2026-12-19. tests/test_fill_weekday_zone_app.py: nine held
   wordings (seven calls, two texts) and four kept ones ("(UTC)" read after the date, a weekday
   before its date, two plain controls), plus a test that no zone is read inside a word
@@ -70,6 +70,4 @@
   is held (validation overseer probe on 7b95c2e; safe side).
 - Affects: capabilities (fewer code-checked claims when such a word stands outside the
   window); no privacy or performance effect; customer claims unchanged.
-- Status doc: pending: in the assumption filler section, set the filler to 24 and add "a
-  weekday, a time zone or (beside a call row) an app word outside the kept window that no row
-  reads keeps a core event".
+- Status doc: applied 2026-12-20
