@@ -468,3 +468,70 @@ def test_a_call_log_row_naming_neither_side_holds_a_named_app_caller_open() -> N
     r = check(conn, "caller", **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "call:p1:log" in r.record_ids and "call:p1:sig" not in r.record_ids
+
+
+# ---------------------------------------------------------------- Claude duet on 6fe478e
+
+_ONE_SIDE = (
+    "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+    " direction, ts_utc, duration_s) VALUES ('call:p1:one', 'p1', 'x', 'dev:p1', 'SMS',"
+    " 'a:p1:own', ?, 'outgoing', ?, 60)"
+)
+
+
+def _no_owner_on_p1(third_owner: bool = False) -> sqlite3.Connection:
+    """dev:p1 has no confirmed owner among the parties (none, or a third person), A is linked
+    to dev:p1's own number and to B's entry for A, and B's phone logs B's call to A at 11:00."""
+    conn = build()
+    conn.execute("DELETE FROM stipulations WHERE id = 'stip:device_owner:dev:p1'")
+    if third_owner:
+        stipulate(conn, "person:c", "Cee", "dev:p1")
+    _link(conn, "link:a1", "a:p1:own", A)
+    _link(conn, "link:a2", "a:p2:a", A)
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES ('call:p2:out', 'p2', 'x',"
+        " 'dev:p2', 'SMS', 'a:p2:own', 'a:p2:a', 'outgoing', '2026-03-10T15:00:00Z', 60)"
+    )
+    return conn
+
+
+def _a_called_b_anywhere(conn: sqlite3.Connection):
+    a = instantiate("X", "caller", dict(person_ids=[A, B], window=NOON, channels=["call"],
+                    sent_by=[A]))  # fmt: skip
+    checks = run_checks(a, conn)
+    claim = Claim(id="X", paragraph_id="p", text="A called B at about 11 a.m. on March 10.",
+                  claim_type=ClaimType.COMMUNICATION, status=ClaimStatus.ACCEPTED)  # fmt: skip
+    return checks, decide_verdict(claim, [a], [], checks, load_stipulations(conn), "run")
+
+
+@pytest.mark.parametrize("third_owner", [False, True])
+def test_a_one_sided_row_on_a_phone_no_party_owns_keeps_a_caller_fail_open(third_owner) -> None:
+    # A row on dev:p1 with A's number as caller and no callee may be A's call to B: beside
+    # B's call to A on B's phone, "A called B" must not read Contradicted.
+    conn = _no_owner_on_p1(third_owner)
+    checks, v = _a_called_b_anywhere(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+    assert v.verdict is Verdict.CONTRADICTED, v.reasons  # the control: the fail stands
+    conn.execute(_ONE_SIDE, (None, "2026-03-10T15:05:00Z"))
+    checks, v = _a_called_b_anywhere(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], [c.detail for c in checks]
+    assert "call:p1:one" in checks[0].record_ids
+    assert "name only one party's accounts" in checks[0].detail
+    assert v.verdict is Verdict.UNPROVEN, v.reasons
+
+
+@pytest.mark.parametrize(
+    ("to", "ts"),
+    [
+        (None, "2026-03-12T15:00:00Z"),  # outside the window
+        ("a:p1:c", "2026-03-10T15:05:00Z"),  # a third party on the row
+    ],
+)
+def test_a_one_sided_row_outside_the_window_or_with_a_third_party_changes_nothing(to, ts) -> None:
+    conn = _no_owner_on_p1()
+    conn.execute(_ONE_SIDE, (to, ts))
+    checks, v = _a_called_b_anywhere(conn)
+    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+    assert "call:p1:one" not in checks[0].record_ids
+    assert v.verdict is Verdict.CONTRADICTED, v.reasons

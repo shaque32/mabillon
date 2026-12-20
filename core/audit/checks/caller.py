@@ -102,6 +102,7 @@ class CallerCheck(TemplateCheck):
         lines: list[str] = []
         times: list[tuple[datetime, str]] = []
         own_only: list[str] = []
+        one_side: list[str] = []
         for r in rows:
             if r["source_id"] not in sources:
                 continue
@@ -129,7 +130,12 @@ class CallerCheck(TemplateCheck):
                         own_only.append(r["id"])
                     continue
             elif not ({r["from"], r["to"]} & ids[0] and {r["from"], r["to"]} & ids[1]):
-                continue  # with neither side the phone's, only a row both sides are on
+                # With neither side the phone's, only a row both sides are on is a call between
+                # them. A row that sets one side only, and names only one party's accounts, may
+                # be this call with its other side left off (Claude duet on 6fe478e).
+                if _one_party_only(r, ids) and (ts is None or in_window(ts, p.window)):
+                    one_side.append(r["id"])
+                continue
             when = local_str(data, r["row"])
             if ts is not None and not in_window(ts, p.window):
                 continue
@@ -215,13 +221,26 @@ class CallerCheck(TemplateCheck):
                 f"phone's own side, so any of them may be this call or one placed the other way:"
                 f" {', '.join(own_only[:SIDELESS_SHOWN])}{more}"
             )
-        # only calls naming neither side, or only the phone's own side: no call between them
-        # was found (Claude review on #308)
+        if one_side:
+            unread += one_side[:SIDELESS_SHOWN]
+            more = (
+                f" and {len(one_side) - SIDELESS_SHOWN} more"
+                if len(one_side) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(one_side)} calls in the window or with no usable time, on a phone no "
+                "confirmed device_owner stipulation gives to one of the sides, set only one "
+                "side and name only one party's accounts, so any of them may be this call or "
+                f"one placed the other way: {', '.join(one_side[:SIDELESS_SHOWN])}{more}"
+            )
+        # only calls naming neither side, or only one side: no call between them was found
+        # (Claude review on #308)
         only_sideless = (
-            bool(sideless or own_only)
+            bool(sideless or own_only or one_side)
             and not agree
             and not against
-            and set(unread) <= set(sideless) | set(own_only)
+            and set(unread) <= set(sideless) | set(own_only) | set(one_side)
         )
         record_ids = [*agree, *against, *unread]
         if not record_ids:
@@ -285,6 +304,13 @@ def _own_side_only(data: CaseData, r: dict[str, Any], phone_ids: set[str]) -> bo
         or ((acc := data.accounts.get(a)) is not None and acc.device_id == r["device_id"])
         for a in named
     )
+
+
+def _one_party_only(r: dict[str, Any], ids: list[set[str]]) -> bool:
+    """True when the call row sets exactly one of its two sides, and that account is one of
+    the parties' (`ids[0]` or `ids[1]`): no third party is on it (Claude duet on 6fe478e)."""
+    named = {r["from"], r["to"]} - {None}
+    return len(named) == 1 and (named <= ids[0] or named <= ids[1])
 
 
 def _placed_by(data: CaseData, r: dict[str, Any], phone_at: int, other_ids: set[str]) -> int | None:

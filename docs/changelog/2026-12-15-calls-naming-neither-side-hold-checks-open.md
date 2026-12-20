@@ -36,7 +36,10 @@
     the skipped row may be the owner's call to X. The shape is on LEAPP output too: 1 row on the
     v5 Android 14 phone, 1 on the Android 13 UFDR and 6 on iOS 15, all outgoing with the owner
     as caller and no callee. The phone's side here also covers a number a confirmed link ties
-    to the phone's owner (Claude review on #308).
+    to the phone's owner (Claude review on #308). On a phone no confirmed device_owner
+    stipulation gives to one of the sides (no owner, or a third person), a row that sets only
+    one side, and names only one party's accounts, holds the same way; a row outside the window
+    or with a third party on it changes nothing (Claude duet on 6fe478e).
 
   Why, found by the validation overseer on 2026-12-15: on a source that writes no list of apps
   read in full (UFDR, Cellebrite Excel, AXIOM), an "exactly N calls" count passed beside such a

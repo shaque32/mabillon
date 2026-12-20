@@ -752,8 +752,9 @@ def calls_with_no_side(
     device_ids: Iterable[str] = (),
     pids: Iterable[str | None] = (),
 ) -> list[Row]:
-    """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
-    export names no number): it may be a call between any two parties. Only on the devices
+    """Every call in the sources that names neither side: no account is stored on either side
+    of the row, though the source row may state a number (an Android voicemail row in a LEAPP
+    export). It may be a call between any two parties. Only on the devices
     named, if any; and when every party is a person (`pids` holds no None), not on a phone
     whose one confirmed device_owner is none of them and none of whose own accounts a
     confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
