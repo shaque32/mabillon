@@ -284,7 +284,7 @@ class ReadTwice:
     table: str
     times: int
     copies: dict[int, int] = field(default_factory=dict)
-    unsure: list[int] = field(default_factory=list)
+    unsure: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -321,6 +321,10 @@ class Lava:
     temp_dir: Path | None = None
     # each read table whose listed paths name one file twice (`times_read`), worked out once
     read_twice: dict[str, ReadTwice] = field(default_factory=dict)
+    # locators of records built from several rows (a message's parts) that hold a row listed as
+    # unsure in `read_twice`, by table: the record carries one part's locator, so a lookup by
+    # the unsure rows alone may miss it (Claude review on #341)
+    read_twice_groups: dict[str, set[str]] = field(default_factory=dict)
 
     @property
     def read_from(self) -> str:
@@ -377,7 +381,7 @@ class Lava:
                     for i, rowid in enumerate(g[kept:]):
                         rt.copies[rowid] = g[i % kept]
             else:
-                rt.unsure = sorted(r for g in groups.values() if len(g) > 1 for r in g)
+                rt.unsure = {r for g in groups.values() if len(g) > 1 for r in g}
             self.read_twice[art.table] = rt
         return self.read_twice[art.table]
 
@@ -911,6 +915,13 @@ class _Ctx:
         self.tc.flag_counts[reason] += 1
         _listed(self.tc.flagged_locators, reason, locator)
 
+    def note_parts(self, rows: list[tuple[int, dict[str, Any]]], locator: str) -> None:
+        """Note a record built from these rows when any of them is held more than once in a
+        table read twice whose copies were not set aside (`_list_unsure_copies` flags it)."""
+        rt = self.lava.read_twice.get(self.art.table)
+        if rt is not None and rt.unsure and any(r in rt.unsure for r, _ in rows):
+            self.lava.read_twice_groups.setdefault(self.art.table, set()).add(locator)
+
 
 def _party(ident: str | None, owner: bool = False) -> Party:
     return Party(ident, None, owner, None)
@@ -958,6 +969,7 @@ def _ios_sms(c: _Ctx) -> None:
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "message_row_id", r.get("Message Row ID"), rowid)
+        c.note_parts(rows, loc)
         owner_ids = [
             i
             for i in (_ident(r.get("Destination Caller ID")), _ident(r.get("Account")))
@@ -1044,6 +1056,7 @@ def _android_mms(c: _Ctx) -> None:
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
+        c.note_parts(rows, loc)
         direction = _android_direction(c, r.get("Direction"), loc)
         frm = _ident(r.get("From Address"))
         # Every receiver the MMS names: To, Cc and Bcc (Greptile on #264).
@@ -1395,6 +1408,7 @@ def _android_google_messages(c: _Ctx) -> None:
     ):
         rowid, r = rows[0]
         loc = f"{c.art.table}/rowid={rowid}"
+        c.note_parts(rows, loc)
         ts, mdir, body = m.ts, m.direction, m.body
         if m.several:
             # Parts are grouped by the whole second, with no message id, so two texts from one
@@ -2484,7 +2498,9 @@ def _list_unsure_copies(
         tc = by_table.get(table)
         if tc is None or not rt.unsure:
             continue
-        locs = _row_locators(lava, table, set(rt.unsure))
+        locs = sorted(
+            set(_row_locators(lava, table, rt.unsure)) | lava.read_twice_groups.get(table, set())
+        )
         for kind in ("messages", "calls"):
             for i in range(0, len(locs), 500):
                 part = locs[i : i + 500]

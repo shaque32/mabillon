@@ -135,14 +135,14 @@ def reads_of_one_file(source_path: object) -> int:
     return max(groups.values(), default=1)
 
 
-def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:
-    """The row ids of the repeats left when a table was filled from one file read k > 1 times
-    (`reads_of_one_file`): every set of rows equal in every value (a value that is one of the
-    listed paths compared as the file it names, `files_named`) keeps its lowest row ids, one per
-    k rows; none unless every such set has a multiple of k rows."""
+def read_twice_kept(conn: sqlite3.Connection, table: str, source_path: object) -> dict[int, int]:
+    """Each repeat left when a table was filled from one file read k > 1 times
+    (`reads_of_one_file`) -> the row id kept for it: every set of rows equal in every value (a
+    value that is one of the listed paths compared as the file it names, `files_named`) keeps its
+    lowest row ids, one per k rows; none unless every such set has a multiple of k rows."""
     k = reads_of_one_file(source_path)
     if k < 2:
-        return set()
+        return {}
     names = files_named(source_path)
     real = {fold(r[1]) for r in conn.execute(f"PRAGMA table_info({quote(table)})")}
     alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
@@ -154,8 +154,19 @@ def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object)
         vals = tuple(names.get(tidy(v), v) if isinstance(v, str) else v for v in tuple(row)[1:])
         sets.setdefault(hashlib.sha256(repr(vals).encode()).digest(), []).append(int(row[0]))
     if not sets or any(len(ids) % k for ids in sets.values()):
-        return set()
-    return {i for ids in sets.values() for i in sorted(ids)[len(ids) // k :]}
+        return {}
+    kept: dict[int, int] = {}
+    for ids in sets.values():
+        ids.sort()
+        keep = len(ids) // k
+        for i, copy in enumerate(ids[keep:]):
+            kept[copy] = ids[i % keep]
+    return kept
+
+
+def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:
+    """The row ids of the repeats `read_twice_kept` finds: rows that make no record."""
+    return set(read_twice_kept(conn, table, source_path))
 
 
 def count(

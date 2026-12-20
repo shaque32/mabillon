@@ -43,7 +43,7 @@ import sqlite3
 import zipfile
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -83,6 +83,9 @@ class LavaPhone:
     reader: dict[str, Any]  # dump_lava.read on the folder
     kinds: dict[str, dict]  # the kinds file, by folded table name
     kinds_sha256: str = ""  # the hash of the kinds file as it was read for this phone
+    # the manifest's tables and each table's read-twice repeats, read once (read_twice_kept)
+    _manifest: dict[str, dict] | None = field(default=None, repr=False)
+    _kept: dict[str, dict[int, int]] = field(default_factory=dict, repr=False)
 
     def connect(self) -> sqlite3.Connection:
         uri = f"{(self.folder / DATABASE).resolve().as_uri()}?mode=ro"
@@ -95,9 +98,18 @@ class LavaPhone:
     def read_twice(self, conn: sqlite3.Connection, table: str) -> set[int]:
         """The row ids of the repeats LEAPP left in a table by reading one file under two names
         (dump_lava.read_twice_copies, from the manifest's source_path): no records."""
-        listed = dump_lava.manifest_tables(json.loads((self.folder / MANIFEST).read_text("utf-8")))
-        art = listed.get(fold(table), {})
-        return dump_lava.read_twice_copies(conn, table, art.get("source_path"))
+        return set(self.read_twice_kept(conn, table))
+
+    def read_twice_kept(self, conn: sqlite3.Connection, table: str) -> dict[int, int]:
+        """Each such repeat -> the row id kept for it (dump_lava.read_twice_kept), worked out
+        once per table, with the manifest read once (Claude review on #341)."""
+        if self._manifest is None:
+            raw = json.loads((self.folder / MANIFEST).read_text("utf-8"))
+            self._manifest = dump_lava.manifest_tables(raw)
+        if fold(table) not in self._kept:
+            art = self._manifest.get(fold(table), {})
+            self._kept[fold(table)] = dump_lava.read_twice_kept(conn, table, art.get("source_path"))
+        return self._kept[fold(table)]
 
 
 # The SQL function a LavaPhone connection reads a value through, as the importer does.
@@ -578,6 +590,8 @@ def _map_one(
             f"{table} is a table the importer does not read; cite the row in a table it reads"
             " (get_sms_mms_combined repeats get_sms_mms and get_sms_mms_mms)"
         )
+    # a row LEAPP wrote again by reading one file twice makes no record: it is the row kept
+    rowid = phones[sid].read_twice_kept(conns[sid], table).get(rowid, rowid)
     rows = _rows(conns[sid], table, rowid, spec.get("dedupe"))
     if not rows:
         return [], f"{table} has no row {rowid}"

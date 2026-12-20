@@ -380,8 +380,8 @@ keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped
 row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
 every row. Each message or call stored from a row held more than once is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
-is inconclusive; a message cited by its MSG ID or Message Row ID (an MMS by the id its parts
-share) is found through that id. Rows are compared by a digest of their values, so a large table
+is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
+Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table
 read twice holds only row ids in memory. One path written twice the same way is one read, and
 paths that name different files (`data/data/` and `data/user_de/0/`, or two extraction folders'
 plain paths) set nothing aside.

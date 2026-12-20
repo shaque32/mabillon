@@ -8,7 +8,8 @@
   aside (`rows_skipped` `same_database_read_twice`, on the attention line; copy -> kept row in
   `leapp.rows_read_twice`). Otherwise every row is kept, and each message or call stored from a
   row held more than once is flagged `may_be_read_twice` and listed in `numbered_copy_records`,
-  so a count over it is inconclusive (an MMS found through its parts' MSG ID). Why: on main such a package's SMS (and any table keyed by
+  so a count over it is inconclusive (a message built from several rows is flagged when any of
+  them is). Why: on main such a package's SMS (and any table keyed by
   a message id) stops the import on a repeated id, its MMS parts are joined twice into one text,
   and its calls and other row-keyed records are stored twice. Calls were already held open by
   the count check's 60-second twin rule, and texted messages by its look-alike rule, but a
@@ -27,7 +28,9 @@
   its own path under an extraction folder (even one called `data`) name one file, in the importer
   and in `dump_lava` (all fail on the first push); free text holding a path is never read as a
   path; rows are grouped by a digest of their values, so a large table read twice holds only row
-  ids in memory. New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
+  ids in memory. Review 4: a Google Messages message whose later part is held twice is flagged;
+  the scorer maps a gold key citing a copy row to the kept row's record, and works out each
+  table's copies once. New tests in tests/test_leapp.py (Magisk mirror under two roots, data/user/0, paths
   naming different files, rows not all held twice) fail on main (the Magisk case stops on
   `UNIQUE constraint failed: messages.id`; the data/user/0 case stores 6 calls for 3) and pass
   here; tests/test_import_check.py: a package with every table read twice through a mirror

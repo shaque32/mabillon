@@ -2811,3 +2811,30 @@ def test_a_prefixed_data_user_0_path_sets_the_copies_aside(tmp_path: Path) -> No
     conn = _db()
     LeappImporter(source_id="and").import_source(_read_twice_zip(tmp_path, paths), conn)
     assert conn.execute("SELECT COUNT(*) FROM calls").fetchone()[0] == 3
+
+
+def test_a_google_messages_message_whose_later_part_is_held_twice_is_listed(
+    tmp_path: Path,
+) -> None:
+    # Claude review 4 on #341: a Google Messages message carries its first part's locator, so a
+    # part held twice further down must still flag it. Parts: text (held once), image (twice).
+    lv = _android()
+    first, text, image = lv.tables["get_googleMessages"]
+    lv.tables["get_googleMessages"] = [first, first, text, image, image]
+    manifest, data = lv.build()
+    bugle = "data/data/com.google.android.apps.messaging/databases/bugle_db"
+    for entries in manifest["artifacts"].values():
+        for e in entries:
+            if e["artifact_key"] == "get_googleMessages":
+                e["source_path"] = f"{bugle}\nsbin/.magisk/mirror/{bugle}"
+    path = tmp_path / "gm.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("LEAPP_Reports_x/_lava_data.lava", json.dumps(manifest))
+        z.writestr("LEAPP_Reports_x/_lava_artifacts.db", data)
+    conn = _db()
+    LeappImporter(source_id="and").import_source(path, conn)
+    p = _coverage_payload(conn)
+    gm = next(t for t in p["tables"] if t["name"] == "GoogleMessages")
+    listed = gm["flagged_locators"]["may_be_read_twice"]
+    assert listed == ["get_googlemessages/rowid=1", "get_googlemessages/rowid=3"]
+    assert "msg:and:get_googlemessages/rowid=3" in p["numbered_copy_records"]
