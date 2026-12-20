@@ -4,8 +4,8 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-20 (status refresh after #344, #345 and #341)
-- **main:** `0d41274` (merge of #341, 2026-12-20). Everything merged through #341 is covered.
+- **As of:** 2026-12-20 (status refresh after #346)
+- **main:** `0547d25` (merge of #346, 2026-12-20). Everything merged through #346 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
@@ -16,7 +16,7 @@ or is only reported in a changelog entry or project record, it says so.
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344 and #341 (#328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341 and #346 (#328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -564,9 +564,10 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    stored verdict and decide nothing. The report (0.10.0) prints the same gap lines. The claim
    page (#109) leads with a "What has to be true" checklist, one line per assumption, shows each
    evidence record among its neighbouring messages as a conversation, and folds the rules'
-   assumption and check tables under "Show the rules' working". The sidebar's links (#110, moved
-   from top tabs by #167) come in three groups (review; tools to look closer; set-up and record),
-   with Cases on the case card and Help in the sidebar's foot (#206), and the case page leads with the claims that
+   assumption and check tables under "Show the rules' working". A top bar (#346, replacing the sidebar of #167) holds Claims,
+   Report and Set up and run; every page of the case is under its More menu (a `<details>`
+   element, no script) in the same groups (review; tools to look closer; set-up and record; All
+   cases), and Help ends the bar, and the case page leads with the claims that
    need the expert and a verdict count, with the source files' SHA-256 hashes folded under
    "Files and their SHA-256 hashes (chain of custody)". An Activity tab lists the examiner's page
    views, and the report has an Examiner activity section whose table is opt-in per case, off by
@@ -715,14 +716,14 @@ status refresh (#342); claim prompt v1.1 with quote and name checks (#305); web 
 guidelines skill follow-ups (#340); status refresh (#343); contracts and schema 0.10.0, message
 services and call kinds (#289); status refresh (#347); find a claim, previous and next claim
 (#344); claim extraction check pins the sealed re-measure PDFs, eval only (#345); LEAPP 0.4.1,
-one database read under two paths stores each record once (#341).
+one database read under two paths stores each record once (#341); status refresh (#348); app look
+Case file, part 1: tokens v2, top bar, shared controls (#346).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-20:
 #303, #311, #312 and #332 (assumption filler changes), #304 and #307 (time check and LEAPP
-changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources), #346 (app look,
-part 1); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+changes), #308 (absence, count and caller fixes), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
 #244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
