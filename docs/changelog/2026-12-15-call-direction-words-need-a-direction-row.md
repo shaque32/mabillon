@@ -98,6 +98,21 @@
     with no article or determiner between, is read as a misspelt possessive; "it's a call" and
     "who's the caller" stay contractions. "it's" is off the closed list. Four probe wordings
     (all fail on 76f98b2). Free replay (663 claims) against 76f98b2 + main ea8aec5: no change.
+  - A closed list of whole sentence shapes (validation overseer, 2026-12-20): every review round
+    found a new way to say who placed a call with words each on the closed list. Beside a call
+    row with no caller row, the claim is now also read as a shape (each side S, named app A,
+    tested length L, count N; every time frame taken out), and a shape not on the list
+    (`_DIRECTION_FREE_SHAPES_RE`: "S had/logged N calls with S" or "between S and S", "S
+    spoke/talked with S", "S and S had a call", "S and S spoke by phone", "S and S were on a
+    call", "on S, a call with S", "the call between S and S was/lasted L", each optionally
+    after "On S," naming the phone) keeps a core event. The shape is named as the reason only
+    when no word is; the word and side rules stay underneath. The shapes cover every
+    direction-free wording the tests already pinned. Of the 279 replayed claims that fill
+    rows, six reach this gate, all on the list. Five probe
+    wordings fail on 7a6b5f6 ("an app call", "a call on the app", "a messenger service call",
+    "..., a Friday", "in the Pacific zone"); the overseer's probe on 7a6b5f6 drops from 18
+    findings to 9 (the other 9 are the zone and weekday words #332 holds). Free replay (663
+    claims) against 7a6b5f6: no change; `make eval` the same.
 - Counts of calls one side placed ("called B at least three times", "placed three calls to B")
   were and stay refused by the count's own reader (`count_op`: the count check counts both
   directions); a new test pins four such wordings.
@@ -191,12 +206,12 @@
     communication claims gain an event and were already unproven.
   - Signed assumption sheets case03 to case06, model-free: every verdict identical to main
     (signed sheets propose their rows directly and do not pass through this gate). Note:
-    signed case03 C04's sheet holds a time row only, so the model-free run still gives C04
-    code-supported against its gold unproven, as on main; that is the sheet, not the filler.
+    signed case03 C04's sheet holds a time row only; on main since rules 0.8.0 (#316) C04
+    waits for an expert (unproven, = gold) because it names the stipulated owner; that is the
+    rules, not this gate.
   - `make eval` identical to main. v5 replay results are regression evidence only.
-  - `make eval-signed-cases` on this branch: case03 accuracy 0.71, false supported 3 (C03, C04,
-    C17, gold unproven, the same as main); case04 0.69, case05 0.67, case06 0.62, 0 false
-    supported each.
+  - `make eval-signed-cases` on this branch (main ea8aec5, rules 0.8.0): case03 accuracy 0.71,
+    case04 0.54, case05 0.52, case06 0.50, 0 false supported each, the same as main.
 - Open: "of" before a length ("a call of two minutes") is now unread beside a call row with no
   caller row (safe side; no replayed claim used it). A span word outside the kept window holds every
   claim, so "spoke through WhatsApp" now keeps an event (safe side, a lost code check; no
@@ -209,11 +224,9 @@
   add them; that only adds a row that reads direction). A timing claim about a call with only
   the phone's side and the other party ("Item 1 ... to DIAZ") gets no caller row while the
   phone's owner is not one of the time row's parties.
-  `make eval-signed-cases` prints case03's 3 false Supported until the signed sheet or the rules
-  change: C04's sheet has a time row and no caller row; C03 and C17 pass their sender rows on
-  the device-owner stipulation while another message says someone else held the phone. A real
-  model run of case03 (2026-12-15, one pass) held all three, C03 by luck. Nothing here changes
-  them.
+  Signed case03 C04's sheet still holds a time row and no caller row; under rules 0.8.0
+  (merged, #316) it and C03 and C17 wait for an expert, so `make eval-signed-cases` shows 0
+  false supported; this PR does not change that.
 - Affects: capabilities (fewer code-checked call claims; none of the probed wordings passes
   wrongly, though reviews kept finding new ones through 162406d);
   customer-facing claims unchanged; no privacy or performance change.
@@ -224,5 +237,4 @@
   neutral link; in every claim, a length unit with no number, a bare "second" and a span word
   (until, through, since) outside the kept window are words no check reads". In "Merge gate (model-free, `make eval`)",
   after the case02 sentence add "case03 to case06 also run on their signed sheets, model-free
-  with no expert, report only (not gated); case03 reports 3 false supported (C03, C04, C17),
-  case04 to case06 0."
+  with no expert, report only (not gated); 0 false supported in each."

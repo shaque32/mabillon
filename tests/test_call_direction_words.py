@@ -187,6 +187,17 @@ FREE = {
     "ON_DEVICE": f"On Item 1, a call with DIAZ was logged {_AT}.",
 }
 
+# validation overseer probe, 2026-12-17 to 19: words each on the closed list, in a sentence of
+# no listed shape ("an app call" is no named app's call; "a Friday" is a weekday no row reads
+# beside the call row). Held by the sentence shape alone (`_DIRECTION_FREE_SHAPES_RE`).
+SHAPE = {
+    "APP_CALL": f"ORLOV and DIAZ had an app call {_AT}.",
+    "ON_THE_APP": f"ORLOV and DIAZ had a call on the app {_AT}.",
+    "MESSENGER_SERVICE": f"ORLOV and DIAZ had a messenger service call {_AT}.",
+    "A_FRIDAY": f"ORLOV and DIAZ spoke by phone {_AT}, a Friday.",
+    "IN_THE_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
+}
+
 
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
@@ -207,6 +218,7 @@ def case03(tmp_path_factory):
         **PROBE,
         **PROBE_4,
         **FREE,
+        **SHAPE,
     }
     gold = out / "gold.jsonl"
     gold.write_text(
@@ -295,6 +307,55 @@ def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
     assert decision.verdict is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("claim_id", sorted(SHAPE))
+def test_a_call_sentence_of_no_listed_shape_holds_the_claim(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, BOTH)
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+def test_the_direction_free_shapes_are_a_closed_list():
+    from core.audit import assumption_filler as f
+
+    def shape(text: str, typed: list[tuple[str, str]]) -> str:
+        spans = []
+        for words, kind in typed:
+            start = text.index(words)
+            spans.append((start, start + len(words), kind))
+        dates = [(*m.span(), "T") for rx in (f._DATE_RE, f._TIME_RE, f._YEAR_RE)
+                 for m in rx.finditer(text)]  # fmt: skip
+        return f._call_shape(text, dates + spans)
+
+    free = {
+        # the six replayed claims that reach this gate (ios15, v5, X6 case04), as shapes
+        "On April 30, 2023, the TARGET PHONE had eight Telegram calls with SUBJECT-2.": [
+            ("TARGET PHONE", "S"), ("Telegram", "A"), ("SUBJECT-2", "S")],
+        "The TARGET PHONE logged four calls with (919) 321-9828 on July 7, 2024.": [
+            ("TARGET PHONE", "S"), ("(919) 321-9828", "S")],
+        "On March 12, 2026, FERRO and OKAFOR spoke by phone.": [("FERRO", "S"), ("OKAFOR", "S")],
+        "The March 12, 2026 phone call between FERRO and OKAFOR lasted about ten minutes.": [
+            ("FERRO", "S"), ("OKAFOR", "S"), ("ten minutes", "L")],
+        **{text: [("ORLOV", "S"), ("DIAZ", "S")] for text in (
+            f"ORLOV and DIAZ spoke on the phone {_AT}.", f"ORLOV had a call with DIAZ {_AT}.",
+            f"The call between ORLOV and DIAZ was {_AT}.",
+        )},
+        f"On Item 1, a call with DIAZ {_AT}.": [("Item 1", "S"), ("DIAZ", "S")],
+    }  # fmt: skip
+    for text, typed in free.items():
+        assert f._DIRECTION_FREE_SHAPES_RE.fullmatch(shape(text, typed)), (text, shape(text, typed))
+    sides = [("ORLOV", "S"), ("DIAZ", "S")]
+    held = [
+        f"The call between ORLOV and DIAZ {_AT} had been by ORLOV.",
+        f"ORLOV's call with DIAZ was {_AT}.",
+        f"ORLOV and DIAZ had an app call {_AT}.",
+        f"ORLOV and DIAZ had several calls {_AT}.",
+        f"ORLOV and DIAZ spoke on the phone {_AT} until morning.",
+        f"ORLOV and DIAZ spoke by phone {_AT}. ORLOV dialed.",
+    ]
+    for text in held:
+        assert not f._DIRECTION_FREE_SHAPES_RE.fullmatch(shape(text, sides)), text
 
 
 def test_the_direction_free_list_is_closed():
