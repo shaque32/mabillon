@@ -2001,6 +2001,9 @@ _CLAUSE_BODIES = (
     "PETROV had already texted",
     "PETROV has texted",
     "PETROV and his brother texted",
+    "Mr. PETROV texted",
+    "Dr. PETROV texted",
+    "PETROV, his brother, texted",
 )
 
 
@@ -2020,14 +2023,79 @@ _CLAUSE_BODIES = (
     ],
 )
 @pytest.mark.parametrize("body", _CLAUSE_BODIES)
+@pytest.mark.parametrize("pre", [' "', ': "', ', "'])
 def test_a_quote_in_a_clause_that_trails_the_main_clause_keeps_no_borrowed_time(
-    main, sep, link, body
+    main, sep, link, body, pre
 ):
     # the clause runs to the sentence's end after the main clause: the quote is still the
     # clause's act, never the main clause's 4:00 p.m., whatever subject and verb the clause
-    # has (Claude duet on 670177c and b59223d)
-    text = f'On March 19, 2026, at approximately 4:00 p.m., {main}{sep}{link} {body} REYES "sure".'
-    assert _clock_time_of_another_act(text, "at approximately 4:00 p.m.", "sure")
+    # has and whatever introduces the quote (Claude duet on 670177c, b59223d and 9f5f159)
+    text = (
+        f'On March 19, 2026, at approximately 4:00 p.m., {main}{sep}{link} {body} REYES{pre}sure".'
+    )
+    assert _clock_time_of_another_act(text, "at approximately 4:00 p.m.", "sure", NAMES)
+
+
+# Built from parts (validation overseer, 12-20): clause opener x clause body x what stands
+# right before the quote x quote marks x the clause's place in the sentence. A new form is
+# held by default; every case must keep no borrowed time.
+_GRID_OPENERS = (
+    "after", "two hours after", "an hour before", "by the time", "even though", "although",
+    "whenever", "the moment", "because", "once", "until", "since", "while", "when", "as",
+)  # fmt: skip
+_GRID_BEFORE_QUOTE = (
+    " ", ": ", ", ", " - ", " \u2014 ", " (", " that ", " saying ", " the words ", "\n",
+    " saying, ", ": \n",
+)  # fmt: skip
+_GRID_MARKS = (('"', '"'), ("\u201c", "\u201d"), ("'", "'"))
+_GRID_RANGE = "at approximately 4:00 p.m."
+
+
+def _grid_texts(opener: str, body: str, pre: str, marks: tuple[str, str]):
+    quote = f"{marks[0]}sure{marks[1]}" + (")" if pre.strip() == "(" else "")
+    lead = opener[0].upper() + opener[1:]
+    yield (
+        f"On March 19, 2026, {_GRID_RANGE}, the SECOND PHONE went offline {opener} {body}"
+        f" REYES{pre}{quote}."
+    )
+    yield (
+        f"On March 19, 2026, {_GRID_RANGE}, the SECOND PHONE, {opener} {body} REYES{pre}{quote},"
+        " went offline."
+    )
+    yield (
+        f"{lead} {body} REYES{pre}{quote}, the SECOND PHONE went offline {_GRID_RANGE} on"
+        " March 19, 2026."
+    )
+
+
+def test_a_quote_in_any_clause_built_from_parts_keeps_no_borrowed_time():
+    kept = [
+        text
+        for opener in _GRID_OPENERS
+        for body in _CLAUSE_BODIES
+        for pre in _GRID_BEFORE_QUOTE
+        for marks in _GRID_MARKS
+        for text in _grid_texts(opener, body, pre, marks)
+        if not _clock_time_of_another_act(text, _GRID_RANGE, "sure", NAMES)
+    ]
+    assert not kept, (len(kept), kept[:5])
+
+
+@pytest.mark.parametrize(
+    ("text", "range_words"),
+    [
+        # punctuation that really ends the clause before a plain main clause keeps the time
+        ('At 9:10 p.m., after REYES called him, PETROV wrote "ok".', "At 9:10 p.m."),
+        ('After the call, at 9:10 p.m., PETROV wrote "ok".', "at 9:10 p.m."),
+        # "as" that names a quote opens no clause (a13 D133's shape)
+        (
+            'At 9:10 p.m., the account displayed as "Ay Bee," user ID 12, wrote to REYES, "ok".',
+            "At 9:10 p.m.",
+        ),
+    ],
+)
+def test_a_clause_that_punctuation_really_ends_leaves_the_quote_its_time(text, range_words):
+    assert not _clock_time_of_another_act(text, range_words, "ok", NAMES)
 
 
 @pytest.mark.parametrize(
@@ -2083,6 +2151,10 @@ def test_a_quote_after_a_plain_lead_or_before_its_time_keeps_it(text):
         "the SECOND PHONE went offline two hours after PETROV quickly texted REYES",
         "the SECOND PHONE went offline two hours after PETROV and his brother texted REYES",
         "the SECOND PHONE went offline by the time PETROV had already texted REYES",
+        # punctuation before the quote, a title's period (Claude duet on 9f5f159)
+        "the SECOND PHONE went offline two hours after PETROV texted REYES:",
+        "the SECOND PHONE went offline two hours after PETROV texted REYES,",
+        "the SECOND PHONE went offline two hours after Mr. PETROV texted REYES",
     ],
 )
 def test_a_trailing_clause_quote_is_never_contradicted_by_the_main_clause_s_time(conn, main):

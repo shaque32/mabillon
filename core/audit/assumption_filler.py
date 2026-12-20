@@ -2204,10 +2204,88 @@ _QUOTE_CLAUSE_OPENER_RE = re.compile(
     r"(?:\d{1,2}(?::\d{2}|\s*[ap]\.?\s?m\b)|\d{3,4}\s*(?:hours|hrs)\b|midnight\b|noon\b))",
     re.IGNORECASE,
 )
-_OPENER_GAP_BREAK_RE = re.compile(r"[,;!?]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.")
+_GAP_MARK_RE = re.compile(r"[,;!?]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.")
+_INTRO_PUNCT_RE = re.compile(r"[\s,:;]*$")
+_ED_WORD_RE = re.compile(r"\b[a-z]+ed\b", re.IGNORECASE)
 
 
-def _in_after_clause(flat_claim: str, span: tuple[int, int], range_words: str = "") -> bool:
+def _gap_ended(
+    bare: str,
+    opener: re.Match[str],
+    quote_start: int,
+    names: Collection[str],
+    range_words: str,
+) -> bool:
+    """Whether punctuation between a clause opener (ending at `start`) and a quote really ends
+    the clause, failing closed (Claude duet on 9f5f159, #303). The punctuation that introduces
+    the quote ('texted REYES: "..."', 'wrote, "..."') never does. A comma, semicolon or colon
+    does only when the words from it to the quote are the plain main-clause shape ('after
+    REYES called him, PETROV wrote "ok"'); an appositive ('after PETROV, his brother, texted')
+    stays inside. A period does only when the words from the opener to it hold a verb, so
+    "Mr.", "Dr.", "J." never end it. "!" and "?" always do. An opener that begins its sentence
+    with no verb before the first comma is a phrase, not a clause ("After the meeting, at 9:10
+    p.m., PETROV wrote", "Before long, ..."), so that comma ends it, when a clock time of the
+    range follows it before the quote: the time is then the main clause's."""
+    start = opener.end()
+    end = start + _INTRO_PUNCT_RE.search(bare[start:quote_start]).start()
+    first = True
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+    for k in _GAP_MARK_RE.finditer(bare, start, end):
+        mark = k.group()
+        if mark in "!?":
+            return True
+        if mark == ".":
+            seg = bare[start : k.start()]
+            if (
+                _SECOND_ACT_VERB_RE.search(seg)
+                or _SEND_SAY_WORD_RE.search(seg)
+                or _ED_WORD_RE.search(seg)
+            ):
+                return True
+            continue
+        if (
+            first
+            and mark == ","
+            and _starts_sentence(bare, opener.start())
+            and _range_time_after(bare, k.end(), range_words, end)
+        ):
+            seg = bare[start : k.start()]
+            if not (
+                _SECOND_ACT_VERB_RE.search(seg)
+                or _SEND_SAY_WORD_RE.search(seg)
+                or _ED_WORD_RE.search(seg)
+            ):
+                return True
+        if mark in ",;:":
+            first = False
+        rest = bare[k.end() : end]
+        r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+        if r and (found := re.search(re.escape(r), rest, re.IGNORECASE)) is not None:
+            rest = rest[: found.start()] + " " + rest[found.end() :]
+        unnamed = rest
+        for n in written:
+            unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+        if (
+            _plain_main_clause_re(written).fullmatch(rest)
+            and not _MAIN_TIME_WORD_RE.search(rest)
+            and not re.search(r"\d", unnamed)
+        ):
+            return True
+    return False
+
+
+def _starts_sentence(bare: str, at: int) -> bool:
+    """Whether only space or opening marks stand between `at` and its sentence's start."""
+    before = bare[:at].rstrip(" \t\n\"'\u201c\u2018(")
+    return not before or before[-1] in ".!?"
+
+
+def _in_after_clause(
+    flat_claim: str,
+    span: tuple[int, int],
+    range_words: str = "",
+    names: Collection[str] = (),
+) -> bool:
     """Whether a quote sits inside a clause a `_QUOTE_CLAUSE_OPENER_RE` word opens ("after",
     "because", "by the time", ...), whatever subject and verb follow it: the quoted message is
     then the clause's act, never the main clause's time. One fail-closed rule for every
@@ -2224,9 +2302,13 @@ def _in_after_clause(flat_claim: str, span: tuple[int, int], range_words: str = 
     after Mass PETROV wrote "ok"'). A main clause before the opener ('the SECOND PHONE went
     offline two hours after PETROV texted REYES "..."') leaves the quote the clause's act."""
     bare = _unquoted(flat_claim)
+    quotes = {q.start() for q in _QUOTE_SPAN_RE.finditer(flat_claim)} - {span[0]}
     for m in _QUOTE_CLAUSE_OPENER_RE.finditer(bare):
-        if m.end() > span[0] or _OPENER_GAP_BREAK_RE.search(bare, m.end(), span[0]):
+        if m.end() > span[0] or _gap_ended(bare, m, span[0], names, range_words):
             continue
+        after = m.end() + len(flat_claim[m.end() :]) - len(flat_claim[m.end() :].lstrip())
+        if m.group().casefold() == "as" and after in quotes:
+            continue  # 'displayed as "Josh Hickman,"': this "as" names a quote, opens no clause
         end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
         if end is not None and span[1] <= end.end():
             return True
@@ -2264,10 +2346,13 @@ def _plain_opener_lead(lead: str, range_words: str) -> bool:
     return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
 
 
-def _range_time_after(bare: str, at: int, range_words: str) -> bool:
-    """Whether a clock time of the range stands after `at`, before the clause's next break."""
-    brk = _CLAUSE_END_RE.search(bare, at)
-    tail = bare[at : brk.start() if brk else None]
+def _range_time_after(bare: str, at: int, range_words: str, stop: int | None = None) -> bool:
+    """Whether a clock time of the range stands after `at`, before the clause's next break
+    (or before `stop`, when given)."""
+    if stop is None:
+        brk = _CLAUSE_END_RE.search(bare, at)
+        stop = brk.start() if brk else None
+    tail = bare[at:stop]
     want = {
         _range_time_key(t.group())
         for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
@@ -2682,7 +2767,7 @@ def _clock_time_of_another_act(
     if (
         quote.strip()
         and (span := _quote_span(flat, quote)) is not None
-        and _in_after_clause(flat, span, range_words)
+        and _in_after_clause(flat, span, range_words, names)
     ):
         return True
     if (

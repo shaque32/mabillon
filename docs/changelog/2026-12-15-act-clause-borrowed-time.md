@@ -21,9 +21,17 @@
   whereas, upon, "by the time", "the moment/minute/instant", "prior to"), read as the word
   alone, whatever subject and verb follow ("after PETROV quickly texted", "after PETROV's
   brother texted", "after PETROV and his brother texted", "by the time PETROV had already
-  texted"); an opener a clock time follows ("after about 9:10 p.m.") opens no clause. A quote
-  that follows such an opener, with no comma, semicolon, colon or sentence stop between them
-  ("and" and "but" do not end the gap), keeps no time when a comma closes the clause past
+  texted"); an opener a clock time follows ("after about 9:10 p.m.") opens no clause, and
+  neither does an "as" that names a quote ('displayed as "Josh Hickman,"'). The gap from the
+  opener to the quote fails closed (`_gap_ended`): the punctuation that introduces the quote
+  ('texted REYES: "..."', 'wrote, "..."') never ends it; a comma, semicolon or colon ends it
+  only when the words from it to the quote are the plain main-clause shape ('after REYES
+  called him, PETROV wrote "ok"'), so an appositive ('after PETROV, his brother, texted')
+  stays inside; a period ends it only when the words from the opener to it hold a verb, so
+  "Mr.", "Dr." and "J." never do; "and" and "but" never do. An opener that begins its sentence
+  with no verb before its first comma, with the range's clock time after that comma, is a
+  phrase ('After the call, at 9:10 p.m., PETROV wrote "ok"'). A quote inside the clause keeps
+  no time when a comma closes the clause past
   the quote, or when any word beyond the range's own words, clock times, dates and closing
   punctuation follows the quote to the sentence's end ('after PETROV texted REYES "..." he
   went offline'). Otherwise it keeps the time only when (a) a clock time of the range stands
@@ -32,10 +40,13 @@
   date and lead words ('At 9:10 p.m. after Mass PETROV wrote "ok"'). A main clause before the
   opener ('the SECOND PHONE went offline two hours after PETROV texted REYES "..."', 'the
   call ended, about two hours after ...') leaves the quote the clause's act. Each earlier fix
-  covered one position (comma-closed, then a main clause after the quote); the clause that
-  trails the main clause to the sentence's end still kept the time. All of these were on main
+  covered one position or one punctuation mark (comma-closed, then a main clause after the
+  quote, then the trailing clause, then a closed subject list, then punctuation in the gap);
+  the tests now build the forms from parts (opener x clause body x what stands right before
+  the quote x quote marks x the clause's place in the sentence, 16,200 cases, every one
+  refused) so a new form is held by default. All of these were on main
   too: a true claim of each form was CONTRADICTED on case01 (Claude duet on adb47f3,
-  670177c and b59223d; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
+  670177c, b59223d and 9f5f159; end-to-end tests). In any claim of two acts, a quoted row keeps the time only when the words from
   the sentence's start to the quote are that same plain main-clause shape, once the range's
   own words, one plain date and lead words are taken out (`_plain_before_quote`): 'having
   received "sure", PETROV called him', 'because REYES had written "sure"', 'REYES having
@@ -49,8 +60,7 @@
   message reading, "...""; a comma-set phrase that "despite", "with", "after" or another
   subordinating word opens is a clause of its own, an appositive is not); or the quote
   directly followed by "was" or "were" and "sent", "received" or "written" ("SUBJECT-1's
-  WhatsApp message "..." was sent at"). "after his "sure"", "called REYES about "sure"",
-  "despite "sure"", "did not write", "deleted the text", "drafted", "would send", "resent",
+  WhatsApp message "..." was sent at"). "after his "sure"" with no send or say word, "did not write", "deleted the text", "drafted", "would send", "resent",
   "unsent", an upload's caption and "PETROV read "..."" keep no time (overseer probe runs 6
   and 7 on 6f81660 and 0b88c3d). Only a plain main clause keeps the
   time: between the set-off clause's comma and the quote, a subject (a name the case's records
@@ -112,13 +122,15 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c and b59223d: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3, ac8595b, 6f81660, 0b88c3d, 670177c, b59223d and 9f5f159: no change, 0 false; `make
   eval` the same.
 - Open: in a claim of one act, a quote governed by another act than sending (telling about,
   opening, deleting, screenshotting) can still take the claim's clock time when a send or say
   word stands before it ('PETROV told REYES about the text "..."', 'PETROV opened the chat
   where REYES wrote "..."', 'PETROV sent a screenshot of the text "..."', 'PETROV reacted
-  to the text "..."', and 'REYES re-sent "..."', where the hyphen splits "sent"). On main too; 0 of 663 replay claims. Post-v6 item. The second
+  to the text "..."', and 'REYES re-sent "..."', where the hyphen splits "sent"), and so can
+  a quote another word governs beside a send word ('PETROV texted REYES despite "sure"',
+  '... about "sure"', '... following his "sure"'). On main too; 0 of 663 replay claims. Post-v6 item. The second
   one-act shape ("... "..." was sent at") was read off the replay's own
   claims (a13 D125, ios15 B38), which the first shape alone lost. Two replay claims change
   tier only, no verdict: a13 D147 ('The GroupMe conversation that "X" opened with "..."',
