@@ -83,7 +83,7 @@
   message in a chat where no message names any side (an iOS chat whose rows do not say who sent
   them) holds counts and the absence check open, since nothing places it (the absence and count
   checks read it through `incomplete_beside` in `core/audit/checks/_common.py`).
-- Where: PR #264 (branch claude/project-thread-mtq9u7)
+- Where: main (#264, merged 2026-11-17)
 - Verified: `tests/test_leapp.py` (54 tests, synthetic LAVA pairs from `eval/synthetic/leapp.py`)
   and the full test suite pass locally (4535 passed on e98a4da, cloud container, 2026-11-17; the three
   tests added after it pass with the LEAPP and check tests); full `make check` runs
@@ -131,11 +131,4 @@
   1.2.1, time 1.1.1 and weekday 1.0.3 can only turn a PASS or a FAIL into INCONCLUSIVE against
   main; case01 model-free verdicts unchanged); customer-facing claims (none until a scored run;
   framing stays "tested on public forensic images")
-- Status doc: pending: in "Contracts and schema", change 0.8.0 to 0.9.0 and add "0.9.0 adds
-  source kind `leapp` (signed by Arsh 2026-11-16, #264)". In "Importers (main)", add "iLEAPP and
-  ALEAPP output `leapp` 0.1.0 (`core/ingest/leapp.py`, #264; `FORMAT_SUPPORT = "unverified"`;
-  messages, calls and contacts only, every other artifact listed as not imported)". In section 8
-  item 1 (Import), add "iLEAPP and ALEAPP LAVA output (unverified; checked against a UFDR on the
-  public Android 13 and iOS 15 test phones, #264)". In the check versions line, "same_account and absence 1.0.1" becomes
-  "same_account 1.0.1, absence 1.0.2 (#264: a record with no receiver, or a source that read only some apps, blocks PASS)", and count, time and weekday become 1.2.1, 1.1.1 and 1.0.3 ("#264: a message or call that names no sender or no receiver holds them open; count's at most and exactly need every counted app read in full"). In "Real-data formats
-  unverified", add LEAPP output to the formats with no real case export imported.
+- Status doc: applied 2026-12-17

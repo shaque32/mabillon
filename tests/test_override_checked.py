@@ -23,13 +23,26 @@ from core.review.status import verdict_label
 from eval import demo
 
 EXPERT = "expert:Test Expert"
-CHECKED = demo.LEFT_OPEN[0]  # C05: rules 0.5.0 support it by its code checks alone
+CHECKED = demo.LEFT_OPEN[0]  # C05: its code checks pass
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Path:
+    """The demo case with item1's owner stipulation withdrawn. Rules 0.8.0 (rule 3c'') hold C05
+    for the expert while it names PETROV only through that stipulation; without it, C05's stored
+    checks carry it alone, which is the checked verdict these tests override."""
     root = tmp_path_factory.mktemp("demo-override")
     demo.reset(root)
+    (case,) = cases.list_cases(demo.cases_dir(root))
+    c = connect(case.db)
+    try:
+        (sid,) = c.execute(
+            "SELECT id FROM stipulations WHERE status = 'confirmed' AND subject_id = 'dev:item1'"
+        ).fetchone()
+        actions.withdraw_stipulation(c, sid, EXPERT)
+        redecide(c, EXPERT)
+    finally:
+        c.close()
     return root
 
 

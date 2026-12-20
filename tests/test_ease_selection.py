@@ -8,6 +8,7 @@ import re
 from urllib.parse import unquote
 
 from tests.test_read_more import app, get, visible  # noqa: F401
+from ui.icons import icon
 
 
 def test_selection_lists_every_card_at_the_top_each_a_jump_to_its_anchor(app):  # noqa: F811
@@ -70,7 +71,7 @@ def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
     ]
     # a message only a card-less unit picks goes back to the page, not to a missing anchor
     assert selection_pages._back(marks(unplaced, tags), "") == (
-        "<a href='/selection'>Back to the selection audit</a>"
+        f"<a href='/selection'>{icon('back')}Back to the selection audit</a>"
     )
     back = selection_pages._back(marks(unplaced, placed), "")
     assert "#" + selection_pages.anchor(placed.id) in back
@@ -188,7 +189,9 @@ def test_the_match_page_repeats_its_way_back_under_the_conversation(app):  # noq
     exhibit = get(app, "/exhibit", id=unquote(_exhibit(app)))
     match = html.unescape(re.search(r"href='/exhibit/match\?id=([^']+)'", exhibit)[1])
     page = get(app, "/exhibit/match", id=unquote(match))
-    backs = re.findall(r"<p class='back[^']*'><a href='([^']*)'>Back to ", page)
+    backs = re.findall(
+        r"<p class='back[^']*'><a href='([^']*)'>(?:<svg[^>]*>.*?</svg>)?Back to ", page
+    )
     assert len(backs) == 2 and backs[0] == backs[1]
     assert page.rindex("Back to ") > page.index("<table")  # the second one under the rows
 

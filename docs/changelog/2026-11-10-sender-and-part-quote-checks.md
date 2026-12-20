@@ -46,7 +46,7 @@
     `case05` and `case06` move to inconclusive, and five contradicted claims on case04 to case06
     move to unproven. The draft keys (`eval/synthetic/case0{2,4,5,6}*`) match, and each case04
     to case06 signing sheet lists the moved rows under "Check change (2026-11-10)".
-- Where: PR #257
+- Where: main (#257, merged 2026-11-10)
 - Verified: new tests in `tests/test_fill_quotes.py` for the sender rule (a phone's own account,
   a confirmed link, a received copy, an account linked to nobody) and for whole and part
   sentences, with the adversarial fragments; `tests/checks/test_unit.py` and
@@ -68,10 +68,4 @@
   the sender check now always rests on a record or a confirmed fact, and a SUPPORTED
   (checked) on a quoted message now tests both who sent it and who received it). No privacy
   or network change.
-- Status doc: pending: section 2, step 6 (Checks): add "the sender check fails only when a
-  record or a confirmed fact says the sender is someone else (a phone's own account, a confirmed
-  link, or a copy the owner's phone received), and the sender and time checks never judge words
-  that are only part of a sentence of a message"; step 5 (Assumptions): add "a communication, timing or count claim is
-  tested only when every person it names, the one a quoted message went to included, is tied
-  to the records its assumptions test, and a day it dates from another day has a time range";
-  header "Other versions": sender 1.2.0, time 1.1.0, filler 9.
+- Status doc: applied 2026-12-17

@@ -275,6 +275,8 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
     # The case's model proposes the claims, as it runs every other model step.
     choice = cloud_policy.choose(conn, functools.partial(cloud_llm.load_config, case_db=case_db))
     print(f"claims propose: {choice.why}", file=sys.stderr)
+    if cloud_llm.NO_KEY in choice.why:
+        print(f"claims propose: {cloud_llm.NO_KEY_CLI}", file=sys.stderr)
     try:
         paragraphs = load_paragraphs(conn, paragraph_ids)
         extractor = (
@@ -365,6 +367,8 @@ def cmd_audit(a: argparse.Namespace) -> int:
         load = functools.partial(cloud_llm.load_config, case_db=Path(a.db))
         choice = cloud_policy.choose(conn, load)  # the case's saved cloud choice, as on the screen
         print(f"audit: {choice.why}", file=sys.stderr)
+        if cloud_llm.NO_KEY in choice.why:
+            print(f"audit: {cloud_llm.NO_KEY_CLI}", file=sys.stderr)
         try:
             comps = pipeline.real_components(conn, ai_review=a.ai_review, cloud=choice)
         except pipeline.ComponentsMissing as e:
@@ -673,10 +677,11 @@ def _bind(port: int, make):  # noqa: ANN001, ANN202
     )
 
 
-def _open_in_browser(link: str) -> None:
+def _open_in_browser(link: str) -> bool:
+    """False when no browser could be started (webbrowser.open says so)."""
     import webbrowser
 
-    webbrowser.open(link)
+    return webbrowser.open(link)
 
 
 def _open_url(url: str) -> bool:
@@ -808,6 +813,7 @@ def _serve_in_window(server: HTTPServer, key: ScreenKey, where: str) -> int:
 
     from ui import downloads, screen_key, window
     from ui.server import launch_url
+    from ui.server import url as _url
 
     app = server.app  # type: ignore[attr-defined]
     handler = server.RequestHandlerClass
@@ -837,9 +843,14 @@ def _serve_in_window(server: HTTPServer, key: ScreenKey, where: str) -> int:
             return 0
         print("No window here, and no console could be opened to run it in the browser.")
         return 1
-    print(f"Opening it in your browser instead: {launch_url(server)}")
+    # The Mac and Windows apps keep what Mabillon prints in Mabillon.log, so the address shown
+    # carries no key; the browser gets the keyed link. The keyed link is printed only to a
+    # terminal (serve --window run by hand), or when no browser could be started.
+    print(f"Opening it in your browser instead ({_url(server)}).")
     print("Ctrl+C stops it.")
-    _open_in_browser(launch_url(server))
+    opened = _open_in_browser(launch_url(server))
+    if opened is False or sys.stdout.isatty():
+        print(f"If no browser opened, this link opens the screen: {launch_url(server)}")
     _serve_until_stopped(server, key)
     return 0
 

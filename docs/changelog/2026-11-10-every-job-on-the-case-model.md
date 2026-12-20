@@ -15,7 +15,7 @@
   (`ComponentsMissing`) rather than putting part of the case on the local model. The report's
   versions row reads "Case's model". The setup choice that makes Fast the recommended option
   is its own entry (`2026-11-10-fast-recommended-at-setup.md`, same PR).
-- Where: PR #254
+- Where: main (#254, merged 2026-11-10)
 - Verified: make check (see PR). New tests in `tests/test_cloud.py`, on stand-in models with
   no network: every job opens its run on the cloud model; the AI reviewer and the assumption
   filler log each request before sending and pause on a sticky failure; `real_components` puts
@@ -30,11 +30,4 @@
   privacy doc, so its update is a separate PR for Arsh to sign before this ships to anyone.
 - Affects: capabilities, privacy (more job types send their filled-in prompts to Anthropic in an
   opted-in case), performance (a cloud case no longer waits on the local model)
-- Status doc: pending: in the models table, change the Claude Opus 5.5 row's job to "Every model
-  job (claim proposal, assumption filling, stance labels with the cloud prompt v1.2, AI review,
-  testability step) for cases the expert opted in; stance gated by `PROBE_PASSED`" and add
-  "(#254)" to its Where; in the Qwen3-14B row change "(every case not opted in to cloud)" to
-  apply to every job, not only stance labels. In "What Opus does", replace "It is the stance
-  labeler" with "It runs every model job of an opted-in case (#254)", and say each job sends
-  only the text its signed prompt names. In "Failure handling", say the pause and the
-  `cloud.sent` log cover every job, and that a cloud case needs no local model.
+- Status doc: applied 2026-12-17

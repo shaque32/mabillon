@@ -1,4 +1,5 @@
 """Count check 1.3.0: rows one message may be stored as twice (v5 failure hunt, 2026-11-16).
+Count 1.4.1: rows with no words group too (import check, 2026-12-19).
 
 On Android 13 a TikTok chat of 12 messages is 17 rows: five live messages also stored as a
 recovered copy, with the same sender, words and time and no copy number. "Exactly 12" then
@@ -59,9 +60,25 @@ def test_three_copies_count_twice_and_far_apart_ones_never() -> None:
     assert look_alike(spread) == 0
 
 
-def test_rows_with_no_words_or_no_time_are_never_look_alikes() -> None:
-    assert look_alike([row(1, "", T0), row(2, "", T0)]) == 0
+def test_rows_with_no_time_are_never_look_alikes() -> None:
     assert look_alike([row(1, "ok", None), row(2, "ok", None)]) == 0
+    assert look_alike([row(1, "", None), row(2, None, None)]) == 0
+
+
+def test_one_picture_message_stored_twice_never_passes_at_least_two() -> None:
+    # import check 2026-12-19: Alice's picture-only MMS held twice with the same time, sender
+    # and direction and no text; "Alice sent at least 2 messages" passed on n = 2, twins = 0
+    rows = [row(1, "", T0), row(2, None, T0)]
+    assert look_alike(rows) == 1
+    twins = len(rows) - fewest_messages(rows, rows)
+    assert twins == 1
+    assert look_alikes_matter(len(rows), twins, 2, "ge")
+
+
+def test_rows_with_no_words_far_apart_or_beside_words_stay_apart() -> None:
+    later = T0 + timedelta(seconds=TWIN_S + 1)
+    assert look_alike([row(1, "", T0), row(2, "", later)]) == 0
+    assert look_alike([row(1, "", T0), row(2, "ok", T0)]) == 0
 
 
 @pytest.mark.parametrize(

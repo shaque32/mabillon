@@ -328,7 +328,7 @@ def test_checks_never_write_to_the_database() -> None:
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.1.0"
+    assert r.id == f"chk:{a.id}|absence@1.2.1"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -530,25 +530,34 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     participants), so every check resolving handles records a bumped version."""
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
-    assert r.id.endswith("|sender@1.2.0")
-    assert CHECKS["same_account"].version == "1.0.1"
+    assert r.id.endswith("|sender@1.3.0")
+    # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
+    assert CHECKS["same_account"].version == "1.0.2"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
-    # 1.1.0: a call naming only the other side is read through the phone's owner
-    assert CHECKS["absence"].version == "1.1.0"
+    # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
+    # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that
+    # names neither side holds it open
+    assert CHECKS["absence"].version == "1.2.1"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
-    assert CHECKS["weekday"].version == "1.0.3"
+    # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
+    # passes on such messages alone (#289).
+    assert CHECKS["weekday"].version == "1.1.1"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
-    assert CHECKS["sender"].version == "1.2.0"
+    # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
+    assert CHECKS["sender"].version == "1.3.0"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
     # case
-    assert CHECKS["time"].version == "1.2.1"
+    assert CHECKS["time"].version == "1.4.0"  # and a received message is to the phone's owner
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
-    # a call naming only the other side through the phone's owner (1.4.0)
-    assert CHECKS["count"].version == "1.4.0"
+    # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
+    # words as look-alikes too (1.4.1), and reads a
+    # service, a call's side and kind (1.5.0); 1.5.1: a call that names neither side holds
+    # "exactly" and "at most" open
+    assert CHECKS["count"].version == "1.5.1"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
@@ -881,6 +890,27 @@ def test_a_count_of_one_sides_messages_reads_look_alikes_on_the_other_side() -> 
     assert r.outcome is CheckOutcome.PASS, r.detail
 
 
+def test_one_wordless_message_stored_twice_never_passes_a_count_of_two() -> None:
+    # import check 2026-12-19: Bee's picture-only message held twice, same time and sender, no
+    # words in either row. "Bee sent at least 2" passed on n = 2, twins = 0 (count 1.4.1).
+    conn = without_undated_row(build())
+    _march_message(conn, "msg:p1:7", "a:p1:b", "a:p1:own")
+    conn.execute(
+        "UPDATE messages SET body = '', ts_utc = '2026-03-10T15:00:00Z'"
+        " WHERE id IN ('msg:p1:2', 'msg:p1:7')"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, sent_by=[B])
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "have no words beside another row with none" in r.detail
+    assert {"msg:p1:2", "msg:p1:7"} <= set(r.record_ids)
+    # a second message with words of its own is a second message
+    conn.execute("UPDATE messages SET body = 'see you' WHERE id = 'msg:p1:7'")
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "no words" not in r.detail
+
+
 def test_a_count_of_one_sides_messages_reads_look_alikes_on_rows_with_no_receiver() -> None:
     # Ay sent "ok" and "hi"; Bee's "ok" a second after Ay's names no receiver. "Ay sent exactly
     # 1" failed on Ay's two rows, though Ay's "ok" may be a copy of Bee's message (CodeRabbit on
@@ -1124,6 +1154,143 @@ def test_a_message_with_the_words_that_names_no_receiver_keeps_time_from_failing
     assert check(conn, "record_time", window=w, **common).outcome is CheckOutcome.FAIL
     _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T15:30:00Z", "see you at noon")
     r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "name no sender or no receiver" in r.detail
+
+
+def test_time_reads_a_received_message_with_no_receiver_as_to_the_phones_owner() -> None:
+    # time 1.3.0: Bee's message on Ay's phone (dev:p1) was received there, and LEAPP stores no
+    # receiver; by the phone's one confirmed device_owner stipulation it is to Ay, so the words
+    # at another time fail the claim instead of holding it open.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r1', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
+    )
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    # Another importer's blank receiver is left as it is (Claude review on #307), even in a
+    # Native Messages thread, as a UFDR stores a phone's messages (Claude duet on fb295bf).
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+    # LEAPP's phone messages (Native Messages on a LEAPP source) store no receiver when received.
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:r1",), r.detail
+    assert "stores no receiver" in r.detail and "device_owner" in r.detail
+    # Cee's received message names neither party as its sender: never read as between them.
+    conn.execute("UPDATE messages SET sender_account_id = 'a:p1:c' WHERE id = 'msg:p1:r1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:r1" not in r.record_ids, r.detail
+
+
+def test_time_passes_on_a_received_message_read_as_to_the_phones_owner() -> None:
+    # Claude duet on 855aeb7 (#307): the pass side. Bee's LEAPP message received on Ay's phone
+    # inside the window passes; on a source that holds two phones it is not read as to Ay.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r2', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T15:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.PASS and r.record_ids == ("msg:p1:r2",), r.detail
+    conn.execute("INSERT INTO devices VALUES ('dev:p1b', 'p1', 'y', 'phone', NULL, NULL, NULL)")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.PASS, r.detail
+
+
+def test_time_never_reads_a_message_of_unknown_direction_as_to_the_phones_owner() -> None:
+    # A row whose direction the source did not give may be the phone's own: no receiver is read.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    # on a LEAPP source's Native Messages, so only the direction guard keeps the row from
+    # being read as to the owner (Claude duet on bd3f631)
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+
+
+def test_time_never_reads_an_incoming_chat_app_row_as_to_the_phones_owner() -> None:
+    # Claude duet on bd3f631: a LEAPP chat-app row is stored incoming with a sender and no
+    # receivers; only Native Messages rows are read as to the phone's owner.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    conn.execute("UPDATE messages SET direction = 'incoming' WHERE id = 'msg:p1:c7'")
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'WhatsApp' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+
+
+def _owner_read_case() -> sqlite3.Connection:
+    # Bee's received LEAPP phone message on Ay's phone, with the words outside the window: the
+    # row `owners_messages` reads as to the phone's owner, so the time check fails on it.
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r3', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    return conn
+
+
+def test_time_reads_a_message_as_to_the_phones_owner_only_inside_every_guard() -> None:
+    # Claude duet on fb295bf (#307): each guard of `owners_messages` that changes what is read
+    # has a case that fails without it. The base case is read as to Ay and fails.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(_owner_read_case(), "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.FAIL and "stores no receiver" in r.detail, r.detail
+    # A row that names its receiver is read by that receiver, never as to the phone's owner.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('msg:p1:r3', 'a:p1:c')"
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # The owner's side with no account: both sides must resolve before a row is read as between
+    # them.
+    conn = _owner_read_case()
+    conn.execute("UPDATE accounts SET device_id = NULL WHERE id = 'a:p1:own'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # A sender an expert also tied to the owner may be the owner's own message: never read so.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:b', ?, 'confirmed', 'confirmed',"
+        " 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')",
+        (A,),
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.FAIL and "stores no receiver" not in r.detail, r.detail
+
+
+def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:
+    # Claude review on #307: with only Bee named, Bee's row with the words and no receiver may
+    # not be the act the claim times (Bee sending it says nothing of Bee receiving it), so it
+    # keeps the check from failing, as since 1.1.1.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B], device_ids=["dev:p1"])  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "name no sender or no receiver" in r.detail
 

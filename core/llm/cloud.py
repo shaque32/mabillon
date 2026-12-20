@@ -1,4 +1,4 @@
-"""The one cloud model in core/: Claude, on the expert's own key.
+"""The one cloud model in core/: Claude, on the key the expert saved (Mabillon's or the firm's).
 
 This is the only file in core/ that makes a network call, and only for a case the expert
 attested may use cloud AI (core/casework/cloud.py). Such a case runs every model job on it: the
@@ -15,18 +15,24 @@ on a Mac or Windows PC, OpenSSL's compiled-in locations on Linux), never from SS
 SSL_CERT_DIR, which any program this account runs can set. That moves the choice of which
 inspecting proxy may read the requests from the user account to whoever administers the
 computer; it does not stop one the computer itself trusts (a managed lab PC with TLS
-inspection). A proxy set in HTTPS_PROXY is still used (tests/test_privacy_leaks.py checks the
-tunnel request); a plain tunnel carries the TLS connection to the API unread.
+inspection). The computer's proxy settings are still used (the SDK reads them through
+urllib's getproxies): HTTPS_PROXY or ALL_PROXY, NO_PROXY, which can send the call direct, and,
+when none of those is set, the Mac or Windows system proxy settings. HTTP_PROXY is not used for
+the https API (tests/test_privacy_leaks.py checks the tunnel request); a plain tunnel carries the
+TLS connection to the API unread. A proxy's user name
+and password never show in a pause message (_error_text).
 
 The Anthropic SDK and its HTTP library log each request's body (case excerpts) when
 ANTHROPIC_LOG is set to debug or info, and the Mac and Windows apps keep what Mabillon writes
 to its error stream in a plain Mabillon.log outside the case. So before a client is built their
 loggers are held at WARNING whatever the environment says (quiet_sdk_logs).
 
-The key is the expert's own Anthropic key (bring your own key; Mabillon runs no server). It is read
-from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case, from the key saved in that case,
-sealed under the case key (core/encryption.py seal_secret), so it is unreadable while the case is
-locked; else from ~/.mabillon/cloud.json (owner-only), which also holds the other settings:
+The key is one Mabillon supplies from its own Anthropic organization or the firm's own, either
+with zero data retention in writing; Mabillon runs no server and the calls go straight to the API.
+It is read from $MABILLON_ANTHROPIC_API_KEY; else, for an encrypted case where the expert saved
+it for that case only, from the key sealed in that case (core/encryption.py seal_secret), so it is
+unreadable while the case is locked; else from ~/.mabillon/cloud.json (owner-only), where a key
+saved for every case goes, and which also holds the other settings:
 
     {"api_key": "sk-ant-...", "model": "claude-opus-5-5", "effort": "medium"}
 
@@ -47,6 +53,7 @@ import os
 import platform
 import re
 import ssl
+import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -112,6 +119,13 @@ class CloudConfigError(RuntimeError):
     """No usable cloud key or config. The case runs on the local model instead."""
 
 
+# The start of the message when no key is saved anywhere. It reaches the examiner's screen (Set
+# up), the run's config and the report, so it names no variable or file; the command line adds
+# NO_KEY_CLI, and docs/SECURITY_PRIVACY.md names both.
+NO_KEY = "no cloud key is saved yet"
+NO_KEY_CLI = f"From the command line, set {KEY_ENV} or save a key in Set up."
+
+
 class CloudError(RuntimeError):
     """A cloud call that produced no answer. `sticky` failures (no network, a rejected key, the
     API down) pause the audit; the others (a refusal, an answer cut off) drop this label only.
@@ -121,13 +135,21 @@ class CloudError(RuntimeError):
     refusal, a cut-off answer), so its ids and raw text are logged like any answer's."""
 
     def __init__(
-        self, reason: str, *, sticky: bool, retryable: bool = False, response: Any = None
+        self,
+        reason: str,
+        *,
+        sticky: bool,
+        retryable: bool = False,
+        response: Any = None,
+        plain: str | None = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.sticky = sticky
         self.retryable = retryable
         self.response = response
+        # what the examiner reads when the audit pauses: what happened and what to do
+        self.plain = plain or reason
 
 
 RETRY_STATUS = frozenset({408, 409, 429})
@@ -218,6 +240,63 @@ def quiet_sdk_logs() -> None:
             logger.setLevel(logging.WARNING)
 
 
+# A login in a URL, with or without a scheme ("http://user:pw@host", or "user:pw@host" as a
+# proxy variable may hold it): everything in a word up to its last "@" goes, keeping a leading
+# scheme, so a password holding any character but a space goes too. Over-removal (a word's
+# start, such as "URL('") only shortens an error message.
+_URL_LOGIN = re.compile(r"(?i)(^|\s)([a-z][a-z0-9+.-]*://)?\S*@(?=\S)")
+
+
+def _error_text(e: BaseException) -> str:
+    """An exception as the pause message shows it, with any user name and password removed from
+    the URLs in it: a proxy set as http://user:password@host must not land on the screen."""
+    text = _URL_LOGIN.sub(r"\1\2", str(e))
+    return f"{type(e).__name__}: {text}"
+
+
+ASK_KEY_GIVER = "ask whoever gave you the key (Mabillon, for a pilot key)"
+
+
+_KEY_TEXT = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+
+
+def plain_failure(e: BaseException) -> str:
+    """One plain sentence for a failed API call: what happened and what the examiner can do,
+    then, in brackets for support, the error's type, HTTP status and Anthropic's request id. Only
+    a failure of no known kind adds the API's own message (its first 200 characters, any key in
+    it blanked), since there is nothing else to go on."""
+    status = getattr(e, "status_code", None)
+    name = type(e).__name__
+    text = str(e).lower()
+    if status == 401 or name == "AuthenticationError":
+        fix = (
+            f"change the key in {key_env_in_use()}"
+            if key_from_environment()
+            else "save a new key in Set up"
+        )
+        say = (f"Anthropic did not accept the cloud key; it may be mistyped, turned off or "
+               f"expired. To fix it, {fix}, or {ASK_KEY_GIVER}")  # fmt: skip
+    elif status == 403 or name == "PermissionDeniedError":
+        say = f"Anthropic refused this key for this model; {ASK_KEY_GIVER}"
+    elif status == 402 or any(w in text for w in ("credit balance", "usage limit", "spend limit")):
+        say = (f"the cloud key reached its spending limit; {ASK_KEY_GIVER} to raise it, then "
+               "resume")  # fmt: skip
+    elif status == 429 or name == "RateLimitError":
+        say = "Anthropic is limiting how fast this key can send; wait a few minutes, then resume"
+    elif isinstance(status, int) and status >= 500:
+        say = "Anthropic's service is busy or down; wait a while, then resume"
+    elif "Connection" in name or "Timeout" in name:
+        say = "Mabillon could not reach Anthropic; check the internet connection, then resume"
+    else:
+        clean = _KEY_TEXT.sub("sk-ant-...", _URL_LOGIN.sub(r"\1\2", str(e)))
+        detail = " ".join(clean.split())[:200]
+        say = f"the cloud call failed: {detail}" if detail else "the cloud call failed"
+    code = f", HTTP {status}" if isinstance(status, int) else ""
+    rid = getattr(e, "request_id", None)
+    req = f", request {rid}" if isinstance(rid, str) and rid else ""
+    return f"{say} ({name}{code}{req})"
+
+
 def is_retryable(e: BaseException) -> bool:
     """The failures Anthropic's SDK would retry: no connection, a timeout, 408/409/429, 5xx."""
     status = getattr(e, "status_code", None)
@@ -276,7 +355,7 @@ def load_config(path: Path | None = None, case_db: Path | None = None) -> CloudC
         or str(raw.get("api_key") or "").strip()
     )
     if not key:
-        raise CloudConfigError(f"no Anthropic key: set {KEY_ENV} or put api_key in {path}")
+        raise CloudConfigError(f"{NO_KEY}: paste it in Set up")
     model = str(raw.get("model") or DEFAULT_MODEL).strip()
     effort = str(raw.get("effort") or DEFAULT_EFFORT).strip()
     if effort not in EFFORTS:
@@ -318,13 +397,31 @@ def remove_key(path: Path | None = None, case_db: Path | None = None) -> str | N
         path = path or config_path()
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("api_key", None)
-        tmp = path.with_name(f".{path.name}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        _write_owner_only(path, data)
+        return "file"
+    return None
+
+
+def _new_owner_only(path: Path) -> tuple[int, Path]:
+    """A new temporary file beside path, readable by this user only (0600 on a Mac or Linux; on
+    Windows the mode is ignored and the folder's permissions apply). Its name is unique, so two
+    saves at once never write the same file, and a stale one from a crash is never reused with
+    whatever mode it had."""
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    return fd, Path(name)
+
+
+def _write_owner_only(path: Path, data: dict[str, Any]) -> None:
+    """Replace path with data as JSON, through a new owner-only temporary file. A write that
+    fails part way removes that file, so no copy of the key is left beside the config."""
+    fd, tmp = _new_owner_only(path)
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
-        return "file"
-    return None
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def key_from_environment() -> bool:
@@ -336,11 +433,20 @@ def key_env_in_use() -> str:
     return paths.env_in_use("ANTHROPIC_API_KEY")
 
 
-def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None) -> Path:
+def save_key(
+    api_key: str,
+    path: Path | None = None,
+    case_db: Path | None = None,
+    *,
+    every_case: bool = False,
+) -> Path:
     """Save the key. In an encrypted case it is sealed under the case key, beside the case,
     and the plain config file is not touched; otherwise it goes in the expert's cloud config,
-    readable by this user only. Refused while $MABILLON_ANTHROPIC_API_KEY is set: that key wins,
-    so a saved one would never be used."""
+    readable by this user only. `every_case` puts it in the cloud config even from an encrypted
+    case, so every case on this computer without a key of its own uses it (a pilot key, pasted
+    once), and drops a key sealed in that case, which would otherwise win over the new one.
+    Refused while $MABILLON_ANTHROPIC_API_KEY is set: that key wins, so a saved one would never
+    be used."""
     from core import encryption
 
     if key_from_environment():
@@ -350,7 +456,8 @@ def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None
     key = api_key.strip()
     if not key:
         raise CloudConfigError("empty key")
-    if case_db is not None and encryption.is_encrypted_case(case_db):
+    encrypted = case_db is not None and encryption.is_encrypted_case(case_db)
+    if encrypted and not every_case:
         try:
             return encryption.seal_secret(case_db, CASE_SECRET, key)
         except (encryption.CaseLocked, encryption.EncryptionError) as e:
@@ -365,11 +472,9 @@ def save_key(api_key: str, path: Path | None = None, case_db: Path | None = None
             data = {}
     data["api_key"] = key
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, path)
+    _write_owner_only(path, data)
+    if encrypted and case_db is not None:  # the new key is for this case too
+        encryption.secret_path(case_db, CASE_SECRET).unlink(missing_ok=True)
     return path
 
 
@@ -435,14 +540,14 @@ class ClaudeModel:
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
                     # Certificates from the computer's own store (tls_context), never
                     # SSL_CERT_FILE or SSL_CERT_DIR; trust_env=False keeps the HTTP library
-                    # from reading them too. The SDK's client still takes HTTPS_PROXY (see the
-                    # module docstring).
+                    # from reading them too. The SDK's client still takes the proxy settings
+                    # (see the module docstring).
                     http_client=anthropic.DefaultHttpxClient(trust_env=False, verify=tls_context()),
                     **_no_tracing(anthropic),
                 )
             except Exception as e:  # noqa: BLE001 - a bad local proxy or HTTP setting
                 raise CloudError(
-                    f"the Anthropic client could not be set up ({type(e).__name__}: {e})",
+                    f"the Anthropic client could not be set up ({_error_text(e)})",
                     sticky=True,
                 ) from e
         return self._client
@@ -472,7 +577,10 @@ class ClaudeModel:
             resp = client.messages.create(**self.request(prompt, schema))
         except Exception as e:  # noqa: BLE001 - network, key, rate limit, server: all sticky
             raise CloudError(
-                f"{type(e).__name__}: {e}", sticky=True, retryable=is_retryable(e)
+                _error_text(e),
+                sticky=True,
+                retryable=is_retryable(e),
+                plain=plain_failure(e),
             ) from e
         elapsed = time.perf_counter() - start
         served = getattr(resp, "model", None)

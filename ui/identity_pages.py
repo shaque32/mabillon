@@ -17,6 +17,8 @@ import sqlite3
 from core import pipeline
 from core.identity import aliases
 from core.identity import links as L
+from ui import records as screen_records
+from ui.icons import icon
 from ui.pages import Page, _folded, e, link, q
 
 # a pick list starts here, so nothing is linked or named by a default the expert did not choose
@@ -27,6 +29,13 @@ STATUS_LABEL = {
     "unresolved": "Unresolved",
     "confirmed": "Confirmed by the expert",
     "rejected": "Rejected",
+}
+# the drawing in a link's status pill: a tick only for a link the expert confirmed
+STATUS_ICON = {
+    "proposed": "ring",
+    "unresolved": "help",
+    "confirmed": "check-ring",
+    "rejected": "x-ring",
 }
 
 
@@ -76,8 +85,9 @@ def _decided(row: dict) -> str:
     if not row["decided_by"]:
         return ""
     return (
-        f"<p class='muted'>{e(STATUS_LABEL[row['status']])} by {e(row['decided_by'])}, "
-        f"{e(row['decided_at_utc'])}.</p>"
+        f"<p class='muted'>{e(STATUS_LABEL[row['status']])} by "
+        f"{e(screen_records.by(row['decided_by']))}, "
+        f"{screen_records.stamp(row['decided_at_utc'])}.</p>"
     )
 
 
@@ -101,7 +111,8 @@ def _link_card(
         f"<div class='idhead'><p class='idpair'>{q(label)} "
         f"<span class='arrow' aria-label='linked to'>→</span> {q(person.name)}</p>"
         f"<span class='idtags'><span class='badge {tier}'>{e(tier_text)}</span>"
-        f"<span class='stpill st-{e(status)}'>{e(STATUS_LABEL[status])}</span></span></div>",
+        f"<span class='stpill st-{e(status)}'>{icon(STATUS_ICON[status])}"
+        f"{e(STATUS_LABEL[status])}</span></span></div>",
         f"<p class='idmeta'>Account used by person{seen}</p>",
         f"<p class='idbasis'>{note_html(cand.basis) if cand else q(row['basis'])}</p>",
     ]
@@ -435,7 +446,7 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
                 "<p class='go'><button type='submit' class='primary'>Link and confirm</button> "
                 "<span class='muted'>Your own link is your decision, so it is confirmed at "
                 "once and listed in the report as a limitation.</span></p>",
-                "box linkself",
+                "box sheet linkself",
                 back="/identities",
                 anchor="link-yourself",  # back to this form, not the top of a long page
             )

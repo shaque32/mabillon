@@ -69,11 +69,15 @@ def many(name: str, children: Iterable[str], type_: str = "Party") -> str:
     return f'<multiModelField name="{name}" type="{type_}">{"".join(children)}</multiModelField>'
 
 
-def party(ident: str | None, name: str | None, owner: bool = False, role: str | None = None) -> str:
+def party(
+    ident: str | None, name: str | None, owner: bool | None = False, role: str | None = None
+) -> str:
+    """A Party; `owner` None writes no IsPhoneOwner (nothing said)."""
     parts = [field("Identifier", ident), field("Name", name)]
     if role is not None:
         parts.append(field("Role", role, "PartyRole"))
-    parts.append(field("IsPhoneOwner", "True" if owner else "False", "Boolean"))
+    if owner is not None:
+        parts.append(field("IsPhoneOwner", "True" if owner else "False", "Boolean"))
     return model("Party", *parts)
 
 

@@ -168,10 +168,25 @@ def _lasting(p: AssumptionParams) -> str:
 
 
 def _direction(p: AssumptionParams, n: Names) -> str:
+    if p.called_by:
+        who = [n.person(x) for x in p.called_by if x in p.person_ids]
+        return f", counting only calls {' and '.join(who or n.accounts(p.called_by))} placed"
     if p.sent_by:
         who = [n.person(x) for x in p.sent_by if x in p.person_ids]
         return f", counting only messages {' and '.join(who or n.accounts(p.sent_by))} sent"
     return ", with at least one message each way" if p.each_way else ""
+
+
+def _kinds(p: AssumptionParams) -> str:
+    """ "video " for a count or absence of video calls (`call_kinds`), else nothing."""
+    return f"{' or '.join(str(k) for k in p.call_kinds)} " if p.call_kinds else ""
+
+
+def _one_side(names: tuple[str, ...], p: AssumptionParams) -> bool:
+    """True when `names` is one side: one person, or exactly the accounts."""
+    return (len(names) == 1 and names[0] in p.person_ids) or (
+        set(names) == set(p.account_ids) and not set(names) & set(p.person_ids)
+    )
 
 
 def _phones(p: AssumptionParams, n: Names) -> str:
@@ -204,6 +219,16 @@ def _count_rule(p: AssumptionParams) -> str | None:
         or (set(p.sent_by) == set(p.account_ids) and not set(p.sent_by) & set(p.person_ids))
     ):
         return "sent_by names one side: one person, or exactly the accounts"
+    if p.called_by and not _one_side(p.called_by, p):
+        return "called_by names one side: one person, or exactly the accounts"
+    return _two_parties(p)
+
+
+def _absence_rule(p: AssumptionParams) -> str | None:
+    if (p.called_by or p.call_kinds) and {c.strip().lower() for c in p.channels} != {CALL_WORD}:
+        return "called_by and call_kinds are read only for an absence of calls alone"
+    if p.called_by and not _one_side(p.called_by, p):
+        return "called_by names one side: one person, or exactly the accounts"
     return _two_parties(p)
 
 
@@ -246,7 +271,15 @@ def _none(_: AssumptionParams) -> str | None:
 
 _ALL = frozenset(ClaimType)
 CALL_WORD = "call"  # the channel that means the call log
-_FREE = _FIELDS - {"expected_count", "count_op", "duration_s", "sent_by", "each_way"}
+_FREE = _FIELDS - {
+    "expected_count",
+    "count_op",
+    "duration_s",
+    "sent_by",
+    "each_way",
+    "called_by",
+    "call_kinds",
+}
 
 TEMPLATES: dict[str, Template] = {
     t.id: t
@@ -308,13 +341,15 @@ TEMPLATES: dict[str, Template] = {
                     "channels",
                     "sent_by",
                     "each_way",
+                    "called_by",
+                    "call_kinds",
                     *PARTY_FIELDS,
                 }
             ),
             _count_rule,
             lambda p, n: (
                 f"{_phones(p, n)} holds {n.count(p.count_op or '', p.expected_count or 0)} "
-                f"{'calls' if 'call' in p.channels else 'messages'} between "
+                f"{_kinds(p) + 'calls' if 'call' in p.channels else 'messages'} between "
                 f"{_who(p, n)}{_on(p)} {_when(p)}{_direction(p, n)}"
             ),
         ),
@@ -324,9 +359,14 @@ TEMPLATES: dict[str, Template] = {
             frozenset({ClaimType.ABSENCE, ClaimType.TIMING, ClaimType.EVENT}),
             ("absence",),
             frozenset({"window"}),
-            frozenset({"window", "channels", "device_ids", *PARTY_FIELDS}),
-            _two_parties,
-            lambda p, n: f"No contact between {_who(p, n)}{_on(p)} {_when(p)} on {_phones(p, n)}",
+            frozenset(
+                {"window", "channels", "device_ids", "called_by", "call_kinds", *PARTY_FIELDS}
+            ),
+            _absence_rule,
+            lambda p, n: (
+                f"No {_kinds(p) + 'calls' if p.call_kinds else 'contact'} between {_who(p, n)}"
+                f"{_on(p)} {_when(p)} on {_phones(p, n)}{_direction(p, n)}"
+            ),
         ),
         Template(
             "same_account",

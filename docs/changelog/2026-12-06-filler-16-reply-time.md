@@ -34,7 +34,7 @@
   "answered" is also another act on a quoted message for code's own time row, as "replied"
   already was. Such a claim goes untested rather than tested in a borrowed window. A range of
   whole days still dates both acts ("On March 12, PETROV replied ..., and then wrote ...").
-- Where: PR #283
+- Where: main (#283, merged 2026-12-07)
 - Verified: `tests/test_fill_quotes.py`, filler 16 section (seven Claude review rounds on #283
   added wordings): replies after another act (26 wordings), answers that must not date the
   question (19), a time in the second act's clause, calls after another act, the model's
@@ -67,9 +67,4 @@
   the message's own time is read today; a bare offset with no answer ("read it within a
   minute"), as filler 10 did. Checked on the spent v5 set and the synthetic tests only.
 - Affects: capabilities (which claims with a clock time code tests)
-- Status doc: pending: section 2 table, step 5 (Assumptions): add "Filler 16 reads no clock time
-  from a claim that joins two acts in order (', after which X wrote', 'followed by', 'and
-  then'), except an open range from the first act's time, nor gives a quoted message an
-  answer answered the answer's time, so such a claim goes untested rather than tested in a
-  borrowed window (v5 fidelity audit, V150)." Header "Other
-  versions": assumption filler 16.
+- Status doc: applied 2026-12-17

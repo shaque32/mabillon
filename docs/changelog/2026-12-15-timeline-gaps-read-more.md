@@ -19,7 +19,7 @@
   - `read_more()` takes `cited`: source text (an app or phone name, through `q()`) that ends
     a fold's screen-reader name. A card's fold is named by its series, its phone and its first
     time, which tells two cards' folds apart.
-- Where: PR #309
+- Where: main (#309, merged 2026-12-15)
 - Verified: `tests/test_read_more_timeline.py` (new, 10 tests) with the other tests on these
   pages, 166 passed in the cloud container (encryption tests need sqlcipher3 and run in CI). On
   the scripted demo at 1440 px, measured 2026-12-15, words a sighted reader sees: Gaps 3,713 px

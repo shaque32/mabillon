@@ -14,11 +14,14 @@ CSS = """
 .pg-activity .actbar { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s2) var(--s5); margin: 0 0 var(--s3); }
 .pg-activity .actbar p { margin: 0; }
-.pg-activity .actbar .t { white-space: nowrap; font-variant-numeric: tabular-nums;
+.pg-activity .trailbar { font: 500 var(--t1)/var(--l1) var(--sans); }
+.pg-activity .byclaim td:first-child a { text-decoration: none; }
+.pg-activity .actbar .lt { white-space: nowrap; font-variant-numeric: tabular-nums;
   color: var(--muted); }
 .pg-activity form.reportswitch { display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: var(--s2) var(--s5); margin: 0; padding: var(--s3) 0;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  justify-content: space-between; gap: var(--s2) var(--s5); margin: 0;
+  padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
 .pg-activity form.reportswitch p { flex: 1 1 40ch; margin: 0; }
 .pg-activity form.reportswitch button { flex: none; }
 
@@ -31,8 +34,11 @@ CSS = """
 .pg-activity .trail td:first-child, .pg-activity .trail th:first-child { width: 1%;
   text-align: right; white-space: nowrap; color: var(--muted); }
 .pg-activity .trail td.when { width: 1%; }
-.pg-activity .trail td:nth-child(4) { white-space: nowrap; font-weight: 600; }
-.pg-activity .trail td:last-child { width: 18ch; text-align: right; color: var(--muted); }
+/* who acted and what happened have set widths; an action's item id takes the rest of the row
+   (an action has no time on a page) */
+.pg-activity .trail td:nth-child(3) { width: 18%; }
+.pg-activity .trail td:nth-child(4) { width: 26%; }
+.pg-activity .trail td.dur { width: 18ch; text-align: right; color: var(--muted); }
 .pg-activity .trail td .mono { display: inline; }
 .pg-activity .trailbar { display: flex; flex-wrap: wrap; align-items: baseline;
   gap: var(--s1) var(--s4); margin: 0 0 var(--s3); }
@@ -45,12 +51,14 @@ CSS = """
     clip-path: inset(50%); white-space: nowrap; }
   .pg-activity .trail tbody { display: block; }
   .pg-activity .trail tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-    column-gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    column-gap: var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
+  .pg-activity .trail tr:last-child { border-bottom: 0; }
   .pg-activity .trail td, .pg-activity .trail td:nth-child(n) { display: block; width: auto;
     padding: 0; border: 0; text-align: left; }
   .pg-activity .trail td:nth-child(1) { grid-area: 1 / 1; }
   .pg-activity .trail td.when { grid-area: 1 / 2; }
-  .pg-activity .trail td:nth-child(6) { grid-area: 1 / 3; text-align: right; }
+  .pg-activity .trail td.dur { grid-area: 1 / 3; text-align: right; }
   .pg-activity .trail td:nth-child(4) { grid-area: 2 / 1 / 3 / 4; white-space: normal; }
   .pg-activity .trail td:nth-child(3) { grid-area: 3 / 1 / 4 / 4; color: var(--muted); }
   .pg-activity .trail td:nth-child(5) { grid-area: 4 / 1 / 5 / 4; min-width: 0;

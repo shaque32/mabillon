@@ -25,7 +25,7 @@
   it in `battery-usage-db-v9`, which ALEAPP writes as `get_battery_usage_v9`
   (`battery_usage_v9.py` at the pinned ed1b63d: `Timestamp`, `Timezone`), now read the same way.
   A phone holding both gets a zone only when every zone in both agrees, as before.
-- Where: PR #274
+- Where: main (#274, merged 2026-11-21)
 - Verified: `tests/test_leapp.py` 151 passed (36 new): the import through a temporary copy
   (forced by setting the memory limit to 0, with the in-memory loader made to fail) stores the
   same rows and coverage as the in-memory import on the synthetic iOS and Android outputs; the
@@ -55,7 +55,4 @@
   used. Format support stays unverified.
 - Affects: capabilities (LAVA databases over 2 GiB import; Android 14 phones get their zone);
   privacy (a database over 2 GB, or a smaller one the computer lacks memory to load, is written to a temporary plain file during import, removed at the end, best effort)
-- Status doc: pending: in "Importers (main)", the LEAPP line's version becomes `leapp` 0.3.0 and
-  gains "; a LAVA database over 2 GB (or a smaller one the computer lacks memory to load) is read from a temporary plain copy, removed (best effort) when the import ends;
-  the Android zone is read from ALEAPP battery usage v4 and v9". If the #264 or #268 edit is not
-  applied yet, apply it first with this version.
+- Status doc: applied 2026-12-17

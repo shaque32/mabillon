@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import ssl
 import stat
 import sys
@@ -715,9 +716,28 @@ def _cloud_entry(app) -> dict:  # noqa: ANN001
         conn.close()
 
 
+def _choice(page: str) -> str:
+    """The choice of where the case's AI runs: its two cards and the two consent boxes. The cards
+    hold forms of their own (the key, the model check), so the choice's fields sit outside their
+    form and name it; each must, or the browser would not send it with Save the choice."""
+    box = page.split("<div id='cloud'>", 1)[1]
+    fields, form = box.split("<form id='cloud-choice' ", 1)
+    assert form.startswith('method="post" action="/cloud/case"')
+    assert "Save the choice</button>" in form.split("</form>", 1)[0]
+    for name in ("mode", "allowed", "csam"):
+        tags = re.findall(rf"<input [^>]*name='{name}'[^>]*>", fields)
+        assert tags and all("form='cloud-choice'" in t for t in tags), name
+    assert len(re.findall(r"<input [^>]*name='mode'", fields)) == 2
+    # the consent boxes are whole and in view: neither sits in a fold
+    consent = fields.split("<div class='consent'>", 1)[1]
+    assert "<details" not in consent and "</details>" not in consent
+    # what the cards fold (the key, the local model's check) is not part of the choice
+    return re.sub(r"<details\b.*?</details>", "", fields, flags=re.S)
+
+
 def test_a_new_case_has_no_choice_made_and_nothing_is_pre_ticked(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
+    form = _choice(get("/setup").text)
     assert " checked" not in form  # neither side, nor the attestation, is chosen for the expert
     assert cloud_policy.ATTESTATION.split(" (", 1)[0] in html.unescape(form)
     assert _cloud_entry(app) == {}
@@ -731,8 +751,9 @@ def test_fast_needs_the_attestation_ticked_and_never_takes_a_csam_case(tmp_path,
     assert _cloud_entry(app) == {}  # nothing was saved
     post("/cloud/case", mode="fast", allowed="1")
     assert _cloud_entry(app)["allowed"] is True
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
-    assert "name='allowed' value='1'>" in form  # shown unticked again, even once attested
+    form = _choice(get("/setup").text)
+    # shown unticked again, even once attested
+    assert "name='allowed' value='1' form='cloud-choice'>" in form
     post("/cloud/case", mode="local")
     entry = _cloud_entry(app)
     assert entry["chosen"] is True and entry["allowed"] is False
@@ -742,9 +763,9 @@ def test_the_setup_box_keeps_any_sexual_case_involving_a_minor_on_this_computer(
     tmp_path, monkeypatch
 ):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
+    form = _choice(get("/setup").text)
     form = html.unescape(form)
-    assert f"For Fast: {cloud_policy.ATTESTATION}</label>" in form
+    assert f"For Fast: {cloud_policy.ATTESTATION}</span></label>" in form
     assert (
         f"{cloud_policy.CSAM_NOTE} This case then runs only on this computer. If unsure, tick it."
         in form
@@ -1176,7 +1197,238 @@ def test_the_cloud_choice_and_key_cannot_change_while_claims_are_proposed(tmp_pa
     assert entry["allowed"] is True and entry["csam"] is False  # nothing changed mid-proposal
     assert cloud.load_config(tmp_path / "cloud.json").api_key == KEY
     form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
-    assert "disabled" in form
+    assert "disabled>Save the choice</button>" in form
     job.end("done", "finished")
     post("/cloud/case", mode="local", csam="1")
     assert _cloud_entry(app)["csam"] is True
+
+
+class _ApiError(Exception):
+    """Stands in for an Anthropic SDK error: a class name and an HTTP status, as the SDK's have."""
+
+    def __init__(self, msg: str, status: int | None = None) -> None:
+        super().__init__(msg)
+        self.status_code = status
+
+
+def _named(name: str, msg: str, status: int | None = None) -> Exception:
+    return type(name, (_ApiError,), {})(msg, status)
+
+
+@pytest.mark.parametrize(
+    ("err", "words"),
+    [
+        (_named("AuthenticationError", "invalid x-api-key", 401), "did not accept the cloud key"),
+        (_named("PermissionDeniedError", "no access", 403), "refused this key"),
+        (
+            _named("BadRequestError", "You have reached your specified API usage limits", 400),
+            "reached its spending limit",
+        ),
+        (_named("BadRequestError", "Your credit balance is too low", 400), "spending limit"),
+        (_named("RateLimitError", "rate_limit_error", 429), "limiting how fast"),
+        (_named("InternalServerError", "overloaded", 529), "busy or down"),
+        (_named("APIConnectionError", "Connection error."), "could not reach Anthropic"),
+        (_named("APITimeoutError", "Request timed out."), "could not reach Anthropic"),
+    ],
+)
+def test_a_failed_call_reads_in_plain_words_without_the_api_body(err, words, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    plain = cloud.plain_failure(err)
+    assert words in plain
+    assert str(err) not in plain  # a known failure's body never reaches the screen
+    assert plain.endswith(
+        f"({type(err).__name__}"
+        + (f", HTTP {err.status_code})" if err.status_code is not None else ")")
+    )
+
+
+def test_a_pause_shows_the_plain_reason(case_db, fake_context):
+    err = cloud.CloudError(
+        "AuthenticationError: Error code: 401 - {'type': 'error'}",
+        sticky=True,
+        plain=cloud.plain_failure(_named("AuthenticationError", "bad key", 401)),
+    )
+    lab = stance_mod.create(case_db, model=FakeLocal([]), cloud_model=FakeCloud([err]))
+    with pytest.raises(CloudPaused) as caught:
+        lab.label(make_assumption("They met at the garage."), _cand())
+    msg = str(caught.value)
+    assert "did not accept the cloud key" in msg and "Error code" not in msg
+
+
+def test_no_key_names_no_variable_or_file(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(cloud.CloudConfigError) as caught:
+        cloud.load_config(tmp_path / "cloud.json")
+    msg = str(caught.value)
+    assert msg.startswith(cloud.NO_KEY)
+    assert cloud.KEY_ENV not in msg and "cloud.json" not in msg and "api_key" not in msg
+
+
+def test_a_key_saved_for_every_case_replaces_the_one_sealed_in_this_case(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    plain = tmp_path / "cloud.json"
+    dbp = _encrypted_case(tmp_path)
+    sealed = cloud.save_key("sk-ant-sealed-0123456789", plain, case_db=dbp)
+    assert sealed.exists()
+    assert cloud.save_key(KEY, plain, case_db=dbp, every_case=True) == plain
+    assert not sealed.exists()
+    assert cloud.load_config(plain, case_db=dbp).api_key == KEY
+    assert cloud.load_config(plain, case_db=_encrypted_case(tmp_path, "b")).api_key == KEY
+
+
+def test_a_stale_temporary_file_never_lends_the_key_its_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+    stale = tmp_path / ".cloud.json.tmp"
+    stale.write_text("{}")
+    os.chmod(stale, 0o644)  # left by a crash, readable by everyone
+    cloud.save_key(KEY, path)
+    assert cloud.load_config(path).api_key == KEY
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_an_unknown_failure_keeps_the_apis_message_with_any_key_blanked(monkeypatch):
+    err = _named("NotFoundError", "model: claude-old not found for sk-ant-api03-SECRET_x", 404)
+    err.request_id = "req_011abc"  # type: ignore[attr-defined]
+    plain = cloud.plain_failure(err)
+    assert "the cloud call failed: model: claude-old not found" in plain
+    assert "SECRET" not in plain and "sk-ant-..." in plain
+    assert plain.endswith("(NotFoundError, HTTP 404, request req_011abc)")
+    long = _named("BadRequestError", "x" * 500, 400)
+    assert len(cloud.plain_failure(long)) < 300
+    proxy = _named("OddError", "via http://ana:hunter2@proxy.firm:8080 refused")
+    assert "hunter2" not in cloud.plain_failure(proxy)
+
+
+def test_a_rejected_key_from_the_environment_says_where_to_change_it(monkeypatch):
+    monkeypatch.setenv(cloud.KEY_ENV, "sk-ant-env-0123456789abcdef")
+    plain = cloud.plain_failure(_named("AuthenticationError", "bad", 401))
+    assert f"change the key in {cloud.KEY_ENV}" in plain and "Set up" not in plain
+    monkeypatch.delenv(cloud.KEY_ENV)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    assert "save a new key in Set up" in cloud.plain_failure(
+        _named("AuthenticationError", "b", 401)
+    )
+
+
+def test_saves_never_share_a_temporary_file(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+    a, b = cloud._new_owner_only(path), cloud._new_owner_only(path)
+    try:
+        assert a[1] != b[1] and a[1].parent == b[1].parent == tmp_path
+        if os.name != "nt":
+            assert stat.S_IMODE(a[1].stat().st_mode) == 0o600
+    finally:
+        for fd, name in (a, b):
+            os.close(fd)
+            name.unlink()
+    cloud.save_key(KEY, path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cloud.json"]  # no temporary file left
+
+
+def test_a_failed_save_leaves_no_temporary_copy_of_the_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    path = tmp_path / "cloud.json"
+
+    def broken(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cloud.os, "replace", broken)
+    with pytest.raises(OSError, match="disk full"):
+        cloud.save_key(KEY, path)
+    assert list(tmp_path.iterdir()) == []  # neither cloud.json nor a .tmp holding the key
+
+
+# ---------------------------------------------------------------- the command-line no-key hint
+
+
+def _cli_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None) -> Path:
+    """A synthetic case allowed on cloud AI, not marked, with no local model, and a key saved
+    (or none at all: no variable and no cloud.json)."""
+    from core.db import apply_schema, connect
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("MABILLON_MODEL_CONFIG", str(tmp_path / "no-model.json"))
+    config = tmp_path / "cloud.json"
+    if key is not None:
+        cloud.save_key(key, config)
+    monkeypatch.setenv(cloud.CONFIG_ENV, str(config))
+    db = tmp_path / "case.db"
+    conn = connect(str(db))
+    apply_schema(conn)
+    cloud_policy.set_cloud(conn, "expert:Ana", allowed=True, csam=False)
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.mark.parametrize("key", [None, "sk-ant-FAKE-cli-key-0000"], ids=["no key", "key"])
+@pytest.mark.parametrize("command", ["audit", "claims propose"])
+def test_the_command_line_names_the_key_variable_only_when_no_key_is_saved(
+    tmp_path, monkeypatch, capsys, key, command
+):
+    from cli.main import main as cli_main
+    from core import pipeline
+
+    db = _cli_case(tmp_path, monkeypatch, key)
+
+    def _stop(*a: object, **kw: object) -> object:
+        raise pipeline.ComponentsMissing("stopped by the test")
+
+    monkeypatch.setattr(pipeline, "real_components", _stop)  # never run a model
+    argv = ["audit", "--db", str(db)] if command == "audit" else [
+        "claims", "propose", "--db", str(db)
+    ]  # fmt: skip
+    assert cli_main(argv) == 2  # no local model, no paragraphs, or the stand-in stop
+    err = capsys.readouterr().err
+    if key is None:
+        assert cloud.NO_KEY in err
+        assert f"{command.split()[-1]}: {cloud.NO_KEY_CLI}" in err
+    else:
+        assert cloud.NO_KEY not in err and cloud.NO_KEY_CLI not in err
+
+
+def _hickman_cloud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_text: str | None) -> str:
+    """Run hickman_run --cloud on synthetic case01 with the given cloud.json (None: no file);
+    return the message it exits with."""
+    from eval.synthetic.generate import generate
+    from eval.synthetic.ufdr import write_case01
+    from eval.validation import hickman_run
+
+    monkeypatch.delenv(cloud.KEY_ENV, raising=False)
+    monkeypatch.delenv("BAKER_ANTHROPIC_API_KEY", raising=False)
+    config = tmp_path / "cloud.json"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    monkeypatch.setenv(cloud.CONFIG_ENV, str(config))
+    data = tmp_path / "case01"
+    generate(data)
+    ufdr = write_case01(data)[0]
+    claims = tmp_path / "claims.jsonl"
+    row = {"claim_id": "C01", "page": 1, "para_no": 1, "claim_type": "communication",
+           "text": "On April 28, 2023, the TARGET PHONE exchanged Signal messages."}  # fmt: skip
+    claims.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    argv = ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(tmp_path / "out"),
+            "--cloud", "claude-opus-5-5"]  # fmt: skip
+    with pytest.raises(SystemExit) as exit_:
+        hickman_run.main(argv)
+    return str(exit_.value.code)
+
+
+def test_hickman_run_cloud_with_no_key_exits_with_the_variable_hint(tmp_path, monkeypatch):
+    message = _hickman_cloud(tmp_path, monkeypatch, None)
+    assert message.startswith(f"--cloud: {cloud.NO_KEY}")
+    assert message.endswith(cloud.NO_KEY_CLI)
+
+
+def test_hickman_run_cloud_with_a_bad_saved_setting_exits_without_the_hint(tmp_path, monkeypatch):
+    bad = json.dumps({"api_key": "sk-ant-FAKE-hickman-0000", "effort": "maximum-please"})
+    message = _hickman_cloud(tmp_path, monkeypatch, bad)
+    assert message.startswith("--cloud: ")
+    assert cloud.NO_KEY_CLI not in message and cloud.NO_KEY not in message
+    assert "sk-ant-FAKE" not in message

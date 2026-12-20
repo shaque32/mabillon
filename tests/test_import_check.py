@@ -33,7 +33,7 @@ from eval.validation import import_check, import_rules
 from tests.test_leapp import _android
 
 OWNER = ("+15550100001", None, True)
-ME_TG = ("tg-owner", "Me", False)  # the owner only by the UserAccount record
+ME_TG = ("tg-owner", "Me", None)  # the owner only by the UserAccount record (no mark)
 JO_TG = ("tg-jo", "Jo", False)
 JO = ("+15550100002", "Jo", False)
 SAM = ("+15550100003", "Sam", False)
@@ -210,7 +210,7 @@ def test_the_rules_read_the_traps_from_the_plain_rows(tmp_path, traps):
         import_rules.message(by["Chat[4]/Messages[1]"], chats["Chat[4]"], own)["direction"]
         == "incoming"
     )
-    g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"])
+    g = import_rules.message(by["Chat[3]/Messages[1]"], chats["Chat[3]"], own)
     assert g["app"] == "WhatsApp" and g["direction"] == "incoming"
     assert g["party"] == {"sender": JO[0], "recipients": sorted([OWNER[0], SAM[0]])}
     sms = import_rules.message(by["SMS[1]"], None)
@@ -1029,7 +1029,7 @@ def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
         model("Call", field("TimeStamp", None, "TimeStamp"), ts_field("StartTime", T2),
               field("Direction", "Incoming"), _roled(JO, OWNER), id="k-start"),
     ]  # fmt: skip
-    me_late = ("+15550100009", None, False)  # flagged as the owner only in the second chat
+    me_late = ("+15550100009", None, None)  # flagged as the owner only in the second chat
     chats = [
         model("Chat", field("Source", "Signal"), field("Id", "x"),
               many("Participants", [party(*me_late), party(*JO)]),
@@ -1046,8 +1046,11 @@ def test_the_plain_side_reads_records_as_the_importer_numbers_them(tmp_path):
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"] or x["not_checked"]]
     locs = {x["locator"] for x in r["i2"]["records"]}
     assert {"Chat[1]/messages[1]", "Chat[1]/Extra[1]", "Call[2]"} <= locs
-    # stored as unknown: the owner was named only after it, which is accepted and counted
-    assert r["i2"]["per_kind"]["message"]["notes"] == {"direction_owner_only_named_elsewhere": 1}
+    # the owner is named only in a later record: the importer settles such directions once
+    # every record is read (docs/ingest/sides.md), so it is stored outgoing, as the rules say
+    assert r["i2"]["per_kind"]["message"]["notes"] == {}
+    (rec,) = [x for x in r["i2"]["records"] if x["locator"] == "Chat[1]/messages[1]"]
+    assert "direction" in rec["right"]
 
 
 def test_a_model_without_a_type_takes_its_model_types(tmp_path):
@@ -1077,7 +1080,7 @@ def test_a_contact_fault_is_written_to_the_result(tmp_path, traps, monkeypatch):
 
 def test_an_unknown_direction_is_wrong_when_an_earlier_record_named_the_owner(tmp_path):
     flagged = ("+15550100009", None, True)
-    plain_me = ("+15550100009", None, False)
+    plain_me = ("+15550100009", None, None)  # no IsPhoneOwner written
     chats = [
         _chat("a", "Signal", [flagged, JO], _msg("first, flagged", T2, frm=flagged, to=(JO,))),
         _chat("b", "Signal", [plain_me, JO], _msg("later, not flagged", T2, frm=plain_me,
@@ -1455,13 +1458,20 @@ def test_the_receiver_shapes_pass_and_the_package_written_ones_are_explained(tmp
     assert r["i1"]["pass"], r["i1"]
     assert r["i2"]["pass"], [x for x in r["i2"]["records"] if x["wrong"]]
     sw = r["i2"]["sweep"]
-    # imo writes its From again as its To (also inside another message), an SMS names its
-    # sender again as its counterpart, and the call names the owner on both sides
+    # an SMS names its sender again as its counterpart; imo's From written again as its To
+    # (also inside another message) and the call naming the owner on both sides now store no
+    # side at all (docs/ingest/sides.md, rows M3 and C2), so the sweep never meets them
     assert sw["messages_sender_among_recipients"] == {
-        "count": 3, "written_so": 3, "not_written_so": 0, "first": []}  # fmt: skip
-    assert sw["calls_both_sides_one_party"]["written_so"] == 1 and sw["pass"]
+        "count": 1, "written_so": 1, "not_written_so": 0, "first": []}  # fmt: skip
+    assert sw["calls_both_sides_one_party"]["count"] == 0 and sw["pass"]
     with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
         got = dict(conn.execute("SELECT locator, direction FROM messages"))
+        sides = conn.execute(
+            "SELECT sender_account_id, (SELECT COUNT(*) FROM message_recipients r"
+            " WHERE r.message_id = m.id) FROM messages m WHERE locator = ?",
+            (IMO,),
+        ).fetchone()
+    assert got[IMO] == "unknown" and sides == (None, 0)
     assert (got[TIK], got[SMS_MARKS], got[WA], got[F2]) == ("unknown", "unknown", "incoming",
                                                             "outgoing")  # fmt: skip
     assert {IMO, EMB, SMS_TWICE} <= set(got)
@@ -1616,3 +1626,65 @@ def test_an_unread_to_still_lets_the_chats_owner_member_name_the_owner(tmp_path)
     with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
         got = dict(conn.execute("SELECT locator, direction FROM messages"))
     assert got == {"Chat[1]/Messages[1]": "incoming", "Chat[2]/Messages[1]": "outgoing"}
+
+
+# ---------------------------------------------------------------- side and direction table
+
+
+def test_planted_g1_and_g2_rows_are_caught(tmp_path):
+    """The two failure families of scored run 2 (docs/ingest/sides.md), planted back into a
+    clean import of their synthetic shapes: G2, a received Line message stored outgoing with its
+    sender (the package's Status says Sent, its chat marks the owner's own id); G1, an Instagram
+    call with Role General parties stored with the owner as callee and no caller."""
+    from tests.test_sides_table import _shapes_package
+
+    package = _shapes_package(tmp_path / "shapes.ufdr")
+    acct = "(SELECT id FROM accounts WHERE identifier = ?)"
+    plant = [
+        (f"UPDATE messages SET direction = 'outgoing', sender_account_id = {acct}"  # noqa: S608
+         " WHERE locator = 'Chat[1]/Messages[1]'", ("line-ann",)),
+        (f"UPDATE calls SET from_account_id = NULL, to_account_id = {acct}"  # noqa: S608
+         " WHERE locator = 'Call[1]'", ("ig-me",)),
+    ]  # fmt: skip
+    clean = _run(tmp_path / "clean", package)
+    assert clean["i2"]["pass"], [x for x in clean["i2"]["records"] if x["wrong"]]
+    r = _run(tmp_path / "planted", package, lambda db, _o: _sql(db, *plant))
+    assert sorted(_wrong(r, "Chat[1]/Messages[1]")) == ["direction", "party"]
+    assert _wrong(r, "Call[1]") == ["party"]
+    assert not r["i2"]["pass"]
+
+
+class _ReadTwice(Lava):
+    """A package as LEAPP writes it after reading every database twice, at its own path and
+    again through a rooted phone's Magisk mirror: every row of every table twice."""
+
+    def build(self) -> tuple[dict, bytes]:  # type: ignore[override]
+        saved = self.tables
+        self.tables = {k: rows * 2 for k, rows in saved.items()}
+        try:
+            manifest, data = super().build()
+        finally:
+            self.tables = saved
+        for entries in manifest["artifacts"].values():
+            for e in entries:
+                own = f"data/data/app/databases/{e['artifact_key']}.db"
+                e["source_path"] = f"{own}\nsbin/.magisk/mirror/{own}"
+        return manifest, data
+
+
+@pytest.mark.parametrize("build", [_android_edges, _android_apps])
+def test_a_package_read_twice_through_a_mirror_passes_with_each_record_once(tmp_path, build):
+    # The importer keeps one row of each set of copies and the plain side sets the same rows
+    # aside on its own reading (dump_lava.read_twice_copies), so I1 and I2 hold; the plain count
+    # of each table is its rows less the copies.
+    once = build()
+    twice = _ReadTwice(leapp=once.leapp)
+    twice.tables = once.tables
+    r = _leapp(tmp_path, twice)
+    assert r["i1"]["pass"], r["i1"]
+    assert r["i2"]["pass"] is True
+    tables = r["i1"]["phone_tables_by_locator"]["tables"]
+    read = [t for t in tables.values() if t["read"]]
+    assert read and all(t["read_twice_copies"] == t["rows"] for t in read)
+    counted = r["i1"]["tables"]["tables"]
+    assert all(t["pass"] for t in counted.values()), counted

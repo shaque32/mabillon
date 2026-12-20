@@ -246,8 +246,23 @@ def new_key_file(
     return kf, dek, recovery
 
 
+def _check_kdf(kf: KeyFile) -> None:
+    """case.key is read before anything in it is authenticated, so its key-derivation settings
+    may cost no more than Mabillon's own: a changed file cannot make an unlock use gigabytes of
+    memory or run for minutes. (Cheaper settings only weaken a file's own wraps.)"""
+    for w in kf.wraps:
+        k = w.kdf
+        if not (1 < k.n <= DEFAULT_KDF.n and k.n & (k.n - 1) == 0) or not (
+            1 <= k.r <= DEFAULT_KDF.r and 1 <= k.p <= DEFAULT_KDF.p
+        ):
+            raise EncryptionError(
+                "the case's key file has encryption settings Mabillon never writes"
+            )
+
+
 def open_key_file(kf: KeyFile, secret: str) -> bytes:
     """The case key, from the passphrase or the recovery key (either may be typed)."""
+    _check_kdf(kf)
     tried = False
     w = kf.wrap("passphrase")
     if w is not None and secret:
@@ -295,7 +310,8 @@ def write_key_file(path: Path, kf: KeyFile, *, replace: bool) -> None:
     key file or the new one, never half of one."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
     data = (json.dumps(kf.model_dump(mode="json"), indent=2) + "\n").encode("utf-8")
-    with tmp.open("xb") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as f:  # this account only: no other account can copy it to guess at
         f.write(data)
         f.flush()
         os.fsync(f.fileno())

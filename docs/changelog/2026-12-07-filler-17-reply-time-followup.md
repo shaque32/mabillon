@@ -39,7 +39,7 @@
   - trailing punctuation, spaces and an ellipsis the claim puts inside the quote marks at the
     end ("on my way,", "Got it!") are not part of the quote; punctuation inside the words
     ("on, my way") still is.
-- Where: PR #285
+- Where: main (#285, merged 2026-12-15)
 - Verified: each review round's new tests fail on the round before and pass (rounds 9 to 19 and
   CodeRabbit: about 100 cases in `tests/test_fill_quotes.py`); filler tests 1010 passed, 1 xfailed (C11,
   strict, below). The full test suite, held-out tests excluded, passed in the cloud container except encryption and
@@ -67,8 +67,4 @@
   read as a second act. The filler 16 entry's
   Open gaps still hold.
 - Affects: capabilities (which claims with a clock time code tests)
-- Status doc: pending: section 2 table, step 5 (Assumptions): in the filler 16 sentence, drop
-  "except an open range from the first act's time" (the act after the first gets no range),
-  and add "a row with no quote in a claim of two acts keeps no clock time, unless the claim
-  puts both acts at one time". Header "Other
-  versions": assumption filler 17.
+- Status doc: applied 2026-12-17
