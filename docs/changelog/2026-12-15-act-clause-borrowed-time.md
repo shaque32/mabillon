@@ -21,7 +21,14 @@
   "where are you" and PETROV called him' keep no time; past the quote's closing mark, any word
   beyond the range's own words, clock times, dates and closing punctuation fails closed. This
   was on main too: a true claim of that form was CONTRADICTED on case01 (Claude duet on
-  adb47f3; end-to-end test). Only a plain main clause keeps the
+  adb47f3; end-to-end test). In any claim of two acts, a quoted row keeps the time only when the words from
+  the sentence's start to the quote are that same plain main-clause shape, once the range's
+  own words, one plain date and lead words are taken out (`_plain_before_quote`): 'having
+  received "sure", PETROV called him', 'because REYES had written "sure"', 'REYES having
+  written "sure"' and 'after REYES wrote "sure". PETROV called him' keep no time. A quote right
+  after a possessive ('with REYES's "sure" in hand') is a message the sentence refers to and
+  keeps no time either (`_POSSESSIVE_BEFORE_RE`). All of these were on main too (validation
+  overseer probe run 5 on ac8595b). Only a plain main clause keeps the
   time: between the set-off clause's comma and the quote, a subject (a name the case's records
   give, as the claim writes it, with or without "the": a person the expert created or their
   alias, or a phone's name, `_names_written`; a pronoun; or "the" and a role word such as
@@ -81,7 +88,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada and adb47f3: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3, fa6cada, adb47f3 and ac8595b: no change, 0 false; `make
   eval` the same.
 - Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
   act verb, recipient, message noun, quote); any other main clause, however plain, is

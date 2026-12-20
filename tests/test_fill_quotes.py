@@ -1053,7 +1053,7 @@ def test_a_leading_act_or_a_clause_with_its_own_subject_is_a_second_act(text):
 def test_a_space_before_the_closing_punctuation_is_not_part_of_the_quote():
     # eleventh Claude review (#285)
     text = f'{A_910} PETROV wrote "{MY_WAY} ." and then went offline.'
-    assert not _clock_time_of_another_act(text, A_910, MY_WAY)
+    assert not _clock_time_of_another_act(text, A_910, MY_WAY, NAMES)
 
 
 def test_a_past_perfect_clause_is_an_earlier_act():
@@ -1514,7 +1514,7 @@ def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
 
 
 # names the records give, as the claims below write them (`_names_written`)
-NAMES = ("PETROV", "REYES", "SUBJECT-2", "SECOND PHONE")
+NAMES = ("PETROV", "REYES", "SUBJECT-2", "SUBJECT-3", "SECOND PHONE")
 V025 = (
     "On July 22, 2024, at approximately 4:00 p.m., after SUBJECT-2 requested a ride, the"
     ' SECOND PHONE received the text "Your Uber code is 8550."'
@@ -1544,7 +1544,7 @@ def test_the_quote_in_the_main_clause_keeps_the_time_beside_a_comma_set_act_clau
     assert not _clock_time_of_another_act(
         V025, "at approximately 4:00 p.m.", "Your Uber code is 8550.", NAMES
     )
-    assert not _clock_time_of_another_act(D063, "at 9:05 a.m.", "You there?")
+    assert not _clock_time_of_another_act(D063, "at 9:05 a.m.", "You there?", NAMES)
     # a time inside the clause, or another act after the main clause, still refuses
     text = (
         "After SUBJECT-2 requested a ride at 4:00 p.m., the SECOND PHONE received the text"
@@ -1738,6 +1738,42 @@ def test_the_lead_and_the_set_off_clause_carry_no_other_time(text, at):
 def test_a_plain_date_beside_the_range_keeps_the_time(text, at):
     quote = "Your Uber code is 8550." if text == V025 else "ok"
     assert not _clock_time_of_another_act(text, at, quote, NAMES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'At 4:00 p.m., having received "sure", PETROV called him.',
+        'At 4:00 p.m., because REYES had written "sure", PETROV called him.',
+        'At 4:00 p.m., since REYES had written "sure", PETROV called him.',
+        'At 4:00 p.m., REYES having written "sure", PETROV called him.',
+        'At 4:00 p.m., with REYES\'s "sure" in hand, PETROV called him.',
+        'At 4:00 p.m., an hour past REYES\'s "sure", PETROV called him.',
+        'At 4:00 p.m., after REYES\'s "sure" PETROV called him.',
+        'At 4:00 p.m., after REYES\u2019s "sure" PETROV called him.',
+        'At 4:00 p.m., after REYES wrote "sure". PETROV called him.',
+    ],
+)
+def test_a_quote_after_a_joining_word_participle_or_possessive_keeps_no_time(text):
+    # in a claim of two acts the time is kept for a quoted row only when the words from the
+    # sentence's start to the quote are the plain main-clause shape, and a possessive names a
+    # message the sentence refers to (overseer probe run 5 on ac8595b)
+    assert _clock_time_of_another_act(text, "At 4:00 p.m.", "sure", NAMES)
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        ('At 4:00 p.m. REYES wrote "sure" and then PETROV called him.', "At 4:00 p.m."),
+        (
+            'On March 3, 2026, at 4:00 p.m., REYES texted PETROV "sure", then went offline.',
+            "at 4:00 p.m.",
+        ),
+        ('REYES wrote "sure" at 4:00 p.m., and PETROV called him later.', "at 4:00 p.m."),
+    ],
+)
+def test_a_plain_first_clause_keeps_its_time_beside_a_second_act(text, at):
+    assert not _clock_time_of_another_act(text, at, "sure", NAMES)
 
 
 def test_the_names_that_fill_a_main_clause_come_from_the_records(conn):

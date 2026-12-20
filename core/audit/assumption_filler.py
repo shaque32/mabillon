@@ -2620,6 +2620,15 @@ def _clock_time_of_another_act(
         and _in_after_clause(flat, span, range_words)
     ):
         return True
+    if (
+        quote.strip()
+        and (span := _quote_span(flat, quote)) is not None
+        and _POSSESSIVE_BEFORE_RE.search(bare, 0, span[0])
+    ):
+        # "after REYES's "sure"", "with REYES's "sure" in hand": a possessive names the quote
+        # as someone's message the sentence refers to, not an act it times (validation
+        # overseer probe run 5 on ac8595b, #303)
+        return True
     at = _second_act_at(flat)
     if at is None:
         return False
@@ -2631,6 +2640,7 @@ def _clock_time_of_another_act(
             span is not None
             and span[1] <= at
             and _times_in_first_clause(bare, span[1], at, span[0])
+            and _plain_before_quote(bare, span[0], range_words, names)
         )
     # A row with no quote (a call, an event, or a message the model gave no quote for) could be
     # either act's: code cannot tell which act it times, so it keeps no time in a claim of two
@@ -2675,6 +2685,42 @@ def _plain_lead(lead: str, range_words: str) -> bool:
     # (overseer probe run 4 on adb47f3)
     rest, dates = _LEAD_DATE_RE.subn(" ", rest)
     return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
+
+
+# a possessive right before a quote's opening mark ("REYES's "sure"")
+_POSSESSIVE_BEFORE_RE = re.compile(r"['\u2019]s?\s*$")
+
+
+def _plain_before_quote(
+    bare: str, quote_start: int, range_words: str, names: Collection[str] = ()
+) -> bool:
+    """Whether the words from the sentence's start to the quote are the plain main-clause
+    shape (`_plain_main_clause_re`), after the range's own words, one plain date and lead
+    words ("on", "at", "about") are taken out: 'At 9:10 p.m. PETROV wrote "..."', 'SUBJECT-3
+    wrote "..." at 9:05 a.m.'. A joining word, a participle or a possessive before the quote
+    ('having received "..."', 'because REYES had written "..."', 'after REYES's "..."') may
+    make the quote another act's, so the time is not kept (validation overseer probe run 5 on
+    ac8595b, #303)."""
+    start = 0
+    for end in _SENTENCE_END_RE.finditer(bare, 0, quote_start):
+        start = end.end()
+    words = bare[start:quote_start]
+    r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+    if r and (found := re.search(re.escape(r), words, re.IGNORECASE)) is not None:
+        words = words[: found.start()] + " " + words[found.end() :]
+    words, dates = _LEAD_DATE_RE.subn(" ", words)
+    lead = _LEAD_REST_RE.match(words)
+    main = words[lead.end() if lead else 0 :]
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+    unnamed = main
+    for n in written:
+        unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+    return (
+        dates <= 1
+        and bool(_plain_main_clause_re(written).fullmatch(main))
+        and not _MAIN_TIME_WORD_RE.search(main)
+        and not re.search(r"\d", unnamed)
+    )
 
 
 def _main_clause_quote(
