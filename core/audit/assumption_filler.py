@@ -2603,7 +2603,7 @@ def _clock_time_of_another_act(
         return False
     if quote.strip():
         span = _quote_span(flat, quote)
-        if span is not None and _main_clause_quote(flat, span, names):
+        if span is not None and _main_clause_quote(flat, span, names, range_words):
             return False
         return not (
             span is not None
@@ -2625,7 +2625,36 @@ _EMBEDDED_ACT_CLAUSE_RE = re.compile(
 )
 
 
-def _main_clause_quote(flat_claim: str, span: tuple[int, int], names: Collection[str] = ()) -> bool:
+# Before a set-off act clause: a plain date ("July 22, 2024", "Monday, March 3", "3/7/2026")
+# beside the range's own words, and lead words that change nothing ("On", "at", "about").
+_LEAD_DATE_RE = re.compile(
+    rf"(?:\b(?:{_WD_RE}),?\s+)?\b(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:)"
+    r"(?:,?\s+\d{4})?|\b\d{1,2}/\d{1,2}/\d{4}\b",
+    re.IGNORECASE,
+)
+_LEAD_REST_RE = re.compile(
+    r"[\s,]*(?:(?:on|at|about|around|approximately|roughly)\b[\s,]*)*", re.IGNORECASE
+)
+
+
+def _plain_lead(lead: str, range_words: str) -> bool:
+    """Whether the words before a set-off act clause are the range's own words, as written,
+    and a plain date, with only "on", "at", "about", "around", "approximately" or "roughly"
+    and commas beside them. Any other word ("Before", "Not", "An hour after", another act)
+    may move the time off the quote's act."""
+    r = _unquoted(_flat(_nfc(range_words))).strip().rstrip(",")
+    if not r:
+        return False
+    found = re.search(re.escape(r), lead, re.IGNORECASE)  # in the lead itself, never casefolded
+    if found is None:
+        return False
+    rest = lead[: found.start()] + " " + lead[found.end() :]
+    return bool(_LEAD_REST_RE.fullmatch(_LEAD_DATE_RE.sub(" ", rest)))
+
+
+def _main_clause_quote(
+    flat_claim: str, span: tuple[int, int], names: Collection[str] = (), range_words: str = ""
+) -> bool:
     """True when the claim's only second act is one comma-set "after/before X verbed" clause
     that comes after every clock time, and the quoted row's quote is in the main clause after
     it, with no other second act: blanking that clause leaves a claim of one act. A row with
@@ -2651,16 +2680,26 @@ def _main_clause_quote(flat_claim: str, span: tuple[int, int], names: Collection
     # words that rule a time out never closes it (Claude duet on e85a1b5 and 576ccc8, #303).
     main = bare[c.end() : span[0]]
     written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
-    unnamed = main
-    for n in written:
-        unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
-    # The word refusal reads the clause with the names in it (a name never hides a time word);
-    # only a digit inside a name ("SUBJECT-2") is not a time.
+
+    def dates_its_act(words: str) -> bool:
+        # The word refusal reads the words with the names in them (a name never hides a time
+        # word); only a digit inside a name ("SUBJECT-2") is not a time.
+        unnamed = words
+        for n in written:
+            unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+        return bool(_MAIN_TIME_WORD_RE.search(words) or re.search(r"\d", unnamed))
+
+    # The whole sentence has one form (validation overseer probe run 3 on fa6cada, #303):
+    # before the set-off clause, the range's own words and a plain date alone ("Before 9:10
+    # p.m.", "An hour after 9:10 p.m." and "At 9:10 p.m. REYES logged off and" are refused);
+    # the set-off clause after its "after" or "before" holds no time word ("after REYES
+    # called him the next morning"); and the main clause is plain.
     if (
-        not _plain_main_clause_re(written).fullmatch(main)
+        not _plain_lead(bare[: c.start()], range_words)
+        or dates_its_act(bare[c.end("w") : c.end()])
+        or not _plain_main_clause_re(written).fullmatch(main)
         or not _QUOTE_TAIL_RE.fullmatch(flat_claim[span[1] :])
-        or _MAIN_TIME_WORD_RE.search(main)
-        or re.search(r"\d", unnamed)
+        or dates_its_act(main)
     ):
         return False
     blanked = (

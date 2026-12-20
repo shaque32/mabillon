@@ -28,11 +28,16 @@
   clause, names included, also refuses it, and so does a digit outside a name
   (`_MAIN_TIME_WORD_RE`), since it may put the quote's act at another time. This replaces a list
   of day words (Claude duet on e85a1b5 and 576ccc8; Grok note on PR 100; overseer probes on
-  27fd5f0 and 1e841b3: 58 of 61 wordings now refuse, 8 of 8 plain controls keep the time). The
-  3 left ("PETROV did not write", "PETROV deleted the text", "PETROV drafted the text") hold no
-  second act code finds, so they keep the time on main too; "not", "deleted" and "drafted" stay
-  words no check reads, so the claim keeps an event and never passes on the checks alone
-  (tested). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
+  27fd5f0, 1e841b3 and fa6cada). The rest of the sentence has one form too: before the set-off
+  clause, only the range's own words and a plain date ("On July 22, 2024,"), with "on", "at",
+  "about", "around", "approximately" or "roughly" and commas (`_plain_lead`: "Before 9:10
+  p.m.", "An hour after 9:10 p.m." and "At 9:10 p.m. REYES logged off and" refuse); and the
+  set-off clause after its "after" or "before" passes the same word and digit refusal ("after
+  REYES called him the next morning" refuses). Overseer probe run 3: 102 of 108 refuse, 8 of 8
+  plain controls keep the time. The 6 left ("did not write", "deleted the text", "drafted the
+  text", "would send", "resent", "unsent") hold no second act code finds, so they keep the
+  time on main too; the verb word stays a word no check reads, so the claim keeps an event and
+  never passes on the checks alone (tested). The colon of "9:05" and the dots of "a.m."/"p.m." no longer end a quote's clause (`_CLAUSE_END_RE`), so D063's quoted message
   keeps its own time. A dot counts as part of "a.m." only where an "m" follows the letter, so
   "Phone A." and "Exhibit A." still end the clause. The period after "a.m."/"p.m." ends the
   clause unless the same time phrase goes on right after it: a date or weekday ("on March 3"),
@@ -70,7 +75,7 @@
   round 3 note is closed in the same pass: a clock time before the quote now pairs with one
   after it in the quote's clause, so 'at 9:00 p.m. PETROV wrote "ok" at 11:40 p.m. REYES
   called him' keeps no time (a dot after "p.m." before a name is read as the same clause,
-  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0 and 1e841b3: no change, 0 false; `make
+  safe side). Free replay (663 claims) against 576ccc8, 27fd5f0, 1e841b3 and fa6cada: no change, 0 false; `make
   eval` the same.
 - Open: the leading time is kept beside a set-off act clause only for V025's shape (subject,
   act verb, recipient, message noun, quote); any other main clause, however plain, is

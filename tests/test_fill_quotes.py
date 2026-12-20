@@ -1682,14 +1682,57 @@ def test_a_plain_main_clause_keeps_the_time(main):
         ('PETROV did not write "ok".', "not"),
         ('PETROV deleted the text "ok".', "deleted"),
         ('PETROV drafted the text "ok".', "drafted"),
+        ('PETROV would send "ok".', "would"),
+        ('PETROV resent "ok".', "resent"),
+        ('PETROV unsent "ok".', "unsent"),
     ],
 )
 def test_a_kept_time_beside_a_negated_or_other_act_leaves_a_word_unread(conn, main, word):
-    # code finds no second act in these, so the time is the claim's one act's; but no check
-    # reads "not", "deleted" or "drafted", so an event is kept and the claim never passes on
-    # the checks alone
+    # code finds no second act in these (on main too), so the time is the claim's one act's;
+    # but no check reads the verb word, so an event is kept and the claim never passes on the
+    # checks alone
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=PROMPT)
     assert word in filler.unread_words(_PROBE_PRE + main, (), {"message"})
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        (f'{_PROBE_AT}, after REYES called him the next morning, PETROV wrote "ok".', _PROBE_AT),
+        (f'{_PROBE_AT}, after REYES called him a week later, PETROV wrote "ok".', _PROBE_AT),
+        (f'{_PROBE_AT}, after REYES called him on March 4, PETROV wrote "ok".', _PROBE_AT),
+        (f'{_PROBE_AT} REYES logged off and, after the call ended, PETROV wrote "ok".', _PROBE_AT),
+        ('Before 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
+        ('Not at 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
+        ('An hour after 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
+        ('REYES said that at 9:10 p.m., after REYES called him, PETROV wrote "ok".', "9:10 p.m."),
+    ],
+)
+def test_the_lead_and_the_set_off_clause_carry_no_other_time(text, at):
+    # only the range's own words and a plain date stand before the set-off clause, and the
+    # clause holds no time word (overseer probe run 3 on fa6cada)
+    assert _clock_time_of_another_act(text, at, "ok", NAMES)
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        (V025, "at approximately 4:00 p.m."),
+        (V025, "On July 22, 2024, at approximately 4:00 p.m."),
+        (
+            "On Monday, March 3, 2026, at about 9:10 p.m., after REYES called him,"
+            ' PETROV wrote "ok".',
+            "at about 9:10 p.m.",
+        ),
+        (
+            'On 3/7/2026, around 9:10 p.m., after REYES called him, PETROV wrote "ok".',
+            "around 9:10 p.m.",
+        ),
+    ],
+)
+def test_a_plain_date_beside_the_range_keeps_the_time(text, at):
+    quote = "Your Uber code is 8550." if text == V025 else "ok"
+    assert not _clock_time_of_another_act(text, at, quote, NAMES)
 
 
 def test_the_names_that_fill_a_main_clause_come_from_the_records(conn):
