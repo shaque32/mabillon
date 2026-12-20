@@ -78,6 +78,30 @@ KEPT = {
     "TEXT_WEEKDAY_BEFORE_DATE": (f'On Saturday, March 7, 2026, ORLOV texted DIAZ "{Q}".', TEXTED),
 }
 
+# Claude duet on 1af1b61: a weekday several spaces or a line break before its date (March 9,
+# 2026 is a Monday), and a zone after the date that the window's words, stopping before the
+# year, do not read. Each row is the call row on DIAZ's 23:39 EDT call.
+_SPREAD = {**BOTH[0]["window"], "as_written": "March 9, 2026 at about 11:40 p.m."}
+_NO_YEAR = {**BOTH[0]["window"], "as_written": "at about 11:40 p.m. on March 9"}
+UNREAD_GAPS = {
+    "WEEKDAY_LINE_BREAK": (
+        "ORLOV and DIAZ spoke by phone on Wednesday,\r\n March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _SPREAD}],
+    ),
+    "WEEKDAY_SPACES": (
+        "ORLOV and DIAZ spoke by phone on Wednesday,    March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _SPREAD}],
+    ),
+    "WEEKDAY_SPACES_NO_COMMA": (
+        "ORLOV and DIAZ spoke by phone on Wednesday     March 9, 2026 at about 11:40 p.m.",
+        [{**BOTH[0], "window": _SPREAD}],
+    ),
+    "ZONE_AFTER_A_WINDOW_WITHOUT_ITS_YEAR": (
+        f"ORLOV and DIAZ spoke by phone {_AT} (UTC).",
+        [{**BOTH[0], "window": _NO_YEAR}],
+    ),
+}
+
 
 @pytest.fixture(scope="module")
 def case03(tmp_path_factory):
@@ -91,6 +115,7 @@ def case03(tmp_path_factory):
         **HELD_TEXTS,
         **{k: v for k, (v, _) in KEPT.items()},
         **{k: v for k, (v, _) in WEEKDAY_ROW.items()},
+        **{k: v for k, (v, _) in UNREAD_GAPS.items()},
     }
     path = out / "gold.jsonl"
     path.write_text(
@@ -156,3 +181,18 @@ def test_a_weekday_row_on_the_quote_never_frees_the_claims_own_weekday(case03, c
     else:
         assert held, [a.text for a in made]
         assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(UNREAD_GAPS))
+def test_a_weekday_or_zone_the_window_does_not_read_never_passes(case03, claim_id):
+    made, _, decision = _audit(case03, claim_id, UNREAD_GAPS[claim_id][1])
+    assert decision.verdict is not Verdict.SUPPORTED, [a.text for a in made]
+
+
+def test_a_weekday_any_white_space_before_its_date_is_checked():
+    from core.audit.assumption_filler import weekday_mismatch
+
+    for gap in (" ", "    ", "\r\n ", "\n\t"):
+        assert weekday_mismatch(f"on Wednesday,{gap}March 9, 2026", set())
+        assert not weekday_mismatch(f"on Monday,{gap}March 9, 2026", set())
+    assert weekday_mismatch("on Wednesday     March 9, 2026", set())

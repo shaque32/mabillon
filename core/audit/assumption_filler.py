@@ -1228,7 +1228,9 @@ def weekday_mismatch(text: str, years: set[int]) -> bool:
     """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
     not that date's weekday. A date whose year is not plain is not judged."""
     for m in _DATE_RE.finditer(text):
-        wd = _WD_BEFORE_RE.search(text[max(0, m.start() - 12) : m.start()])
+        # the whole prefix, so any run of white space (a line break and an indent) between the
+        # weekday and its date still reads as "right before" (Claude duet on 1af1b61, #332)
+        wd = _WD_BEFORE_RE.search(text[: m.start()])
         if wd is None:
             continue
         y = int(m.group(3) or m.group(6) or 0) or (next(iter(years)) if len(years) == 1 else 0)
@@ -5055,17 +5057,55 @@ _SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
 _SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
 
 
-def _weekday_zone_app_words(bare: str, blanked: str, tests: Collection[str]) -> list[str]:
+def _same_zone(word: str, zone: str) -> bool:
+    """Whether a zone the claim writes is the zone a window was read in (`WRITTEN_ZONES`)."""
+    a = WRITTEN_ZONES.get(" ".join(word.split()).casefold())
+    return a is not None and a == WRITTEN_ZONES.get(" ".join(zone.split()).casefold())
+
+
+def _zones_read(flat: str, raws: Collection[str]) -> list[tuple[int, int, str]]:
+    """Where in `flat` (the claim, quotes and all; its offsets are `bare`'s) a core window's
+    words give its zone (`written_zone`): each place the window's words stand, through the
+    zone the claim writes right after them, with that zone. A window whose words give none
+    reads no zone (Claude duet on 1af1b61, #332: "on March 9" then "2026 (UTC)" was read in
+    the phone's zone)."""
+    spans: list[tuple[int, int, str]] = []
+    for raw in raws:
+        try:
+            zone = written_zone(raw, flat)
+        except Reject:
+            continue
+        words = _flat(_nfc(raw)).split()
+        if zone is None or not words:
+            continue
+        pattern = r"\s+".join(re.escape(w) for w in words)
+        for m in re.finditer(pattern, flat, re.IGNORECASE):
+            after = re.match(rf"[\s,]*\(?\s*(?:{_ZONE})\)?", flat[m.end() :], re.IGNORECASE)
+            spans.append((m.start(), m.end() + (after.end() if after else 0), zone))
+    return spans
+
+
+def _weekday_zone_app_words(
+    bare: str,
+    blanked: str,
+    tests: Collection[str],
+    read: Collection[tuple[int, int, str]] = (),
+) -> list[str]:
     """The weekdays, time zones and (beside a call row) app words in `blanked` (the claim's own
-    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`)."""
+    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`). `read`
+    is where a core window reads a zone (`_zones_read`): a zone is read only there."""
     out: list[str] = []
     # a weekday_date row checks only the weekday inside its quote, never one the claim writes
     # outside it, so no row frees a claim's own weekday (Claude duet on a17aa71, #332); only a
-    # weekday right before its date is read (`weekday_mismatch`)
-    dates = [m.start() for m in _DATE_RE.finditer(bare)]
+    # weekday right before its date is read, where `weekday_mismatch` finds that same weekday
+    # (Claude duet on 1af1b61)
+    checked = {
+        wd.start(1)
+        for d in _DATE_RE.finditer(bare)
+        if (wd := _WD_BEFORE_RE.search(bare[: d.start()])) is not None
+    }
     for m in _WEEKDAY_WORD_RE.finditer(blanked):
-        gap = _WEEKDAY_BEFORE_DATE_RE.match(bare, m.end())
-        if gap is None or gap.end() not in dates:
+        if m.start() not in checked:
             out.append(m.group(0).casefold())
     named = list(_ZONE_WORD_RE.finditer(blanked))
     lone = [
@@ -5077,17 +5117,9 @@ def _weekday_zone_app_words(bare: str, blanked: str, tests: Collection[str]) -> 
     for m in named + lone:
         if m in lone and window_tz == {_LONE_ZONE_TZ.get(m.group(0).casefold())}:
             continue  # "8:41 a.m. Eastern" when every core window is in Eastern time
-        before = bare[: m.start()]
-        if re.fullmatch(_ZONE, m.group(0), re.IGNORECASE) and _ZONE_AFTER_CLOCK_RE.search(before):
-            continue  # "11:40 p.m. EDT": `written_zone` reads it
-        dated = [d for d in _DATE_RE.finditer(bare) if d.end() <= m.start()]
-        zm = _DATE_ZONE_RE.match(bare, dated[-1].end()) if dated else None
-        if (
-            zm is not None
-            and zm.end() >= m.end()
-            and not bare[dated[-1].end() : m.start()].strip(" ,(")
-        ):
-            continue  # "March 9, 2026 (UTC)": `written_zone` reads it
+        if m in named and any(a <= m.start() and m.end() <= b and _same_zone(m.group(0), z)
+                              for a, b, z in read):  # fmt: skip
+            continue  # "11:40 p.m. EDT", "March 9, 2026 (UTC)": a core window's zone
         out.append(" ".join(m.group(0).casefold().split()))
     if "call" in tests and "app" not in tests:
         out += [m.group(0).casefold() for m in _APP_WORD_RE.finditer(blanked)]
@@ -5442,6 +5474,7 @@ class LocalAssumptionFiller:
         expected: Collection[int] | None = None,
         devices: Collection[str] | None = None,
         tested_lengths: Collection[tuple[int, int]] = (),
+        read_zones: Collection[str] = (),
     ) -> list[str]:
         """The words of a claim, outside quoted words, that no check reads (`plain_tokens`):
         what is left once code blanks the persons, phones, numbers, handles, account names and
@@ -5796,7 +5829,8 @@ class LocalAssumptionFiller:
             w = m.group(0).casefold()
             if w not in extra:
                 extra.append(w)
-        for w in _weekday_zone_app_words(bare, blanked, tests):
+        unread_zone = _weekday_zone_app_words(bare, blanked, tests, _zones_read(flat, read_zones))
+        for w in unread_zone:
             if w not in extra:
                 extra.append(w)
         phrases = _blank(bare, cut)
@@ -5886,10 +5920,18 @@ class LocalAssumptionFiller:
                     _TIME_RE,
                     _TIME24_RE,
                     _YEAR_RE,
-                    _SHAPE_WEEKDAY_RE,
-                    _SHAPE_ZONE_RE,
                 )
                 for m in rx.finditer(bare)
+            ]
+            # a weekday or zone is part of a time frame only where a row reads it: one no row
+            # reads (`_weekday_zone_app_words`) stays a word, so its claim fits no shape
+            # (validation overseer, 2026-12-20: no must-hold wording fits a listed shape)
+            unread = {w for z in unread_zone for w in z.split()}
+            typed += [
+                (*m.span(), "T")
+                for rx in (_SHAPE_WEEKDAY_RE, _SHAPE_ZONE_RE)
+                for m in rx.finditer(bare)
+                if not set(m.group(0).casefold().split()) & unread
             ]
             typed += [
                 (h.start(1), h.end(2) if h.group(2) else h.end(1), "T")
@@ -7732,6 +7774,9 @@ class LocalAssumptionFiller:
             expected=expected,
             devices=devices,
             tested_lengths=lengths,
+            # the core windows' own words: a zone the claim writes is read only where one of
+            # them reads it (Claude duet on 1af1b61, #332)
+            read_zones=[w.raw for p in core if (w := p.params.get("window")) is not None and w.raw],
         )
         if not words and any(p.template_id not in WHOLE_APP_TEMPLATES for p in core):
             # "wrote on Telegram and Viber": a row searched on both apps finds the message on

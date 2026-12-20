@@ -547,3 +547,30 @@ def test_message_verbs_are_plain_only_beside_a_row_that_reads_messages(case03):
     # a message verb right beside a side is still held by the side-link rule
     beside = f'ORLOV texted DIAZ "on my way" and they spoke by phone {_AT}.'
     assert "texted" in f.unread_words(beside, raws, {"call", "message"})
+
+
+def test_a_zone_or_weekday_no_row_reads_fits_no_sentence_shape(case03, monkeypatch):
+    # validation overseer, 2026-12-20: a must-hold wording never fits a listed shape. A zone
+    # or weekday word that no row reads stays a word in the shape; one a row reads ("2026,
+    # Eastern." when the window is in Eastern time) is part of the time frame.
+    from core.audit import assumption_filler as f
+
+    seen: dict[str, str] = {}
+    shape = f._call_shape
+
+    def record(bare, typed):
+        seen[" ".join(bare.split())] = out = shape(bare, typed)
+        return out
+
+    monkeypatch.setattr(f, "_call_shape", record)
+    filler = LocalAssumptionFiller(FakeModel("{}"), case03, template=DRAFT)
+    tests = {"call", "tz:America/New_York"}
+    for text, fits in (
+        (f"ORLOV and DIAZ spoke by phone {_AT}, Eastern.", True),
+        (f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.", False),
+        (f"ORLOV and DIAZ spoke by phone {_AT} Pacific time.", False),
+        (f"ORLOV and DIAZ spoke by phone {_AT}, local time.", False),
+        (f"ORLOV and DIAZ spoke by phone {_AT}, a Friday.", False),
+    ):
+        filler.unread_words(text, (), tests)
+        assert bool(f._DIRECTION_FREE_SHAPES_RE.fullmatch(seen[text])) is fits, (text, seen[text])

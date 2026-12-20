@@ -9,12 +9,18 @@
   window, is a word no check reads, so the claim keeps a code-made core event
   (`_weekday_zone_app_words`):
   - a weekday, unless it stands right before a date ("Saturday, March 7, 2026"), whose weekday
-    code already checks. A weekday row does not free it: that row checks only the weekday
+    code already checks. "Right before" means the same thing in both places: any run of white
+    space, a line break included, and `weekday_mismatch` now reads the whole text before the
+    date, not its last 12 characters ("on Wednesday,\r\n March 9, 2026" passed; Claude duet
+    on 1af1b61). A weekday row does not free it: that row checks only the weekday
     inside its quote, so "On March 20, 2026, a Thursday, DIAZ wrote ... "lot on varick, sunday
     9pm", for Sunday, March 22, 2026." passed with one (Claude duet on a17aa71);
-  - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it: right
-    after a clock time, or right after a date in brackets or capitals ("March 9, 2026 (UTC)",
-    which puts the range in UTC). "Eastern time" after a date is held too, even where it is the
+  - a time zone (US, UTC, others, "... Time" names), unless `written_zone` reads it for a core
+    window: inside that window's own words or right after them, naming the zone they give
+    ("March 9, 2026 (UTC)" after a window ending in the year puts the range in UTC). A window
+    whose words stop before the year ("at about 11:40 p.m. on March 9") reads no zone after
+    the date, so "(UTC)" there is held (it passed on DIAZ's 23:39 EDT call; Claude duet on
+    1af1b61). The claim's own text no longer decides it (`_zones_read`). "Eastern time" after a date is held too, even where it is the
     phone's zone, since no code reads it. A lone zone word (Pacific, Mountain, Central,
     Eastern, Atlantic, Alaska, Hawaii, standard, daylight, zone, local, and the abbreviations
     such as PT, EST, PDT, UTC, GMT, HST) is held too, whatever follows it ("..., Pacific.", "in
@@ -26,6 +32,10 @@
   - beside a call row, an app word (app, application, messaging, messenger, platform, service,
     VoIP, internet, online, Wi-Fi, data), unless a row on an app stands beside it (`tests`
     "app").
+  A weekday or zone word these rules leave unread also stays a word in #312's sentence shape
+  (`_DIRECTION_FREE_SHAPES_RE`), so such a claim fits no listed shape; one a row reads is part
+  of the time frame (validation overseer, 2026-12-20). Overseer probe: 0 of 148 must-hold
+  wordings fit a shape, the 7 controls do.
 - Where: PR #332 (branch claude/project-thread-s9m04q), stacked on #312.
 - Verified: in the cloud container, 2026-12-19. tests/test_fill_weekday_zone_app.py: nine held
   wordings (seven calls, two texts) and four kept ones ("(UTC)" read after the date, a weekday
