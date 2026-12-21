@@ -378,6 +378,67 @@ def tied_people(data: CaseData) -> dict[Key, set[str]]:
     return out
 
 
+# Time zones of the countries and territories that dial one ("+1") as their own, the North
+# American Numbering Plan: a number written without "+1" is read as a +1 number only on a
+# phone set to one of these (Claude duet on d7e8fbc: on a phone in Mexico City "5512345678" is
+# a local line, and in Shanghai "13125551234" a mobile). A closed list; anything else, and a
+# phone with no zone, folds no bare spelling.
+_NANP_ZONES = frozenset(
+    {
+        # United States
+        "America/New_York", "America/Detroit", "America/Chicago", "America/Denver",
+        "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "America/Juneau",
+        "America/Sitka", "America/Metlakatla", "America/Yakutat", "America/Nome",
+        "America/Adak", "America/Boise", "America/Menominee",
+        "America/Indiana/Indianapolis", "America/Indiana/Knox", "America/Indiana/Marengo",
+        "America/Indiana/Petersburg", "America/Indiana/Tell_City", "America/Indiana/Vevay",
+        "America/Indiana/Vincennes", "America/Indiana/Winamac",
+        "America/Kentucky/Louisville", "America/Kentucky/Monticello",
+        "America/North_Dakota/Beulah", "America/North_Dakota/Center",
+        "America/North_Dakota/New_Salem", "Pacific/Honolulu",
+        "US/Eastern", "US/Central", "US/Mountain", "US/Pacific", "US/Alaska", "US/Hawaii",
+        "US/Arizona", "US/Michigan", "US/East-Indiana", "US/Indiana-Starke", "US/Aleutian",
+        "EST5EDT", "CST6CDT", "MST7MDT", "PST8PDT",
+        # Canada
+        "America/St_Johns", "America/Halifax", "America/Glace_Bay", "America/Moncton",
+        "America/Goose_Bay", "America/Toronto", "America/Nipigon", "America/Thunder_Bay",
+        "America/Iqaluit", "America/Pangnirtung", "America/Atikokan", "America/Winnipeg",
+        "America/Rainy_River", "America/Resolute", "America/Rankin_Inlet", "America/Regina",
+        "America/Swift_Current", "America/Edmonton", "America/Cambridge_Bay",
+        "America/Yellowknife", "America/Inuvik", "America/Creston", "America/Dawson_Creek",
+        "America/Fort_Nelson", "America/Whitehorse", "America/Dawson", "America/Vancouver",
+        "America/Blanc-Sablon", "America/Montreal",
+        "Canada/Newfoundland", "Canada/Atlantic", "Canada/Eastern", "Canada/Central",
+        "Canada/Saskatchewan", "Canada/Mountain", "Canada/Pacific", "Canada/Yukon",
+        # US territories and the Caribbean and Atlantic members
+        "America/Puerto_Rico", "America/St_Thomas", "Pacific/Guam", "Pacific/Saipan",
+        "Pacific/Pago_Pago", "America/Anguilla", "America/Antigua", "America/Barbados",
+        "America/Cayman", "America/Dominica", "America/Grenada", "America/Jamaica",
+        "America/Montserrat", "America/St_Kitts", "America/St_Lucia", "America/St_Vincent",
+        "America/Tortola", "America/Nassau", "America/Port_of_Spain",
+        "America/Santo_Domingo", "America/Grand_Turk", "America/Lower_Princes",
+        "Atlantic/Bermuda",
+    }
+)  # fmt: skip
+
+
+def _written_with_plus_one(acc: Account) -> bool:
+    """True when the account writes its number with "+1" (spaces and punctuation aside)."""
+    return re.sub(r"[\s().\-]", "", _visible(acc.identifier).strip()).startswith("+1")
+
+
+def _nanp_sure(data: CaseData, acc: Account) -> bool:
+    """True when the number `number_of` reads is a +1 number beyond doubt: written with "+1",
+    or written bare and every source holding an account with this key is a phone set to a
+    North American zone (`_NANP_ZONES`). Account keys span sources, so it is judged per key."""
+    if _written_with_plus_one(acc):
+        return True
+    sources = {a.source_id for a in data.accounts.values() if a.key == acc.key}
+    return bool(sources) and all(
+        (src := data.sources.get(sid)) is not None and src.tz in _NANP_ZONES for sid in sources
+    )
+
+
 def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> None:
     """Every account that writes one of the party's phone numbers in another spelling joins
     the party (`number_of`), and the party's notes name each one: one number, written two
@@ -385,7 +446,11 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     A spelling an expert confirmed as another person's (a link, or a phone stipulated to
     someone else) never joins: the notes name the conflict, and `other_forms` holds an absence
     or an "at most" count open on it instead."""
-    numbers = {n for a in data.accounts.values() if a.key in party.keys and (n := number_of(a))}
+    numbers = {
+        n
+        for a in data.accounts.values()
+        if a.key in party.keys and (n := number_of(a)) and _nanp_sure(data, a)
+    }
     if not numbers:
         return
     tied = tied_people(data)
@@ -395,6 +460,8 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     for a in data.accounts.values():
         if a.key in party.keys or number_of(a) not in numbers or a.key in extra:
             continue
+        if not _nanp_sure(data, a):
+            continue  # a bare spelling off a North American phone: `other_forms` holds it
         others = tied.get(a.key, set())
         if others and not others & mine:
             conflicts.append(

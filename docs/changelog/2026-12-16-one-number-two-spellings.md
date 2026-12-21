@@ -16,6 +16,11 @@
         person's number has 1 beside 19.
       - Call log numbers: 1 on a14 and 2 on ios17.
       - The a14 owner's own number is split between the call log and Native Messages.
+    - Where a bare spelling folds: a spelling with no "+1" folds only when every source that
+      holds it records a North American zone (US, Canada, US territories, the Caribbean NANP
+      zones). On a phone with another zone, or no zone recorded, the same ten digits may be
+      another country's number, so it never folds and `other_forms` holds it open instead. Two
+      spellings both written with "+1" fold on any phone (Claude duet review on d7e8fbc).
     - What never folds: another country's number with the same last ten digits, seven-digit
       and short-code numbers, eleven bare digits not starting with 1, and digits on any chat
       app.
@@ -71,7 +76,7 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (40 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (51 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -104,24 +109,26 @@
     control cells): 6 spellings, a local seven-digit number beside a second full number, held
     nothing on 625ce28; now 0 PASS, 0 caller cells wrong, 0 controls not passing. 16 tests
     (local number x joiner x prefix), all fail on 625ce28.
+  - Country rule (Claude duet review on d7e8fbc): 11 tests in tests/checks/test_number_forms.py
+    (bare spellings on Mexico City, Shanghai, London and no-zone phones never fold; on Chicago,
+    Toronto and Puerto Rico they do; both "+1" fold anywhere; a bare key also on a source abroad
+    never folds), 5 fail on d7e8fbc. Overseer probe_fold_country: 0 of 2,160 cells pass where
+    they must hold, rules 2 and 3 0 wrong; probe_linked_forms A, B, C 0 with controls passing;
+    probe_number_forms and probe_merged_holds unchanged.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
-  - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
-    663 claims, no model): 11 claims change, 0 false Supported and 0 false Contradicted:
-    - V015 goes Supported (gold supported). It names the stipulated owner, so rules 0.8.0
-      (#316) hold it at Unproven.
-    - V161 goes Contradicted (gold contradicted).
-    - V017, V046, V047, V049, V057, V060, V160 and V162 settle checks (time or sender passes)
-      with no verdict change. V049's call is real; its direction is the event row's, untested.
-    - ios15 B39 (gold supported, verdict unproven before and after): the "exactly 4 Viber
-      calls" count goes pass -> held open. The Viber log also holds 4 deleted calls with the
-      same number written "19198887386", a key the claim's accounts do not hold. They may be
-      the same calls.
+  - Replay on main 8d25ce0 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
+    663 claims, no model): 9 claims change, 0 false Supported and 0 false Contradicted:
+    - V056 and V161 go Contradicted (gold contradicted).
+    - V015, V046, V047, V049, V057, V060 and V160 settle checks (time or sender passes) with no
+      verdict change. V015 (gold supported) names the stipulated owner, so rules 0.8.0 (#316)
+      hold it at Unproven. V049's call is real; its direction is the event row's, untested.
     - X6: nothing moves.
+    - The country rule moves no claim against d7e8fbc (0 moves, 0 decided lost).
   - Decorated spellings in the stored DBs (v5 a14 and ios17, a13, ios15; 2,075 + accounts):
     none written with tel:, sip:, an extension or pause, slashes, 7 digits or a 00/011
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
-  - make eval identical to main: case01 model-free 1.00, unreviewed 0.70 report only, case02
+  - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
 - Open: three limits remain.
   - WhatsApp ids ("1919...@s.whatsapp.net") and "+" numbers on chat apps do not fold. They
@@ -132,4 +139,21 @@
 - Affects: verdict paths (more code-checked answers on LEAPP; absences and "at most" counts
   hold open where a number appears in an unfolded form); no capability, privacy or
   customer-claim change
-- Status doc: no change
+- Status doc: pending: (1) In the header list of re-read versions, after "weekday 1.1.1",
+  add "; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
+  since #323, re-read at" the merge commit. (2) In "Other versions (main)": absence 1.2.1 ->
+  1.3.0 with "; 1.3.0 #323: a party's number in another spelling folds or holds it open, and
+  a recipient that writes the sender's own number is no receiver"; sender 1.3.0 -> 1.4.0 with
+  ", 1.4.0 #323: a folded spelling never makes a received copy the party's"; weekday 1.1.1 ->
+  1.2.0 with ", 1.2.0 #323: a quote copy on an unfolded form of a party's number keeps it from
+  passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy keeps it from failing";
+  count 1.5.1 -> 1.6.0 with "; 1.6.0 #323: rows that may hold a party's number in an unfolded
+  form hold an exactly or at-most count open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
+  call on an unfolded form of a party's number holds it open and is named". (3) In the
+  "6. Checks" row, before the last sentence, add: "One North American number written two ways
+  ("+1 X", "1X", "X") on SMS, call apps, Native Messages or the call log is one party's when
+  both are written with +1 or every source holding the bare spelling records a North American
+  zone; nothing in the case is changed and the check's line names each spelling. Rows that
+  may hold a party's number in a form not folded hold absences, exact and at-most counts, the
+  caller, time and weekday checks open, and a recipient that writes the sender's own number is
+  no receiver (#323)."

@@ -22,16 +22,21 @@ OWN, LINKED, FORM = "a:own", "a:y", "a:form"
 
 
 def build(form_app: str, form_ident: str, *, sender_is_form: bool = True) -> sqlite3.Connection:
-    """One phone, its owner stipulated. Y is tied by a confirmed link to "+19195550102" on
-    Native Messages. On April 5 the phone holds one message between the owner and another
-    account, `form_ident` on `form_app`, and nothing with Y's linked account."""
+    """One phone set to New York time, its owner stipulated. Y is tied by a confirmed link to
+    "+19195550102" on Native Messages. On April 5 the phone holds one message between the
+    owner and another account, `form_ident` on `form_app`, and nothing with Y's linked
+    account."""
     conn = connect(":memory:")
     apply_schema(conn)
     conn.execute(
         "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
         " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
     )
-    conn.execute("INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, NULL)")
+    # a phone set to a North American zone: only there is a number written without "+1" read
+    # as a +1 number (Claude duet on d7e8fbc)
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
     conn.executemany(
         "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, ?, ?, NULL)",
         [
@@ -351,3 +356,76 @@ def test_digits_in_another_script_hold_open_but_never_fold() -> None:
     conn = build("Native Messages", arabic_indic)
     assert absence(conn).outcome is not CheckOutcome.PASS
     assert at_most_zero(conn).outcome is not CheckOutcome.PASS
+
+
+# ------------------------------- a number written without "+1" folds only on a +1 phone
+# (Claude duet on d7e8fbc): on a phone in Mexico City "5512345678" is a local line, and in
+# Shanghai "13125551234" a mobile, not Y's "+1" number. Elsewhere, and on a phone with no zone,
+# the bare spelling never folds; `other_forms` holds its rows instead.
+def _abroad(zone: str | None, own_line: str, linked: str, bare: str) -> sqlite3.Connection:
+    conn = build("Native Messages", bare)
+    conn.execute("UPDATE devices SET timezone = ?", (zone,))
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own_line, OWN))
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (linked, LINKED))
+    return conn
+
+
+def _at_least_one(conn: sqlite3.Connection):
+    return check(conn, "message_count", person_ids=[OWNER, Y], device_ids=["dev:p1"],
+                 expected_count=1, count_op="ge", window=APRIL)  # fmt: skip
+
+
+def _time(conn: sqlite3.Connection):
+    return check(conn, "record_time", quoted_text="meet at the dock", person_ids=[OWNER, Y],
+                 window=window(D(2026, 4, 5), D(2026, 4, 6), "on April 5"))  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("zone", "own_line", "linked", "bare"),
+    [
+        ("America/Mexico_City", "+523312340000", "+15512345678", "5512345678"),
+        ("Asia/Shanghai", "+8613912340000", "+13125551234", "13125551234"),
+        ("Europe/London", "+447700900000", "+19195550102", "9195550102"),
+        (None, "+19195550101", "+19195550102", "9195550102"),  # no zone: never folds
+    ],
+)
+def test_a_bare_spelling_off_a_north_american_phone_never_folds(
+    zone: str | None, own_line: str, linked: str, bare: str
+) -> None:
+    conn = _abroad(zone, own_line, linked, bare)
+    assert _at_least_one(conn).outcome is not CheckOutcome.PASS
+    assert _time(conn).outcome is not CheckOutcome.PASS
+    # and the absence and "at most 0" still hold on it
+    assert absence(conn).outcome is not CheckOutcome.PASS
+    assert at_most_zero(conn).outcome is not CheckOutcome.PASS
+
+
+@pytest.mark.parametrize("zone", ["America/Chicago", "America/Toronto", "America/Puerto_Rico"])
+def test_a_bare_spelling_on_a_north_american_phone_still_folds(zone: str) -> None:
+    conn = _abroad(zone, "+13125550000", "+15512345678", "5512345678")
+    assert _at_least_one(conn).outcome is CheckOutcome.PASS
+    assert _time(conn).outcome is CheckOutcome.PASS
+
+
+@pytest.mark.parametrize("zone", ["America/Mexico_City", "Asia/Shanghai", None])
+def test_both_written_with_plus_one_fold_on_any_phone(zone: str | None) -> None:
+    conn = _abroad(zone, "+523312340000", "+15512345678", "+1 551 234 5678")
+    assert _at_least_one(conn).outcome is CheckOutcome.PASS
+
+
+def test_a_bare_key_also_on_a_source_abroad_never_folds() -> None:
+    # account keys span sources: the same bare key on a second phone in Mexico City
+    conn = _abroad("America/Chicago", "+13125550000", "+15512345678", "5512345678")
+    conn.execute(
+        "INSERT INTO sources VALUES ('p2', 'synthetic', 'full_extraction', 'file_system', 'g',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p2', 'p2', 'x', 'phone', NULL, NULL,"
+        " 'America/Mexico_City')"
+    )
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:form2', 'p2', 'x', NULL, 'Native Messages',"
+        " '5512345678', NULL)"
+    )
+    assert _at_least_one(conn).outcome is not CheckOutcome.PASS
