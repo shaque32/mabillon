@@ -176,7 +176,7 @@ table.tidy tr:target { border-radius: var(--radius); }
 #events input[type=date] { height: var(--control); padding: 0 var(--s3);
   font: 400 var(--t2)/var(--l2) var(--sans); color: var(--ink); background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: var(--radius); }
-#events select { width: 100%; }
+#events .select { width: 100%; }
 
 /* the files of the case: one block per file, its limits in view, the rest in its Read more */
 ul.files { list-style: none; margin: 0 0 var(--s3); padding: 0; border: 1px solid var(--line);

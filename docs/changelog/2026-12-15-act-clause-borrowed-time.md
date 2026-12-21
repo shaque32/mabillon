@@ -130,7 +130,7 @@
   a count's extra word, a limit on "exchanged", the words a claim states beyond its checks, an
   app alias, a plain-word app and the wider-app and ambiguous-alias refusals. Reasons only; no
   assumption changes.
-- Where: PR #303 (branch claude/project-thread-ftbgdp)
+- Where: main (#303, merged 2026-12-21)
 - Verified: new tests in tests/test_fill_quotes.py (both claims; three more act-clause wordings
   refused; three one-act wordings kept; the wordings from two Claude review rounds on #303);
   re-cased reasons in tests/test_fill_calls.py and tests/test_assumption_filler.py (each fails
@@ -156,7 +156,10 @@
   where REYES wrote "..."', 'PETROV sent a screenshot of the text "..."', 'PETROV reacted
   to the text "..."', and 'REYES re-sent "..."', where the hyphen splits "sent"), and so can
   a quote another word governs beside a send word ('PETROV texted REYES despite "sure"',
-  '... about "sure"', '... following his "sure"'). On main too; 0 of 663 replay claims. Post-v6 item. The second
+  '... about "sure"', '... following his "sure"'). On main too; 0 of 663 replay claims. Post-v6 item. In the 'told REYES about the text
+  "..."' form no row holds the other act, so when the quoted message's own sender and time
+  happen to match the claim's time the claim comes out checked SUPPORTED, resting on the send
+  and not on the act the claim states (reproduced on synthetic case01, 2026-12-21, review of #360). The second
   one-act shape ("... "..." was sent at") was read off the replay's own
   claims (a13 D125, ios15 B38), which the first shape alone lost. Two replay claims change
   tier only, no verdict: a13 D147 ('The GroupMe conversation that "X" opened with "..."',
@@ -194,6 +197,4 @@
   rule; copies that differ in time could make a count fail on excess (never a false
   SUPPORTED).
 - Affects: performance (fidelity: fewer borrowed clock times; one v5 claim loses coverage)
-- Status doc: pending: in the assumption filler section, change "filler 24" to "filler 25" and
-  add "an 'after/before X verbed' clause is a second act, so a row with no quote keeps no
-  clock time".
+- Status doc: applied 2026-12-21
