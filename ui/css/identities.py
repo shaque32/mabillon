@@ -113,7 +113,7 @@ CSS = """
 .pg-ids form.linkself .pick label:first-child { flex: 0 1 420px; }
 .pg-ids form.linkself .pick label:last-child { flex: 0 1 220px; }
 .pg-ids form.linkself input.wide { max-width: 664px; }
-.pg-ids form.linkself select { width: 100%; }
+.pg-ids form.linkself .select { width: 100%; }
 .pg-ids form.linkself .go { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s4); margin: 0; max-width: none; }
 .pg-ids form.linkself .go .muted { font-size: var(--t1); line-height: var(--l1); }

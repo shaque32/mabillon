@@ -392,12 +392,12 @@ form.box, form.plain { margin: var(--s3) 0 var(--s5); }
 form.box > :last-child, form.plain > :last-child { margin-bottom: 0; }
 fieldset { border: 0; margin: 0 0 var(--s3); padding: 0; min-width: 0; }
 legend { padding: 0; margin: 0 0 var(--s1); font: 600 var(--t1)/var(--l1) var(--sans); }
-label:has(> input[type=text], > input[type=password], > input[type=number], > select,
+label:has(> input[type=text], > input[type=password], > input[type=number], > .select,
   > textarea, > .unit-input) { display: inline-grid; grid-template-columns: minmax(0, 1fr);
   gap: var(--s1); vertical-align: top; max-width: 100%; margin: 0 var(--s3) var(--s2) 0;
   font: 600 var(--t1)/var(--l1) var(--sans); }
 /* a field with its button beside it: both sit on the field's bottom edge */
-label:has(> input[type=text], > select):has(+ button) { vertical-align: bottom;
+label:has(> input[type=text], > .select):has(+ button) { vertical-align: bottom;
   margin-bottom: 0; }
 label + button { vertical-align: bottom; margin-top: var(--s2); }
 label:has(> textarea[name]), label:has(> input[type=text].wide) { display: grid;
@@ -419,7 +419,36 @@ input[type=file]::file-selector-button { font: 600 var(--t1)/var(--l1) var(--san
   color: var(--ink); background: var(--well); border: 1px solid var(--line-strong);
   border-radius: var(--radius); padding: var(--s1) var(--s3); margin-right: var(--s3);
   cursor: pointer; }
-select { padding-right: var(--s1); cursor: pointer; }
+/* A dropdown is drawn like a field: the system's arrows give way to the disclosure chevron,
+   which the wrapper carries (ui/pages.py _select; a <select> takes no ::after). The open list
+   stays the system's own: the page runs no script. */
+.select { position: relative; display: inline-grid; max-width: 100%; vertical-align: middle; }
+.select > select { appearance: none; -webkit-appearance: none; width: 100%;
+  padding-right: var(--s6); cursor: pointer; }
+.select::after { content: ""; position: absolute; top: 50%; right: var(--s3); width: 7px;
+  height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-75%) rotate(45deg); pointer-events: none; }
+.select:hover::after { border-color: var(--ink); }
+.select:has(> select:disabled)::after { border-color: var(--line-strong); }
+/* A short pick is not a dropdown but one segmented bar of radios, every choice in view (ui/pages.py
+   _choice_bar): the choices sit in one quiet track and the picked one is the white tab, bold,
+   as in the Audit log's filters. The bar is a field's height. No choice takes a verdict's
+   color: picking Supported is not yet support. */
+fieldset.choice { margin: 0 0 var(--s3); }
+.choice-bar { display: inline-flex; flex-wrap: wrap; gap: var(--s1); max-width: 100%;
+  padding: var(--s1); background: var(--sunk); border-radius: var(--radius); }
+.choice .choice-bar > label { position: relative; display: inline-flex; align-items: center;
+  gap: var(--s2); min-height: 28px; margin: 0; padding: 0 var(--s3);
+  border-radius: var(--radius-s); font: 500 var(--t2)/var(--l2) var(--sans);
+  color: var(--muted); cursor: pointer;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease); }
+.choice .choice-bar input[type=radio] { position: absolute; inset: 0; width: 100%;
+  height: 100%; margin: 0; opacity: 0; translate: none; cursor: pointer; }
+.choice .choice-bar > label:hover { color: var(--ink); background: var(--well); }
+.choice .choice-bar > label:has(> input:checked) { color: var(--ink); font-weight: 600;
+  background: var(--surface); box-shadow: var(--shadow-1); }
+.choice .choice-bar > label:has(> input:focus-visible) { outline: 2px solid var(--accent);
+  outline-offset: 0; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
@@ -444,6 +473,10 @@ input[type=radio]:checked::before { transform: scale(1); }
 @media (forced-colors: active) {
   input[type=checkbox], input[type=radio] { appearance: auto; -webkit-appearance: auto; }
   input[type=checkbox]::before, input[type=radio]::before { content: none; }
+  .select > select { appearance: auto; -webkit-appearance: auto; padding-right: var(--s1); }
+  .select::after { content: none; }
+  .choice .choice-bar input[type=radio] { position: static; width: auto; height: auto;
+    opacity: 1; }
 }
 /* a number with its unit inside the field */
 .unit-input { display: flex; align-items: center; height: var(--control); max-width: 200px;
@@ -491,7 +524,8 @@ button.primary[aria-pressed=true]:hover { background: var(--accent-wash);
   border-color: var(--accent); color: var(--accent); }
 button + button, form.inline + form.inline button, button + a.button { margin-left: var(--s2); }
 @media (prefers-reduced-motion: reduce) {
-  button, a.button, a.dl, .flash.toast { transition: none; animation: none; }
+  button, a.button, a.dl, .flash.toast, .choice .choice-bar > label { transition: none;
+    animation: none; }
 }
 
 /* ---- disclosures: a small drawn chevron that points down and turns up when open. The title
