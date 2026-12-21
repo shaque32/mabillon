@@ -1138,7 +1138,7 @@ def test_a_claim_with_nothing_to_decide_fills_the_viewer_with_what_it_has(app, c
     d03 = viewer("D03")
     assert "<section class='agent' id='agent'>" in d03 and "Proposed by agent" in d03
     assert 'action="/testability/decide"' in d03 and "value='reject'>Reject</button>" in d03
-    assert "No evidence item waits" not in d03  # the proposal waits on the examiner
+    assert "Nothing to decide" not in d03  # the proposal waits on the examiner
     c04 = viewer("C04")
     assert "Records the failed check cites" in c04 and "<table class='recs'>" in c04
     c03 = viewer("C03")
