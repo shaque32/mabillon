@@ -275,9 +275,10 @@ SPEC: tuple[ClaimSpec, ...] = (
                         tz=CT,
                     ),
                 ),
-                "inconclusive",
-                "The 9:14:05 PM CDT call lasted 00:01:02, so no call of 8 to 12 minutes is found. "
-                "Calls are matched by parties, so a time check never fails on a call.",
+                "fail",
+                "The 9:14:05 PM CDT call lasted 00:01:02, the only call between them in the "
+                "window, so no call of 8 to 12 minutes is found and the time check fails (time "
+                "1.4.0, policy P1, Arsh 2026-12-09).",
             ),
         ),
         gaps=(

@@ -108,9 +108,12 @@ def test_c09_call_time_after_the_dst_change(conn) -> None:
     assert r.outcome is CheckOutcome.PASS
     assert r.record_ids == ("call:item1:Call Log!9",)
     assert "2026-03-09 19:58:02 EDT" in r.detail and "lasting 90 to 150 s" in r.searched
-    # The 123 s call is not "about ten minutes": no call matches both, so nothing passes.
+    # The 123 s call is not "about ten minutes": the one call between them in the window has a
+    # recorded length outside the claim's, so the check fails (policy P1, time 1.4.0).
     longer = check(conn, "record_time", duration_s=(540, 660), **common)
-    assert longer.outcome is CheckOutcome.INCONCLUSIVE
+    assert longer.outcome is CheckOutcome.FAIL
+    assert longer.record_ids == ("call:item1:Call Log!9",)
+    assert "A call the log does not hold is not seen" in longer.detail
 
 
 def test_calls_outside_the_window_are_never_a_fail(conn) -> None:
