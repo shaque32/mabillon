@@ -7,12 +7,11 @@ Only the same North American number beyond doubt folds. Every value is invented.
 """
 
 import sqlite3
-from dataclasses import replace
 from datetime import datetime as D
 
 import pytest
 
-from core.audit.checks._common import Account, messages_for_accounts, number_of
+from core.audit.checks._common import Account, number_of
 from core.contracts import CheckOutcome
 from core.db import apply_schema, connect
 from tests.checks.helpers import check, stipulate, window
@@ -248,15 +247,12 @@ def test_a_counted_row_that_also_names_an_unfolded_form_is_counted_once() -> Non
     assert r.outcome is CheckOutcome.FAIL, r.detail
 
 
-@pytest.mark.parametrize(
-    ("direction", "outcome"), [("incoming", "inconclusive"), ("outgoing", "pass")]
-)
-def test_a_received_message_from_the_owners_number_spelled_another_way_is_open(
-    direction: str, outcome: str
-) -> None:
+@pytest.mark.parametrize("direction", ["incoming", "outgoing"])
+def test_a_message_from_the_owners_number_spelled_another_way_is_open(direction: str) -> None:
     # v5 a14: the phone's own number is a device account on the call log and a plain account
-    # on its messages app. A message the phone recorded as received from that spelling is not
-    # shown to be the owner's.
+    # on its messages app. A message from that spelling is not shown to be the owner's, either
+    # way it was logged (Claude duet review on e4cd532: a phone's own line is never folded).
+    outcome = "inconclusive"
     conn = build("Native Messages", "9195550101")
     conn.execute(
         "UPDATE messages SET direction = ? WHERE id = 'm:apr5'",
@@ -461,110 +457,141 @@ def test_only_line_match_compares_numbers() -> None:
     assert not found, found
 
 
-# Claude duet review on 26a95cb: a count by direction read a received copy whose sender only
-# spells the phone's own number another way as the owner's message (or call), though the
-# sender and caller checks hold that row open.
-BARE_OWN = "a:own:bare"
+# Claude duet review on e4cd532: a phone's own line, or another spelling of one, never joins a
+# party by the fold. Each round before patched one more check that read such a spelling as the
+# owner's (a received copy counted by direction, then a missed call, then absence by caller and
+# an owner tied by a link alone), so the rule moved to its source: such a spelling is held,
+# and every check leaves a record from it open. Grid: check x stored direction x how the owner
+# is tied x which spelling the phone's own line stores. The schema stores no NULL direction.
+DEV, OTHER = "a:line:dev", "a:line:other"  # the phone's own line, and the same number elsewhere
+SENT = "2026-04-05T16:00:00Z"
 
 
-def _own_spelling_copy(direction: str, kind: str, length: int | None = 60) -> sqlite3.Connection:
-    conn = build("Native Messages", "+19195550177")
-    app = "SMS" if kind == "message" else "Phone"
+def _own_line(tie: str, dev_plus: bool, sender: str, kind: str, direction: str):
+    """A New York phone whose own line DEV and an account OTHER write one number, one with
+    "+1" and one bare. The owner is tied to DEV by stipulation, or (no stipulation) by a
+    confirmed link to OTHER only. One message or call between `sender` and Y on April 5."""
+    conn = connect(":memory:")
+    apply_schema(conn)
     conn.execute(
-        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, ?, '9195550101', NULL)", (BARE_OWN, app)
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
     )
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
+    plus, bare = "+19195550101", "9195550101"
+    app = "Native Messages" if kind == "message" else "Phone"
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, ?, ?, NULL)",
+        [
+            (DEV, "dev:p1", app, plus if dev_plus else bare),
+            (OTHER, None, app, bare if dev_plus else plus),
+            (LINKED, None, app, "+19195550102"),
+        ],
+    )
+    conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, ?, NULL)", (app,))
     if kind == "message":
+        rows = [("m:start", "2026-03-01T12:00:00Z"), ("m:end", "2026-04-30T12:00:00Z")]
+        for mid, ts in rows:  # the span of the data, between the owner's tied account and Y
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+                " direction, ts_utc, body) VALUES (?, 'p1', 'x', 't1', ?, 'outgoing', ?, 'x')",
+                (mid, DEV if tie == "stipulation" else OTHER, ts),
+            )
+            conn.execute(
+                "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+                (mid, LINKED),
+            )
         conn.execute(
             "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
-            " direction, ts_utc, body) VALUES ('m:own', 'p1', 'x', 't1', ?, ?,"
-            " '2026-04-05T16:00:00Z', 'on my way')",
-            (BARE_OWN, direction),
+            " direction, ts_utc, body) VALUES ('m1', 'p1', 'x', 't1', ?, ?, ?, 'on my way')",
+            (sender, direction, SENT),
         )
         conn.execute(
-            "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:own', ?)",
-            (LINKED,),
+            "INSERT INTO message_recipients (message_id, account_id) VALUES ('m1', ?)", (LINKED,)
         )
     else:
         conn.execute(
             "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
-            " to_account_id, direction, ts_utc, duration_s) VALUES ('c:own', 'p1', 'x',"
-            " 'dev:p1', 'Phone', ?, ?, ?, '2026-04-05T16:00:00Z', ?)",
-            (BARE_OWN, LINKED, direction, length),
+            " to_account_id, direction, ts_utc, duration_s) VALUES ('c1', 'p1', 'x', 'dev:p1',"
+            " 'Phone', ?, ?, ?, ?, 60)",
+            (sender, LINKED, direction, SENT),
+        )
+    conn.execute("INSERT INTO persons VALUES (?, 'Wye', 'expert:test')", (Y,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:y', ?, ?, 'confirmed', 'confirmed', 'test',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (LINKED, Y),
+    )
+    if tie == "stipulation":
+        stipulate(conn, OWNER, "Owner", "dev:p1")
+    else:
+        conn.execute("INSERT INTO persons VALUES (?, 'Owner', 'expert:test')", (OWNER,))
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:o', ?, ?, 'confirmed', 'confirmed', 'test',"
+            " 'expert:test', '2026-10-07T00:00:00Z')",
+            (OTHER, OWNER),
         )
     return conn
 
 
-def _by_owner(conn: sqlite3.Connection, op: str, kind: str):
-    by = {"sent_by": [OWNER]} if kind == "message" else {"called_by": [OWNER]}
-    channels = ["call"] if kind == "call" else []
-    return check(conn, "message_count", person_ids=[OWNER, Y], device_ids=["dev:p1"],
-                 expected_count=1, count_op=op, window=APRIL, channels=channels,
-                 **by)  # fmt: skip
+def _grid_checks(conn: sqlite3.Connection, kind: str) -> dict[str, CheckOutcome]:
+    both = {"person_ids": [OWNER, Y], "device_ids": ["dev:p1"], "window": APRIL}
+    out: dict[str, CheckOutcome] = {}
+    if kind == "message":
+        out["sender"] = check(conn, "sender", quoted_text="on my way", person_ids=[OWNER]).outcome
+        day = window(D(2026, 4, 5), D(2026, 4, 6), "on April 5")
+        out["time"] = check(
+            conn, "record_time", quoted_text="on my way", person_ids=[OWNER, Y], window=day
+        ).outcome
+        by = {"sent_by": [OWNER]}
+        channels: list[str] = []
+    else:
+        out["caller"] = check(conn, "caller", channels=["call"], sent_by=[OWNER], **both).outcome
+        out["absence called_by"] = check(
+            conn, "no_contact", channels=["call"], called_by=[OWNER], **both
+        ).outcome
+        by = {"called_by": [OWNER]}
+        channels = ["call"]
+    for op, want in (("ge", 1), ("eq", 1), ("le", 0)):
+        out[f"count {op} {want}"] = check(conn, "message_count", expected_count=want, count_op=op,
+                                          channels=channels, **by, **both).outcome  # fmt: skip
+    return out
 
 
-# Anything but "outgoing" holds (Claude duet review on e8dfa66: "missed" passed after
-# "incoming" was fixed, so the rule is an allow-list). The schema stores incoming, outgoing,
-# missed (calls) and unknown; a row with no direction or a value added later is read the
-# same way (test_a_direction_never_seen_still_holds).
-# Calls are read over direction x stored length (0 s, a real length, none), so no row shape
-# can hide behind another hold (validation overseer on e8dfa66).
-NOT_OUTGOING = [("message", "incoming", None), ("message", "unknown", None)] + [
-    ("call", direction, length)
-    for direction in ("incoming", "missed", "unknown")
-    for length in (0, 60, None)
+GRID = [
+    (kind, direction, tie, dev_plus)
+    for kind, directions in (
+        ("message", ("outgoing", "incoming", "unknown")),
+        ("call", ("outgoing", "incoming", "missed", "unknown")),
+    )
+    for direction in directions
+    for tie in ("stipulation", "link")
+    for dev_plus in (True, False)
 ]
 
 
-@pytest.mark.parametrize(("kind", "direction", "length"), NOT_OUTGOING)
-@pytest.mark.parametrize("op", ["ge", "eq"])
-def test_a_received_copy_from_the_phones_own_number_counts_for_no_side(
-    kind: str, direction: str, length: int | None, op: str
+@pytest.mark.parametrize(("kind", "direction", "tie", "dev_plus"), GRID)
+def test_a_record_from_another_spelling_of_a_phones_own_line_decides_nothing(
+    kind: str, direction: str, tie: str, dev_plus: bool
 ) -> None:
-    r = _by_owner(_own_spelling_copy(direction, kind, length), op, kind)
-    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # the spelling the owner is not tied to exactly: OTHER under a stipulation, the phone's
+    # own line DEV when the owner is linked to OTHER alone
+    spelling = OTHER if tie == "stipulation" else DEV
+    got = _grid_checks(_own_line(tie, dev_plus, spelling, kind, direction), kind)
+    decided = {k: v for k, v in got.items() if v is not CheckOutcome.INCONCLUSIVE}
+    assert not decided, decided
+
+
+@pytest.mark.parametrize("kind", ["message", "call"])
+@pytest.mark.parametrize("tie", ["stipulation", "link"])
+def test_a_record_from_the_owners_exact_account_still_decides(kind: str, tie: str) -> None:
+    exact = DEV if tie == "stipulation" else OTHER
+    got = _grid_checks(_own_line(tie, True, exact, kind, "outgoing"), kind)
+    assert got["count ge 1"] is CheckOutcome.PASS, got
     if kind == "message":
-        assert "did not log them as outgoing" in r.detail and "m:own" in r.detail
-
-
-@pytest.mark.parametrize("direction", [None, "rejected", "blocked"])
-def test_a_direction_never_seen_still_holds(direction: str | None) -> None:
-    from core.audit.checks._common import CaseData, parties, received_by_own
-    from core.contracts import AssumptionParams
-
-    conn = _own_spelling_copy("incoming", "message")
-    data = CaseData(conn)
-    (owner,) = parties(data, AssumptionParams(person_ids=[OWNER]))
-    (row,) = [r for r in messages_for_accounts(data, {BARE_OWN})]
-    assert received_by_own(data, replace(row, direction=direction), owner)
-    assert received_by_own(data, replace(row, direction="outgoing"), owner) is None
-
-
-def test_the_sender_and_caller_checks_agree_on_such_a_copy() -> None:
-    conn = _own_spelling_copy("unknown", "message")
-    r = check(conn, "sender", quoted_text="on my way", person_ids=[OWNER])
-    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
-    conn = _own_spelling_copy("missed", "call")
-    r = check(conn, "caller", person_ids=[OWNER, Y], device_ids=["dev:p1"], window=APRIL,
-              channels=["call"], sent_by=[OWNER])  # fmt: skip
-    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
-
-
-@pytest.mark.parametrize(
-    ("kind", "length"), [("message", None), ("call", 0), ("call", 60), ("call", None)]
-)
-def test_a_sent_copy_from_the_phones_own_number_counts_as_the_own_account_would(
-    kind: str, length: int | None
-) -> None:
-    # the same row on the phone's own "+1" account gives the answer to match (a 0 s or
-    # unknown-length call may be held on its own account too)
-    copy = _own_spelling_copy("outgoing", kind, length)
-    own = _own_spelling_copy("outgoing", kind, length)
-    table, col = (
-        ("messages", "sender_account_id") if kind == "message" else ("calls", "from_account_id")
-    )
-    own.execute(f"UPDATE {table} SET {col} = ? WHERE {col} = ?", (OWN, BARE_OWN))
-    for op in ("ge", "eq"):
-        r, ref = _by_owner(copy, op, kind), _by_owner(own, op, kind)
-        assert r.outcome is ref.outcome, (op, r.detail, ref.detail)
-    if kind == "message" or length == 60:
-        assert _by_owner(copy, "ge", kind).outcome is CheckOutcome.PASS
+        assert got["count le 0"] is CheckOutcome.FAIL, got
+        assert got["sender"] is CheckOutcome.PASS, got
+    else:
+        assert got["absence called_by"] is CheckOutcome.FAIL, got

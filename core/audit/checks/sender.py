@@ -10,10 +10,10 @@ from core.audit.checks._common import (
     channel_maybe,
     channel_ok,
     fmt_key,
+    form_accounts,
     messages_with_text,
     parties,
     person_party,
-    received_by_own,
     sentence_aligned,
     sentences,
 )
@@ -125,6 +125,12 @@ class SenderCheck(TemplateCheck):
 
         good, bad, unknown, lines = [], [], [], []
         tied = _tied_people(data)
+        # accounts that may write the party's number in a spelling the checks do not fold,
+        # among them another spelling of a phone's own line (`_fold_numbers`): who sent a copy
+        # from one is open unless a confirmed fact ties it to someone else (Claude duet review
+        # on e4cd532)
+        forms = form_accounts(data, [party], [sender_ids])
+        people = set(p.person_ids)
         for row in rows:
             acc = data.accounts.get(row.sender or "")
             if channel_maybe(row, p.channels):
@@ -159,13 +165,14 @@ class SenderCheck(TemplateCheck):
                 f"{row.id} on {row.app} was sent by {fmt_key(acc.key)} "
                 f"({acc.display_name or 'no name'})"
             )
-            if row.sender in sender_ids and (why := received_by_own(data, row, party)):
-                # the sender only spells the phone's own number another way, and the phone
-                # recorded the message as received: who sent it is open (Claude review on #323)
-                unknown.append(row.id)
-                lines.append(why)
-            elif row.sender in sender_ids:
+            if row.sender in sender_ids:
                 good.append(row.id)
+            elif row.sender in forms and not tied.get(acc.key, set()) - people:
+                unknown.append(row.id)
+                lines.append(
+                    f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the checks"
+                    " do not read as the same number, so who sent it is open"
+                )
             # judged on the party's own accounts: a spelling `_fold_numbers` added is no
             # account of the phone's own, so it never changes whose a record says it is
             elif why := _someone_else(data, row, party.keys - party.folded, tied):

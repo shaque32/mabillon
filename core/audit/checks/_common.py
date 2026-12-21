@@ -514,20 +514,37 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     ways, shown as such. Nothing in the case changes: no account, person or link is merged.
     A spelling an expert confirmed as another person's (a link, or a phone stipulated to
     someone else) never joins: the notes name the conflict, and `other_forms` holds an absence
-    or an "at most" count open on it instead."""
+    or an "at most" count open on it instead.
+
+    A phone's own line never joins by the fold, nor does another spelling of one (Claude duet
+    review on e4cd532): a copy from such a spelling may be the owner's act or a received copy
+    the import wrote with the phone's own number, and no direction rule settled that in three
+    rounds. Such spellings stay out of the party, so `other_forms` holds their rows open in
+    every check; a party's own accounts are read as before."""
     own = [a for a in data.accounts.values() if a.key in party.keys and a.key in _numbers(data)]
     if not own:
         return
     tied = _ties(data)
     mine = {person} if person else set().union(*(tied.get(k, set()) for k in party.keys))
+    lines = [d for d in data.accounts.values() if d.device_id is not None]
     extra: set[Key] = set()
     conflicts: list[str] = []
+    held: list[str] = []
     for a in data.accounts.values():
         if a.key in party.keys or a.key in extra or a.key not in _numbers(data):
             continue
         matches = {line_match(data, a, o) for o in own}
         if "same" not in matches and "apart" not in matches:
             continue  # another number, or a bare spelling that may be another country's
+        if a.device_id is not None or any(
+            d.key != a.key and line_match(data, a, d) in ("same", "unsure") for d in lines
+        ):
+            held.append(
+                f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
+                " but it is a phone's own line or another spelling of one, so the checks do not"
+                f" read it as {party.label}'s and hold its records open"
+            )
+            continue
         others = tied.get(a.key, set())
         if "same" not in matches or (others and not others & mine):
             conflicts.append(
@@ -545,7 +562,7 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
             f"{party.label}, so the checks read {'it' if len(ordered) == 1 else 'them'} as "
             f"{party.label}'s too (one number in another spelling; no account or link is changed)"
         )
-    party.notes += sorted(set(conflicts))
+    party.notes += sorted(set(conflicts)) + sorted(set(held))
     party.keys |= extra
     party.folded |= extra
 
@@ -1414,40 +1431,6 @@ def kind_maybe(row: Row, kinds: Iterable[CallKind | str]) -> bool:
     """True when a call `kind_ok` does not admit may still be of a kind named: the source did
     not give its kind."""
     return bool(set(kinds)) and row.call_kind is None
-
-
-def received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
-    """Why a copy whose sender (a call's calling side) joined the party only as another
-    spelling of a number (`_fold_numbers`) is not the party's own message or call: the party
-    holds the own accounts of the phone the copy is on, and that phone logged it as anything
-    but outgoing (incoming, missed, unknown, none, or any value an importer adds later). None
-    otherwise. The sender check holds such a copy open, and the count check counts it for
-    neither side when it counts by direction (Claude duet reviews on 26a95cb and e8dfa66: an
-    allow-list, so a new direction value never counts as the owner's act)."""
-    acc = data.accounts.get(row.sender or "")
-    if acc is None or acc.key not in party.folded:
-        return None
-    if row.kind == "call":
-        (direction,) = data.conn.execute(
-            "SELECT direction FROM calls WHERE id = ?", (row.id,)
-        ).fetchone() or (None,)
-    else:
-        direction = row.direction
-    if direction == "outgoing":
-        return None
-    info = data.sources.get(row.source_id)
-    devices = set(info.device_ids) if info else set()
-    own = {
-        a.key for a in data.accounts.values() if a.device_id is not None and a.device_id in devices
-    }
-    if not own & (party.keys - party.folded):
-        return None
-    return (
-        f"{row.source_id} recorded {row.id} as {direction or 'no direction'}, and"
-        f" {fmt_key(acc.key)} only writes the phone's own number another way, so whether the"
-        " phone's owner "
-        f"{'placed' if row.kind == 'call' else 'sent'} it is open"
-    )
 
 
 def placed_by(row: Row, caller_ids: set[str], owner_rows: set[str]) -> bool | None:

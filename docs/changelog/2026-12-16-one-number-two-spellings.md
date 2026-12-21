@@ -30,10 +30,17 @@
       spelling; no account or link is changed)").
     - A spelling a confirmed link or stipulation ties to another person never folds. The note
       names the conflict, and the hold below covers it.
-    - The sender check still judges "someone else" on the party's own accounts. A folded
-      spelling never stops a message the phone recorded as received from failing. A received
-      copy whose sender is only a folded spelling of the phone's own number is open, not the
-      owner's.
+    - A phone's own line never joins a party by the fold, nor does another spelling of one
+      (Claude duet review on e4cd532). A copy from such a spelling may be the owner's act or a
+      received copy the import wrote with the phone's own number; three rounds of direction
+      rules (incoming, then missed, then absence by caller and an owner tied by a link alone)
+      each left one more check reading it as the owner's, so the rule moved to its source.
+      Such a spelling is held like any unfolded form: every check leaves its records open, and
+      the sender check reads a copy from it as unknown unless a confirmed fact ties it to
+      someone else. A party's own accounts (a stipulated phone's lines, a linked account) are
+      read as on main. The cost: the a14 owner's number, a device line on the call log and
+      "+1" on Native Messages, no longer folds, so V056 and V161 stay Unproven as on main.
+    - The sender check still judges "someone else" on the party's own accounts.
   - **Forms not folded hold open.** Absence and "at most"/"exactly" counts do not pass over
     rows that may hold a party's number in a form not folded, and say so (`other_forms`,
     `other_form_rows`). The hold is loose on purpose: once everything but digits is dropped,
@@ -80,12 +87,8 @@
     call on a spelling of a party's number the checks do not fold, of the claimed length (or
     not connected), may be the claim's call, so the time check names it and stays open, as
     the caller and count checks already did. With one party and the phone, the other side is
-    the phone's own lines. A copy the phone logged as anything but outgoing (incoming, missed,
-    unknown, none, or a value an importer adds later; Claude duet review on e8dfa66) whose
-    sender (a call's calling side) only spells the phone's own number another way (`received_by_own`, moved
-    from the sender check to `_common.py`, with a call twin) counts for neither side in a
-    count by sent_by, each_way or called_by: it holds "exactly" and "at most" open and never
-    makes "at least" pass.
+    the phone's own lines. (The count-by-direction rule for own-number copies that rounds
+    26a95cb and e8dfa66 added is replaced by the own-line rule above.)
   - **Other explanations read the same parties.** "Other explanations" and the challenge step
     (`core/hypotheses/explain.py`) build parties with `parties()` and read rows through
     `messages_for_accounts`, so they read the folded spellings and the own-number receiver
@@ -104,7 +107,7 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (82 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (84 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -158,6 +161,15 @@
     probe_metamorphic run 3 grid: OWN 0 of 372 (e8dfa66: 66), outgoing control 0 decided
     otherwise, HELD 0 of 8,049, FOLD 0 of 12,324; older probes and the untied grid (0 of
     360) unchanged. Replay vs e8dfa66: 0 moves, 0 false, X6 0.
+  - Round e4cd532 (own-line rule): a grid in tests/checks/test_number_forms.py over check
+    (sender, time, caller, absence by caller, count by side at least 1 / exactly 1 / at most
+    0) x stored direction (outgoing, incoming, missed for calls, unknown) x owner tie
+    (stipulation; a link to one spelling only) x the own line stored bare or "+1": every
+    record from a spelling the owner is not exactly tied to decides nothing; controls on the
+    exact account still decide. 29 fail on e4cd532. Overseer probe_metamorphic: HELD 0 of
+    8,454, FOLD 0 of 13,728, TWO 0 of 660; OWN 26 of 906, the same 26 cells as on main
+    8d25ce0 (a claim that names the device account itself; exact accounts are read as on
+    main, post-v6 list). Older probes and the untied grid unchanged at 0.
   - tests/test_hypotheses.py: the day-boundary search finds a late bare-spelling message on a
     New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
     alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and
@@ -171,12 +183,13 @@
     and merged holds unchanged at 0. Replay vs 96c4722: 0 moves, 0 false, X6 0.
   - The first 6 tests in tests/checks/test_own_number_receiver.py: 4 fail without the guard,
     including the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
-  - Replay on main 8d25ce0 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
-    663 claims, no model): 9 claims change, 0 false Supported and 0 false Contradicted:
-    - V056 and V161 go Contradicted (gold contradicted).
-    - V015, V046, V047, V049, V057, V060 and V160 settle checks (time or sender passes) with no
-      verdict change. V015 (gold supported) names the stipulated owner, so rules 0.8.0 (#316)
-      hold it at Unproven. V049's call is real; its direction is the event row's, untested.
+  - Replay (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs, 663 claims, no
+    model): against main 8d25ce0 no claim changes since the own-line rule (round e4cd532), 0
+    false Supported and 0 false Contradicted. Before it, 9 v5 claims moved, all on the a14
+    owner's own number in two spellings: V056 and V161 went Contradicted (gold
+    contradicted) and V015, V046, V047, V049, V057, V060 and V160 settled checks with no
+    verdict change; the own-line rule takes all 9 back to main's result (2 decided lost
+    against e4cd532, both gold contradicted, 0 false).
     - X6: nothing moves.
     - The country rule moves no claim against d7e8fbc (0 moves, 0 decided lost).
   - Decorated spellings in the stored DBs (v5 a14 and ios17, a13, ios15; 2,075 + accounts):
@@ -184,14 +197,21 @@
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
-- Open: three limits remain.
+- Open: the cost, and three limits.
+  - Cost (round e4cd532, overseer ruling: push, fix after v6): on the 663-claim replay this
+    PR is now 0 moves against main. V161 and V056 (gold contradicted) go back to Unproven,
+    and the 7 tier moves (V015, V046, V047, V049, V057, V060, V160) go back to main's
+    result: all rested on the a14 owner's own number, a device line on the call log and "+1"
+    on Native Messages, which no longer folds. What the PR still does: it closes main's paths
+    where a check decides over a row on another spelling of a party's number. Restoring the
+    a14 shape with one central rule is on the post-v6 list (baker/plans/v5-accuracy.md).
   - WhatsApp ids ("1919...@s.whatsapp.net") and "+" numbers on chat apps do not fold. They
     hold an absence or "at most" open instead.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
     are read as numbers, as the filler already reads them.
   - The importer-side cure is to store one account per number (ingestion thread).
-- Affects: verdict paths (more code-checked answers on LEAPP; absences and "at most" counts
-  hold open where a number appears in an unfolded form); "Other explanations" and the
+- Affects: verdict paths (checks hold open where a party's number, or a phone's own line,
+  appears in another spelling; no net replay change against main); "Other explanations" and the
   challenge searches read the folded parties (alternatives 1.2.0); no capability, privacy or
   customer-claim change
 - Status doc: pending: (1) In the header list of re-read versions, after "weekday 1.1.1",
@@ -200,13 +220,12 @@
   1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)": absence 1.2.1 ->
   1.3.0 with "; 1.3.0 #323: a party's number in another spelling folds or holds it open, and
   a recipient that writes the sender's own number is no receiver"; sender 1.3.0 -> 1.4.0 with
-  ", 1.4.0 #323: a folded spelling never makes a received copy the party's"; weekday 1.1.1 ->
+  ", 1.4.0 #323: a copy from a spelling of the party's number the checks do not fold, or of a phone's own line, is open"; weekday 1.1.1 ->
   1.2.0 with ", 1.2.0 #323: a quote copy on an unfolded form of a party's number keeps it from
   passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a form that may
   be the claim's call, keeps it from failing";
   count 1.5.1 -> 1.6.0 with "; 1.6.0 #323: rows that may hold a party's number in an unfolded
-  form hold an exactly or at-most count open, and a received copy from the phone's own
-  number in another spelling counts for no side by direction unless logged as outgoing"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
+  form hold an exactly or at-most count open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
   call on an unfolded form of a party's number holds it open and is named"; alternatives
   1.1.0 -> 1.2.0, with "; 1.2.0 #323: parties fold one North American number written two
   ways, and a recipient that writes the sender's own number is no receiver" added after
@@ -216,7 +235,5 @@
   both are written with +1 or every source holding the bare spelling records a North American
   zone; nothing in the case is changed and the check's line names each spelling. Rows that
   may hold a party's number in a form not folded hold absences, exact and at-most counts, the
-  caller, time (a quote or a call's length) and weekday checks open; a received copy from the
-  phone's own number in another spelling, logged as anything but outgoing, counts for neither
-  side in a count by direction; and
-  a recipient that writes the sender's own number is no receiver (#323)."
+  caller, time (a quote or a call's length) and weekday checks open; a phone's own line and
+  its other spellings never fold, so they are held the same way; and a recipient that writes the sender's own number is no receiver (#323)."
