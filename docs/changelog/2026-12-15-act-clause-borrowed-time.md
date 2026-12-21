@@ -1,5 +1,5 @@
 ## 2026-12-15: An "after X verbed" clause is a second act, so no row borrows its clock time (#303)
-- Changed: assumption filler 20 to 21 (`core/audit/assumption_filler.py`; a PR that lands first takes 21 and this one renumbers). The fidelity
+- Changed: assumption filler 24 to 25 (`core/audit/assumption_filler.py`; renumbered at each merge of main, after #311, #354, #312 and #332 took 21 to 24). The fidelity
   validation thread found a borrowed clock time on filler 17: a clause with its own subject and
   past verb after "after" or "before" ('at about 4:00 p.m., after SUBJECT-2 requested a ride,
   the SECOND PHONE received ...', v5 V025; '"You there?" at 9:05 a.m. ..., about 17 minutes
@@ -173,7 +173,7 @@
   as one act, so the quote keeps 9:10 (post-v6). The forms the Claude duet notes on 921f953
   and d0fc27f named (the mirror form, a new sentence, ", and later") are closed by the
   own-sentence, clause-time and timed-act rules above.
-  Named limit, merged with it by Shayan's decision (DATE): another act's clock time can still
+  Named limit, merged with it by Shayan's decision (2026-12-21, "Merge now, fix the rest after v6"): another act's clock time can still
   become a quote's in these forms, each also wrong on main, so this PR leaves fewer of them
   than main and adds none. (1) The time after the other act's verb ('The SECOND PHONE went
   offline at 4:00 p.m., PETROV having texted REYES "..."'); (2) a timed-act verb off the list
@@ -194,6 +194,6 @@
   rule; copies that differ in time could make a count fail on excess (never a false
   SUPPORTED).
 - Affects: performance (fidelity: fewer borrowed clock times; one v5 claim loses coverage)
-- Status doc: pending: in the assumption filler section, change "filler 20" to "filler 21" and
+- Status doc: pending: in the assumption filler section, change "filler 24" to "filler 25" and
   add "an 'after/before X verbed' clause is a second act, so a row with no quote keeps no
   clock time".
