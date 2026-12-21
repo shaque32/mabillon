@@ -394,8 +394,8 @@ def test_another_spelling_holds_on_any_phone(
 
 def test_no_check_compares_numbers() -> None:
     # Validation overseer on 96c4722, then on 8262f6d (fold dropped for v6): no check reads two
-    # spellings as one number. Only `_receivers` compares the numbers `number_of` reads, and
-    # only to hold a row open; any other comparison of `number_of` values (==, !=, in, not in)
+    # spellings as one number. Only `may_be_same_line` compares the numbers `number_of` reads,
+    # and only to hold a row open; any other comparison of `number_of` values (==, !=, in, not in)
     # anywhere in core/ fails here.
     import ast
     from pathlib import Path
@@ -412,7 +412,7 @@ def test_no_check_compares_numbers() -> None:
         for fn in ast.walk(tree):
             if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
-            if fn.name == "_receivers":
+            if fn.name == "may_be_same_line":
                 continue
             for node in ast.walk(fn):
                 if isinstance(node, ast.Compare) and any(
@@ -706,3 +706,120 @@ def test_a_recordless_account_changes_no_outcome(kind: str, direction: str, x_ke
             continue
         conn = _two_phones(kind, direction, x_key=x_key, plain_key=plain)
         assert _two_phone_checks(conn, kind) == alone, (x_key, plain)
+
+
+# Claude duet review on 8262f6d: a CALL between the phone's own line and another spelling of
+# that line named one line only, yet read as a complete call with no party on it, so the
+# caller, count and absence checks decided over it (the same row as a message was held). The
+# callee of such a call is no second line (`_receivers` on calls), and the caller check reads
+# the spelling as the phone's side (`_own_side_only`).
+O1, OB, YP = "a:c:o1", "a:c:ob", "a:c:y"
+
+
+def _spelled_call(
+    tie: str, own_plus: bool, direction: str, spelled_first: bool, with_c0: bool = False
+) -> sqlite3.Connection:
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('d1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
+    own, spelled = ("+19195550101", "9195550101") if own_plus else ("9195550101", "+19195550101")
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Phone', ?, NULL)",
+        [(O1, "d1", own), (OB, None, spelled), (YP, None, "+13125552222")],
+    )
+    calls = [("c1", OB, O1) if spelled_first else ("c1", O1, OB)]
+    if with_c0:
+        calls.append(("c0", O1, YP))
+    for cid, frm, to in calls:
+        ts = "2026-04-05T15:00:00Z" if cid == "c1" else "2026-04-05T14:00:00Z"
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+            " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'd1', 'Phone',"
+            " ?, ?, ?, ?, ?)",
+            (cid, frm, to, "outgoing" if cid == "c0" else direction, ts,
+             30 if cid == "c0" else 250),
+        )  # fmt: skip
+    conn.execute("INSERT INTO persons VALUES (?, 'Ex', 'expert:test')", (Y,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:y', ?, ?, 'confirmed', 'confirmed', 'test',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (YP, Y),
+    )
+    if tie == "stipulation":
+        stipulate(conn, OWNER, "Owner", "d1")
+    else:
+        conn.execute("INSERT INTO persons VALUES (?, 'Owner', 'expert:test')", (OWNER,))
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:o', ?, ?, 'confirmed', 'confirmed', 'test',"
+            " 'expert:test', '2026-10-07T00:00:00Z')",
+            (O1, OWNER),
+        )
+    return conn
+
+
+def _spelled_call_checks(conn: sqlite3.Connection) -> dict[str, CheckOutcome]:
+    both = {"person_ids": [OWNER, Y], "device_ids": ["d1"], "window": APRIL}
+    calls = {"channels": ["call"], **both}
+    out = {
+        f"caller sent_by {who}": check(conn, "caller", sent_by=[pid], **calls).outcome
+        for who, pid in (("owner", OWNER), ("y", Y))
+    }
+    out["absence"] = check(conn, "no_contact", **calls).outcome
+    for who, pid in (("owner", OWNER), ("y", Y)):
+        out[f"absence called_by {who}"] = check(
+            conn, "no_contact", called_by=[pid], **calls
+        ).outcome
+    for by in ({}, {"called_by": [OWNER]}, {"called_by": [Y]}):
+        for op, want in (("ge", 1), ("eq", 1), ("le", 0)):
+            out[f"count {op} {want} {by}"] = check(conn, "message_count", expected_count=want,
+                                                   count_op=op, **by, **calls).outcome  # fmt: skip
+    day = window(D(2026, 4, 5), D(2026, 4, 6), "on April 5")
+    length = {"duration_s": (200, 300), "channels": ["call"], "device_ids": ["d1"]}
+    out["time length"] = check(
+        conn, "record_time", person_ids=[OWNER, Y], window=day, **length
+    ).outcome
+    return out
+
+
+SPELLED_CALLS = [
+    (tie, own_plus, direction, first)
+    for tie in ("stipulation", "link")
+    for own_plus in (True, False)
+    for direction in ("outgoing", "incoming", "missed", "unknown")
+    for first in (False, True)
+]
+
+
+@pytest.mark.parametrize(("tie", "own_plus", "direction", "spelled_first"), SPELLED_CALLS)
+def test_a_call_between_the_phones_line_and_its_spelling_decides_nothing(
+    tie: str, own_plus: bool, direction: str, spelled_first: bool
+) -> None:
+    got = _spelled_call_checks(_spelled_call(tie, own_plus, direction, spelled_first))
+    decided = {k: v for k, v in got.items() if v is not CheckOutcome.INCONCLUSIVE}
+    assert not decided, decided
+
+
+@pytest.mark.parametrize("spelled_first", [False, True])
+def test_the_spelled_call_holds_beside_a_real_call(spelled_first: bool) -> None:
+    # the duet's repro: c0 owner -> Y, 30 s, and c1 on the spelling; caller and exactly 1 held
+    conn = _spelled_call("stipulation", True, "outgoing", spelled_first, with_c0=True)
+    calls = {"person_ids": [OWNER, Y], "device_ids": ["d1"], "window": APRIL, "channels": ["call"]}
+    assert check(conn, "caller", sent_by=[OWNER], **calls).outcome is CheckOutcome.INCONCLUSIVE
+    eq1 = check(conn, "message_count", expected_count=1, count_op="eq", **calls)
+    assert eq1.outcome is CheckOutcome.INCONCLUSIVE, eq1.detail
+
+
+def test_a_call_to_y_alone_keeps_mains_result() -> None:
+    conn = _spelled_call("stipulation", True, "outgoing", False, with_c0=True)
+    conn.execute("DELETE FROM calls WHERE id = 'c1'")
+    calls = {"person_ids": [OWNER, Y], "device_ids": ["d1"], "window": APRIL, "channels": ["call"]}
+    assert check(conn, "caller", sent_by=[OWNER], **calls).outcome is CheckOutcome.PASS
+    assert check(conn, "message_count", expected_count=1, count_op="eq",
+                 **calls).outcome is CheckOutcome.PASS  # fmt: skip
+    assert check(conn, "no_contact", **calls).outcome is CheckOutcome.FAIL

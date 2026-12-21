@@ -36,9 +36,14 @@
     not known: it keeps no receiver and is `incomplete`, so absence and count hold it open
     and the time check cannot fail on it (`_receivers`). A recipient a confirmed fact ties to
     a different person is another line and stays (Claude duet review on 96c4722), and so does
-    a recipient on the sender's own key (a note to self), as on main. Finding F2 changes no
-    check outcome and is not guarded. A source test fails on any comparison of `number_of`
-    values in core/ outside `_receivers`.
+    a recipient on the sender's own key (a note to self), as on main. A call between a line
+    and another spelling of it writes one line twice, so the import lost a side and which one
+    is not known: the row names no side and every check holds it, and the caller check reads
+    it as the phone's side only, as it reads such a call on the exact line (Claude duet review
+    on 8262f6d: on the hold-only head it still passed a caller, an "exactly 1" and an absence
+    on calls; main gives the same). Finding F2 changes no check outcome and is not guarded. A
+    source test fails on any comparison of `number_of` values in core/ outside
+    `may_be_same_line`.
   - **Other explanations read the same rows.** "Other explanations" and the challenge step
     (`core/hypotheses/explain.py`) read rows through `messages_for_accounts`, so the receiver
     rule reaches them. Their version goes 1.1.0 to 1.2.0, so a bundle exported before this
@@ -60,9 +65,15 @@
     660, MIRROR 0 of 4,248, BRIDGE 0 of 3,360, OWN the same 26 cells as main; receiver_guard,
     linked_forms, forms_x_length and the untied grid 0; the fold_country, number_forms and
     merged_holds lines that expected a fold read held (inconclusive), none PASS or FAIL.
-    Replay: 0 moves against main and against 8262f6d, 0 false, X6 0. The rounds below tested
-    the fold as it stood then.
-  - tests/checks/test_number_forms.py (84 tests at first, 127 now). 11 fail without the change: each folding
+    Replay: 0 moves against main and against 8262f6d, 0 false, X6 0. Same round, the duet's
+    8262f6d finding: a grid of a call between the phone's line and its spelling (either
+    order) x direction (outgoing, incoming, missed, unknown) x owner tie (stipulation; link)
+    x own line stored "+1" or bare, over caller, absence and counts on calls (plain, called_by
+    owner or Y; at least 1, exactly 1, at most 0) and a call's length: every cell
+    INCONCLUSIVE; the repro beside a real call holds caller and exactly 1; a call to Y alone
+    keeps main's result. 34 of the 35 tests fail without it. Probes and replay unchanged by
+    it. The rounds below tested the fold as it stood then.
+  - tests/checks/test_number_forms.py (84 tests at first, 162 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -196,5 +207,6 @@
   that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
   an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
   caller, time (a quote or a call's length) and weekday checks open; no two spellings are
-  read as one party's, a phone's own line written another way is held the same way, and a
-  row whose recipient may be the sender in another spelling keeps no receiver (#323)."
+  read as one party's, a phone's own line written another way is held the same way, a row
+  whose recipient may be the sender in another spelling keeps no receiver, and a call between
+  a line and another spelling of it names no side (#323)."

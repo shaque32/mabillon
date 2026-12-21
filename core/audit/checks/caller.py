@@ -11,11 +11,13 @@ from core.audit.checks._common import (
     SIDELESS_SHOWN,
     CaseData,
     Row,
+    _receivers,
     _ts,
     calls_with_no_side,
     fmt_key,
     in_window,
     local_str,
+    may_be_same_line,
     other_form_rows,
     parties,
     phone_side,
@@ -56,7 +58,9 @@ class CallerCheck(TemplateCheck):
     # and so does a call that names only the phone's own side (import check, 2026-12-16), or,
     # on a phone no party owns, only one party's side (Claude duet on 6fe478e).
     # 1.1.0: a call on an account that may write a party's number in another spelling or form
-    # holds it open (`other_form_rows`); no two spellings are read as one party's.
+    # holds it open (`other_form_rows`); no two spellings are read as one party's. A call
+    # between the phone's own line and another spelling of it names the phone's side only,
+    # and holds it open as such a call on its exact line does (Claude duet on 8262f6d).
     version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -330,6 +334,9 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
         (ids, ids),
     ):
         t = _ts(ts)
+        # a callee that may be the caller's own line in another spelling names no second
+        # line: the row reads as setting one side only (`_receivers`, Claude duet on 8262f6d)
+        to = (_receivers(data, frm, [to]) or (None,))[0] if to else None
         row = Row(cid, "call", sid, app, frm, (to,) if to else (), t, raw, None, dur)
         out.append({"id": cid, "source_id": sid, "device_id": dev, "app": app, "from": frm,
                     "to": to, "direction": direction, "ts": t, "duration_s": dur,
@@ -339,12 +346,21 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
 
 def _own_side_only(data: CaseData, r: dict[str, Any], phone_ids: set[str]) -> bool:
     """True when every account the call row names is the phone's side: an own account of the
-    phone it is on, or an account of the party that owns it (`phone_ids`, such as a second
-    number a confirmed link ties to the owner; Claude review on #308)."""
+    phone it is on, another spelling of one (`may_be_same_line`), or an account of the party
+    that owns it (`phone_ids`, such as a second number a confirmed link ties to the owner;
+    Claude review on #308)."""
     named = {r["from"], r["to"]} - {None}
+    lines = [a for a in data.accounts.values() if a.device_id == r["device_id"]]
     return bool(named) and all(
         a in phone_ids
-        or ((acc := data.accounts.get(a)) is not None and acc.device_id == r["device_id"])
+        or (
+            (acc := data.accounts.get(a)) is not None
+            and (
+                acc.device_id == r["device_id"]
+                # another spelling of one of the phone's own lines (Claude duet on 8262f6d)
+                or any(may_be_same_line(data, acc, line) for line in lines)
+            )
+        )
         for a in named
     )
 
