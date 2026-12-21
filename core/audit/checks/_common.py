@@ -675,7 +675,8 @@ class Row:
     # messages: True when the row's source stores a service for some message (schema 0.10.0)
     source_tells_services: bool = False
     call_kind: str | None = None  # calls: the kind the source stated (CallKind)
-    # the accounts of a row that names one line twice, read as no side at all (`_sides`)
+    # recipients set aside as maybe the sender's line in another spelling; a row with none
+    # left names one line twice and holds all its accounts here, read as no side (`_sides`)
     same_line: tuple[str, ...] = ()
 
     @property
@@ -733,27 +734,36 @@ def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
 def _sides(
     data: CaseData, sender: str | None, recipients: list[str]
 ) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
-    """The sender and recipients a check may read on a message or a call, and the accounts of
-    a row that names one line twice. When a recipient may be the sender's line in another
-    spelling (`may_be_same_line`), the import lost a side and who was on the row is not
-    known: a UFDR import stored an incoming SMS with its sender, written without "+1", as the
-    recipient (import check 2026-12-16, F1), and a call between a line and another spelling of
-    it names one line only (Claude duet review on 8262f6d). Such a row never decides (validation
-    overseer on 60b09be: read with one side blank, a call on the owner's phone was claimed for
-    the owner by `owners_calls`). It reads with no side at all, so no one-party path claims it
-    and it is `incomplete`: absence and count hold it open, the time check cannot fail on it,
-    and the caller check holds it. Its accounts stay on the row in `same_line`, where
-    `other_form_rows` still finds them. A recipient a confirmed fact ties to a different
-    person is another line, and a recipient on the sender's own key (a note to self) is left
-    as written, as on main."""
+    """The sender and recipients a check may read on a message or a call, and the recipients
+    set aside as maybe the sender's line (`same_line`). A recipient that may be the sender's
+    line in another spelling (`may_be_same_line`) is set aside: the import may have written
+    the lost side as a copy of the sender (a UFDR import stored an incoming SMS with its
+    sender, written without "+1", as the recipient: import check 2026-12-16, F1), or a group
+    list holds the sender's own line spelled another way. The sender and the other recipients
+    stay, as on main (validation overseer on 43fa6ee, Claude duet on 60b09be finding 2).
+    With no recipient left the row names one line twice and who was on it is not known (a
+    call between a line and another spelling of it: Claude duet review on 8262f6d). Such a row
+    reads with no side at all, so no one-party path claims it for the phone's owner (validation
+    overseer on 60b09be) and it is `incomplete`: absence and count hold it open, the caller
+    check holds it, and the call-length time check and its untied-number guard read its
+    accounts from `same_line` (Claude duet on 43fa6ee). Its accounts stay on the row in
+    `same_line`, where `other_form_rows` still finds them. A recipient a confirmed fact ties to
+    a different person is another line, and a recipient on the sender's own key (a note to
+    self) is left as written, as on main."""
     sent = data.accounts.get(sender or "")
     if sent is None:
         return sender, tuple(recipients), ()
-    for r in recipients:
-        acc = data.accounts.get(r)
-        if acc is not None and may_be_same_line(data, sent, acc):
-            return None, (), (sent.id, *recipients)
-    return sender, tuple(recipients), ()
+    same = [
+        r
+        for r in recipients
+        if (acc := data.accounts.get(r)) is not None and may_be_same_line(data, sent, acc)
+    ]
+    if not same:
+        return sender, tuple(recipients), ()
+    kept = tuple(r for r in recipients if r not in same)
+    if not kept:
+        return None, (), (sent.id, *recipients)
+    return sender, kept, tuple(same)
 
 
 def _message_row(r: tuple, data: CaseData) -> Row:

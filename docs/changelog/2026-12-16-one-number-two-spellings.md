@@ -28,16 +28,20 @@
     e4cd532), so a copy from it never counts as the owner's act.
   - **Exact accounts read as on main.** A party is its stipulated phones' lines and its
     linked accounts, by exact key, as on main; no other account ever joins it. An account
-    that holds no record changes no outcome (overseer invariant, test and probe). The one
-    exception is a row that names one line twice (next bullet): it decides nothing, its
-    exact accounts included.
-  - **A row that names one line twice never decides** (`_sides`). A row whose two sides may
+    that holds no record changes no outcome (overseer invariant, test and probe). A recipient
+    that may be the sender's line in another spelling is set aside; the sender and the other
+    recipients read as on main (Claude duet on 60b09be, finding 2; overseer on 43fa6ee).
+  - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
     number, read by digit runs both ways as the hold reads them, not tied to different people
     by a confirmed fact) lost a side in the import, and who was on it is not known. It reads
     with no side at all, so no one-party path (`owners_calls`, `owners_messages`) claims it
-    for the phone's owner; it is `incomplete`, so absence and count hold it open and the time
-    check cannot fail on it; the caller check holds and names it; and its accounts stay on the
+    for the phone's owner; it is `incomplete`, so absence and count hold it open; the time
+    check cannot fail on it (a call of the claimed length, or not logged as connected, that
+    names one line twice where a spelling may be a party's line, or with one party the
+    phone's own, holds the call-length check and is named, and #304's untied-number guard
+    reads its accounts: Claude duet on 43fa6ee); the caller check holds and names it; and its
+    accounts stay on the
     row (`Row.same_line`), where `other_form_rows` still finds them (validation overseer on
     60b09be: read with one side blank, a call on the owner's phone, from Y to a spelling of
     Y's own number was claimed for the owner, and counts, absence, caller and a call's length
@@ -100,8 +104,18 @@
     (metamorphic_run14_local_twice.txt): TWICE 0 decided and 0 not held of 118,272; SELF 0
     (seven-digit 746, named limit); HELD 0 of 10,188; MIRROR, BRIDGE, TWO 0; OWN the same 26;
     exact-account dump = main; older probes as on the hold-only run; replay 0 moves against
-    main, 0 false, X6 0. The rounds below tested the fold as it stood then.
-  - tests/checks/test_number_forms.py (84 tests at first, 219 now). 11 fail without the change: each folding
+    main, 0 false, X6 0. Then the duet on 43fa6ee (call length decided on a doubled row
+    with one party and the phone, and #304's untied guard blind to a doubled untied number)
+    and the overseer's compare-to-main rule (cell by cell, main's outcome or inconclusive):
+    the call-length check holds and names a doubled call that may be the claim's call, the
+    untied guard reads its accounts from `same_line`, and a group row keeps its other
+    recipients. 34 tests fail on 43fa6ee. compare_to_main.py with ALL dumps against main
+    18aea6c: probe_metamorphic HOLD_ONLY=1 0 decided otherwise of 685,344 cells,
+    probe_group_rows 0 of 118,800 (72 held, info), probe_doubled_rows (five lines) 0 of
+    499,632; sweep lines as above (HELD, MIRROR, BRIDGE, TWO, SELF, TWICE, GROUP 0; OWN the
+    same 26); exact-account dump = main; replay 0 moves against main, 0 false, X6 0. The
+    rounds below tested the fold as it stood then.
+  - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -173,9 +187,8 @@
     directions); 28 of 35 fail on 43b2388. probe_metamorphic BRIDGE 0 of 3,360; HELD 0 of
     8,454, FOLD 0 of 13,728, TWO 0 of 660, MIRROR 0 of 4,248, OWN the same 26; older probes
     and the untied grid unchanged at 0. Replay vs 43b2388: 0 moves, 0 false, X6 0.
-  - tests/test_hypotheses.py: the day-boundary search finds a late bare-spelling message on a
-    New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
-    alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and
+  - tests/test_hypotheses.py: the day-boundary search reads no other spelling as the party
+    (New York, Mexico City, bare or "+1": finds none, as on main); pins alternatives 1.2.0. tests/test_hypotheses.py and
     tests/test_challenge.py pass (170).
   - tests/checks/test_own_number_receiver.py (11 tests): the duet's repro on Mexico City and
     New York (time stays PASS on the SMS, weekday stays inconclusive; both fail on 96c4722),
@@ -200,7 +213,7 @@
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
-- Open: what the hold costs, two named limits, and three more limits.
+- Open: what the hold costs, one named limit, and three more limits.
   - On the 663-claim replay the PR is 0 moves against main. V161 and V056 (gold
     contradicted) rested on the a14 owner's own number in two spellings, which a fold would
     read; the hold leaves them Unproven, as main does. What the PR does: it closes main's paths
@@ -212,13 +225,6 @@
     another account and can decide (probe_metamorphic SELF, 746 cells). A seven-digit run also
     sits inside other numbers, so holding on it makes wrong FAILs (overseer trial on a24ab57:
     28 held cells failed). Pinned by a test; post-v6 list.
-  - Named limit: a group message from the phone's line whose recipients also hold that line
-    in another spelling decides nothing, its exact recipients included, where main reads it
-    (Claude duet on 60b09be, finding 2: an absence that FAILS and an "at least 1" and "exactly
-    1" that PASS on main read inconclusive). Overseer ruling 2026-12-21 19:10Z: a row that
-    names one line twice never decides, because it lost a side in the import and its other
-    sides come from the same bad read. No false verdict; 0 moves on the 663-claim replay.
-    Pinned by a test; reading the other recipients is on the post-v6 list.
   - The hold is loose on purpose: on real phones it may hold a check open over a different
     number that shares a ten-digit run or the last seven digits.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
@@ -245,6 +251,7 @@
   "#289" in its brackets. (3) In the "6. Checks" row, before the last sentence, add: "Rows
   that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
   an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
-  caller, time (a quote or a call's length) and weekday checks open; no two spellings are
+  caller, time (a quote, or a call's length, also with one party and the phone) and weekday
+  checks open; no two spellings are
   read as one party's, a phone's own line written another way is held the same way, and a
   row that may name one line twice, in two spellings, never decides (#323)."

@@ -330,10 +330,10 @@ def _group_checks(conn: sqlite3.Connection, direction: str) -> dict[str, CheckOu
 
 
 @pytest.mark.parametrize("direction", ["outgoing", "incoming"])
-def test_a_group_row_that_names_the_senders_line_twice_decides_nothing(direction: str) -> None:
-    # Named limit (changelog Open; overseer ruling 2026-12-21 19:10Z): a row that names one
-    # line twice lost a side in the import, so it decides nothing, its exact recipients
-    # included. Without the doubled spelling the same row decides, as on main.
+def test_a_group_row_keeps_the_recipients_that_are_not_the_senders_line(direction: str) -> None:
+    # Only the recipient that may be the sender's line is set aside; the sender and the other
+    # recipients read as on main (validation overseer on 43fa6ee; Claude duet on 60b09be,
+    # finding 2). So the row decides what the row without that recipient decides.
     plain = _group_checks(_group(direction, with_own_bare=False), direction)
     assert plain == {
         "absence": CheckOutcome.FAIL,
@@ -341,5 +341,4 @@ def test_a_group_row_that_names_the_senders_line_twice_decides_nothing(direction
         "exactly 1": CheckOutcome.PASS,
         "time": CheckOutcome.PASS,
     }, plain
-    doubled = _group_checks(_group(direction, with_own_bare=True), direction)
-    assert set(doubled.values()) == {CheckOutcome.INCONCLUSIVE}, doubled
+    assert _group_checks(_group(direction, with_own_bare=True), direction) == plain

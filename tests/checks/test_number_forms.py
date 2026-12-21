@@ -1061,6 +1061,116 @@ def test_a_call_between_another_phones_line_and_its_spelling_decides_nothing(
             assert v == "inconclusive", (k, without[k], party[k], v)
 
 
+# Claude duet on 43fa6ee: the call-length time check with one party and the phone, and its
+# untied-number guard, read a call that names one line twice as a call that lost a side.
+LEN_O, LEN_OB, LEN_Y, LEN_YB = "a:len:o", "a:len:ob", "a:len:y", "a:len:yb"
+LEN_U, LEN_UB = "a:len:u", "a:len:ub"
+
+
+def _length_case(
+    doubled: tuple[str, str] | None,
+    direction: str,
+    dur: int,
+    linked: tuple[str, ...],
+    *,
+    real_dur: int = 30,
+) -> sqlite3.Connection:
+    """One phone d1, the owner's line "+19195550101" (and "9195550101" on the device too).
+    A real call from the owner to Y's "+13125552222" at 14:00 lasting `real_dur` s, and, when
+    `doubled`, a call at 15:00 between its two accounts, in that order, lasting `dur` s."""
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('d1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Native Messages', ?, NULL)",
+        [
+            (LEN_O, "d1", "+19195550101"),
+            (LEN_OB, "d1", "9195550101"),
+            (LEN_Y, None, "+13125552222"),
+            (LEN_YB, None, "3125552222"),
+            (LEN_U, None, "+16175550123"),
+            (LEN_UB, None, "6175550123"),
+        ],
+    )
+    calls = [("c:b", LEN_O, LEN_Y, "outgoing", "2026-04-05T14:00:00Z", real_dur)]
+    if doubled:
+        calls.append(("c:e", *doubled, direction, "2026-04-05T15:00:00Z", dur))
+    conn.executemany(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'd1', 'Phone',"
+        " ?, ?, ?, ?, ?)",
+        calls,
+    )
+    stipulate(conn, OWNER, "Owner", "d1")
+    conn.execute("INSERT INTO persons VALUES (?, 'Ex', 'expert:test')", (Y,))
+    for acc in linked:
+        conn.execute(
+            "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'test',"
+            " 'expert:test', '2026-10-07T00:00:00Z')",
+            (f"link:{acc}", acc, Y),
+        )
+    return conn
+
+
+def _length(conn: sqlite3.Connection, **party: object) -> CheckOutcome:
+    day = window(D(2026, 4, 5), D(2026, 4, 6), "on April 5")
+    got = check(
+        conn, "record_time", window=day, duration_s=(200, 300), channels=["call"],
+        device_ids=["d1"], **party,
+    )  # fmt: skip
+    return got.outcome
+
+
+ONE_PARTY_DOUBLED = [
+    # Y linked to both spellings, the party a person
+    ((LEN_Y, LEN_YB), (LEN_Y, LEN_YB), {"person_ids": [Y]}),
+    # the party given as both spellings
+    ((LEN_Y, LEN_YB), (), {"account_ids": [LEN_Y, LEN_YB]}),
+    # the phone's own line twice, both spellings on the device
+    ((LEN_O, LEN_OB), (LEN_Y,), {"person_ids": [Y]}),
+]
+
+
+@pytest.mark.parametrize("direction", CALL_DIRECTIONS)
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize(("pair", "linked", "party"), ONE_PARTY_DOUBLED)
+def test_a_doubled_call_holds_a_length_with_one_party_and_the_phone(
+    direction: str, first: bool, pair: tuple[str, str], linked: tuple[str, ...], party: dict
+) -> None:
+    conn = _length_case(pair if first else pair[::-1], direction, 250, linked)
+    assert _length(conn, **party) is CheckOutcome.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(("pair", "linked", "party"), ONE_PARTY_DOUBLED)
+def test_controls_for_the_doubled_call_and_a_length(
+    pair: tuple[str, str], linked: tuple[str, ...], party: dict
+) -> None:
+    # a doubled row of a wrong length logged connected does not hold
+    conn = _length_case(pair, "outgoing", 400, linked)
+    assert _length(conn, **party) is CheckOutcome.FAIL
+    # a real call of the length still passes beside a doubled one
+    conn = _length_case(pair, "outgoing", 250, linked, real_dur=250)
+    assert _length(conn, **party) is CheckOutcome.PASS
+
+
+@pytest.mark.parametrize("direction", CALL_DIRECTIONS)
+@pytest.mark.parametrize("first", [True, False])
+def test_a_doubled_untied_number_holds_a_length_as_on_main(direction: str, first: bool) -> None:
+    # #304's guard: a number tied to no one may be a party's, also when the row names it twice
+    pair = (LEN_U, LEN_UB) if first else (LEN_UB, LEN_U)
+    conn = _length_case(pair, direction, 250, (LEN_Y,))
+    assert _length(conn, person_ids=[OWNER, Y]) is CheckOutcome.INCONCLUSIVE
+    # control: the same row logged connected at 30 s is dismissed by its length
+    conn = _length_case(pair, "outgoing", 30, (LEN_Y,))
+    assert _length(conn, person_ids=[OWNER, Y]) is CheckOutcome.FAIL
+
+
 def test_a_seven_digit_spelling_of_the_line_is_the_named_limit() -> None:
     # Ten-digit runs only: a seven-digit run also sits inside other numbers, so holding on it
     # makes wrong FAILs (overseer ruling on a24ab57). A call between the phone's line and

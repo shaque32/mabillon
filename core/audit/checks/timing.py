@@ -31,6 +31,7 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     may_be_between,
+    may_be_same_line,
     messages_with_text,
     other_form_rows,
     owners_calls,
@@ -429,6 +430,25 @@ class TimeCheck(TemplateCheck):
         ]
         if unplaced or sideless:
             return None
+        # A call that names one line twice (`_sides`) lost a side, so who was on it is not known:
+        # it may be the claim's call when one of its spellings may be a party's line, or with
+        # one party the phone's own, whatever the number of parties (Claude duet on 43fa6ee).
+        doubled = _doubled_calls(data, p, party_ids, sources, apps, window)
+        doubled_odd = _not_connected(data, doubled)
+        doubled = [r for r in doubled if may_fit(r) or r.id in doubled_odd]
+        if doubled:
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "A call that names one phone line twice, in two spellings, lost a side, so "
+                    "it may be the claim's call: "
+                    + "; ".join(
+                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in doubled
+                    ),
+                ],
+                [r.id for r in doubled],
+            )
         # A call on a party's number in another spelling or form ("+1" or not, "tel:+1...",
         # "+1 ...;ext=4") may be the claim's call, as
         # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
@@ -495,6 +515,39 @@ class TimeCheck(TemplateCheck):
         return CheckOutcome.FAIL, lines, [r.id for r in timed]
 
 
+def _doubled_calls(
+    data: CaseData,
+    p: AssumptionParams,
+    party_ids: list[set[str]],
+    sources: list[str],
+    apps: set[str],
+    window: TimeWindow,
+) -> list[Row]:
+    """Calls on the searched sources and apps, in the window or undated, that name one line
+    twice (`_sides`) where a spelling is a party's account or may be one's line, or with one
+    party the searched phone's own line: the row lost a side, so it may be a call between the
+    two sides."""
+    near = set().union(*party_ids) if party_ids else set()
+    if len(party_ids) == 1:
+        phone = set(p.device_ids)
+        near |= {a.id for a in data.accounts.values() if a.device_id in phone}
+    lines = [data.accounts[a] for a in near if a in data.accounts]
+    touch = near | {
+        a.id
+        for a in data.accounts.values()
+        if a.id not in near and any(may_be_same_line(data, a, b) for b in lines)
+    }
+    return [
+        r
+        for r in calls_for_accounts(data, touch)
+        if r.same_line
+        and r.sender is None
+        and r.source_id in sources
+        and (not apps or r.app.strip().lower() in apps)
+        and (r.ts_utc is None or in_window(r.ts_utc, window))
+    ]
+
+
 def _tied_people(data: CaseData) -> dict[Key, set[str]]:
     """The persons each tied account key belongs to, by a confirmed device_owner stipulation
     (every account on the device) or a confirmed identity link (`person_party`)."""
@@ -535,7 +588,8 @@ def _untied_calls(
     (d) no party the number could be is a person: a party given as a number or handle is that
         account only, and with one party the row must be on the one phone searched.
     A blank side may be any line on the row's phone: a party who is a person, or a party given
-    as an account the phone holds."""
+    as an account the phone holds. A row that names one line twice (`_sides`) is read by the
+    accounts in its `same_line` and one blank side (Claude duet on 43fa6ee)."""
     tied = _tied_people(data)
     people = set(p.person_ids)
     persons = len(p.person_ids)
@@ -571,7 +625,7 @@ def _untied_calls(
             return "outside the window"
         if r.id in connected and r.duration_s is not None and not lo <= r.duration_s <= hi:
             return f"connected, {r.duration_s} s"
-        for side in r.accounts - mine:
+        for side in (r.accounts | set(r.same_line)) - mine:
             acc = data.accounts.get(side)
             if acc is not None and (who := tied.get(acc.key)) and not who <= people:
                 return f"{side} is tied to {', '.join(sorted(who - people))}"
@@ -582,6 +636,10 @@ def _untied_calls(
             return "no two sides"
         device = devices.get(r.id)
         sides: list[str | None] = [r.sender, *(r.recipients or (None,))]
+        if r.sender is None and r.same_line:
+            # a row that names one line twice: its accounts are in `same_line`, and the side it
+            # lost may be any line on the row's phone (Claude duet on 43fa6ee)
+            sides = [*r.same_line, None]
         for i, u in enumerate(sides):
             if u is None or u not in untied:
                 continue
