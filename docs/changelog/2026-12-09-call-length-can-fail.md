@@ -27,10 +27,14 @@
   open when the other party is a person: that number is "a side that cannot be placed" and may
   be the other person's (Arsh, 2026-12-21, "Keep it open (Unproven)", on the Claude duet's
   review of 5e89159). With one person and the one phone searched, so does such a call between
-  that phone's own line and a number tied to no one (overseer probe on #304). A party the claim
-  gives as a number or handle is that account only, so a call with another number still lets
-  the fail stand.
-  Assumption filler 24 to 25 (`answered_call`, `ANSWERED_S`): a claim that its one call was
+  that phone's own line and a number tied to no one (overseer probe on #304). A row that names
+  only the untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows
+  store calls so) counts too: on a phone whose one confirmed device_owner is a party, when the
+  other party is a person, or on the one phone searched (Claude duet on a18c83b). A blank-side
+  row whose named side is a party's own account was already a call between them
+  (`owners_calls`) and is unchanged. A party the claim gives as a number or handle is that
+  account only, so a call with another number still lets the fail stand.
+  Assumption filler 25 to 26 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. "Answered" alone also says who
@@ -52,17 +56,25 @@
   fit holds it open on either side, with or without a stored length, logged either way or as
   neither, while one of another known length, one outside the window, one with a number a
   confirmed link ties to a third person, and one beside a party given as a number do not; a
-  proposed link places nothing; the same with one person and the phone's own line) and
+  proposed link places nothing; the same with one person and the phone's own line; Claude duet
+  on a18c83b: a row naming only the untied number with the phone's side blank holds it open in
+  both forms, incoming, outgoing or missed, while one tied to a third person, one of another
+  known length, one outside the window and one beside a party given as a number do not) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
-  call the phone placed never carries the claim). Case01 C09's "about ten minutes" row now fails (was
+  call the phone placed never carries the claim). The overseer's probe
+  (baker/validation/overseer-checks/pr304-untied-length-2026-12-21/) met on a18c83b (34 hold, 19
+  fail controls) and, extended to blank-side rows, on this head before push (44 hold, 24
+  controls, 0 not as required). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 unchanged at 63 of 150
   (V037 went Contradicted on an earlier head; since Claude review 2 it stays open, because its
   claim names no app and a14's call log is not read in full: 2,154 voicemail rows imported with
   no sides), Android 13 development phone D119 Contradicted (gold Contradicted); iOS 15 C25
   went Contradicted on an earlier head but, since Grok round 1, stays open on an undated Teams
   row with no sides and unknown direction (0 s) that may be its call (replay on main d3acf22,
-  after #297 and #318); 0 false Supported and 0 false Contradicted on all three.
+  after #297 and #318); 0 false Supported and 0 false Contradicted on all three. The 663-claim
+  replay was re-run on heads 07c7b16 and a18c83b (PR #304 comments 7903267532, 7903400151): 0
+  false, a13 D119 Contradicted (gold), V164 tier only.
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
   numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90; signed-sheet
@@ -89,7 +101,7 @@
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: in "Other versions (main)", set the time check to 1.5.0 and the
-  assumption filler to 25 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
+  assumption filler to 26 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
   add "a call's stated length or 'answered' fails when every call between the two sides in the
   window has another recorded length (policy P1); a call that may fit with a number tied to no
   one keeps it open".
