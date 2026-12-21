@@ -16,7 +16,7 @@
     link-yourself note. Two lines that restated a label beside them are dropped: "Each card's
     fold gives the values as exported." and "Set up lists it as added by the expert, not the
     model."
-- Where: PR #359
+- Where: main (#359, merged 2026-12-21)
 - Verified: the screen tests that quoted the old words hold the new rule
   (`tests/test_screen_records.py`, `tests/test_ease_selection.py`, `tests/test_ease_setup.py`,
   `tests/test_read_more_setup.py`, `tests/test_demo.py`). On the scripted demo at 1440 px in the
