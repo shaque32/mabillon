@@ -44,7 +44,7 @@
   event row (Claude review 2 on #304: with the event row dropped, a call the phone placed passed
   and rule 3c' could carry the claim). No verdict rule, prompt, contract
   or schema changed.
-- Where: PR #304 (branch claude/project-thread-pwc30c).
+- Where: main (#304, merged 2026-12-21).
 - Verified: new tests in tests/checks/test_unit.py (a length or "answered" fails when every
   call in the window has another length; one party fails only with one phone searched; no call
   in the window never fails; five kinds of row keep it open, three never do; a missed or direction-unknown row that fits never passes a length or
@@ -106,8 +106,4 @@
   Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the time check to 1.5.0 and the
-  assumption filler to 26 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
-  add "a call's stated length or 'answered' fails when every call between the two sides in the
-  window has another recorded length (policy P1); a call that may fit with a number tied to no
-  one keeps it open".
+- Status doc: applied 2026-12-21

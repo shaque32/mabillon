@@ -554,11 +554,19 @@ def test_a_decided_item_is_one_row_and_its_details_keep_everything_the_card_had(
     st = claim_state(conn, "C03")
     items = [x for x in st.evidence if x.id in _decided(st)]
     assert len(items) == 12
+    # all 12 were judged for the claim's one part: its wording is said once, under the heading
+    # and above the cards, not again on each row
+    (part,) = {x.assumption_id for x in items}
+    wording = body.split("<div class='ttl'>", 1)[1].split("</div>", 1)[0]
+    decided = body.split("<section class='decided' id='decided'>", 1)[1].split("</section>", 1)[0]
+    assert decided.count(f"<p class='d-part'>All 12 judged for: {wording}</p>") == 1
+    assert decided.index("<p class='d-part'>") < decided.index("<div class='d-card'>")
+    assert "<span class='nm'>" not in decided
     for item in items:
         visible, fold = _row(body, item.id).split("<details class='why'>", 1)
         summary, fold = fold.split("</summary>", 1)
-        # in view: the part it was judged for, stance, tier, and who decided it
-        assert "<span class='nm'>" in visible and "<span class='tags'>" in visible
+        # in view on the row: stance, tier, and who decided it
+        assert "<span class='tags'>" in visible
         assert "confirmed: accepted by an expert" in visible
         assert summary.count("<span class='by'>Accepted by an expert: Demo expert") == 1
         assert "Dismissed" not in summary and "dismissed by an expert" not in visible
@@ -1125,12 +1133,17 @@ def test_a_claim_with_nothing_to_decide_fills_the_viewer_with_what_it_has(app, c
         return body.split("<aside class='viewer", 1)[1].split("</aside>", 1)[0]
 
     d01 = viewer("D01")
-    assert "No evidence item waits for your decision on this claim." in d01
+    assert "No evidence item to decide." in d01
     assert "<article class='v-item'" not in d01
+    # the line speaks of evidence items only: on C03 every item is decided, but the verdict
+    # still waits for the expert to confirm or override it, so the claim is not done
+    c03 = viewer("C03")
+    assert "No evidence item to decide." in c03 and "Nothing to decide" not in c03
+    assert any("Verdict not yet confirmed" in text for _, text in claim_state(conn, "C03").needs())
     d03 = viewer("D03")
     assert "<section class='agent' id='agent'>" in d03 and "Proposed by agent" in d03
     assert 'action="/testability/decide"' in d03 and "value='reject'>Reject</button>" in d03
-    assert "No evidence item waits" not in d03  # the proposal waits on the examiner
+    assert "No evidence item to decide" not in d03  # the proposal waits on the examiner
     c04 = viewer("C04")
     assert "Records the failed check cites" in c04 and "<table class='recs'>" in c04
     c03 = viewer("C03")

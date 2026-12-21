@@ -330,16 +330,16 @@ def test_backup_shows_one_line_and_keeps_the_unencrypted_warning_in_view(app: Ap
         + page.split("<h2 id='backup'>", 1)[1].split("</details>", 1)[0]
     )
     row, body = _row_and_body(backup + "</details>")
-    assert f"Makes a new folder with a verified copy of this case. {PLAIN_KEPT}" in row
+    assert f"A verified copy of this case in a new folder. {PLAIN_KEPT}" in row
     assert "drive kept off this computer" not in row
     assert BACKUP_FULL.format(kept=PLAIN_KEPT) in body
-    assert f"Makes a new folder with a verified copy of this case. {PLAIN_KEPT}" in in_view(page)
+    assert f"A verified copy of this case in a new folder. {PLAIN_KEPT}" in in_view(page)
     assert 'action="/case/backup"' in body  # the form opens under the warning, not apart from it
 
 
 def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):  # noqa: F811
     row, body = _row_and_body(pages.backup_section(app._page(), False, "backups", "encrypted"))
-    assert "Makes a new folder with a verified copy of this case." in row
+    assert "A verified copy of this case in a new folder." in row
     assert SEALED_KEPT not in row
     assert BACKUP_FULL.format(kept=SEALED_KEPT) in body
 
