@@ -19,7 +19,7 @@ from core.identity import aliases
 from core.identity import links as L
 from ui import records as screen_records
 from ui.icons import icon
-from ui.pages import Page, _folded, e, link, q
+from ui.pages import Page, _folded, _select, e, link, q
 
 # a pick list starts here, so nothing is linked or named by a default the expert did not choose
 CHOOSE = "<option value='' selected disabled>Choose…</option>"
@@ -284,7 +284,8 @@ def _unplaced(page: Page, names: list[L.UnplacedName], persons: list[L.Person]) 
             add += page.form(
                 "/person/alias/add",
                 f"<input type='hidden' name='alias' value='{e(u.name)}'>"
-                f"<select name='id' aria-label='Person' required>{opts}</select> "
+                + _select("id", opts, " aria-label='Person' required")
+                + " "
                 "<button type='submit'>Add as another name</button>",
                 "inline",
                 "/identities",
@@ -439,8 +440,8 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
             + page.form(
                 "/identity/link",
                 "<p class='pick'><label>Account "
-                f"<select name='account' required>{acc_opts}</select></label> <label>Person "
-                f"<select name='person' required>{per_opts}</select></label></p>"
+                f"{_select('account', acc_opts, ' required')}</label> <label>Person "
+                f"{_select('person', per_opts, ' required')}</label></p>"
                 "<p><label>Why (one sentence, recorded with your name)<input type='text' "
                 "name='note' required maxlength='300' class='wide'></label></p>"
                 "<p class='go'><button type='submit' class='primary'>Link and confirm</button> "
