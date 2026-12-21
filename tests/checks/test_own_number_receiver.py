@@ -342,3 +342,169 @@ def test_a_group_row_keeps_the_recipients_that_are_not_the_senders_line(directio
         "time": CheckOutcome.PASS,
     }, plain
     assert _group_checks(_group(direction, with_own_bare=True), direction) == plain
+
+
+# Claude duet on eddd24f: two neighbouring numbers with another country's code than 1 share a
+# ten-digit run across the code ("+447700900100" and "+447700900101" both hold "4477009001").
+# They are two lines: a row between them reads as on main.
+INTL_OWN, INTL_THEM = "a:intl:own", "a:intl:them"
+NEIGHBOURS = [
+    ("+447700900100", "+447700900101", "Europe/London"),
+    ("+447700900100", "+447700900101", None),
+    ("+4915123456700", "+4915123456789", "Europe/Berlin"),
+    ("+4915123456700", "+4915123456789", None),
+]
+
+
+def _neighbours(kind: str, direction: str, own: str, them: str, zone: str | None):
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute("INSERT INTO devices VALUES ('d1', 'p1', 'x', 'phone', NULL, NULL, ?)", (zone,))
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Native Messages', ?, NULL)",
+        [(INTL_OWN, "d1", own), (INTL_THEM, None, them)],
+    )
+    f, t = (INTL_OWN, INTL_THEM) if direction == "outgoing" else (INTL_THEM, INTL_OWN)
+    if kind == "message":
+        conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, 'Native Messages', NULL)")
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+            " direction, ts_utc, body) VALUES ('m:n', 'p1', 'x', 't1', ?, ?,"
+            " '2026-04-05T12:00:00Z', 'meet at the dock')",
+            (f, direction),
+        )
+        conn.execute(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:n', ?)", (t,)
+        )
+    else:
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+            " to_account_id, direction, ts_utc, duration_s) VALUES ('c:n', 'p1', 'x', 'd1',"
+            " 'Phone', ?, ?, ?, '2026-04-05T12:00:00Z', 250)",
+            (f, t, direction),
+        )
+    stipulate(conn, OWNER, "Owner", "d1")
+    return conn
+
+
+def _neighbour_checks(conn: sqlite3.Connection, kind: str, zone: str | None, shape: str):  # noqa: ANN202
+    april = window(D(2026, 4, 1), D(2026, 4, 10), "April 1 to 9", tz=zone or "UTC")
+    day = window(D(2026, 4, 5), D(2026, 4, 6), "on April 5", tz=zone or "UTC")
+    channels = ["call"] if kind == "call" else []
+    got = {}
+    if shape == "two parties":
+        sides = {"person_ids": [OWNER], "account_ids": [INTL_THEM]}
+        got["absence"] = check(conn, "no_contact", channels=channels, window=april, **sides)
+        for name, op in (("at least 1", "ge"), ("exactly 1", "eq")):
+            got[name] = check(
+                conn, "message_count", expected_count=1, count_op=op, channels=channels,
+                device_ids=["d1"], window=april, **sides,
+            )  # fmt: skip
+        if kind == "call":
+            got["caller"] = check(
+                conn, "caller", channels=["call"], sent_by=[OWNER], device_ids=["d1"],
+                window=april, **sides,
+            )  # fmt: skip
+    else:
+        sides = {"account_ids": [INTL_THEM]}
+    if kind == "message":
+        got["time"] = check(
+            conn, "record_time", quoted_text="meet at the dock", window=day, device_ids=["d1"],
+            **sides,
+        )  # fmt: skip
+    else:
+        got["time"] = check(
+            conn, "record_time", duration_s=(200, 300), channels=["call"], window=day,
+            device_ids=["d1"], **sides,
+        )  # fmt: skip
+    return got
+
+
+@pytest.mark.parametrize(("own", "them", "zone"), NEIGHBOURS)
+@pytest.mark.parametrize("direction", ["outgoing", "incoming"])
+@pytest.mark.parametrize("kind", ["message", "call"])
+@pytest.mark.parametrize("shape", ["two parties", "number and phone"])
+def test_neighbouring_numbers_abroad_are_two_lines(
+    kind: str, direction: str, own: str, them: str, zone: str | None, shape: str
+) -> None:
+    got = _neighbour_checks(_neighbours(kind, direction, own, them, zone), kind, zone, shape)
+    want = {
+        "absence": "fail",
+        "at least 1": "pass",
+        "exactly 1": "pass",
+        "caller": "pass" if direction == "outgoing" else "fail",
+        "time": "pass",
+    }
+    want = {k: v for k, v in want.items() if k in got}
+    assert {k: r.outcome.value for k, r in got.items()} == want, {
+        k: r.detail for k, r in got.items()
+    }
+
+
+def test_a_line_abroad_is_read_by_its_national_number() -> None:
+    from core.audit.checks._common import Account, CaseData, may_be_same_line
+
+    def acc(i: str, ident: str) -> Account:
+        return Account(i, "p1", None, "Native Messages", ident, None)
+
+    data = CaseData(_neighbours("message", "outgoing", "+447700900100", "+447700900101", None))
+    same = [
+        ("+447700900100", "07700900100"),
+        ("+447700900100", "0044 7700 900100"),
+        ("+447700900100", "447700900100@s.whatsapp.net"),
+        ("+447700900100", "447700900100"),
+        ("+449195550101", "+19195550101"),
+        ("+19195550101", "tel:+19195550101"),
+        ("+19195550101", "+19195550101;ext=4"),
+        ("+19195550101", "9195550101p4"),
+        ("+19195550101", "19195550101@s.whatsapp.net"),
+    ]
+    apart = [
+        ("+447700900100", "+447700900101"),
+        ("+447700900100", "447700900101@s.whatsapp.net"),
+        ("447700900100", "447700900101"),
+        ("+4915123456700", "+4915123456789"),
+        ("+447700900100", "+19195550101"),
+    ]
+    for want, pairs in ((True, same), (False, apart)):
+        for a, b in pairs:
+            data.__dict__.pop("_line_numbers", None)
+            got = may_be_same_line(data, acc("a:1", a), acc("a:2", b))
+            assert got is want, (a, b)
+
+
+@pytest.mark.parametrize(
+    ("party", "held", "apart"),
+    [
+        ("+447700900101", ["07700900101", "447700900101", "00447700900101"], ["+447700900100"]),
+        ("+4915112345679", ["015112345679", "004915112345679"], ["+4915112345678"]),
+        ("83454181", ["+83454181"], ["83454182"]),
+        ("+997362208", ["997362208"], ["+997362204"]),
+    ],
+)
+def test_the_hold_reads_a_neighbour_as_another_number(
+    party: str, held: list[str], apart: list[str]
+) -> None:
+    # The loose hold (`other_forms`) still holds another spelling of a party's number, and no
+    # longer a neighbour that shares a run across the country code or a seven-digit run
+    # (validation overseer, neighbour numbers probe on eddd24f).
+    from core.audit.checks._common import CaseData, key, other_forms
+
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    ids = [party, *held, *apart]
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'Native Messages', ?, NULL)",
+        [(f"a:{i}", ident) for i, ident in enumerate(ids)],
+    )
+    forms = other_forms(CaseData(conn), {key("Native Messages", party)})
+    got = {ident for i, ident in enumerate(ids) if f"a:{i}" in forms}
+    assert got == set(held), got

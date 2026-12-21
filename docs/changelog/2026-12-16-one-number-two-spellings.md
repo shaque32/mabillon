@@ -31,6 +31,15 @@
     that holds no record changes no outcome (overseer invariant, test and probe). A recipient
     that may be the sender's line in another spelling is set aside; the sender and the other
     recipients read as on main (Claude duet on 60b09be, finding 2; overseer on 43fa6ee).
+  - **A number abroad is read by its national number** (`_party_numbers`, so both the hold
+    and `may_be_same_line`). More than ten digits with another country's code than 1, after
+    "+", "00" or "011", or written alone (a WhatsApp id too), give only their last ten digits
+    and last seven: a run across the country code is no number, so neighbours such as
+    "+447700900100" and "+447700900101" are two lines, while "+447700900101",
+    "07700900101" and "00447700900101" still hold each other; a "1" and more than ten digits
+    written alone is read the same way. Digits alone, seven to ten of them, give their last
+    seven as the local number, not every run ("83454182" and "83454181"). Claude duet on
+    eddd24f; validation overseer's neighbour numbers probe.
   - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
     number, read by digit runs both ways as the hold reads them, not tied to different people
@@ -113,8 +122,17 @@
     18aea6c: probe_metamorphic HOLD_ONLY=1 0 decided otherwise of 685,344 cells,
     probe_group_rows 0 of 118,800 (72 held, info), probe_doubled_rows (five lines) 0 of
     499,632; sweep lines as above (HELD, MIRROR, BRIDGE, TWO, SELF, TWICE, GROUP 0; OWN the
-    same 26); exact-account dump = main; replay 0 moves against main, 0 false, X6 0. The
-    rounds below tested the fold as it stood then.
+    same 26); exact-account dump = main; replay 0 moves against main, 0 false, X6 0. Then
+    the duet on eddd24f (neighbouring numbers abroad shared a ten-digit run across the
+    country code, so a row between them read as one line): `may_be_same_line` reads such a
+    number by its last ten digits. tests/checks/test_own_number_receiver.py: UK and German
+    neighbours, messages and calls, both directions, two parties and number plus phone, give
+    main's outcomes (they pass on main and 33 fail on eddd24f); the hold still finds national
+    and "00" spellings of a number abroad and no longer its neighbours. Overseer
+    probe_neighbour_numbers + neighbour_split (152,064 cells, 14 named pairs and 80 generated):
+    ordinary rows between two different lines held 0 and decided otherwise 0 (eddd24f: 3,252
+    held); spelled-row block still held (1,440, info). The rounds below tested the fold as it
+    stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -227,6 +245,12 @@
     28 held cells failed). Pinned by a test; post-v6 list.
   - The hold is loose on purpose: on real phones it may hold a check open over a different
     number that shares a ten-digit run or the last seven digits.
+  - A number abroad is read by its last ten digits: a national spelling of ten digits or
+    fewer that is not those ten ("0412 345 678" for "+61412345678") is not read as that line
+    for `_sides` (a row between the two reads as on main; the hold still finds it by its last
+    seven), and a number abroad with a suffix after it ("+44 7700 900100 (2)") reads wrong.
+    An identifier with words before the number ("Ex 447700900100") is still read by every
+    run. Post-v6.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
     are read as numbers by the receiver rule.
   - The importer-side cure is to store one account per number (ingestion thread).

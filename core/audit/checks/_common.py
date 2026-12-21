@@ -409,6 +409,30 @@ def _tens(digits: str, *, exchange: bool = True) -> set[str]:
     }
 
 
+# a number at the start of an identifier, after an optional "tel:" or "sip:" and an optional
+# international prefix ("+", "00", "011"): the prefix and the number-like characters after it
+_NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
+
+
+def _international_digits(acc: Account) -> str | None:
+    """The digits of a number with another country's code than 1, written at the start of the
+    identifier: more than ten digits after "+", "00" or "011" ("+44 7700 900100", "0049 151
+    23456700"), or more than ten digits alone ("447700900100", the WhatsApp id
+    "447700900100@s.whatsapp.net"); a "1" then more than ten digits, written alone, is no North
+    American number either. None for any other identifier."""
+    head = _visible(acc.identifier).strip().lower().split("@")[0]
+    m = _NUMBER_HEAD_RE.match(head)
+    if m is None:
+        return None
+    plain = m.end() == len(head) and re.fullmatch(r"\d+", m.group(2)) is not None
+    if m.group(1) is None and not plain:
+        return None  # with no prefix, digits alone ("9195550102 (2)" is a contact's second entry)
+    digits = _ascii_digits(m.group(2))
+    if digits.startswith("1"):
+        return digits if plain and len(digits) > 11 else None
+    return digits if len(digits) > 10 else None
+
+
 def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
     """How the hold reads a party's own account, by digit runs and no list of separators:
     its digits (before any "@", else all of them, in any script), the ten-digit numbers it may
@@ -421,6 +445,10 @@ def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
     n = number_of(acc) or _nanp(acc.identifier.split("@")[0])
     if n:
         return n, {n}, {n[-_LOCAL_DIGITS:]}
+    # another country's number gives its national number, the last ten digits: a run across
+    # the country code is no number of its own (Claude duet on eddd24f)
+    if intl := _international_digits(acc):
+        return intl, {intl[-10:]}, {intl[-_LOCAL_DIGITS:]}
     shown = _visible(acc.identifier)
     digits = _ascii_digits(shown.split("@")[0]) or _ascii_digits(shown)
     tens = _tens(digits) or _tens(digits, exchange=False)  # "+1 555 000 0002"
@@ -435,6 +463,11 @@ def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
             if len(d := "".join(groups[i:j])) == _LOCAL_DIGITS and d[0] in _AREA_OR_EXCHANGE
         }
         return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens} | chunks
+    if re.fullmatch(r"\+?\d+", shown.strip().split("@")[0]) and len(digits) >= _LOCAL_DIGITS:
+        # digits alone, seven to ten of them: the local number is the last seven, not every
+        # run (neighbours "83454182" and "83454181" share "8345418": validation overseer,
+        # neighbour numbers probe on eddd24f)
+        return digits, set(), {digits[-_LOCAL_DIGITS:]}
     span = range(len(digits) - _LOCAL_DIGITS + 1)
     return (
         digits,
@@ -476,7 +509,7 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
         if guard and len(d) >= _LOCAL_DIGITS:
             out.add(a.id)
             continue
-        theirs = _tens(d)
+        theirs = {intl[-10:]} if (intl := _international_digits(a)) else _tens(d)
         if any(
             any(t in d for t in tens)
             or any(x in d for x in locals_)
@@ -705,8 +738,12 @@ _MSG_SQL = (
 
 
 def _line_numbers(data: CaseData, acc: Account) -> frozenset[str]:
-    """The ten-digit numbers an account may write, read by digit runs (`_party_numbers`);
-    built once per account per CaseData."""
+    """The ten-digit numbers an account may write as its own line, read by digit runs
+    (`_party_numbers`); built once per account per CaseData. A number with another country's
+    code than 1 (`_international_digits`) gives only its last ten digits: a run that starts
+    inside the country code is no line, and two neighbours ("+447700900100", "+447700900101")
+    share one (Claude duet on eddd24f). "+449195550101" still gives "9195550101", and
+    "+447700900100" and "07700900100" share "7700900100"."""
     cache = data.__dict__.setdefault("_line_numbers", {})
     if acc.id not in cache:
         cache[acc.id] = frozenset(_party_numbers(acc)[1])
