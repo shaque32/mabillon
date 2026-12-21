@@ -30,7 +30,7 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
 .pg-exhibits form.box .fields { display: grid; gap: 0 var(--s4);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .pg-exhibits form.box .fields label { display: grid; margin: 0 0 var(--s3); }
-.pg-exhibits form.box .fields input, .pg-exhibits form.box .fields select { width: 100%;
+.pg-exhibits form.box .fields input, .pg-exhibits form.box .fields .select { width: 100%;
   min-width: 0; }
 .pg-exhibits form.box .hint { font-weight: 400; color: var(--muted); }
 .pg-exhibits fieldset.msgsplit label { display: flex; margin: 0 0 var(--s1); }

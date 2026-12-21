@@ -253,8 +253,8 @@ CSS = (
    0.4 of the window, so Add claim stays in view on a laptop screen */
 .pg-newclaim form.box, .pg-newclaim > form.nameform { max-width: 46rem; }
 .pg-newclaim form.box > p:first-of-type { font-weight: 600; margin-bottom: var(--s2); }
-.pg-newclaim form.box label:has(> select) { max-width: 100%; min-width: 0; }
-.pg-newclaim form.box select { max-width: 100%; min-width: 0; }
+.pg-newclaim form.box label:has(> .select) { max-width: 100%; min-width: 0; }
+.pg-newclaim form.box .select, .pg-newclaim form.box select { max-width: 100%; min-width: 0; }
 .pg-newclaim .para-pick .where { margin-bottom: var(--s1); }
 .pg-newclaim form.box p { margin: 0 0 var(--s4); max-width: none; }
 .pg-newclaim .para-list { max-height: min(22rem, 40vh); overflow-y: auto; margin: 0 0 var(--s4);
