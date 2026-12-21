@@ -21,21 +21,21 @@
   sides with no usable time, naming one side only, or naming no side) also keeps a length fail
   from standing whatever its length, since its length may be a voicemail's; a row logged as
   incoming or outgoing of another length still does not. Decided: a sideless direction-unknown
-  row of 0 s holds "answered" open too (Grok round 1 on #304). A call that may fit (its length
-  fits or is unknown, or it is logged as neither way), in the window or with no usable time,
-  between one party and a number no confirmed link or stipulation ties to anyone also keeps it
-  open when the other party is a person: that number is "a side that cannot be placed" and may
-  be the other person's (Arsh, 2026-12-21, "Keep it open (Unproven)", on the Claude duet's
-  review of 5e89159). With one person and the one phone searched, so does such a call between
-  that phone's own line and a number tied to no one (overseer probe on #304). A row that names
-  only the untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows
-  store calls so) counts too, giving what the same call with that line named gives: on a phone
-  whose one confirmed device_owner is a party, or that holds an account of a party (the phone's
-  own number given as a party), when the other party is a person, or on the one phone searched
-  (Claude duet on a18c83b; overseer probe M12 on 18177a5). A blank-side
-  row whose named side is a party's own account was already a call between them
-  (`owners_calls`) and is unchanged. A party the claim gives as a number or handle is that
-  account only, so a call with another number still lets the fail stand.
+  row of 0 s holds "answered" open too (Grok round 1 on #304). A call row with a number no confirmed
+  link or stipulation ties to anyone (an untied number), on the searched sources and apps and
+  not already between the two sides, keeps it open: that number is "a side that cannot be
+  placed" and may be a party's (Arsh, 2026-12-21, "Keep it open (Unproven)", on the Claude
+  duet's review of 5e89159). After the class came back in four row shapes (5e89159, a18c83b,
+  overseer probe M12, a shared phone on f88ec49), it is one rule (`_untied_calls`, overseer
+  ruling 2026-12-21): such a row holds unless one of a closed list of reasons dismisses it:
+  (a) dated outside the window; (b) logged as incoming or outgoing with a stored length that
+  does not fit; (c) a named side, other than a party's own account (or, with one party, a line
+  of the phone searched), is tied to a person who is not a party; (d) no party the number could
+  be is a person (a party given as a number or handle is that account only; with one party the
+  row must be on the one phone searched). A blank side (iOS, UFDR and some LEAPP rows leave the
+  phone's own side blank) may be any line on the row's phone. A row no reason dismisses is
+  named in the detail and the check is inconclusive. A blank-side row whose named side is a
+  party's own account was already a call between them (`owners_calls`) and is unchanged.
   Assumption filler 25 to 26 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
@@ -58,19 +58,19 @@
   fit holds it open on either side, with or without a stored length, logged either way or as
   neither, while one of another known length, one outside the window, one with a number a
   confirmed link ties to a third person, and one beside a party given as a number do not; a
-  proposed link places nothing; the same with one person and the phone's own line; Claude duet
-  on a18c83b: a row naming only the untied number with the phone's side blank holds it open in
-  both forms, incoming, outgoing or missed, while one tied to a third person, one of another
-  known length, one outside the window and one beside a party given as a number do not; each
-  blank-side row gives what its named twin gives for two persons in either order, one person
-  and the phone, and a person beside the phone's own number) and
+  proposed link places nothing; the same with one person and the phone's own line; a grid of row storage (own line named, blank from, blank to) x
+  parties ([A,B], [B,A], [B], [B] plus the own number as an account, [A]) x phone (plain,
+  shared with a line of Bee's, no owner stipulation with the own line linked, both, a second
+  own line) x row (fits, missed, direction unknown, no length, no time): all 90 judged cells hold
+  and each blank-side cell gives what a named twin gives, and every cell with the number tied
+  to a third person, connected at 66 s, or a day later fails) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
   call the phone placed never carries the claim). The overseer's probe
   (baker/validation/overseer-checks/pr304-untied-length-2026-12-21/) met on a18c83b (34 hold, 19
-  fail controls) and, extended to blank-side rows and party forms, on 18177a5 (run 4, 44 hold,
-  30 controls; finding M12 fixed) and on this head before push (57 hold, 30 controls, 0 not as
-  required). Case01 C09's "about ten minutes" row now fails (was
+  fail controls) and, extended to blank-side rows and party forms, on 18177a5 (run 4, finding M12), on f88ec49 (run 6 grid, the shared phone) and on this head
+  before push (63 hold, 35 controls; grid 360 hold cells, 0 twin pairs unequal, 216 controls
+  failing; 0 not as required). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 unchanged at 63 of 150
   (V037 went Contradicted on an earlier head; since Claude review 2 it stays open, because its
   claim names no app and a14's call log is not read in full: 2,154 voicemail rows imported with

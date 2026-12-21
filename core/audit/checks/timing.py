@@ -9,7 +9,6 @@ this check exists to catch.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
 from datetime import datetime
 
 from core.audit.checks._common import (
@@ -20,6 +19,7 @@ from core.audit.checks._common import (
     Row,
     _ts,
     apps_not_read,
+    call_devices,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -33,7 +33,6 @@ from core.audit.checks._common import (
     owners_calls,
     owners_messages,
     parties,
-    phone_side,
     sentence_aligned,
     sentences,
     window_str,
@@ -61,8 +60,9 @@ class TimeCheck(TemplateCheck):
     has a recorded length outside it (policy P1, Arsh, 2026-12-09). A call between them with no
     length or no usable time, a call with a party on it that names no other side, and a call
     on the phone that names no side at all keep it open when its length is unknown or inside
-    the range. So does a call that may fit between one party and a number no confirmed link or
-    stipulation ties to anyone, when the other party is a person (Arsh, 2026-12-21). A call
+    the range. So does any call with a number no confirmed link or stipulation ties to anyone,
+    unless a closed list of reasons shows it is not the claim's call (`_untied_calls`; Arsh,
+    2026-12-21); the detail names the calls that hold it. A call
     logged as neither incoming nor outgoing never passes a length; it holds it open. A call the
     log does not hold is not seen, and the detail says so."""
 
@@ -82,8 +82,8 @@ class TimeCheck(TemplateCheck):
     # 1.5.0: a call whose stated length no call between the two sides in the window has fails
     # (policy P1, Arsh, 2026-12-09). A call log read only in part with no app named, and the
     # phone's own owner with that phone (one side, not two) keep it open (Claude review 2 on
-    # #304). A call that may fit, between one party and a number tied to no one, keeps it open
-    # when the other party is a person (Arsh, 2026-12-21; Claude duet on #304).
+    # #304). A call with a number tied to no one keeps it open unless a closed list of reasons
+    # dismisses it (Arsh, 2026-12-21; Claude duet and overseer ruling on #304).
     version = "1.5.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -235,10 +235,10 @@ class TimeCheck(TemplateCheck):
                 data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
             )
             if failed is not None:
-                lines, ids = failed
+                outcome, lines, ids = failed
                 return self.done(
                     assumption_id,
-                    CheckOutcome.FAIL,
+                    outcome,
                     searched,
                     sentences(lines, notes),
                     ids,
@@ -324,13 +324,13 @@ class TimeCheck(TemplateCheck):
         party_ids: list[set[str]],
         sources: list[str],
         owner_note: str,
-    ) -> tuple[list[str], list[str]] | None:
-        """The lines and record ids of a fail when every call between the two sides in the
+    ) -> tuple[CheckOutcome, list[str], list[str]] | None:
+        """The outcome, lines and record ids of a fail when every call between the two sides in the
         window has a recorded length outside `length` (policy P1), else None. Any call that may
         be the claim's call and whose length is unknown or fits keeps it open: one between them
-        with no usable time, one with a party on it that names no other side, one on the
-        phone that names no side at all, and one between a party and a number tied to no one
-        when the other party is a person."""
+        with no usable time, one with a party on it that names no other side, and one on the
+        phone that names no side at all. A call with a number tied to no one that no listed
+        reason dismisses (`_untied_calls`) keeps it open too, and is named (INCONCLUSIVE)."""
         window = p.window
         if window is None:
             return None
@@ -400,17 +400,31 @@ class TimeCheck(TemplateCheck):
             and (r.ts_utc is None or in_window(r.ts_utc, window))
             and may_be_it(r)
         ]
-        # A call of a length that may fit, in the window, between one party who is a person and
-        # a number no confirmed link or stipulation ties to anyone: that number is "a side that
-        # cannot be placed" (signed P1), since it may be the other person's, so the claim stays
-        # open for the examiner (Arsh, 2026-12-21, "Keep it open (Unproven)"; Claude duet on
-        # #304). A party the claim gives as a number or handle is that account only, so another
-        # number is not it.
-        untied = _calls_to_untied(
-            data, p, pool, between, party_ids, window, may_be_it, sources, apps
-        )
-        if unplaced or sideless or untied:
+        # A call with a number no confirmed link or stipulation ties to anyone is "a side that
+        # cannot be placed" (signed P1): it may be a party's, so the claim stays open for the
+        # examiner unless a listed reason shows it is not the claim's call (Arsh, 2026-12-21,
+        # "Keep it open (Unproven)"; overseer ruling on #304: one closed list, not row shapes).
+        untied = [
+            r
+            for r, why in _untied_calls(data, p, between, party_ids, window, length, sources, apps)
+            if why is None
+        ]
+        if unplaced or sideless:
             return None
+        if untied:
+            # the guard: a row no listed reason dismisses keeps it open, and is named
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "A call with a number no confirmed link or stipulation ties to anyone may be "
+                    "the claim's call: "
+                    + "; ".join(
+                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in untied
+                    ),
+                ],
+                [r.id for r in untied],
+            )
         lines = [
             owner_note,
             f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
@@ -423,145 +437,105 @@ class TimeCheck(TemplateCheck):
                 if data.sources[sid].fidelity is not Fidelity.FULL_EXTRACTION
             ),
         ]
-        return lines, [r.id for r in timed]
+        return CheckOutcome.FAIL, lines, [r.id for r in timed]
 
 
-def _tied_keys(data: CaseData) -> set[Key]:
-    """The keys of every account a confirmed device_owner stipulation or a confirmed identity
-    link ties to a person (`person_party`)."""
-    owned = {device for _stip, device, _pid, status in data.stipulations if status == "confirmed"}
-    linked = {account for _link, account, _pid in data.links}
-    return {a.key for a in data.accounts.values() if a.device_id in owned or a.id in linked}
-
-
-def _calls_to_untied(
-    data: CaseData,
-    p: AssumptionParams,
-    pool: list[Row],
-    between: list[Row],
-    party_ids: list[set[str]],
-    window: TimeWindow,
-    may_be_it: Callable[[Row], bool],
-    sources: list[str],
-    apps: set[str],
-) -> list[Row]:
-    """Calls in the window (or with no usable time) that may be the claim's call, with one side
-    and, on the other, only accounts no confirmed link or stipulation ties to anyone, where the
-    party that number may stand for is a person (`parties` lists persons first): that number may
-    be the person's. With two parties, the one side is a party; with one party and the one phone
-    searched, it is that phone's own line (overseer probe on #304). A row that names only the
-    untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows) is a
-    call with that phone's line, and gives what the same call with that line named gives: it
-    counts on a phone whose one confirmed device_owner is a party or that holds an account of a
-    party, or on the one phone searched (Claude duet and overseer probe on #304)."""
-    tied = _tied_keys(data)
-    persons = len(p.person_ids)
-    placed = {r.id for r in between}
-
-    def untied(account_ids: Iterable[str]) -> bool:
-        ids = list(account_ids)
-        return bool(ids) and all(
-            (acc := data.accounts.get(aid)) is None or acc.key not in tied for aid in ids
-        )
-
-    def open_calls(rows: list[Row]) -> list[Row]:
-        # a row logged as neither way may be the claim's call whatever its length, here as in
-        # `may_be_it` (overseer probe on #304)
-        odd = _not_connected(data, rows)
-        return [
-            r
-            for r in rows
-            if r.kind == "call"
-            and r.id not in placed
-            and (r.ts_utc is None or in_window(r.ts_utc, window))
-            and (may_be_it(r) or r.id in odd)
-        ]
-
-    def whole(rows: list[Row]) -> list[Row]:
-        return [r for r in rows if not incomplete(r)]
-
-    # rows naming one untied account only, the phone's own side blank, with the phone they are on
-    everyone = set().union(*party_ids) if party_ids else set()
-    blank = [
-        (r, device)
-        for r, device in _calls_naming_one_side(data, sources, apps)
-        if not r.accounts & everyone and untied(r.accounts)
-    ]
-    held = {r.id for r in open_calls([r for r, _device in blank])}
-
-    def one_side_untied(r: Row, side: set[str]) -> bool:
-        return bool(
-            (r.sender in side and untied(r.recipients))
-            or (set(r.recipients) & side and untied([r.sender] if r.sender else []))
-        )
-
-    if len(party_ids) == 1:
-        if persons != 1 or len(p.device_ids) != 1:
-            return []  # a party given as a number or handle is that account only
-        own = {a.id for a in data.accounts.values() if a.device_id in set(p.device_ids)}
-        line = [
-            r
-            for r in calls_for_accounts(data, own)
-            if r.source_id in sources and (not apps or r.app.strip().lower() in apps)
-        ]
-        searched = set(p.device_ids)
-        return [r for r in open_calls(whole(line)) if one_side_untied(r, own)] + [
-            r for r, device in blank if r.id in held and device in searched
-        ]
-    if len(party_ids) != 2:
-        return []
-    out = []
-    for r in open_calls(whole(pool)):
-        for i, mine in enumerate(party_ids):
-            if 1 - i >= persons:
-                continue  # the other party is given as an account: another number is not it
-            if one_side_untied(r, mine):
-                out.append(r)
-                break
-    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
-    for r, device in blank:
-        # The blank side is the phone's own line, so the row gives what the same call with that
-        # line named gives: the phone's side is the party its one confirmed device_owner makes
-        # it, or the party holding an account on the phone (a party given as the phone's own
-        # number; overseer probe M12 on #304). The other party, whom the number may be, must be
-        # a person.
-        line = {a.id for a in data.accounts.values() if device and a.device_id == device}
-        at = {i for i, ids in enumerate(party_ids) if ids & line}
-        if (owner_at := phone_side(data, device, pids)) is not None:
-            at.add(owner_at)
-        if r.id in held and len(at) == 1 and 1 - min(at) < persons:
-            out.append(r)
+def _tied_people(data: CaseData) -> dict[Key, set[str]]:
+    """The persons each tied account key belongs to, by a confirmed device_owner stipulation
+    (every account on the device) or a confirmed identity link (`person_party`)."""
+    owners: dict[str, set[str]] = {}
+    for _stip, device, pid, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device, set()).add(pid)
+    out: dict[Key, set[str]] = {}
+    for a in data.accounts.values():
+        if a.device_id in owners:
+            out.setdefault(a.key, set()).update(owners[a.device_id])
+    for _link, account, pid in data.links:
+        if (acc := data.accounts.get(account)) is not None:
+            out.setdefault(acc.key, set()).add(pid)
     return out
 
 
-def _calls_naming_one_side(
-    data: CaseData, sources: list[str], apps: set[str]
+def _untied_calls(
+    data: CaseData,
+    p: AssumptionParams,
+    between: list[Row],
+    party_ids: list[set[str]],
+    window: TimeWindow,
+    length: tuple[int, int],
+    sources: list[str],
+    apps: set[str],
 ) -> list[tuple[Row, str | None]]:
-    """Every call on the sources (on the named apps, if any) that names an account on one side
-    only and leaves the other blank, with the device it is on."""
-    one_side = dict(
-        data.conn.execute(
-            "SELECT id, device_id FROM calls"
-            " WHERE (from_account_id IS NULL) != (to_account_id IS NULL)"
-            " AND source_id IN (SELECT value FROM json_each(?))",
-            (json.dumps(sorted(sources)),),
-        )
-    )
-    if not one_side:
-        return []
-    named = {
-        a
-        for (a,) in data.conn.execute(
-            "SELECT COALESCE(from_account_id, to_account_id) FROM calls"
-            " WHERE id IN (SELECT value FROM json_each(?))",
-            (json.dumps(sorted(one_side)),),
-        )
-    }
-    return [
-        (r, one_side[r.id])
-        for r in calls_for_accounts(data, named)
-        if r.id in one_side and (not apps or r.app.strip().lower() in apps)
+    """Every call row on the searched sources and apps, not already between the two sides,
+    that names an account no confirmed link or stipulation ties to anyone (an untied number),
+    with the reason it is not the claim's call, or None when it may be: that number may be a
+    party's, so the row keeps a length open (signed P1, "a side that cannot be placed"; Arsh,
+    2026-12-21, "Keep it open (Unproven)"). The reasons form a closed list; any row they do not
+    dismiss holds (overseer ruling on #304, 2026-12-21):
+    (a) dated outside the window;
+    (b) logged as incoming or outgoing with a stored length that does not fit;
+    (c) a named side, not a party's own account (nor, with one party, a line of the phone
+        searched), is tied to a person who is not a party;
+    (d) no party the number could be is a person: a party given as a number or handle is that
+        account only, and with one party the row must be on the one phone searched.
+    A blank side may be any line on the row's phone: a party who is a person, or a party given
+    as an account the phone holds."""
+    tied = _tied_people(data)
+    people = set(p.person_ids)
+    persons = len(p.person_ids)
+    lo, hi = length
+    everyone = set().union(*party_ids) if party_ids else set()
+    one_party = len(party_ids) == 1
+    phone = set(p.device_ids) if one_party and len(p.device_ids) == 1 else set()
+    lines = {a.id for a in data.accounts.values() if a.device_id in phone}
+    mine = everyone | lines  # the claim's own sides, never a reason to dismiss
+    untied = {a.id for a in data.accounts.values() if a.key not in tied and a.id not in mine}
+    placed = {r.id for r in between}
+    rows = [
+        r
+        for r in calls_for_accounts(data, untied)
+        if r.id not in placed
+        and r.source_id in sources
+        and (not apps or r.app.strip().lower() in apps)
     ]
+    devices = call_devices(data, [r.id for r in rows])
+    on_phone: dict[str | None, set[str]] = {}
+    for a in data.accounts.values():
+        on_phone.setdefault(a.device_id, set()).add(a.id)
+    connected = {r.id for r in rows} - _not_connected(data, rows)
+
+    def may_be(side: str | None, y: int, device: str | None) -> bool:
+        """Whether one side of the row (an account, or None for a blank side) may be party y."""
+        if side is None:  # any line on the row's phone
+            return y < persons or bool(device and party_ids[y] & on_phone.get(device, set()))
+        return side in party_ids[y] or (side in untied and y < persons)
+
+    def reason(r: Row) -> str | None:
+        if r.ts_utc is not None and not in_window(r.ts_utc, window):
+            return "outside the window"
+        if r.id in connected and r.duration_s is not None and not lo <= r.duration_s <= hi:
+            return f"connected, {r.duration_s} s"
+        for side in r.accounts - mine:
+            acc = data.accounts.get(side)
+            if acc is not None and (who := tied.get(acc.key)) and not who <= people:
+                return f"{side} is tied to {', '.join(sorted(who - people))}"
+        if one_party:
+            # the other side is the phone searched, and a row on its log is a call with it
+            return None if persons == 1 and devices.get(r.id) in phone else "not this phone's"
+        if len(party_ids) != 2:
+            return "no two sides"
+        device = devices.get(r.id)
+        sides: list[str | None] = [r.sender, *(r.recipients or (None,))]
+        for i, u in enumerate(sides):
+            if u is None or u not in untied:
+                continue
+            for x in range(persons):  # the untied number is person party x
+                if any(may_be(v, 1 - x, device) for j, v in enumerate(sides) if j != i):
+                    return None
+        return "no party it may be is a person"
+
+    return [(r, reason(r)) for r in rows]
 
 
 def _calls_with_one_side(

@@ -1860,3 +1860,102 @@ def test_a_blank_side_untied_row_gives_what_its_named_twin_gives(parties, incomi
     assert outcomes[0] is outcomes[1], outcomes
     held = parties.get("account_ids") != ["a:p1:b"]
     assert outcomes[1] is (CheckOutcome.INCONCLUSIVE if held else CheckOutcome.FAIL)
+
+
+# The untied-number class as one grid (overseer ruling on #304, 2026-12-21): how the row is
+# stored x how the parties are given x the phone x the row. Every judged cell holds and gives
+# what its named twin gives; the same cell with the number tied to a third person, connected at
+# another length, or a day later fails. A cell whose baseline does not fail is not judged.
+def _grid_link(conn: sqlite3.Connection, account: str, person: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO persons VALUES (?, 'x', 'expert:test')", (person,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'x',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (f"link:{account}:{person}", account, person),
+    )
+
+
+def _grid_phone(kind: str) -> tuple[sqlite3.Connection, str]:
+    """A phone variant and the own line its named rows use."""
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    line = "a:p1:own"
+    if kind in ("shared", "no_stip_shared"):  # the phone also holds a line of Bee's
+        conn.execute("INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', 'dev:p1', 'WhatsApp',"
+                     " '+15550000009', NULL)")  # fmt: skip
+        _grid_link(conn, "a:p1:wa", B)
+    if kind in ("no_stip", "no_stip_shared"):  # no owner stipulation; Ay's line is linked
+        conn.execute("DELETE FROM stipulations WHERE subject_id = 'dev:p1'")
+        _grid_link(conn, "a:p1:own", A)
+    if kind == "own2":  # a second own line on the phone
+        conn.execute("INSERT INTO accounts VALUES ('a:p1:own2', 'p1', 'x', 'dev:p1', 'SMS',"
+                     " '+15550000008', NULL)")  # fmt: skip
+        line = "a:p1:own2"
+    return conn, line
+
+
+_GRID_PARTIES = {
+    "[A,B]": dict(person_ids=[A, B]),
+    "[B,A]": dict(person_ids=[B, A]),
+    "[B]": dict(person_ids=[B]),
+    "[B]+own": dict(person_ids=[B], account_ids=["a:p1:own"]),
+    "[A]": dict(person_ids=[A]),
+}
+_GRID_ROWS = {  # (direction, duration, time)
+    "fits": ("connected", 30, "2026-03-10T15:02:00Z"),
+    "missed": ("missed", 66, "2026-03-10T15:02:00Z"),
+    "unknown": ("unknown", 66, "2026-03-10T15:02:00Z"),
+    "no length": ("connected", None, "2026-03-10T15:02:00Z"),
+    "no time": ("connected", 30, None),
+}
+_GRID_CONTROLS = {
+    "third person": ("connected", 30, "2026-03-10T15:02:00Z"),
+    "66 s": ("connected", 66, "2026-03-10T15:02:00Z"),
+    "next day": ("connected", 30, "2026-03-11T15:02:00Z"),
+}
+
+
+def _grid_cell(phone: str, parties: str, storage: str, row: tuple, third: bool = False,
+               line: str | None = None):  # fmt: skip
+    conn, own_line = _grid_phone(phone)
+    line = line or own_line
+    common = dict(device_ids=["dev:p1"], **_GRID_PARTIES[parties], **_P1_20_40)
+    if check(conn, "record_time", **common).outcome is not CheckOutcome.FAIL:
+        return None  # not judged
+    direction, dur, ts = row
+    incoming = storage != "blank to"
+    own = line if storage == "named" else None
+    frm, to = ("a:p1:c", own) if incoming else (own, "a:p1:c")
+    if direction == "connected":
+        direction = "incoming" if incoming else "outgoing"
+    _untied_call(conn, frm, to, ts, dur, direction)
+    if third:
+        _grid_link(conn, "a:p1:c", "person:c")
+    return check(conn, "record_time", **common).outcome
+
+
+def test_the_untied_number_grid_holds_every_cell_and_its_controls_fail() -> None:
+    phones = ("plain", "shared", "no_stip", "no_stip_shared", "own2")
+    bad, judged = [], 0
+    for phone in phones:
+        for parties in _GRID_PARTIES:
+            for name, row in _GRID_ROWS.items():
+                got = {s: _grid_cell(phone, parties, s, row) for s in ("blank from", "blank to")}
+                # a blank side may be any line on the phone, so it gives what one of its named
+                # twins gives (the second own line, or the first)
+                twins = [_grid_cell(phone, parties, "named", row, line=x)
+                         for x in ("a:p1:own2", "a:p1:own")[phone != "own2" :]]  # fmt: skip
+                got["named"] = (
+                    CheckOutcome.INCONCLUSIVE if CheckOutcome.INCONCLUSIVE in twins else twins[0]
+                )
+                if None in got.values():
+                    continue
+                judged += 1
+                if set(got.values()) != {CheckOutcome.INCONCLUSIVE}:
+                    bad.append((phone, parties, name, got))
+            for name, row in _GRID_CONTROLS.items():
+                for storage in ("named", "blank from", "blank to"):
+                    got = _grid_cell(phone, parties, storage, row, third=name == "third person")
+                    if got is not None and got is not CheckOutcome.FAIL:
+                        bad.append((phone, parties, name, storage, got))
+    assert not bad, bad
+    assert judged == 90, judged  # the grid did run
