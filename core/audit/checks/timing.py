@@ -33,6 +33,7 @@ from core.audit.checks._common import (
     owners_calls,
     owners_messages,
     parties,
+    phone_side,
     sentence_aligned,
     sentences,
     window_str,
@@ -448,7 +449,10 @@ def _calls_to_untied(
     and, on the other, only accounts no confirmed link or stipulation ties to anyone, where the
     party that number may stand for is a person (`parties` lists persons first): that number may
     be the person's. With two parties, the one side is a party; with one party and the one phone
-    searched, it is that phone's own line (overseer probe on #304)."""
+    searched, it is that phone's own line (overseer probe on #304). A row that names only the
+    untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows) is a
+    call with that phone's line: it counts on a phone whose one confirmed device_owner is a
+    party, or on the one phone searched (Claude duet on #304)."""
     tied = _tied_keys(data)
     persons = len(p.person_ids)
     placed = {r.id for r in between}
@@ -468,10 +472,21 @@ def _calls_to_untied(
             for r in rows
             if r.kind == "call"
             and r.id not in placed
-            and not incomplete(r)
             and (r.ts_utc is None or in_window(r.ts_utc, window))
             and (may_be_it(r) or r.id in odd)
         ]
+
+    def whole(rows: list[Row]) -> list[Row]:
+        return [r for r in rows if not incomplete(r)]
+
+    # rows naming one untied account only, the phone's own side blank, with the phone they are on
+    everyone = set().union(*party_ids) if party_ids else set()
+    blank = [
+        (r, device)
+        for r, device in _calls_naming_one_side(data, sources, apps)
+        if not r.accounts & everyone and untied(r.accounts)
+    ]
+    held = {r.id for r in open_calls([r for r, _device in blank])}
 
     def one_side_untied(r: Row, side: set[str]) -> bool:
         return bool(
@@ -488,18 +503,57 @@ def _calls_to_untied(
             for r in calls_for_accounts(data, own)
             if r.source_id in sources and (not apps or r.app.strip().lower() in apps)
         ]
-        return [r for r in open_calls(line) if one_side_untied(r, own)]
+        searched = set(p.device_ids)
+        return [r for r in open_calls(whole(line)) if one_side_untied(r, own)] + [
+            r for r, device in blank if r.id in held and device in searched
+        ]
     if len(party_ids) != 2:
         return []
     out = []
-    for r in open_calls(pool):
+    for r in open_calls(whole(pool)):
         for i, mine in enumerate(party_ids):
             if 1 - i >= persons:
                 continue  # the other party is given as an account: another number is not it
             if one_side_untied(r, mine):
                 out.append(r)
                 break
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    for r, device in blank:
+        owner_at = phone_side(data, device, pids)
+        # the phone's owner is one party and the other, whom the number may be, is a person
+        if r.id in held and owner_at is not None and 1 - owner_at < persons:
+            out.append(r)
     return out
+
+
+def _calls_naming_one_side(
+    data: CaseData, sources: list[str], apps: set[str]
+) -> list[tuple[Row, str | None]]:
+    """Every call on the sources (on the named apps, if any) that names an account on one side
+    only and leaves the other blank, with the device it is on."""
+    one_side = dict(
+        data.conn.execute(
+            "SELECT id, device_id FROM calls"
+            " WHERE (from_account_id IS NULL) != (to_account_id IS NULL)"
+            " AND source_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(sources)),),
+        )
+    )
+    if not one_side:
+        return []
+    named = {
+        a
+        for (a,) in data.conn.execute(
+            "SELECT COALESCE(from_account_id, to_account_id) FROM calls"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(one_side)),),
+        )
+    }
+    return [
+        (r, one_side[r.id])
+        for r in calls_for_accounts(data, named)
+        if r.id in one_side and (not apps or r.app.strip().lower() in apps)
+    ]
 
 
 def _calls_with_one_side(

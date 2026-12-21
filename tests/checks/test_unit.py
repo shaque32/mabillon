@@ -1504,8 +1504,17 @@ def test_one_party_a_withheld_call_on_the_phone_keeps_a_length_open() -> None:
     _side_call(conn, "call:p1:w", None, "a:p1:own", "2026-03-10T15:03:00Z", 240)
     r = check(conn, "record_time", **one)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
-    # one naming only someone else's number is a call with them, not a withheld one
+    # one naming only someone else's number is a call with them, not a withheld one: with Cee's
+    # number tied to no one it may still be Bee's (Claude duet on #304), so it holds
     conn.execute("UPDATE calls SET to_account_id = 'a:p1:c' WHERE id = 'call:p1:w'")
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # tied to a third person, it is that person's call
+    conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+        " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+    )
     r = check(conn, "record_time", **one)
     assert r.outcome is CheckOutcome.FAIL, r.detail
 
@@ -1756,4 +1765,67 @@ def test_one_party_and_the_phone_an_untied_call_that_cannot_be_the_claims_never_
             " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
         )
     r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# A call row that names only the untied number and leaves the phone's own side blank (iOS, UFDR
+# and some LEAPP rows store calls so) is a call with that phone's line too: on a phone whose one
+# confirmed device_owner is a person party, or on the one phone searched, it keeps a length open
+# the same way (Claude duet on #304).
+def _blank_side_base() -> sqlite3.Connection:
+    conn = build()
+    _side_call(conn, "call:p1:b", "a:p1:b", None, "2026-03-10T15:00:00Z", 0)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:b'")
+    return conn
+
+
+_BLANK_SIDE = [
+    ("a:p1:c", None, 30, "incoming"),
+    (None, "a:p1:c", 30, "outgoing"),
+    ("a:p1:c", None, 66, "missed"),  # logged as neither way: held whatever its length
+]
+
+
+@pytest.mark.parametrize(("frm", "to", "dur", "direction"), _BLANK_SIDE)
+@pytest.mark.parametrize("people", [[A, B], [B]])
+def test_a_call_naming_only_an_untied_number_with_the_phones_side_blank_keeps_a_length_open(
+    people, frm, to, dur, direction
+) -> None:
+    conn = _blank_side_base()
+    common = dict(person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", dur, direction)
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize("people", [[A, B], [B]])
+@pytest.mark.parametrize(
+    ("ts", "dur", "linked"),
+    [
+        ("2026-03-10T15:02:00Z", 30, True),  # a confirmed link ties the number to a third person
+        ("2026-03-10T15:02:00Z", 66, False),  # connected, another known length
+        ("2026-03-11T15:02:00Z", 30, False),  # outside the window
+    ],
+)
+def test_a_blank_side_call_with_a_number_that_cannot_be_the_claims_never_holds(
+    people, ts, dur, linked
+) -> None:
+    conn = _blank_side_base()
+    _untied_call(conn, "a:p1:c", None, ts, dur, "incoming")
+    if linked:
+        conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+            " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+        )
+    r = check(conn, "record_time", person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_blank_side_untied_call_is_not_a_party_the_claim_gives_as_a_number() -> None:
+    conn = _blank_side_base()
+    _untied_call(conn, "a:p1:c", None, "2026-03-10T15:02:00Z", 30, "incoming")
+    r = check(conn, "record_time", person_ids=[A], account_ids=["a:p1:b"], device_ids=["dev:p1"],
+              **_P1_20_40)  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
