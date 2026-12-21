@@ -6,7 +6,7 @@
   other dropdown keeps its list but is drawn like the app's fields with the app's chevron; the
   open list stays the system's own, since the page runs no script. Field names and values are
   unchanged.
-- Where: PR #358
+- Where: main (#358, merged 2026-12-21)
 - Verified: tests/test_pickers.py (new), test_design_system, flags, review screen, identity,
   restore and setup page tests pass locally; Chromium screenshots at 1440 and 390 px. Safari
   not run locally (Mac CI walk).
