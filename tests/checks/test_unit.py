@@ -1703,3 +1703,46 @@ def test_another_number_is_not_a_party_the_claim_gives_as_a_number() -> None:
     r = check(conn, "record_time", person_ids=[A], account_ids=["a:p1:b"], device_ids=["dev:p1"],
               **_P1_20_40)  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# One person and the one phone searched ("the FIRST PHONE called Bee for about half a minute"):
+# a call between the phone's own line and a number tied to no one may be Bee's too (overseer
+# probe on #304).
+_ONE_UNTIED = dict(device_ids=["dev:p1"], **_P1_20_40)
+
+
+@pytest.mark.parametrize(
+    ("frm", "to"), [("a:p1:own", "a:p1:c"), ("a:p1:c", "a:p1:own")]
+)  # fmt: skip
+def test_one_party_and_the_phone_a_call_with_an_untied_number_keeps_a_length_open(frm, to):
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [300])
+    assert check(conn, "record_time", person_ids=[B], **_ONE_UNTIED).outcome is CheckOutcome.FAIL
+    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", 30)
+    r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # Bee given as her number is that account only: another number is not it.
+    r = check(conn, "record_time", account_ids=["a:p1:b"], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+@pytest.mark.parametrize(
+    ("ts", "dur", "linked"),
+    [
+        ("2026-03-10T15:02:00Z", 66, False),  # connected, another known length
+        ("2026-03-11T15:02:00Z", 30, False),  # outside the window
+        ("2026-03-10T15:02:00Z", 30, True),  # a confirmed link ties the number to a third person
+    ],
+)
+def test_one_party_and_the_phone_an_untied_call_that_cannot_be_the_claims_never_holds(
+    ts, dur, linked
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [300])
+    _untied_call(conn, "a:p1:own", "a:p1:c", ts, dur)
+    if linked:
+        conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+            " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+        )
+    r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.FAIL, r.detail

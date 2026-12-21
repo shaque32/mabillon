@@ -26,8 +26,10 @@
   between one party and a number no confirmed link or stipulation ties to anyone also keeps it
   open when the other party is a person: that number is "a side that cannot be placed" and may
   be the other person's (Arsh, 2026-12-21, "Keep it open (Unproven)", on the Claude duet's
-  review of 5e89159). A party the claim gives as a number or handle is that account only, so a
-  call with another number still lets the fail stand.
+  review of 5e89159). With one person and the one phone searched, so does such a call between
+  that phone's own line and a number tied to no one (overseer probe on #304). A party the claim
+  gives as a number or handle is that account only, so a call with another number still lets
+  the fail stand.
   Assumption filler 24 to 25 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
@@ -50,7 +52,7 @@
   fit holds it open on either side, with or without a stored length, logged either way or as
   neither, while one of another known length, one outside the window, one with a number a
   confirmed link ties to a third person, and one beside a party given as a number do not; a
-  proposed link places nothing) and
+  proposed link places nothing; the same with one person and the phone's own line) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
   call the phone placed never carries the claim). Case01 C09's "about ten minutes" row now fails (was

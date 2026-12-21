@@ -405,10 +405,8 @@ class TimeCheck(TemplateCheck):
         # open for the examiner (Arsh, 2026-12-21, "Keep it open (Unproven)"; Claude duet on
         # #304). A party the claim gives as a number or handle is that account only, so another
         # number is not it.
-        untied = (
-            _calls_to_untied(data, p, pool, between, party_ids, window, may_be_it)
-            if len(party_ids) == 2
-            else []
+        untied = _calls_to_untied(
+            data, p, pool, between, party_ids, window, may_be_it, sources, apps
         )
         if unplaced or sideless or untied:
             return None
@@ -443,11 +441,14 @@ def _calls_to_untied(
     party_ids: list[set[str]],
     window: TimeWindow,
     may_be_it: Callable[[Row], bool],
+    sources: list[str],
+    apps: set[str],
 ) -> list[Row]:
-    """Calls in the window (or with no usable time) that may be the claim's call, with one
-    party on one side and, on the other, only accounts no confirmed link or stipulation ties to
-    anyone, where the other party is a person (`parties` lists persons first): that number may
-    be the other person's."""
+    """Calls in the window (or with no usable time) that may be the claim's call, with one side
+    and, on the other, only accounts no confirmed link or stipulation ties to anyone, where the
+    party that number may stand for is a person (`parties` lists persons first): that number may
+    be the person's. With two parties, the one side is a party; with one party and the one phone
+    searched, it is that phone's own line (overseer probe on #304)."""
     tied = _tied_keys(data)
     persons = len(p.person_ids)
     placed = {r.id for r in between}
@@ -458,19 +459,41 @@ def _calls_to_untied(
             (acc := data.accounts.get(aid)) is None or acc.key not in tied for aid in ids
         )
 
+    def open_call(r: Row) -> bool:
+        return (
+            r.kind == "call"
+            and r.id not in placed
+            and not incomplete(r)
+            and (r.ts_utc is None or in_window(r.ts_utc, window))
+            and may_be_it(r)
+        )
+
+    def one_side_untied(r: Row, side: set[str]) -> bool:
+        return bool(
+            (r.sender in side and untied(r.recipients))
+            or (set(r.recipients) & side and untied([r.sender] if r.sender else []))
+        )
+
+    if len(party_ids) == 1:
+        if persons != 1 or len(p.device_ids) != 1:
+            return []  # a party given as a number or handle is that account only
+        own = {a.id for a in data.accounts.values() if a.device_id in set(p.device_ids)}
+        line = [
+            r
+            for r in calls_for_accounts(data, own)
+            if r.source_id in sources and (not apps or r.app.strip().lower() in apps)
+        ]
+        return [r for r in line if open_call(r) and one_side_untied(r, own)]
+    if len(party_ids) != 2:
+        return []
     out = []
     for r in pool:
-        if r.kind != "call" or r.id in placed or incomplete(r):
-            continue
-        if not (r.ts_utc is None or in_window(r.ts_utc, window)) or not may_be_it(r):
+        if not open_call(r):
             continue
         for i, mine in enumerate(party_ids):
-            other = 1 - i
-            if other >= persons:
+            if 1 - i >= persons:
                 continue  # the other party is given as an account: another number is not it
-            if (r.sender in mine and untied(r.recipients)) or (
-                set(r.recipients) & mine and untied([r.sender] if r.sender else [])
-            ):
+            if one_side_untied(r, mine):
                 out.append(r)
                 break
     return out
