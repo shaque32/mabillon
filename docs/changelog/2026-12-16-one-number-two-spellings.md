@@ -59,15 +59,16 @@
     phone's own side was missing. The row is now `incomplete`: absence and count hold it open,
     and the time check cannot fail on it. A note to self (one account on both sides) is left as
     written. Finding F2 changes no check outcome and is not guarded.
-  - Check versions (re-synced on main after #312, 2026-12-20): absence 1.2.1 to 1.3.0, caller
-    1.0.1 to 1.1.0, count 1.5.1 to 1.6.0, sender 1.3.0 to 1.4.0, time 1.4.0 to 1.5.0, weekday
+  - Check versions (re-synced on main after #304, 2026-12-21): absence 1.2.1 to 1.3.0, caller
+    1.0.1 to 1.1.0, count 1.5.1 to 1.6.0, sender 1.3.0 to 1.4.0, time 1.5.0 to 1.6.0, weekday
     1.1.1 to 1.2.0. The number-forms hold stands beside #308's sideless-call hold in absence
     and count, and the time check reads the unfolded spellings over the rows before its party
-    filter (main moved that filter above it, #307). A sideless-call test's other party
+    filter (main moved that filter above it, #307), beside #304's untied-number and
+    not-connected holds. A sideless-call test's other party
     (tests/checks/test_sideless_calls.py) now writes a number no call names: the account it
     took before writes the log's own calls' number, so with the fold those calls are contact
     that day and the absence rightly fails.
-- Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #312; on the v6
+- Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
   - tests/checks/test_number_forms.py (40 tests). 11 fail without the change: each folding

@@ -8,12 +8,20 @@ this check exists to catch.
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
 from core.audit.checks._common import (
     CALL_CHANNEL,
     TEXT_MATCH,
     CaseData,
+    Key,
     Row,
+    _ts,
+    apps_not_read,
+    call_devices,
     calls_for_accounts,
+    calls_with_no_side,
     channel_maybe,
     channel_ok,
     form_accounts,
@@ -21,6 +29,7 @@ from core.audit.checks._common import (
     incomplete,
     involves_all,
     local_str,
+    may_be_between,
     messages_with_text,
     owners_calls,
     owners_messages,
@@ -31,7 +40,7 @@ from core.audit.checks._common import (
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
-from core.contracts import AssumptionParams, CheckOutcome, CheckResult
+from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity, TimeWindow
 
 
 class TimeCheck(TemplateCheck):
@@ -45,7 +54,18 @@ class TimeCheck(TemplateCheck):
     the phone's owner and that side when the phone's one confirmed device_owner stipulation
     makes one of the two parties its owner, as the caller check reads it. A received message
     that stores no receiver (LEAPP's received SMS and MMS) is to the phone's owner on the
-    same terms."""
+    same terms.
+
+    A call with a stated length (or "answered", at least one second) fails when every call
+    between the two sides (two parties, or one party and the one phone searched) in the window
+    has a recorded length outside it (policy P1, Arsh, 2026-12-09). A call between them with no
+    length or no usable time, a call with a party on it that names no other side, and a call
+    on the phone that names no side at all keep it open when its length is unknown or inside
+    the range. So does any call with a number no confirmed link or stipulation ties to anyone,
+    unless a closed list of reasons shows it is not the claim's call (`_untied_calls`; Arsh,
+    2026-12-21); the detail names the calls that hold it. A call
+    logged as neither incoming nor outgoing never passes a length; it holds it open. A call the
+    log does not hold is not seen, and the detail says so."""
 
     name = "time"
     # 1.0.2: a call is on the app named beside "call". 1.0.3: the text match folds (TEXT_MATCH).
@@ -60,10 +80,15 @@ class TimeCheck(TemplateCheck):
     # 1.4.0: a received LEAPP phone message that stores no receiver is read as to the phone's
     # owner (`owners_messages`), and a row already placed between the parties is judged by its
     # own time, never held open as unplaced (#307).
-    # 1.5.0: one North American number written two ways on phone apps is one party's
+    # 1.5.0: a call whose stated length no call between the two sides in the window has fails
+    # (policy P1, Arsh, 2026-12-09). A call log read only in part with no app named, and the
+    # phone's own owner with that phone (one side, not two) keep it open (Claude review 2 on
+    # #304). A call with a number tied to no one keeps it open unless a closed list of reasons
+    # dismisses it (Arsh, 2026-12-21; Claude duet and overseer ruling on #304).
+    # 1.6.0: one North American number written two ways on phone apps is one party's
     # (`number_of`, `_fold_numbers`); a recipient that writes the sender's own number is
     # no receiver (`_receivers`, import check 2026-12-16 F1).
-    version = "1.5.0"
+    version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -72,17 +97,15 @@ class TimeCheck(TemplateCheck):
         found = parties(data, p)
         party_ids = [data.account_ids(x.keys) for x in found]
         by_text = bool(p.quoted_text)
+        length = None if by_text else p.duration_s
         if by_text:
             rows = messages_with_text(data, p.quoted_text or "")
             what = f"messages containing {p.quoted_text!r} ({TEXT_MATCH})"
         else:
             rows = calls_for_accounts(data, set().union(*party_ids))
             what = "calls"
-            if p.duration_s is not None:
-                lo, hi = p.duration_s
-                # A call with no recorded duration never matches a stated duration.
-                rows = [r for r in rows if r.duration_s is not None and lo <= r.duration_s <= hi]
-                what += f" lasting {lo} to {hi} s"
+            if length is not None:
+                what += f" lasting {length[0]} to {length[1]} s"
         if found:
             what += " between " + " and ".join(x.describe() for x in found)
         apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
@@ -157,6 +180,7 @@ class TimeCheck(TemplateCheck):
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
+            and (length is None or _fits(r, length))
         ]
         # A message with the words on an account that may write a party's number in a
         # spelling the checks do not fold (`other_forms`) may be the one described too, so it
@@ -164,13 +188,74 @@ class TimeCheck(TemplateCheck):
         # words before the party filter, as such an account is no party's.
         if by_text and found:
             forms = form_accounts(data, found, party_ids)
-            held = {r.id for r in unplaced}
-            unplaced += [r for r in rows_before if r.accounts & forms and r.id not in held]
+            seen = {r.id for r in unplaced}
+            unplaced += [r for r in rows_before if r.accounts & forms and r.id not in seen]
+        pool = rows_before
+        between = rows
+        held: list[Row] = []
+        if length is not None:
+            # A call with no recorded duration never matches a stated duration.
+            rows = [r for r in rows if _fits(r, length)]
+            # A call the phone logged as neither incoming nor outgoing (missed, or direction
+            # unknown, as an Android voicemail row imports) may hold a recording's length, not
+            # the call's: it never passes a stated length or "answered", and it holds the
+            # check open (overseer, 2026-12-15; until call kinds mark voicemail).
+            odd = _not_connected(data, rows)
+            # only one that may be the claim's call holds it (Claude review on #304)
+            held = [
+                r
+                for r in rows
+                if r.id in odd and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+            ]
+            rows = [r for r in rows if r.id not in odd]
         # first letter only: str.capitalize() lowercased the claim's quote and the parties
         # (fidelity validation on #287)
         lead = what[:1].upper() + what[1:]
         searched = f"{lead} in {', '.join(sources)}; window {window_str(p.window)}."
         notes = [n for x in found for n in x.notes] + zone_notes(data, p.window, sources)
+        # The two sides: two parties, or one party and the one phone whose log is searched
+        # ("the SECOND PHONE received a call from (919) 205-9852 that lasted about four
+        # minutes"): a call on that phone's log with the number is a call between the two.
+        # A party who holds an account on that phone (its stipulated owner) is that phone's own
+        # side, not the other one: rows naming only the other number are then never seen
+        # (Claude review 2 on #304).
+        own = {a.id for a in data.accounts.values() if a.device_id in set(p.device_ids)}
+        two_sides = len(party_ids) == 2 or (
+            len(party_ids) == 1 and len(p.device_ids) == 1 and not party_ids[0] & own
+        )
+        if not rows and held:
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    [
+                        owner_note,
+                        "Fits the length but logged as neither incoming nor outgoing, so its "
+                        "length may be a voicemail's, not the call's: "
+                        + "; ".join(
+                            f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held
+                        ),
+                    ],
+                    notes,
+                ),
+                [r.id for r in held],
+                sources,
+            )
+        if not rows and length is not None and two_sides:
+            failed = self._wrong_length(
+                data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
+            )
+            if failed is not None:
+                outcome, lines, ids = failed
+                return self.done(
+                    assumption_id,
+                    outcome,
+                    searched,
+                    sentences(lines, notes),
+                    ids,
+                    sources,
+                )
         if not rows:
             return self.done(
                 assumption_id,
@@ -240,3 +325,271 @@ class TimeCheck(TemplateCheck):
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)
+
+    def _wrong_length(
+        self,
+        data: CaseData,
+        p: AssumptionParams,
+        length: tuple[int, int],
+        pool: list[Row],
+        between: list[Row],
+        owner_rows: set[str],
+        party_ids: list[set[str]],
+        sources: list[str],
+        owner_note: str,
+    ) -> tuple[CheckOutcome, list[str], list[str]] | None:
+        """The outcome, lines and record ids of a fail when every call between the two sides in the
+        window has a recorded length outside `length` (policy P1), else None. Any call that may
+        be the claim's call and whose length is unknown or fits keeps it open: one between them
+        with no usable time, one with a party on it that names no other side, and one on the
+        phone that names no side at all. A call with a number tied to no one that no listed
+        reason dismisses (`_untied_calls`) keeps it open too, and is named (INCONCLUSIVE)."""
+        window = p.window
+        if window is None:
+            return None
+        lo, hi = length
+
+        def may_fit(r: Row) -> bool:
+            return r.duration_s is None or lo <= r.duration_s <= hi
+
+        timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
+        if not timed or any(r.duration_s is None for r in timed):
+            return None
+        # A missed or direction-unknown row's length may be a voicemail's, not the call's, so it
+        # never shows the call had another length (Claude review on #304).
+        if _not_connected(data, timed):
+            return None
+        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+        # A source that did not read a named app in full may not hold the claim's call at all
+        # (Claude review on #304). With no app named, the phone's call log is what the claim
+        # is read against, and the detail says which apps the source read only in part.
+        partial = [m for sid in sources if (m := apps_not_read(data, sid, apps))]
+        if apps and partial:
+            return None
+        # With no app named, a source that did not read the phone's call log in full may not
+        # hold the claim's call (Claude review 2 on #304).
+        if not apps and any(apps_not_read(data, sid, {_NATIVE_CALL_LOG}) for sid in sources):
+            return None
+
+        # A missed or direction-unknown row that may be the claim's call holds it open whatever
+        # its length, which may be a voicemail's (Grok round 1 on #304); a connected row of
+        # another length does not.
+        def may_be_it(r: Row) -> bool:
+            return may_fit(r) or r.id in odd
+
+        candidates = [
+            r for r in [*between, *pool, *calls_with_no_side(data, sources)] if r.kind == "call"
+        ]
+        odd = _not_connected(data, candidates)
+        if any(r.ts_utc is None and may_be_it(r) for r in between):
+            return None
+        # With one party every row naming it is already between the two sides.
+        a_ids, b_ids = party_ids if len(party_ids) == 2 else (set(), set())
+        unplaced = [
+            r
+            for r in pool
+            if len(party_ids) == 2
+            and r.id not in owner_rows
+            and incomplete(r)
+            and may_be_between(r, a_ids, b_ids)
+            and (r.ts_utc is None or in_window(r.ts_utc, window))
+            and may_be_it(r)
+        ]
+        # With one party and the phone, a call on the phone's log with one side blank (a
+        # withheld number) may be that party's call (Claude review on #304).
+        one_side = [] if len(party_ids) == 2 else _calls_with_one_side(data, sources)
+        if any(
+            (ts is None or in_window(ts, window))
+            and (dur is None or lo <= dur <= hi or direction not in _CONNECTED)
+            for ts, dur, direction in one_side
+        ):
+            return None
+        # A call another app placed through the phone's call service imports with app
+        # 'unknown' and no sides, so it may be the named app's call (Claude review on #304).
+        sideless = [
+            r
+            for r in calls_with_no_side(data, sources)
+            if (not apps or r.app.strip().lower() in apps | {"unknown"})
+            and (r.ts_utc is None or in_window(r.ts_utc, window))
+            and may_be_it(r)
+        ]
+        # A call with a number no confirmed link or stipulation ties to anyone is "a side that
+        # cannot be placed" (signed P1): it may be a party's, so the claim stays open for the
+        # examiner unless a listed reason shows it is not the claim's call (Arsh, 2026-12-21,
+        # "Keep it open (Unproven)"; overseer ruling on #304: one closed list, not row shapes).
+        untied = [
+            r
+            for r, why in _untied_calls(data, p, between, party_ids, window, length, sources, apps)
+            if why is None
+        ]
+        if unplaced or sideless:
+            return None
+        if untied:
+            # the guard: a row no listed reason dismisses keeps it open, and is named
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "A call with a number no confirmed link or stipulation ties to anyone may be "
+                    "the claim's call: "
+                    + "; ".join(
+                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in untied
+                    ),
+                ],
+                [r.id for r in untied],
+            )
+        lines = [
+            owner_note,
+            f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
+            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
+            "A call the log does not hold is not seen",
+            *partial,
+            *(
+                f"{sid} is a curated report, so it may omit calls"
+                for sid in sources
+                if data.sources[sid].fidelity is not Fidelity.FULL_EXTRACTION
+            ),
+        ]
+        return CheckOutcome.FAIL, lines, [r.id for r in timed]
+
+
+def _tied_people(data: CaseData) -> dict[Key, set[str]]:
+    """The persons each tied account key belongs to, by a confirmed device_owner stipulation
+    (every account on the device) or a confirmed identity link (`person_party`)."""
+    owners: dict[str, set[str]] = {}
+    for _stip, device, pid, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device, set()).add(pid)
+    out: dict[Key, set[str]] = {}
+    for a in data.accounts.values():
+        if a.device_id in owners:
+            out.setdefault(a.key, set()).update(owners[a.device_id])
+    for _link, account, pid in data.links:
+        if (acc := data.accounts.get(account)) is not None:
+            out.setdefault(acc.key, set()).add(pid)
+    return out
+
+
+def _untied_calls(
+    data: CaseData,
+    p: AssumptionParams,
+    between: list[Row],
+    party_ids: list[set[str]],
+    window: TimeWindow,
+    length: tuple[int, int],
+    sources: list[str],
+    apps: set[str],
+) -> list[tuple[Row, str | None]]:
+    """Every call row on the searched sources and apps, not already between the two sides,
+    that names an account no confirmed link or stipulation ties to anyone (an untied number),
+    with the reason it is not the claim's call, or None when it may be: that number may be a
+    party's, so the row keeps a length open (signed P1, "a side that cannot be placed"; Arsh,
+    2026-12-21, "Keep it open (Unproven)"). The reasons form a closed list; any row they do not
+    dismiss holds (overseer ruling on #304, 2026-12-21):
+    (a) dated outside the window;
+    (b) logged as incoming or outgoing with a stored length that does not fit;
+    (c) a named side, not a party's own account (nor, with one party, a line of the phone
+        searched), is tied to a person who is not a party;
+    (d) no party the number could be is a person: a party given as a number or handle is that
+        account only, and with one party the row must be on the one phone searched.
+    A blank side may be any line on the row's phone: a party who is a person, or a party given
+    as an account the phone holds."""
+    tied = _tied_people(data)
+    people = set(p.person_ids)
+    persons = len(p.person_ids)
+    lo, hi = length
+    everyone = set().union(*party_ids) if party_ids else set()
+    one_party = len(party_ids) == 1
+    phone = set(p.device_ids) if one_party and len(p.device_ids) == 1 else set()
+    lines = {a.id for a in data.accounts.values() if a.device_id in phone}
+    mine = everyone | lines  # the claim's own sides, never a reason to dismiss
+    untied = {a.id for a in data.accounts.values() if a.key not in tied and a.id not in mine}
+    placed = {r.id for r in between}
+    rows = [
+        r
+        for r in calls_for_accounts(data, untied)
+        if r.id not in placed
+        and r.source_id in sources
+        and (not apps or r.app.strip().lower() in apps)
+    ]
+    devices = call_devices(data, [r.id for r in rows])
+    on_phone: dict[str | None, set[str]] = {}
+    for a in data.accounts.values():
+        on_phone.setdefault(a.device_id, set()).add(a.id)
+    connected = {r.id for r in rows} - _not_connected(data, rows)
+
+    def may_be(side: str | None, y: int, device: str | None) -> bool:
+        """Whether one side of the row (an account, or None for a blank side) may be party y."""
+        if side is None:  # any line on the row's phone
+            return y < persons or bool(device and party_ids[y] & on_phone.get(device, set()))
+        return side in party_ids[y] or (side in untied and y < persons)
+
+    def reason(r: Row) -> str | None:
+        if r.ts_utc is not None and not in_window(r.ts_utc, window):
+            return "outside the window"
+        if r.id in connected and r.duration_s is not None and not lo <= r.duration_s <= hi:
+            return f"connected, {r.duration_s} s"
+        for side in r.accounts - mine:
+            acc = data.accounts.get(side)
+            if acc is not None and (who := tied.get(acc.key)) and not who <= people:
+                return f"{side} is tied to {', '.join(sorted(who - people))}"
+        if one_party:
+            # the other side is the phone searched, and a row on its log is a call with it
+            return None if persons == 1 and devices.get(r.id) in phone else "not this phone's"
+        if len(party_ids) != 2:
+            return "no two sides"
+        device = devices.get(r.id)
+        sides: list[str | None] = [r.sender, *(r.recipients or (None,))]
+        for i, u in enumerate(sides):
+            if u is None or u not in untied:
+                continue
+            for x in range(persons):  # the untied number is person party x
+                if any(may_be(v, 1 - x, device) for j, v in enumerate(sides) if j != i):
+                    return None
+        return "no party it may be is a person"
+
+    return [(r, reason(r)) for r in rows]
+
+
+def _calls_with_one_side(
+    data: CaseData, sources: list[str]
+) -> list[tuple[datetime | None, int | None, str | None]]:
+    """(time, length, direction) of every call on the sources whose only side set is one of the
+    phone's own accounts: the other side (a withheld number) may be anyone."""
+    return [
+        (_ts(ts), dur, direction)
+        for ts, dur, direction in data.conn.execute(
+            "SELECT c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
+            " ON a.id = COALESCE(c.from_account_id, c.to_account_id)"
+            " WHERE (c.from_account_id IS NULL) != (c.to_account_id IS NULL)"
+            " AND a.device_id IS NOT NULL"
+            " AND c.source_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(sources)),),
+        )
+    ]
+
+
+# the phone's own call log, as an import lists it among the apps it read in full
+# (core/ingest/leapp.py apps_read_in_full)
+_NATIVE_CALL_LOG = "unknown"
+
+
+# the directions of a call the phone logged as connected one way or the other
+_CONNECTED = frozenset({"incoming", "outgoing"})
+
+
+def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
+    """The ids of call rows the phone logged as neither incoming nor outgoing."""
+    ids = [r.id for r in rows if r.kind == "call"]
+    if not ids:
+        return set()
+    found = data.conn.execute(
+        "SELECT id FROM calls WHERE id IN (SELECT value FROM json_each(?))"
+        " AND (direction IS NULL OR direction NOT IN ('incoming', 'outgoing'))",
+        (json.dumps(ids),),
+    )
+    return {cid for (cid,) in found}
+
+
+def _fits(row: Row, length: tuple[int, int]) -> bool:
+    return row.duration_s is not None and length[0] <= row.duration_s <= length[1]
