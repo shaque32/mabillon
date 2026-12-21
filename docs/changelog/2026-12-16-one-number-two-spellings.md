@@ -45,7 +45,8 @@
     number in such a form still holds rows on the plain spelling, in absence, count, time and
     weekday. The hold reads digit runs both ways, with no list of separators
     (`_party_numbers`): every ten-digit run in a party's account that reads as a number (or,
-    with none, every seven-digit local run) is matched as a run in the other account's
+    with none, every seven-digit local run; and seven digits written as their own group or
+    groups beside a ten, "555-0102 or 2125550188") is matched as a run in the other account's
     digits, and the other account's ten-digit runs in the party's. A party account of seven
     digits or more that gave no number would hold every such account instead (runtime guard;
     validation overseer on f26c12b: "9195550102p4", "+19195550102:5060", "... then 4" and 10
@@ -98,6 +99,10 @@
     the file, 77 of the 105 parts-built cases fail on f26c12b. probe_linked_forms run 2 (35
     linked spellings): 1,274 of 3,346 and 494 of 1,504 cells wrong on f26c12b, now 0 and 0;
     other-number rows held under an unfolded linked form stay 0.
+    Run 3 part C (816 linked spellings from the overseer's own parts, 57,120 different-number
+    control cells): 6 spellings, a local seven-digit number beside a second full number, held
+    nothing on 625ce28; now 0 PASS, 0 caller cells wrong, 0 controls not passing. 16 tests
+    (local number x joiner x prefix), all fail on 625ce28.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,

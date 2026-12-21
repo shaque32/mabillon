@@ -218,3 +218,17 @@ def test_the_runtime_guard_holds_where_a_partys_digits_give_no_number(monkeypatc
     monkeypatch.setattr(common, "_party_numbers", lambda acc: ("9195550102", set(), set()))
     r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
     assert r.outcome is not CheckOutcome.PASS, r.detail
+
+
+@pytest.mark.parametrize("prefix", ["", "tel:", "p:", "Home "])
+@pytest.mark.parametrize("joiner", [" or ", " / ", " and ", "; alt "])
+def test_a_local_number_beside_a_second_full_number_still_holds(prefix: str, joiner: str) -> None:
+    # "555-0102 or 2125550188": the field holds a ten, and the local seven beside it is read
+    # on its own too (validation overseer run 3 on 625ce28)
+    for local in ("555-0102", "5550102", "555 0102"):
+        own = f"{prefix}{local}{joiner}2125550188"
+        conn = build("Native Messages", "+19195550102")
+        conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+        r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+        assert r.outcome is not CheckOutcome.PASS, (own, r.detail)
+        assert at_most_zero(conn).outcome is not CheckOutcome.PASS, own

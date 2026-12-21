@@ -417,6 +417,7 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     party.folded |= extra
 
 
+_DIGIT_GROUP_RE = re.compile(r"\d+")
 _AREA_OR_EXCHANGE = "23456789"  # a North American area code or exchange never starts 0 or 1
 
 
@@ -446,7 +447,16 @@ def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
     digits = _ascii_digits(shown.split("@")[0]) or _ascii_digits(shown)
     tens = _tens(digits) or _tens(digits, exchange=False)  # "+1 555 000 0002"
     if tens:
-        return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens}
+        # seven digits written as their own group or groups, beside a ten, count too: "555-0102
+        # or 2125550188", "555 0102 / 2125550188" (validation overseer run 3 on 625ce28)
+        groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown.split("@")[0])]
+        chunks = {
+            d
+            for i in range(len(groups))
+            for j in range(i + 1, len(groups) + 1)
+            if len(d := "".join(groups[i:j])) == _LOCAL_DIGITS and d[0] in _AREA_OR_EXCHANGE
+        }
+        return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens} | chunks
     span = range(len(digits) - _LOCAL_DIGITS + 1)
     return (
         digits,
