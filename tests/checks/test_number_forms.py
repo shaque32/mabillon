@@ -595,3 +595,148 @@ def test_a_record_from_the_owners_exact_account_still_decides(kind: str, tie: st
         assert got["sender"] is CheckOutcome.PASS, got
     else:
         assert got["absence called_by"] is CheckOutcome.FAIL, got
+
+
+# Claude duet review on 43b2388: a plain account on phone A that shares its key with phone B's
+# own line folded into X (linked to the bare spelling on A), and `account_ids` then brought
+# phone B's own line into X's party. Any account that shares a key or a number with any
+# phone's own line is held, so a copy from phone B's line decides nothing about X.
+A_OWN, B_OWN, B_OWNER, X_BARE, PLAIN = "a:A:own", "a:B:own", "a:B:owner", "a:A:x", "a:A:plain"
+X = "person:x"
+
+
+def _two_phones(
+    kind: str,
+    direction: str,
+    x_exact: bool = False,
+    x_key: str = "9195550102",
+    plain_key: str | None = "+19195550102",
+) -> sqlite3.Connection:
+    conn = connect(":memory:")
+    apply_schema(conn)
+    for sid, dev in (("pA", "dev:A"), ("pB", "dev:B")):
+        conn.execute(
+            "INSERT INTO sources VALUES (?, 'synthetic', 'full_extraction', 'file_system', 'f',"
+            " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')",
+            (sid,),
+        )
+        conn.execute(
+            "INSERT INTO devices VALUES (?, ?, 'x', 'phone', NULL, NULL, 'America/New_York')",
+            (dev, sid),
+        )
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, ?, 'x', ?, 'SMS', ?, NULL)",
+        [
+            (A_OWN, "pA", "dev:A", "+19195550101"),
+            (X_BARE, "pA", None, x_key),
+            *([(PLAIN, "pA", None, plain_key)] if plain_key else []),
+            (B_OWN, "pB", "dev:B", "+19195550102"),
+            (B_OWNER, "pB", None, "+19195550101"),  # phone A's owner, as phone B holds them
+        ],
+    )
+    conn.execute("INSERT INTO threads VALUES ('tB', 'pB', 'x', NULL, 'SMS', NULL)")
+    if kind == "message":
+        for mid, ts, frm, to, d, body in (
+            ("mb:start", "2026-03-01T12:00:00Z", B_OWNER, B_OWN, "incoming", "start"),
+            ("mb1", "2026-04-05T15:00:00Z", B_OWN, B_OWNER, direction, "meet at the dock"),
+            ("mb:end", "2026-04-30T12:00:00Z", B_OWNER, B_OWN, "incoming", "end"),
+        ):
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+                " direction, ts_utc, body) VALUES (?, 'pB', 'x', 'tB', ?, ?, ?, ?)",
+                (mid, frm, d, ts, body),
+            )
+            conn.execute(
+                "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)", (mid, to)
+            )
+    else:
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+            " to_account_id, direction, ts_utc, duration_s) VALUES ('cb1', 'pB', 'x', 'dev:B',"
+            " 'SMS', ?, ?, ?, '2026-04-05T15:00:00Z', 240)",
+            (B_OWN, B_OWNER, direction),
+        )
+    stipulate(conn, OWNER, "Owner", "dev:A")
+    conn.execute("INSERT INTO persons VALUES (?, 'Ex', 'expert:test')", (X,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:x', ?, ?, 'confirmed', 'confirmed', 'test',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (PLAIN if x_exact else X_BARE, X),
+    )
+    return conn
+
+
+def _two_phone_checks(conn: sqlite3.Connection, kind: str) -> dict[str, CheckOutcome]:
+    both = {"person_ids": [OWNER, X], "device_ids": ["dev:B"], "window": APRIL}
+    day = window(D(2026, 4, 5), D(2026, 4, 6), "on April 5")
+    out: dict[str, CheckOutcome] = {"absence": check(conn, "no_contact", **both).outcome}
+    if kind == "message":
+        out["sender"] = check(
+            conn, "sender", quoted_text="meet at the dock", person_ids=[X]
+        ).outcome
+        out["time"] = check(
+            conn, "record_time", quoted_text="meet at the dock", person_ids=[OWNER, X], window=day
+        ).outcome
+        by, channels = {"sent_by": [X]}, []
+    else:
+        out["caller"] = check(conn, "caller", channels=["call"], sent_by=[X], **both).outcome
+        out["absence called_by"] = check(
+            conn, "no_contact", channels=["call"], called_by=[X], **both
+        ).outcome
+        length = {"duration_s": (200, 300), "channels": ["call"]}
+        out["time length"] = check(conn, "record_time", **length, **both).outcome
+        by, channels = {"called_by": [X]}, ["call"]
+    for op, want in (("ge", 1), ("eq", 1), ("le", 0), ("eq", 0)):
+        out[f"count {op} {want}"] = check(conn, "message_count", expected_count=want, count_op=op,
+                                          channels=channels, **by, **both).outcome  # fmt: skip
+    return out
+
+
+TWO_PHONES = [("message", d) for d in ("outgoing", "incoming", "unknown")] + [
+    ("call", d) for d in ("outgoing", "incoming", "missed", "unknown")
+]
+
+
+@pytest.mark.parametrize(("kind", "direction"), TWO_PHONES)
+def test_another_phones_own_line_never_joins_a_party_through_a_shared_key(
+    kind: str, direction: str
+) -> None:
+    got = _two_phone_checks(_two_phones(kind, direction), kind)
+    decided = {k: v for k, v in got.items() if v is not CheckOutcome.INCONCLUSIVE}
+    assert not decided, decided
+
+
+def test_a_folded_party_holds_no_phones_own_line() -> None:
+    from core.audit.checks._common import CaseData, parties
+    from core.contracts import AssumptionParams
+
+    for kind, direction in TWO_PHONES:
+        data = CaseData(_two_phones(kind, direction))
+        for party in parties(data, AssumptionParams(person_ids=[OWNER, X])):
+            folded = data.account_ids(party.folded)
+            assert not [i for i in folded if data.accounts[i].device_id], (kind, direction)
+
+
+def test_a_link_to_the_exact_spelling_still_decides() -> None:
+    # X linked to the "+1" account itself: phone B's line shares that key, as on main
+    got = _two_phone_checks(_two_phones("message", "outgoing", x_exact=True), "message")
+    assert got["sender"] is CheckOutcome.PASS, got
+    assert got["count ge 1"] is CheckOutcome.PASS, got
+
+
+# Overseer ruling on 43b2388: an account that holds no record never changes any outcome. X is
+# linked to one spelling on phone A; phone B (no owner stipulated) has that number as its own
+# line and one row from it; adding a recordless plain account on phone A in any other spelling
+# changes nothing.
+SPELLINGS = ["9195550102", "+19195550102", "19195550102", "(919) 555-0102", "919-555-0102"]
+
+
+@pytest.mark.parametrize("x_key", SPELLINGS)
+@pytest.mark.parametrize(("kind", "direction"), TWO_PHONES)
+def test_a_recordless_account_changes_no_outcome(kind: str, direction: str, x_key: str) -> None:
+    alone = _two_phone_checks(_two_phones(kind, direction, x_key=x_key, plain_key=None), kind)
+    for plain in SPELLINGS:
+        if plain == x_key:
+            continue
+        conn = _two_phones(kind, direction, x_key=x_key, plain_key=plain)
+        assert _two_phone_checks(conn, kind) == alone, (x_key, plain)

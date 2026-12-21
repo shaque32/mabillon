@@ -40,6 +40,11 @@
       someone else. A party's own accounts (a stipulated phone's lines, a linked account) are
       read as on main. The cost: the a14 owner's number, a device line on the call log and
       "+1" on Native Messages, no longer folds, so V056 and V161 stay Unproven as on main.
+      A plain account that shares its key with another phone's own line is such a spelling
+      too (Claude duet review on 43b2388): folding its key brought that phone's line into the
+      party through the key. After the fold, every folded key is checked again; one that
+      reaches a phone's own line, or a spelling of one, is dropped and held, and if any still
+      would, the party folds nothing (fail closed).
     - The sender check still judges "someone else" on the party's own accounts.
   - **Forms not folded hold open.** Absence and "at most"/"exactly" counts do not pass over
     rows that may hold a party's number in a form not folded, and say so (`other_forms`,
@@ -107,7 +112,7 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (84 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (84 tests at first, 128 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -170,6 +175,15 @@
     8,454, FOLD 0 of 13,728, TWO 0 of 660; OWN 26 of 906, the same 26 cells as on main
     8d25ce0 (a claim that names the device account itself; exact accounts are read as on
     main, post-v6 list). Older probes and the untied grid unchanged at 0.
+  - Round 43b2388 (shared key): two phones, the owner stipulated on phone A, X linked to the
+    bare spelling on A, a recordless "+1" account on A, and phone B's own line on that "+1"
+    number with one row from it in every direction: 9 tests, every check open; a party never
+    folds a phone's own line; a link to the exact account still decides. 8 fail on 43b2388.
+    The overseer's invariant, as a test: an account that holds no record changes no outcome
+    (5 spellings of X's number x every other spelling as a recordless account x 7
+    directions); 28 of 35 fail on 43b2388. probe_metamorphic BRIDGE 0 of 3,360; HELD 0 of
+    8,454, FOLD 0 of 13,728, TWO 0 of 660, MIRROR 0 of 4,248, OWN the same 26; older probes
+    and the untied grid unchanged at 0. Replay vs 43b2388: 0 moves, 0 false, X6 0.
   - tests/test_hypotheses.py: the day-boundary search finds a late bare-spelling message on a
     New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
     alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and

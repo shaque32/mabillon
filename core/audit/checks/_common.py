@@ -520,7 +520,9 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     review on e4cd532): a copy from such a spelling may be the owner's act or a received copy
     the import wrote with the phone's own number, and no direction rule settled that in three
     rounds. Such spellings stay out of the party, so `other_forms` holds their rows open in
-    every check; a party's own accounts are read as before."""
+    every check; a party's own accounts are read as before. A plain account that shares its
+    key with another phone's own line is such a spelling too: folding its key would bring
+    that phone's line into the party through `account_ids` (Claude duet review on 43b2388)."""
     own = [a for a in data.accounts.values() if a.key in party.keys and a.key in _numbers(data)]
     if not own:
         return
@@ -537,7 +539,7 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
         if "same" not in matches and "apart" not in matches:
             continue  # another number, or a bare spelling that may be another country's
         if a.device_id is not None or any(
-            d.key != a.key and line_match(data, a, d) in ("same", "unsure") for d in lines
+            d.id != a.id and line_match(data, a, d) in ("same", "unsure") for d in lines
         ):
             held.append(
                 f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
@@ -554,6 +556,29 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
             )
             continue
         extra.add(a.key)
+    # Postcondition (validation overseer on 43b2388): a folded key never resolves to a phone's
+    # own line, nor to an account that is another spelling of one, compared by account id.
+    for k in sorted(extra):
+        resolved = [data.accounts[i] for i in data.account_ids({k})]
+        if any(
+            r.device_id is not None
+            or any(d.id != r.id and line_match(data, r, d) in ("same", "unsure") for d in lines)
+            for r in resolved
+        ):
+            extra.discard(k)
+            held.append(
+                f"{fmt_key(k)} writes the same phone number as an account of {party.label}, but"
+                " it is a phone's own line or another spelling of one, so the checks do not"
+                f" read it as {party.label}'s and hold its records open"
+            )
+    # Runtime guard: if a folded key still reached a phone's own line, fold nothing (fail closed:
+    # every other spelling is then held by `other_forms`).
+    if any(data.accounts[i].device_id is not None for i in data.account_ids(extra)):
+        held.append(
+            f"{party.label}'s other spellings are held, not folded: one would reach a phone's own"
+            " line"
+        )
+        extra = set()
     if extra:
         ordered = sorted(extra)
         party.notes.append(
