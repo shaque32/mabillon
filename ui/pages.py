@@ -2427,9 +2427,10 @@ def _decided_rows(
     """The items an expert has decided, under "Already decided": one card per record, the record
     shown once (its words, who sent it when, where it sits in the file), then one row per part
     it was judged for, with that part's full wording, the item's stance and tier, and who
-    decided it, with their role. The reason, the form to change the decision, the values as
-    exported, the model's note and the label flag fold under the row. Nothing is dropped. A
-    withheld rationale or a forwarded copy's caution stays in view."""
+    decided it, with their role. When every item was judged for the same part, its wording is
+    said once above the cards and not on each row. The reason, the form to change the decision,
+    the values as exported, the model's note and the label flag fold under the row. Nothing is
+    dropped. A withheld rationale or a forwarded copy's caution stays in view."""
     if not items:
         return ""
     back = link("/claim", id=st.claim.id)

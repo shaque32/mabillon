@@ -1135,6 +1135,11 @@ def test_a_claim_with_nothing_to_decide_fills_the_viewer_with_what_it_has(app, c
     d01 = viewer("D01")
     assert "No evidence item to decide." in d01
     assert "<article class='v-item'" not in d01
+    # the line speaks of evidence items only: on C03 every item is decided, but the verdict
+    # still waits for the expert to confirm or override it, so the claim is not done
+    c03 = viewer("C03")
+    assert "No evidence item to decide." in c03 and "Nothing to decide" not in c03
+    assert any("Verdict not yet confirmed" in text for _, text in claim_state(conn, "C03").needs())
     d03 = viewer("D03")
     assert "<section class='agent' id='agent'>" in d03 and "Proposed by agent" in d03
     assert 'action="/testability/decide"' in d03 and "value='reject'>Reject</button>" in d03

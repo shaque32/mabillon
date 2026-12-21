@@ -122,6 +122,8 @@ def test_an_absence_gap_shows_what_was_searched_in_the_verdict_box(app):
     assert "<details class='fold'" not in verdict
     assert "<b>Searched</b>" in verdict
     assert "cannot show that something is absent" in verdict
+    # the bold label is the check's own first word, said once: not "Found Found none."
+    assert "<b>Found</b> none." in verdict and "Found</b> Found" not in verdict
 
 
 def test_timeline_names_no_phone_as_zoneless_when_every_phone_states_one(app):
