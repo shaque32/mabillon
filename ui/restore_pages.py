@@ -29,7 +29,7 @@ from core.restore.store import (
 from core.restore.view import ContextView, Line, ThreadInfo, match_view
 from ui import records as screen_records
 from ui.icons import icon
-from ui.pages import Page, e, link, q
+from ui.pages import Page, _select, e, link, q
 
 
 def _table(
@@ -234,7 +234,7 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "/exhibit/add",
             "<div class='fields'><p><label>Exhibit name <input type='text' name='label' "
             "required maxlength='120' class='wide' placeholder='Government Exhibit 4'></label>"
-            f"</p><p><label>Cited in (optional) <select name='paragraph'>{options}</select>"
+            f"</p><p><label>Cited in (optional) {_select('paragraph', options)}"
             "</label></p></div><p><label>Quoted messages, as the exhibit prints them"
             f"<textarea name='text' rows='8' required maxlength='{MAX_EXHIBIT_CHARS}'>"
             "</textarea></label></p><fieldset class='msgsplit'><legend>One message per</legend>"

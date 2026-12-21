@@ -1771,8 +1771,29 @@ FLAG_HELP = (
 )
 
 
-def _choices(values: Iterable[str], labels: dict[str, str]) -> str:
-    return "".join(f"<option value='{e(v)}'>{e(labels.get(v, v))}</option>" for v in values)
+def _choice_bar(
+    name: str, legend: str, choices: Iterable[tuple[str, str]], checked: str | None = None
+) -> str:
+    """A short pick (a few words each) as one segmented bar of radios instead of a dropdown:
+    every choice stays in view and the picked one is the white tab (ui/theme.py). checked=None:
+    nothing is picked until the expert picks, and the form will not send without a pick."""
+    need = "" if checked is not None else " required"
+    opts = "".join(
+        f"<label><input type='radio' name='{e(name)}' value='{e(v)}'"
+        + (" checked" if v == checked else need)
+        + f"><span>{e(text)}</span></label>"
+        for v, text in choices
+    )
+    return (
+        f"<fieldset class='choice'><legend>{e(legend)}</legend>"
+        f"<span class='choice-bar'>{opts}</span></fieldset>"
+    )
+
+
+def _select(name: str, options: str, attrs: str = "") -> str:
+    """A long pick stays a dropdown, drawn like the app's fields: the wrapper carries the
+    chevron the page draws in place of the system's arrows (ui/theme.py)."""
+    return f"<span class='select'><select name='{e(name)}'{attrs}>{options}</select></span>"
 
 
 def _flag_fields(claim_id: str, kind: str, run_id: str | None) -> str:
@@ -1805,15 +1826,18 @@ def _flag_label_form(
         "/flag/add",
         _flag_fields(claim_id, F.WRONG_LABEL, run_id)
         + f"<input type='hidden' name='evidence' value='{e(item.id)}'>"
-        "It should be: <select name='should_be'>"
-        + _choices(
-            [
-                F.NOT_SURE,
-                *(v for v in F.STANCE_CHOICES if v not in (item.stance.value, F.NOT_SURE)),
-            ],
-            labels,
+        + _choice_bar(
+            "should_be",
+            "It should be",
+            (
+                (v, labels[v].capitalize())
+                for v in (
+                    F.NOT_SURE,
+                    *(v for v in F.STANCE_CHOICES if v not in (item.stance.value, F.NOT_SURE)),
+                )
+            ),
+            checked=F.NOT_SURE,
         )
-        + "</select> "
         + _note_field()
         + "<button type='submit'>Save flag</button>",
         back=back,
@@ -1831,12 +1855,18 @@ def _flag_verdict_form(conn: sqlite3.Connection, page: Page, st: ClaimState, bac
     return "<p class='ev-sub'>Flag this verdict</p>" + page.form(
         "/flag/add",
         _flag_fields(st.claim.id, F.VERDICT, st.run_id)
-        + "It should be: <select name='should_be'>"
-        + _choices(
-            [F.NOT_SURE, *(v for v in F.VERDICT_CHOICES if v not in (F.NOT_SURE, gave))],
-            labels,
+        + _choice_bar(
+            "should_be",
+            "It should be",
+            (
+                (v, labels[v])
+                for v in (
+                    F.NOT_SURE,
+                    *(v for v in F.VERDICT_CHOICES if v not in (F.NOT_SURE, gave)),
+                )
+            ),
+            checked=F.NOT_SURE,
         )
-        + "</select> "
         + _note_field()
         + "<button type='submit'>Save flag</button>",
         back=back,
@@ -3528,7 +3558,6 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
     """The expert's sign-off, inside the claim page's "Confirm or override the verdict" fold:
     how it works first, then the two forms."""
     cid = e(st.claim.id)
-    options = "".join(f"<option value='{v.value}'>{v.value}</option>" for v in Verdict)
     return (
         "<p class='muted'>A confirmation or override applies to this run's verdict. After "
         "re-running the verdicts, confirm again. Supported needs supporting evidence you "
@@ -3546,8 +3575,11 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
             "/verdict",
             f"<input type='hidden' name='claim' value='{cid}'>"
             "<input type='hidden' name='action' value='override'>"
-            f"Your own verdict: <select name='verdict'>{options}</select> "
-            "<input type='text' class='wide' name='note' required maxlength='1000' "
+            # nothing is picked until the expert picks: a dropdown opened on Supported
+            + _choice_bar(
+                "verdict", "Your own verdict", ((v.value, v.value.capitalize()) for v in Verdict)
+            )
+            + "<input type='text' class='wide' name='note' required maxlength='1000' "
             "placeholder='Why (required; the report prints it as an expert override)'><br>"
             "<button type='submit'>Override the verdict</button>",
             back=back,
@@ -3755,7 +3787,7 @@ def new_claim_page(
             f"{e(draft.get('text', ''))}</textarea></label></p>"
             "<p><label>Claim id <input type='text' name='id' required maxlength='20' "
             f"value='{e(draft.get('id') or f'C{n:02d}')}'></label>"
-            f" <label>Type <select name='type'>{types}</select></label></p>"
+            f" <label>Type {_select('type', types)}</label></p>"
             "<p class='act'><button type='submit' class='primary'>Add claim</button></p>",
             "box sheet",
             # a refused add comes back here, to the refilled form; an added one opens its claim
@@ -4248,11 +4280,15 @@ NOT_CHECKED = "Not checked yet."
 
 def _date_order_choice(off: str) -> str:
     return (
-        f"<p><label>Date order <select name='date_order'{off}>"
-        "<option value=''>let Mabillon work it out</option>"
-        "<option value='mdy'>month first (3/4 is 4 March)</option>"
-        "<option value='dmy'>day first (3/4 is 3 April)</option>"
-        "</select></label></p>"
+        "<p><label>Date order "
+        + _select(
+            "date_order",
+            "<option value=''>let Mabillon work it out</option>"
+            "<option value='mdy'>month first (3/4 is 4 March)</option>"
+            "<option value='dmy'>day first (3/4 is 3 April)</option>",
+            off,
+        )
+        + "</label></p>"
     )
 
 
@@ -4594,7 +4630,7 @@ def setup_page(
             "removal with the file's SHA-256.</p>"
             + page.form(
                 "/case/remove_file",
-                f"<label>File <select name='source'>{options}</select></label> "
+                f"<label>File {_select('source', options)}</label> "
                 "<input type='text' name='reason' required maxlength='500' size='40' "
                 "placeholder='Why, in one sentence' aria-label='Why the file is removed'> "
                 f"<button type='submit'{' disabled' if busy else ''}>Remove the file</button>",
@@ -5471,7 +5507,7 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
             "maxlength='120' placeholder='SEARCH' required></label> "
             "<label>First day <input type='date' name='first_day' required></label> "
             "<label>Last day <input type='date' name='last_day'></label> "
-            f"<label>Paragraph <select name='paragraph'>{opts}</select></label> "
+            f"<label>Paragraph {_select('paragraph', opts)}</label> "
             "<label>Words that define it, as the paragraph writes them "
             "<textarea name='defined_as' maxlength='2000' rows='2' required></textarea></label> "
             "<button type='submit'>Add event</button>",
