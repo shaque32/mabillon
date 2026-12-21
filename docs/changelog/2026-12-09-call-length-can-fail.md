@@ -3,8 +3,8 @@
   it was answered, and every call between the two sides in the claim's window has a recorded
   length outside that range (answered means at least 1 second), the time check fails. A
   matching call with no recorded length, no usable time, or a side that cannot be placed keeps
-  it open. A call the log does not hold is not seen, and the report says so." Time check 1.3.0
-  to 1.4.0 (`core/audit/checks/timing.py`; 1.3.0 came with #289): a call picked by its parties with
+  it open. A call the log does not hold is not seen, and the report says so." Time check 1.4.0
+  to 1.5.0 (`core/audit/checks/timing.py`; 1.4.0 came with #307): a call picked by its parties with
   a stated length fails when the window holds a call between the two sides (two parties, or
   one party and the one phone searched) and every such call has a recorded length outside the
   range. It stays open when a call between them has no length, or has no usable time and a
@@ -21,8 +21,14 @@
   sides with no usable time, naming one side only, or naming no side) also keeps a length fail
   from standing whatever its length, since its length may be a voicemail's; a row logged as
   incoming or outgoing of another length still does not. Decided: a sideless direction-unknown
-  row of 0 s holds "answered" open too (Grok round 1 on #304).
-  Assumption filler 20 to 21 (`answered_call`, `ANSWERED_S`): a claim that its one call was
+  row of 0 s holds "answered" open too (Grok round 1 on #304). A call that may fit (its length
+  fits or is unknown, or it is logged as neither way), in the window or with no usable time,
+  between one party and a number no confirmed link or stipulation ties to anyone also keeps it
+  open when the other party is a person: that number is "a side that cannot be placed" and may
+  be the other person's (Arsh, 2026-12-21, "Keep it open (Unproven)", on the Claude duet's
+  review of 5e89159). A party the claim gives as a number or handle is that account only, so a
+  call with another number still lets the fail stand.
+  Assumption filler 24 to 25 (`answered_call`, `ANSWERED_S`): a claim that its one call was
   answered ("answered a call from X", "picked up the incoming call", "a call that was
   answered"), with no length, negation, missed, video or voicemail word and one call word,
   gives the call's time row a length of 1 second to a day. "Answered" alone also says who
@@ -40,7 +46,11 @@
   holds a named app's length open, and a missed row outside the window holds nothing; Claude
   review 2 on #304: with no app named, a source that did not read the phone's call log in full
   never fails, and a party who owns the one phone searched is that phone's side, so
-  with it alone no length fails) and
+  with it alone no length fails; Arsh 2026-12-21: a call with a number tied to no one that may
+  fit holds it open on either side, with or without a stored length, logged either way or as
+  neither, while one of another known length, one outside the window, one with a number a
+  confirmed link ties to a third person, and one beside a party given as a number do not; a
+  proposed link places nothing) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
   call the phone placed never carries the claim). Case01 C09's "about ten minutes" row now fails (was
@@ -53,28 +63,31 @@
   after #297 and #318); 0 false Supported and 0 false Contradicted on all three.
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
-  numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90); case02's
+  numbers unchanged (case01 model-free 1.00, hostile PASS, case02 aggregate 0.90; signed-sheet
+  cases 03 to 06 report-only accuracy 0.71, 0.54, 0.52, 0.50, the same as main 244b7f8 on
+  2026-12-21); case02's
   aggregate key evidence retrieved falls from 62% to 54% (surfaced 59% to 51%, claims ready for
   the expert 16/20 to 15/20; not investigated, since case02 stays hidden).
-- Re-signed: the signed keys of case04, case05 and case06 held C45 ("spoke by phone for about
-  ten minutes", their only call 45 to 50 s) as unproven with an inconclusive time row; under P1
-  it is contradicted with a failed time row. Arsh approved re-signing those rows on 2026-12-09
-  (labeled_by kept), applied verbatim with the drafts, keys and their tests. case02's gold was
-  re-signed under P1 with the wording Arsh approved on 2026-12-09 (labeled_by kept), in the
-  signed sheet and its draft generator (aggregate only).
+- Re-signed: case02's gold was re-signed under P1 with the wording Arsh approved on
+  2026-12-09 (labeled_by kept), in the signed sheet and its draft generator (aggregate only);
+  the code still gives that row under the 2026-12-21 reading. Dropped: the case04 to case06 C45
+  re-sign Arsh approved on 2026-12-09 (unproven/inconclusive to contradicted/fail). In each, a
+  call in the window that may fit is with a number no confirmed fact ties to anyone, so under
+  his 2026-12-21 pick the time row stays inconclusive, which is main's signed gold; this PR no
+  longer changes those keys, drafts or tests.
 - Open: a curated report may omit the call the claim describes; the policy fails it anyway and
   the detail says so. Unverified: a call answered somewhere other than this handset (a paired
   device, carrier voicemail pickup, forwarding) may be logged on the phone as missed or with no
   length; an "answered" claim about it then comes out contradicted when the log holds a length
   under 1 s (a row with no length stays open). v6 bar 3 and the pilot closed-case tally measure
   this. The policy also needs every importer to store a duration the source does not give as
-  NULL, never 0. A fitting call between one party and a number that no stipulation or link ties
-  to anyone does not hold a length open. That is P1 as signed, and the signed case04 to 06 C45
-  rest on it (Claude review 2 on #304).
+  NULL, never 0. A call with a number tied to no one holds a length open, so on a phone with many
+  unlinked numbers a length rarely fails until the examiner links them.
   Gains were found on v5's key, so they overstate a fresh set; v6 measures them.
 - Affects: capabilities (call length and "answered" claims can be contradicted); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: in "Other versions (main)", set the time check to 1.4.0 and the
-  assumption filler to 21 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
+- Status doc: pending: in "Other versions (main)", set the time check to 1.5.0 and the
+  assumption filler to 25 (`FILLER_VERSION`); in the "6. Checks" row of section 2 (Pipeline),
   add "a call's stated length or 'answered' fails when every call between the two sides in the
-  window has another recorded length (policy P1)".
+  window has another recorded length (policy P1); a call that may fit with a number tied to no
+  one keeps it open".

@@ -279,8 +279,7 @@ def test_the_design_counts(gold):
         assert wordings == {"plain": 3, "affidavit": 3}, t
     verdicts = Counter(g.gold_verdict.value for g in gold)
     # the check change of 2026-11-10 moved some contradicted claims to unproven
-    # time 1.4.0 (policy P1, 2026-12-09) moved C45 from unproven to contradicted
-    assert verdicts == {"supported": 24, "contradicted": 12, "unproven": 12}
+    assert verdicts == {"supported": 24, "contradicted": 11, "unproven": 13}
     signed = Counter(key.CHECK_CHANGE_VERDICT.get(c.claim_id, c.verdict) for c in key.CLAIMS)
     assert signed == {"supported": 24, "contradicted": 12, "unproven": 12}
     assert not key.FIRST_DRAFT_VERDICT  # the second read changed no verdict

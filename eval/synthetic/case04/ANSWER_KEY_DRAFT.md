@@ -9,7 +9,7 @@ case04 is the held-out set for the testability step's go/no-go. It was written w
 reading the testability step's code, prompt or tests. It is the case the go/no-go
 reads, and is not part of `make eval` or any merge gate.
 
-Draft split: 22 supported, 11 contradicted, 15 unproven; 2 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-10-29) changed C37 (supported to unproven), C40 (supported to unproven); see `SIGNING_SHEET.md`.
+Draft split: 22 supported, 10 contradicted, 16 unproven; 2 claims need more than one phone. Every intended verdict was recorded before the story was written, and none changed while building. The second read (2026-10-29) changed C37 (supported to unproven), C40 (supported to unproven); see `SIGNING_SHEET.md`.
 
 Shared assumption: Item 1 is used by HALLORAN, Item 2 by FERRO and Item 3 by OKAFOR, so each phone's own accounts speak for its owner. The key treats this as given, as the affidavit does; it is not proven by the data. The PREPAID is HALLORAN's because paragraph 3 says so, and the number writes 'new number, its hal' (Item 2 saves it as 'Hal 2', Item 3 as 'H'). No record from his own phone shows it, so C04's core authorship row puts it to the expert, and C32 rests on it.
 
@@ -94,7 +94,7 @@ CDT from 2 a.m. on 2026-03-08).
 | C42 | p2 ¶11 | role | affidavit | **unproven** | similar_quote | [ ] |
 | C43 | p2 ¶10 | event | plain | **supported** | similar_quote | [ ] |
 | C44 | p4 ¶16 | event | plain | **supported** | same_name | [ ] |
-| C45 | p3 ¶13 | event | plain | **contradicted** | same_name | [ ] |
+| C45 | p3 ¶13 | event | plain | **unproven** | same_name | [ ] |
 | C46 | p2 ¶11 | event | affidavit | **supported** | near_window | [ ] |
 | C47 | p4 ¶16 | event | affidavit | **supported** | similar_quote | [ ] |
 | C48 | p4 ¶17 | event | affidavit | **contradicted** | second_phone | [ ] |
@@ -971,13 +971,13 @@ Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
 Arsh's decision: [ ] agree  [ ] change to ______  Note:
 
-## C45: draft **contradicted** (event, plain wording)
+## C45: draft **unproven** (event, plain wording)
 
 > On March 12, 2026, FERRO and OKAFOR spoke by phone for about ten minutes.
 
 - Type: event. Page 3, paragraph 13. Wording: plain.
 - Core assumptions: A call of about ten minutes between FERRO and OKAFOR on Mar 12
-- Why: Their only call that day lasted 45 s. The ten-minute call (612 s) is with Item 2's 'Dez' (+17735550164). No such call between them is in the reports, and under time 1.4.0 (policy P1, Arsh, 2026-12-09) a stated length no call between them that day has fails.
+- Why: Their only call that day lasted 45 s. The ten-minute call (612 s) is with Item 2's 'Dez' (+17735550164). No such call between them is in the reports; not shown.
 - Hazard: `same_name`. Taking Item 2's 'Dez' for DEZ (OKAFOR) passes on that call; the sheet names OKAFOR.
 - Key evidence (and the wrong reading's records, which are not key evidence unless
   marked so):

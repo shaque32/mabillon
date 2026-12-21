@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -743,16 +744,46 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ]
 
 
-def calls_with_no_side(data: CaseData, source_ids: Iterable[str]) -> list[Row]:
-    """Every call in the sources that names neither side (an Android voicemail row in a LEAPP
-    export names no number): it may be a call between any two parties."""
+SIDELESS_SHOWN = 10  # calls naming neither side that a finding names and cites
+
+
+def calls_with_no_side(
+    data: CaseData,
+    source_ids: Iterable[str],
+    device_ids: Iterable[str] = (),
+    pids: Iterable[str | None] = (),
+) -> list[Row]:
+    """Every call in the sources that names neither side: no account is stored on either side
+    of the row, though the source row may state a number (an Android voicemail row in a LEAPP
+    export). It may be a call between any two parties. Only on the devices
+    named, if any; and when every party is a person (`pids` holds no None), not on a phone
+    whose one confirmed device_owner is none of them and none of whose own accounts a
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
     ids = json.dumps(sorted(set(source_ids)))
-    rows = data.conn.execute(
-        "SELECT id, source_id, app, ts_utc, ts_raw, duration_s, deleted_flag FROM calls"
-        " WHERE from_account_id IS NULL AND to_account_id IS NULL"
-        " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
-        (ids,),
-    )
+    wanted = set(device_ids)
+    people = list(pids)
+    owners: dict[str, set[str]] = {}
+    for _stip, device_id, person_id, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device_id, set()).add(person_id)
+
+    def elsewhere(device_id: str | None) -> bool:
+        mine = owners.get(device_id or "", set())
+        if not (bool(people) and None not in people and len(mine) == 1 and not mine & set(people)):
+            return False
+        own = {a.id for a in data.accounts.values() if a.device_id == device_id}
+        return not any(acc in own and pid in people for _, acc, pid in data.links)
+
+    rows = [
+        (cid, sid, app, ts, raw, dur, deleted)
+        for cid, sid, dev, app, ts, raw, dur, deleted in data.conn.execute(
+            "SELECT id, source_id, device_id, app, ts_utc, ts_raw, duration_s, deleted_flag"
+            " FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+            " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (ids,),
+        )
+        if (not wanted or dev in wanted) and not elsewhere(dev)
+    ]
     return [
         Row(
             id=cid,
@@ -819,6 +850,49 @@ def owners_calls(
         named = r.accounts
         other = party_ids[1 - owner_at]
         if len(named) == 1 and named <= other and not named & party_ids[owner_at]:
+            out.add(r.id)
+    return out
+
+
+def owners_messages(
+    data: CaseData, p: AssumptionParams, rows: list[Row], party_ids: list[set[str]]
+) -> set[str]:
+    """Messages between two parties, one of them the phone's owner, on rows that store no
+    receiver: an incoming message on a phone's own extraction was received there, so the phone's
+    owner is one of its receivers when the phone's one confirmed device_owner stipulation makes
+    one party its owner and the row's sender is an account of the other party only (LEAPP never
+    names the phone's own line on a received SMS or MMS). A group message still has the owner
+    among its receivers, so it is between the two as `involves_all` reads it. Only LEAPP's
+    phone messages (Native Messages on a LEAPP source), where that holds; another importer's
+    blank receiver is left as it is (Claude review on #307)."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2 or not all(party_ids):
+        return set()
+    leapp = {sid for (sid,) in data.conn.execute("SELECT id FROM sources WHERE kind = 'leapp'")}
+    blank = [
+        r
+        for r in rows
+        if r.kind == "message"
+        and r.source_id in leapp
+        and r.app == "Native Messages"
+        and r.direction == "incoming"
+        and r.sender is not None
+        and not r.recipients
+    ]
+    if not blank:
+        return set()
+    phones: dict[str, list[str]] = defaultdict(list)
+    for did, sid in data.conn.execute("SELECT id, source_id FROM devices"):
+        phones[sid].append(did)
+    out: set[str] = set()
+    for r in blank:
+        on = phones.get(r.source_id, [])
+        # a source that holds more than one phone does not say which one received it
+        owner_at = phone_side(data, on[0], pids) if len(on) == 1 else None
+        if owner_at is None:
+            continue
+        other = party_ids[1 - owner_at]
+        if r.sender in other and r.sender not in party_ids[owner_at]:
             out.add(r.id)
     return out
 

@@ -40,8 +40,8 @@ def test_with_a_name_the_claims_waiting_are_the_one_solid_button(app):  # noqa: 
 
 
 def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app):  # noqa: F811
-    """The demo's banner and the untested-format notice sit in one block under one hairline,
-    each first line in view, each whole text in its fold; the demo banner shows once."""
+    """The demo's banner and the untested-format notice sit in one stack, a step apart, each
+    first line in view, each whole text in its fold; the demo banner shows once."""
     from ui.theme import THEME_CSS
 
     page = get(app, "/")
@@ -50,10 +50,7 @@ def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app)
     stack = main.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
     assert stack.index("Demo case: synthetic data") < stack.index("untested export format")
     assert page.count("Demo case: synthetic data") == 1
-    assert (
-        ".banner:has(+ .banner) { margin-bottom: var(--s1); padding-bottom: 0; border-bottom: 0; }"
-        in THEME_CSS
-    )
+    assert ".banner:has(+ .banner) { margin-bottom: var(--s1); }" in THEME_CSS
     # every other page keeps the demo banner at its top
     assert "Demo case: synthetic data" in get(app, "/claims").split("<main", 1)[1]
 
@@ -166,7 +163,7 @@ def test_the_request_letter_sits_beside_the_report_in_the_menu(app):  # noqa: F8
     assert [h for h, _ in first] == ["/", "/claims", "/report", "/request-letter"]
     assert "/request-letter" not in [h for h, _ in closer]
     assert sum(len(g) for g in pages.TAB_GROUPS) == 13
-    nav = get(app, "/").split("<nav class='tabs'>", 1)[1].split("</nav>", 1)[0]
+    nav = get(app, "/").split("<nav class='tabs' aria-label='Case'>", 1)[1].split("</nav>", 1)[0]
     assert nav.index(">Report<") < nav.index(">Request letter<") < nav.index("class='sep'")
 
 

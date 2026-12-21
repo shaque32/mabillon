@@ -386,8 +386,8 @@ def test_a_second_after_digits_is_a_length(conn, length):
     # "a 90 second WhatsApp call": a length the row tests, never an ordinal, as "a ninety
     # second WhatsApp call" reads (Claude review on #279)
     text = (
-        f"On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes placed a {length} WhatsApp call"
-        " to PETROV."
+        f"On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes and PETROV were on a {length}"
+        " WhatsApp call."
     )
     made, f = fill(conn, text, ClaimType.TIMING, channels=["call", "WhatsApp"],
                    duration={"as_written": length},
@@ -1783,10 +1783,11 @@ def test_only_the_call_s_own_connected_needs_no_event_on_a_fill(
     conn: sqlite3.Connection, joined: str, read: bool
 ) -> None:
     # CodeRabbit on #273: through the whole fill, a connecting act no row tests gets a core
-    # event, and the call's own "connected" beside a tested length does not.
+    # event, and the call's own "connected" beside a tested length does not. The call's words
+    # say no direction, which the time row alone does not read (X6 R009).
     length = "about one minute and 30 seconds"
     text = (
-        "On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes placed a call to PETROV on"
+        "On June 8, 2026, at about 9:00 p.m. EDT, Marcus Reyes and PETROV were on a call on"
         f" WhatsApp {joined} {length}."
     )
     made, f = fill(conn, text, channels=["call", "WhatsApp"],
@@ -2183,7 +2184,7 @@ def test_a_person_not_written_as_the_number_s_holder_stays_a_party(
     assert REYES in made["record_time"].params.person_ids, [d.reason for d in f.drops]
 
 
-# ---------------------------------------------------------------- filler 21 (policy P1)
+# ---------------------------------------------------------------- filler 25 (policy P1)
 
 
 @pytest.mark.parametrize(

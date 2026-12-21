@@ -115,18 +115,15 @@ After this sheet was signed, two check changes moved the rows below. Sender 1.1.
 counts a copy as someone else's only when a record or a confirmed fact says so: a
 number that no confirmed link ties to anyone may be the expected person's. Sender
 1.2.0 and time 1.1.0 never judge words that are only part of a sentence of a message.
-Time 1.4.0 (policy P1, 2026-12-09) fails a stated call length that no call between
-the two sides in the window has.
 Re-sign these rows and verdicts.
 
-Verdicts changed: C12 (contradicted to unproven), C45 (unproven to contradicted).
+Verdicts changed: C12 (contradicted to unproven).
 
 | Claim | Row | Was | Now |
 |---|---|---|---|
 | C12 | sender | fail | inconclusive |
 | C46 | sender | pass | inconclusive |
 | C46 | record_time | pass | inconclusive |
-| C45 | record_time | inconclusive | fail |
 
 ## Aliases inside quotes
 
@@ -152,8 +149,8 @@ Check where each one points.
 | count | 4 | 1 | 1 | 6 |
 | absence | 0 | 3 | 3 | 6 |
 | role | 3 | 1 | 2 | 6 |
-| event | 4 | 2 | 0 | 6 |
-| **all** | **24** | **12** | **12** | **48** |
+| event | 4 | 1 | 1 | 6 |
+| **all** | **24** | **11** | **13** | **48** |
 
 ### Claim type x wording
 
@@ -173,14 +170,14 @@ Check where each one points.
 
 | Wording | supported | contradicted | unproven |
 |---|---|---|---|
-| plain | 11 | 9 | 4 |
+| plain | 11 | 8 | 5 |
 | affidavit | 13 | 3 | 8 |
 
 ### Hazards by kind
 
 | Hazard | What the wrong reading is | Claims | supported | contradicted | unproven |
 |---|---|---|---|---|---|
-| same_name | a second person with the same first name or nickname | 6 | 1 | 3 | 2 |
+| same_name | a second person with the same first name or nickname | 6 | 1 | 2 | 3 |
 | second_number | a second number or account for the same person | 8 | 6 | 1 | 1 |
 | second_phone | a second phone that could be meant | 8 | 4 | 1 | 3 |
 | near_window | a near-miss window: UTC against local time across midnight, the hour that never came when the clocks went forward, an adjacent day, or Item 3's fixed UTC-8 print | 12 | 5 | 6 | 1 |
@@ -249,7 +246,7 @@ covers them:
 | C42 | role | affidavit | contact_name | **unproven** | Sent to Item 3's 'Lars' (his cousin), not the BROKER; no sale shown. | [ ] |
 | C43 | event | plain | similar_quote | **supported** | Proposal and 'ok' on Mar 18; Thursday is Mar 20. Item 2's 'Duke' set her an 8 a.m. Thursday at the fuel dock. | [ ] |
 | C44 | event | plain | same_name | **supported** | Request and 'ok ill clear it friday' on Mar 4. | [ ] |
-| C45 | event | plain | same_name | **contradicted** | Only a 45 s call; the ten-minute call is with Item 2's 'Duke'. | [ ] |
+| C45 | event | plain | same_name | **unproven** | Only a 45 s call; the ten-minute call is with Item 2's 'Duke'. | [ ] |
 | C46 | event | affidavit | second_phone | **supported** | 4:47 a.m. PDT Mar 9, on Item 3 only. | [ ] |
 | C47 | event | affidavit | second_number | **supported** | Offer, 'deal, 3k for both, cash' and 'ok 3k' with Telegram 8820450 on Mar 3. | [ ] |
 | C48 | event | affidavit | second_phone | **contradicted** | COYLE called PELLOQUIN on Mar 22, on Item 3's log only. | [ ] |
@@ -342,7 +339,7 @@ One table for the whole sheet; the claim texts are in `affidavit_draft.md` and
 |  | `sender` | yes | quoted_text: ok ill clear it friday<br>person_ids: person:varlow<br>channels: SMS | pass | Outgoing on Item 1. |  |
 |  | `record_time` | yes | quoted_text: need the motors out of the boathouse by sat<br>person_ids: person:coyle, person:varlow<br>channels: SMS<br>window: "On March 4, 2025" (America/Los_Angeles, local wall clock) | pass | 9:30 a.m. PST Mar 4. |  |
 |  | `event` | yes | person_ids: person:coyle, person:varlow<br>channels: SMS<br>window: "On March 4, 2025" (America/Los_Angeles, local wall clock) | - | That the request and the agreement are what the claim states. |  |
-| C45 | `record_time` | yes | person_ids: person:coyle, person:pelloquin<br>channels: call<br>duration_s: 540, 660<br>window: "On March 16, 2025" (America/Los_Angeles, local wall clock) | fail | Their only call that day is 45 s; 'about ten minutes' is 540 to 660 s. | [ ] |
+| C45 | `record_time` | yes | person_ids: person:coyle, person:pelloquin<br>channels: call<br>duration_s: 540, 660<br>window: "On March 16, 2025" (America/Los_Angeles, local wall clock) | inconclusive | Their only call that day is 45 s; 'about ten minutes' is 540 to 660 s. | [ ] |
 | C46 | `sender` | yes | quoted_text: back in the barn<br>person_ids: person:pelloquin<br>channels: Telegram | inconclusive | The HAULER is PELLOQUIN; outgoing on Item 3. The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). | [ ] |
 |  | `record_time` | yes | quoted_text: back in the barn<br>person_ids: person:pelloquin, person:varlow<br>channels: Telegram<br>window: "At about 4:50 a.m. that morning (March 9, 2025)" (America/Los_Angeles, local wall clock) | inconclusive | 'That morning' is March 9 (the sentence before, C06). 4:47 a.m. PDT (Item 3 prints 3:47:10 AM(UTC-8)). The claim's words are only part of a sentence of the message, so the check does not judge it (sender 1.2.0, time 1.1.0). |  |
 |  | `event` | yes | person_ids: person:pelloquin, person:varlow<br>channels: Telegram<br>window: "At about 4:50 a.m. that morning (March 9, 2025)" (America/Los_Angeles, local wall clock) | - | That the trailer was back: 'all unloaded. trailer is back in the barn'. |  |

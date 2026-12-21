@@ -667,8 +667,6 @@ def check_change() -> list[str]:
         "counts a copy as someone else's only when a record or a confirmed fact says so: a",
         "number that no confirmed link ties to anyone may be the expected person's. Sender",
         "1.2.0 and time 1.1.0 never judge words that are only part of a sentence of a message.",
-        "Time 1.4.0 (policy P1, 2026-12-09) fails a stated call length that no call between",
-        "the two sides in the window has.",
         "Re-sign these rows and verdicts.",
         "",
         "Verdicts changed: "

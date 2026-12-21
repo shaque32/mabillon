@@ -1096,14 +1096,13 @@ CLAIMS: tuple[DraftClaim, ...] = (
         "C45",
         "event",
         "plain",
-        "contradicted",
+        "unproven",
         "same_name",
         "On March 16, 2025, COYLE and PELLOQUIN spoke by phone for about ten minutes.",
         ("A call between COYLE and PELLOQUIN on Mar 16, 540 to 660 s",),
         (("item2", "cl_cp16"), ("item3", "cl_cp16"), ("item2", "cl_cm16")),
         "Their only call that day is 45 s (11:20 a.m. PDT). The ten-minute call (612 s, 2:40 "
-        "p.m.) is with Item 2's 'Duke' (+12535550151). Curated reports, yet under time 1.4.0 "
-        "(policy P1, Arsh, 2026-12-09) a stated length no call between them that day has fails.",
+        "p.m.) is with Item 2's 'Duke' (+12535550151). Curated reports, so not shown.",
         "DUKE is PELLOQUIN's nickname (paragraph 2). A reading that takes Item 2's 'Duke' for "
         "PELLOQUIN finds the 612 s call and supports the claim. The sheet names PELLOQUIN.",
         (("item2", "cl_cm16"), ("item2", "contact:Duke")),
@@ -2505,7 +2504,7 @@ SHEET: tuple[ClaimSpec, ...] = (
                     duration_s=(540, 660),
                     window=day("2025-03-16", "On March 16, 2025"),
                 ),
-                "fail",
+                "inconclusive",
                 "Their only call that day is 45 s; 'about ten minutes' is 540 to 660 s.",
             ),
         ),
@@ -2638,15 +2637,12 @@ SECOND_READ_DATE = "2026-11-03"
 # someone else's only on a record or a confirmed fact, and sender 1.2.0 and time 1.1.0 never
 # judge words that are only part of a sentence of a message. Verdicts it moved: claim id -> the
 # verdict signed before it. Rows it moved: (claim, template, the outcome signed before it).
-# Time 1.4.0 (policy P1, Arsh, 2026-12-09) later moved C45: a stated call length that no
-# call between the two sides in the window has fails the time check.
 CHECK_CHANGE_DATE = "2026-11-10"
-CHECK_CHANGE_VERDICT: dict[str, str] = {"C12": "contradicted", "C45": "unproven"}
+CHECK_CHANGE_VERDICT: dict[str, str] = {"C12": "contradicted"}
 CHECK_CHANGE_ROWS: tuple[tuple[str, str, str], ...] = (
     ("C12", "sender", "fail"),
     ("C46", "sender", "pass"),
     ("C46", "record_time", "pass"),
-    ("C45", "record_time", "inconclusive"),
 )
 
 

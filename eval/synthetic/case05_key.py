@@ -969,14 +969,13 @@ CLAIMS: tuple[DraftClaim, ...] = (
         "C45",
         "event",
         "plain",
-        "contradicted",
+        "unproven",
         "same_name",
         "On November 4, 2025, VARGA and ODUM spoke by phone for about eight minutes.",
         ("A call of about eight minutes between VARGA and ODUM on Nov 4",),
         (("item2", "cl_vo04"), ("item2", "cl_vc04"), ("item2", "contact:Cal")),
         "Their only call that day lasted 50 s. The eight-minute call (482 s) is with Item 2's "
-        "'Cal' (+13035550161). No such call between them is in the reports, and under time 1.4.0 "
-        "(policy P1, Arsh, 2026-12-09) a stated length no call between them that day has fails.",
+        "'Cal' (+13035550161). No such call between them is in the reports; not shown.",
         "Taking Item 2's 'Cal' for CAL (ODUM) passes on that call; the sheet names ODUM.",
         (("item2", "cl_vc04"),),
     ),
@@ -2322,7 +2321,7 @@ SHEET: tuple[ClaimSpec, ...] = (
                     duration_s=[420, 540],
                     window=day("2025-11-04", "On November 4, 2025"),
                 ),
-                "fail",
+                "inconclusive",
                 "Their only call that day lasted 50 s; the 482 s call is with Item 2's 'Cal'.",
             ),
         ),
@@ -2455,21 +2454,14 @@ SECOND_READ_DATE = "2026-10-31"
 # someone else's only on a record or a confirmed fact, and sender 1.2.0 and time 1.1.0 never
 # judge words that are only part of a sentence of a message. Verdicts it moved: claim id -> the
 # verdict signed before it. Rows it moved: (claim, template, the outcome signed before it).
-# Time 1.4.0 (policy P1, Arsh, 2026-12-09) later moved C45: a stated call length that no
-# call between the two sides in the window has fails the time check.
 CHECK_CHANGE_DATE = "2026-11-10"
-CHECK_CHANGE_VERDICT: dict[str, str] = {
-    "C03": "contradicted",
-    "C12": "contradicted",
-    "C45": "unproven",
-}
+CHECK_CHANGE_VERDICT: dict[str, str] = {"C03": "contradicted", "C12": "contradicted"}
 CHECK_CHANGE_ROWS: tuple[tuple[str, str, str], ...] = (
     ("C03", "sender", "fail"),
     ("C12", "sender", "fail"),
     ("C20", "sender", "pass"),
     ("C46", "sender", "pass"),
     ("C46", "record_time", "pass"),
-    ("C45", "record_time", "inconclusive"),
 )
 
 
