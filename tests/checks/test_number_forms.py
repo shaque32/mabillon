@@ -855,10 +855,18 @@ NO_ROW, PARTY_ROW = "none", "party"
 
 
 def _self_row(
-    kind: str, direction: str, line: str, other: object, exact_first: bool, beside: bool
+    kind: str,
+    direction: str,
+    line: str,
+    other: object,
+    exact_first: bool,
+    beside: bool,
+    linked: object = None,
 ) -> sqlite3.Connection:
     """`other`: NO_ROW (no row), PARTY_ROW (the row between the owner's and Y's exact
-    accounts), or an (app, identifier) spelling of `line`'s own number."""
+    accounts), or an (app, identifier) spelling of `line`'s own number. `linked`: an (app,
+    identifier) spelling of Y's number that carries Y's link instead of "+13125552222", which
+    then has none (Claude duet on 60b09be, shape A with the link on the other spelling)."""
     conn = connect(":memory:")
     apply_schema(conn)
     conn.execute(
@@ -871,18 +879,23 @@ def _self_row(
     accounts = [(O1, "d1", "Native Messages", "+19195550101"),
                 (YP, None, "Native Messages", "+13125552222")]  # fmt: skip
     exact = LINES[line][0]
+    y_at = YP
+    if linked is not None:
+        accounts.append((SP, None, *linked))  # type: ignore[misc]
+        y_at = SP
     rows = []
     if other == PARTY_ROW:
-        pair = (O1, YP) if line == "owner" else (YP, O1)
+        pair = (O1, y_at) if line == "owner" else (y_at, O1)
         rows.append(("e", *(pair if exact_first else pair[::-1])))
     elif other != NO_ROW:
-        accounts.append((SP, None, *other))  # type: ignore[misc]
+        if linked is None:
+            accounts.append((SP, None, *other))  # type: ignore[misc]
         rows.append(("e", *((exact, SP) if exact_first else (SP, exact))))
     conn.executemany("INSERT INTO accounts VALUES (?, 'p1', 'x', ?, ?, ?, NULL)", accounts)
     conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, 'Native Messages', NULL)")
     rows = [(rid, f, t, direction, "2026-04-05T15:00:00Z", 250) for rid, f, t in rows]
     if beside:
-        rows.append(("b", O1, YP, "outgoing", "2026-04-05T14:00:00Z", 30))
+        rows.append(("b", O1, y_at, "outgoing", "2026-04-05T14:00:00Z", 30))
     for rid, f, t, d, ts, dur in rows:
         if kind == "message":
             conn.execute(
@@ -906,7 +919,7 @@ def _self_row(
     conn.execute(
         "INSERT INTO identity_links VALUES ('link:y', ?, ?, 'confirmed', 'confirmed', 'test',"
         " 'expert:test', '2026-10-07T00:00:00Z')",
-        (YP, Y),
+        (y_at, Y),
     )
     return conn
 
@@ -973,6 +986,79 @@ def test_a_row_that_names_one_line_twice_never_decides(
             # (2) where the same row between the two parties would change it, held open
             if party[k] != without[k]:
                 assert v == "inconclusive", (spelling, k, without[k], party[k], v)
+
+
+CALL_DIRECTIONS = ("outgoing", "incoming", "missed", "unknown")
+
+
+@pytest.mark.parametrize("direction", CALL_DIRECTIONS)
+@pytest.mark.parametrize("exact_first", [True, False])
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_call_between_ys_line_and_its_spelling_decides_nothing_whichever_carries_the_link(
+    direction: str, exact_first: bool, beside: bool
+) -> None:
+    # Claude duet on 60b09be, shape A: the same two rules with Y's link on the other
+    # spelling, so "+13125552222" is the unlinked side; `from` either way, every direction.
+    for linked in _ten_digit_spellings("3125552222"):
+
+        def run(other: object, linked: object = linked) -> dict[str, str]:
+            conn = _self_row("call", direction, "y", other, exact_first, beside, linked)
+            return _self_checks(conn, "call")
+
+        without, party = run(NO_ROW), run(PARTY_ROW)
+        for k, v in run("spelling").items():
+            assert v in (without[k], "inconclusive"), (linked, k, without[k], v)
+            if party[k] != without[k]:
+                assert v == "inconclusive", (linked, k, without[k], party[k], v)
+
+
+def _two_phone_row(direction: str, other: str, device_first: bool) -> sqlite3.Connection:
+    """Claude duet on 60b09be, shape B: one source holds two phones; Y is stipulated on d2,
+    whose line is "+13125552222". `other`: NO_ROW, PARTY_ROW (a call on d1 between the
+    owner's line and d2's), or "spelling" (a call on d1 between "3125552222", on no device,
+    and d2's line)."""
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    for dev in ("d1", "d2"):
+        conn.execute(
+            "INSERT INTO devices VALUES (?, 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')",
+            (dev,),
+        )
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Native Messages', ?, NULL)",
+        [(O1, "d1", "+19195550101"), (YP, "d2", "+13125552222"), (SP, None, "3125552222")],
+    )
+    if other != NO_ROW:
+        pair = (SP if other == "spelling" else O1, YP)
+        f, t = pair if device_first else pair[::-1]
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+            " to_account_id, direction, ts_utc, duration_s) VALUES ('c:e', 'p1', 'x', 'd1',"
+            " 'Phone', ?, ?, ?, '2026-04-05T15:00:00Z', 250)",
+            (f, t, direction),
+        )
+    stipulate(conn, OWNER, "Owner", "d1")
+    stipulate(conn, Y, "Ex", "d2")
+    return conn
+
+
+@pytest.mark.parametrize("direction", CALL_DIRECTIONS)
+@pytest.mark.parametrize("device_first", [True, False])
+def test_a_call_between_another_phones_line_and_its_spelling_decides_nothing(
+    direction: str, device_first: bool
+) -> None:
+    def run(other: str) -> dict[str, str]:
+        return _self_checks(_two_phone_row(direction, other, device_first), "call")
+
+    without, party, got = run(NO_ROW), run(PARTY_ROW), run("spelling")
+    for k, v in got.items():
+        assert v in (without[k], "inconclusive"), (k, without[k], v)
+        if party[k] != without[k]:
+            assert v == "inconclusive", (k, without[k], party[k], v)
 
 
 def test_a_seven_digit_spelling_of_the_line_is_the_named_limit() -> None:

@@ -28,7 +28,9 @@
     e4cd532), so a copy from it never counts as the owner's act.
   - **Exact accounts read as on main.** A party is its stipulated phones' lines and its
     linked accounts, by exact key, as on main; no other account ever joins it. An account
-    that holds no record changes no outcome (overseer invariant, test and probe).
+    that holds no record changes no outcome (overseer invariant, test and probe). The one
+    exception is a row that names one line twice (next bullet): it decides nothing, its
+    exact accounts included.
   - **A row that names one line twice never decides** (`_sides`). A row whose two sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
     number, read by digit runs both ways as the hold reads them, not tied to different people
@@ -37,8 +39,8 @@
     for the phone's owner; it is `incomplete`, so absence and count hold it open and the time
     check cannot fail on it; the caller check holds and names it; and its accounts stay on the
     row (`Row.same_line`), where `other_form_rows` still finds them (validation overseer on
-    60b09be: read with one side blank, a call on the owner's phone from Y to a spelling of Y's
-    own number was claimed for the owner, and counts, absence, caller and a call's length
+    60b09be: read with one side blank, a call on the owner's phone, from Y to a spelling of
+    Y's own number was claimed for the owner, and counts, absence, caller and a call's length
     decided over it). Two shapes found it: a UFDR import stored an
     incoming SMS with its sender, written without "+1", as the recipient (import check
     2026-12-16, F1; a12 11 messages, a13 1); and a call between the phone's own line and
@@ -198,7 +200,7 @@
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
-- Open: what the hold costs, one named limit, and three more limits.
+- Open: what the hold costs, two named limits, and three more limits.
   - On the 663-claim replay the PR is 0 moves against main. V161 and V056 (gold
     contradicted) rested on the a14 owner's own number in two spellings, which a fold would
     read; the hold leaves them Unproven, as main does. What the PR does: it closes main's paths
@@ -210,6 +212,13 @@
     another account and can decide (probe_metamorphic SELF, 746 cells). A seven-digit run also
     sits inside other numbers, so holding on it makes wrong FAILs (overseer trial on a24ab57:
     28 held cells failed). Pinned by a test; post-v6 list.
+  - Named limit: a group message from the phone's line whose recipients also hold that line
+    in another spelling decides nothing, its exact recipients included, where main reads it
+    (Claude duet on 60b09be, finding 2: an absence that FAILS and an "at least 1" and "exactly
+    1" that PASS on main read inconclusive). Overseer ruling 2026-12-21 19:10Z: a row that
+    names one line twice never decides, because it lost a side in the import and its other
+    sides come from the same bad read. No false verdict; 0 moves on the 663-claim replay.
+    Pinned by a test; reading the other recipients is on the post-v6 list.
   - The hold is loose on purpose: on real phones it may hold a check open over a different
     number that shares a ten-digit run or the last seven digits.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers

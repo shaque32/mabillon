@@ -253,3 +253,93 @@ def test_the_f1_row_on_a_north_american_phone_keeps_no_receiver() -> None:
     r = check(conn, "no_contact", person_ids=[OWNER], account_ids=[PLUS, BARE], window=APRIL)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "m:f1" in r.record_ids
+
+
+Y_PERSON = "person:y"
+Y_LINE, Z_LINE, OWN_BARE = "a:y:line", "a:z:line", "a:own:bare"
+
+
+def _group(direction: str, with_own_bare: bool) -> sqlite3.Connection:
+    """Claude duet on 60b09be, finding 2. Outgoing: the owner's line "+19195550101" texts Y
+    (linked "+13125552222"), Z and, when `with_own_bare`, its own line spelled "9195550101",
+    as group MMS lists often hold it. Incoming, the mirror: Y texts the owner's line and Y's
+    own line spelled "3125552222"."""
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Native Messages', ?, NULL)",
+        [
+            (OWN, "dev:p1", "+19195550101"),
+            (Y_LINE, None, "+13125552222"),
+            (Z_LINE, None, "+16175550199"),
+            (OWN_BARE, None, "9195550101" if direction == "outgoing" else "3125552222"),
+        ],
+    )
+    conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, 'Native Messages', NULL)")
+    if direction == "outgoing":
+        sender, to = OWN, [Y_LINE, Z_LINE]
+    else:
+        sender, to = Y_LINE, [OWN]
+    if with_own_bare:
+        to.append(OWN_BARE)
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('m:g', 'p1', 'x', 't1', ?, ?, '2026-04-05T15:00:00Z',"
+        " 'meet at the dock')",
+        (sender, direction),
+    )
+    conn.executemany(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:g', ?)",
+        [(a,) for a in to],
+    )
+    stipulate(conn, OWNER, "Owner", "dev:p1")
+    conn.execute("INSERT INTO persons VALUES (?, 'Why', 'expert:test')", (Y_PERSON,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:y', ?, ?, 'confirmed', 'confirmed', 'test',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (Y_LINE, Y_PERSON),
+    )
+    return conn
+
+
+def _group_checks(conn: sqlite3.Connection, direction: str) -> dict[str, CheckOutcome]:
+    both = {"person_ids": [OWNER, Y_PERSON], "window": APRIL}
+    by = OWNER if direction == "outgoing" else Y_PERSON
+    count = {"device_ids": ["dev:p1"], "sent_by": [by], **both}
+    return {
+        "absence": check(conn, "no_contact", **both).outcome,
+        "at least 1": check(
+            conn, "message_count", expected_count=1, count_op="ge", **count
+        ).outcome,
+        "exactly 1": check(conn, "message_count", expected_count=1, count_op="eq", **count).outcome,
+        "time": check(
+            conn,
+            "record_time",
+            quoted_text="meet at the dock",
+            person_ids=[OWNER, Y_PERSON],
+            window=APRIL_5,
+        ).outcome,
+    }
+
+
+@pytest.mark.parametrize("direction", ["outgoing", "incoming"])
+def test_a_group_row_that_names_the_senders_line_twice_decides_nothing(direction: str) -> None:
+    # Named limit (changelog Open; overseer ruling 2026-12-21 19:10Z): a row that names one
+    # line twice lost a side in the import, so it decides nothing, its exact recipients
+    # included. Without the doubled spelling the same row decides, as on main.
+    plain = _group_checks(_group(direction, with_own_bare=False), direction)
+    assert plain == {
+        "absence": CheckOutcome.FAIL,
+        "at least 1": CheckOutcome.PASS,
+        "exactly 1": CheckOutcome.PASS,
+        "time": CheckOutcome.PASS,
+    }, plain
+    doubled = _group_checks(_group(direction, with_own_bare=True), direction)
+    assert set(doubled.values()) == {CheckOutcome.INCONCLUSIVE}, doubled
