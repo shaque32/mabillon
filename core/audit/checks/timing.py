@@ -459,14 +459,19 @@ def _calls_to_untied(
             (acc := data.accounts.get(aid)) is None or acc.key not in tied for aid in ids
         )
 
-    def open_call(r: Row) -> bool:
-        return (
-            r.kind == "call"
+    def open_calls(rows: list[Row]) -> list[Row]:
+        # a row logged as neither way may be the claim's call whatever its length, here as in
+        # `may_be_it` (overseer probe on #304)
+        odd = _not_connected(data, rows)
+        return [
+            r
+            for r in rows
+            if r.kind == "call"
             and r.id not in placed
             and not incomplete(r)
             and (r.ts_utc is None or in_window(r.ts_utc, window))
-            and may_be_it(r)
-        )
+            and (may_be_it(r) or r.id in odd)
+        ]
 
     def one_side_untied(r: Row, side: set[str]) -> bool:
         return bool(
@@ -483,13 +488,11 @@ def _calls_to_untied(
             for r in calls_for_accounts(data, own)
             if r.source_id in sources and (not apps or r.app.strip().lower() in apps)
         ]
-        return [r for r in line if open_call(r) and one_side_untied(r, own)]
+        return [r for r in open_calls(line) if one_side_untied(r, own)]
     if len(party_ids) != 2:
         return []
     out = []
-    for r in pool:
-        if not open_call(r):
-            continue
+    for r in open_calls(pool):
         for i, mine in enumerate(party_ids):
             if 1 - i >= persons:
                 continue  # the other party is given as an account: another number is not it

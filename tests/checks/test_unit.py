@@ -1712,12 +1712,23 @@ _ONE_UNTIED = dict(device_ids=["dev:p1"], **_P1_20_40)
 
 
 @pytest.mark.parametrize(
-    ("frm", "to"), [("a:p1:own", "a:p1:c"), ("a:p1:c", "a:p1:own")]
-)  # fmt: skip
-def test_one_party_and_the_phone_a_call_with_an_untied_number_keeps_a_length_open(frm, to):
+    ("frm", "to", "dur", "direction"),
+    [
+        ("a:p1:own", "a:p1:c", 30, "outgoing"),
+        ("a:p1:c", "a:p1:own", 30, "incoming"),
+        # logged as neither way: held whatever its length, as in the two-person form
+        ("a:p1:c", "a:p1:own", 66, "missed"),
+        ("a:p1:own", "a:p1:c", 66, "missed"),
+        ("a:p1:c", "a:p1:own", 66, "unknown"),
+        ("a:p1:own", "a:p1:c", 66, "unknown"),
+    ],
+)
+def test_one_party_and_the_phone_a_call_with_an_untied_number_keeps_a_length_open(
+    frm, to, dur, direction
+):
     conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [300])
     assert check(conn, "record_time", person_ids=[B], **_ONE_UNTIED).outcome is CheckOutcome.FAIL
-    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", 30)
+    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", dur, direction)
     r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     # Bee given as her number is that account only: another number is not it.
