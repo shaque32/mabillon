@@ -130,7 +130,7 @@
   a count's extra word, a limit on "exchanged", the words a claim states beyond its checks, an
   app alias, a plain-word app and the wider-app and ambiguous-alias refusals. Reasons only; no
   assumption changes.
-- Where: PR #303 (branch claude/project-thread-ftbgdp)
+- Where: main (#303, merged 2026-12-21)
 - Verified: new tests in tests/test_fill_quotes.py (both claims; three more act-clause wordings
   refused; three one-act wordings kept; the wordings from two Claude review rounds on #303);
   re-cased reasons in tests/test_fill_calls.py and tests/test_assumption_filler.py (each fails
@@ -194,6 +194,4 @@
   rule; copies that differ in time could make a count fail on excess (never a false
   SUPPORTED).
 - Affects: performance (fidelity: fewer borrowed clock times; one v5 claim loses coverage)
-- Status doc: pending: in the assumption filler section, change "filler 24" to "filler 25" and
-  add "an 'after/before X verbed' clause is a second act, so a row with no quote keeps no
-  clock time".
+- Status doc: applied 2026-12-21
