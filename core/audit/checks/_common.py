@@ -1419,9 +1419,11 @@ def kind_maybe(row: Row, kinds: Iterable[CallKind | str]) -> bool:
 def received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
     """Why a copy whose sender (a call's calling side) joined the party only as another
     spelling of a number (`_fold_numbers`) is not the party's own message or call: the party
-    holds the own accounts of the phone the copy is on, and that phone recorded it as received
-    ("incoming"). None otherwise. The sender check holds such a copy open, and the count check
-    counts it for neither side when it counts by direction (Claude duet review on 26a95cb)."""
+    holds the own accounts of the phone the copy is on, and that phone logged it as anything
+    but outgoing (incoming, missed, unknown, none, or any value an importer adds later). None
+    otherwise. The sender check holds such a copy open, and the count check counts it for
+    neither side when it counts by direction (Claude duet reviews on 26a95cb and e8dfa66: an
+    allow-list, so a new direction value never counts as the owner's act)."""
     acc = data.accounts.get(row.sender or "")
     if acc is None or acc.key not in party.folded:
         return None
@@ -1431,7 +1433,7 @@ def received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
         ).fetchone() or (None,)
     else:
         direction = row.direction
-    if direction != "incoming":
+    if direction == "outgoing":
         return None
     info = data.sources.get(row.source_id)
     devices = set(info.device_ids) if info else set()
@@ -1441,8 +1443,9 @@ def received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
     if not own & (party.keys - party.folded):
         return None
     return (
-        f"{row.source_id} recorded {row.id} as received, and {fmt_key(acc.key)} only writes the"
-        " phone's own number another way, so whether the phone's owner "
+        f"{row.source_id} recorded {row.id} as {direction or 'no direction'}, and"
+        f" {fmt_key(acc.key)} only writes the phone's own number another way, so whether the"
+        " phone's owner "
         f"{'placed' if row.kind == 'call' else 'sent'} it is open"
     )
 

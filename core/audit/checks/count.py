@@ -379,8 +379,9 @@ class CountCheck(TemplateCheck):
             ]
             if in_window_copies:
                 lines.append(
-                    f"{len(in_window_copies)} messages the phone recorded as received come from "
-                    "a spelling of its own number, so which side sent them is open: "
+                    f"{len(in_window_copies)} messages come from a spelling of the phone's own "
+                    "number and the phone did not log them as outgoing, so which side sent them "
+                    "is open: "
                     f"{', '.join(r.id for r in in_window_copies)}"
                 )
             own_copies = in_window_copies

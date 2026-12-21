@@ -7,11 +7,12 @@ Only the same North American number beyond doubt folds. Every value is invented.
 """
 
 import sqlite3
+from dataclasses import replace
 from datetime import datetime as D
 
 import pytest
 
-from core.audit.checks._common import Account, number_of
+from core.audit.checks._common import Account, messages_for_accounts, number_of
 from core.contracts import CheckOutcome
 from core.db import apply_schema, connect
 from tests.checks.helpers import check, stipulate, window
@@ -466,7 +467,7 @@ def test_only_line_match_compares_numbers() -> None:
 BARE_OWN = "a:own:bare"
 
 
-def _own_spelling_copy(direction: str, kind: str) -> sqlite3.Connection:
+def _own_spelling_copy(direction: str, kind: str, length: int | None = 60) -> sqlite3.Connection:
     conn = build("Native Messages", "+19195550177")
     app = "SMS" if kind == "message" else "Phone"
     conn.execute(
@@ -487,8 +488,8 @@ def _own_spelling_copy(direction: str, kind: str) -> sqlite3.Connection:
         conn.execute(
             "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
             " to_account_id, direction, ts_utc, duration_s) VALUES ('c:own', 'p1', 'x',"
-            " 'dev:p1', 'Phone', ?, ?, ?, '2026-04-05T16:00:00Z', 60)",
-            (BARE_OWN, LINKED, direction),
+            " 'dev:p1', 'Phone', ?, ?, ?, '2026-04-05T16:00:00Z', ?)",
+            (BARE_OWN, LINKED, direction, length),
         )
     return conn
 
@@ -501,14 +502,69 @@ def _by_owner(conn: sqlite3.Connection, op: str, kind: str):
                  **by)  # fmt: skip
 
 
-@pytest.mark.parametrize("kind", ["message", "call"])
+# Anything but "outgoing" holds (Claude duet review on e8dfa66: "missed" passed after
+# "incoming" was fixed, so the rule is an allow-list). The schema stores incoming, outgoing,
+# missed (calls) and unknown; a row with no direction or a value added later is read the
+# same way (test_a_direction_never_seen_still_holds).
+# Calls are read over direction x stored length (0 s, a real length, none), so no row shape
+# can hide behind another hold (validation overseer on e8dfa66).
+NOT_OUTGOING = [("message", "incoming", None), ("message", "unknown", None)] + [
+    ("call", direction, length)
+    for direction in ("incoming", "missed", "unknown")
+    for length in (0, 60, None)
+]
+
+
+@pytest.mark.parametrize(("kind", "direction", "length"), NOT_OUTGOING)
 @pytest.mark.parametrize("op", ["ge", "eq"])
-def test_a_received_copy_from_the_phones_own_number_counts_for_no_side(kind: str, op: str) -> None:
-    r = _by_owner(_own_spelling_copy("incoming", kind), op, kind)
+def test_a_received_copy_from_the_phones_own_number_counts_for_no_side(
+    kind: str, direction: str, length: int | None, op: str
+) -> None:
+    r = _by_owner(_own_spelling_copy(direction, kind, length), op, kind)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    if kind == "message":
+        assert "did not log them as outgoing" in r.detail and "m:own" in r.detail
+
+
+@pytest.mark.parametrize("direction", [None, "rejected", "blocked"])
+def test_a_direction_never_seen_still_holds(direction: str | None) -> None:
+    from core.audit.checks._common import CaseData, parties, received_by_own
+    from core.contracts import AssumptionParams
+
+    conn = _own_spelling_copy("incoming", "message")
+    data = CaseData(conn)
+    (owner,) = parties(data, AssumptionParams(person_ids=[OWNER]))
+    (row,) = [r for r in messages_for_accounts(data, {BARE_OWN})]
+    assert received_by_own(data, replace(row, direction=direction), owner)
+    assert received_by_own(data, replace(row, direction="outgoing"), owner) is None
+
+
+def test_the_sender_and_caller_checks_agree_on_such_a_copy() -> None:
+    conn = _own_spelling_copy("unknown", "message")
+    r = check(conn, "sender", quoted_text="on my way", person_ids=[OWNER])
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    conn = _own_spelling_copy("missed", "call")
+    r = check(conn, "caller", person_ids=[OWNER, Y], device_ids=["dev:p1"], window=APRIL,
+              channels=["call"], sent_by=[OWNER])  # fmt: skip
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
 
 
-@pytest.mark.parametrize("kind", ["message", "call"])
-def test_a_sent_copy_from_the_phones_own_number_still_counts(kind: str) -> None:
-    r = _by_owner(_own_spelling_copy("outgoing", kind), "ge", kind)
-    assert r.outcome is CheckOutcome.PASS, r.detail
+@pytest.mark.parametrize(
+    ("kind", "length"), [("message", None), ("call", 0), ("call", 60), ("call", None)]
+)
+def test_a_sent_copy_from_the_phones_own_number_counts_as_the_own_account_would(
+    kind: str, length: int | None
+) -> None:
+    # the same row on the phone's own "+1" account gives the answer to match (a 0 s or
+    # unknown-length call may be held on its own account too)
+    copy = _own_spelling_copy("outgoing", kind, length)
+    own = _own_spelling_copy("outgoing", kind, length)
+    table, col = (
+        ("messages", "sender_account_id") if kind == "message" else ("calls", "from_account_id")
+    )
+    own.execute(f"UPDATE {table} SET {col} = ? WHERE {col} = ?", (OWN, BARE_OWN))
+    for op in ("ge", "eq"):
+        r, ref = _by_owner(copy, op, kind), _by_owner(own, op, kind)
+        assert r.outcome is ref.outcome, (op, r.detail, ref.detail)
+    if kind == "message" or length == 60:
+        assert _by_owner(copy, "ge", kind).outcome is CheckOutcome.PASS
