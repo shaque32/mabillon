@@ -513,9 +513,10 @@ def test_a_capitalized_word_names_an_app_only_as_a_name(conn):
 
 def test_another_exports_full_name_for_the_word_is_not_this_app(conn):
     # case01 holds Wickr Pro only; a claim about Wickr Me never searches it (Codex on #150).
-    for text in ("PETROV and REYES exchanged no messages on Wickr Me.",
-                 "PETROV and REYES exchanged no messages on WICKR ME."):  # fmt: skip
-        with pytest.raises(Reject, match="the claim names 'Wickr Me', not 'Wickr Pro'"):
+    # The reason shows the app's name as the claim writes it (fidelity validation, 2026-12-15).
+    for shown in ("Wickr Me", "WICKR ME"):
+        text = f"PETROV and REYES exchanged no messages on {shown}."
+        with pytest.raises(Reject, match=f"the claim names '{shown}', not 'Wickr Pro'"):
             filler(conn)._resolve(claim(text, ClaimType.ABSENCE), "", proposal(
                 "no_contact", quoted_text="", people=["PETROV", "REYES"],
                 channels=["Wickr Pro"]))  # fmt: skip
