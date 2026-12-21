@@ -4,8 +4,8 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-21 (status refresh after #304)
-- **main:** `8d25ce0` (merge of #304, 2026-12-21). Everything merged through #360, #358 and #304 is covered.
+- **As of:** 2026-12-21 (status refresh after #359)
+- **main:** `972b6e4` (merge of #359, 2026-12-21). Everything merged through #361 and #359 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
@@ -17,7 +17,7 @@ or is only reported in a changelog entry or project record, it says so.
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304 (#358 records no status change; #328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304 (#358 and #359 record no status change; #328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -762,12 +762,13 @@ Merged 2026-12-21: assumption filler 25, an 'after/before X verbed'
 clause is a second act, so a row with no quote keeps no clock time (#303); status refresh (#360); verdict picker as a
 segmented bar and dropdowns drawn like the app, no status change (#358); time check 1.5.0 and
 assumption filler 26, a call's stated length or "answered" can fail the time check (policy P1),
-and a call with a number tied to no one keeps it open (#304).
+and a call with a number tied to no one keeps it open (#304); status refresh (#361); a shared
+part is said once under Already decided and nine smaller screen text cuts, no status change (#359).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-21:
-#323 (phone number forms), #359 (app look), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#323 (phone number forms), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
 #244 (plan C model server pieces); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
