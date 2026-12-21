@@ -91,7 +91,8 @@ class TimeCheck(TemplateCheck):
     # another spelling or form keeps it from failing (`form_accounts`, `other_form_rows`); no
     # two spellings are read as one party's. A row whose recipient writes the sender's number
     # in another spelling keeps no receiver, and a call between a line and another spelling
-    # of it names no side (`_receivers`, import check 2026-12-16 F1; Claude duet on 8262f6d).
+    # of it reads that side as blank (`_sides`, import check 2026-12-16 F1; Claude duet on
+    # 8262f6d).
     version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

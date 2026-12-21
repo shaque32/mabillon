@@ -47,7 +47,7 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.0: a copy on an account that may write a party's number in another spelling or form
     # may be the message meant (`form_accounts`); no two spellings are read as one party's. A
     # row whose recipient writes the sender's number in another spelling keeps no receiver
-    # (`_receivers`, import check 2026-12-16 F1).
+    # (`_sides`, import check 2026-12-16 F1).
     version = "1.2.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

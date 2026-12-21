@@ -333,7 +333,7 @@ def number_of(acc: Account) -> str | None:
     log all give "9198887386". None for another country's number, a seven-digit or short code,
     eleven bare digits not starting with 1, digits on a chat app (a user id there), or digits
     in another script. The checks never read two spellings as one party's (#323 drops the
-    fold for v6): this only finds the number, for `_receivers` and the hold (`other_forms`)."""
+    fold for v6): this only finds the number, for `_sides` and the hold (`other_forms`)."""
     if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
         return None
     return _nanp(acc.identifier)
@@ -378,7 +378,7 @@ def tied_people(data: CaseData) -> dict[Key, set[str]]:
 
 
 def _ties(data: CaseData) -> dict[Key, set[str]]:
-    """`tied_people`, built once per CaseData (`_receivers` reads it on every message row)."""
+    """`tied_people`, built once per CaseData (`_sides` reads it on every row)."""
     cached = data.__dict__.get("_ties")
     if cached is None:
         cached = tied_people(data)
@@ -675,6 +675,8 @@ class Row:
     # messages: True when the row's source stores a service for some message (schema 0.10.0)
     source_tells_services: bool = False
     call_kind: str | None = None  # calls: the kind the source stated (CallKind)
+    # accounts the row names as another spelling of its other side, read as blank (`_sides`)
+    same_line: tuple[str, ...] = ()
 
     @property
     def accounts(self) -> set[str]:
@@ -701,53 +703,73 @@ _MSG_SQL = (
 )
 
 
+def _line_numbers(data: CaseData, acc: Account) -> frozenset[str]:
+    """The ten-digit numbers an account may write, read by digit runs (`_party_numbers`);
+    built once per account per CaseData."""
+    cache = data.__dict__.setdefault("_line_numbers", {})
+    if acc.id not in cache:
+        cache[acc.id] = frozenset(_party_numbers(acc)[1])
+    return cache[acc.id]
+
+
 def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
-    """True when two accounts on different keys write the same ten digits (`number_of`) and no
-    confirmed fact ties them to different people: they may be one phone line written two ways.
-    The checks never read them as one; this only holds a row open (`_receivers`, the caller
-    check's own-side read). The one place `number_of` values are compared (tests/checks/
+    """True when two accounts on different keys may be one phone line written two ways, and no
+    confirmed fact ties them to different people: they share a ten-digit number, read by
+    digit runs both ways as the hold reads them (`_party_numbers`: "+19195550101",
+    "9195550101", "tel:+19195550101", "+19195550101;ext=4", "9195550101p4", "+449195550101",
+    a WhatsApp id built on it). The checks never read them as one; this only reads the row as
+    naming one line (`_sides`, the caller check's own-side read). Ten-digit runs only: a
+    seven-digit run also sits inside other numbers, so matching on it makes wrong FAILs
+    (validation overseer ruling on a24ab57); a seven-digit spelling of a line is the named
+    limit. The one place two accounts' numbers are compared for a line (tests/checks/
     test_number_forms.py checks the source)."""
-    if a.key == b.key:
-        return False
-    numbers = _numbers(data)
-    number = numbers.get(a.key)
-    if number is None or numbers.get(b.key) != number:
+    if a.key == b.key or not _line_numbers(data, a) & _line_numbers(data, b):
         return False
     ties = _ties(data)
     mine, theirs = ties.get(a.key), ties.get(b.key)
     return not (mine and theirs and not mine & theirs)
 
 
-def _receivers(data: CaseData, sender: str | None, recipients: list[str]) -> tuple[str, ...]:
-    """The recipients a check may read as receivers, on a message or a call. A UFDR import
-    stored an incoming SMS to the phone with its sender, written without "+1", as the
-    recipient (import check 2026-12-16, F1), so the phone's own side is missing; a call between
-    the phone's own line and another spelling of it names one line only (Claude duet review on
-    8262f6d). The checks read no two spellings as one number, so when a recipient may be the
-    sender's line in another spelling (`may_be_same_line`) it is not known who received the
-    row: it keeps no receiver and is `incomplete`, so absence and count hold it open and the
-    time check cannot fail on it. A recipient a confirmed fact ties to a different person is
-    another line and is kept, and so is every recipient on the sender's own key (a note to
-    self), as on main."""
+def _sides(
+    data: CaseData, sender: str | None, recipients: list[str]
+) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    """The sender and recipients a check may read on a message or a call, and the accounts the
+    row names as another spelling of its other side (`may_be_same_line`). Such a row writes
+    one line twice: the import lost a side, and who was on it is not known. A UFDR import
+    stored an incoming SMS with its sender, written without "+1", as the recipient (import
+    check 2026-12-16, F1); a call between the phone's own line and another spelling of it
+    names one line only (Claude duet review on 8262f6d). The checks read no two spellings as
+    one number, so that side reads as blank, exactly as a row that left it blank (overseer
+    ruling on a24ab57: the same row with the side blank gives the same outcome in every check):
+    the side that is not a phone's own line, or else the recipients. The row is then
+    `incomplete`, so absence and count hold it open and the time check cannot fail on it; the
+    account stays on the row in `same_line`. A recipient a confirmed fact ties to a different
+    person is another line, and a recipient on the sender's own key (a note to self) is left
+    as written, as on main."""
     sent = data.accounts.get(sender or "")
     if sent is None:
-        return tuple(recipients)
+        return sender, tuple(recipients), ()
     for r in recipients:
         acc = data.accounts.get(r)
-        if acc is not None and may_be_same_line(data, sent, acc):
-            return ()
-    return tuple(recipients)
+        if acc is None or not may_be_same_line(data, sent, acc):
+            continue
+        if sent.device_id is None and acc.device_id is not None:
+            return None, tuple(recipients), (sent.id,)
+        return sender, (), tuple(recipients)
+    return sender, tuple(recipients), ()
 
 
 def _message_row(r: tuple, data: CaseData) -> Row:
     mid, sid, app, sender, ts, raw, body, deleted, recips, direction = r
+    sender, recipients, same_line = _sides(data, sender, json.loads(recips or "[]"))
     return Row(
         id=mid,
         kind="message",
         source_id=sid,
         app=app,
         sender=sender,
-        recipients=_receivers(data, sender, json.loads(recips or "[]")),
+        recipients=recipients,
+        same_line=same_line,
         ts_utc=_ts(ts),
         ts_raw=raw,
         text=body,
@@ -1000,11 +1022,11 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             kind="call",
             source_id=sid,
             app=app,
-            # A call whose callee may be the caller's own line in another spelling writes one
-            # line twice: the import lost a side, and which one is not known, so the row names
-            # no side (`incomplete`) and every check holds it (Claude duet review on 8262f6d).
-            sender=None if sideless else frm,
-            recipients=() if sideless else ((to,) if to else ()),
+            # a side that may be the other side's line in another spelling reads as blank
+            # (`_sides`, Claude duet review on 8262f6d)
+            sender=sides[0],
+            recipients=sides[1],
+            same_line=sides[2],
             ts_utc=_ts(ts),
             ts_raw=raw,
             text=None,
@@ -1013,7 +1035,7 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             call_kind=data.call_kinds.get(cid),
         )
         for cid, sid, app, frm, to, ts, raw, dur, deleted in rows
-        for sideless in [bool(to) and not _receivers(data, frm, [to])]
+        for sides in [_sides(data, frm, [to] if to else [])]
     ]
 
 

@@ -29,21 +29,23 @@
   - **Exact accounts read as on main.** A party is its stipulated phones' lines and its
     linked accounts, by exact key, as on main; no other account ever joins it. An account
     that holds no record changes no outcome (overseer invariant, test and probe).
-  - **A recipient that may be the sender in another spelling** (import check 2026-12-16,
-    F1). A UFDR import stored an incoming SMS with its sender, written without "+1", as the
-    recipient (a12 11 messages, a13 1), so the phone's own side was missing. When a recipient
-    on another account writes the sender's ten digits (`number_of`), who received the row is
-    not known: it keeps no receiver and is `incomplete`, so absence and count hold it open
-    and the time check cannot fail on it (`_receivers`). A recipient a confirmed fact ties to
-    a different person is another line and stays (Claude duet review on 96c4722), and so does
-    a recipient on the sender's own key (a note to self), as on main. A call between a line
-    and another spelling of it writes one line twice, so the import lost a side and which one
-    is not known: the row names no side and every check holds it, and the caller check reads
-    it as the phone's side only, as it reads such a call on the exact line (Claude duet review
-    on 8262f6d: on the hold-only head it still passed a caller, an "exactly 1" and an absence
-    on calls; main gives the same). Finding F2 changes no check outcome and is not guarded. A
-    source test fails on any comparison of `number_of` values in core/ outside
-    `may_be_same_line`.
+  - **A side that may be the other side's line reads as blank** (`_sides`). A row whose two
+    sides may be one line written two ways (`may_be_same_line`: different accounts sharing a
+    ten-digit number, read by digit runs both ways as the hold reads them, not tied to
+    different people by a confirmed fact) writes one line twice: the import lost a side, and
+    who was on it is not known. That side reads exactly as if the row left it blank, and the
+    account stays on the row (`Row.same_line`). It is the side that is not a phone's own line,
+    or else the recipients. The row is then `incomplete`, so absence and count hold it open
+    and the time check cannot fail on it. Two shapes found it: a UFDR import stored an
+    incoming SMS with its sender, written without "+1", as the recipient (import check
+    2026-12-16, F1; a12 11 messages, a13 1); and a call between the phone's own line and
+    another spelling of it read as a complete call with no party on it, so a caller, an
+    "exactly 1" and an absence on calls decided over it, on main too (Claude duet review on
+    8262f6d). The caller check also reads a spelling of a phone's line as the phone's side. A
+    recipient a confirmed fact ties to a different person is another line and stays (Claude
+    duet review on 96c4722), and so does a recipient on the sender's own key (a note to self),
+    as on main. Finding F2 changes no check outcome and is not guarded. A source test fails on
+    any comparison of `number_of` values in core/ outside `may_be_same_line`.
   - **Other explanations read the same rows.** "Other explanations" and the challenge step
     (`core/hypotheses/explain.py`) read rows through `messages_for_accounts`, so the receiver
     rule reaches them. Their version goes 1.1.0 to 1.2.0, so a bundle exported before this
@@ -71,9 +73,20 @@
     x own line stored "+1" or bare, over caller, absence and counts on calls (plain, called_by
     owner or Y; at least 1, exactly 1, at most 0) and a call's length: every cell
     INCONCLUSIVE; the repro beside a real call holds caller and exactly 1; a call to Y alone
-    keeps main's result. 34 of the 35 tests fail without it. Probes and replay unchanged by
-    it. The rounds below tested the fold as it stood then.
-  - tests/checks/test_number_forms.py (84 tests at first, 162 now). 11 fail without the change: each folding
+    keeps main's result. 34 of the 35 tests fail without it. Then, per the overseer's ruling
+    on a24ab57, the same-line match reads ten-digit runs both ways (tel:, ;ext=4, p4, a
+    WhatsApp id and "+44" too) and a spelled side reads as blank: the grid now asks each cell
+    to equal the same row with that side blank (every cell INCONCLUSIVE but "Y placed no
+    call" when the phone's line placed it, as main reads a call its line placed); the
+    overseer's invariant as a test (messages and calls, both orders, every direction, eight
+    ten-digit spellings, alone or beside a record with Y: same outcome as the blank side in
+    every check; all 28 fail on a24ab57); the seven-digit form pinned as the named limit.
+    probe_metamorphic HOLD_ONLY=1: SELF 746 of 15,642, all on the seven-digit form (named
+    limit; a24ab57: 4,476 on six forms), HELD 0 of 10,188, MIRROR 0, BRIDGE 0, TWO 0, OWN
+    the same 26; the exact-account dump equals main in all 27,456 cells; older probes as on
+    the hold-only run, untied grid 0. Replay 0 moves against main and a24ab57, 0 false, X6 0.
+    The rounds below tested the fold as it stood then.
+  - tests/checks/test_number_forms.py (84 tests at first, 191 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -172,13 +185,18 @@
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
-- Open: what the hold costs, and three limits.
+- Open: what the hold costs, one named limit, and three more limits.
   - On the 663-claim replay the PR is 0 moves against main. V161 and V056 (gold
     contradicted) rested on the a14 owner's own number in two spellings, which a fold would
     read; the hold leaves them Unproven, as main does. What the PR does: it closes main's paths
     where a check decides over a row on another spelling of a party's number. A fold that
     restores them comes back after v6 as its own PR, tested first by the invariants in the
     overseer's probe_metamorphic.py (post-v6 list, baker/plans/v5-accuracy.md).
+  - Named limit: a seven-digit spelling of a phone's own line ("5550101") beside the line is
+    not read as the same line, so a call or message between them still reads as a row with
+    another account and can decide (probe_metamorphic SELF, 746 cells). A seven-digit run also
+    sits inside other numbers, so holding on it makes wrong FAILs (overseer trial on a24ab57:
+    28 held cells failed). Pinned by a test; post-v6 list.
   - The hold is loose on purpose: on real phones it may hold a check open over a different
     number that shares a ten-digit run or the last seven digits.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
@@ -193,8 +211,8 @@
   since #323, re-read at" the merge commit, and change "alternatives 1.1.0" to "alternatives
   1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)":
   absence 1.2.1 -> 1.3.0 with "; 1.3.0 #323: rows that may hold a party's number in another
-  spelling hold it open, and a row whose recipient may be the sender in another spelling
-  keeps no receiver"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
+  spelling hold it open, and a side that may be the other side's line in another spelling
+  reads as blank"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
   of the party's number, or of a phone's own line, is open"; weekday 1.1.1 -> 1.2.0 with ",
   1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing";
   time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a spelling that
@@ -202,11 +220,10 @@
   rows that may hold a party's number in another spelling hold an exactly or at-most count
   open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a call on another spelling of a party's
   number holds it open and is named"; alternatives 1.1.0 -> 1.2.0, with "; 1.2.0 #323: a
-  row whose recipient may be the sender in another spelling keeps no receiver" added after
+  side that may be the other side's line in another spelling reads as blank" added after
   "#289" in its brackets. (3) In the "6. Checks" row, before the last sentence, add: "Rows
   that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
   an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
   caller, time (a quote or a call's length) and weekday checks open; no two spellings are
-  read as one party's, a phone's own line written another way is held the same way, a row
-  whose recipient may be the sender in another spelling keeps no receiver, and a call between
-  a line and another spelling of it names no side (#323)."
+  read as one party's, a phone's own line written another way is held the same way, and a
+  side of a row that may be the other side's line in another spelling reads as blank (#323)."

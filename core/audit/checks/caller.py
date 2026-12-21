@@ -11,7 +11,7 @@ from core.audit.checks._common import (
     SIDELESS_SHOWN,
     CaseData,
     Row,
-    _receivers,
+    _sides,
     _ts,
     calls_with_no_side,
     fmt_key,
@@ -334,9 +334,10 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
         (ids, ids),
     ):
         t = _ts(ts)
-        # a callee that may be the caller's own line in another spelling names no second
-        # line: the row reads as setting one side only (`_receivers`, Claude duet on 8262f6d)
-        to = (_receivers(data, frm, [to]) or (None,))[0] if to else None
+        # a side that may be the other side's line in another spelling reads as blank
+        # (`_sides`, Claude duet on 8262f6d)
+        frm, tos, _ = _sides(data, frm, [to] if to else [])
+        to = tos[0] if tos else None
         row = Row(cid, "call", sid, app, frm, (to,) if to else (), t, raw, None, dur)
         out.append({"id": cid, "source_id": sid, "device_id": dev, "app": app, "from": frm,
                     "to": to, "direction": direction, "ts": t, "duration_s": dur,

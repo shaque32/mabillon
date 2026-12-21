@@ -59,8 +59,8 @@ from core.identity import links as idl
 from core.identity.links import cite
 
 # 1.2.0 #323: a message whose recipient writes the sender's number in another spelling keeps
-# no receiver, and a call between a line and another spelling of it names no side
-# (`_receivers`, import check 2026-12-16 F1)
+# no receiver, and a side that may be the other side's line in another spelling reads as blank
+# (`_sides`, import check 2026-12-16 F1)
 VERSION = "1.2.0"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone

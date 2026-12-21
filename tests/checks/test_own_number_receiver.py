@@ -1,5 +1,5 @@
 """A recipient that writes the sender's phone number in another spelling leaves the row with no
-receiver (`_receivers`), on any phone: the checks read no two spellings as one number.
+receiver (`_sides`), on any phone: the checks read no two spellings as one number.
 
 Import check 2026-12-16, finding F1: a UFDR import stored an incoming SMS to the phone with its
 sender, written without "+1", as the recipient ("+19195550102" -> "9195550102"), so the
