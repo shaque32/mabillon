@@ -156,7 +156,10 @@
   where REYES wrote "..."', 'PETROV sent a screenshot of the text "..."', 'PETROV reacted
   to the text "..."', and 'REYES re-sent "..."', where the hyphen splits "sent"), and so can
   a quote another word governs beside a send word ('PETROV texted REYES despite "sure"',
-  '... about "sure"', '... following his "sure"'). On main too; 0 of 663 replay claims. Post-v6 item. The second
+  '... about "sure"', '... following his "sure"'). On main too; 0 of 663 replay claims. Post-v6 item. In the 'told REYES about the text
+  "..."' form no row holds the other act, so when the quoted message's own sender and time
+  happen to match the claim's time the claim comes out checked SUPPORTED, resting on the send
+  and not on the act the claim states (reproduced on synthetic case01, 2026-12-21, review of #360). The second
   one-act shape ("... "..." was sent at") was read off the replay's own
   claims (a13 D125, ios15 B38), which the first shape alone lost. Two replay claims change
   tier only, no verdict: a13 D147 ('The GroupMe conversation that "X" opened with "..."',

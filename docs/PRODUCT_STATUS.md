@@ -753,15 +753,15 @@ assumption filler 22, every quoted span read whole, so a claim quoting more than
 keeps a core event (#354); status refresh (#355); assumption filler 23, words that say which
 way a call went keep a core event beside a call row with no caller row, and every quote is read
 whole, a glued quote included (#312); status refresh (#356); assumption filler 24, a weekday,
-time zone or call-row app word outside the kept window that no row reads keeps a core event (#332).
-Merged 2026-12-21: status refresh (#357); assumption filler 25, an 'after/before X verbed'
+time zone or call-row app word outside the kept window that no row reads keeps a core event (#332); status refresh (#357).
+Merged 2026-12-21: assumption filler 25, an 'after/before X verbed'
 clause is a second act, so a row with no quote keeps no clock time (#303).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-21:
-#304 (time check changes), #358 and #359 (app look), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces), #323 (phone number forms); Dependabot #242. None
+#304 (time check changes), #323 (phone number forms), #358 and #359 (app look), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
@@ -868,7 +868,11 @@ PRs, never merged.
 12. **A quoted message can still take another act's clock time (filler 25, #303).** In some
    wordings a quote's time comes from another clause or act (for example a time placed after
    another act's verb, a verb outside the timed-act list, a relative clause, or another act
-   after the quote), which can give a wrong CONTRADICTED on the time check. The known shapes are
+   after the quote), which can give a wrong CONTRADICTED on the time check. In one form, 'PETROV
+   told REYES about the text "..."', no row holds the other act, so when the quoted message's
+   own sender and time happen to match the claim's time the claim comes out checked SUPPORTED,
+   resting on the send and not on the act the claim states (reproduced on synthetic case01,
+   2026-12-21, review of #360). The known shapes are
    listed in the Open line of `docs/changelog/2026-12-15-act-clause-borrowed-time.md`; main did
    the same before #303. Shayan chose on 2026-12-21 to merge #303 and fix these after
    validation v6.
