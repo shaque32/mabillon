@@ -458,3 +458,57 @@ def test_only_line_match_compares_numbers() -> None:
                 ):
                     found.append(f"{path}:{node.lineno} in {fn.name}")
     assert not found, found
+
+
+# Claude duet review on 26a95cb: a count by direction read a received copy whose sender only
+# spells the phone's own number another way as the owner's message (or call), though the
+# sender and caller checks hold that row open.
+BARE_OWN = "a:own:bare"
+
+
+def _own_spelling_copy(direction: str, kind: str) -> sqlite3.Connection:
+    conn = build("Native Messages", "+19195550177")
+    app = "SMS" if kind == "message" else "Phone"
+    conn.execute(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, ?, '9195550101', NULL)", (BARE_OWN, app)
+    )
+    if kind == "message":
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+            " direction, ts_utc, body) VALUES ('m:own', 'p1', 'x', 't1', ?, ?,"
+            " '2026-04-05T16:00:00Z', 'on my way')",
+            (BARE_OWN, direction),
+        )
+        conn.execute(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:own', ?)",
+            (LINKED,),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+            " to_account_id, direction, ts_utc, duration_s) VALUES ('c:own', 'p1', 'x',"
+            " 'dev:p1', 'Phone', ?, ?, ?, '2026-04-05T16:00:00Z', 60)",
+            (BARE_OWN, LINKED, direction),
+        )
+    return conn
+
+
+def _by_owner(conn: sqlite3.Connection, op: str, kind: str):
+    by = {"sent_by": [OWNER]} if kind == "message" else {"called_by": [OWNER]}
+    channels = ["call"] if kind == "call" else []
+    return check(conn, "message_count", person_ids=[OWNER, Y], device_ids=["dev:p1"],
+                 expected_count=1, count_op=op, window=APRIL, channels=channels,
+                 **by)  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["message", "call"])
+@pytest.mark.parametrize("op", ["ge", "eq"])
+def test_a_received_copy_from_the_phones_own_number_counts_for_no_side(kind: str, op: str) -> None:
+    r = _by_owner(_own_spelling_copy("incoming", kind), op, kind)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize("kind", ["message", "call"])
+def test_a_sent_copy_from_the_phones_own_number_still_counts(kind: str) -> None:
+    r = _by_owner(_own_spelling_copy("outgoing", kind), "ge", kind)
+    assert r.outcome is CheckOutcome.PASS, r.detail

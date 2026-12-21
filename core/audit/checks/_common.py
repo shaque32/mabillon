@@ -1416,6 +1416,37 @@ def kind_maybe(row: Row, kinds: Iterable[CallKind | str]) -> bool:
     return bool(set(kinds)) and row.call_kind is None
 
 
+def received_by_own(data: CaseData, row: Row, party: Party) -> str | None:
+    """Why a copy whose sender (a call's calling side) joined the party only as another
+    spelling of a number (`_fold_numbers`) is not the party's own message or call: the party
+    holds the own accounts of the phone the copy is on, and that phone recorded it as received
+    ("incoming"). None otherwise. The sender check holds such a copy open, and the count check
+    counts it for neither side when it counts by direction (Claude duet review on 26a95cb)."""
+    acc = data.accounts.get(row.sender or "")
+    if acc is None or acc.key not in party.folded:
+        return None
+    if row.kind == "call":
+        (direction,) = data.conn.execute(
+            "SELECT direction FROM calls WHERE id = ?", (row.id,)
+        ).fetchone() or (None,)
+    else:
+        direction = row.direction
+    if direction != "incoming":
+        return None
+    info = data.sources.get(row.source_id)
+    devices = set(info.device_ids) if info else set()
+    own = {
+        a.key for a in data.accounts.values() if a.device_id is not None and a.device_id in devices
+    }
+    if not own & (party.keys - party.folded):
+        return None
+    return (
+        f"{row.source_id} recorded {row.id} as received, and {fmt_key(acc.key)} only writes the"
+        " phone's own number another way, so whether the phone's owner "
+        f"{'placed' if row.kind == 'call' else 'sent'} it is open"
+    )
+
+
 def placed_by(row: Row, caller_ids: set[str], owner_rows: set[str]) -> bool | None:
     """Whether a call between the two sides was placed by the side whose accounts are
     `caller_ids` (`AssumptionParams.called_by`): by its calling side; for a call

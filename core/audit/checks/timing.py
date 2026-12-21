@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
     Key,
+    Party,
     Row,
     _ts,
     apps_not_read,
@@ -31,6 +32,7 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_with_text,
+    other_form_rows,
     owners_calls,
     owners_messages,
     parties,
@@ -244,7 +246,7 @@ class TimeCheck(TemplateCheck):
             )
         if not rows and length is not None and two_sides:
             failed = self._wrong_length(
-                data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
+                data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
             if failed is not None:
                 outcome, lines, ids = failed
@@ -334,6 +336,7 @@ class TimeCheck(TemplateCheck):
         pool: list[Row],
         between: list[Row],
         owner_rows: set[str],
+        found: list[Party],
         party_ids: list[set[str]],
         sources: list[str],
         owner_note: str,
@@ -424,6 +427,43 @@ class TimeCheck(TemplateCheck):
         ]
         if unplaced or sideless:
             return None
+        # A call on a party's number in a spelling the checks do not fold ("tel:+1...",
+        # "+1 ...;ext=4", a bare number on a phone with no zone) may be the claim's call, as
+        # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
+        # and the phone, the other side is the phone's own lines.
+        if len(found) == 2:
+            sides = (found[0].keys, found[1].keys)
+            side_ids = (party_ids[0], party_ids[1])
+        else:
+            phone = set(p.device_ids)
+            lines = [a for a in data.accounts.values() if a.device_id in phone]
+            sides = (found[0].keys, {a.key for a in lines})
+            side_ids = (party_ids[0], {a.id for a in lines})
+        form_rows, _ = other_form_rows(
+            data,
+            sides,
+            side_ids,
+            sources,
+            sorted(apps) or [CALL_CHANNEL],
+            window,
+            messages=False,
+            skip=[r.id for r in between],
+        )
+        form_odd = _not_connected(data, form_rows)
+        held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
+        if held_forms:
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "A call on a spelling of a party's number the checks do not read as the same "
+                    "number may be the claim's call: "
+                    + "; ".join(
+                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held_forms
+                    ),
+                ],
+                [r.id for r in held_forms],
+            )
         if untied:
             # the guard: a row no listed reason dismisses keeps it open, and is named
             return (

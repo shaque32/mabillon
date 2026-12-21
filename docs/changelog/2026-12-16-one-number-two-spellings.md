@@ -75,6 +75,16 @@
     no receiver and is `incomplete` (keeping the recipient would let the F1 row pass an
     absence on a phone with no zone). A source test fails on any other comparison of
     `number_of` values in core/. Lookups are built once per case.
+  - **A call's length and counts by direction** (Claude duet review on 26a95cb; overseer
+    probe_metamorphic). The call-length fail (policy P1) now asks `other_form_rows` too: a
+    call on a spelling of a party's number the checks do not fold, of the claimed length (or
+    not connected), may be the claim's call, so the time check names it and stays open, as
+    the caller and count checks already did. With one party and the phone, the other side is
+    the phone's own lines. A copy the phone recorded as received whose sender (a call's
+    calling side) only spells the phone's own number another way (`received_by_own`, moved
+    from the sender check to `_common.py`, with a call twin) counts for neither side in a
+    count by sent_by, each_way or called_by: it holds "exactly" and "at most" open and never
+    makes "at least" pass.
   - **Other explanations read the same parties.** "Other explanations" and the challenge step
     (`core/hypotheses/explain.py`) build parties with `parties()` and read rows through
     `messages_for_accounts`, so they read the folded spellings and the own-number receiver
@@ -93,7 +103,7 @@
 - Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (51 tests). 11 fail without the change: each folding
+  - tests/checks/test_number_forms.py (58 tests). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -132,6 +142,13 @@
     never folds), 5 fail on d7e8fbc. Overseer probe_fold_country: 0 of 2,160 cells pass where
     they must hold, rules 2 and 3 0 wrong; probe_linked_forms A, B, C 0 with controls passing;
     probe_number_forms and probe_merged_holds unchanged.
+  - Round 26a95cb: 8 tests in tests/checks/test_number_forms_both_ways.py (a call of the
+    claimed length on "tel:", ";ext=" and a bare spelling on a no-zone phone, with the owner
+    and a number and with a number and the phone, plus a different-number control; 6 fail on
+    26a95cb) and 6 in tests/checks/test_number_forms.py (received and sent copies from the
+    bare own number, messages and calls; 4 fail on 26a95cb). Overseer probe_metamorphic:
+    HELD 0 of 5,859, OWN 0 of 63, FOLD 0 of 7,584 (26a95cb: 120 and 36); every older probe
+    unchanged at 0. Replay vs 26a95cb: 0 moves, 0 false, X6 0.
   - tests/test_hypotheses.py: the day-boundary search finds a late bare-spelling message on a
     New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
     alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and
@@ -176,9 +193,11 @@
   a recipient that writes the sender's own number is no receiver"; sender 1.3.0 -> 1.4.0 with
   ", 1.4.0 #323: a folded spelling never makes a received copy the party's"; weekday 1.1.1 ->
   1.2.0 with ", 1.2.0 #323: a quote copy on an unfolded form of a party's number keeps it from
-  passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy keeps it from failing";
+  passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a form that may
+  be the claim's call, keeps it from failing";
   count 1.5.1 -> 1.6.0 with "; 1.6.0 #323: rows that may hold a party's number in an unfolded
-  form hold an exactly or at-most count open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
+  form hold an exactly or at-most count open, and a received copy from the phone's own
+  number in another spelling counts for no side by direction"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
   call on an unfolded form of a party's number holds it open and is named"; alternatives
   1.1.0 -> 1.2.0, with "; 1.2.0 #323: parties fold one North American number written two
   ways, and a recipient that writes the sender's own number is no receiver" added after
@@ -188,5 +207,6 @@
   both are written with +1 or every source holding the bare spelling records a North American
   zone; nothing in the case is changed and the check's line names each spelling. Rows that
   may hold a party's number in a form not folded hold absences, exact and at-most counts, the
-  caller, time and weekday checks open, and a recipient that writes the sender's own number is
-  no receiver (#323)."
+  caller, time (a quote or a call's length) and weekday checks open; a received copy from the
+  phone's own number in another spelling counts for neither side in a count by direction; and
+  a recipient that writes the sender's own number is no receiver (#323)."

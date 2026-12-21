@@ -232,3 +232,59 @@ def test_a_local_number_beside_a_second_full_number_still_holds(prefix: str, joi
         r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
         assert r.outcome is not CheckOutcome.PASS, (own, r.detail)
         assert at_most_zero(conn).outcome is not CheckOutcome.PASS, own
+
+
+# ------------------------------------------------- a call's length (time check, policy P1)
+# Claude duet review on 26a95cb: the length fail read only the calls between the two sides,
+# so a call of the right length on an unfolded spelling of the party's number was never seen
+# and the time check FAILED, while the caller and count checks hold that row open.
+PARTY = "a:x"
+LENGTH_FORMS = [
+    ("tel:+19195550102", "America/New_York"),
+    ("+1 919 555 0102;ext=4", "America/New_York"),
+    ("9195550102", None),  # bare on a phone with no zone: the zone rule holds, never folds
+]
+
+
+def _timed_call(conn, cid: str, frm: str, dur: int) -> None:
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'dev:p1',"
+        " 'Phone', ?, ?, 'incoming', '2026-04-05T15:00:00Z', ?)",
+        (cid, frm, OWN, dur),
+    )
+
+
+def _length_case(form: str, zone: str | None):
+    conn = build("Native Messages", "+19195550177")
+    conn.execute("UPDATE devices SET timezone = ?", (zone,))
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'Phone', ?, NULL)",
+        [(PARTY, "+19195550102"), ("a:xform", form)],
+    )
+    _timed_call(conn, "c1", PARTY, 30)  # between the sides, the wrong length
+    _timed_call(conn, "c2", "a:xform", 240)  # on another spelling, the length claimed
+    return conn
+
+
+def _length(conn, two: bool):
+    sides = {"person_ids": [OWNER], "account_ids": [PARTY]} if two else {"account_ids": [PARTY]}
+    return check(conn, "record_time", duration_s=(200, 300), device_ids=["dev:p1"],
+                 window=NOON, channels=["call"], **sides)  # fmt: skip
+
+
+@pytest.mark.parametrize("two", [True, False], ids=["owner and number", "number and phone"])
+@pytest.mark.parametrize(("form", "zone"), LENGTH_FORMS)
+def test_a_call_of_the_claimed_length_on_another_spelling_keeps_the_length_open(
+    form: str, zone: str | None, two: bool
+) -> None:
+    r = _length(_length_case(form, zone), two)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, (form, r.detail)
+    assert r.record_ids == ("c2",) and "do not read as the same number" in r.detail
+
+
+@pytest.mark.parametrize("two", [True, False], ids=["owner and number", "number and phone"])
+def test_a_call_on_another_number_does_not_keep_the_length_open(two: bool) -> None:
+    r = _length(_length_case("tel:+19195550177", "America/New_York"), two)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    assert r.record_ids == ("c1",)

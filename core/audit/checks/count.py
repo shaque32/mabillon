@@ -26,6 +26,7 @@ from core.audit.checks._common import (
     parties,
     placed_by,
     read_apps_for,
+    received_by_own,
     sentences,
     window_str,
     zone_notes,
@@ -361,6 +362,28 @@ class CountCheck(TemplateCheck):
             )
         lines: list[str] = []
         unknown_sender: list[Row] = []
+        # A copy the phone recorded as received whose sender only spells the phone's own
+        # number another way may not be the owner's message (`received_by_own`, as the sender
+        # check holds it): counting by direction, it counts for neither side and holds
+        # "exactly" and "at most" open (Claude duet review on 26a95cb).
+        own_copies: list[Row] = []
+        if p.sent_by or p.each_way:
+            own_copies = [
+                r for r in rows if received_by_own(data, r, a) or received_by_own(data, r, b)
+            ]
+            mixed = {r.id for r in own_copies}
+            counted = [r for r in counted if r.id not in mixed]
+            no_time = [r for r in no_time if r.id not in mixed]
+            in_window_copies = [
+                r for r in own_copies if r.ts_utc is None or in_window(r.ts_utc, p.window)
+            ]
+            if in_window_copies:
+                lines.append(
+                    f"{len(in_window_copies)} messages the phone recorded as received come from "
+                    "a spelling of its own number, so which side sent them is open: "
+                    f"{', '.join(r.id for r in in_window_copies)}"
+                )
+            own_copies = in_window_copies
         one_side_silent = False
         each_way_open = False
         each_way_peers: list[Row] = []
@@ -397,6 +420,7 @@ class CountCheck(TemplateCheck):
             ]
             no_time = [r for r in no_time if r.sender in mine]
             other_service = [r for r in other_service if r.sender is None or r.sender in mine]
+            unplaced += [r for r in own_copies if r.id not in {x.id for x in unplaced}]
             searched += f" Only messages {side.describe()} sent."
             if unknown_sender:
                 lines.append(
@@ -404,6 +428,8 @@ class CountCheck(TemplateCheck):
                     "have no recorded sender, so they may be among them"
                 )
         if p.each_way:
+            if not p.sent_by:
+                unplaced += [r for r in own_copies if r.id not in {x.id for x in unplaced}]
             by_a = sum(1 for r in counted if r.sender in a_ids)
             by_b = sum(1 for r in counted if r.sender in b_ids)
             lines.append(f"{a.describe()} sent {by_a} of them and {b.describe()} sent {by_b}")
@@ -628,8 +654,20 @@ class CountCheck(TemplateCheck):
         owner_rows = owners_calls(data, p, pool, [a_ids, b_ids])
         rows = [r for r in pool if involves_all(r, [a_ids, b_ids]) or r.id in owner_rows]
 
+        # A call the phone recorded as received whose calling side only spells the phone's
+        # own number another way may not be the owner's call (`received_by_own`): counting by
+        # side it is placed by neither, so it holds "exactly" and "at most" open (Claude duet
+        # review on 26a95cb).
+        own_calls = (
+            set()
+            if caller_ids is None
+            else {r.id for r in rows if received_by_own(data, r, a) or received_by_own(data, r, b)}
+        )
+
         def side_of(r: Row) -> bool | None:
-            return True if caller_ids is None else placed_by(r, caller_ids, owner_rows)
+            if caller_ids is None:
+                return True
+            return None if r.id in own_calls else placed_by(r, caller_ids, owner_rows)
 
         # A call of another kind than those named, or placed by the other side, is not one of
         # them. One whose kind the source did not give, or whose calling side the row does not
