@@ -451,8 +451,9 @@ def _calls_to_untied(
     be the person's. With two parties, the one side is a party; with one party and the one phone
     searched, it is that phone's own line (overseer probe on #304). A row that names only the
     untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows) is a
-    call with that phone's line: it counts on a phone whose one confirmed device_owner is a
-    party, or on the one phone searched (Claude duet on #304)."""
+    call with that phone's line, and gives what the same call with that line named gives: it
+    counts on a phone whose one confirmed device_owner is a party or that holds an account of a
+    party, or on the one phone searched (Claude duet and overseer probe on #304)."""
     tied = _tied_keys(data)
     persons = len(p.person_ids)
     placed = {r.id for r in between}
@@ -519,9 +520,16 @@ def _calls_to_untied(
                 break
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     for r, device in blank:
-        owner_at = phone_side(data, device, pids)
-        # the phone's owner is one party and the other, whom the number may be, is a person
-        if r.id in held and owner_at is not None and 1 - owner_at < persons:
+        # The blank side is the phone's own line, so the row gives what the same call with that
+        # line named gives: the phone's side is the party its one confirmed device_owner makes
+        # it, or the party holding an account on the phone (a party given as the phone's own
+        # number; overseer probe M12 on #304). The other party, whom the number may be, must be
+        # a person.
+        line = {a.id for a in data.accounts.values() if device and a.device_id == device}
+        at = {i for i, ids in enumerate(party_ids) if ids & line}
+        if (owner_at := phone_side(data, device, pids)) is not None:
+            at.add(owner_at)
+        if r.id in held and len(at) == 1 and 1 - min(at) < persons:
             out.append(r)
     return out
 

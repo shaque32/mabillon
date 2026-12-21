@@ -1829,3 +1829,34 @@ def test_a_blank_side_untied_call_is_not_a_party_the_claim_gives_as_a_number() -
     r = check(conn, "record_time", person_ids=[A], account_ids=["a:p1:b"], device_ids=["dev:p1"],
               **_P1_20_40)  # fmt: skip
     assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# A blank-side row gives what the same call with the phone's own line named gives, however the
+# parties are given (overseer probe M on #304): two persons, one person and the phone, and a
+# person beside the phone's own number given as an account, in either order.
+@pytest.mark.parametrize(
+    "parties",
+    [
+        dict(person_ids=[A, B]),
+        dict(person_ids=[B, A]),
+        dict(person_ids=[B]),
+        dict(person_ids=[B], account_ids=["a:p1:own"]),
+        dict(person_ids=[A], account_ids=["a:p1:b"]),  # Bee as her number only: never holds
+    ],
+)
+@pytest.mark.parametrize("incoming", [True, False])
+def test_a_blank_side_untied_row_gives_what_its_named_twin_gives(parties, incoming) -> None:
+    outcomes = []
+    for named in (False, True):
+        # the Ay-Bee call names both lines, so every form of the parties places it
+        conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+        common = dict(device_ids=["dev:p1"], **parties, **_P1_20_40)
+        assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+        line = "a:p1:own" if named else None
+        frm, to = ("a:p1:c", line) if incoming else (line, "a:p1:c")
+        _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", 30,
+                     "incoming" if incoming else "outgoing")  # fmt: skip
+        outcomes.append(check(conn, "record_time", **common).outcome)
+    assert outcomes[0] is outcomes[1], outcomes
+    held = parties.get("account_ids") != ["a:p1:b"]
+    assert outcomes[1] is (CheckOutcome.INCONCLUSIVE if held else CheckOutcome.FAIL)

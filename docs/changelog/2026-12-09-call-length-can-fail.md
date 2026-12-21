@@ -29,8 +29,10 @@
   review of 5e89159). With one person and the one phone searched, so does such a call between
   that phone's own line and a number tied to no one (overseer probe on #304). A row that names
   only the untied number and leaves the phone's own side blank (iOS, UFDR and some LEAPP rows
-  store calls so) counts too: on a phone whose one confirmed device_owner is a party, when the
-  other party is a person, or on the one phone searched (Claude duet on a18c83b). A blank-side
+  store calls so) counts too, giving what the same call with that line named gives: on a phone
+  whose one confirmed device_owner is a party, or that holds an account of a party (the phone's
+  own number given as a party), when the other party is a person, or on the one phone searched
+  (Claude duet on a18c83b; overseer probe M12 on 18177a5). A blank-side
   row whose named side is a party's own account was already a call between them
   (`owners_calls`) and is unchanged. A party the claim gives as a number or handle is that
   account only, so a call with another number still lets the fail stand.
@@ -59,13 +61,16 @@
   proposed link places nothing; the same with one person and the phone's own line; Claude duet
   on a18c83b: a row naming only the untied number with the phone's side blank holds it open in
   both forms, incoming, outgoing or missed, while one tied to a third person, one of another
-  known length, one outside the window and one beside a party given as a number do not) and
+  known length, one outside the window and one beside a party given as a number do not; each
+  blank-side row gives what its named twin gives for two persons in either order, one person
+  and the phone, and a person beside the phone's own number) and
   tests/test_fill_calls.py (fifteen wordings; an answered call passes on a 100 s call and stays
   open on a missed call with no length; with no caller row, "answered" keeps its event row and a
   call the phone placed never carries the claim). The overseer's probe
   (baker/validation/overseer-checks/pr304-untied-length-2026-12-21/) met on a18c83b (34 hold, 19
-  fail controls) and, extended to blank-side rows, on this head before push (44 hold, 24
-  controls, 0 not as required). Case01 C09's "about ten minutes" row now fails (was
+  fail controls) and, extended to blank-side rows and party forms, on 18177a5 (run 4, 44 hold,
+  30 controls; finding M12 fixed) and on this head before push (57 hold, 30 controls, 0 not as
+  required). Case01 C09's "about ten minutes" row now fails (was
   inconclusive). Free replay of stored filler answers (no model call): v5 unchanged at 63 of 150
   (V037 went Contradicted on an earlier head; since Claude review 2 it stays open, because its
   claim names no app and a14's call log is not read in full: 2,154 voicemail rows imported with
@@ -73,7 +78,8 @@
   went Contradicted on an earlier head but, since Grok round 1, stays open on an undated Teams
   row with no sides and unknown direction (0 s) that may be its call (replay on main d3acf22,
   after #297 and #318); 0 false Supported and 0 false Contradicted on all three. The 663-claim
-  replay was re-run on heads 07c7b16 and a18c83b (PR #304 comments 7903267532, 7903400151): 0
+  replay was re-run on heads 07c7b16, a18c83b and 18177a5 (PR #304 comments 7903267532,
+  7903400151, 7904416328): 0
   false, a13 D119 Contradicted (gold), V164 tier only.
   V043 and V164 stay open on a voicemail row with no number in the window; V164's time row,
   which passed on main on a direction-unknown row, is now held open (verdict unproven both ways). `make eval`: gated
