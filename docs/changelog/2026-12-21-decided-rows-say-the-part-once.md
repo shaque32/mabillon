@@ -9,7 +9,7 @@
     row's width. Tier, source row and who decided each item stay on every row.
   - The absence box printed "Found Found none."; the bold label is now the check's own first
     word. The check's stored text is unchanged.
-  - Shorter lines: the empty evidence viewer ("Nothing to decide on this claim."), Set up's
+  - Shorter lines: the empty evidence viewer ("No evidence item to decide."), Set up's
     model step (the second "Not chosen yet" goes; the line still says claims and the audit
     wait on the choice), the backup row (its not-encrypted warning stays in view), the
     Identities next-step line (when code proposes a link stays in "How links work") and the

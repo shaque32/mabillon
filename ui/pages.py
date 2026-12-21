@@ -2752,7 +2752,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         n_dec = len(decided_items)
         empty = (
             f"<div class='v-empty'>{icon('info')}<div>"
-            "<p><strong>Nothing to decide on this claim.</strong></p>"
+            "<p><strong>No evidence item to decide.</strong></p>"
             + ("<p class='muted'>No relevant evidence items.</p>" if none_found else "")
             + (
                 f"<p class='muted'>{n_dec} item{' is' if n_dec == 1 else 's are'} listed under "

@@ -1133,12 +1133,12 @@ def test_a_claim_with_nothing_to_decide_fills_the_viewer_with_what_it_has(app, c
         return body.split("<aside class='viewer", 1)[1].split("</aside>", 1)[0]
 
     d01 = viewer("D01")
-    assert "Nothing to decide on this claim." in d01
+    assert "No evidence item to decide." in d01
     assert "<article class='v-item'" not in d01
     d03 = viewer("D03")
     assert "<section class='agent' id='agent'>" in d03 and "Proposed by agent" in d03
     assert 'action="/testability/decide"' in d03 and "value='reject'>Reject</button>" in d03
-    assert "Nothing to decide" not in d03  # the proposal waits on the examiner
+    assert "No evidence item to decide" not in d03  # the proposal waits on the examiner
     c04 = viewer("C04")
     assert "Records the failed check cites" in c04 and "<table class='recs'>" in c04
     c03 = viewer("C03")
