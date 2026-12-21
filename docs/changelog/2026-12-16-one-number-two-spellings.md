@@ -64,6 +64,17 @@
     phone's own side was missing. The row is now `incomplete`: absence and count hold it open,
     and the time check cannot fail on it. A note to self (one account on both sides) is left as
     written. Finding F2 changes no check outcome and is not guarded.
+  - **One rule for "the same line".** The fold and the receiver guard both ask one function,
+    `line_match` (validation overseer and Claude duet review on 96c4722: the guard dropped a
+    recipient on digits alone, so a different person's "+15512345678" came off an SMS from
+    a Mexico City "5512345678", and a WhatsApp copy of the words then failed a time check or
+    passed a weekday check). Two accounts are the same line when they share a key, or both
+    write one number, both for sure a +1 number (the zone rule above) and no confirmed fact
+    ties them to different people. Tied to different people, the recipient stays. The same
+    digits but not sure they are one number: who received the row is not known, so it keeps
+    no receiver and is `incomplete` (keeping the recipient would let the F1 row pass an
+    absence on a phone with no zone). A source test fails on any other comparison of
+    `number_of` values in core/. Lookups are built once per case.
   - **Other explanations read the same parties.** "Other explanations" and the challenge step
     (`core/hypotheses/explain.py`) build parties with `parties()` and read rows through
     `messages_for_accounts`, so they read the folded spellings and the own-number receiver
@@ -125,8 +136,15 @@
     New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
     alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and
     tests/test_challenge.py pass (170).
-  - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
-    the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
+  - tests/checks/test_own_number_receiver.py (11 tests): the duet's repro on Mexico City and
+    New York (time stays PASS on the SMS, weekday stays inconclusive; both fail on 96c4722),
+    the same digits with no links on Mexico City and with no zone (time never FAILS, weekday
+    never PASSES), the F1 row on a New York phone. Overseer probe_receiver_guard on the new
+    code: part A 0 of 560 cells wrong and 0 held where the reference passes (96c4722: 120
+    wrong, 210 held); part B 0 of 168 F1 cells pass. fold-country, linked forms, number forms
+    and merged holds unchanged at 0. Replay vs 96c4722: 0 moves, 0 false, X6 0.
+  - The first 6 tests in tests/checks/test_own_number_receiver.py: 4 fail without the guard,
+    including the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 8d25ce0 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
     663 claims, no model): 9 claims change, 0 false Supported and 0 false Contradicted:
     - V056 and V161 go Contradicted (gold contradicted).

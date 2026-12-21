@@ -8,6 +8,8 @@ phone's own side was missing from the row. Every value here is invented.
 import sqlite3
 from datetime import datetime as D
 
+import pytest
+
 from core.audit.assumptions import instantiate
 from core.audit.checks import run_checks
 from core.audit.rules import decide_verdict
@@ -153,3 +155,100 @@ def test_the_same_account_on_both_sides_is_left_as_written() -> None:
     conn.execute("UPDATE message_recipients SET account_id = ? WHERE message_id = 'm:f1'", (PLUS,))
     r = check(conn, "no_contact", person_ids=[OWNER], account_ids=[PLUS], window=APRIL)
     assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+# Claude duet review on 96c4722: two different lines, "5512345678" (C's Mexico City line
+# written the national way) and "+15512345678" (U's), share their last ten digits. An SMS from
+# C to the owner and U must keep U on it; a WhatsApp copy of the words a week later must not
+# then decide the time or weekday check alone.
+C, U = "person:c", "person:u"
+C_NM, C_WA, U_NM, U_WA, MX_OWN = "a:c:nm", "a:c:wa", "a:u:nm", "a:u:wa", "a:mx:own"
+MARCH_24 = window(D(2026, 3, 24), D(2026, 3, 25), "on March 24")
+FRIDAY = window(D(2026, 4, 3), D(2026, 4, 4), "Friday, April 3")
+
+
+def two_lines(zone: str | None, *, linked: bool = True) -> sqlite3.Connection:
+    conn = connect(":memory:")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, ?)", (zone,)
+    )
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, ?, ?, NULL)",
+        [
+            (MX_OWN, "dev:p1", "Native Messages", "+525500000001"),
+            (C_NM, None, "Native Messages", "5512345678"),
+            (C_WA, None, "WhatsApp", "c_user"),
+            (U_NM, None, "Native Messages", "+15512345678"),
+            (U_WA, None, "WhatsApp", "u_user"),
+        ],
+    )
+    conn.execute("INSERT INTO threads VALUES ('t:nm', 'p1', 'x', NULL, 'Native Messages', NULL)")
+    conn.execute("INSERT INTO threads VALUES ('t:wa', 'p1', 'x', NULL, 'WhatsApp', NULL)")
+    msgs = [
+        ("m:start", "t:nm", MX_OWN, "2026-03-01T12:00:00Z", "start of data", [C_NM]),
+        ("m2", "t:nm", C_NM, "2026-03-24T18:00:00Z", "see you Friday", [MX_OWN, U_NM]),
+        ("m1", "t:wa", C_WA, "2026-04-01T18:00:00Z", "see you Friday", [U_WA]),
+        ("m:end", "t:nm", MX_OWN, "2026-04-30T12:00:00Z", "end of data", [C_NM]),
+    ]
+    for mid, thread, sender, ts, body, to in msgs:
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+            " ts_utc, body) VALUES (?, 'p1', 'x', ?, ?, 'unknown', ?, ?)",
+            (mid, thread, sender, ts, body),
+        )
+        conn.executemany(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+            [(mid, t) for t in to],
+        )
+    stipulate(conn, OWNER, "Owner", "dev:p1")
+    if linked:
+        for pid, name, accs in ((C, "Cee", (C_NM, C_WA)), (U, "You", (U_NM, U_WA))):
+            conn.execute("INSERT INTO persons VALUES (?, ?, 'expert:test')", (pid, name))
+            for acc in accs:
+                conn.execute(
+                    "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed',"
+                    " 'test', 'expert:test', '2026-10-07T00:00:00Z')",
+                    (f"link:{acc}", acc, pid),
+                )
+    return conn
+
+
+def _time_and_weekday(conn: sqlite3.Connection, **sides):  # noqa: ANN003, ANN202
+    q = {"quoted_text": "see you Friday", **sides}
+    return (
+        check(conn, "record_time", window=MARCH_24, **q),
+        check(conn, "weekday_date", window=FRIDAY, **q),
+    )
+
+
+@pytest.mark.parametrize("zone", ["America/Mexico_City", "America/New_York"])
+def test_a_different_persons_line_with_the_same_digits_stays_a_receiver(zone: str) -> None:
+    # On 96c4722 U was dropped from m2: the time check FAILED on m1 alone (a false
+    # Contradicted) and the weekday check PASSED on it (a false checked Supported).
+    t, w = _time_and_weekday(two_lines(zone), person_ids=[C, U])
+    assert t.outcome is CheckOutcome.PASS, t.detail
+    assert "m2" in t.record_ids
+    assert w.outcome is CheckOutcome.INCONCLUSIVE, w.detail
+
+
+@pytest.mark.parametrize("zone", ["America/Mexico_City", None])
+def test_the_same_digits_not_sure_to_be_one_number_decide_nothing(zone: str | None) -> None:
+    # No confirmed fact tells the two lines apart, and off a North American phone the bare
+    # spelling may be either: m2 keeps no receiver, so neither copy decides the checks.
+    conn = two_lines(zone, linked=False)
+    t, w = _time_and_weekday(conn, account_ids=[C_NM, C_WA, U_NM, U_WA])
+    assert t.outcome is not CheckOutcome.FAIL, t.detail
+    assert w.outcome is not CheckOutcome.PASS, w.detail
+
+
+def test_the_f1_row_on_a_north_american_phone_drops_only_the_senders_number() -> None:
+    conn = build()
+    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+    r = check(conn, "no_contact", person_ids=[OWNER], account_ids=[PLUS, BARE], window=APRIL)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "m:f1" in r.record_ids

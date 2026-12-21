@@ -429,3 +429,32 @@ def test_a_bare_key_also_on_a_source_abroad_never_folds() -> None:
         " '5512345678', NULL)"
     )
     assert _at_least_one(conn).outcome is not CheckOutcome.PASS
+
+
+def test_only_line_match_compares_numbers() -> None:
+    # Validation overseer on 96c4722: the fold and the receiver guard each decided "the same
+    # line" their own way. `line_match` is the one place; any other comparison of `number_of`
+    # values (==, !=, in, not in) anywhere in core/ fails here.
+    import ast
+    from pathlib import Path
+
+    def calls_number_of(node: ast.AST) -> bool:
+        return any(
+            isinstance(n, ast.Call) and getattr(n.func, "id", None) == "number_of"
+            for n in ast.walk(node)
+        )
+
+    found = []
+    for path in sorted(Path("core").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if fn.name == "line_match":
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Compare) and any(
+                    calls_number_of(x) for x in (node.left, *node.comparators)
+                ):
+                    found.append(f"{path}:{node.lineno} in {fn.name}")
+    assert not found, found

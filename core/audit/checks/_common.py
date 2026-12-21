@@ -14,6 +14,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.quotes import find_quote, find_quotes
@@ -427,16 +428,84 @@ def _written_with_plus_one(acc: Account) -> bool:
     return re.sub(r"[\s().\-]", "", _visible(acc.identifier).strip()).startswith("+1")
 
 
+def _key_sources(data: CaseData) -> dict[Key, set[str]]:
+    """Each account key -> the sources holding an account with it; built once per CaseData."""
+    cached = data.__dict__.get("_key_sources")
+    if cached is None:
+        cached = {}
+        for a in data.accounts.values():
+            cached.setdefault(a.key, set()).add(a.source_id)
+        data.__dict__["_key_sources"] = cached
+    return cached
+
+
+def _ties(data: CaseData) -> dict[Key, set[str]]:
+    """`tied_people`, built once per CaseData (`_receivers` reads it on every message row)."""
+    cached = data.__dict__.get("_ties")
+    if cached is None:
+        cached = tied_people(data)
+        data.__dict__["_ties"] = cached
+    return cached
+
+
 def _nanp_sure(data: CaseData, acc: Account) -> bool:
     """True when the number `number_of` reads is a +1 number beyond doubt: written with "+1",
     or written bare and every source holding an account with this key is a phone set to a
     North American zone (`_NANP_ZONES`). Account keys span sources, so it is judged per key."""
     if _written_with_plus_one(acc):
         return True
-    sources = {a.source_id for a in data.accounts.values() if a.key == acc.key}
+    sources = _key_sources(data).get(acc.key, set())
     return bool(sources) and all(
         (src := data.sources.get(sid)) is not None and src.tz in _NANP_ZONES for sid in sources
     )
+
+
+def _numbers(data: CaseData) -> dict[Key, str]:
+    """Each account key -> the number `number_of` reads for it; built once per CaseData."""
+    cached = data.__dict__.get("_numbers")
+    if cached is None:
+        cached = {a.key: n for a in data.accounts.values() if (n := number_of(a))}
+        data.__dict__["_numbers"] = cached
+    return cached
+
+
+def _sure_keys(data: CaseData) -> set[Key]:
+    """The keys whose number is a +1 number beyond doubt (`_nanp_sure`); built once."""
+    cached = data.__dict__.get("_sure_keys")
+    if cached is None:
+        cached = {
+            a.key for a in data.accounts.values() if a.key in _numbers(data) and _nanp_sure(data, a)
+        }
+        data.__dict__["_sure_keys"] = cached
+    return cached
+
+
+Line = Literal["same", "apart", "unsure"]
+
+
+def line_match(data: CaseData, a: Account, b: Account) -> Line | None:
+    """Whether two accounts are one phone line: the one place the checks decide it (validation
+    overseer on 96c4722: the fold and the receiver guard had each decided it their own way).
+    - "same": the same key, or both write one number (`number_of`), both for sure a +1 number
+      (`_nanp_sure`: written with "+1", or bare on phones set to North American zones), and no
+      confirmed fact ties them to different people;
+    - "apart": they write one number but a confirmed fact ties them to different people;
+    - "unsure": they write the same ten digits but one may be another country's number;
+    - None: different numbers, or no number.
+    Every comparison of `number_of` values goes through here (tests/checks/
+    test_number_forms.py checks the source for any other)."""
+    if a.key == b.key:
+        return "same"
+    numbers = _numbers(data)
+    n = numbers.get(a.key)
+    if n is None or n != numbers.get(b.key):
+        return None
+    ties = _ties(data)
+    mine, theirs = ties.get(a.key), ties.get(b.key)
+    if mine and theirs and not mine & theirs:
+        return "apart"
+    sure = _sure_keys(data)
+    return "same" if a.key in sure and b.key in sure else "unsure"
 
 
 def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> None:
@@ -446,24 +515,21 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     A spelling an expert confirmed as another person's (a link, or a phone stipulated to
     someone else) never joins: the notes name the conflict, and `other_forms` holds an absence
     or an "at most" count open on it instead."""
-    numbers = {
-        n
-        for a in data.accounts.values()
-        if a.key in party.keys and (n := number_of(a)) and _nanp_sure(data, a)
-    }
-    if not numbers:
+    own = [a for a in data.accounts.values() if a.key in party.keys and a.key in _numbers(data)]
+    if not own:
         return
-    tied = tied_people(data)
+    tied = _ties(data)
     mine = {person} if person else set().union(*(tied.get(k, set()) for k in party.keys))
     extra: set[Key] = set()
     conflicts: list[str] = []
     for a in data.accounts.values():
-        if a.key in party.keys or number_of(a) not in numbers or a.key in extra:
+        if a.key in party.keys or a.key in extra or a.key not in _numbers(data):
             continue
-        if not _nanp_sure(data, a):
-            continue  # a bare spelling off a North American phone: `other_forms` holds it
+        matches = {line_match(data, a, o) for o in own}
+        if "same" not in matches and "apart" not in matches:
+            continue  # another number, or a bare spelling that may be another country's
         others = tied.get(a.key, set())
-        if others and not others & mine:
+        if "same" not in matches or (others and not others & mine):
             conflicts.append(
                 f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
                 f" but a confirmed fact ties it to {', '.join(sorted(others))}, so the checks"
@@ -798,16 +864,32 @@ def _receivers(data: CaseData, sender: str | None, recipients: list[str]) -> tup
     phone with its sender, written without "+1", as the recipient (import check 2026-12-16,
     F1), so the phone's own side is missing. With no other receiver left the row is
     `incomplete`: absence and count hold it open, and the time check cannot fail on it. The
-    same account listed as both sides (a note to self) is left as written."""
+    same account listed as both sides (a note to self) is left as written.
+
+    A recipient is read as the sender's number as `_fold_numbers` reads it (Claude duet review
+    on 96c4722: on a phone in Mexico City "5512345678" is a local line, and a different
+    person's "+15512345678" must not be taken off the row):
+    - a confirmed fact ties the two keys to different people: a different line, kept;
+    - the same key, or both spellings a +1 number for sure (`_nanp_sure`): the sender's own
+      number, dropped;
+    - the same digits but not sure they are one number (a bare spelling off a North American
+      phone, or on a phone with no zone): who received it is not known, so the row keeps no
+      receiver at all and is `incomplete`. Keeping the recipient could pass an absence or a
+      quote on the F1 row, and dropping it alone could leave another receiver to pass or fail
+      a time or weekday check on a row that may also be the other line's."""
     sent = data.accounts.get(sender or "")
-    own = number_of(sent) if sent is not None else None
-    if own is None:
+    if sent is None or sent.key not in _numbers(data):
         return tuple(recipients)
-    return tuple(
-        r
-        for r in recipients
-        if r == sender or (acc := data.accounts.get(r)) is None or number_of(acc) != own
-    )
+    kept: list[str] = []
+    for r in recipients:
+        acc = data.accounts.get(r)
+        match = None if r == sender or acc is None else line_match(data, sent, acc)
+        if match == "same":
+            continue
+        if match == "unsure":
+            return ()
+        kept.append(r)
+    return tuple(kept)
 
 
 def _message_row(r: tuple, data: CaseData) -> Row:
