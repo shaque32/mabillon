@@ -105,11 +105,11 @@ def test_propose_names_the_case_s_model_and_waits_for_step_4(own: App):
 
 
 def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
-    cloud_box = get(app, "/setup").split("<div id='cloud'>", 1)[1]
-    assert (
-        "Not chosen yet. Choose where this case&#x27;s AI runs before proposing claims or "
-        "running the audit." in cloud_box
-    )
+    page = get(app, "/setup")
+    cloud_box = page.split("<div id='cloud'>", 1)[1]
+    # the chip beside the step's heading says "Not chosen yet"; the line says what waits on it
+    assert "Choose before proposing claims or running the audit." in cloud_box
+    assert "Not chosen yet" in page.split("<div id='cloud'>", 1)[0]
 
 
 def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch):

@@ -383,15 +383,18 @@ blockquote.claimtext { font: 400 var(--t5)/var(--l5) var(--serif); border: 0; pa
 .pg-claim .d-rec details.ev-thread .msg { padding-left: 0; padding-right: 0; }
 .pg-claim .d-rec details.ev-thread .msg.target { padding: var(--s3); }
 .pg-claim .d-rows { list-style: none; margin: 0; padding: 0; }
-.pg-claim .d-rows > li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+.pg-claim .d-rows > li { display: grid; grid-template-columns: 20px minmax(0, 1fr);
   align-items: start; gap: var(--s2) var(--s3); margin: 0; max-width: none;
   padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
 .pg-claim .d-rows .n { display: grid; place-items: center; width: 20px; height: 20px;
   background: var(--sunk); border-radius: 50%; font: 500 var(--t1)/var(--l1) var(--sans);
   color: var(--muted); }
 .pg-claim .d-rows .nm { text-wrap: pretty; overflow-wrap: anywhere; }
-.pg-claim .d-rows .tags { display: inline-flex; flex-wrap: wrap; justify-content: flex-end;
+/* the part's wording takes the row's width; stance and tier sit under it, not beside it */
+.pg-claim .d-rows .tags { grid-column: 2; display: inline-flex; flex-wrap: wrap;
   gap: var(--s1); }
+.pg-claim .decided .d-part { margin: 0 0 var(--s3); max-width: none; text-wrap: pretty;
+  overflow-wrap: anywhere; }
 .pg-claim .d-rows > li > p, .pg-claim .d-rows > li > .v-held,
 .pg-claim .d-rows > li > details { grid-column: 2 / -1; margin: 0; }
 .pg-claim .d-rows > li > .v-held { padding: 0; border: 0; }
@@ -573,8 +576,6 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
   .pg-claim .v-review form.box input[type=text].wide { flex: 1 1 100%; height: 44px; }
   .pg-claim .v-review form.box button { flex: 1; min-height: 44px; }
   .pg-claim .nextitem { height: 44px; margin-left: auto; }
-  .pg-claim .d-rows > li { grid-template-columns: 20px minmax(0, 1fr); }
-  .pg-claim .d-rows .tags { grid-column: 2; justify-content: flex-start; }
   .pg-claim .fold > .body { padding-left: var(--s4); }
   .pg-claim details.why > summary { flex-wrap: wrap; }
 }
