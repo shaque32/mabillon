@@ -41,7 +41,12 @@
     service named (`channel_maybe`: no stored service on a phone's own messages app, an iOS
     "SMS", an SMS for an MMS) holds too, so a held form never passes where the linked
     account's row would not (overseer grid on ecb575b: "at most 0 SMS with Y" passed over an
-    SMS from tel:+1...).
+    SMS from tel:+1...). The hold reads both ways: a party whose own linked account writes the
+    number in such a form (`_loose_number`: the digits before an "@", a pause or an
+    extension, less an exit code such as "001"; ten, eleven with a leading 1, or seven) still
+    holds rows on the plain spelling, in absence, count, time and weekday.
+    The caller check holds too: a call on a form of a party's number keeps both its pass and
+    its fail open and is named (Grok review on ff75ce0).
   - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
     sender's own number is no receiver (`_receivers`). A UFDR import stored an incoming SMS
     with its sender, written without "+1", as the recipient (a12 11 messages, a13 1), so the
@@ -76,6 +81,13 @@
   - tests/checks/test_number_forms_channels.py (31 tests), the overseer's grid built from
     parts: every stored service, every channel list, 3 folded and 6 held spellings. 10 fail
     before the channel read (60 of 540 cells passed where the linked account held open).
+  - tests/checks/test_number_forms_both_ways.py (47 tests): a party linked only to an
+    unfolded form (tel:, ;ext=, sip:, a pause, slashes, seven digits, "001", an "x"
+    extension, Arabic-Indic digits) against a row on "+1..." and on ten bare digits, controls
+    with another number, the time check, and the caller check both ways on a form call
+    (seven digits, tel:, a WhatsApp id, "+44"). 30 of the 42 outcome tests fail on ff75ce0.
+    Overseer probe_linked_forms (16 linked spellings, messages and calls, absence and counts;
+    caller both ways): on ff75ce0 1,022 of 1,484 and 556 of 668 cells wrong, now 0 and 0.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,

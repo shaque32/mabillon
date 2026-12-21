@@ -13,8 +13,10 @@ from core.audit.checks._common import (
     Row,
     _ts,
     calls_with_no_side,
+    fmt_key,
     in_window,
     local_str,
+    other_form_rows,
     parties,
     phone_side,
     sentences,
@@ -237,13 +239,51 @@ class CallerCheck(TemplateCheck):
                 "side and name only one party's accounts, so any of them may be this call or "
                 f"one placed the other way: {', '.join(one_side[:SIDELESS_SHOWN])}{more}"
             )
-        # only calls naming neither side, or only one side: no call between them was found
-        # (Claude review on #308)
+        # A party's number in a form the checks do not fold ("5550102", "tel:+1...", a chat
+        # app id, "+44 ..."): such a call may be one between them, placed either way, so it
+        # holds a pass and a fail open and is named (Grok review on ff75ce0).
+        form_rows, _ = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (ids[0], ids[1]),
+            sources,
+            sorted(apps) or [CALL_CHANNEL],
+            p.window,
+            messages=False,
+            skip=[*agree, *against, *unread, *own_only, *one_side],
+        )
+        held = [
+            r
+            for r in form_rows
+            if p.duration_s is None
+            or r.duration_s is None
+            or p.duration_s[0] <= r.duration_s <= p.duration_s[1]
+        ]
+        held_forms = [r.id for r in held]
+        if held_forms:
+            unread += held_forms
+            named = sorted(
+                {
+                    fmt_key(data.accounts[x].key)
+                    for r in held
+                    for x in r.accounts - ids[0] - ids[1]
+                    if x in data.accounts
+                }
+            )
+            lines.append(
+                f"{len(held_forms)} calls in the window or with no usable time name "
+                f"{', '.join(named)}, which may write a party's phone number in a form the "
+                "checks do not read as the same number (seven digits, another country's "
+                "prefix, or a chat app), so any of them may be this call or one placed the "
+                f"other way: {', '.join(held_forms)}"
+            )
+        # only calls naming neither side, or only one side, or a form of a number: no call
+        # between them was found (Claude review on #308)
         only_sideless = (
-            bool(sideless or own_only or one_side)
+            bool(sideless or own_only or one_side or held_forms)
             and not agree
             and not against
-            and set(unread) <= set(sideless) | set(own_only) | set(one_side)
+            and set(unread) <= set(sideless) | set(own_only) | set(one_side) | set(held_forms)
         )
         record_ids = [*agree, *against, *unread]
         if not record_ids:

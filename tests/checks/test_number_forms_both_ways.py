@@ -1,0 +1,150 @@
+"""The number-forms hold reads both ways, and the caller check has it too (Grok review on
+#323 ff75ce0). A party whose own linked account writes its number in a form `number_of` does
+not fold ("tel:+1...", ";ext=", a pause, slashes, seven digits, another script's digits) still
+gives `other_forms` its number, so an absence or an "at most 0" count never passes over a row
+on the plain spelling. A call on a form of a party's number holds the caller check's pass and
+fail open, and the finding names it. Every value is invented."""
+
+from datetime import datetime as D
+
+import pytest
+
+from core.audit.checks._common import _loose_number
+from core.contracts import CheckOutcome
+from tests.checks.helpers import check, window
+from tests.checks.test_number_forms import APRIL, LINKED, OWN, OWNER, Y, _add, at_most_zero, build
+
+UNFOLDED_OWN = [
+    "tel:+19195550102",
+    "+19195550102;ext=4",
+    "sip:+19195550102@carrier.example",
+    "9195550102,,1",
+    "919/555/0102",
+    "5550102",
+    "555-0102",
+    "tel:919-555-0102",
+    "001 919 555 0102",
+    "+1 919 555 0102 x4",
+    "\u0669\u0661\u0669\u0665\u0665\u0665\u0660\u0661\u0660\u0662",  # Arabic-Indic digits
+]
+
+
+@pytest.mark.parametrize("own", UNFOLDED_OWN)
+@pytest.mark.parametrize("row", ["+19195550102", "9195550102"])
+def test_a_party_linked_only_to_an_unfolded_form_still_holds_the_plain_spelling(
+    own: str, row: str
+) -> None:
+    conn = build("Native Messages", row)  # the April 5 message is on the plain spelling
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+    r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+    assert r.outcome is not CheckOutcome.PASS, (own, row, r.detail)
+    c = at_most_zero(conn)
+    assert c.outcome is not CheckOutcome.PASS, (own, row, c.detail)
+
+
+@pytest.mark.parametrize("own", UNFOLDED_OWN)
+def test_another_number_beside_an_unfolded_own_form_still_passes(own: str) -> None:
+    conn = build("Native Messages", "+19195550177")
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+    r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+    assert r.outcome is CheckOutcome.PASS, (own, r.detail)
+
+
+@pytest.mark.parametrize(
+    ("ident", "number"),
+    [
+        ("tel:+1-919-555-0102 x12", "9195550102"),
+        ("919-555-0102 ext. 7", "9195550102"),
+        ("+449195550102", None),  # another country's number gives none
+        ("user123", None),
+        ("123", None),
+    ],
+)
+def test_the_loose_reading_of_a_partys_own_account(ident: str, number: str | None) -> None:
+    assert _loose_number(ident) == number
+
+
+# ------------------------------------------------------------------- the caller check
+NOON = window(D(2026, 4, 5, 10, 45), D(2026, 4, 5, 11, 15), "about 11 a.m. on April 5")
+CALL_FORMS = [
+    ("unknown", "5550102"),
+    ("unknown", "tel:+19195550102"),
+    ("WhatsApp", "19195550102@s.whatsapp.net"),
+    ("unknown", "+449195550102"),
+]
+
+
+def _call(conn, cid: str, frm: str, to: str, direction: str, ts: str) -> None:
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'dev:p1',"
+        " 'unknown', ?, ?, ?, ?, 40)",
+        (cid, frm, to, direction, ts),
+    )
+
+
+def _caller(conn, by: str):
+    return check(conn, "caller", person_ids=[OWNER, Y], device_ids=["dev:p1"], window=NOON,
+                 channels=["call"], sent_by=[by])  # fmt: skip
+
+
+@pytest.mark.parametrize(("app", "ident"), CALL_FORMS)
+def test_a_call_on_a_form_of_a_partys_number_holds_the_caller_both_ways(
+    app: str, ident: str
+) -> None:
+    conn = build("Native Messages", "+19195550177")
+    _call(conn, "c:out", OWN, LINKED, "outgoing", "2026-04-05T15:00:00Z")
+    # the owner placed the one call between them: a pass, and the other way a fail
+    assert _caller(conn, OWNER).outcome is CheckOutcome.PASS
+    assert _caller(conn, Y).outcome is CheckOutcome.FAIL
+    conn.execute("INSERT INTO accounts VALUES ('a:cf', 'p1', 'x', NULL, ?, ?, NULL)", (app, ident))
+    # an incoming call from a form of Y's number five minutes later may be the claimed one
+    _call(conn, "c:form", "a:cf", OWN, "incoming", "2026-04-05T15:05:00Z")
+    for by in (OWNER, Y):
+        r = _caller(conn, by)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, (ident, by, r.detail)
+        assert "c:form" in r.record_ids and ident.split("@")[0] in r.detail, r.detail
+        assert "placed the other way" in r.detail
+
+
+def test_a_call_on_another_number_does_not_hold_the_caller() -> None:
+    conn = build("Native Messages", "+19195550177")
+    _call(conn, "c:out", OWN, LINKED, "outgoing", "2026-04-05T15:00:00Z")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:cf', 'p1', 'x', NULL, 'unknown', '5550177', NULL)"
+    )
+    _call(conn, "c:form", "a:cf", OWN, "incoming", "2026-04-05T15:05:00Z")
+    assert _caller(conn, OWNER).outcome is CheckOutcome.PASS
+
+
+def test_only_a_call_on_a_form_says_no_call_names_both_sides() -> None:
+    conn = build("Native Messages", "+19195550177")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:cf', 'p1', 'x', NULL, 'unknown', '5550102', NULL)"
+    )
+    _call(conn, "c:form", "a:cf", OWN, "incoming", "2026-04-05T15:05:00Z")
+    r = _caller(conn, OWNER)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "No call between them in the window names both sides" in r.detail
+
+
+# ------------------------------------------- the time check reads the hold both ways too
+@pytest.mark.parametrize("own", ["tel:+19195550102", "5550102", "001 919 555 0102"])
+def test_time_does_not_fail_beside_a_copy_on_the_plain_spelling_of_an_unfolded_own_form(
+    own: str,
+) -> None:
+    # Y's linked account is written "tel:+1..."; the copy inside the window is on the plain
+    # "+1..." spelling, and Y's own copy is outside it. Without the hold both ways the copy
+    # outside alone made the time check FAIL.
+    conn = build("Native Messages", "+19195550102")
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+    _add(conn, "m:own", LINKED, "2026-04-20T15:00:00Z", "meet at the dock")
+    r = check(
+        conn,
+        "record_time",
+        quoted_text="meet at the dock",
+        person_ids=[OWNER, Y],
+        window=window(D(2026, 4, 5), D(2026, 4, 6), "on April 5"),
+    )
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "m:apr5" in r.record_ids

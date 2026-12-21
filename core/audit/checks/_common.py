@@ -417,18 +417,42 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     party.folded |= extra
 
 
+_PAUSE_OR_EXTENSION_RE = re.compile(r"[;,#]|\b(?:ext|extension)\b|\sx\s*(?=\d)", re.IGNORECASE)
+
+
+def _loose_number(identifier: str) -> str | None:
+    """The number a party's own account writes in a form `number_of` does not fold, read
+    loosely for `other_forms` only: the part before an "@", a pause (",") or an extension
+    (";ext=", "x"), with every digit in any script kept and an exit code dropped
+    ("tel:+19195550102", "919/555/0102", "+19195550102;ext=4", "001 919 555 0102",
+    "sip:+19195550102@carrier.example", "9195550102,,1"). Ten digits,
+    or eleven starting with 1, give the ten; seven give a local number, matched on the last
+    seven only. Anything else is None (Grok review on ff75ce0: a party whose own account is
+    an unfolded form turned the hold off)."""
+    head = _PAUSE_OR_EXTENSION_RE.split(_visible(identifier).split("@")[0], maxsplit=1)[0]
+    d = _ascii_digits(head)
+    for exit_code in ("011", "00"):  # dialled from abroad: "001 919 555 0102"
+        if len(d) == len(exit_code) + 11 and d.startswith(exit_code + "1"):
+            d = d[len(exit_code) :]
+    if len(d) == 11 and d.startswith("1"):
+        d = d[1:]
+    return d if len(d) in (10, _LOCAL_DIGITS) else None
+
+
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     """Accounts, on any app, that may write one of these accounts' phone numbers in a form
     `number_of` does not fold: once everything but digits (in any script) is dropped, the
     identifier holds the number's ten digits as a run, or ends in its last seven
     ("tel:+19198887386", "+19198887386;ext=4", "sip:+19198887386@carrier.example",
-    "+44 919 888 7386", "8887386", or the number on a chat app). They may be the same line or
-    not; an absence or an "at most" count never passes over their rows. The fold stays strict;
-    this hold is loose on purpose."""
+    "+44 919 888 7386", "8887386", or the number on a chat app). A party's own account in such a
+    form gives its number too (`_loose_number`), so the hold reads both ways. They may be the
+    same line or not; an absence or an "at most" count never passes over their rows. The fold
+    stays strict; this hold is loose on purpose."""
     numbers = {
         n
         for a in data.accounts.values()
-        if a.key in keys and (n := number_of(a) or _nanp(a.identifier.split("@")[0]))
+        if a.key in keys
+        and (n := number_of(a) or _nanp(a.identifier.split("@")[0]) or _loose_number(a.identifier))
     }
     if not numbers:
         return set()
