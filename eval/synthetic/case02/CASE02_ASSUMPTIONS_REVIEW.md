@@ -21,7 +21,7 @@ How to read it:
 | C05 | unproven | 3 | pass, pass, - |  | [ ] |
 | C06 | unproven | 3 | inconclusive, inconclusive, - |  | [ ] |
 | C07 | contradicted | 3 | pass, pass, - |  | [ ] |
-| C08 | contradicted | 2 | -, inconclusive | 1 | [ ] |
+| C08 | contradicted | 2 | -, fail | 1 | [ ] |
 | C09 | unproven | 1 | - | 1 | [ ] |
 | C10 | supported | 1 | - | **known miss** | [ ] |
 | C11 | contradicted | 1 | fail | 1 | [ ] |
@@ -125,7 +125,7 @@ Arsh: [ ] agree  [ ] change ______  Note:
 | # | Template | Core | Parameters | Check | Why |
 |---|---|---|---|---|---|
 | 1 | `event` | yes | person_ids: person:brandt, person:quintero<br>channels: call<br>device_ids: dev:item1<br>window: "between March 10 and March 14, 2026" (America/Chicago, local wall clock) | - | That they spoke five times. Item 1 has five call records with +13125550125, but only two connected; two are Missed and one is 00:00:00 (rule 8). |
-| 2 | `record_time` | yes | channels: call<br>person_ids: person:brandt, person:quintero<br>device_ids: dev:item1<br>duration_s: 480, 720<br>window: "a call of about ten minutes at 9:14 p.m. on March 12" (America/Chicago, local wall clock) | inconclusive | The 9:14:05 PM CDT call lasted 00:01:02, so no call of 8 to 12 minutes is found. Calls are matched by parties, so a time check never fails on a call. |
+| 2 | `record_time` | yes | channels: call<br>person_ids: person:brandt, person:quintero<br>device_ids: dev:item1<br>duration_s: 480, 720<br>window: "a call of about ten minutes at 9:14 p.m. on March 12" (America/Chicago, local wall clock) | fail | The 9:14:05 PM CDT call lasted 00:01:02, the only call between them in the window, so no call of 8 to 12 minutes is found and the time check fails (time 1.4.0, policy P1, Arsh 2026-12-09). |
 
 Gap: No template counts calls or tells a connected call from an attempt (message_count counts messages). 'Spoke five times' and the duration both rest on the expert accepting the call records as contradicting.
 
