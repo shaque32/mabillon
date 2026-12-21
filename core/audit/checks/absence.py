@@ -54,10 +54,9 @@ class AbsenceCheck(TemplateCheck):
     # unplaced. The coverage of a service is its stored messages, not an app of that name.
     # 1.2.1: a call that names neither side holds it open (overseer, 2026-12-15; #308).
     # 1.3.0: rows on an account that may write a party's number in another spelling or form
-    # hold it open (`other_form_rows`); no two spellings are read as one party's. A row whose
-    # recipient writes the sender's number in another spelling keeps no receiver, and a side
-    # that may be the other side's line in another spelling reads as blank (`_sides`, import
-    # check 2026-12-16 F1; Claude duet on 8262f6d).
+    # hold it open (`other_form_rows`); no two spellings are read as one party's. A row that
+    # may name one line twice, in two spellings, reads with no side and holds it open
+    # (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
     version = "1.3.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

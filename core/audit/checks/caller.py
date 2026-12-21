@@ -58,9 +58,9 @@ class CallerCheck(TemplateCheck):
     # and so does a call that names only the phone's own side (import check, 2026-12-16), or,
     # on a phone no party owns, only one party's side (Claude duet on 6fe478e).
     # 1.1.0: a call on an account that may write a party's number in another spelling or form
-    # holds it open (`other_form_rows`); no two spellings are read as one party's. A call
-    # between the phone's own line and another spelling of it names the phone's side only,
-    # and holds it open as such a call on its exact line does (Claude duet on 8262f6d).
+    # holds it open (`other_form_rows`); no two spellings are read as one party's. A call that
+    # may name one line twice, in two spellings, holds it open and is named (`_sides`; Claude
+    # duet on 8262f6d, overseer on 60b09be).
     version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -112,6 +112,7 @@ class CallerCheck(TemplateCheck):
         times: list[tuple[datetime, str]] = []
         own_only: list[str] = []
         one_side: list[str] = []
+        twice: list[str] = []
         for r in rows:
             if r["source_id"] not in sources:
                 continue
@@ -126,6 +127,11 @@ class CallerCheck(TemplateCheck):
                     continue
             phone_at = phone_side(data, r["device_id"], pids)
             ts = r["ts"]
+            if r["twice"]:
+                # a call that names one line twice: who was on it is not known (`_sides`)
+                if ts is None or in_window(ts, p.window):
+                    twice.append(r["id"])
+                continue
             # the other side's accounts must sit on the row for it to be a call between them
             if phone_at is not None:
                 other_ids = ids[1 - phone_at]
@@ -218,6 +224,14 @@ class CallerCheck(TemplateCheck):
                 f"state a number), so any of them may be this call or one placed the "
                 f"other way: {shown}{more}"
             )
+        if twice:
+            unread += twice[:SIDELESS_SHOWN]
+            more = f" and {len(twice) - SIDELESS_SHOWN} more" if len(twice) > SIDELESS_SHOWN else ""
+            lines.append(
+                f"{len(twice)} calls in the window or with no usable time name one phone line "
+                "twice, in two spellings, so who was on them is not known and any of them may be "
+                f"this call or one placed the other way: {', '.join(twice[:SIDELESS_SHOWN])}{more}"
+            )
         if own_only:
             unread += own_only[:SIDELESS_SHOWN]
             more = (
@@ -254,7 +268,7 @@ class CallerCheck(TemplateCheck):
             sorted(apps) or [CALL_CHANNEL],
             p.window,
             messages=False,
-            skip=[*agree, *against, *unread, *own_only, *one_side],
+            skip=[*agree, *against, *unread, *own_only, *one_side, *twice],
         )
         held = [
             r
@@ -284,10 +298,11 @@ class CallerCheck(TemplateCheck):
         # only calls naming neither side, or only one side, or a form of a number: no call
         # between them was found (Claude review on #308)
         only_sideless = (
-            bool(sideless or own_only or one_side or held_forms)
+            bool(sideless or own_only or one_side or held_forms or twice)
             and not agree
             and not against
-            and set(unread) <= set(sideless) | set(own_only) | set(one_side) | set(held_forms)
+            and set(unread)
+            <= set(sideless) | set(own_only) | set(one_side) | set(held_forms) | set(twice)
         )
         record_ids = [*agree, *against, *unread]
         if not record_ids:
@@ -334,14 +349,14 @@ def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
         (ids, ids),
     ):
         t = _ts(ts)
-        # a side that may be the other side's line in another spelling reads as blank
-        # (`_sides`, Claude duet on 8262f6d)
-        frm, tos, _ = _sides(data, frm, [to] if to else [])
+        # a call that names one line twice reads with no side and holds (`_sides`, Claude
+        # duet on 8262f6d, validation overseer on 60b09be)
+        frm, tos, twice = _sides(data, frm, [to] if to else [])
         to = tos[0] if tos else None
         row = Row(cid, "call", sid, app, frm, (to,) if to else (), t, raw, None, dur)
         out.append({"id": cid, "source_id": sid, "device_id": dev, "app": app, "from": frm,
                     "to": to, "direction": direction, "ts": t, "duration_s": dur,
-                    "row": row})  # fmt: skip
+                    "row": row, "twice": twice})  # fmt: skip
     return out
 
 

@@ -58,8 +58,7 @@ from core.contracts import Assumption, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
 
-# 1.2.0 #323: a message whose recipient writes the sender's number in another spelling keeps
-# no receiver, and a side that may be the other side's line in another spelling reads as blank
+# 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
 # (`_sides`, import check 2026-12-16 F1)
 VERSION = "1.2.0"
 MAX_FITS = 6  # records shown per alternative; the total is always given

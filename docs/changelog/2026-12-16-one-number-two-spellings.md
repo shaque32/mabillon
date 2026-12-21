@@ -29,19 +29,22 @@
   - **Exact accounts read as on main.** A party is its stipulated phones' lines and its
     linked accounts, by exact key, as on main; no other account ever joins it. An account
     that holds no record changes no outcome (overseer invariant, test and probe).
-  - **A side that may be the other side's line reads as blank** (`_sides`). A row whose two
-    sides may be one line written two ways (`may_be_same_line`: different accounts sharing a
-    ten-digit number, read by digit runs both ways as the hold reads them, not tied to
-    different people by a confirmed fact) writes one line twice: the import lost a side, and
-    who was on it is not known. That side reads exactly as if the row left it blank, and the
-    account stays on the row (`Row.same_line`). It is the side that is not a phone's own line,
-    or else the recipients. The row is then `incomplete`, so absence and count hold it open
-    and the time check cannot fail on it. Two shapes found it: a UFDR import stored an
+  - **A row that names one line twice never decides** (`_sides`). A row whose two sides may
+    be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
+    number, read by digit runs both ways as the hold reads them, not tied to different people
+    by a confirmed fact) lost a side in the import, and who was on it is not known. It reads
+    with no side at all, so no one-party path (`owners_calls`, `owners_messages`) claims it
+    for the phone's owner; it is `incomplete`, so absence and count hold it open and the time
+    check cannot fail on it; the caller check holds and names it; and its accounts stay on the
+    row (`Row.same_line`), where `other_form_rows` still finds them (validation overseer on
+    60b09be: read with one side blank, a call on the owner's phone from Y to a spelling of Y's
+    own number was claimed for the owner, and counts, absence, caller and a call's length
+    decided over it). Two shapes found it: a UFDR import stored an
     incoming SMS with its sender, written without "+1", as the recipient (import check
     2026-12-16, F1; a12 11 messages, a13 1); and a call between the phone's own line and
     another spelling of it read as a complete call with no party on it, so a caller, an
     "exactly 1" and an absence on calls decided over it, on main too (Claude duet review on
-    8262f6d). The caller check also reads a spelling of a phone's line as the phone's side. A
+    8262f6d). A
     recipient a confirmed fact ties to a different person is another line and stays (Claude
     duet review on 96c4722), and so does a recipient on the sender's own key (a note to self),
     as on main. Finding F2 changes no check outcome and is not guarded. A source test fails on
@@ -85,8 +88,18 @@
     limit; a24ab57: 4,476 on six forms), HELD 0 of 10,188, MIRROR 0, BRIDGE 0, TWO 0, OWN
     the same 26; the exact-account dump equals main in all 27,456 cells; older probes as on
     the hold-only run, untied grid 0. Replay 0 moves against main and a24ab57, 0 false, X6 0.
-    The rounds below tested the fold as it stood then.
-  - tests/checks/test_number_forms.py (84 tests at first, 191 now). 11 fail without the change: each folding
+    Then the overseer's TWICE family on 60b09be (1,184 of 118,272 cells decided, all calls
+    from Y's exact account to a spelling of Y's number) replaced that invariant: the test now
+    asks, for the owner's line and Y's, messages and calls, both orders, every direction,
+    eight ten-digit spellings, alone or beside a record with Y, that (1) no check gives a PASS
+    or FAIL the case without the row does not give, and (2) where the same row between the two
+    parties would change a check, the row leaves it open; the duet grid is every cell
+    INCONCLUSIVE again. 38 tests fail on 60b09be. probe_metamorphic HOLD_ONLY=1
+    (metamorphic_run14_local_twice.txt): TWICE 0 decided and 0 not held of 118,272; SELF 0
+    (seven-digit 746, named limit); HELD 0 of 10,188; MIRROR, BRIDGE, TWO 0; OWN the same 26;
+    exact-account dump = main; older probes as on the hold-only run; replay 0 moves against
+    main, 0 false, X6 0. The rounds below tested the fold as it stood then.
+  - tests/checks/test_number_forms.py (84 tests at first, 219 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -211,8 +224,7 @@
   since #323, re-read at" the merge commit, and change "alternatives 1.1.0" to "alternatives
   1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)":
   absence 1.2.1 -> 1.3.0 with "; 1.3.0 #323: rows that may hold a party's number in another
-  spelling hold it open, and a side that may be the other side's line in another spelling
-  reads as blank"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
+  spelling hold it open, and a row that may name one line twice never decides"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
   of the party's number, or of a phone's own line, is open"; weekday 1.1.1 -> 1.2.0 with ",
   1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing";
   time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a spelling that
@@ -220,10 +232,10 @@
   rows that may hold a party's number in another spelling hold an exactly or at-most count
   open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a call on another spelling of a party's
   number holds it open and is named"; alternatives 1.1.0 -> 1.2.0, with "; 1.2.0 #323: a
-  side that may be the other side's line in another spelling reads as blank" added after
+  row that may name one line twice reads with no side" added after
   "#289" in its brackets. (3) In the "6. Checks" row, before the last sentence, add: "Rows
   that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
   an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
   caller, time (a quote or a call's length) and weekday checks open; no two spellings are
   read as one party's, a phone's own line written another way is held the same way, and a
-  side of a row that may be the other side's line in another spelling reads as blank (#323)."
+  row that may name one line twice, in two spellings, never decides (#323)."

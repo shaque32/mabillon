@@ -220,9 +220,9 @@ class CountCheck(TemplateCheck):
     # (overseer, 2026-12-15; #308).
     # 1.6.0: rows on an account that may write a party's number in another spelling or form
     # hold "at most" and "exactly" open (`other_form_rows`); no two spellings are read as one
-    # party's. A row whose recipient writes the sender's number in another spelling keeps no
-    # receiver, and a side that may be the other side's line in another spelling reads as blank
-    # (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d).
+    # party's. A row that may name one line twice, in two spellings, reads with no side and
+    # holds them open (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer
+    # on 60b09be).
     version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

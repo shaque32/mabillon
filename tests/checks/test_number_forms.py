@@ -722,7 +722,6 @@ def _spelled_call(
     direction: str,
     spelled_first: bool,
     with_c0: bool = False,
-    blank: bool = False,
 ) -> sqlite3.Connection:
     conn = connect(":memory:")
     apply_schema(conn)
@@ -738,8 +737,7 @@ def _spelled_call(
         "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Phone', ?, NULL)",
         [(O1, "d1", own), (OB, None, spelled), (YP, None, "+13125552222")],
     )
-    side = None if blank else OB  # blank: the same row with the spelling's side left empty
-    calls = [("c1", side, O1) if spelled_first else ("c1", O1, side)]
+    calls = [("c1", OB, O1) if spelled_first else ("c1", O1, OB)]
     if with_c0:
         calls.append(("c0", O1, YP))
     for cid, frm, to in calls:
@@ -802,21 +800,13 @@ SPELLED_CALLS = [
 ]
 
 
-Y_PLACED_NONE = "count le 0 {'called_by': ['person:y']}"
-
-
 @pytest.mark.parametrize(("tie", "own_plus", "direction", "spelled_first"), SPELLED_CALLS)
 def test_a_call_between_the_phones_line_and_its_spelling_decides_nothing(
     tie: str, own_plus: bool, direction: str, spelled_first: bool
 ) -> None:
-    # The spelling's side reads as blank (overseer ruling on a24ab57): every check holds the
-    # row open, except "Y placed no call" when the phone's own line is the caller, which a
-    # call its line placed answers as on main with that side blank.
     got = _spelled_call_checks(_spelled_call(tie, own_plus, direction, spelled_first))
-    blank = _spelled_call_checks(_spelled_call(tie, own_plus, direction, spelled_first, blank=True))
-    assert got == blank
     decided = {k: v for k, v in got.items() if v is not CheckOutcome.INCONCLUSIVE}
-    assert set(decided) <= ({Y_PLACED_NONE} if not spelled_first else set()), decided
+    assert not decided, decided
 
 
 @pytest.mark.parametrize("spelled_first", [False, True])
@@ -839,26 +829,36 @@ def test_a_call_to_y_alone_keeps_mains_result() -> None:
     assert check(conn, "no_contact", **calls).outcome is CheckOutcome.FAIL
 
 
-# Overseer ruling on a24ab57: a row with one side blank and the same row with that side a
-# ten-digit spelling of the other side give the same outcome in every check. Messages and calls,
-# both orders, every stored direction, eight spellings of the phone's own line, alone or beside
-# a certain record with Y.
-TEN_DIGIT_SPELLINGS = [
-    ("Native Messages", "9195550101"),
-    ("Native Messages", "(919) 555-0101"),
-    ("Native Messages", "1 919 555 0101"),
-    ("Native Messages", "tel:+19195550101"),
-    ("Native Messages", "+19195550101;ext=4"),
-    ("WhatsApp", "19195550101@s.whatsapp.net"),
-    ("Native Messages", "+449195550101"),
-    ("Native Messages", "9195550101p4"),
-]
+# Validation overseer on 60b09be (replacing the blank-side rule of a24ab57, under which a call
+# on the owner's phone from Y to a spelling of Y's own number was claimed for the owner): a row
+# that names one line twice never decides. (1) No check gives a PASS or FAIL that the case
+# without the row does not give. (2) Where the same row between the two parties would change a
+# check, the row leaves it open. For the owner's line and Y's, messages and calls, both orders,
+# every stored direction, eight ten-digit spellings, alone or beside a record with Y.
+def _ten_digit_spellings(n: str) -> list[tuple[str, str]]:
+    spaced = f"({n[:3]}) {n[3:6]}-{n[6:]}"
+    return [
+        ("Native Messages", n),
+        ("Native Messages", spaced),
+        ("Native Messages", f"1 {n[:3]} {n[3:6]} {n[6:]}"),
+        ("Native Messages", f"tel:+1{n}"),
+        ("Native Messages", f"+1{n};ext=4"),
+        ("WhatsApp", f"1{n}@s.whatsapp.net"),
+        ("Native Messages", f"+44{n}"),
+        ("Native Messages", f"{n}p4"),
+    ]
+
+
+LINES = {"owner": (O1, "9195550101"), "y": (YP, "3125552222")}
 SP = "a:s:sp"
+NO_ROW, PARTY_ROW = "none", "party"
 
 
 def _self_row(
-    kind: str, direction: str, spelling: tuple[str, str] | None, own_first: bool, beside: bool
+    kind: str, direction: str, line: str, other: object, exact_first: bool, beside: bool
 ) -> sqlite3.Connection:
+    """`other`: NO_ROW (no row), PARTY_ROW (the row between the owner's and Y's exact
+    accounts), or an (app, identifier) spelling of `line`'s own number."""
     conn = connect(":memory:")
     apply_schema(conn)
     conn.execute(
@@ -870,13 +870,17 @@ def _self_row(
     )
     accounts = [(O1, "d1", "Native Messages", "+19195550101"),
                 (YP, None, "Native Messages", "+13125552222")]  # fmt: skip
-    if spelling is not None:
-        accounts.append((SP, None, *spelling))
+    exact = LINES[line][0]
+    rows = []
+    if other == PARTY_ROW:
+        pair = (O1, YP) if line == "owner" else (YP, O1)
+        rows.append(("e", *(pair if exact_first else pair[::-1])))
+    elif other != NO_ROW:
+        accounts.append((SP, None, *other))  # type: ignore[misc]
+        rows.append(("e", *((exact, SP) if exact_first else (SP, exact))))
     conn.executemany("INSERT INTO accounts VALUES (?, 'p1', 'x', ?, ?, ?, NULL)", accounts)
     conn.execute("INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, 'Native Messages', NULL)")
-    other = SP if spelling is not None else None
-    frm, to = (O1, other) if own_first else (other, O1)
-    rows = [("e", frm, to, direction, "2026-04-05T15:00:00Z", 250)]
+    rows = [(rid, f, t, direction, "2026-04-05T15:00:00Z", 250) for rid, f, t in rows]
     if beside:
         rows.append(("b", O1, YP, "outgoing", "2026-04-05T14:00:00Z", 30))
     for rid, f, t, d, ts, dur in rows:
@@ -886,11 +890,10 @@ def _self_row(
                 " direction, ts_utc, body) VALUES (?, 'p1', 'x', 't1', ?, ?, ?, ?)",
                 (f"m:{rid}", f, d, ts, "meet at the dock" if rid == "e" else "hi"),
             )
-            if t is not None:
-                conn.execute(
-                    "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
-                    (f"m:{rid}", t),
-                )
+            conn.execute(
+                "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+                (f"m:{rid}", t),
+            )
         else:
             conn.execute(
                 "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
@@ -916,7 +919,7 @@ def _self_checks(conn: sqlite3.Connection, kind: str) -> dict[str, str]:
     channels = [] if kind == "message" else ["call"]
     for who in ([], [OWNER], [Y]):
         by = {by_key: who} if who else {}
-        for op, want in (("ge", 1), ("eq", 1), ("le", 0)):
+        for op, want in (("ge", 1), ("eq", 1), ("eq", 2), ("le", 0)):
             out[f"count {op} {want} {who}"] = check(
                 conn, "message_count", expected_count=want, count_op=op, channels=channels,
                 **by, **both,
@@ -929,6 +932,7 @@ def _self_checks(conn: sqlite3.Connection, kind: str) -> dict[str, str]:
         out["time"] = check(conn, "record_time", quoted_text="meet at the dock",
                             person_ids=[OWNER, Y], window=day).outcome.value  # fmt: skip
     else:
+        out["absence calls"] = check(conn, "no_contact", channels=["call"], **both).outcome.value
         for who in (OWNER, Y):
             out[f"caller {who}"] = check(
                 conn, "caller", channels=["call"], sent_by=[who], **both
@@ -941,25 +945,34 @@ def _self_checks(conn: sqlite3.Connection, kind: str) -> dict[str, str]:
 
 
 SELF_ROWS = [
-    (kind, direction, own_first, beside)
+    (kind, direction, line, exact_first, beside)
     for kind, directions in (
         ("message", ("outgoing", "incoming", "unknown")),
         ("call", ("outgoing", "incoming", "missed", "unknown")),
     )
     for direction in directions
-    for own_first in (True, False)
+    for line in ("owner", "y")
+    for exact_first in (True, False)
     for beside in (False, True)
 ]
 
 
-@pytest.mark.parametrize(("kind", "direction", "own_first", "beside"), SELF_ROWS)
-def test_a_spelling_of_the_other_side_reads_as_a_blank_side(
-    kind: str, direction: str, own_first: bool, beside: bool
+@pytest.mark.parametrize(("kind", "direction", "line", "exact_first", "beside"), SELF_ROWS)
+def test_a_row_that_names_one_line_twice_never_decides(
+    kind: str, direction: str, line: str, exact_first: bool, beside: bool
 ) -> None:
-    blank = _self_checks(_self_row(kind, direction, None, own_first, beside), kind)
-    for spelling in TEN_DIGIT_SPELLINGS:
-        got = _self_checks(_self_row(kind, direction, spelling, own_first, beside), kind)
-        assert got == blank, spelling
+    def run(other: object) -> dict[str, str]:
+        return _self_checks(_self_row(kind, direction, line, other, exact_first, beside), kind)
+
+    without, party = run(NO_ROW), run(PARTY_ROW)
+    for spelling in _ten_digit_spellings(LINES[line][1]):
+        got = run(spelling)
+        for k, v in got.items():
+            # (1) no PASS or FAIL the case without the row does not give
+            assert v in (without[k], "inconclusive"), (spelling, k, without[k], v)
+            # (2) where the same row between the two parties would change it, held open
+            if party[k] != without[k]:
+                assert v == "inconclusive", (spelling, k, without[k], party[k], v)
 
 
 def test_a_seven_digit_spelling_of_the_line_is_the_named_limit() -> None:
@@ -969,7 +982,7 @@ def test_a_seven_digit_spelling_of_the_line_is_the_named_limit() -> None:
     # caller check passes. Post-v6 list, baker/plans/v5-accuracy.md.
     from core.audit.checks._common import CaseData, may_be_same_line
 
-    conn = _self_row("call", "outgoing", ("Native Messages", "5550101"), True, True)
+    conn = _self_row("call", "outgoing", "owner", ("Native Messages", "5550101"), True, True)
     data = CaseData(conn)
     assert not may_be_same_line(data, data.accounts[O1], data.accounts[SP])
     both = {"person_ids": [OWNER, Y], "device_ids": ["d1"], "window": APRIL}

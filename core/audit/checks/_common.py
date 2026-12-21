@@ -533,7 +533,7 @@ def other_form_rows(
         and (channel_ok(r, channels) or channel_maybe(r, channels))
         and (r.ts_utc is None or in_window(r.ts_utc, window))
         and any(
-            r.accounts & forms[i]
+            (r.accounts | set(r.same_line)) & forms[i]
             and (r.accounts & side_ids[1 - i] or r.accounts & forms[1 - i] or incomplete(r))
             for i in (0, 1)
         )
@@ -675,7 +675,7 @@ class Row:
     # messages: True when the row's source stores a service for some message (schema 0.10.0)
     source_tells_services: bool = False
     call_kind: str | None = None  # calls: the kind the source stated (CallKind)
-    # accounts the row names as another spelling of its other side, read as blank (`_sides`)
+    # the accounts of a row that names one line twice, read as no side at all (`_sides`)
     same_line: tuple[str, ...] = ()
 
     @property
@@ -733,17 +733,17 @@ def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
 def _sides(
     data: CaseData, sender: str | None, recipients: list[str]
 ) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
-    """The sender and recipients a check may read on a message or a call, and the accounts the
-    row names as another spelling of its other side (`may_be_same_line`). Such a row writes
-    one line twice: the import lost a side, and who was on it is not known. A UFDR import
-    stored an incoming SMS with its sender, written without "+1", as the recipient (import
-    check 2026-12-16, F1); a call between the phone's own line and another spelling of it
-    names one line only (Claude duet review on 8262f6d). The checks read no two spellings as
-    one number, so that side reads as blank, exactly as a row that left it blank (overseer
-    ruling on a24ab57: the same row with the side blank gives the same outcome in every check):
-    the side that is not a phone's own line, or else the recipients. The row is then
-    `incomplete`, so absence and count hold it open and the time check cannot fail on it; the
-    account stays on the row in `same_line`. A recipient a confirmed fact ties to a different
+    """The sender and recipients a check may read on a message or a call, and the accounts of
+    a row that names one line twice. When a recipient may be the sender's line in another
+    spelling (`may_be_same_line`), the import lost a side and who was on the row is not
+    known: a UFDR import stored an incoming SMS with its sender, written without "+1", as the
+    recipient (import check 2026-12-16, F1), and a call between a line and another spelling of
+    it names one line only (Claude duet review on 8262f6d). Such a row never decides (validation
+    overseer on 60b09be: read with one side blank, a call on the owner's phone was claimed for
+    the owner by `owners_calls`). It reads with no side at all, so no one-party path claims it
+    and it is `incomplete`: absence and count hold it open, the time check cannot fail on it,
+    and the caller check holds it. Its accounts stay on the row in `same_line`, where
+    `other_form_rows` still finds them. A recipient a confirmed fact ties to a different
     person is another line, and a recipient on the sender's own key (a note to self) is left
     as written, as on main."""
     sent = data.accounts.get(sender or "")
@@ -751,11 +751,8 @@ def _sides(
         return sender, tuple(recipients), ()
     for r in recipients:
         acc = data.accounts.get(r)
-        if acc is None or not may_be_same_line(data, sent, acc):
-            continue
-        if sent.device_id is None and acc.device_id is not None:
-            return None, tuple(recipients), (sent.id,)
-        return sender, (), tuple(recipients)
+        if acc is not None and may_be_same_line(data, sent, acc):
+            return None, (), (sent.id, *recipients)
     return sender, tuple(recipients), ()
 
 
@@ -1022,8 +1019,7 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             kind="call",
             source_id=sid,
             app=app,
-            # a side that may be the other side's line in another spelling reads as blank
-            # (`_sides`, Claude duet review on 8262f6d)
+            # a call that may name one line twice reads with no side (`_sides`)
             sender=sides[0],
             recipients=sides[1],
             same_line=sides[2],

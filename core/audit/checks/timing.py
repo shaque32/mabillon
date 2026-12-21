@@ -89,10 +89,9 @@ class TimeCheck(TemplateCheck):
     # dismisses it (Arsh, 2026-12-21; Claude duet and overseer ruling on #304).
     # 1.6.0: a quoted message or a call on an account that may write a party's number in
     # another spelling or form keeps it from failing (`form_accounts`, `other_form_rows`); no
-    # two spellings are read as one party's. A row whose recipient writes the sender's number
-    # in another spelling keeps no receiver, and a call between a line and another spelling
-    # of it reads that side as blank (`_sides`, import check 2026-12-16 F1; Claude duet on
-    # 8262f6d).
+    # two spellings are read as one party's. A row that may name one line twice, in two
+    # spellings, reads with no side and keeps it from failing (`_sides`, import check
+    # 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
     version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
