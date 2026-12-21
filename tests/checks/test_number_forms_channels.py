@@ -1,9 +1,9 @@
-"""A party's number in a form the checks do not fold is read on a named channel the way the
-party's own rows are (overseer grid on #323 ecb575b): a message that may be on the service the
-claim names (`channel_maybe`) holds the absence and the "at most" count open from a held form
-exactly as it does from the linked account, and a folded form gives what the linked account
-gives. Built from parts: every stored service, every channel list, three folded and six held
-spellings of one invented number."""
+"""A party's number in another spelling or form is read on a named channel the way the party's
+own rows are (overseer grid on #323 ecb575b): a message that may be on the service the claim
+names (`channel_maybe`) holds the absence and the "at most" count open from any other spelling
+exactly as it does from the linked account. No spelling is read as the party's own (the fold
+is dropped for v6), so none ever fails either. Built from parts: every stored service, every
+channel list, three "+1"/bare and six other spellings of one invented number."""
 
 import itertools
 
@@ -15,7 +15,7 @@ from tests.checks.test_number_forms import APRIL, OWNER, Y, build
 OWN = "a:own"
 LINKED = "a:y"  # the account `build` links to Y, "+19195550102"
 TS = "2026-04-05T16:00:00Z"
-FOLDED = ["9195550102", "+1 (919) 555-0102", "19195550102"]
+PLAIN = ["9195550102", "+1 (919) 555-0102", "19195550102"]  # held since the fold went
 HELD = [
     "9195550102,,1",
     "tel:+19195550102",
@@ -64,12 +64,11 @@ def _outcomes(ident: str | None, service: str | None, channels: list[str]) -> tu
 )
 def test_a_number_form_is_read_on_the_channels_as_the_linked_account_is(service, channels):
     linked = _outcomes(None, service, channels)
-    for ident in FOLDED:
-        assert _outcomes(ident, service, channels) == linked, ident
-    for ident in HELD:
+    for ident in PLAIN + HELD:
         got = _outcomes(ident, service, channels)
         for name, ref, out in zip(("absence", "count<=0"), linked, got, strict=True):
             assert not (out == "pass" and ref != "pass"), (ident, name, ref, out)
+            assert out != "fail", (ident, name, ref, out)
 
 
 def test_an_sms_from_a_held_form_holds_an_sms_absence_open():

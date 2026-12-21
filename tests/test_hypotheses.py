@@ -1531,7 +1531,8 @@ def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
     """The number-forms phone (tests/checks/test_number_forms.py): Y is confirmed on
     "+19195550102" and the phone holds one message with "9195550102", moved to 02:00 UTC on
     April 10, late April 9 in New York. "At most 0 messages, April 1 to 9" between the owner
-    and Y: the day-boundary search should find it once the spellings fold."""
+    and Y. The checks read no two spellings as one (#323 drops the fold for v6), so the
+    day-boundary search does not take the message as Y's, as on main."""
     from core.audit.assumptions import instantiate
     from tests.checks.helpers import window
     from tests.checks.test_number_forms import OWNER, Y, build
@@ -1554,12 +1555,9 @@ def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
     return [f.record_id for f in alt.fits] if alt else []
 
 
-def test_day_boundary_reads_one_number_in_another_spelling():
-    # explain 1.2.0 (#323): the parties fold, so "Other explanations" and the challenge step
-    # find a record they did not before; the version tells a bundle verifier so
+def test_day_boundary_reads_no_other_spelling_as_the_party():
+    # explain 1.2.0 (#323) is for the receiver guard (`_receivers`), not a fold
     assert explain.VERSION == "1.2.0"
-    assert _late_spelling("America/New_York") == ["m:apr5"]
-    # off a North American phone the bare spelling may be another country's number: no fold
+    assert _late_spelling("America/New_York") == []
     assert _late_spelling("America/Mexico_City") == []
-    # but written with "+1" it folds there too
-    assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == ["m:apr5"]
+    assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == []

@@ -44,9 +44,10 @@ class WeekdayCheck(TemplateCheck):
     # service channel is matched as `channel_ok` reads it from contracts 0.10.0 (Grok on #289).
     # 1.1.1: a pass needs a message certain to be on the channel; one that only may be never
     # makes it pass alone (Grok round 2 on #289).
-    # 1.2.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`); a recipient that writes the sender's own number is
-    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    # 1.2.0: a copy on an account that may write a party's number in another spelling or form
+    # may be the message meant (`form_accounts`); no two spellings are read as one party's. A
+    # row whose recipient writes the sender's number in another spelling keeps no receiver
+    # (`_receivers`, import check 2026-12-16 F1).
     version = "1.2.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -102,8 +103,8 @@ class WeekdayCheck(TemplateCheck):
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
         ]
-        # a copy on an account that may write a party's number in a spelling the checks do
-        # not fold may be the message meant (Claude review on #323)
+        # a copy on an account that may write a party's number in another spelling or form
+        # may be the message meant (Claude review on #323)
         forms = form_accounts(data, found, party_ids)
         unplaced += [r.id for r in rows if r.accounts & forms and r.id not in unplaced]
         if unplaced:

@@ -1,4 +1,5 @@
-"""A recipient that writes the sender's own phone number is no receiver (`_receivers`).
+"""A recipient that writes the sender's phone number in another spelling leaves the row with no
+receiver (`_receivers`), on any phone: the checks read no two spellings as one number.
 
 Import check 2026-12-16, finding F1: a UFDR import stored an incoming SMS to the phone with its
 sender, written without "+1", as the recipient ("+19195550102" -> "9195550102"), so the
@@ -236,17 +237,17 @@ def test_a_different_persons_line_with_the_same_digits_stays_a_receiver(zone: st
     assert w.outcome is CheckOutcome.INCONCLUSIVE, w.detail
 
 
-@pytest.mark.parametrize("zone", ["America/Mexico_City", None])
+@pytest.mark.parametrize("zone", ["America/Mexico_City", "America/New_York", None])
 def test_the_same_digits_not_sure_to_be_one_number_decide_nothing(zone: str | None) -> None:
-    # No confirmed fact tells the two lines apart, and off a North American phone the bare
-    # spelling may be either: m2 keeps no receiver, so neither copy decides the checks.
+    # No confirmed fact tells the two lines apart, so either may have received m2: it keeps
+    # no receiver, and neither copy decides the checks.
     conn = two_lines(zone, linked=False)
     t, w = _time_and_weekday(conn, account_ids=[C_NM, C_WA, U_NM, U_WA])
     assert t.outcome is not CheckOutcome.FAIL, t.detail
     assert w.outcome is not CheckOutcome.PASS, w.detail
 
 
-def test_the_f1_row_on_a_north_american_phone_drops_only_the_senders_number() -> None:
+def test_the_f1_row_on_a_north_american_phone_keeps_no_receiver() -> None:
     conn = build()
     conn.execute("UPDATE devices SET timezone = 'America/New_York'")
     r = check(conn, "no_contact", person_ids=[OWNER], account_ids=[PLUS, BARE], window=APRIL)

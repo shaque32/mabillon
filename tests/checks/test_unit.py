@@ -538,8 +538,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
     # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that
     # names neither side holds it open; 1.3.0 (and caller 1.1.0, count 1.6.0, sender 1.4.0,
-    # time 1.6.0, weekday 1.2.0): one number written two ways is one party's, and a recipient
-    # writing the sender's own number is no receiver (import check F1)
+    # time 1.6.0, weekday 1.2.0): a party's number in another spelling holds them open (no two
+    # spellings are read as one), and a recipient writing the sender's number in another
+    # spelling leaves a row with no receiver (import check F1)
     assert CHECKS["absence"].version == "1.3.0"
     assert CHECKS["caller"].version == "1.1.0"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
@@ -554,8 +555,8 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     assert CHECKS["sender"].version == "1.4.0"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
-    # length no call in the window has fails (policy P1); 1.6.0: one number's two spellings
-    # are one party's (#323).
+    # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
+    # spelling of a party's number keeps it from failing (#323).
     assert CHECKS["time"].version == "1.6.0"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts

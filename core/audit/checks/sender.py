@@ -85,8 +85,9 @@ class SenderCheck(TemplateCheck):
     # unknown.
     # 1.3.0 (contracts 0.10.0): a copy that may be on the service the channels name but is not
     # stored as it (`channel_maybe`) is unknown.
-    # 1.4.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`).
+    # 1.4.0: a copy from an account that may write the party's number in another spelling or
+    # form is unknown unless a confirmed fact ties it to someone else (`form_accounts`); no two
+    # spellings are read as one party's.
     version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -125,10 +126,9 @@ class SenderCheck(TemplateCheck):
 
         good, bad, unknown, lines = [], [], [], []
         tied = _tied_people(data)
-        # accounts that may write the party's number in a spelling the checks do not fold,
-        # among them another spelling of a phone's own line (`_fold_numbers`): who sent a copy
-        # from one is open unless a confirmed fact ties it to someone else (Claude duet review
-        # on e4cd532)
+        # accounts that may write the party's number in another spelling or form, among them
+        # another spelling of a phone's own line: who sent a copy from one is open unless a
+        # confirmed fact ties it to someone else (Claude duet review on e4cd532)
         forms = form_accounts(data, [party], [sender_ids])
         people = set(p.person_ids)
         for row in rows:
@@ -173,9 +173,7 @@ class SenderCheck(TemplateCheck):
                     f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the checks"
                     " do not read as the same number, so who sent it is open"
                 )
-            # judged on the party's own accounts: a spelling `_fold_numbers` added is no
-            # account of the phone's own, so it never changes whose a record says it is
-            elif why := _someone_else(data, row, party.keys - party.folded, tied):
+            elif why := _someone_else(data, row, party.keys, tied):
                 bad.append(row.id)
                 lines.append(why)
             else:

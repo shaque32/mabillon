@@ -87,9 +87,10 @@ class TimeCheck(TemplateCheck):
     # phone's own owner with that phone (one side, not two) keep it open (Claude review 2 on
     # #304). A call with a number tied to no one keeps it open unless a closed list of reasons
     # dismisses it (Arsh, 2026-12-21; Claude duet and overseer ruling on #304).
-    # 1.6.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`); a recipient that writes the sender's own number is
-    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    # 1.6.0: a quoted message or a call on an account that may write a party's number in
+    # another spelling or form keeps it from failing (`form_accounts`, `other_form_rows`); no
+    # two spellings are read as one party's. A row whose recipient writes the sender's number
+    # in another spelling keeps no receiver (`_receivers`, import check 2026-12-16 F1).
     version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -185,7 +186,7 @@ class TimeCheck(TemplateCheck):
             and (length is None or _fits(r, length))
         ]
         # A message with the words on an account that may write a party's number in a
-        # spelling the checks do not fold (`other_forms`) may be the one described too, so it
+        # another spelling or form (`other_forms`) may be the one described too, so it
         # keeps the check from failing (Claude review on #323). Read over the rows with the
         # words before the party filter, as such an account is no party's.
         if by_text and found:
@@ -427,8 +428,8 @@ class TimeCheck(TemplateCheck):
         ]
         if unplaced or sideless:
             return None
-        # A call on a party's number in a spelling the checks do not fold ("tel:+1...",
-        # "+1 ...;ext=4", a bare number on a phone with no zone) may be the claim's call, as
+        # A call on a party's number in another spelling or form ("+1" or not, "tel:+1...",
+        # "+1 ...;ext=4") may be the claim's call, as
         # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
         # and the phone, the other side is the phone's own lines.
         if len(found) == 2:

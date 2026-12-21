@@ -55,8 +55,8 @@ class CallerCheck(TemplateCheck):
     # 1.0.1: a call that names neither side in the window holds it open (overseer, 2026-12-15),
     # and so does a call that names only the phone's own side (import check, 2026-12-16), or,
     # on a phone no party owns, only one party's side (Claude duet on 6fe478e).
-    # 1.1.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`).
+    # 1.1.0: a call on an account that may write a party's number in another spelling or form
+    # holds it open (`other_form_rows`); no two spellings are read as one party's.
     version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -239,8 +239,8 @@ class CallerCheck(TemplateCheck):
                 "side and name only one party's accounts, so any of them may be this call or "
                 f"one placed the other way: {', '.join(one_side[:SIDELESS_SHOWN])}{more}"
             )
-        # A party's number in a form the checks do not fold ("5550102", "tel:+1...", a chat
-        # app id, "+44 ..."): such a call may be one between them, placed either way, so it
+        # A party's number in another spelling or form ("+1" or not, "5550102", "tel:+1...", a
+        # chat app id, "+44 ..."): such a call may be one between them, placed either way, so it
         # holds a pass and a fail open and is named (Grok review on ff75ce0).
         form_rows, _ = other_form_rows(
             data,

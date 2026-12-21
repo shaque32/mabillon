@@ -1,9 +1,9 @@
-"""One phone number written two ways is one party's (`number_of`, `_fold_numbers`), and a form
-the checks do not fold holds an absence or an "at most" count open (`other_form_rows`).
+"""A party's number in another spelling or form holds a check open (`other_form_rows`,
+`form_accounts`); no two spellings are ever read as one party's (#323 dropped the fold for v6).
 
-A person tied to "+19195550102" by a confirmed link must not miss the rows a LEAPP or UFDR
-import wrote under "9195550102" (v5 a14: 9 rows bare beside 173 with "+1" on one number).
-Only the same North American number beyond doubt folds. Every value is invented.
+A person tied to "+19195550102" by a confirmed link must not be found absent over the rows a
+LEAPP or UFDR import wrote under "9195550102" (v5 a14: 9 rows bare beside 173 with "+1" on one
+number), and those rows never decide anything as the person's either. Every value is invented.
 """
 
 import sqlite3
@@ -101,16 +101,16 @@ SAME_NUMBER = [
 
 
 @pytest.mark.parametrize(("app", "ident"), SAME_NUMBER)
-def test_one_number_in_another_spelling_is_the_linked_persons(app: str, ident: str) -> None:
+def test_one_number_in_another_spelling_holds_open(app: str, ident: str) -> None:
+    # held, not read as Y's: neither a FAIL on it nor a PASS over it, and the line says why
     conn = build(app, ident)
     r = absence(conn)
-    assert r.outcome is CheckOutcome.FAIL, r.detail
-    assert r.record_ids == ("m:apr5",)
-    # shown as such: the line names the spelling read as the same number
-    assert "writes the same phone number as an account of person:y" in r.detail
-    assert ident.replace(" ", "").replace("(", "").replace(")", "").replace("-", "") in r.detail
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "m:apr5" in r.record_ids
+    assert "writes the same phone number" not in r.detail
+    assert "may write a party's phone number" in r.detail
     c = at_most_zero(conn)
-    assert c.outcome is CheckOutcome.FAIL, c.detail
+    assert c.outcome is CheckOutcome.INCONCLUSIVE, c.detail
 
 
 def test_nothing_in_the_case_changes() -> None:
@@ -134,9 +134,7 @@ NOT_FOLDED = [
 
 
 @pytest.mark.parametrize(("app", "ident"), NOT_FOLDED)
-def test_a_form_that_is_not_the_same_number_beyond_doubt_is_not_folded(
-    app: str, ident: str
-) -> None:
+def test_a_form_that_is_no_north_american_number_never_fails(app: str, ident: str) -> None:
     acc = Account("x", "p1", None, app, ident, None)
     assert number_of(acc) is None
     r = absence(build(app, ident))
@@ -180,7 +178,7 @@ def test_a_one_way_count_keeps_the_hold_whichever_side_sent() -> None:
 
 def test_the_owners_number_in_another_spelling_never_turns_a_received_message_into_theirs() -> None:
     # The phone's own number also stored bare as a plain account (v5 a14's own number split
-    # across two accounts): folding it into the owner's party must not stop the sender check
+    # across two accounts): holding that spelling must not stop the sender check
     # from failing a message the phone recorded as received from someone else.
     conn = build("Native Messages", "9195550101")
     conn.execute(
@@ -206,14 +204,14 @@ DECORATED = [
 
 @pytest.mark.parametrize("ident", DECORATED)
 def test_a_decorated_spelling_never_lets_an_absence_or_at_most_pass(ident: str) -> None:
-    # Overseer probe 2026-12-16: these passed over the April 5 row. The fold stays strict; the
+    # Overseer probe 2026-12-16: these passed over the April 5 row. The
     # hold reads any identifier whose digits hold the number.
     conn = build("Native Messages", ident)
     assert absence(conn).outcome is not CheckOutcome.PASS
     assert at_most_zero(conn).outcome is not CheckOutcome.PASS
 
 
-def test_direction_marks_fold() -> None:
+def test_direction_marks_read_as_the_number() -> None:
     acc = Account("x", "p1", None, "Native Messages", "‪+1 (919) 555-0102‬", None)
     assert number_of(acc) == "9195550102"
 
@@ -273,13 +271,11 @@ def _add(conn: sqlite3.Connection, mid: str, sender: str, ts: str, body: str) ->
     )
 
 
-def test_time_does_not_fail_when_the_copy_in_the_window_is_on_an_unfolded_form() -> None:
-    # The copy inside the window is on a seven-digit account; a folded copy (Y's bare number)
-    # is outside it. Without the hold the folded copy alone made the time check FAIL.
+def test_time_does_not_fail_when_the_copy_in_the_window_is_on_another_spelling() -> None:
+    # The copy inside the window is on a seven-digit account; a copy on Y's own account is
+    # outside it. Without the hold the outside copy alone made the time check FAIL.
     conn = build("Native Messages", "5550102")
-    conn.execute("INSERT INTO accounts VALUES ('a:bare', 'p1', 'x', NULL, 'Native Messages',"
-                 " '9195550102', NULL)")  # fmt: skip
-    _add(conn, "m:folded", "a:bare", "2026-04-20T15:00:00Z", "meet at the dock")
+    _add(conn, "m:outside", LINKED, "2026-04-20T15:00:00Z", "meet at the dock")
     r = check(
         conn,
         "record_time",
@@ -291,13 +287,10 @@ def test_time_does_not_fail_when_the_copy_in_the_window_is_on_an_unfolded_form()
     assert "m:apr5" in r.record_ids
 
 
-def test_weekday_does_not_pass_beside_a_copy_on_an_unfolded_form() -> None:
+def test_weekday_does_not_pass_beside_a_copy_on_another_spelling() -> None:
     conn = build("Native Messages", "5550102")
-    conn.execute("INSERT INTO accounts VALUES ('a:bare', 'p1', 'x', NULL, 'Native Messages',"
-                 " '9195550102', NULL)")  # fmt: skip
-    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
     # Wednesday April 1: "friday" is April 3; the seven-digit copy, a week later, reads April 10
-    _add(conn, "m:wed", "a:bare", "2026-04-01T15:00:00Z", "see you on friday")
+    _add(conn, "m:wed", LINKED, "2026-04-01T15:00:00Z", "see you on friday")
     _add(conn, "m:wed2", FORM, "2026-04-08T15:00:00Z", "see you on friday")
     friday = window(D(2026, 4, 3), D(2026, 4, 4), "Friday, April 3")
     r = check(conn, "weekday_date", quoted_text="see you on friday", person_ids=[Y], window=friday)
@@ -308,9 +301,9 @@ def test_weekday_does_not_pass_beside_a_copy_on_an_unfolded_form() -> None:
     assert r.outcome is CheckOutcome.PASS, r.detail
 
 
-def test_a_spelling_confirmed_as_another_persons_never_folds() -> None:
-    # Z is confirmed on "9195550102"; Y on "+19195550102". The bare spelling stays Z's: an
-    # absence between Y and the owner neither fails on Z's message nor passes over it.
+def test_a_spelling_confirmed_as_another_persons_is_held() -> None:
+    # Z is confirmed on "9195550102"; Y on "+19195550102". An absence between Y and the owner
+    # neither fails on Z's message nor passes over it.
     conn = build("Native Messages", "9195550102")
     conn.execute("INSERT INTO persons VALUES ('person:z', 'Zed', 'expert:test')")
     conn.execute(
@@ -320,7 +313,6 @@ def test_a_spelling_confirmed_as_another_persons_never_folds() -> None:
     )
     r = absence(conn)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
-    assert "a confirmed fact ties it to person:z" in r.detail
     s = check(conn, "sender", quoted_text="meet at the dock", person_ids=[Y])
     assert s.outcome is not CheckOutcome.PASS, s.detail
 
@@ -346,7 +338,7 @@ def test_a_full_width_different_number_holds_nothing_open() -> None:
     assert at_most_zero(conn).outcome is CheckOutcome.PASS
 
 
-def test_digits_in_another_script_hold_open_but_never_fold() -> None:
+def test_digits_in_another_script_hold_open() -> None:
     arabic_indic = "+" + "".join(chr(0x0660 + int(c)) for c in "19195550102")
     acc = Account("x", "p1", None, "Native Messages", arabic_indic, None)
     assert number_of(acc) is None
@@ -355,10 +347,10 @@ def test_digits_in_another_script_hold_open_but_never_fold() -> None:
     assert at_most_zero(conn).outcome is not CheckOutcome.PASS
 
 
-# ------------------------------- a number written without "+1" folds only on a +1 phone
+# ------------------------------- a number written without "+1", on any phone
 # (Claude duet on d7e8fbc): on a phone in Mexico City "5512345678" is a local line, and in
-# Shanghai "13125551234" a mobile, not Y's "+1" number. Elsewhere, and on a phone with no zone,
-# the bare spelling never folds; `other_forms` holds its rows instead.
+# Shanghai "13125551234" a mobile. With the fold dropped no spelling is read as Y's on any
+# phone, and with "+1" or without, in any zone, `other_forms` holds its rows.
 def _abroad(zone: str | None, own_line: str, linked: str, bare: str) -> sqlite3.Connection:
     conn = build("Native Messages", bare)
     conn.execute("UPDATE devices SET timezone = ?", (zone,))
@@ -383,55 +375,28 @@ def _time(conn: sqlite3.Connection):
         ("America/Mexico_City", "+523312340000", "+15512345678", "5512345678"),
         ("Asia/Shanghai", "+8613912340000", "+13125551234", "13125551234"),
         ("Europe/London", "+447700900000", "+19195550102", "9195550102"),
-        (None, "+19195550101", "+19195550102", "9195550102"),  # no zone: never folds
+        (None, "+19195550101", "+19195550102", "9195550102"),
+        ("America/Chicago", "+13125550000", "+15512345678", "5512345678"),
+        ("America/Toronto", "+13125550000", "+15512345678", "5512345678"),
+        ("America/Puerto_Rico", "+13125550000", "+15512345678", "5512345678"),
+        ("America/Mexico_City", "+523312340000", "+15512345678", "+1 551 234 5678"),
+        ("Asia/Shanghai", "+8613912340000", "+15512345678", "+1 551 234 5678"),
+        (None, "+523312340000", "+15512345678", "+1 551 234 5678"),
     ],
 )
-def test_a_bare_spelling_off_a_north_american_phone_never_folds(
+def test_another_spelling_holds_on_any_phone(
     zone: str | None, own_line: str, linked: str, bare: str
 ) -> None:
     conn = _abroad(zone, own_line, linked, bare)
-    assert _at_least_one(conn).outcome is not CheckOutcome.PASS
-    assert _time(conn).outcome is not CheckOutcome.PASS
-    # and the absence and "at most 0" still hold on it
-    assert absence(conn).outcome is not CheckOutcome.PASS
-    assert at_most_zero(conn).outcome is not CheckOutcome.PASS
+    for got in (_at_least_one(conn), _time(conn), absence(conn), at_most_zero(conn)):
+        assert got.outcome is CheckOutcome.INCONCLUSIVE, got.detail
 
 
-@pytest.mark.parametrize("zone", ["America/Chicago", "America/Toronto", "America/Puerto_Rico"])
-def test_a_bare_spelling_on_a_north_american_phone_still_folds(zone: str) -> None:
-    conn = _abroad(zone, "+13125550000", "+15512345678", "5512345678")
-    assert _at_least_one(conn).outcome is CheckOutcome.PASS
-    assert _time(conn).outcome is CheckOutcome.PASS
-
-
-@pytest.mark.parametrize("zone", ["America/Mexico_City", "Asia/Shanghai", None])
-def test_both_written_with_plus_one_fold_on_any_phone(zone: str | None) -> None:
-    conn = _abroad(zone, "+523312340000", "+15512345678", "+1 551 234 5678")
-    assert _at_least_one(conn).outcome is CheckOutcome.PASS
-
-
-def test_a_bare_key_also_on_a_source_abroad_never_folds() -> None:
-    # account keys span sources: the same bare key on a second phone in Mexico City
-    conn = _abroad("America/Chicago", "+13125550000", "+15512345678", "5512345678")
-    conn.execute(
-        "INSERT INTO sources VALUES ('p2', 'synthetic', 'full_extraction', 'file_system', 'g',"
-        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
-    )
-    conn.execute(
-        "INSERT INTO devices VALUES ('dev:p2', 'p2', 'x', 'phone', NULL, NULL,"
-        " 'America/Mexico_City')"
-    )
-    conn.execute(
-        "INSERT INTO accounts VALUES ('a:form2', 'p2', 'x', NULL, 'Native Messages',"
-        " '5512345678', NULL)"
-    )
-    assert _at_least_one(conn).outcome is not CheckOutcome.PASS
-
-
-def test_only_line_match_compares_numbers() -> None:
-    # Validation overseer on 96c4722: the fold and the receiver guard each decided "the same
-    # line" their own way. `line_match` is the one place; any other comparison of `number_of`
-    # values (==, !=, in, not in) anywhere in core/ fails here.
+def test_no_check_compares_numbers() -> None:
+    # Validation overseer on 96c4722, then on 8262f6d (fold dropped for v6): no check reads two
+    # spellings as one number. Only `_receivers` compares the numbers `number_of` reads, and
+    # only to hold a row open; any other comparison of `number_of` values (==, !=, in, not in)
+    # anywhere in core/ fails here.
     import ast
     from pathlib import Path
 
@@ -447,7 +412,7 @@ def test_only_line_match_compares_numbers() -> None:
         for fn in ast.walk(tree):
             if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
-            if fn.name == "line_match":
+            if fn.name == "_receivers":
                 continue
             for node in ast.walk(fn):
                 if isinstance(node, ast.Compare) and any(
@@ -706,15 +671,16 @@ def test_another_phones_own_line_never_joins_a_party_through_a_shared_key(
     assert not decided, decided
 
 
-def test_a_folded_party_holds_no_phones_own_line() -> None:
+def test_no_spelling_joins_a_party() -> None:
     from core.audit.checks._common import CaseData, parties
     from core.contracts import AssumptionParams
 
     for kind, direction in TWO_PHONES:
         data = CaseData(_two_phones(kind, direction))
-        for party in parties(data, AssumptionParams(person_ids=[OWNER, X])):
-            folded = data.account_ids(party.folded)
-            assert not [i for i in folded if data.accounts[i].device_id], (kind, direction)
+        owner, x = parties(data, AssumptionParams(person_ids=[OWNER, X]))
+        # exact keys only, as on main (phone B holds the owner's exact key too)
+        assert owner.keys == {data.accounts[A_OWN].key}, (kind, direction)
+        assert x.keys == {data.accounts[X_BARE].key}, (kind, direction)
 
 
 def test_a_link_to_the_exact_spelling_still_decides() -> None:

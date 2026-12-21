@@ -14,7 +14,6 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.quotes import find_quote, find_quotes
@@ -271,8 +270,6 @@ class Party:
     keys: set[Key] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)  # how each key was found
     record_ids: list[str] = field(default_factory=list)  # rows a handle resolution relied on
-    # keys `_fold_numbers` added: another spelling of one of the party's own numbers
-    folded: set[Key] = field(default_factory=set)
 
     def describe(self) -> str:
         ids = ", ".join(sorted(fmt_key(k) for k in self.keys)) or "no accounts"
@@ -325,17 +322,18 @@ def account_party(data: CaseData, account_ids: Iterable[str]) -> Party:
 # messages app and its call log. On any other app a run of digits may be a user id.
 _NUMBER_APPS = {"native messages", "unknown"}
 # One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
-# "9198887386" (area code and exchange start 2-9). Nothing else folds.
+# "9198887386" (area code and exchange start 2-9).
 _NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})", re.ASCII)
 _LOCAL_DIGITS = 7  # a number written without its area code
 
 
 def number_of(acc: Account) -> str | None:
-    """The North American number a phone app's account writes, as its ten digits, or None.
+    """The North American number a phone app's account writes, as its ten digits, or None:
     "+19198887386", "19198887386" and "9198887386" on SMS, a phone's messages app or its call
-    log are one number. Never folded: another country's number, a seven-digit or short code,
+    log all give "9198887386". None for another country's number, a seven-digit or short code,
     eleven bare digits not starting with 1, digits on a chat app (a user id there), or digits
-    in another script ("\u0669\u0661\u0669...": `other_forms` holds those open instead)."""
+    in another script. The checks never read two spellings as one party's (#323 drops the
+    fold for v6): this only finds the number, for `_receivers` and the hold (`other_forms`)."""
     if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
         return None
     return _nanp(acc.identifier)
@@ -379,66 +377,6 @@ def tied_people(data: CaseData) -> dict[Key, set[str]]:
     return out
 
 
-# Time zones of the countries and territories that dial one ("+1") as their own, the North
-# American Numbering Plan: a number written without "+1" is read as a +1 number only on a
-# phone set to one of these (Claude duet on d7e8fbc: on a phone in Mexico City "5512345678" is
-# a local line, and in Shanghai "13125551234" a mobile). A closed list; anything else, and a
-# phone with no zone, folds no bare spelling.
-_NANP_ZONES = frozenset(
-    {
-        # United States
-        "America/New_York", "America/Detroit", "America/Chicago", "America/Denver",
-        "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "America/Juneau",
-        "America/Sitka", "America/Metlakatla", "America/Yakutat", "America/Nome",
-        "America/Adak", "America/Boise", "America/Menominee",
-        "America/Indiana/Indianapolis", "America/Indiana/Knox", "America/Indiana/Marengo",
-        "America/Indiana/Petersburg", "America/Indiana/Tell_City", "America/Indiana/Vevay",
-        "America/Indiana/Vincennes", "America/Indiana/Winamac",
-        "America/Kentucky/Louisville", "America/Kentucky/Monticello",
-        "America/North_Dakota/Beulah", "America/North_Dakota/Center",
-        "America/North_Dakota/New_Salem", "Pacific/Honolulu",
-        "US/Eastern", "US/Central", "US/Mountain", "US/Pacific", "US/Alaska", "US/Hawaii",
-        "US/Arizona", "US/Michigan", "US/East-Indiana", "US/Indiana-Starke", "US/Aleutian",
-        "EST5EDT", "CST6CDT", "MST7MDT", "PST8PDT",
-        # Canada
-        "America/St_Johns", "America/Halifax", "America/Glace_Bay", "America/Moncton",
-        "America/Goose_Bay", "America/Toronto", "America/Nipigon", "America/Thunder_Bay",
-        "America/Iqaluit", "America/Pangnirtung", "America/Atikokan", "America/Winnipeg",
-        "America/Rainy_River", "America/Resolute", "America/Rankin_Inlet", "America/Regina",
-        "America/Swift_Current", "America/Edmonton", "America/Cambridge_Bay",
-        "America/Yellowknife", "America/Inuvik", "America/Creston", "America/Dawson_Creek",
-        "America/Fort_Nelson", "America/Whitehorse", "America/Dawson", "America/Vancouver",
-        "America/Blanc-Sablon", "America/Montreal",
-        "Canada/Newfoundland", "Canada/Atlantic", "Canada/Eastern", "Canada/Central",
-        "Canada/Saskatchewan", "Canada/Mountain", "Canada/Pacific", "Canada/Yukon",
-        # US territories and the Caribbean and Atlantic members
-        "America/Puerto_Rico", "America/St_Thomas", "Pacific/Guam", "Pacific/Saipan",
-        "Pacific/Pago_Pago", "America/Anguilla", "America/Antigua", "America/Barbados",
-        "America/Cayman", "America/Dominica", "America/Grenada", "America/Jamaica",
-        "America/Montserrat", "America/St_Kitts", "America/St_Lucia", "America/St_Vincent",
-        "America/Tortola", "America/Nassau", "America/Port_of_Spain",
-        "America/Santo_Domingo", "America/Grand_Turk", "America/Lower_Princes",
-        "Atlantic/Bermuda",
-    }
-)  # fmt: skip
-
-
-def _written_with_plus_one(acc: Account) -> bool:
-    """True when the account writes its number with "+1" (spaces and punctuation aside)."""
-    return re.sub(r"[\s().\-]", "", _visible(acc.identifier).strip()).startswith("+1")
-
-
-def _key_sources(data: CaseData) -> dict[Key, set[str]]:
-    """Each account key -> the sources holding an account with it; built once per CaseData."""
-    cached = data.__dict__.get("_key_sources")
-    if cached is None:
-        cached = {}
-        for a in data.accounts.values():
-            cached.setdefault(a.key, set()).add(a.source_id)
-        data.__dict__["_key_sources"] = cached
-    return cached
-
-
 def _ties(data: CaseData) -> dict[Key, set[str]]:
     """`tied_people`, built once per CaseData (`_receivers` reads it on every message row)."""
     cached = data.__dict__.get("_ties")
@@ -448,18 +386,6 @@ def _ties(data: CaseData) -> dict[Key, set[str]]:
     return cached
 
 
-def _nanp_sure(data: CaseData, acc: Account) -> bool:
-    """True when the number `number_of` reads is a +1 number beyond doubt: written with "+1",
-    or written bare and every source holding an account with this key is a phone set to a
-    North American zone (`_NANP_ZONES`). Account keys span sources, so it is judged per key."""
-    if _written_with_plus_one(acc):
-        return True
-    sources = _key_sources(data).get(acc.key, set())
-    return bool(sources) and all(
-        (src := data.sources.get(sid)) is not None and src.tz in _NANP_ZONES for sid in sources
-    )
-
-
 def _numbers(data: CaseData) -> dict[Key, str]:
     """Each account key -> the number `number_of` reads for it; built once per CaseData."""
     cached = data.__dict__.get("_numbers")
@@ -467,129 +393,6 @@ def _numbers(data: CaseData) -> dict[Key, str]:
         cached = {a.key: n for a in data.accounts.values() if (n := number_of(a))}
         data.__dict__["_numbers"] = cached
     return cached
-
-
-def _sure_keys(data: CaseData) -> set[Key]:
-    """The keys whose number is a +1 number beyond doubt (`_nanp_sure`); built once."""
-    cached = data.__dict__.get("_sure_keys")
-    if cached is None:
-        cached = {
-            a.key for a in data.accounts.values() if a.key in _numbers(data) and _nanp_sure(data, a)
-        }
-        data.__dict__["_sure_keys"] = cached
-    return cached
-
-
-Line = Literal["same", "apart", "unsure"]
-
-
-def line_match(data: CaseData, a: Account, b: Account) -> Line | None:
-    """Whether two accounts are one phone line: the one place the checks decide it (validation
-    overseer on 96c4722: the fold and the receiver guard had each decided it their own way).
-    - "same": the same key, or both write one number (`number_of`), both for sure a +1 number
-      (`_nanp_sure`: written with "+1", or bare on phones set to North American zones), and no
-      confirmed fact ties them to different people;
-    - "apart": they write one number but a confirmed fact ties them to different people;
-    - "unsure": they write the same ten digits but one may be another country's number;
-    - None: different numbers, or no number.
-    Every comparison of `number_of` values goes through here (tests/checks/
-    test_number_forms.py checks the source for any other)."""
-    if a.key == b.key:
-        return "same"
-    numbers = _numbers(data)
-    n = numbers.get(a.key)
-    if n is None or n != numbers.get(b.key):
-        return None
-    ties = _ties(data)
-    mine, theirs = ties.get(a.key), ties.get(b.key)
-    if mine and theirs and not mine & theirs:
-        return "apart"
-    sure = _sure_keys(data)
-    return "same" if a.key in sure and b.key in sure else "unsure"
-
-
-def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> None:
-    """Every account that writes one of the party's phone numbers in another spelling joins
-    the party (`number_of`), and the party's notes name each one: one number, written two
-    ways, shown as such. Nothing in the case changes: no account, person or link is merged.
-    A spelling an expert confirmed as another person's (a link, or a phone stipulated to
-    someone else) never joins: the notes name the conflict, and `other_forms` holds an absence
-    or an "at most" count open on it instead.
-
-    A phone's own line never joins by the fold, nor does another spelling of one (Claude duet
-    review on e4cd532): a copy from such a spelling may be the owner's act or a received copy
-    the import wrote with the phone's own number, and no direction rule settled that in three
-    rounds. Such spellings stay out of the party, so `other_forms` holds their rows open in
-    every check; a party's own accounts are read as before. A plain account that shares its
-    key with another phone's own line is such a spelling too: folding its key would bring
-    that phone's line into the party through `account_ids` (Claude duet review on 43b2388)."""
-    own = [a for a in data.accounts.values() if a.key in party.keys and a.key in _numbers(data)]
-    if not own:
-        return
-    tied = _ties(data)
-    mine = {person} if person else set().union(*(tied.get(k, set()) for k in party.keys))
-    lines = [d for d in data.accounts.values() if d.device_id is not None]
-    extra: set[Key] = set()
-    conflicts: list[str] = []
-    held: list[str] = []
-    for a in data.accounts.values():
-        if a.key in party.keys or a.key in extra or a.key not in _numbers(data):
-            continue
-        matches = {line_match(data, a, o) for o in own}
-        if "same" not in matches and "apart" not in matches:
-            continue  # another number, or a bare spelling that may be another country's
-        if a.device_id is not None or any(
-            d.id != a.id and line_match(data, a, d) in ("same", "unsure") for d in lines
-        ):
-            held.append(
-                f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
-                " but it is a phone's own line or another spelling of one, so the checks do not"
-                f" read it as {party.label}'s and hold its records open"
-            )
-            continue
-        others = tied.get(a.key, set())
-        if "same" not in matches or (others and not others & mine):
-            conflicts.append(
-                f"{fmt_key(a.key)} writes the same phone number as an account of {party.label},"
-                f" but a confirmed fact ties it to {', '.join(sorted(others))}, so the checks"
-                f" do not read it as {party.label}'s"
-            )
-            continue
-        extra.add(a.key)
-    # Postcondition (validation overseer on 43b2388): a folded key never resolves to a phone's
-    # own line, nor to an account that is another spelling of one, compared by account id.
-    for k in sorted(extra):
-        resolved = [data.accounts[i] for i in data.account_ids({k})]
-        if any(
-            r.device_id is not None
-            or any(d.id != r.id and line_match(data, r, d) in ("same", "unsure") for d in lines)
-            for r in resolved
-        ):
-            extra.discard(k)
-            held.append(
-                f"{fmt_key(k)} writes the same phone number as an account of {party.label}, but"
-                " it is a phone's own line or another spelling of one, so the checks do not"
-                f" read it as {party.label}'s and hold its records open"
-            )
-    # Runtime guard: if a folded key still reached a phone's own line, fold nothing (fail closed:
-    # every other spelling is then held by `other_forms`).
-    if any(data.accounts[i].device_id is not None for i in data.account_ids(extra)):
-        held.append(
-            f"{party.label}'s other spellings are held, not folded: one would reach a phone's own"
-            " line"
-        )
-        extra = set()
-    if extra:
-        ordered = sorted(extra)
-        party.notes.append(
-            f"{', '.join(fmt_key(k) for k in ordered)} "
-            f"{'writes' if len(ordered) == 1 else 'write'} the same phone number as an account of "
-            f"{party.label}, so the checks read {'it' if len(ordered) == 1 else 'them'} as "
-            f"{party.label}'s too (one number in another spelling; no account or link is changed)"
-        )
-    party.notes += sorted(set(conflicts)) + sorted(set(held))
-    party.keys |= extra
-    party.folded |= extra
 
 
 _DIGIT_GROUP_RE = re.compile(r"\d+")
@@ -641,14 +444,14 @@ def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
 
 
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
-    """Accounts, on any app, that may write one of these accounts' phone numbers in a form
-    `number_of` does not fold, read by digit runs both ways (`_party_numbers`): the other
+    """Accounts, on any app, that may write one of these accounts' phone numbers in another
+    spelling or form ("+1" or not, too), read by digit runs both ways (`_party_numbers`): the other
     account's digits hold a party's ten-digit number or its seven-digit local number as a run,
     or a party's digits hold the other account's ten-digit number or its local number
     ("tel:+19198887386", "+19198887386;ext=4", "sip:+19198887386@carrier.example",
     "+44 919 888 7386", "8887386", the number on a chat app; and a party's own account
     written any of those ways). They may be the same line or not; an absence or an "at most"
-    count never passes over their rows. The fold stays strict; this hold is loose on purpose.
+    count never passes over their rows. No spelling joins a party; this hold is loose on purpose.
     A party account of seven digits or more that gives no number at all (never, by the rule
     above) holds every account of seven digits or more instead (runtime guard)."""
     parties = []
@@ -686,7 +489,7 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
 
 def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]]) -> set[str]:
     """Every account `other_forms` finds for any of the parties, less their own: a record on
-    one may be the parties' in a spelling the checks do not fold."""
+    one may be the parties' in another spelling, which the checks never read as theirs."""
     every = set().union(*party_ids) if party_ids else set()
     return set().union(*(other_forms(data, x.keys) for x in found)) - every if found else set()
 
@@ -705,7 +508,7 @@ def other_form_rows(
 ) -> tuple[list[Row], str]:
     """Rows on the sources and channels, in the window or undated, that hold an account
     `other_forms` finds for one side beside the other side, or beside nothing either side
-    names: they may be contact between the two in a form of a number the checks do not fold,
+    names: they may be contact between the two in another spelling of a number,
     so an absence or an "at most" count does not pass over them. A row is read on the channels
     as the parties' own rows are: `channel_ok`, or `channel_maybe` (a message that may be on the
     service named), since such a row holds them open too. Returns them and the line that says
@@ -772,8 +575,6 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
             party.keys.clear()
         party.label = "/".join((*p.account_ids, *p.handles))
         out.append(party)
-    for i, party in enumerate(out):
-        _fold_numbers(data, party, p.person_ids[i] if i < len(p.person_ids) else None)
     return out
 
 
@@ -901,37 +702,29 @@ _MSG_SQL = (
 
 
 def _receivers(data: CaseData, sender: str | None, recipients: list[str]) -> tuple[str, ...]:
-    """The recipients a check may read as receivers. Another account that writes the sender's
-    own phone number (`number_of`) is no receiver: a UFDR import stored an incoming SMS to the
-    phone with its sender, written without "+1", as the recipient (import check 2026-12-16,
-    F1), so the phone's own side is missing. With no other receiver left the row is
-    `incomplete`: absence and count hold it open, and the time check cannot fail on it. The
-    same account listed as both sides (a note to self) is left as written.
-
-    A recipient is read as the sender's number as `_fold_numbers` reads it (Claude duet review
-    on 96c4722: on a phone in Mexico City "5512345678" is a local line, and a different
-    person's "+15512345678" must not be taken off the row):
-    - a confirmed fact ties the two keys to different people: a different line, kept;
-    - the same key, or both spellings a +1 number for sure (`_nanp_sure`): the sender's own
-      number, dropped;
-    - the same digits but not sure they are one number (a bare spelling off a North American
-      phone, or on a phone with no zone): who received it is not known, so the row keeps no
-      receiver at all and is `incomplete`. Keeping the recipient could pass an absence or a
-      quote on the F1 row, and dropping it alone could leave another receiver to pass or fail
-      a time or weekday check on a row that may also be the other line's."""
+    """The recipients a check may read as receivers. A UFDR import stored an incoming SMS to
+    the phone with its sender, written without "+1", as the recipient (import check 2026-12-16,
+    F1), so the phone's own side is missing. The checks read no two spellings as one number, so
+    when a recipient on another account writes the sender's ten digits (`number_of`) it is not
+    known who received the message: the row keeps no receiver and is `incomplete`, so absence
+    and count hold it open and the time check cannot fail on it. A recipient a confirmed fact
+    ties to a different person than the sender is another line and is kept, and so is every
+    recipient on the sender's own key (a note to self), as on main."""
     sent = data.accounts.get(sender or "")
-    if sent is None or sent.key not in _numbers(data):
+    numbers = _numbers(data)
+    number = numbers.get(sent.key) if sent is not None else None
+    if sent is None or number is None:
         return tuple(recipients)
-    kept: list[str] = []
+    ties = _ties(data)
     for r in recipients:
         acc = data.accounts.get(r)
-        match = None if r == sender or acc is None else line_match(data, sent, acc)
-        if match == "same":
+        if acc is None or acc.key == sent.key or numbers.get(acc.key) != number:
             continue
-        if match == "unsure":
-            return ()
-        kept.append(r)
-    return tuple(kept)
+        mine, theirs = ties.get(sent.key), ties.get(acc.key)
+        if mine and theirs and not mine & theirs:
+            continue  # a confirmed fact ties them to different people: another line
+        return ()
+    return tuple(recipients)
 
 
 def _message_row(r: tuple, data: CaseData) -> Row:

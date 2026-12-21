@@ -1,118 +1,68 @@
-## 2026-12-16: One phone number written two ways is one party's; own number is no receiver
-- Changed: two fixes to how the checks read who is on a record, in core/audit/checks/_common.py.
-  - **Number spellings fold.** One North American number, written two ways on a phone app, now
-    counts as one party's (`number_of`, `_fold_numbers`, applied in `parties`).
-    - The forms that fold: "+19198887386", "19198887386" and "9198887386", with spaces,
-      brackets or Unicode format characters (the direction marks phones wrap numbers in) or
-      not.
-    - The apps they fold on: SMS and call apps (the tel namespace), a phone's "Native Messages"
-      and its call log ("unknown").
-    - Why: parties were matched by app and identifier as written. A person tied by a confirmed
-      link to "+1 X", or the owner by stipulation, missed every row written "X" or written on
-      the other phone app. An absence could then pass, and an "at most" count could pass on an
-      undercount. A count between two linked parties has no rule 3c'' hold, so that was a
-      possible false Supported. It is real on LEAPP output:
-      - v5 a14 Native Messages: one number has 9 rows bare beside 173 with "+1"; a linked
-        person's number has 1 beside 19.
-      - Call log numbers: 1 on a14 and 2 on ios17.
-      - The a14 owner's own number is split between the call log and Native Messages.
-    - Where a bare spelling folds: a spelling with no "+1" folds only when every source that
-      holds it records a North American zone (US, Canada, US territories, the Caribbean NANP
-      zones). On a phone with another zone, or no zone recorded, the same ten digits may be
-      another country's number, so it never folds and `other_forms` holds it open instead. Two
-      spellings both written with "+1" fold on any phone (Claude duet review on d7e8fbc).
-    - What never folds: another country's number with the same last ten digits, seven-digit
-      and short-code numbers, eleven bare digits not starting with 1, and digits on any chat
-      app.
-    - Nothing in the case changes: no account, person or link is written or merged. Each
-      check's line names every spelling it read as the party's number ("... writes the same
-      phone number as an account of X, so the checks read it as X's too (one number in another
-      spelling; no account or link is changed)").
-    - A spelling a confirmed link or stipulation ties to another person never folds. The note
-      names the conflict, and the hold below covers it.
-    - A phone's own line never joins a party by the fold, nor does another spelling of one
-      (Claude duet review on e4cd532). A copy from such a spelling may be the owner's act or a
-      received copy the import wrote with the phone's own number; three rounds of direction
-      rules (incoming, then missed, then absence by caller and an owner tied by a link alone)
-      each left one more check reading it as the owner's, so the rule moved to its source.
-      Such a spelling is held like any unfolded form: every check leaves its records open, and
-      the sender check reads a copy from it as unknown unless a confirmed fact ties it to
-      someone else. A party's own accounts (a stipulated phone's lines, a linked account) are
-      read as on main. The cost: the a14 owner's number, a device line on the call log and
-      "+1" on Native Messages, no longer folds, so V056 and V161 stay Unproven as on main.
-      A plain account that shares its key with another phone's own line is such a spelling
-      too (Claude duet review on 43b2388): folding its key brought that phone's line into the
-      party through the key. After the fold, every folded key is checked again; one that
-      reaches a phone's own line, or a spelling of one, is dropped and held, and if any still
-      would, the party folds nothing (fail closed).
-    - The sender check still judges "someone else" on the party's own accounts.
-  - **Forms not folded hold open.** Absence and "at most"/"exactly" counts do not pass over
-    rows that may hold a party's number in a form not folded, and say so (`other_forms`,
-    `other_form_rows`). The hold is loose on purpose: once everything but digits is dropped,
-    any identifier on any app that holds the number's ten digits as a run, or ends in its last
-    seven. Examples: "tel:+1...", "sip:+1...@carrier", "+1...;ext=4", "919/555/0102",
-    "+44 ...", the number on a chat app or in a WhatsApp id. Rows the check already reads as
-    between the two are not held again. A quote copy on such an account also keeps the time
-    check from failing and the weekday check from passing (`form_accounts`). Such rows are
-    read on the claim's channels as the parties' own rows are: a message that may be on the
-    service named (`channel_maybe`: no stored service on a phone's own messages app, an iOS
-    "SMS", an SMS for an MMS) holds too, so a held form never passes where the linked
-    account's row would not (overseer grid on ecb575b: "at most 0 SMS with Y" passed over an
-    SMS from tel:+1...). The hold reads both ways: a party whose own linked account writes the
-    number in such a form still holds rows on the plain spelling, in absence, count, time and
-    weekday. The hold reads digit runs both ways, with no list of separators
-    (`_party_numbers`): every ten-digit run in a party's account that reads as a number (or,
-    with none, every seven-digit local run; and seven digits written as their own group or
-    groups beside a ten, "555-0102 or 2125550188") is matched as a run in the other account's
-    digits, and the other account's ten-digit runs in the party's. A party account of seven
-    digits or more that gave no number would hold every such account instead (runtime guard;
-    validation overseer on f26c12b: "9195550102p4", "+19195550102:5060", "... then 4" and 10
-    more spellings slipped a separator list).
-    The caller check holds too: a call on a form of a party's number keeps both its pass and
-    its fail open and is named (Grok review on ff75ce0).
-  - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
-    sender's own number is no receiver (`_receivers`). A UFDR import stored an incoming SMS
-    with its sender, written without "+1", as the recipient (a12 11 messages, a13 1), so the
-    phone's own side was missing. The row is now `incomplete`: absence and count hold it open,
-    and the time check cannot fail on it. A note to self (one account on both sides) is left as
-    written. Finding F2 changes no check outcome and is not guarded.
-  - **One rule for "the same line".** The fold and the receiver guard both ask one function,
-    `line_match` (validation overseer and Claude duet review on 96c4722: the guard dropped a
-    recipient on digits alone, so a different person's "+15512345678" came off an SMS from
-    a Mexico City "5512345678", and a WhatsApp copy of the words then failed a time check or
-    passed a weekday check). Two accounts are the same line when they share a key, or both
-    write one number, both for sure a +1 number (the zone rule above) and no confirmed fact
-    ties them to different people. Tied to different people, the recipient stays. The same
-    digits but not sure they are one number: who received the row is not known, so it keeps
-    no receiver and is `incomplete` (keeping the recipient would let the F1 row pass an
-    absence on a phone with no zone). A source test fails on any other comparison of
-    `number_of` values in core/. Lookups are built once per case.
-  - **A call's length and counts by direction** (Claude duet review on 26a95cb; overseer
-    probe_metamorphic). The call-length fail (policy P1) now asks `other_form_rows` too: a
-    call on a spelling of a party's number the checks do not fold, of the claimed length (or
-    not connected), may be the claim's call, so the time check names it and stays open, as
-    the caller and count checks already did. With one party and the phone, the other side is
-    the phone's own lines. (The count-by-direction rule for own-number copies that rounds
-    26a95cb and e8dfa66 added is replaced by the own-line rule above.)
-  - **Other explanations read the same parties.** "Other explanations" and the challenge step
-    (`core/hypotheses/explain.py`) build parties with `parties()` and read rows through
-    `messages_for_accounts`, so they read the folded spellings and the own-number receiver
-    rule too: a day-boundary search can now find a row written in a bare spelling. Their
-    version goes 1.1.0 to 1.2.0, so a bundle exported before this change gets a NOTE on its
-    re-run searches, not a FAIL (`core/bundle/verify.py`; Claude duet review on 923d83e).
-  - Check versions (re-synced on main after #304, 2026-12-21): absence 1.2.1 to 1.3.0, caller
-    1.0.1 to 1.1.0, count 1.5.1 to 1.6.0, sender 1.3.0 to 1.4.0, time 1.5.0 to 1.6.0, weekday
-    1.1.1 to 1.2.0. The number-forms hold stands beside #308's sideless-call hold in absence
-    and count, and the time check reads the unfolded spellings over the rows before its party
-    filter (main moved that filter above it, #307), beside #304's untied-number and
-    not-connected holds. A sideless-call test's other party
-    (tests/checks/test_sideless_calls.py) now writes a number no call names: the account it
-    took before writes the log's own calls' number, so with the fold those calls are contact
-    that day and the absence rightly fails.
+## 2026-12-16: A party's number in another spelling holds a check open; never read as one
+- Changed: how the checks read a party's phone number written another way, in
+  core/audit/checks/_common.py and the six checks that read it. The PR reads no two spellings
+  as one party's: it leaves a check open where they may be. (Until 8262f6d it also folded one
+  North American number written two ways into one party, `_fold_numbers`; the validation
+  overseer dropped that for the v6 freeze on 2026-12-21, after the fold had brought six of
+  nine review rounds and a hold-only replay lost no decided claim. It comes back after v6 as
+  its own PR, post-v6 list in baker/plans/v5-accuracy.md.)
+  - **Other spellings hold open.** Absence and "at most"/"exactly" counts do not pass over
+    rows that may hold a party's number in another spelling or form, and say so
+    (`other_forms`, `other_form_rows`). That includes "+1 X", "1X" and "X" of one number on
+    any phone and any app, and any identifier whose digits hold the number's ten digits as a
+    run or end in its last seven: "tel:+1...", "sip:+1...@carrier", "+1...;ext=4",
+    "919/555/0102", "+44 ...", the number on a chat app or in a WhatsApp id. The hold reads
+    digit runs both ways with no list of separators (`_party_numbers`; validation overseer on
+    f26c12b), so a party whose own linked account writes the number in such a form still
+    holds rows on the plain spelling. A party account of seven digits or more that gives no
+    number holds every such account (runtime guard). Rows the check already reads as between
+    the two are not held again. Such rows are read on the claim's channels as the parties'
+    own rows are (`channel_ok` or `channel_maybe`; overseer grid on ecb575b).
+  - **Every check holds them.** The caller check keeps its pass and fail open on a call on
+    another spelling and names it (Grok review on ff75ce0). A quote copy on such an account
+    keeps the time check from failing and the weekday check from passing (`form_accounts`).
+    The call-length fail (policy P1) holds on a call on another spelling of the claimed
+    length, or not connected (Claude duet review on 26a95cb). The sender check reads a copy
+    from such an account as unknown unless a confirmed fact ties it to someone else. A
+    phone's own line written another way is held the same way (Claude duet review on
+    e4cd532), so a copy from it never counts as the owner's act.
+  - **Exact accounts read as on main.** A party is its stipulated phones' lines and its
+    linked accounts, by exact key, as on main; no other account ever joins it. An account
+    that holds no record changes no outcome (overseer invariant, test and probe).
+  - **A recipient that may be the sender in another spelling** (import check 2026-12-16,
+    F1). A UFDR import stored an incoming SMS with its sender, written without "+1", as the
+    recipient (a12 11 messages, a13 1), so the phone's own side was missing. When a recipient
+    on another account writes the sender's ten digits (`number_of`), who received the row is
+    not known: it keeps no receiver and is `incomplete`, so absence and count hold it open
+    and the time check cannot fail on it (`_receivers`). A recipient a confirmed fact ties to
+    a different person is another line and stays (Claude duet review on 96c4722), and so does
+    a recipient on the sender's own key (a note to self), as on main. Finding F2 changes no
+    check outcome and is not guarded. A source test fails on any comparison of `number_of`
+    values in core/ outside `_receivers`.
+  - **Other explanations read the same rows.** "Other explanations" and the challenge step
+    (`core/hypotheses/explain.py`) read rows through `messages_for_accounts`, so the receiver
+    rule reaches them. Their version goes 1.1.0 to 1.2.0, so a bundle exported before this
+    change gets a NOTE on its re-run searches, not a FAIL (`core/bundle/verify.py`; Claude
+    duet review on 923d83e).
+  - Check versions (on main after #304): absence 1.2.1 to 1.3.0, caller 1.0.1 to 1.1.0, count
+    1.5.1 to 1.6.0, sender 1.3.0 to 1.4.0, time 1.5.0 to 1.6.0, weekday 1.1.1 to 1.2.0. The
+    hold stands beside #308's sideless-call hold in absence and count, and the time check
+    reads other spellings over the rows before its party filter (#307), beside #304's
+    untied-number and not-connected holds.
 - Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
   freeze list)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
-  - tests/checks/test_number_forms.py (84 tests at first, 128 now). 11 fail without the change: each folding
+  - Round 8262f6d, fold dropped (validation overseer ruling, 2026-12-21): every test that
+    expected a fold now expects the hold (a spelling of "+1 X" on any phone, zone or none, is
+    INCONCLUSIVE in absence, at most, at least, time; never FAIL or PASS as the party's); a
+    party's keys are its exact keys only. The grid, two-phone and recordless-account tests
+    stand. Overseer probes with HOLD_ONLY=1: probe_metamorphic HELD 0 of 10,188, TWO 0 of
+    660, MIRROR 0 of 4,248, BRIDGE 0 of 3,360, OWN the same 26 cells as main; receiver_guard,
+    linked_forms, forms_x_length and the untied grid 0; the fold_country, number_forms and
+    merged_holds lines that expected a fold read held (inconclusive), none PASS or FAIL.
+    Replay: 0 moves against main and against 8262f6d, 0 false, X6 0. The rounds below tested
+    the fold as it stood then.
+  - tests/checks/test_number_forms.py (84 tests at first, 127 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
     They are tests now, and fail on it, as does direction-mark folding. Claude review on
@@ -211,43 +161,40 @@
     prefix. One identifier has a format character (an emoji name on ios15), not a number.
   - make eval identical to main: case01 model-free 1.00, unreviewed 0.55 report only, case02
     0.90 aggregate, false supported 0.
-- Open: the cost, and three limits.
-  - Cost (round e4cd532, overseer ruling: push, fix after v6): on the 663-claim replay this
-    PR is now 0 moves against main. V161 and V056 (gold contradicted) go back to Unproven,
-    and the 7 tier moves (V015, V046, V047, V049, V057, V060, V160) go back to main's
-    result: all rested on the a14 owner's own number, a device line on the call log and "+1"
-    on Native Messages, which no longer folds. What the PR still does: it closes main's paths
-    where a check decides over a row on another spelling of a party's number. Restoring the
-    a14 shape with one central rule is on the post-v6 list (baker/plans/v5-accuracy.md).
-  - WhatsApp ids ("1919...@s.whatsapp.net") and "+" numbers on chat apps do not fold. They
-    hold an absence or "at most" open instead.
+- Open: what the hold costs, and three limits.
+  - On the 663-claim replay the PR is 0 moves against main. V161 and V056 (gold
+    contradicted) rested on the a14 owner's own number in two spellings, which a fold would
+    read; the hold leaves them Unproven, as main does. What the PR does: it closes main's paths
+    where a check decides over a row on another spelling of a party's number. A fold that
+    restores them comes back after v6 as its own PR, tested first by the invariants in the
+    overseer's probe_metamorphic.py (post-v6 list, baker/plans/v5-accuracy.md).
+  - The hold is loose on purpose: on real phones it may hold a check open over a different
+    number that shares a ten-digit run or the last seven digits.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
-    are read as numbers, as the filler already reads them.
+    are read as numbers by the receiver rule.
   - The importer-side cure is to store one account per number (ingestion thread).
 - Affects: verdict paths (checks hold open where a party's number, or a phone's own line,
-  appears in another spelling; no net replay change against main); "Other explanations" and the
-  challenge searches read the folded parties (alternatives 1.2.0); no capability, privacy or
-  customer-claim change
+  appears in another spelling; no net replay change against main); "Other explanations" and
+  the challenge searches read the receiver rule (alternatives 1.2.0); no capability, privacy
+  or customer-claim change
 - Status doc: pending: (1) In the header list of re-read versions, after "weekday 1.1.1",
   add "; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
   since #323, re-read at" the merge commit, and change "alternatives 1.1.0" to "alternatives
-  1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)": absence 1.2.1 ->
-  1.3.0 with "; 1.3.0 #323: a party's number in another spelling folds or holds it open, and
-  a recipient that writes the sender's own number is no receiver"; sender 1.3.0 -> 1.4.0 with
-  ", 1.4.0 #323: a copy from a spelling of the party's number the checks do not fold, or of a phone's own line, is open"; weekday 1.1.1 ->
-  1.2.0 with ", 1.2.0 #323: a quote copy on an unfolded form of a party's number keeps it from
-  passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a form that may
-  be the claim's call, keeps it from failing";
-  count 1.5.1 -> 1.6.0 with "; 1.6.0 #323: rows that may hold a party's number in an unfolded
-  form hold an exactly or at-most count open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
-  call on an unfolded form of a party's number holds it open and is named"; alternatives
-  1.1.0 -> 1.2.0, with "; 1.2.0 #323: parties fold one North American number written two
-  ways, and a recipient that writes the sender's own number is no receiver" added after
-  "#289" in its brackets. (3) In the
-  "6. Checks" row, before the last sentence, add: "One North American number written two ways
-  ("+1 X", "1X", "X") on SMS, call apps, Native Messages or the call log is one party's when
-  both are written with +1 or every source holding the bare spelling records a North American
-  zone; nothing in the case is changed and the check's line names each spelling. Rows that
-  may hold a party's number in a form not folded hold absences, exact and at-most counts, the
-  caller, time (a quote or a call's length) and weekday checks open; a phone's own line and
-  its other spellings never fold, so they are held the same way; and a recipient that writes the sender's own number is no receiver (#323)."
+  1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)":
+  absence 1.2.1 -> 1.3.0 with "; 1.3.0 #323: rows that may hold a party's number in another
+  spelling hold it open, and a row whose recipient may be the sender in another spelling
+  keeps no receiver"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
+  of the party's number, or of a phone's own line, is open"; weekday 1.1.1 -> 1.2.0 with ",
+  1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing";
+  time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a spelling that
+  may be the claim's call, keeps it from failing"; count 1.5.1 -> 1.6.0 with "; 1.6.0 #323:
+  rows that may hold a party's number in another spelling hold an exactly or at-most count
+  open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a call on another spelling of a party's
+  number holds it open and is named"; alternatives 1.1.0 -> 1.2.0, with "; 1.2.0 #323: a
+  row whose recipient may be the sender in another spelling keeps no receiver" added after
+  "#289" in its brackets. (3) In the "6. Checks" row, before the last sentence, add: "Rows
+  that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
+  an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
+  caller, time (a quote or a call's length) and weekday checks open; no two spellings are
+  read as one party's, a phone's own line written another way is held the same way, and a
+  row whose recipient may be the sender in another spelling keeps no receiver (#323)."

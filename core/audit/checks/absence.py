@@ -53,9 +53,9 @@ class AbsenceCheck(TemplateCheck):
     # kinds named (`call_kinds`), and a call whose side or kind the source did not give is left
     # unplaced. The coverage of a service is its stored messages, not an app of that name.
     # 1.2.1: a call that names neither side holds it open (overseer, 2026-12-15; #308).
-    # 1.3.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`), and rows in a form not folded hold it open
-    # (`other_form_rows`); a recipient that writes the sender's own number is no receiver
+    # 1.3.0: rows on an account that may write a party's number in another spelling or form
+    # hold it open (`other_form_rows`); no two spellings are read as one party's. A row whose
+    # recipient writes the sender's number in another spelling keeps no receiver
     # (`_receivers`, import check 2026-12-16 F1).
     version = "1.3.0"
 
@@ -198,8 +198,8 @@ class AbsenceCheck(TemplateCheck):
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
 
-        # A party's number written in a form the checks do not fold (seven digits, another
-        # country's prefix, a chat app): its rows may be contact, never "none found".
+        # A party's number written in another spelling or form ("+1" or not, seven digits,
+        # another country's prefix, a chat app): its rows may be contact, never "none found".
         forms, forms_line = other_form_rows(
             data,
             (a.keys, b.keys),

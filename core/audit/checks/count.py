@@ -218,10 +218,10 @@ class CountCheck(TemplateCheck):
     # side or kind the source did not give holds them open.
     # 1.5.1: a call that names neither side holds an "exactly" or "at most" count of calls open
     # (overseer, 2026-12-15; #308).
-    # 1.6.0: one North American number written two ways on phone apps is one party's
-    # (`number_of`, `_fold_numbers`), and rows in a form not folded hold "at most" and
-    # "exactly" open (`other_form_rows`); a recipient that writes the sender's own number is
-    # no receiver (`_receivers`, import check 2026-12-16 F1).
+    # 1.6.0: rows on an account that may write a party's number in another spelling or form
+    # hold "at most" and "exactly" open (`other_form_rows`); no two spellings are read as one
+    # party's. A row whose recipient writes the sender's number in another spelling keeps no
+    # receiver (`_receivers`, import check 2026-12-16 F1).
     version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -277,7 +277,7 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
-        # A party's number written in a form the checks do not fold: its rows may be among
+        # A party's number written in another spelling or form: its rows may be among
         # them, so "at most" and "exactly" do not pass over them.
         forms, forms_line = other_form_rows(
             data,
@@ -392,7 +392,7 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
                 or r.sender in mine
-                # a number in an unfolded form may be either side's (`other_form_rows`)
+                # a number in another spelling may be either side's (`other_form_rows`)
                 or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]

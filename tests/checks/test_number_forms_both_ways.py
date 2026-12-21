@@ -1,6 +1,6 @@
 """The number-forms hold reads both ways, and the caller check has it too (Grok review on
 #323 ff75ce0). A party whose own linked account writes its number in a form `number_of` does
-not fold ("tel:+1...", ";ext=", a pause, slashes, seven digits, another script's digits) still
+not read ("tel:+1...", ";ext=", a pause, slashes, seven digits, another script's digits) still
 gives `other_forms` its number, so an absence or an "at most 0" count never passes over a row
 on the plain spelling. A call on a form of a party's number holds the caller check's pass and
 fail open, and the finding names it. Every value is invented."""
@@ -236,13 +236,13 @@ def test_a_local_number_beside_a_second_full_number_still_holds(prefix: str, joi
 
 # ------------------------------------------------- a call's length (time check, policy P1)
 # Claude duet review on 26a95cb: the length fail read only the calls between the two sides,
-# so a call of the right length on an unfolded spelling of the party's number was never seen
+# so a call of the right length on another spelling of the party's number was never seen
 # and the time check FAILED, while the caller and count checks hold that row open.
 PARTY = "a:x"
 LENGTH_FORMS = [
     ("tel:+19195550102", "America/New_York"),
     ("+1 919 555 0102;ext=4", "America/New_York"),
-    ("9195550102", None),  # bare on a phone with no zone: the zone rule holds, never folds
+    ("9195550102", None),  # bare on a phone with no zone: held
 ]
 
 

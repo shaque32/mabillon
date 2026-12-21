@@ -286,15 +286,9 @@ def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path:
     w = window(D(day.year, day.month, day.day), D(day.year, day.month, day.day, 23, 59), "that day",
                tz="UTC")  # fmt: skip
     (dev,) = [d for (d,) in conn.execute("SELECT id FROM devices")]
-    # a party no call row names in any spelling: the first account without a device writes
-    # the number of the log's own calls, which the checks read as one number since #323, so
-    # those calls are contact that day and the absence fails
-    other = "acct:and:Native Messages:(212) 555-0199"
-    conn.execute(
-        "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier, display_name)"
-        " VALUES (?, 'and', 'x', NULL, 'Native Messages', '(212) 555-0199', NULL)",
-        (other,),
-    )
+    other = conn.execute(
+        "SELECT id FROM accounts WHERE device_id IS NULL ORDER BY id LIMIT 1"
+    ).fetchone()[0]
     stipulate(conn, "person:own", "Owner", dev)
     r = check(conn, "no_contact", person_ids=["person:own"], account_ids=[other], device_ids=[dev],
               window=w,
