@@ -944,7 +944,7 @@ def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conv
     d01 = app.handle(Request("GET", "/claim", {"id": "D01"}, dict(HOST))).body.decode()
     assert "<h2 id='evidence'>" not in d01
     viewer = d01.split("<aside class='viewer' aria-label='Evidence'>", 1)[1].split("</aside>")[0]
-    assert "No evidence item waits for your decision on this claim." in viewer
+    assert "Nothing to decide on this claim." in viewer
     assert "<p class='muted'>No relevant evidence items.</p>" in viewer
     assert d01.index("<section class='truths'>") < d01.index("<aside class='viewer'")
     working = c06.split("<details class='fold' id='working'>", 1)[1].split("</details>", 1)[0]

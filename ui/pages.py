@@ -2434,6 +2434,9 @@ def _decided_rows(
         return ""
     back = link("/claim", id=st.claim.id)
     order = {aid: i for i, aid in enumerate(parts)}  # the rows follow the checklist's order
+    # every item judged for the same part: its wording is said once under the heading, not on
+    # each row. Two parts or more, and each row names its own in full.
+    one_part = len(items) > 1 and len({x.assumption_id for x in items}) == 1
     by_record: dict[str, list[EvidenceItem]] = {}
     for x in items:
         by_record.setdefault(x.record_id, []).append(x)
@@ -2481,8 +2484,12 @@ def _decided_rows(
             )
             rows.append(
                 f"<li id='{e(x.id)}'><span class='n'>{i}</span>"
-                f"<span class='nm'>{parts.get(x.assumption_id or '', NO_PART)}</span>"
-                f"<span class='tags'>{tags}</span>"
+                + (
+                    ""
+                    if one_part
+                    else f"<span class='nm'>{parts.get(x.assumption_id or '', NO_PART)}</span>"
+                )
+                + f"<span class='tags'>{tags}</span>"
                 # each row says its own quote when the record's rows do not all quote the same
                 + ("" if one_quote else f"<p class='ev-q'>Quoted: {q(x.quote)}</p>")
                 + (
@@ -2531,10 +2538,16 @@ def _decided_rows(
             + f"</div><ol class='d-rows'>{''.join(rows)}</ol></div>"
         )
     n, recs = len(items), len(by_record)
+    shared = (
+        f"<p class='d-part'>All {n} judged for: "
+        f"{parts.get(items[0].assumption_id or '', NO_PART)}</p>"
+        if one_part
+        else ""
+    )
     return (
         "<section class='decided' id='decided'><div class='h2row'><h2>Already decided</h2>"
         f"<span class='meta'>{n} item{'' if n == 1 else 's'} on {recs} "
-        f"record{'' if recs == 1 else 's'}</span></div>{''.join(cards)}</section>"
+        f"record{'' if recs == 1 else 's'}</span></div>{shared}{''.join(cards)}</section>"
     )
 
 
@@ -2739,7 +2752,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         n_dec = len(decided_items)
         empty = (
             f"<div class='v-empty'>{icon('info')}<div>"
-            "<p><strong>No evidence item waits for your decision on this claim.</strong></p>"
+            "<p><strong>Nothing to decide on this claim.</strong></p>"
             + ("<p class='muted'>No relevant evidence items.</p>" if none_found else "")
             + (
                 f"<p class='muted'>{n_dec} item{' is' if n_dec == 1 else 's are'} listed under "
@@ -2786,10 +2799,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
             also=(x.ref.source_id for x in carded),
             around=around,
         )
-        note = (
-            f"<p class='muted cited-note'>{how}{' ' if how else ''}Each card's fold gives the "
-            "values as exported.</p>"
-        )
+        note = f"<p class='muted cited-note'>{how}</p>" if how else ""
     picks = {
         a.id: [i for i, (x, _) in enumerate(open_items, 1) if x.assumption_id == a.id]
         for a in in_order
@@ -2868,6 +2878,14 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
 AROUND = 1  # messages either side of each evidence record on the claim page
 
 
+def _found_line(detail: str) -> str:
+    """What an absence check found, under a bold "Found". The check's own words often open with
+    that word ("Found none. ..."): it is then the label, said once, and the sentence is whole."""
+    if detail.startswith("Found "):
+        return f"<b>Found</b> {detail.removeprefix('Found ')}"
+    return f"<b>Found</b> {detail}"
+
+
 def _coverage_lines(conn: sqlite3.Connection, st: ClaimState) -> str:
     """For a records-coverage gap (an absence claim), what the check searched and what each
     source's coverage allows, in the verdict box: "not found" never reads as "did not happen".
@@ -2877,7 +2895,7 @@ def _coverage_lines(conn: sqlite3.Connection, st: ClaimState) -> str:
     kinds = {a.id: a.kind for a in st.assumptions}
     out = [
         f"<p class='gap-detail'><b>Searched</b> {plain_ids(conn, ch.searched)}</p>"
-        f"<p class='gap-detail'><b>Found</b> {plain_ids(conn, ch.detail)}</p>"
+        f"<p class='gap-detail'>{_found_line(plain_ids(conn, ch.detail))}</p>"
         for ch in st.checks
         if kinds.get(ch.assumption_id) is AssumptionKind.COMPLETENESS
         and ch.outcome is not CheckOutcome.PASS
@@ -3737,8 +3755,7 @@ def new_claim_page(
             "<p><label>Claim id <input type='text' name='id' required maxlength='20' "
             f"value='{e(draft.get('id') or f'C{n:02d}')}'></label>"
             f" <label>Type <select name='type'>{types}</select></label></p>"
-            "<p class='act'><button type='submit' class='primary'>Add claim</button>"
-            "<span class='muted'>Set up lists it as added by the expert, not the model.</span></p>",
+            "<p class='act'><button type='submit' class='primary'>Add claim</button></p>",
             "box sheet",
             # a refused add comes back here, to the refilled form; an added one opens its claim
             back="/claim/new",
@@ -5072,10 +5089,7 @@ def _cloud_now(choice: object, saved: dict) -> str:
 
     why = str(getattr(choice, "why", ""))
     if saved.get("chosen") is not True:
-        return (
-            "Not chosen yet. Choose where this case's AI runs before proposing claims or "
-            "running the audit."
-        )
+        return "Choose before proposing claims or running the audit."
     if getattr(choice, "use", False):
         return f"{FAST}. {why}"
     if saved.get("allowed") is True:
@@ -5272,7 +5286,7 @@ def backup_section(
     )
     # The row's line keeps the warning that a backup is not (or not all) encrypted in view;
     # what is copied, where to keep it and how to restore open with the row.
-    short = "Makes a new folder with a verified copy of this case." + (
+    short = "A verified copy of this case in a new folder." + (
         f" {kept}" if protection in ("plain", "partial") else ""
     )
     return _cfold(

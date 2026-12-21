@@ -375,15 +375,15 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         if any(u.matches == 0 for u in loose) or not case.persons:
             yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
             # beside a name two people share, say which names can be added (the list's words)
+            # when code proposes a link is in "How links work", above; this line is what to do
             which = (
-                "add the names marked no person yet below as people"
+                "Add the names marked no person yet below as people"
                 if any(u.matches > 1 for u in loose)
-                else "add the names the claims use as people below"
+                else "Add the names the claims use as people below"
             )
             out.append(
-                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
-                f"on an account: {which}, then confirm or "
-                f"reject what it proposes{yourself if can_link else ''}.</p>"
+                f"<p class='idnext'>{which}, then confirm or reject the links code "
+                f"proposes{yourself if can_link else ''}.</p>"
             )
         else:  # every name that could be added is a person already: adding again is refused
             # "none is proposed", not "it found none": code looks only when a person is added,
@@ -444,8 +444,8 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
                 "<p><label>Why (one sentence, recorded with your name)<input type='text' "
                 "name='note' required maxlength='300' class='wide'></label></p>"
                 "<p class='go'><button type='submit' class='primary'>Link and confirm</button> "
-                "<span class='muted'>Your own link is your decision, so it is confirmed at "
-                "once and listed in the report as a limitation.</span></p>",
+                "<span class='muted'>Confirmed at once, and listed in the report as a "
+                "limitation.</span></p>",
                 "box sheet linkself",
                 back="/identities",
                 anchor="link-yourself",  # back to this form, not the top of a long page
