@@ -9,7 +9,7 @@ from datetime import datetime as D
 
 import pytest
 
-from core.audit.checks._common import _loose_number
+from core.audit.checks._common import Account, _party_numbers
 from core.contracts import CheckOutcome
 from tests.checks.helpers import check, window
 from tests.checks.test_number_forms import APRIL, LINKED, OWN, OWNER, Y, _add, at_most_zero, build
@@ -51,17 +51,32 @@ def test_another_number_beside_an_unfolded_own_form_still_passes(own: str) -> No
 
 
 @pytest.mark.parametrize(
-    ("ident", "number"),
+    ("ident", "ten"),
     [
         ("tel:+1-919-555-0102 x12", "9195550102"),
         ("919-555-0102 ext. 7", "9195550102"),
-        ("+449195550102", None),  # another country's number gives none
-        ("user123", None),
-        ("123", None),
+        ("+19195550102:5060", "9195550102"),
+        ("1-919-555-0102/2", "9195550102"),
+        ("001 919 555 0102", "9195550102"),
+        ("+449195550102", "9195550102"),  # the run is there, so it holds (loose on purpose)
     ],
 )
-def test_the_loose_reading_of_a_partys_own_account(ident: str, number: str | None) -> None:
-    assert _loose_number(ident) == number
+def test_a_partys_own_account_gives_every_ten_digit_run(ident: str, ten: str) -> None:
+    _, tens, locals_ = _party_numbers(Account("a", "p1", None, "Native Messages", ident, None))
+    assert ten in tens and ten[-7:] in locals_
+
+
+@pytest.mark.parametrize("ident", ["user123", "123", "SMITH", "4567"])
+def test_a_short_code_or_a_name_gives_no_number(ident: str) -> None:
+    digits, tens, locals_ = _party_numbers(Account("a", "p1", None, "Native Messages", ident, None))
+    assert len(digits) < 7 and not tens
+
+
+def test_seven_digits_with_no_area_code_give_local_numbers_only() -> None:
+    _, tens, locals_ = _party_numbers(
+        Account("a", "p1", None, "Native Messages", "5550102p4", None)
+    )
+    assert not tens and "5550102" in locals_
 
 
 # ------------------------------------------------------------------- the caller check
@@ -148,3 +163,58 @@ def test_time_does_not_fail_beside_a_copy_on_the_plain_spelling_of_an_unfolded_o
     )
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "m:apr5" in r.record_ids
+
+
+# ------------------------------- a linked spelling built from parts, not from a list
+# (validation overseer on f26c12b: every list of separators missed one; the hold reads digit
+# runs). Each linked spelling is prefix + number + suffix, the number split by a separator.
+PREFIXES = ["", "+1", "1-", "tel:", "tel:+1", "001 ", "sip:+1"]
+SEPARATORS = ["", " ", "-", ".", "/", "\u00a0"]
+SUFFIXES = ["", ";ext=4", "x4", "p4", "w4", ",,1", "*4", ":5060", " (2)", " line 2", " opt 3",
+            "/2", " then 4", " / +1 919 555 0199", "@carrier.example"]  # fmt: skip
+
+
+def _spelled(prefix: str, sep: str, suffix: str) -> str:
+    return f"{prefix}{sep.join(['919', '555', '0102'])}{suffix}"
+
+
+@pytest.mark.parametrize("suffix", SUFFIXES)
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_a_linked_spelling_built_from_parts_never_lets_the_plain_row_pass(
+    prefix: str, suffix: str
+) -> None:
+    for sep in SEPARATORS:
+        own = _spelled(prefix, sep, suffix)
+        for row in ("+19195550102", "9195550102", "5550102"):
+            conn = build("Native Messages", row)
+            conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+            r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+            assert r.outcome is not CheckOutcome.PASS, (own, row, r.detail)
+            assert at_most_zero(conn).outcome is not CheckOutcome.PASS, (own, row)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_a_linked_spelling_built_from_parts_holds_nothing_for_another_number(
+    prefix: str,
+) -> None:
+    for sep in SEPARATORS:
+        for suffix in ("", ";ext=4", "p4", ":5060"):
+            own = _spelled(prefix, sep, suffix)
+            conn = build("Native Messages", "+12125550177")
+            conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
+            r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+            assert r.outcome is CheckOutcome.PASS, (own, r.detail)
+
+
+def test_the_runtime_guard_holds_where_a_partys_digits_give_no_number(monkeypatch) -> None:
+    # by the run rule a party account of seven digits or more always gives a number; if it
+    # ever gives none, every account of seven digits or more holds instead of "no number"
+    import core.audit.checks._common as common
+
+    conn = build("Native Messages", "+12125550177")  # another number: passes on its own
+    assert check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL).outcome is (
+        CheckOutcome.PASS
+    )
+    monkeypatch.setattr(common, "_party_numbers", lambda acc: ("9195550102", set(), set()))
+    r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
+    assert r.outcome is not CheckOutcome.PASS, r.detail

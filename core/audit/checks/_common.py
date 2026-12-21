@@ -417,51 +417,84 @@ def _fold_numbers(data: CaseData, party: Party, person: str | None = None) -> No
     party.folded |= extra
 
 
-_PAUSE_OR_EXTENSION_RE = re.compile(r"[;,#]|\b(?:ext|extension)\b|\sx\s*(?=\d)", re.IGNORECASE)
+_AREA_OR_EXCHANGE = "23456789"  # a North American area code or exchange never starts 0 or 1
 
 
-def _loose_number(identifier: str) -> str | None:
-    """The number a party's own account writes in a form `number_of` does not fold, read
-    loosely for `other_forms` only: the part before an "@", a pause (",") or an extension
-    (";ext=", "x"), with every digit in any script kept and an exit code dropped
-    ("tel:+19195550102", "919/555/0102", "+19195550102;ext=4", "001 919 555 0102",
-    "sip:+19195550102@carrier.example", "9195550102,,1"). Ten digits,
-    or eleven starting with 1, give the ten; seven give a local number, matched on the last
-    seven only. Anything else is None (Grok review on ff75ce0: a party whose own account is
-    an unfolded form turned the hold off)."""
-    head = _PAUSE_OR_EXTENSION_RE.split(_visible(identifier).split("@")[0], maxsplit=1)[0]
-    d = _ascii_digits(head)
-    for exit_code in ("011", "00"):  # dialled from abroad: "001 919 555 0102"
-        if len(d) == len(exit_code) + 11 and d.startswith(exit_code + "1"):
-            d = d[len(exit_code) :]
-    if len(d) == 11 and d.startswith("1"):
-        d = d[1:]
-    return d if len(d) in (10, _LOCAL_DIGITS) else None
+def _tens(digits: str, *, exchange: bool = True) -> set[str]:
+    """Every run of ten digits that reads as a North American number: its area code, and with
+    `exchange` its exchange too, start 2 to 9."""
+    return {
+        digits[i : i + 10]
+        for i in range(len(digits) - 9)
+        if digits[i] in _AREA_OR_EXCHANGE and (not exchange or digits[i + 3] in _AREA_OR_EXCHANGE)
+    }
+
+
+def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
+    """How the hold reads a party's own account, by digit runs and no list of separators:
+    its digits (before any "@", else all of them, in any script), the ten-digit numbers it may
+    write, and the seven-digit local numbers. A number `number_of` or `_nanp` reads is the one
+    ten; any other identifier gives every ten-digit run in it that reads as a number
+    ("9195550102p4", "+19195550102:5060", "1-919-555-0102/2", "001 919 555 0102"; with none,
+    a run whose area code alone reads so) and, with no ten, every seven-digit run whose
+    exchange reads so ("5550102p4") (validation overseer on f26c12b: a list of separators
+    always missed one)."""
+    n = number_of(acc) or _nanp(acc.identifier.split("@")[0])
+    if n:
+        return n, {n}, {n[-_LOCAL_DIGITS:]}
+    shown = _visible(acc.identifier)
+    digits = _ascii_digits(shown.split("@")[0]) or _ascii_digits(shown)
+    tens = _tens(digits) or _tens(digits, exchange=False)  # "+1 555 000 0002"
+    if tens:
+        return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens}
+    span = range(len(digits) - _LOCAL_DIGITS + 1)
+    return (
+        digits,
+        set(),
+        {digits[i : i + _LOCAL_DIGITS] for i in span if digits[i] in _AREA_OR_EXCHANGE},
+    )
 
 
 def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     """Accounts, on any app, that may write one of these accounts' phone numbers in a form
-    `number_of` does not fold: once everything but digits (in any script) is dropped, the
-    identifier holds the number's ten digits as a run, or ends in its last seven
+    `number_of` does not fold, read by digit runs both ways (`_party_numbers`): the other
+    account's digits hold a party's ten-digit number or its seven-digit local number as a run,
+    or a party's digits hold the other account's ten-digit number or its local number
     ("tel:+19198887386", "+19198887386;ext=4", "sip:+19198887386@carrier.example",
-    "+44 919 888 7386", "8887386", or the number on a chat app). A party's own account in such a
-    form gives its number too (`_loose_number`), so the hold reads both ways. They may be the
-    same line or not; an absence or an "at most" count never passes over their rows. The fold
-    stays strict; this hold is loose on purpose."""
-    numbers = {
-        n
-        for a in data.accounts.values()
-        if a.key in keys
-        and (n := number_of(a) or _nanp(a.identifier.split("@")[0]) or _loose_number(a.identifier))
-    }
-    if not numbers:
+    "+44 919 888 7386", "8887386", the number on a chat app; and a party's own account
+    written any of those ways). They may be the same line or not; an absence or an "at most"
+    count never passes over their rows. The fold stays strict; this hold is loose on purpose.
+    A party account of seven digits or more that gives no number at all (never, by the rule
+    above) holds every account of seven digits or more instead (runtime guard)."""
+    parties = []
+    guard = False
+    for a in data.accounts.values():
+        if a.key not in keys:
+            continue
+        digits, tens, locals_ = _party_numbers(a)
+        if len(digits) < _LOCAL_DIGITS:
+            continue  # a short code or a name: no number
+        if not tens and not locals_:
+            guard = True
+            continue
+        parties.append((digits, tens, locals_))
+    if not parties and not guard:
         return set()
     out: set[str] = set()
     for a in data.accounts.values():
         if a.key in keys:
             continue
         d = _ascii_digits(_visible(a.identifier))
-        if any(n in d or d.endswith(n[-_LOCAL_DIGITS:]) for n in numbers):
+        if guard and len(d) >= _LOCAL_DIGITS:
+            out.add(a.id)
+            continue
+        theirs = _tens(d)
+        if any(
+            any(t in d for t in tens)
+            or any(x in d for x in locals_)
+            or any(t in digits or t[-_LOCAL_DIGITS:] in locals_ for t in theirs)
+            for digits, tens, locals_ in parties
+        ):
             out.add(a.id)
     return out
 

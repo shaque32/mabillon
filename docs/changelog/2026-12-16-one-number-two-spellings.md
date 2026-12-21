@@ -42,9 +42,14 @@
     "SMS", an SMS for an MMS) holds too, so a held form never passes where the linked
     account's row would not (overseer grid on ecb575b: "at most 0 SMS with Y" passed over an
     SMS from tel:+1...). The hold reads both ways: a party whose own linked account writes the
-    number in such a form (`_loose_number`: the digits before an "@", a pause or an
-    extension, less an exit code such as "001"; ten, eleven with a leading 1, or seven) still
-    holds rows on the plain spelling, in absence, count, time and weekday.
+    number in such a form still holds rows on the plain spelling, in absence, count, time and
+    weekday. The hold reads digit runs both ways, with no list of separators
+    (`_party_numbers`): every ten-digit run in a party's account that reads as a number (or,
+    with none, every seven-digit local run) is matched as a run in the other account's
+    digits, and the other account's ten-digit runs in the party's. A party account of seven
+    digits or more that gave no number would hold every such account instead (runtime guard;
+    validation overseer on f26c12b: "9195550102p4", "+19195550102:5060", "... then 4" and 10
+    more spellings slipped a separator list).
     The caller check holds too: a call on a form of a party's number keeps both its pass and
     its fail open and is named (Grok review on ff75ce0).
   - **Own number is no receiver** (import check 2026-12-16, F1). A recipient that writes the
@@ -81,13 +86,18 @@
   - tests/checks/test_number_forms_channels.py (31 tests), the overseer's grid built from
     parts: every stored service, every channel list, 3 folded and 6 held spellings. 10 fail
     before the channel read (60 of 540 cells passed where the linked account held open).
-  - tests/checks/test_number_forms_both_ways.py (47 tests): a party linked only to an
+  - tests/checks/test_number_forms_both_ways.py (47 tests at first): a party linked only to an
     unfolded form (tel:, ;ext=, sip:, a pause, slashes, seven digits, "001", an "x"
     extension, Arabic-Indic digits) against a row on "+1..." and on ten bare digits, controls
     with another number, the time check, and the caller check both ways on a form call
     (seven digits, tel:, a WhatsApp id, "+44"). 30 of the 42 outcome tests fail on ff75ce0.
     Overseer probe_linked_forms (16 linked spellings, messages and calls, absence and counts;
     caller both ways): on ff75ce0 1,022 of 1,484 and 556 of 668 cells wrong, now 0 and 0.
+    Then built from parts (7 prefixes x 6 separators x 15 suffixes, against "+1...", ten
+    bare digits and seven digits; controls with another number) plus the guard: 166 tests in
+    the file, 77 of the 105 parts-built cases fail on f26c12b. probe_linked_forms run 2 (35
+    linked spellings): 1,274 of 3,346 and 494 of 1,504 cells wrong on f26c12b, now 0 and 0;
+    other-number rows held under an unfolded linked form stay 0.
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 2d77f71 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
