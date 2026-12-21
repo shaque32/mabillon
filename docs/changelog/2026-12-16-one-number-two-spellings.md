@@ -64,6 +64,12 @@
     phone's own side was missing. The row is now `incomplete`: absence and count hold it open,
     and the time check cannot fail on it. A note to self (one account on both sides) is left as
     written. Finding F2 changes no check outcome and is not guarded.
+  - **Other explanations read the same parties.** "Other explanations" and the challenge step
+    (`core/hypotheses/explain.py`) build parties with `parties()` and read rows through
+    `messages_for_accounts`, so they read the folded spellings and the own-number receiver
+    rule too: a day-boundary search can now find a row written in a bare spelling. Their
+    version goes 1.1.0 to 1.2.0, so a bundle exported before this change gets a NOTE on its
+    re-run searches, not a FAIL (`core/bundle/verify.py`; Claude duet review on 923d83e).
   - Check versions (re-synced on main after #304, 2026-12-21): absence 1.2.1 to 1.3.0, caller
     1.0.1 to 1.1.0, count 1.5.1 to 1.6.0, sender 1.3.0 to 1.4.0, time 1.5.0 to 1.6.0, weekday
     1.1.1 to 1.2.0. The number-forms hold stands beside #308's sideless-call hold in absence
@@ -115,6 +121,10 @@
     never folds), 5 fail on d7e8fbc. Overseer probe_fold_country: 0 of 2,160 cells pass where
     they must hold, rules 2 and 3 0 wrong; probe_linked_forms A, B, C 0 with controls passing;
     probe_number_forms and probe_merged_holds unchanged.
+  - tests/test_hypotheses.py: the day-boundary search finds a late bare-spelling message on a
+    New York phone and with "+1" on a Mexico City phone, not bare on Mexico City; pins
+    alternatives 1.2.0. On main it finds nothing. tests/test_hypotheses.py and
+    tests/test_challenge.py pass (170).
   - tests/checks/test_own_number_receiver.py (6 tests). 4 fail without the guard, including
     the one false pass found (a person tied to "+1 X" claimed to text "X" stays Unproven).
   - Replay on main 8d25ce0 (stored a13, ios15 and v5 runs plus the X6 claim-extraction runs,
@@ -137,11 +147,13 @@
     are read as numbers, as the filler already reads them.
   - The importer-side cure is to store one account per number (ingestion thread).
 - Affects: verdict paths (more code-checked answers on LEAPP; absences and "at most" counts
-  hold open where a number appears in an unfolded form); no capability, privacy or
+  hold open where a number appears in an unfolded form); "Other explanations" and the
+  challenge searches read the folded parties (alternatives 1.2.0); no capability, privacy or
   customer-claim change
 - Status doc: pending: (1) In the header list of re-read versions, after "weekday 1.1.1",
   add "; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
-  since #323, re-read at" the merge commit. (2) In "Other versions (main)": absence 1.2.1 ->
+  since #323, re-read at" the merge commit, and change "alternatives 1.1.0" to "alternatives
+  1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)": absence 1.2.1 ->
   1.3.0 with "; 1.3.0 #323: a party's number in another spelling folds or holds it open, and
   a recipient that writes the sender's own number is no receiver"; sender 1.3.0 -> 1.4.0 with
   ", 1.4.0 #323: a folded spelling never makes a received copy the party's"; weekday 1.1.1 ->
@@ -149,7 +161,10 @@
   passing"; time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy keeps it from failing";
   count 1.5.1 -> 1.6.0 with "; 1.6.0 #323: rows that may hold a party's number in an unfolded
   form hold an exactly or at-most count open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a
-  call on an unfolded form of a party's number holds it open and is named". (3) In the
+  call on an unfolded form of a party's number holds it open and is named"; alternatives
+  1.1.0 -> 1.2.0, with "; 1.2.0 #323: parties fold one North American number written two
+  ways, and a recipient that writes the sender's own number is no receiver" added after
+  "#289" in its brackets. (3) In the
   "6. Checks" row, before the last sentence, add: "One North American number written two ways
   ("+1 X", "1X", "X") on SMS, call apps, Native Messages or the call log is one party's when
   both are written with +1 or every source holding the bare spelling records a North American

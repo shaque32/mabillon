@@ -1525,3 +1525,41 @@ def test_each_claims_leads_carry_no_repeated_page_id():
     fit = explain.Fit("msg:x", "item1", "L", "hi", "Mar 1", "Note.")
     alt = Alternative("other_user", "authorship", "t", "s", (fit,), 1, "", ())
     assert " id=" not in alternatives_html([alt, alt]).replace("<span id=", "")
+
+
+def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
+    """The number-forms phone (tests/checks/test_number_forms.py): Y is confirmed on
+    "+19195550102" and the phone holds one message with "9195550102", moved to 02:00 UTC on
+    April 10, late April 9 in New York. "At most 0 messages, April 1 to 9" between the owner
+    and Y: the day-boundary search should find it once the spellings fold."""
+    from core.audit.assumptions import instantiate
+    from tests.checks.helpers import window
+    from tests.checks.test_number_forms import OWNER, Y, build
+
+    conn = build("Native Messages", ident)
+    conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:p1'", (zone,))
+    conn.execute("UPDATE messages SET ts_utc = '2026-04-10T02:00:00Z' WHERE id = 'm:apr5'")
+    count = instantiate(
+        "CT",
+        "message_count",
+        {
+            "person_ids": [OWNER, Y],
+            "device_ids": ["dev:p1"],
+            "expected_count": 0,
+            "count_op": "le",
+            "window": window(datetime(2026, 4, 1), datetime(2026, 4, 10), "April 1 to 9"),
+        },
+    )
+    alt = explain._day_boundary(explain.load(conn), [count])
+    return [f.record_id for f in alt.fits] if alt else []
+
+
+def test_day_boundary_reads_one_number_in_another_spelling():
+    # explain 1.2.0 (#323): the parties fold, so "Other explanations" and the challenge step
+    # find a record they did not before; the version tells a bundle verifier so
+    assert explain.VERSION == "1.2.0"
+    assert _late_spelling("America/New_York") == ["m:apr5"]
+    # off a North American phone the bare spelling may be another country's number: no fold
+    assert _late_spelling("America/Mexico_City") == []
+    # but written with "+1" it folds there too
+    assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == ["m:apr5"]

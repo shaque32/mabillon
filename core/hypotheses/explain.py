@@ -58,7 +58,9 @@ from core.contracts import Assumption, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
 
-VERSION = "1.1.0"
+# 1.2.0 #323: parties fold one North American number written two ways, and a recipient that
+# writes the sender's own number is no receiver
+VERSION = "1.2.0"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
