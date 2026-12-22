@@ -16,7 +16,7 @@ from reportlab.pdfgen import canvas
 from core.claims.propose import load_paragraphs
 from core.contracts import GovDocParagraph
 from core.db import apply_schema
-from core.ingest.govdoc import GovDocIngestResult, PdfGovDocIngester
+from core.ingest.govdoc import GovDocIngestResult, PdfGovDocIngester, page_break_note
 from eval.synthetic import govdocs as syn
 
 FIXED = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
@@ -124,6 +124,89 @@ def test_all_caps_first_line_after_a_page_break_continues_the_sentence(tmp_path)
         '2. Both accounts on the TARGET PHONE display the name "ThisIs DFIR."',
         "3. The third paragraph.",
     ]
+
+
+# A last line in capitals after an abbreviation: the abbreviation's full stop is not the end of
+# the sentence, so the line belongs to the paragraph.
+AFTER_ABBREVIATION = [
+    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "EDT."),
+    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "(EDT)."),
+    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 P.M.", "UTC-5."),
+    ("DIAZ called HERRERA from the TARGET PHONE at 3:03a.m.", "PST."),
+    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p. m.", "EDT."),
+    ("The records show that the message was sent by Mr.", "DIAZ."),
+    ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
+    ("The phone was seized that afternoon by Det.", "O'NEIL."),
+    ("The phone was seized that afternoon by an officer of the U.S.", "DEA."),
+    ("The account was registered in March 2025 to Acme Inc.", "LLC."),
+    ("The account was registered in March 2025 to John Smith, Jr.", "DIAZ."),
+    ("The warrant names the device as Exhibit No.", "A-12."),
+    ("The message was sent by a contact saved as Maria L.", "DIAZ."),
+]
+
+
+@pytest.mark.parametrize(("before", "last"), AFTER_ABBREVIATION)
+def test_a_last_line_in_capitals_after_an_abbreviation_stays_in_its_paragraph(
+    tmp_path, before, last
+):
+    lines = ["1. The phone was seized on March 3, 2026.", f"2. {before}", last]
+    r = parse(write(tmp_path / "abbr.pdf", [body([*lines, "3. The third paragraph."])]))
+    assert list(whole(r.paragraphs).values()) == [
+        "1. The phone was seized on March 3, 2026.",
+        f"2. {before} {last}",
+        "3. The third paragraph.",
+    ]
+
+
+@pytest.mark.parametrize(("before", "last"), AFTER_ABBREVIATION)
+def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
+    tmp_path, conn, before, last
+):
+    p1 = body(["1. The phone was seized on March 3, 2026.", f"2. {before}"])
+    path = write(tmp_path / "abbr-break.pdf", [p1, body([last, "3. The third paragraph."])])
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(path, conn)
+    assert list(whole(r.paragraphs).values()) == [
+        "1. The phone was seized on March 3, 2026.",
+        f"2. {before} {last}",
+        "3. The third paragraph.",
+    ]
+    # the join is a layout guess, so the printed pages are named for a check
+    note = page_break_note(conn, r.paragraphs[1].id)
+    assert note is not None and "from page 1 to page 2" in note
+
+
+@pytest.mark.parametrize(
+    ("before", "heading"),
+    [
+        ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "THE SEIZED PHONES"),
+        ("The records show that the message was sent by Mr.", "PROBABLE CAUSE"),
+        ("DIAZ answered and then ended the call.", "CONCLUSION"),
+        ("DIAZ answered and then ended the call.", "CONCLUSION."),
+        ("HERRERA asked for the money and DIAZ said no.", "CONCLUSION."),
+        ("The phone the agents seized that day was DIAZ's.", "CONCLUSION."),
+        ("The phone the agents seized that day was an iPhone 5s.", "CONCLUSION."),
+    ],
+)
+@pytest.mark.parametrize("broken_page", [False, True])
+def test_a_heading_after_a_finished_sentence_stays_apart(tmp_path, before, heading, broken_page):
+    top = ["1. The phone was seized on March 3, 2026.", f"2. {before}"]
+    rest = [heading, "3. The third paragraph."]
+    pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
+    r = parse(write(tmp_path / "apart.pdf", pages))
+    assert list(whole(r.paragraphs).values()) == [*top, heading, "3. The third paragraph."]
+
+
+def test_blank_space_above_a_line_in_capitals_still_starts_a_paragraph(tmp_path):
+    runs = body(
+        [
+            "1. The phone was seized on March 3, 2026, by agents of the DEA.",
+            "2. DIAZ called HERRERA from the TARGET PHONE and they spoke until",
+            "HERRERA ended the call at 3:03 p.m.",
+        ]
+    )
+    runs += body(["THE SEIZED PHONES.", "3. The third paragraph."], top=165.0)
+    r = parse(write(tmp_path / "gap.pdf", [runs]))
+    assert "THE SEIZED PHONES." in whole(r.paragraphs).values()
 
 
 # ---------------------------------------------------------------- footnotes

@@ -65,7 +65,7 @@ from core.encryption import open_input
 from core.ingest import rows_digest
 from core.ingest.source_file import require_sha256
 
-PARSER_VERSION = "govdoc-pdf/4"
+PARSER_VERSION = "govdoc-pdf/5"
 
 OCR_MAX_TEXT_CHARS = 50  # a page with fewer text-layer characters than this may be a scan
 OCR_MIN_IMAGE_COVER = 0.5  # ...if images cover at least this share of the page
@@ -85,6 +85,14 @@ _PAGE_NUMBER = re.compile(
 )
 _TERMINAL = re.compile(r"[.!?:;\"'”’)\]]\s*$")
 _SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*\s*$")
+# Abbreviations whose full stop need not end a sentence, at the end of a line: dotted letters
+# (U.S., D.C., a single initial), a.m. and p.m. (also straight after the digits), titles, name
+# suffixes, No. and company forms. Cased as printed, so "said no." still ends one.
+_ABBREVIATION_END = re.compile(
+    r"(?:(?<![\w'’])(?:[^\W\d_]\.)+|(?<![^\W\d_])[AaPp]\.\s?[Mm]\."
+    r"|(?<![\w'’])(?:Mr|Mrs|Ms|Mx|Dr|Prof|Hon|Rev|Sgt|Det|Lt|Capt|Cpl|Col|Gen|Maj|Cmdr|Ofc|Insp"
+    r"|Agt|Supt|Jr|Sr|No|Nos|Inc|Co|Corp|Ltd|vs)\.)\s*$"
+)
 _MARK = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})\s*$")  # a footnote mark on its own
 _NOTE_START = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})(\s|$)")
 _BARE_NUMBER = re.compile(r"^\s*(\d{1,2})\s*$")
@@ -430,12 +438,13 @@ def _terminal(text: str) -> bool:
 def _caps_run_on(prev: str, line: str) -> bool:
     """An all-capitals line that finishes the sentence before it ('... the name "ThisIs' /
     'DFIR."'), not a heading: the line before is body text left mid-sentence, and the line ends
-    the sentence (a heading ends with no full stop)."""
+    the sentence (a heading ends with no full stop). An abbreviation does not end the line
+    before ('at 3:03 p.m.' / 'EDT.', 'from Mr.' / 'DIAZ.')."""
     return (
         _is_heading(line)
         and bool(_SENTENCE_END.search(line))
         and not _is_heading(prev)
-        and not _terminal(prev)
+        and (not _terminal(prev) or bool(_ABBREVIATION_END.search(prev)))
     )
 
 
@@ -642,8 +651,13 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
                 i == 0
                 and prev_text is not None
                 # a sentence left open, or one a closing quote only seemed to end: a paragraph
-                # never opens in lower case ('the user "DFIR Two"' / 'asked "This Is DFIR," ...')
-                and (not _terminal(prev_text) or _quote_ran_on(prev_text, first))
+                # never opens in lower case ('the user "DFIR Two"' / 'asked "This Is DFIR," ...'),
+                # or an abbreviation before a line in capitals ('at 3:03 p.m.' / 'EDT.')
+                and (
+                    not _terminal(prev_text)
+                    or _quote_ran_on(prev_text, first)
+                    or _caps_run_on(prev_text, first)
+                )
                 and not _is_heading(prev_text)
                 and (not _is_heading(first) or _caps_run_on(prev_text, first))
                 and not starts_numbered
