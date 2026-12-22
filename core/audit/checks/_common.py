@@ -661,6 +661,12 @@ def confirmed_others(data: CaseData, forms: set[str], own: set[str]) -> set[str]
     return {x for x in forms - own if (t := ties.get(data.accounts[x].key)) and not t & people}
 
 
+def only_on_others(data: CaseData, row: Row, own: set[str]) -> bool:
+    """True for a row whose every stored account is someone else's by a confirmed fact: with
+    both sides of the claim named, no line says it may be between them."""
+    return bool(row.accounts) and row.accounts <= confirmed_others(data, row.accounts, own)
+
+
 def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
     """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
     if not rows:
@@ -730,9 +736,17 @@ def why_unplaced(
     write a party's number in another spelling, or is confirmed as someone else's; a row that
     names every party (`party_ids`, the accounts of each) is on such an account beside them. A
     row that lacks a side and is on such an account is in both lines (Claude review on #372)."""
-    others = confirmed_others(data, forms, set().union(*party_ids))
+    own = set().union(*party_ids)
+    others = confirmed_others(data, forms, own)
     twice = [r for r in rows if names_line_twice(r)]
-    lacking = [r for r in rows if incomplete(r) and not names_line_twice(r)]
+    lacking = [
+        r
+        for r in rows
+        if incomplete(r)
+        and not names_line_twice(r)
+        # with one party named, a message from anyone may be to that party
+        and not (len(party_ids) > 1 and r.accounts & forms and only_on_others(data, r, own))
+    ]
     # a group message between the parties that a look-alike number is on too
     beside = [r for r in rows if party_ids and not incomplete(r) and involves_all(r, party_ids)]
     seen = {r.id for r in beside}

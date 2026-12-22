@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     may_be_between,
     messages_for_accounts,
     names_line_twice,
+    only_on_others,
     other_form_rows,
     owners_calls,
     parties,
@@ -460,7 +461,14 @@ class CountCheck(TemplateCheck):
                 r
                 for r in unplaced
                 if r.id not in named_already
-                and (r.id not in form_ids or (incomplete(r) and not names_line_twice(r)))
+                and (
+                    r.id not in form_ids
+                    or (
+                        incomplete(r)
+                        and not names_line_twice(r)
+                        and not only_on_others(data, r, a_ids | b_ids)
+                    )
+                )
             ],
             set(),
             [],

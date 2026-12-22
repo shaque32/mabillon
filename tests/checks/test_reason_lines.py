@@ -179,12 +179,22 @@ SAYS = {
 }
 
 
+MAY_BE = re.compile(r"may be (?:among them|contact between|this call|the \w+ (?:described|meant)|"
+                    r"the claim's call)")  # fmt: skip
+
+
 def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
     """Check every line of the detail that counts rows; returns the kinds of line read."""
     rows, read = stored(conn), Counter[str]()
     named = dict(conn.execute("SELECT id, lower(app) || ' ' || identifier FROM accounts"))
     for line in re.split(r"\. (?=[A-Z0-9]|person:)", r.detail):
         ids = [i for i in re.findall(r"\b[mc]:\w+", line) if i in rows]
+        if "person:owner" in r.detail + r.searched and MAY_BE.search(line):
+            # Y and the owner are the claim's two parties: a row stored on Z's number, or on it
+            # and the owner's, is on record as someone else's, never maybe theirs
+            for i in ids:
+                on_row = rows[i]["from"] | rows[i]["to"]
+                assert THIRD not in on_row or on_row - {THIRD, OWN}, line
         m = re.match(r"(\d+) (rows|messages|calls)\b", line)
         if m is None:
             continue
@@ -582,3 +592,20 @@ def test_a_message_between_the_parties_that_also_names_a_look_alike_says_both() 
     rows = [held("m", "m:1", LINKED, OWN, body=WORDS, ts=OUT)]
     d = results(case(rows, own="+16175550102"))["time, one party"].detail
     assert "1 messages with the words name the party the claim names, and also native " in d, d
+
+
+def test_a_call_with_someone_else_is_not_said_to_be_maybe_the_claim_s_call() -> None:
+    """Y's call lasted 300 s; a call of the stated length is Z's, by a confirmed link. It still
+    holds the check, and the line says whose number it is (Claude review of a257aed7 on #372)."""
+    rows = [held("c", "c:1", LINKED, OWN, s=300), held("c", "c:2", THIRD, OWN, s=40)]
+    r = results(case(rows))["call length"]
+    assert r.outcome == CheckOutcome.INCONCLUSIVE and "c:2" in r.record_ids
+    assert "may be the claim's call" not in r.detail
+    assert "confirmed as someone else's (native messages +12125550102)" in r.detail
+    assert "c:2 at " in r.detail and "40 s" in r.detail
+    # beside a spelling no fact ties to anyone, each call gets its own reason
+    r = results(case([*rows, held("c", "c:3", PLAIN, OWN, s=50)]))["call length"]
+    maybe, other = r.detail.index("c:3 at "), r.detail.index("c:2 at ")
+    assert (
+        "may be the claim's call" in r.detail[:maybe] and "someone else's" in r.detail[maybe:other]
+    )

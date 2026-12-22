@@ -14,14 +14,16 @@
   listed as another spelling the checks cannot read: rows held only because the two parties' numbers
   end alike get their own line, and the caller check says when such a call is on a phone the claim
   does not name; a look-alike number a confirmed link or stipulation ties to someone else is said to
-  be theirs, never maybe a party's; (9) "Other explanations to check", the identity page and the
-  weekday check quote a name or weekday as the message or claim writes it ("DFIR Two"), not in lower
-  case; (10) "Someone else may ..." and "The conversation may have gone on another app" state as
-  many records as they list: two statements that each found 3 said 3 above a list of 6, and now say
-  6, a record both found counting once (records of different pairs of people keep their own numbers,
-  and the pairs are named; a claim on two accounts is not told of "the account"); (11) the notes on
-  what an import did not read agree with their counts ("so they have no direction", not "so them
-  have"; "1 record is a group call", not "is group calls").
+  be theirs, and rows on it alone or with the owner's number are never said to be maybe the claim's;
+  a message between the parties that such a number is on too is said to name them; (9) "Other
+  explanations to check", the identity page and the weekday check quote a name or weekday as the
+  message or claim writes it ("DFIR Two"), not in lower case; (10) "Someone else may ..." and "The
+  conversation may have gone on another app" state as many records as they list: two statements that
+  each found 3 said 3 above a list of 6, and now say 6, a record both found counting once (records
+  of different pairs of people, or of two dates worded the same, keep their own numbers, and the
+  pairs are named; a claim on two accounts is not told of "the account"); (11) the notes on what an
+  import did not read agree with their counts ("so they have no direction", not "so them have"; "1
+  record is a group call", not "is group calls").
 - Where: PR #372
 - Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every
   number, count and quoted name in it against the rows it cites, on random logs (6 seeds in the

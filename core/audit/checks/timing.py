@@ -25,6 +25,7 @@ from core.audit.checks._common import (
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    confirmed_others,
     form_accounts,
     in_window,
     incomplete,
@@ -33,6 +34,7 @@ from core.audit.checks._common import (
     may_be_between,
     may_be_same_line,
     messages_with_text,
+    names_on,
     other_form_rows,
     owners_calls,
     owners_messages,
@@ -481,19 +483,32 @@ class TimeCheck(TemplateCheck):
         form_odd = _not_connected(data, form_rows)
         held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
         if held_forms:
-            return (
-                CheckOutcome.INCONCLUSIVE,
-                [
-                    owner_note,
+            own = side_ids[0] | side_ids[1]
+            on = set().union(*(r.accounts for r in held_forms))
+            others = confirmed_others(data, on, own)
+            # calls whose every number is a party's or, by a confirmed fact, someone else's
+            known = [r for r in held_forms if r.accounts & others and r.accounts <= own | others]
+            known_ids = {r.id for r in known}
+            maybe = [r for r in held_forms if r.id not in known_ids]
+            lines = [owner_note]
+            theirs = names_on(data, known, others)
+            for group, reason in (
+                (
+                    maybe,
                     "A call on a party's number in a spelling the checks do not read as the same "
                     "number, or on a number written so like it that they do not rule it out, may "
-                    "be the claim's call: "
-                    + "; ".join(
-                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held_forms
-                    ),
-                ],
-                [r.id for r in held_forms],
-            )
+                    "be the claim's call",
+                ),
+                (
+                    known,
+                    f"A call on a number confirmed as someone else's ({theirs}), written so like a "
+                    "party's number that the checks do not rule it out",
+                ),
+            ):
+                if group:
+                    calls = (f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in group)
+                    lines.append(f"{reason}: " + "; ".join(calls))
+            return CheckOutcome.INCONCLUSIVE, lines, [r.id for r in held_forms]
         if untied:
             # the guard: a row no listed reason dismisses keeps it open, and is named
             return (
