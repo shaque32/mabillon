@@ -535,12 +535,9 @@ def build(  # noqa: ANN001
                 linked[name] = link_defined_number(conn, pid, defined[name])
         build_id = stamp_build(conn)
         if split:
-            # the filler reads only the stored row a claim names, so for these it reads the
-            # paragraph's opening part until it reads the whole paragraph (Claude review on #294)
-            log(
-                f"{len(split)} claim(s) printed across stored parts; the filler reads their"
-                f" opening part only: {', '.join(split)}"
-            )
+            # the filler reads these whole (core.ingest.govdoc.whole_text, #300), and
+            # paragraph_mismatch above has checked that the parts read as the claim
+            log(f"{len(split)} claim(s) printed across a page break: {', '.join(split)}")
     finally:
         conn.close()
     log(
@@ -1748,8 +1745,8 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     run["phones"] = imported
     # the build whose case.db the zip holds, so the scorer can tie the two (CodeRabbit on #269)
     run["build_id"] = was["build_id"]
-    # claims whose paragraph is stored in parts: the filler reads their opening part only, and
-    # v6's go/no-go needs none (Grok review on #294)
+    # claims whose paragraph is printed across a page break; the filler reads each whole (#300), so
+    # v6's go/no-go condition holds for them too (recorded since Grok's review on #294)
     run["split_paragraphs"] = was.get("split_paragraphs", [])
     run["phone_zone_given"] = phones[0].zone if len(phones) == 1 else None
     run["source_id"] = setup["source_id"]

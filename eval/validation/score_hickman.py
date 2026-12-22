@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from core.contracts import GoldClaim, Stance, Verdict
-from eval.validation import score_leapp
+from eval.validation import score_examiner, score_leapp
 from eval.validation.card import build_card, load_checks, rate, render_markdown, wilson
 from eval.validation.hickman_run import SQLITE_SIDECARS, TYPE_ALIASES, stamped_build
 
@@ -82,7 +82,11 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # A's wording (v5's score printed v4's), and v6 adds bar 10, decided recall (Arsh's card,
 # 2026-12-15). With --plan v4, the default, the bar decisions
 # are unchanged; reports gain the new measures (JSON plan and bars, card rows and a column).
-SCORER_VERSION = "1.7.0"
+# 1.8.0: --plan v6 also reports the verdicts after a review (plan amendment 2,
+# eval/validation/score_examiner.py): the accept-everything bound, and with --examiner-case the
+# blind examiner's 30 claims. Reported, never a bar; no bar and no other plan's score changes.
+# A claim printed across a page break is no longer said to be read in part (#300 reads it whole).
+SCORER_VERSION = "1.8.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
 MINIMUM_TESTED = 30
@@ -1035,9 +1039,12 @@ def score(
     phones: dict[str, Path] | None = None,
     kinds: Path | None = None,
     plan: str = "v4",
+    examiner_case: Path | None = None,
 ) -> dict[str, Any]:
     if plan not in PLANS:  # refused before anything is written
         raise SystemExit(f"score: unknown plan {plan!r}; use one of {', '.join(PLANS)}")
+    if examiner_case is not None and plan != "v6":
+        raise SystemExit("score: --examiner-case is validation v6's (use --plan v6)")
     out.mkdir(parents=True, exist_ok=True)
     # scored under a temporary name, put in place with the score files only once scoring
     # succeeds, so a refused or failed zip leaves an earlier score as it was (CodeRabbit)
@@ -1045,7 +1052,10 @@ def score(
     names = ("score.json", "score.md")
     parts = {n: out / f"{n}.part" for n in names}
     try:
-        result = _score(results, keys, dump, out, db, repeat_of, phones or {}, kinds)
+        review = plan == "v6"
+        result = _score(
+            results, keys, dump, out, db, repeat_of, phones or {}, kinds, review, examiner_case
+        )
         # the plan's own bars under one key; v4's wording is kept only for a v4 run, so a
         # v5 or v6 score never carries a second, differently worded bar 4 (Claude review)
         result["plan"] = plan
@@ -1118,6 +1128,8 @@ def _score(
     repeat_of: Path | None,
     phones: dict[str, Path],
     kinds: Path | None,
+    after_review: bool = False,
+    examiner_case: Path | None = None,
 ) -> dict[str, Any]:
     from core.db import connect
 
@@ -1156,6 +1168,16 @@ def _score(
         labels = label_counts(conn, run, mapped)
         covered = coverage(run, mapped, r1)
         first_card = r1_card(conn, run, mapped, covered["tested_claims"])
+        examined: dict[str, Any] | None = None
+        if after_review:  # v6's amendment 2, on copies of the case as the run published it
+            audited = Path(work) / "audited.db"
+            _copy_db(results, audited)
+            examined = {
+                "accept_everything": score_examiner.accept_everything(audited, mapped, Path(work)),
+                "examiner": None
+                if examiner_case is None
+                else score_examiner.examiner_step(audited, examiner_case, mapped, Path(work)),
+            }
 
     result = {
         "scorer_version": SCORER_VERSION,
@@ -1178,6 +1200,8 @@ def _score(
         "r1_card": first_card,
         "r2": r2(db, run, mapped, covered["tested_claims"]),
     }
+    if examined is not None:
+        result["after_review"] = examined
     if repeat_of is not None:
         second, second_checked = last_verdicts(repeat_of, (run_record, list(run["manifest"])))
         result["repeat"] = repeat(r1["per_claim"], second)
@@ -1380,8 +1404,9 @@ def render(s: dict[str, Any]) -> str:
     split = (s.get("run_record") or {}).get("split_paragraphs")
     if split:
         lines += [
-            f"{len(split)} claim(s) printed across stored paragraph parts; the filler read their"
-            f" opening part only: {', '.join(split)}. v6's go/no-go needs none.",
+            f"{len(split)} claim(s) printed across a page break: {', '.join(split)}. The driver"
+            " checked that their stored parts read as the claim, and the filler reads them whole"
+            " (#300; a run before it read the opening part only).",
             "",
         ]
     if "bars" in s or "v4_bars" in s:
@@ -1402,6 +1427,7 @@ def render(s: dict[str, Any]) -> str:
         "",
         render_markdown(s["r2"]["card"]),
         "",
+        *(score_examiner.render_lines(**s["after_review"]) if s.get("after_review") else []),
         "## Import counts",
         "",
     ]
@@ -1501,6 +1527,12 @@ def main(argv: list[str] | None = None) -> int:
         help="the pre-registration whose bars to print (v5 and v6 read bar 4 as decision A;"
         " v6 adds bar 10, decided recall)",
     )
+    ap.add_argument(
+        "--examiner-case",
+        type=Path,
+        help="with --plan v6: the case.db the blind examiner reviewed and handed back"
+        " (plan amendment 2, measure B)",
+    )
     a = ap.parse_args(argv)
     phones: dict[str, Path] = {}
     for item in a.phone:
@@ -1508,7 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
         if not sep or not sid or not path or sid in phones:
             ap.error(f"--phone {item!r}: give each phone once, as SOURCE_ID=ZIP")
         phones[sid] = Path(path)
-    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds, a.plan)
+    s = score(a.results, a.keys, a.dump, a.out, a.repeat, phones, a.kinds, a.plan, a.examiner_case)
     print(f"scored {s['audit_run']}: see {a.out / 'score.md'}")
     return 0
 
