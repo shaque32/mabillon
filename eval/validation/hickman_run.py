@@ -98,6 +98,7 @@ ZONE_KEY = "phone_time_zone"
 PHONES_KEY = "phones"
 # An identifier that is a telephone number: digits with + ( ) - . and spaces, or a WhatsApp id.
 _NUMBER_ID = re.compile(r"\+?[\d\s().-]+(?:@s\.whatsapp\.net)?")
+_NANP = re.compile(r"[2-9]\d{2}[2-9]\d{6}")  # area code and exchange never start with 0 or 1
 TITLE = "AFFIDAVIT (VALIDATION V1, HICKMAN PUBLIC IMAGE, NOT A REAL CASE)"
 # The batch 3 writer typed "content" for content_meaning; ClaimType has no "content". The claim
 # type only picks which checks run; the signed answers do not depend on it.
@@ -116,7 +117,9 @@ RESULT_FILES = ("case.db", "run.json", "report.html", "progress.log")
 # records the claims printed across stored parts (split_paragraphs), and those the filler
 # reads in part (cut_paragraphs). Setup 8 prints no paragraph across two pages: v5's reader stored
 # the rest of two such claims as paragraphs of their own, which the filler does not read.
-SETUP = 8
+# Setup 9 lets the header define a person by another country's number (line_of), and prints any
+# claim's text so that it reads back (claim_print): emoji, other scripts, long addresses.
+SETUP = 9
 BUILD_ACTION = "validation.build"
 
 
@@ -218,9 +221,11 @@ def render_affidavit(claims: list[dict], path: Path) -> Path:
     go/no-go needs every claim read as the claims file has it. How the reader handles a paragraph
     that does cross a page is tested on the synthetic documents (tests/test_govdoc*.py)."""
     from eval.synthetic import govdocs as g
+    from eval.validation import claim_print
 
     paras = (g.Para(TITLE, heading=True),) + tuple(g.Para(c["text"], c["para_no"]) for c in claims)
-    g._write(g._layout(paras, indent_style=False, keep_together=True), path, TITLE)
+    pages = g._layout(paras, indent_style=False, keep_together=True, wrap=claim_print.wrap)
+    g._write(pages, path, TITLE, draw=claim_print.draw_lines)
     return path
 
 
@@ -265,7 +270,7 @@ def load_definitions(path: Path) -> dict:
             raise SystemExit(
                 f"--definitions: {key!r} is not a SUBJECT-<n> other than {', '.join(owners)}"
             )
-        if number_digits(value) is None:
+        if line_of(value) is None:
             raise SystemExit(f"--definitions: {key} is defined by {value!r}, not a number")
     return raw
 
@@ -893,16 +898,33 @@ def number_digits(identifier: str, app: str | None = None) -> str | None:
     return digits if len(digits) == 10 else None
 
 
+def line_of(identifier: str, app: str | None = None) -> str | None:
+    """The telephone line an identifier writes, else None. Another country's number is "+" and
+    all its digits ("+447700900123"), and only when its country code is written out as one: after
+    "+", or in a WhatsApp id, which always holds it. Any other identifier reads as number_digits
+    reads it ("9198887386"), so "0044 7700 900123", "07700 900123" and bare digits, whose
+    country would be a guess, are no number abroad. So does "+" and ten digits shaped as a North
+    American number: call logs write one that way ("+9195550102"). Lines are the same only when
+    equal whole."""
+    ident = identifier.strip()
+    if _NUMBER_ID.fullmatch(ident) and (ident[0] == "+" or ident.endswith("@s.whatsapp.net")):
+        digits = re.sub(r"\D", "", ident.split("@", 1)[0])
+        if digits[:1] != "1" and not _NANP.fullmatch(digits):  # 1 is North America's own code
+            # no country code starts with 0, and a full number has at most 15 digits (ITU-T E.164)
+            return "+" + digits if 8 <= len(digits) <= 15 and digits[0] != "0" else None
+    return number_digits(identifier, app)
+
+
 def link_defined_number(conn, person_id: str, number: str) -> list[str]:  # noqa: ANN001
     """Link the person to every account whose identifier is the defined number (R4). A display
     name never links; nor does a number inside a longer identifier. Returns the account ids."""
     from core.review import actions
 
-    want = number_digits(number)
+    want = line_of(number)
     ids = [
         aid
         for aid, app, ident in conn.execute("SELECT id, app, identifier FROM accounts ORDER BY id")
-        if ident and number_digits(ident, app or "") == want
+        if ident and line_of(ident, app or "") == want
     ]
     note = f"The affidavit defines {person_id} as the user of telephone number {number}."
     for aid in ids:
