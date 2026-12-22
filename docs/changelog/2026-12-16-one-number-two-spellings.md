@@ -160,7 +160,12 @@
     groups 53 and 0. tests/checks/test_number_forms.py: 21 such spellings, on the owner's line and
     on the other side's, messages and calls, both orders, every direction, decide nothing;
     tests/checks/test_own_number_receiver.py: 18 more neighbour pairs give main's outcomes. 47
-    tests fail on 8810dd9a. @@RUNS@@ The rounds below tested the fold as it stood then.
+    tests fail on 8810dd9a. Overseer probes on that head: compare_to_main 0 decided otherwise
+    than main in 2,283,512 cells over five runs, exact-account dump = main; neighbours held 0 of
+    225,280 cells; linked forms A, B, C 0; the older probes unchanged. Against a56885a the sweep,
+    group and doubled rows are the same in every cell, the abroad run holds 474 cells more, and
+    the only holds gone are the 256 between neighbours. Replay 0 moves against main, 0 false,
+    X6 0. The rounds below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -275,7 +280,8 @@
     number that shares a ten-digit run or the last seven digits.
   - Named limit, the seven-digit limit's twin: a row between a line abroad and a national
     spelling of it that shares fewer than ten digits with it reads as on main, so it can
-    decide ("0412 345 678" for "+61412345678",
+    decide, as in Australia, France, Iceland and Singapore ("0412 345 678" for
+    "+61412345678", "06 12 34 56 78" for "+33612345678", "771 2345" for "+3547712345",
     "01 234567" for "+431234567", "9123 4567" for "+6591234567"). Matching a line on fewer
     than ten digits makes wrong FAILs. The hold does find those spellings, by their last
     seven digits. Pinned by a test; post-v6 list.
