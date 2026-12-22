@@ -84,8 +84,9 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.3.1"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.3.2"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
+# 1.3.2: LEAPP raw times with nothing added, and texts with the spaces at their ends
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (

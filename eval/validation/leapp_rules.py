@@ -104,16 +104,16 @@ def locator(table: str, column: str, value: object, rowid: int) -> str:
 
 
 def time(v: object) -> dict[str, Any]:
-    """LEAPP's UTC epoch in seconds: UTC, offset 0, the raw value marked `(LEAPP UTC epoch)`.
+    """LEAPP's UTC epoch in seconds: UTC, offset 0, the raw value as the cell holds it.
     A value that is no number, or outside years 1-9999, keeps its raw text and no time."""
-    raw = text(v)
-    if raw is None:
+    if text(v) is None:
         return {"ts_raw": None, "ts_utc": None, "ts_offset_min": None}
+    raw = str(v)
     try:
         utc = _EPOCH + timedelta(seconds=float(raw))
     except (ValueError, OverflowError):
         return {"ts_raw": raw, "ts_utc": None, "ts_offset_min": None}
-    return {"ts_raw": f"{raw} (LEAPP UTC epoch)", "ts_utc": utc, "ts_offset_min": 0}
+    return {"ts_raw": raw, "ts_utc": utc, "ts_offset_min": 0}
 
 
 def _clock(t: str) -> int | None:
@@ -247,8 +247,8 @@ def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         to = [] if direction == "incoming" else named
         sender = frm if frm and frm.lower() != "insert-address-token" else None
         # text parts joined in order; a part's file path ALEAPP wrote as Body is no text
-        texts = [b for b in (text(x.get("Body")) for _, x in group)
-                 if b and not _MMS_PART_PATH.match(b)]  # fmt: skip
+        texts = [str(x["Body"]) for _, x in group
+                 if (b := text(x.get("Body"))) and not _MMS_PART_PATH.match(b)]  # fmt: skip
         yield loc, _message(sender, to, direction, time(r.get("Date")), "\n".join(texts))
 
 
@@ -262,7 +262,7 @@ def google_messages(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any
         loc = f"{table}/rowid={rowid}"
         d = (text(r.get("Direction")) or "").lower()
         direction = d if d in ("incoming", "outgoing") else "unknown"
-        body = "\n".join(t for t in (text(x.get("Message")) for _, x in group) if t)
+        body = "\n".join(str(x["Message"]) for _, x in group if text(x.get("Message")))
         sender_id = ident(r.get("Message Sender"))
         convo = text(r.get("Other Participant/Conversation Name"))
         if direction == "outgoing":

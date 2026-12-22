@@ -25,7 +25,7 @@ from core.ingest.leapp import LeappImporter, looks_like_leapp_zip
 from core.ingest.pick import report_importer
 from core.ingest.ufdr import UfdrImporter
 from eval.synthetic.leapp import Lava
-from eval.validation import dump_lava
+from eval.validation import dump_lava, leapp_rules
 
 OWNER = "+19195550100"
 ALICE = "+19195550111"
@@ -315,7 +315,7 @@ def test_refuses_another_leapp_tool(tmp_path: Path) -> None:
 def test_times_are_leapp_utc_epochs_kept_raw() -> None:
     ts = leapp._time(1706799845)
     assert ts.utc is not None and ts.utc.isoformat() == "2024-02-01T15:04:05+00:00"
-    assert ts.offset_min == 0 and ts.raw == "1706799845 (LEAPP UTC epoch)"
+    assert ts.offset_min == 0 and ts.raw == "1706799845"
     bad = leapp._time("not a time")
     assert bad.utc is None and bad.raw == "not a time"
     assert leapp._time("").utc is None
@@ -3406,3 +3406,161 @@ def test_a_copy_set_aside_leaves_no_service_or_call_kind_row(tmp_path: Path) -> 
     for table in ("message_services", "call_kinds"):
         assert side(conn, table) == side(want, table) and side(want, table)
     assert _stored(conn) == _stored(want)
+
+
+# ---------------------------------------------------------------- 0.4.3
+
+
+def _texts(rows: list[tuple[str, dict[str, str]]]) -> Lava:
+    lv = Lava(leapp="ALEAPP")
+    for key, row in rows:
+        lv.add(key, **{"Date": "2024-02-01T15:04:05Z", "Thread ID": "1", **row})
+    return lv
+
+
+def _import_of(tmp_path: Path, lv: Lava) -> tuple[sqlite3.Connection, coverage.Summary]:
+    path = lv.write_zip(tmp_path / "x.zip")
+    conn = _db()
+    LeappImporter(source_id="s").import_source(path, conn)
+    s = coverage.summary(conn, "s")
+    assert s is not None
+    return conn, s
+
+
+def _sms(mid: str, body: str, **row: str) -> tuple[str, dict[str, str]]:
+    return "get_sms_mms", {"MSG ID": mid, "Type": "Received", "Address": ALICE, "Body": body, **row}
+
+
+def _mms_part(mid: str, body: str | None, **row: str) -> tuple[str, dict[str, str]]:
+    cols = {"MSG ID": mid, "Direction": "Received", "From Address": ALICE, **row}
+    return "get_sms_mms_mms", {**cols, "Body": body} if body is not None else cols
+
+
+def _listed_as(s: coverage.Summary, code: str) -> list[str]:
+    return sorted(loc for i in s.items if i.code == code for loc in i.locators)
+
+
+def test_the_raw_time_is_leapps_cell_with_nothing_added(tmp_path: Path) -> None:
+    conn, _s = _import_of(tmp_path, _texts([_sms("1", "hi")]))
+    assert conn.execute("SELECT ts_raw, ts_utc, ts_offset_min FROM messages").fetchone() == (
+        "1706799845", "2024-02-01T15:04:05Z", 0
+    )  # fmt: skip
+
+
+def test_a_bare_epoch_is_named_beside_the_value_wherever_it_is_shown(tmp_path: Path) -> None:
+    from core.enrich.local_time import epoch_note
+    from core.report.html import record_line
+    from core.report.restore import context_table
+    from core.restore.view import message_lines
+
+    utc = datetime(2024, 2, 1, 15, 4, 5, tzinfo=UTC)
+    note = " (UTC epoch seconds)"
+    assert epoch_note("1706799845", utc) == epoch_note("1706799845.5", utc) == note
+    # another number, a printed time, an old case's value, no time: nothing is claimed of it
+    for raw in ("1706799800", "2/1/2024 3:04:05 PM(UTC+0)", "1706799845 (LEAPP UTC epoch)", None):
+        assert epoch_note(raw, utc) == ""
+    assert epoch_note("1706799845", None) == epoch_note("1706799845", "not a time") == ""
+
+    conn, _s = _import_of(tmp_path, _android())
+    (mid,) = conn.execute("SELECT id FROM messages WHERE ts_raw IS NOT NULL").fetchone()
+    (cid,) = conn.execute("SELECT id FROM calls WHERE ts_raw IS NOT NULL").fetchone()
+    for rid in (mid, cid):
+        shown = record_line(conn, rid)
+        assert re.search(r"as printed .*\d{10}</span> \(UTC epoch seconds\)", shown)
+    (line,) = message_lines(conn, [mid], None)
+    assert line.raw_note == note
+    # a time in year 1, which some tools write for "no date", is shown like any other
+    conn, _s = _import_of(tmp_path, _texts([_sms("1", "hi", Date="0001-01-01T00:00:00Z")]))
+    (rid,) = conn.execute("SELECT id FROM messages").fetchone()
+    lines = message_lines(conn, [rid], None)
+    assert [ln.raw_note for ln in lines] == [note]
+    assert "-62135596800</span> (UTC epoch seconds)" in context_table(lines)
+    # and a stored time no one can read never stops the line
+    conn.execute("UPDATE messages SET ts_utc = 'not a time'")
+    assert "UTC not a time, as printed" in record_line(conn, rid)
+
+
+def test_a_text_keeps_the_spaces_at_its_ends(tmp_path: Path) -> None:
+    parts = [_mms_part("2", b) for b in (" look ", "  ", "here  ")]
+    lv = _texts([_sms("1", " sms "), *parts])
+    for body, t in (("yes ", "2024-02-03T10:00:00Z"), (" look \nhere  ", "2024-02-01T15:04:05Z")):
+        lv.add("get_googleMessages", **{
+            "Message Timestamp": t, "Direction": "Incoming", "Message Sender": ALICE,
+            "Conversation ID": "1", "Message": body, "Message Type": "text/plain",
+        })  # fmt: skip
+    conn, _s = _import_of(tmp_path, lv)
+    bodies = [b for (b,) in conn.execute("SELECT body FROM messages ORDER BY locator")]
+    # Google Messages' copy of the MMS is still found and set aside
+    assert bodies == ["yes ", " sms ", " look \nhere  "]
+
+
+def _refused(tmp_path: Path, lv: Lava, table: str, mid: str) -> None:
+    """Refused in plain words, with nothing stored."""
+    path = lv.write_zip(tmp_path / "phone.zip")
+    conn = _db()
+    said = rf"^phone\.zip was not imported: its table {table} gives message id {mid} to more than"
+    with pytest.raises(ValueError, match=rf"{said} one message, .* on one user's data"):
+        LeappImporter(source_id="s").import_source(path, conn)
+    for t in ("sources", "messages", "calls", "contacts"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone() == (0,)  # noqa: S608
+
+
+@pytest.mark.parametrize("second", ["two", "one"])
+def test_an_sms_id_naming_two_messages_is_refused_in_plain_words(
+    tmp_path: Path, second: str
+) -> None:
+    """The import used to stop with "UNIQUE constraint failed: messages.id"."""
+    lv = _texts([_sms("5", "one"), _sms("6", "x"), _sms("5", second)])
+    _refused(tmp_path, lv, "SMS Messages", "5")
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"From Address": "+19195550122"}, {"To Address": "+19195550122"}, {"Thread ID": "2"},
+     {"Direction": "Sent"}, {"Date": "2024-02-01T15:09:00Z"}],
+)  # fmt: skip
+def test_an_mms_id_naming_two_messages_is_refused(tmp_path: Path, other: dict[str, str]) -> None:
+    """The second person's words used to be stored as the first person's."""
+    rows = [_sms("5", "x"), _mms_part("7", "a", Cc="A, B"), _mms_part("7", "b", Cc="B, A")]
+    conn, _s = _import_of(tmp_path, _texts(rows))
+    assert ("a\nb",) in conn.execute("SELECT body FROM messages").fetchall()
+    _refused(tmp_path, _texts([*rows, _mms_part("7", "c", **other)]), "MMS Messages", "7")
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"Message Timestamp": 1706800020}, {"Message": "a different text"}, {"From Me": "0"},
+     {"Sender": ALICE}],
+)  # fmt: skip
+def test_an_ios_id_naming_two_messages_is_refused(tmp_path: Path, other: dict[str, object]) -> None:
+    lv = _ios()
+    lv.tables["sms"][2].update(other)  # the second of message 12's two rows
+    _refused(tmp_path, lv, ".*", "12")
+
+
+def test_a_message_table_that_is_not_read_refuses_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import eval.synthetic.leapp as synth
+
+    kept = tuple(h for h in synth.HEADERS["get_sms_mms_mms"] if h != "Body")
+    monkeypatch.setitem(synth.HEADERS, "get_sms_mms_mms", kept)
+    lv = _texts([_sms("5", "x")])
+    for frm in (ALICE, "+19195550122"):
+        lv.add("get_sms_mms_mms", **{"MSG ID": "7", "Direction": "Received", "From Address": frm})
+    conn, _s = _import_of(tmp_path, lv)
+    assert conn.execute("SELECT body FROM messages").fetchall() == [("x",)]
+
+
+def test_the_import_checks_rules_name_and_read_them_the_same_way(tmp_path: Path) -> None:
+    lv = _texts([_sms("5", " one "), _sms("6", "two"), _mms_part("7", " a "), _mms_part("7", "b ")])
+    conn, _s = _import_of(tmp_path, lv)
+    want = {
+        loc: (m["text"], m["ts_raw"])
+        for key, read in (("get_sms_mms", leapp_rules.android_sms),
+                          ("get_sms_mms_mms", leapp_rules.android_mms))
+        for loc, m in read(key, [(n, {**r, "Date": 1706799845})
+                                 for n, r in enumerate(lv.tables[key], 1)])
+    }  # fmt: skip
+    got = conn.execute("SELECT locator, body, ts_raw FROM messages")
+    assert {loc: (b, raw) for loc, b, raw in got} == want

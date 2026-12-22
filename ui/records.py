@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
 from core.contracts import ProvenanceTier
-from core.enrich.local_time import format_local, parse_utc
+from core.enrich.local_time import epoch_note, format_local, parse_utc
 from core.enrich.records import get_record
 from core.ingest import forwarded
 from core.report.fmt import e, q
@@ -400,6 +400,7 @@ def _own_line(conn: sqlite3.Connection, record_id: str, sources: Sources) -> Lin
         utc=utc,
         local=local,
         raw=ts_raw,
+        raw_note=epoch_note(ts_raw, ts_utc),
         body=body,
         tier=ProvenanceTier.OBSERVED,
     )
