@@ -13,8 +13,8 @@ or is only reported in a changelog entry or project record, it says so.
   schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0, assumption filler 20 (21 since #311, re-read at `2063484`; 22 since #354, re-read at `aed8800`; 23 since #312, re-read at `fd4bb2a`; 24 since #332, re-read at `4125399`; 25 since #303, re-read at `7192e65`; 26 since #304, re-read at `8d25ce0`), retriever 0.3.0,
   alternatives 1.1.0 (1.2.0 since #323, re-read at `418c014`) and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; 1.5.0 since #304, re-read at `8d25ce0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
-  re-read at `38a4eb3`), weekday 1.1.1; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
-  since #323, re-read at `418c014`, same_account 1.0.2; affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`). The 2026-12-17
+  re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and
+  weekday 1.2.0 since #323, re-read at `418c014`), and affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`. The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
@@ -858,10 +858,13 @@ PRs, never merged.
    owner-only plain file; a key is sealed under the case key only when the expert picks Only this case
    (#302); a case on Fast needs no local
    model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
-   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; a sentence's last line in capitals after an abbreviation stays in its
-   paragraph only when it is one word: after Mr., Mrs., Ms., Mx. or vs. a name, and after p.m.
-   or another abbreviation a word that is not a heading word, below a full line; two or more
-   words in capitals, such as "EASTERN TIME.", are still cut, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; a sentence's last line in capitals ending in a full stop stays in its
+   paragraph only when it is one word that is not on the reader's list of heading words or a
+   heading's number or letter: after Mr., Mrs., Ms., Mx. or vs. (with any single-letter
+   initials), or after p.m. or another abbreviation below a full line, a layout estimate; the
+   reader cannot tell a name from a heading, so a one-word heading not on its list that ends in a
+   full stop joins the paragraph above there; two or more words in capitals, such as "EASTERN
+   TIME.", are still cut, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
    unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
