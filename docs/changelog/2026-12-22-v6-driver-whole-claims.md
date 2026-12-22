@@ -5,7 +5,7 @@
   records any claim read in part as `cut_paragraphs` in run.json, because v6's go/no-go needs none.
   Before, a page break between two sentences could leave the rest of a claim in a paragraph of its
   own, which the filler does not read. This happened to one of v5's 150 claims.
-- Where: PR #363
+- Where: main (#363, merged 2026-12-22)
 - Verified: `tests/test_validation_run.py` (synthetic data). With the new layout none of v5's claims
   (development data) crosses a page, and 0 of 2,400 random synthetic claims are split.
 - Open: this steps around a real limit, it does not fix it: in a real affidavit, a page break
