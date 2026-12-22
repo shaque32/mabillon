@@ -17,6 +17,7 @@ from core.audit.checks._common import (
     CaseData,
     channel_maybe,
     channel_ok,
+    form_accounts,
     incomplete,
     involves_all,
     local_str,
@@ -43,7 +44,11 @@ class WeekdayCheck(TemplateCheck):
     # service channel is matched as `channel_ok` reads it from contracts 0.10.0 (Grok on #289).
     # 1.1.1: a pass needs a message certain to be on the channel; one that only may be never
     # makes it pass alone (Grok round 2 on #289).
-    version = "1.1.1"
+    # 1.2.0: a copy on an account that may write a party's number in another spelling or form
+    # may be the message meant (`form_accounts`); no two spellings are read as one party's. A
+    # row whose recipient writes the sender's number in another spelling keeps no receiver
+    # (`_sides`, import check 2026-12-16 F1).
+    version = "1.2.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -98,12 +103,17 @@ class WeekdayCheck(TemplateCheck):
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
         ]
+        # a copy on an account that may write a party's number in another spelling or form
+        # may be the message meant (Claude review on #323)
+        forms = form_accounts(data, found, party_ids)
+        unplaced += [r.id for r in rows if r.accounts & forms and r.id not in unplaced]
         if unplaced:
             # A LEAPP chat names a sender only: such a message may be the one meant, on
             # another day.
             return inconclusive(
-                f"{len(unplaced)} messages with the words name no sender or no receiver, so one"
-                f" may be the message meant: {', '.join(unplaced)}",
+                f"{len(unplaced)} messages with the words name no sender or no receiver, or a"
+                " spelling of a party's number the checks do not read as the same number, so"
+                f" one may be the message meant: {', '.join(unplaced)}",
                 tuple(unplaced),
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]

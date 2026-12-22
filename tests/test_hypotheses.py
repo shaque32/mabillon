@@ -1525,3 +1525,39 @@ def test_each_claims_leads_carry_no_repeated_page_id():
     fit = explain.Fit("msg:x", "item1", "L", "hi", "Mar 1", "Note.")
     alt = Alternative("other_user", "authorship", "t", "s", (fit,), 1, "", ())
     assert " id=" not in alternatives_html([alt, alt]).replace("<span id=", "")
+
+
+def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
+    """The number-forms phone (tests/checks/test_number_forms.py): Y is confirmed on
+    "+19195550102" and the phone holds one message with "9195550102", moved to 02:00 UTC on
+    April 10, late April 9 in New York. "At most 0 messages, April 1 to 9" between the owner
+    and Y. The checks read no two spellings as one (#323 drops the fold for v6), so the
+    day-boundary search does not take the message as Y's, as on main."""
+    from core.audit.assumptions import instantiate
+    from tests.checks.helpers import window
+    from tests.checks.test_number_forms import OWNER, Y, build
+
+    conn = build("Native Messages", ident)
+    conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:p1'", (zone,))
+    conn.execute("UPDATE messages SET ts_utc = '2026-04-10T02:00:00Z' WHERE id = 'm:apr5'")
+    count = instantiate(
+        "CT",
+        "message_count",
+        {
+            "person_ids": [OWNER, Y],
+            "device_ids": ["dev:p1"],
+            "expected_count": 0,
+            "count_op": "le",
+            "window": window(datetime(2026, 4, 1), datetime(2026, 4, 10), "April 1 to 9"),
+        },
+    )
+    alt = explain._day_boundary(explain.load(conn), [count])
+    return [f.record_id for f in alt.fits] if alt else []
+
+
+def test_day_boundary_reads_no_other_spelling_as_the_party():
+    # explain 1.2.0 (#323) is for the receiver guard (`_sides`), not a fold
+    assert explain.VERSION == "1.2.0"
+    assert _late_spelling("America/New_York") == []
+    assert _late_spelling("America/Mexico_City") == []
+    assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == []
