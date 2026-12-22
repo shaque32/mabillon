@@ -858,14 +858,10 @@ PRs, never merged.
    owner-only plain file; a key is sealed under the case key only when the expert picks Only this case
    (#302); a case on Fast needs no local
    model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
-   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; when the line above ends in an abbreviation, a sentence's last line in
-   capitals stays in its paragraph only when it is one word that is not on the reader's list of
-   heading words or a heading's number or letter: after Mr., Mrs., Ms., Mx. or vs. (with any
-   single-letter initials), or after p.m. or another abbreviation below a full line, a layout
-   estimate; the reader cannot tell a name from a heading, so a one-word heading not on its list
-   joins the paragraph above there, and two or more words in capitals after an abbreviation, such
-   as "EASTERN TIME.", are still cut;
-   other line endings are read as in govdoc-pdf/4, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; #365 changes how a sentence's last line in capitals is read after an
+   abbreviation on the reader's own lists, as its changelog entry sets out: a one-word heading
+   that is not on the reader's list of heading words can join the paragraph above, and a last
+   line of two or more words, such as "EASTERN TIME." after "p.m.", can still be cut); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
    unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
