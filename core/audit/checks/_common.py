@@ -412,11 +412,20 @@ def _tens(digits: str, *, exchange: bool = True) -> set[str]:
 # a number at the start of an identifier, after an optional "tel:" or "sip:" and an optional
 # international prefix ("+", "00", "011"): the prefix and the number-like characters after it
 _NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
+# a number written alone: digits, spaces, dots and dashes, and one group in parentheses before
+# its last digits ("010 1234 5678", "(030) 1234567", "+43 (1) 234567"); never "9195550102 (2)",
+# a contact's second entry (Claude duet on a56885a)
+_ALONE_RE = re.compile(r"\+?[\d .\-]*(?:\(\d+\)[\d .\-]*)?\d")
+_LONGEST_NUMBER = 15  # digits in the longest international number (ITU-T E.164)
+# a whole North American number in its own groups, then more ("919 555 0102 4", an extension)
+_NANP_THEN_MORE_RE = re.compile(
+    r"\+?(?:1[ .\-]*)?\(?[2-9]\d\d\)?[ .\-]*[2-9]\d\d[ .\-]*\d{4}[ .\-]+\d"
+)
 
 
 def _international_digits(acc: Account) -> str | None:
     """The digits of a number with another country's code than 1, written at the start of the
-    identifier: more than ten digits after "+", "00" or "011" ("+44 7700 900100", "0049 151
+    identifier: ten digits or more after "+", "00" or "011" ("+44 7700 900100", "0049 151
     23456700"), or more than ten digits alone ("447700900100", the WhatsApp id
     "447700900100@s.whatsapp.net"); a "1" then more than ten digits, written alone, is no North
     American number either. None for any other identifier."""
@@ -424,13 +433,16 @@ def _international_digits(acc: Account) -> str | None:
     m = _NUMBER_HEAD_RE.match(head)
     if m is None:
         return None
-    plain = m.end() == len(head) and re.fullmatch(r"\d+", m.group(2)) is not None
-    if m.group(1) is None and not plain:
-        return None  # with no prefix, digits alone ("9195550102 (2)" is a contact's second entry)
+    plain = _ALONE_RE.fullmatch(head) is not None or m.end() == len(head) and m.group(2).isdigit()
+    if _NANP_THEN_MORE_RE.match(head) or (m.group(1) is None and not plain):
+        return None
     digits = _ascii_digits(m.group(2))
+    if len(digits) > _LONGEST_NUMBER and not m.group(2).isdigit():
+        return None  # two numbers in one field ("555-0102 2125550188")
     if digits.startswith("1"):
         return digits if plain and len(digits) > 11 else None
-    return digits if len(digits) > 10 else None
+    # after a prefix, ten digits are a whole number too ("+6591234567;ext=4")
+    return digits if len(digits) > 10 or (m.group(1) and len(digits) == 10) else None
 
 
 def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
@@ -460,13 +472,15 @@ def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
             d
             for i in range(len(groups))
             for j in range(i + 1, len(groups) + 1)
-            if len(d := "".join(groups[i:j])) == _LOCAL_DIGITS and d[0] in _AREA_OR_EXCHANGE
+            if len(digits) > 10  # ten digits are the one number ("69 516 81 536")
+            and len(d := "".join(groups[i:j])) == _LOCAL_DIGITS
+            and d[0] in _AREA_OR_EXCHANGE
         }
         return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens} | chunks
-    if re.fullmatch(r"\+?\d+", shown.strip().split("@")[0]) and len(digits) >= _LOCAL_DIGITS:
-        # digits alone, seven to ten of them: the local number is the last seven, not every
-        # run (neighbours "83454182" and "83454181" share "8345418": validation overseer,
-        # neighbour numbers probe on eddd24f)
+    if _ALONE_RE.fullmatch(shown.strip().split("@")[0]) and len(digits) >= _LOCAL_DIGITS:
+        # a number written alone, seven to ten digits: the local number is the last seven, not
+        # every run (neighbours "83454182" and "83454181" share "8345418": validation overseer,
+        # neighbour numbers probe on eddd24f; "8345 4182", "+43 1 234567": duet on a56885a)
         return digits, set(), {digits[-_LOCAL_DIGITS:]}
     span = range(len(digits) - _LOCAL_DIGITS + 1)
     return (
@@ -510,10 +524,15 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
             out.add(a.id)
             continue
         theirs = {intl[-10:]} if (intl := _international_digits(a)) else _tens(d)
+        their_locals = {t[-_LOCAL_DIGITS:] for t in theirs} | (
+            {d} if len(d) == _LOCAL_DIGITS else set()
+        )
         if any(
             any(t in d for t in tens)
             or any(x in d for x in locals_)
             or any(t in digits or t[-_LOCAL_DIGITS:] in locals_ for t in theirs)
+            # a party's local number with more after it ("555-0102 4") has no ten of its own
+            or (not tens and any(x in digits for x in their_locals))
             for digits, tens, locals_ in parties
         ):
             out.add(a.id)

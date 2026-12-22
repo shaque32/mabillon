@@ -353,6 +353,19 @@ NEIGHBOURS = [
     ("+447700900100", "+447700900101", None),
     ("+4915123456700", "+4915123456789", "Europe/Berlin"),
     ("+4915123456700", "+4915123456789", None),
+    # written with spaces or dashes, and short numbers (Claude duet on a56885a)
+    ("+43 1 234567", "+43 1 234568", "Europe/Vienna"),
+    ("+431234567", "+431234568", "Europe/Vienna"),
+    ("8345 4182", "8345 4181", "Asia/Singapore"),
+    ("8345-4182", "8345-4181", None),
+    ("030 1234567", "030 1234568", "Europe/Berlin"),
+    ("06 1234 5678", "06 1234 5679", "Europe/Rome"),
+    ("0412 345 678", "0412 345 679", "Australia/Sydney"),
+    ("44 7700 900100", "44 7700 900101", "Europe/London"),
+    ("69 516 81 536", "69 516 81 531", "Europe/Berlin"),
+    ("(030) 1234567", "(030) 1234568", "Europe/Berlin"),
+    ("+43 (1) 234567", "+43 (1) 234568", None),
+    ("(02) 9374 4000", "(02) 9374 4001", "Australia/Sydney"),
 ]
 
 
@@ -462,6 +475,11 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("+19195550101", "+19195550101;ext=4"),
         ("+19195550101", "9195550101p4"),
         ("+19195550101", "19195550101@s.whatsapp.net"),
+        ("+861012345678", "010 1234 5678"),
+        ("+861012345678", "01012345678"),
+        ("+6591234567", "+6591234567;ext=4"),
+        ("+19195550101", "919 555 0101 4"),
+        ("+19195550101", "1-919-555-0101-4"),
     ]
     apart = [
         ("+447700900100", "+447700900101"),
@@ -469,6 +487,11 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("447700900100", "447700900101"),
         ("+4915123456700", "+4915123456789"),
         ("+447700900100", "+19195550101"),
+        ("+43 1 234567", "+43 1 234568"),
+        # named limit (changelog Open): a national spelling that shares fewer than ten digits
+        ("+390612345678", "06 1234 5678"),
+        ("+61412345678", "0412 345 678"),
+        ("+6591234567", "9123 4567"),
     ]
     for want, pairs in ((True, same), (False, apart)):
         for a, b in pairs:
@@ -484,6 +507,14 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("+4915112345679", ["015112345679", "004915112345679"], ["+4915112345678"]),
         ("83454181", ["+83454181"], ["83454182"]),
         ("+997362208", ["997362208"], ["+997362204"]),
+        ("+43 1 234567", ["01 234567", "+431234567"], ["+43 1 234568"]),
+        ("8345 4182", ["+65 8345 4182", "83454182"], ["8345 4181"]),
+        ("(030) 1234567", ["+49 30 1234567", "0301234567"], ["(030) 1234568"]),
+        # a North American number with more after it, in groups, keeps every reading
+        ("919 555 0102 4", ["+19195550102", "555-0102"], ["+19195550103"]),
+        ("+19195550102", ["919 555 0102 4", "(919) 555-0102 4", "1-919-555-0102-4"], []),
+        ("555-0102 4", ["+19195550102", "5550102"], ["+19195550103"]),
+        ("555-0102 2125550188", ["+19195550102", "+12125550188"], ["+19195550103"]),
     ],
 )
 def test_the_hold_reads_a_neighbour_as_another_number(
@@ -508,3 +539,31 @@ def test_the_hold_reads_a_neighbour_as_another_number(
     forms = other_forms(CaseData(conn), {key("Native Messages", party)})
     got = {ident for i, ident in enumerate(ids) if f"a:{i}" in forms}
     assert got == set(held), got
+
+
+@pytest.mark.parametrize("direction", ["outgoing", "incoming", "missed"])
+def test_a_call_between_a_line_abroad_and_its_spaced_spelling_holds(direction: str) -> None:
+    # Claude duet on a56885a: "010 1234 5678" is the phone's own line "+861012345678" written
+    # nationally with spaces, so the row names one line twice and decides nothing (on main the
+    # caller and absence FAIL and "exactly 1" PASSES over it)
+    conn = _neighbours("call", direction, "+861012345678", "010 1234 5678", "Asia/Shanghai")
+    april = window(D(2026, 4, 1), D(2026, 4, 10), "April 1 to 9", tz="Asia/Shanghai")
+    sides = {"person_ids": [OWNER], "account_ids": [INTL_THEM], "window": april}
+    got = {
+        "absence": check(conn, "no_contact", channels=["call"], **sides),
+        "exactly 1": check(
+            conn,
+            "message_count",
+            expected_count=1,
+            count_op="eq",
+            channels=["call"],
+            device_ids=["d1"],
+            **sides,
+        ),  # fmt: skip
+        "caller": check(
+            conn, "caller", channels=["call"], sent_by=[OWNER], device_ids=["d1"], **sides
+        ),
+    }
+    assert {k: r.outcome for k, r in got.items()} == dict.fromkeys(
+        got, CheckOutcome.INCONCLUSIVE
+    ), {k: r.detail for k, r in got.items()}

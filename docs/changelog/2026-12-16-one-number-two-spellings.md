@@ -32,14 +32,18 @@
     that may be the sender's line in another spelling is set aside; the sender and the other
     recipients read as on main (Claude duet on 60b09be, finding 2; overseer on 43fa6ee).
   - **A number abroad is read by its national number** (`_party_numbers`, so both the hold
-    and `may_be_same_line`). More than ten digits with another country's code than 1, after
-    "+", "00" or "011", or written alone (a WhatsApp id too), give only their last ten digits
-    and last seven: a run across the country code is no number, so neighbours such as
+    and `may_be_same_line`). A number with another country's code than 1 (ten digits or more
+    after "+", "00" or "011"; more than ten written alone, a WhatsApp id too) gives only its
+    last ten digits and last seven: a run across the country code is no number, so neighbours such as
     "+447700900100" and "+447700900101" are two lines, while "+447700900101",
     "07700900101" and "00447700900101" still hold each other; a "1" and more than ten digits
     written alone is read the same way. Digits alone, seven to ten of them, give their last
-    seven as the local number, not every run ("83454182" and "83454181"). Claude duet on
-    eddd24f; validation overseer's neighbour numbers probe.
+    seven as the local number, not every run ("83454182" and "83454181"). "Written alone"
+    allows spaces, dots, dashes and one group in parentheses before the last digits
+    ("8345 4182", "+43 1 234567", "(030) 1234567"), so "01 234567" holds "+43 1 234567" and a
+    call from "+861012345678" to "010 1234 5678" names one line twice. A North American number
+    in its groups with more after it ("919 555 0102 4") and two numbers in one field keep
+    every reading. Claude duets on eddd24f and a56885a; validation overseer's neighbour probe.
   - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
     number, read by digit runs both ways as the hold reads them, not tied to different people
@@ -131,8 +135,15 @@
     and "00" spellings of a number abroad and no longer its neighbours. Overseer
     probe_neighbour_numbers + neighbour_split (152,064 cells, 14 named pairs and 80 generated):
     ordinary rows between two different lines held 0 and decided otherwise 0 (eddd24f: 3,252
-    held); spelled-row block still held (1,440, info). The rounds below tested the fold as it
-    stood then.
+    held); spelled-row block still held (1,440, info). Every pair there is digits only: the
+    duet on a56885a found 2,079 held cells on neighbours written with spaces or dashes, and
+    national spellings with spaces not held. The overseer's probes, rewritten with separators,
+    now read: neighbours held 0 and decided otherwise 0 (225,280 cells); 14 countries'
+    spellings not held 0 of 41,816, and 0 of 7,552 when the linked number has spaces;
+    compare_to_main 0 decided otherwise on every probe; no hold lost against a56885a in the
+    sweep, group and doubled rows; replay 0 moves, 0 false. Twelve more neighbour pairs
+    (Vienna, Singapore, Berlin, Rome, Sydney, London; spaces, dashes, parentheses) now give
+    main's outcomes; 15 tests fail on a56885a. The rounds below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -245,12 +256,17 @@
     28 held cells failed). Pinned by a test; post-v6 list.
   - The hold is loose on purpose: on real phones it may hold a check open over a different
     number that shares a ten-digit run or the last seven digits.
-  - A number abroad is read by its last ten digits: a national spelling of ten digits or
-    fewer that is not those ten ("0412 345 678" for "+61412345678") is not read as that line
-    for `_sides` (a row between the two reads as on main; the hold still finds it by its last
-    seven), and a number abroad with a suffix after it ("+44 7700 900100 (2)") reads wrong.
-    An identifier with words before the number ("Ex 447700900100") is still read by every
-    run. Post-v6.
+  - Named limit, the seven-digit limit's twin: a row between a line abroad and a national
+    spelling of it that shares fewer than ten digits with it reads as on main, so it can
+    decide ("06 1234 5678" for "+390612345678", "0412 345 678" for "+61412345678",
+    "01 234567" for "+431234567", "9123 4567" for "+6591234567"). Matching a line on fewer
+    than ten digits makes wrong FAILs. The hold does find those spellings, by their last
+    seven digits. Pinned by a test; post-v6 list.
+  - A number abroad with a suffix after it ("+44 7700 900100 (2)") reads wrong, and one
+    written with a slash ("030/1234567") is read by every run, so its neighbour may hold. So
+    may the neighbour of a number abroad grouped like a North American number and an extension
+    ("974 466 5056 232"). An identifier with words before the number ("Ex 447700900100") is
+    still read by every run. Post-v6.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
     are read as numbers by the receiver rule.
   - The importer-side cure is to store one account per number (ingestion thread).
