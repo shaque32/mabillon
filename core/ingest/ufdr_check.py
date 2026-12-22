@@ -52,7 +52,9 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.5.0: the sides table (docs/ingest/sides.md): a message or call whose statements about its
 # sides disagree is checked as direction unknown with no side; parties with no role are placed
 # by the owner's mark.
-CHECK_VERSION = "0.5.0"
+# 0.6.0: the message service a Type states and the call kind VideoCall, Type and Status state,
+# read apart from the importer (package_service, package_call_kind).
+CHECK_VERSION = "0.6.0"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -245,6 +247,7 @@ class MessageRec:
     # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
     # importer's _kind reads it)
     kind: str = ""
+    service: str | None = None  # the message service its Type states (package_service)
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -293,6 +296,7 @@ class CallRec:
     sender_ident: str | None = None
     recipient_ident: str | None = None
     app: str | None = None  # its Source as written
+    video: str | None = None  # its VideoCall as written
 
 
 @dataclass
@@ -732,6 +736,7 @@ class Tally:
             kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
             .strip()
             .lower(),
+            service=package_service(_text(f.fields.get("type"))),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)
@@ -806,6 +811,7 @@ class Tally:
             sender_ident=frm[0][0] if frm else None,
             recipient_ident=to[0][0] if to else None,
             app=_text(f.fields.get("source")),
+            video=_text(f.fields.get("videocall")),
         )
 
     # driving -------------------------------------------------------------
@@ -853,7 +859,7 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             _first_raw(f.fields, ("source",)),
             _first_raw(f.fields, CALL_TS),
             _first_raw(f.fields, ("duration",)),
-            tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status")),
+            tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status", "videocall")),
             # each side in the order written: the mapper takes the first party on each
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("from", [])),
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("to", [])),
@@ -1362,6 +1368,7 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and app == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x, k)
+        and (x.service is None or k.service is None or x.service == k.service)
         # an app's own message number, or a match with no id on one side (by its words, as the
         # import's text key), holds only within one conversation (Claude review on #297)
         and (
@@ -1389,6 +1396,7 @@ def _said(x: MessageRec) -> tuple[object, ...]:
         x.body_written,
         x.ts_raw,
         x.meta_written,
+        x.service,
         x.parties_written,
         x.state,
         x.att_written,
@@ -1566,6 +1574,43 @@ def sides_disagree(t: Tally, x: MessageRec) -> bool:
     return stated == "incoming" and owner == "yes" and not x.recipient_owner
 
 
+def package_service(kind: str | None) -> str | None:
+    """The message service a message's Type names: iMessage, SMS, MMS or RCS, however it is
+    spaced or cased; None for any other Type (AppMessage, a content kind) or none."""
+    word = re.sub(r"[\s_\-]+", "", kind or "").lower()
+    return word if word in ("imessage", "sms", "mms", "rcs") else None
+
+
+def package_call_kind(x: CallRec) -> str | None:
+    """What a call record says it was: a voicemail (its Type or Status says so and no column
+    names a direction), else a video call or not (VideoCall, or a Type or Direction naming
+    voice or video). None when nothing says, when the record says two things, or when VideoCall
+    False sits on a call the package ties to no app ('Unspecified App Call')."""
+    type_, status = x.answered
+    words = [re.sub(r"[\s_\-]+", "", v or "").lower() for v in (x.direction, type_, status)]
+    said = set()
+    for w in words[:2]:
+        if w in ("video", "videocall", "facetimevideo"):
+            said.add("video")
+        elif w in ("voice", "voicecall", "audio", "audiocall", "facetimeaudio"):
+            said.add("voice")
+    video = (x.video or "").strip().lower()
+    if video in ("true", "yes"):
+        said.add("video")
+    elif video in ("false", "no") and (x.app or "").strip().lower() != "unspecified app call":
+        said.add("voice")
+    if "voicemail" in words:
+        directed = any(
+            (v or "").split()[:1] and (v or "").split()[0].lower() in _DIRECTED
+            for v in (x.direction, type_, status)
+        )
+        return None if directed or "video" in said else "voicemail"
+    return said.pop() if len(said) == 1 else None
+
+
+_DIRECTED = {"incoming", "received", "outgoing", "dialed", "dialled", "missed"}
+
+
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
     checks: list[Check] = []
 
@@ -1612,6 +1657,14 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     state = check("messages", "record_state", "deleted_state Intact or Deleted/Trash")
     att = check("messages", "attachments", "number of attachments with a name or a file")
     att_files = check("messages", "attachment_files_hashed", "attachment files in the package")
+    service = check("messages", "service", "Type naming iMessage, SMS, MMS or RCS, else none")
+    services = dict(
+        conn.execute(
+            "SELECT s.message_id, s.service FROM message_services s"
+            " JOIN messages m ON m.id = s.message_id WHERE m.source_id = ?",
+            (src,),
+        )
+    )
     db_msgs: set[str] = set()
     for mid, loc, b, raw, utc, flag, dirn, ident, _dev in rows:
         if ufdr.EMBEDDED_STEP in loc:
@@ -1624,6 +1677,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         if x is None:
             continue
         body.see(_digest(b) == x.body, loc)
+        service.see(services.get(mid) == x.service, loc)
         ts_raw.see(_same_raw(raw, x.ts_raw), loc)
         want = iso_utc(x.ts_raw)
         if want is not None:
@@ -1723,9 +1777,10 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     # calls -----------------------------------------------------------------
     crow = conn.execute(
         "SELECT c.locator, c.ts_raw, c.ts_utc, c.duration_s, c.direction, c.deleted_flag,"
-        " f.identifier, t.identifier FROM calls c"
+        " f.identifier, t.identifier, k.kind FROM calls c"
         " LEFT JOIN accounts f ON f.id = c.from_account_id"
-        " LEFT JOIN accounts t ON t.id = c.to_account_id WHERE c.source_id = ?",
+        " LEFT JOIN accounts t ON t.id = c.to_account_id"
+        " LEFT JOIN call_kinds k ON k.call_id = c.id WHERE c.source_id = ?",
         (src,),
     ).fetchall()
     c_raw = check("calls", "time_as_written", "time value kept exactly as written")
@@ -1741,13 +1796,19 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     c_from = check("calls", "caller", "stated caller's identifier (else name)")
     c_to = check("calls", "callee", "stated callee's identifier (else name)")
     c_state = check("calls", "record_state", "deleted_state Intact or Deleted/Trash")
+    c_kind = check(
+        "calls",
+        "kind",
+        "voicemail by Type or Status, else video or voice by VideoCall or Type, else none",
+    )
     db_calls: set[str] = set()
-    for loc, raw, utc, dur, dirn, flag, fid, tid in crow:
+    for loc, raw, utc, dur, dirn, flag, fid, tid, kind in crow:
         db_calls.add(loc)
         x = t.calls.get(loc)
         if x is None:
             continue
         c_raw.see(_same_raw(raw, x.ts_raw), loc)
+        c_kind.see(kind == package_call_kind(x), loc)
         want = iso_utc(x.ts_raw)
         if want is not None:
             c_utc.see(_same_utc(want, utc), loc)

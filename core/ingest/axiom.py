@@ -82,7 +82,9 @@ IMPORTER_NAME = "axiom"
 # disagree leave a call with no direction. 0.3.3: shared mapper (cellebrite 0.4.3): a chat
 # member with the sender's identifier is never a receiver. 0.3.4: shared mapper (cellebrite
 # 0.4.4): the sides table, docs/ingest/sides.md.
-IMPORTER_VERSION = "0.3.4"
+# 0.4.0: each message's service and each call's kind, where a field of the hit states it
+# (shared mapper, cellebrite 0.5.0).
+IMPORTER_VERSION = "0.4.0"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -254,9 +256,24 @@ _CHAT_FIELDS: dict[str, tuple[str, ...]] = {
 # Fields that alone do not make a hit a record: a forwarded flag (even "No") or an author with
 # no message text is metadata, so a hit holding only these is skipped as empty.
 _NOT_CONTENT = frozenset(
-    {"recovery", "forwarded", "forwarded_from", "quoted_from_id", "quoted_from_name"}
+    {
+        "recovery",
+        "forwarded",
+        "forwarded_from",
+        "quoted_from_id",
+        "quoted_from_name",
+        "service",
+        "kind",
+        "video_call",
+    }
 )
-_SMS_FIELDS = {**_CHAT_FIELDS, "type": ("type", "message type")}
+# 'Service' is an ASSUMED name for the message service of an SMS, MMS or iMessage hit; a 'Type'
+# that names one is read too (cellebrite_common.stated_service).
+_SMS_FIELDS = {
+    **_CHAT_FIELDS,
+    "type": ("type", "message type"),
+    "service": ("service", "message service"),
+}
 _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "partner_id": ("partner", "partners", "phone number", "number", "partner(s)"),
     "partner_name": ("partner name", "contact name", "name"),
@@ -266,6 +283,9 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "duration": ("call duration", "duration"),
     "direction": ("direction", "call direction", "call type", "type"),
     "status": ("call status", "status"),
+    # read only for the call's kind (voice, video), never its direction: ASSUMED names
+    "kind": ("call type", "type"),
+    "video_call": ("video call",),
     "deleted": ("deleted", "deleted state", "record status"),
     "recovery": ("recovery method",),
 }
@@ -878,6 +898,7 @@ class _Mapper:
                 "ts": get("ts"),
                 "direction": get("direction"),
                 "type": get("type"),
+                "service": get("service"),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
@@ -904,6 +925,8 @@ class _Mapper:
                 "direction": get("direction"),
                 "status": get("status"),
                 "deleted": get("deleted"),
+                "kind": get("kind"),
+                "video_call": get("video_call"),
             }
             raw = get("duration")
             if text(raw) is not None and _duration(raw) is None:

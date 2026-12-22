@@ -86,6 +86,16 @@ display name. A lone token with a dot, underscore or digit (an Instagram usernam
 separated by new lines, `;`, or `, ` when the next party starts with an identifier (so `Smith, John`
 stays one name).
 
+### Message service and call kind (importer 0.5.0)
+
+A message's service is stored when its `Type` cell reads `iMessage`, `SMS`, `MMS` or `RCS`, in any
+case or spacing. A call is a voicemail when a cell in its `Direction`, `Type` or `Status` column
+reads `Voicemail` and none names a direction; else voice or video when `Direction` or `Type` says so or
+a `Video call` column says yes or no. Columns that disagree store none and are listed
+(`service_columns_disagree`, `call_kind_columns_disagree`, attention). A sheet or table title
+(`SMS Messages`) is never read for either, and no stored value means the report did not say. The
+`Video call` column name is assumed from the UFDR field, not seen on a real Excel report.
+
 ### Times
 
 Accepted: `M/D/YYYY h:mm:ss AM(UTC-5)`, `DD/MM/YYYY HH:MM:SS(UTC+3)`, `DD.MM.YYYY`, ISO 8601 with

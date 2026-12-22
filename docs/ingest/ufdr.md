@@ -1,6 +1,6 @@
 # Cellebrite UFDR import (unverified)
 
-Importer: `core/ingest/ufdr.py` (`UfdrImporter`, importer `ufdr` 0.4.0). It implements
+Importer: `core/ingest/ufdr.py` (`UfdrImporter`, importer `ufdr` 0.5.0). It implements
 `EvidenceImporter` and writes the same canonical rows as the Excel and PDF importers, through
 the same record mapping in `core/ingest/cellebrite_common.py`, so retrieval, checks, rules, the
 review screen and the report work unchanged.
@@ -64,18 +64,42 @@ entities are ever read). Field names are matched case-insensitively.
 | Model type | Imported as | Fields read |
 |---|---|---|
 | `Chat` | thread + its messages (`Messages`, or any other field holding message models: none is left unread) | `Source` (app), `Id` (thread key), `Name` (title), `Participants` |
-| `InstantMessage` (in a chat, or on its own) | `messages`, `message_recipients`, `attachments` | `Source`, `From`, `To`, `Body`, `TimeStamp`, `Direction`, `Folder`, `Status`, `Attachments` |
-| `SMS`, `MMS` | `messages` in one thread per counterpart | `Source` (else `SMS`), `Parties` with `Role` From/To, `Folder` (Inbox, Sent), `Status`, `Body`, `TimeStamp`, `Attachments` |
-| `Call` | `calls` | `Source` (else `unknown`), `Type` (Incoming, Outgoing, Missed), `Direction`, `Status` (an incoming call whose `Type` or `Status` is Missed, Rejected, Declined or NotEstablished... is missed: Reader 7.48 writes these as Direction Incoming), `TimeStamp`, `Duration` (`[d.]hh:mm:ss[.fff]` or seconds; fractions dropped), `Parties` with `Role` |
+| `InstantMessage` (in a chat, or on its own) | `messages`, `message_recipients`, `attachments` | `Source`, `From`, `To`, `Body`, `TimeStamp`, `Direction`, `Folder`, `Status`, `Type` (the message service only, below), `Attachments` |
+| `SMS`, `MMS` | `messages` in one thread per counterpart | `Source` (else `SMS`), `Parties` with `Role` From/To, `Folder` (Inbox, Sent), `Status`, `Body`, `TimeStamp`, `Type` (the message service only), `Attachments` |
+| `Call` | `calls` | `Source` (else `unknown`), `Type` (Incoming, Outgoing, Missed), `Direction`, `Status` (an incoming call whose `Type` or `Status` is Missed, Rejected, Declined or NotEstablished... is missed: Reader 7.48 writes these as Direction Incoming), `TimeStamp`, `Duration` (`[d.]hh:mm:ss[.fff]` or seconds; fractions dropped), `VideoCall` (the call's kind, below), `Parties` with `Role` |
 | `Contact` | `contacts`, one row per entry | `Name`, `Entries` (each entry's `Value`) |
 | `UserAccount` | the phone's own `accounts` | `Source`, `Username` (else the first entry), `Name` |
 | `Party` | accounts | `Identifier`, `Name`, `IsPhoneOwner`, `Role` |
 | `Attachment` | `attachments` | `Filename`, `ContentType` (MIME type), a path to the file in the package (`attachment_extracted_path`, `LocalPath`, else the `Local Path` of the `taggedFiles` file its `file_id` names), a stated `SHA256` |
 
-A message's `Type` is not read for direction (it names the content kind), nor is an MMS
-`Subject`. Other field names are listed in coverage as fields Mabillon does not read.
+A message's `Type` is not read for direction, nor is an MMS `Subject` read at all. Other field names are listed in coverage as fields Mabillon does not read.
 Known types not imported yet (`Location`, `Email`, `WebBookmark`, ... see `NOT_IMPORTED_TYPES`)
 are listed with their counts; any other type is listed for review as not recognised.
+
+**Message service and call kind** (importer 0.5.0). Stored in the side tables `message_services`
+and `call_kinds`, with the value as written, only when a field of the record itself states it. The
+model's type (`SMS`, `MMS`), the app, the source and the record's shape are never read for one.
+
+- A message whose `Type` is `IMessage`, `Sms`, `Mms` or `RCS` (in any case or spacing) went by
+  that service. `AppMessage` (a chat app's) states none. Any other `Type` on the phone's own
+  messaging is stored as none and listed (`service_not_read`, attention).
+- A call is a voicemail when its `Type` or `Status` is `Voicemail` and no field names a direction,
+  as an Android call log's voicemail rows read. Beside a direction no kind is stored: it may be a
+  call sent to voicemail.
+- Else a call is video when `VideoCall` is True, voice when it is False, and either when its `Type`
+  or `Direction` says voice or video. `FaceTime`, `Cellular` and `VoIP` name a service or a network,
+  so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader writes it
+  on every such call (34 of 34 on the public iOS 15 phone). Fields that disagree store none and are
+  listed (`call_kind_columns_disagree`, attention).
+- No row means the package did not say. An Android phone's own calls carry no `VideoCall`, so they
+  have no kind. `Sms` is stored as SMS, but the checks count it toward a claim about SMS only as a
+  maybe, as they do iLEAPP's `SMS`.
+
+Measured 2026-12-22 on the three public packages (imported before and after this change): every
+message, call, recipient, thread, account and copy-held-twice list is unchanged, and 388 messages
+and 205 calls gained a service or kind. On Android 13, 72 texts with one recipient and no
+attachment are written `Mms`; they are stored as MMS, as the package states, though they may be RCS
+(a guess, not checked).
 
 **Messages held twice** (importer 0.4.0). The public Reader 7.48 packages hold many phone texts
 twice, outside RelatedModels: Android 13 writes Google Messages' copy of a message-store row
@@ -92,7 +116,8 @@ an e-mail address in any case; any other app's user id exactly as written), dire
 attachments (each by name, MIME type and the SHA-256 of its file; a message with an attachment
 that names no file and no name is never dropped), time within two seconds, and the same deleted state as written (an unknown state matches only an
 unknown one); neither may be forwarded, carry an embedded message, be carved or be decoded with
-less than high confidence, since the kept row would not show it. It is counted
+less than high confidence, since the kept row would not show it; and the two may not state
+different message services. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
 uncapped, with the locator of the message kept (`ufdr.held_twice`). What reading it added to
 the counters (direction, deleted state, no text, attachment files), the flag counts and lists,
@@ -125,11 +150,11 @@ the model holding it (its messages are not the chat's, its attachments and parti
 message's), and its models are not imported. Each copy of a message (also inside a copied chat,
 or inside a copy), call, contact or account is counted (`related_copies`, info) and matched to
 its holder: a copy must say what the record holding it says, in every field the record's mapper
-reads, as written (messages: model type, app, text, time, Direction, Folder and Status, each party with its
+reads, as written (messages: model type, app, text, time, Direction, Folder and Status, message service, each party with its
 side and IsPhoneOwner, parties with no sender or recipient role in order, deleted state,
 attachments by count and name, whether it is marked forwarded, and any embedded message (at
 every level); calls: app, time, duration, Direction,
-Type and Status, parties with each side in order, and deleted state; contacts: name and entries;
+Type, Status and VideoCall, parties with each side in order, and deleted state; contacts: name and entries;
 accounts: app, identifier and name; a copy from another source points at its own file, so paths
 and file ids are not compared), and a copied chat's
 messages are matched one to one to the holder chat's messages, so two messages with the same
@@ -239,7 +264,8 @@ read and where, tagged files, package files and how many were hashed, model coun
 the record states seen. Codes added: `format_unverified`, `carved`,
 `decoding_confidence_not_high`, `attachment_file_not_in_package`, `attachment_hash_differs`,
 `attachment_without_name`, `duration_unread`, `no_time`, `partial_extraction`,
-`rows_skipped_same_id_as_an_earlier_record`, `forwarded`,
+`rows_skipped_same_id_as_an_earlier_record`, `forwarded`, `service_not_read`,
+`service_columns_disagree`, `call_kind_columns_disagree`,
 `embedded_message_not_imported`, `related_copy_unmatched` (attention);
 `several_extractions`, `unknown_namespace`, `package_files`, `tagged_files`, `record_states`,
 `attachment_files_hashed`, `attachment_files_encrypted_not_hashed`, `chats_without_messages`,

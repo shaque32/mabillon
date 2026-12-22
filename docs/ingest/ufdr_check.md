@@ -38,7 +38,8 @@ records of each kind go in the private sample (default 20). Nothing is added to 
      Voice or Video is skipped, the three columns are read together whichever holds which
      value, and Outgoing beside Incoming, or Missed beside a status saying it connected,
      states none) and
-     duration; contact entries and name; the identifier of each of the
+     duration; the message service its `Type` states and the call kind its `VideoCall`, `Type` and
+     `Status` state, or none (read apart from the importer, check 0.6.0); contact entries and name; the identifier of each of the
      phone's own accounts.
    A check that cannot be made for a record (no stated sender, a time without an offset) is
    counted as "not checked", never as a match.
@@ -49,7 +50,7 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    `+442079460958` and `2079460958` stay two numbers), time within two seconds, each attachment's
    name as the importer reads it (its Filename, else its file's name), MIME type and the SHA-256
    of its file read from the package, deleted state as written, no carving or less-than-high
-   decoding confidence, no Forwarded mark or embedded message, and direction when both state one
+   decoding confidence, no Forwarded mark or embedded message, and direction and message service when both state one
    (check "held_twice"). Each that does counts as imported once; one that does not, or that is
    not in the package or was imported after all, is a difference, so a run with no differences
    has checked every listed entry.
@@ -66,7 +67,7 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    past the importer's capped list of locators does its count stand in. Copies are counted per type
    (`copies_under_related_models`). Each copy of a call, contact or account, and each copy one
    of them holds whatever its type is named, must say what the record holding it says (a call:
-   app, time, duration, Direction, Type and Status, each side's parties in order, deleted state
+   app, time, duration, Direction, Type, Status and VideoCall, each side's parties in order, deleted state
    and recovery marks; a contact: name, entries, deleted state and recovery marks; an account:
    app, identifier and name, as written; a copy inside a copy matches that copy), checked in
    rows of their own ("call copies", "contact copies" and "account copies under

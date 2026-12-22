@@ -22,9 +22,11 @@ from enum import StrEnum
 from core import db
 from core.contracts import (
     CallDirection,
+    CallKind,
     ExtractionType,
     Fidelity,
     MessageDirection,
+    MessageService,
     Source,
     SourceKind,
     Timestamp,
@@ -49,7 +51,9 @@ from core.review import audit_log
 # disagree is stored with direction unknown and no side, and counted; a Status alone sets a
 # direction only beside an owner mark saying the same; a sender marked not the owner's makes
 # the message incoming; parties with no role are placed by the owner's mark (G1).
-IMPORTER_VERSION = "0.4.4"
+# 0.5.0: each message's service and each call's kind, where a column of the record states it
+# (`stated_service`, `stated_call_kind`; contracts and schema 0.10.0).
+IMPORTER_VERSION = "0.5.0"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -310,6 +314,7 @@ FIELD_ALIASES: dict[RecordKind, dict[str, list[str]]] = {
         "type": ["type", "call type"],
         "status": ["status"],
         "duration": ["duration", "call duration", "duration (hh:mm:ss)", "duration (seconds)"],
+        "video_call": ["video call", "videocall"],
     },
     RecordKind.CONTACTS: {
         **_COMMON,
@@ -571,6 +576,33 @@ _CALL_DIR = {
 }
 
 
+# What a record's own column says a message went by (contracts 0.10.0, MessageService), compared
+# whole, with case, spaces, dashes and underscores set aside. A UFDR writes it in the message's
+# Type: 'Sms', 'Mms' or 'IMessage' for a phone's own messages, 'AppMessage' for a chat app's
+# (Reader 7.48, three public phones). Any other value is stored as no service, never guessed
+# from the app, the sheet title or the record's shape.
+_SERVICES = {
+    "imessage": MessageService.IMESSAGE,
+    "sms": MessageService.SMS,
+    "mms": MessageService.MMS,
+    "rcs": MessageService.RCS,
+}
+SERVICE_FIELDS = ("service", "type")
+
+
+def read_service(value: str | None) -> MessageService | None:
+    return _SERVICES.get(_squeezed(value)) if value is not None else None
+
+
+def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
+    """(the service the record's own columns state and the value as written, else None; whether
+    two columns state different services, which is stored as none)."""
+    said = [(s, v) for f in SERVICE_FIELDS if (v := row.text(f)) and (s := read_service(v))]
+    if len({s for s, _v in said}) > 1:
+        return None, True
+    return (said[0] if said else None), False
+
+
 def _first_word(value: str) -> str:
     return norm(value).split(" ")[0] if value.strip() else ""
 
@@ -592,8 +624,8 @@ def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | N
             ins = True
         elif w in words_out:
             outs = True
-        elif f != "status":
-            unmapped = unmapped or v
+        elif f != "status" and not (f == "type" and read_service(v)):
+            unmapped = unmapped or v  # a Type of 'SMS' is the message's service, read as such
     if ins and outs:
         return MessageDirection.UNKNOWN, None
     if ins or outs:
@@ -720,8 +752,8 @@ def _says_connected(value: str) -> bool:
 # 'Video', 'FaceTime Audio'): skipped when the direction is read, so it neither states nor
 # contradicts one (overseer on #297: clearing the direction for it would leave most calls of
 # such an export with none). Compared whole, with spaces, dashes and underscores removed, so
-# 'Wi-Fi Call Missed' is not a kind. Not yet stored: call kinds wait for contracts/schema
-# 0.10.0 (#289).
+# 'Wi-Fi Call Missed' is not a kind. The ones that say voice or video are stored as the call's
+# kind (`stated_call_kind`).
 _CALL_KINDS = frozenset(
     {
         "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
@@ -730,8 +762,66 @@ _CALL_KINDS = frozenset(
 )  # fmt: skip
 
 
+# What a column's word says a call was (contracts 0.10.0, CallKind). 'FaceTime', 'Cellular',
+# 'VoIP' and the like name a service or a network, which carries both, so they say none.
+_CALL_KIND_WORDS = {
+    "voice": CallKind.VOICE,
+    "voicecall": CallKind.VOICE,
+    "audio": CallKind.VOICE,
+    "audiocall": CallKind.VOICE,
+    "facetimeaudio": CallKind.VOICE,
+    "video": CallKind.VIDEO,
+    "videocall": CallKind.VIDEO,
+    "facetimevideo": CallKind.VIDEO,
+}
+_VIDEO_CALL_VALUES = {
+    "true": CallKind.VIDEO,
+    "yes": CallKind.VIDEO,
+    "false": CallKind.VOICE,
+    "no": CallKind.VOICE,
+}
+# The app a UFDR gives a call it could not tie to one. It writes VideoCall False on every one of
+# them (34 of 34 on the public iOS 15 phone, beside app records stating no kind), so there a
+# False says nothing about the call; LEAPP gives its 'Third-Party App' rows no kind either.
+_NO_APP_NAMED = "unspecified app call"
+
+
 def _squeezed(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", value.lower())
+
+
+def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, bool]:
+    """(the call's kind its own columns state and the value as written, else None; whether they
+    disagree, which is stored as none).
+    - Voicemail: a Type or Status of 'Voicemail' with no column stating a direction, as an
+      Android call log's voicemail row reads. Beside a direction it may be a call that was sent
+      to voicemail (`not_put_through`), so no kind is stored.
+    - Voice or video: a Direction or Type naming one (`_CALL_KIND_WORDS`), or a Video Call
+      column saying yes or no."""
+    # "kind": AXIOM's Call Type beside a Direction field, read for the kind alone
+    named = ("direction", "type", "kind")
+    columns = [v for f in (*named, "status") if (v := row.text(f)) is not None]
+    mail = [v for v in columns if _squeezed(v) == "voicemail"]
+    said = [(k, v) for f in named
+            if (v := row.text(f)) and (k := _CALL_KIND_WORDS.get(_squeezed(v)))]  # fmt: skip
+    video = row.text("video_call")
+    k = _VIDEO_CALL_VALUES.get(_squeezed(video)) if video is not None else None
+    if (
+        video is not None
+        and k is not None
+        and not (k is CallKind.VOICE and norm(app) == _NO_APP_NAMED)
+    ):
+        said.append((k, video))
+    kinds = {k for k, _v in said}
+    if mail:
+        if CallKind.VIDEO in kinds:
+            return None, True
+        if any(_first_word(v) in _CALL_DIR for v in columns):
+            return None, False
+        return (CallKind.VOICEMAIL, mail[0]), False
+    if len(kinds) > 1:
+        return None, True
+    return (said[0] if said else None), False
 
 
 def _not_answered(value: str) -> bool:
@@ -2259,6 +2349,11 @@ def _messages(
                 owner_said, to_owner, status_out, *pending,
                 *(sms_keys or (None, None, None, None)), owner_named, _slug(app),
                 alone and not status_out))  # fmt: skip
+        service, disagree_service = stated_service(r)
+        if service is not None:
+            w.message_services.append((mid, service[0].value, service[1]))
+        elif disagree_service:
+            w.flag(tc, "service_columns_disagree", r.locator)
         if r.locator in tc.numbered_copies:
             cov.numbered_copy_records.append(mid)
         if is_forwarded_label(r.text("label")):
@@ -2373,6 +2468,11 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             cov.counters["calls_with_no_party"] += 1
         if len(frm) > 1 or len(to) > 1:
             cov.counters["calls_with_extra_parties_dropped"] += 1
+        kind, disagree_kind = stated_call_kind(r, app)
+        if kind is not None:
+            w.call_kinds.append((f"call:{w.src}:{r.locator}", kind[0].value, kind[1]))
+        elif disagree_kind:
+            w.flag(tctx.tc, "call_kind_columns_disagree", r.locator)
         ts = _row_time(r, tctx, cov)
         w.calls.append(
             (

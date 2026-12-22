@@ -31,7 +31,7 @@ LATER = datetime(2026, 10, 21, 12, tzinfo=UTC)
 # Tables no fixture here fills. Their columns are pinned, so a new one still fails below.
 # locations: an importer's rows, bound by its import digest (test_every_source_table_is_digested).
 # translations: NOT_BOUND.
-# message_services, call_kinds (schema 0.10.0, written by the LEAPP importer; case01 is a UFDR):
+# message_services, call_kinds (schema 0.10.0; case01's records state neither):
 # bound by the import digest (rows_digest.TABLES) and, for a cited record, the claim's rows
 # digest (pipeline._cited; tests/test_bundle.py).
 UNFILLED = {

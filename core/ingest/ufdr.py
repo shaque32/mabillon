@@ -69,6 +69,7 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_time,
     party_key,
+    read_service,
     settle_owner_directions,
     stash_owner_pending,
 )
@@ -86,7 +87,9 @@ IMPORTER_NAME = "ufdr"
 # mapper; F1 and F2 of the scored import check). 0.4.4: shared mapper (cellebrite 0.4.4): the
 # sides table, docs/ingest/sides.md; the record's own and its chat's owner marks on the sender
 # are read together (sender_owner).
-IMPORTER_VERSION = "0.4.4"
+# 0.5.0: a message's service from its Type and a call's kind from its VideoCall, Type and Status
+# (shared mapper, cellebrite 0.5.0); a copy stating another service is listed, never dropped.
+IMPORTER_VERSION = "0.5.0"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -178,8 +181,8 @@ _KNOWN = {
     "Contact": {"name", "source", "entries", "account", "group", "notes", "photos", "type"},
     "UserAccount": {"name", "username", "source", "entries", "servicetype", "serviceidentifier"},
 }  # fmt: skip
-# 'Subject' and 'Type' are knowingly not read: an MMS subject is not the message text, and a
-# message 'Type' names its content kind (text, picture), not its direction.
+# 'Subject' is knowingly not read: an MMS subject is not the message text. A message 'Type' names
+# how it went (Sms, Mms, IMessage, AppMessage) or its content kind, never its direction.
 
 # Metadata items (anywhere outside decodedData), keyed by their name with everything but
 # letters and digits removed, lowercased. First alias present wins.
@@ -922,6 +925,7 @@ class _StreamWriter(_Writer):
             " VALUES (?, ?, ?, ?, ?, ?)",
             self.contacts,
         )
+        self.write_kinds()
         for key, rows in (
             ("messages", self.messages),
             ("attachments", self.attachments),
@@ -1340,6 +1344,7 @@ class _Copy:
     # copies are compared on it instead of the stored sides (Claude review on #325)
     written: tuple[object, ...] | None = None
     others: frozenset[str] = frozenset()  # a top-level SMS's role-less parties (copy_others)
+    service: str | None = None  # the message service it states (MessageService)
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
@@ -1350,6 +1355,8 @@ class _Copy:
             self.others == o.others  # role-less parties differ: listed at most, never dropped
             and not (self.marked or o.marked)
             and self.state == o.state
+            # two stated services are two statements: listed, never dropped
+            and (self.service is None or o.service is None or self.service == o.service)
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
             # both wait on the owner or contradict themselves: dropped only when they state the
@@ -1855,7 +1862,7 @@ class _RecordMapper:
 
         def map_plain() -> None:
             if plain:
-                starts = (len(w.messages), len(w.recipients), len(w.attachments))
+                starts = self._starts()
                 _messages(w, kind, plain, self.tctx[table], None)
                 self._held_twice(*starts, {})
                 plain.clear()
@@ -1869,7 +1876,7 @@ class _RecordMapper:
             # A message that may be a copy is mapped and kept or dropped before the next row
             # is mapped: what it added (counters, accounts, an account it marked as the phone
             # owner's) is taken back before any later message reads it (CodeRabbit on #297).
-            starts = (len(w.messages), len(w.recipients), len(w.attachments))
+            starts = self._starts()
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
             owners0 = set(w.owner_accounts)
@@ -1893,7 +1900,12 @@ class _RecordMapper:
             self._held_twice(*starts, {r.locator: added})
         map_plain()
 
-    def _held_twice(self, m0: int, r0: int, a0: int, added: dict[str, _Added]) -> None:
+    def _starts(self) -> tuple[int, int, int, int]:
+        """Where the next message's rows start in the writer's lists."""
+        w = self.w
+        return len(w.messages), len(w.recipients), len(w.attachments), len(w.message_services)
+
+    def _held_twice(self, m0: int, r0: int, a0: int, s0: int, added: dict[str, _Added]) -> None:
         """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
         recipients and attachments, and take it back out of the counters and flag lists;
         flag each that may be one but says something else."""
@@ -1905,6 +1917,7 @@ class _RecordMapper:
         for a in w.attachments[a0:]:
             mime, sha = w.att_meta.get(str(a[0]), (None, None))
             atts.setdefault(str(a[3]), []).append((str(a[4]), mime, sha))
+        services = {mid: service for mid, service, _raw in w.message_services[s0:]}
         drop: set[str] = set()
         for t in w.messages[m0:]:
             mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
@@ -1930,6 +1943,7 @@ class _RecordMapper:
                     self._copy_party(sig[0]) if sig[0] else None,
                     frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
                 others=others,
+                service=services.get(mid),
             )  # fmt: skip
             self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
@@ -1961,6 +1975,7 @@ class _RecordMapper:
             return
         w.messages[m0:] = [t for t in w.messages[m0:] if t[0] not in drop]
         w.recipients[r0:] = [r for r in w.recipients[r0:] if r[0] not in drop]
+        w.message_services[s0:] = [s for s in w.message_services[s0:] if s[0] not in drop]
         kept = []
         for a in w.attachments[a0:]:
             if a[3] in drop:
@@ -2161,7 +2176,9 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
+            "service": m.text("type"),
         }
+        self._service_not_read(table, locator, app, m)
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
             self._record_key(locator, m)
@@ -2189,6 +2206,13 @@ class _RecordMapper:
         if any(x.text("serviceidentifier") for x in holders):
             self.cov.counters["records_app_given_only_as_service_id"] += 1
             self._flag(table, "app_given_only_as_service_id", locator)
+
+    def _service_not_read(self, table: str, locator: str, app: str | None, m: _Model) -> None:
+        """List a phone's own message whose Type is not a service Mabillon reads: imported with
+        no service, so no check counts it toward one. A chat app's Type is no service."""
+        kind = m.text("type")
+        if kind and read_service(kind) is None and norm(app or "") in PHONE_TEXT_APPS:
+            self._flag(table, "service_not_read", locator)
 
     def _begin_row(self, m: _Model) -> Counter[str] | None:
         """For a message that may be a copy (_indexed): the counters before its row is read,
@@ -2240,7 +2264,9 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
+            "service": m.text("type"),
         }
+        self._service_not_read(table, locator, m.text("source") or "SMS", m)
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
         self._note_ident(locator, m)
@@ -2323,6 +2349,7 @@ class _RecordMapper:
             "type": m.text("type"),
             "status": m.text("status"),
             "deleted": state,
+            "video_call": m.text("videocall"),
         }
         parties = {
             "from": senders,
@@ -2398,13 +2425,13 @@ EMBEDDED_STEP = forwarded.COPY_STEP  # locator step of a message embedded in ano
 def _content_key(m: _Model) -> bytes:
     """What a record says, as one hash: a copy under RelatedModels with the same key says the
     same thing. Every field the record's mapper reads is in it, as written: messages: app,
-    text, time, direction, folder and status, parties (with their side and IsPhoneOwner;
+    text, time, direction, folder and status, service, parties (with their side and IsPhoneOwner;
     those with no sender or recipient role in order), deleted state, attachments (how many,
     their names and MIME types), whether it is marked forwarded, and any message embedded in it;
-    calls: app, time, duration, direction, type and status, parties (each side in order) and
-    deleted state; contacts: name and entries; accounts: app, identifier and name. Messages,
-    calls and contacts also carry their recovery marks (carved, decoding confidence not High),
-    which the importer flags for review."""
+    calls: app, time, duration, direction, type, status and VideoCall, parties (each side in
+    order) and deleted state; contacts: name and entries; accounts: app, identifier and name.
+    Messages, calls and contacts also carry their recovery marks (carved, decoding confidence not
+    High), which the importer flags for review."""
     if m.type == "Call":
         # each party with its side, in the order written: the mapper takes the first party
         # on each side, so a copy that swaps caller and callee, or reorders one side, differs
@@ -2419,7 +2446,8 @@ def _content_key(m: _Model) -> bytes:
             m.raw(*CALL_TS_FIELDS),
             m.raw("duration"),
             # every field the call mapper reads a direction from (stated_call_direction)
-            (m.raw("direction"), m.raw("type"), m.raw("status")),
+            # or a kind from (stated_call_kind)
+            (m.raw("direction"), m.raw("type"), m.raw("status"), m.raw("videocall")),
             parties,
             _unnamed_marks(m),
             _deleted_state(m),
@@ -2459,6 +2487,7 @@ def _content_key(m: _Model) -> bytes:
             m.raw(*TS_FIELDS),
             # every field the message mapper reads a direction from (stated_message_direction)
             (m.raw("direction"), m.raw("folder"), m.raw("status")),
+            read_service(m.text("type")),  # the service it states
             senders,
             to,
             others,

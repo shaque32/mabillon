@@ -40,9 +40,7 @@ own tables (SMS, MMS, iMessage, Google Messages, the call log and contacts;
 `i2.phone_tables_pass`) and the app chat and call tables the importer reads (their own seeded
 order; `i2.app_tables_pass`); and I6. Its verdict reads LEAPP_SCOPE and lists any other table
 that stored records, with their counts; while one is listed, I2's pass is None, never a plain
-pass. Service and call kind join FIELDS when
-contracts 0.10.0 (#289) is on main; the result names the importer and checker versions so a
-run says what it measured.
+pass. The result names the importer and checker versions so a run says what it measured.
 
 The plain side: report.xml is copied out of the package with zipfile and read by
 eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path (any
@@ -84,8 +82,10 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.3.1"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.4.0"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
+# 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
+# service than the message kept
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -98,11 +98,10 @@ COMMON_MODE_LIMIT = (
     "(sample.json hand_read) are read by a person straight from report.xml, without it"
 )
 KINDS = ("message", "call", "contact")
-# What I2 compares, per kind, for either format (main d3acf22; service and call kind join after
-# #289).
+# What I2 compares, per kind, for either format.
 FIELDS = {
-    "message": ("party", "direction", "time", "text", "app", "source_ref"),
-    "call": ("party", "direction", "time", "duration", "app", "source_ref"),
+    "message": ("party", "direction", "time", "text", "app", "service", "source_ref"),
+    "call": ("party", "direction", "time", "duration", "app", "kind", "source_ref"),
     "contact": ("party", "source_ref"),
 }
 SOURCE_ID = "checked"
@@ -589,6 +588,8 @@ def held_twice_problems(
             why = "the two texts differ"
         elif wc["app"] != wk["app"]:
             why = "the two apps differ"
+        elif None not in (wc["service"], wk["service"]) and wc["service"] != wk["service"]:
+            why = "the two state different services"
         elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
             why = "a sender, recipient or direction cannot be worked out"
         elif _copy_sides(wc) != _copy_sides(wk):
@@ -949,6 +950,16 @@ def _ident(conn: sqlite3.Connection, aid: str | None) -> str | None:
     return r[0] if r else f"<no account {aid}>"
 
 
+def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> str | None:
+    """The stored service of a message or kind of a call, None when none is stored."""
+    sql = {
+        "message": "SELECT service FROM message_services WHERE message_id = ?",
+        "call": "SELECT kind FROM call_kinds WHERE call_id = ?",
+    }[record]
+    r = conn.execute(sql, (rid,)).fetchone()
+    return r[0] if r else None
+
+
 def _compare(name: str, want: Any, got: Any, out: dict[str, Any]) -> None:
     if want == rules.NOT_CHECKED:
         out["not_checked"].append(name)
@@ -1051,6 +1062,7 @@ def check_message(
     _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
     _compare("text", _Text(want["text"]), _Text(body), out)
     _compare("app", want["app"], app, out)
+    _compare("service", want["service"], _side_value(conn, "message", mid), out)
     return out
 
 
@@ -1081,6 +1093,7 @@ def check_call(
     # NULL and 0 stay two values: None == 0 is False
     _compare("duration", want["duration"], dur, out)
     _compare("app", want["app"], app, out)
+    _compare("kind", want["kind"], _side_value(conn, "call", cid), out)
     return out
 
 

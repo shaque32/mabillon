@@ -63,6 +63,12 @@ Rules, field by field:
     connected or accepted: unknown. Incoming: incoming. Nothing stated: unknown.
 - duration (call): Duration stripped; blank or absent is None (never 0); whole seconds; or
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
+- service (message): its Type, with case, spaces, dashes and underscores set aside, when it is
+  imessage, sms, mms or rcs; else None. Never from the app or the record's shape.
+- kind (call): voicemail when Type or Status is voicemail and no column's first word is a
+  direction; else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
+  an 'Unspecified App Call') and a Direction or Type naming one; None when nothing says or they
+  differ.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
   Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
   model type names a picture or photo; a contact with none has one row with "".
@@ -101,6 +107,9 @@ CALL_KINDS = frozenset(
         "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
     }
 )  # fmt: skip
+VOICE_WORDS = {"voice", "voicecall", "audio", "audiocall", "facetimeaudio"}
+VIDEO_WORDS = {"video", "videocall", "facetimevideo"}
+SERVICES = {"imessage", "sms", "mms", "rcs"}
 NOT_ANSWERED = (
     "missed", "rejected", "declined", "notestablished", "unanswered", "notanswered", "noanswer",
 )  # fmt: skip
@@ -249,6 +258,31 @@ def duration(fields: dict[str, Any]) -> int | None:
         return None
     d, h, mi, s = m.groups()
     return int(d or 0) * 86400 + int(h) * 3600 + int(mi) * 60 + int(s)
+
+
+def service(fields: dict[str, Any]) -> str | None:
+    word = squeezed(text(fields, "type") or "")
+    return word if word in SERVICES else None
+
+
+def call_kind(fields: dict[str, Any]) -> str | None:
+    named = [text(fields, n) for n in ("direction", "type", "status")]
+    kinds = set()
+    for v in named[:2]:
+        if v is not None and squeezed(v) in VOICE_WORDS:
+            kinds.add("voice")
+        if v is not None and squeezed(v) in VIDEO_WORDS:
+            kinds.add("video")
+    video = (text(fields, "videocall") or "").lower()
+    if video in ("true", "yes"):
+        kinds.add("video")
+    no_app = (text(fields, "source") or "").lower() == "unspecified app call"
+    if video in ("false", "no") and not no_app:
+        kinds.add("voice")
+    if any(v is not None and squeezed(v) == "voicemail" for v in named):
+        directed = any(v is not None and first_word(v) in CALL_WORDS for v in named)
+        return None if directed or "video" in kinds else "voicemail"
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def message_direction(fields: dict[str, Any]) -> str | None:
@@ -790,7 +824,12 @@ def _message(
         return own is not None and own.known((slug(app), p["ident"]))
 
     body = raw(f, *BODY)
-    common = {"app": app, "text": body if body is not None else "", **time(f, TS)}
+    common = {
+        "app": app,
+        "text": body if body is not None else "",
+        "service": service(f),
+        **time(f, TS),
+    }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
     if force is None and sides_disagree(row, chat, apps):
         # M1-M6: the record contradicts itself, so no direction and no side
@@ -970,6 +1009,7 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
             "callee": account(callee) if callee else None,
         },
         "duration": duration(f),
+        "kind": call_kind(f),
         **time(f, CALL_TS),
     }
 

@@ -597,9 +597,20 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "service_not_read": (
         "attention",
-        "{n} {have} a message service Mabillon does not read (not iMessage, SMS or RCS), so "
+        "{n} {have} a message service Mabillon does not read (not iMessage, SMS, MMS or RCS), so "
         "{them} {be} imported with no service and no check counts {them} toward a service a "
         "claim names.",
+    ),
+    "service_columns_disagree": (
+        "attention",
+        "{n} {have} two columns stating different message services, so {them} {be} imported "
+        "with no service and no check counts {them} toward a service a claim names.",
+    ),
+    "call_kind_columns_disagree": (
+        "attention",
+        "{n} {have} columns that disagree on whether {them} {be} a voice call, a video call or "
+        "a voicemail, so no kind was recorded and no check counts {them} toward one a claim "
+        "names.",
     ),
     "sent_without_own_account": (
         "attention",
