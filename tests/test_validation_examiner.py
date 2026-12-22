@@ -235,7 +235,9 @@ def test_a_decision_moved_to_another_item_or_examiner_is_refused(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'"
         ).fetchall():
             conn.execute(f'DROP TRIGGER "{name}"')
-        row = conn.execute("SELECT id FROM evidence_reviews").fetchone()[0]
+        row = conn.execute(
+            "SELECT id FROM evidence_reviews WHERE reviewer_kind = 'expert'"
+        ).fetchone()[0]
         to = {
             "evidence_id": "ev:other",
             "reviewer": "expert:Other",
