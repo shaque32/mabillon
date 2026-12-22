@@ -416,7 +416,6 @@ _NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
 # its last digits ("010 1234 5678", "(030) 1234567", "+43 (1) 234567"); never "9195550102 (2)",
 # a contact's second entry (Claude duet on a56885a)
 _ALONE_RE = re.compile(r"\+?[\d .\-]*(?:\(\d+\)[\d .\-]*)?\d")
-_LONGEST_COUNTRY_CODE = 3  # digits
 _NATIONAL_DIGITS = 10  # digits a line is matched on
 _LONGEST_NUMBER = 15  # digits in the longest international number (ITU-T E.164)
 # a whole North American number in its own groups, then more ("919 555 0102 4", an extension)
@@ -770,20 +769,21 @@ _PREFIX_RE = re.compile(r"\s*(?:tel:|sip:)?\s*(\+|0011|011|00)?", re.IGNORECASE)
 def _whole_group_numbers(acc: Account) -> set[str]:
     """Every run of whole digit groups that makes exactly ten digits, so that an extension in
     its own group leaves the number before it readable ("+44 7700 900300 2" writes
-    "7700900300"). After an international prefix the country code's group starts no run, and no
-    run starts with "0", a trunk digit that is no part of the number; with no prefix a run may
-    start with "0" when one digit at most follows it ("06 12 34 56 78 2"), since a national
-    number of more than ten digits goes on ("0151 23 45 67 89"). A run that ended inside a
-    group would join neighbours: "447700900100" and "447700900101" share "4477009001"
-    (validation overseer on the duet's prompt for 8810dd9a)."""
+    "7700900300"). After an international prefix the first group holds the country code, alone
+    or with what follows it ("+447700 900300"), so it joins no later group, but may be the whole
+    number ("+6591234567 (2)"); and no run starts with "0", a trunk digit that is no part of the
+    number. With no prefix a run may start with "0" when one digit at most follows it
+    ("06 12 34 56 78 2"), since a national number of more than ten digits goes on
+    ("0151 23 45 67 89"). A run that ended inside a group would join neighbours: "447700900100"
+    and "447700900101" share "4477009001" (validation overseer on the duet's prompt for
+    8810dd9a)."""
     shown = _visible(acc.identifier).split("@")[0]
     m = _PREFIX_RE.match(shown)
     prefixed = m is not None and m.group(1) is not None
     groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown[m.end() if m else 0 :])]
-    code = 1 if prefixed and len(groups) > 1 and len(groups[0]) <= _LONGEST_COUNTRY_CODE else 0
     out: set[str] = set()
-    for i in range(code, len(groups)):
-        for j in range(i + 1, len(groups) + 1):
+    for i in range(len(groups)):
+        for j in range(i + 1, 2 if prefixed and i == 0 else len(groups) + 1):
             run = "".join(groups[i:j])
             trunk = run[:1] == "0" and (prefixed or len("".join(groups[j:])) > 1)
             if len(run) == _NATIONAL_DIGITS and not trunk:

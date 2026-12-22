@@ -46,8 +46,8 @@
     prefix) and two numbers in one field are read by every ten-digit run. To tell whether two
     accounts may be one line, a number also gives every run of whole digit groups that makes
     exactly ten digits (`_whole_group_numbers`), so an extension in its own group, abroad too,
-    leaves the line readable ("+44 7700 900300 2", "0049 30 12345678 5"). The country code's
-    group after a prefix starts no run; a run starting with the trunk "0" counts only with no
+    leaves the line readable ("+44 7700 900300 2", "0049 30 12345678 5"). The first
+    group after a prefix holds the country code and joins no later group; a run starting with the trunk "0" counts only with no
     prefix and at most one digit after it, since "0151 23 45 67 89" goes on. Claude duets on eddd24f and a56885a; validation overseer's neighbour probe.
   - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
@@ -159,7 +159,7 @@
     wording pairs 777 of 10,262 plain neighbours abroad and 43 of 2,108 US ones, and with whole
     groups 53 and 0. tests/checks/test_number_forms.py: 21 such spellings, on the owner's line and
     on the other side's, messages and calls, both orders, every direction, decide nothing;
-    tests/checks/test_own_number_receiver.py: 17 more neighbour pairs give main's outcomes. 47
+    tests/checks/test_own_number_receiver.py: 18 more neighbour pairs give main's outcomes. 47
     tests fail on 8810dd9a. @@RUNS@@ The rounds below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
@@ -282,7 +282,7 @@
   - Two neighbours abroad may hold a check when the first ten digits of a longer national
     number end at a group's end ("+49 2204 1234 56 7" and "+49 2204 1234 56 8"): nothing in the
     writing tells that last group from an extension. In the overseer's generated pairs, all in
-    random groupings, 53 of 10,262. A short national number (nine digits or fewer) with an
+    random groupings, 53 of 10,262 plain ones. A short national number (nine digits or fewer) with an
     extension of its own is not read ("+61 412 345 678 2").
   - A number abroad written with a slash ("030/1234567") is read by every run, so its
     neighbour may hold. So may the neighbour of a number abroad grouped like a North American

@@ -384,6 +384,8 @@ NEIGHBOURS = [
     ("447700900100@s.whatsapp.net", "447700900101@s.whatsapp.net", None),
     ("+19195550102", "011 1 919-555-0103 7", "America/New_York"),
     ("555-0102", "555-0103", "America/New_York"),
+    # the country code in one group with what follows it (neighbour numbers probe)
+    ("+9979226 688 1016", "+9979226 688 1216", None),
 ]
 
 
@@ -504,6 +506,7 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("+493012345678", "0049 30 12345678 5"),
         ("+390612345678", "06 1234 5678"),
         ("+390612345678", "06 1234 5678 2"),
+        ("+6591234567", "+6591234567 (2)"),
     ]
     apart = [
         ("+447700900100", "+447700900101"),
