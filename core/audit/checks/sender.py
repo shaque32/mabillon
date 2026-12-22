@@ -11,6 +11,7 @@ from core.audit.checks._common import (
     channel_ok,
     fmt_key,
     form_accounts,
+    may_be_on,
     messages_with_text,
     names_line_twice,
     parties,
@@ -148,7 +149,7 @@ class SenderCheck(TemplateCheck):
                         else f"is stored as {row.service.upper()}, and SMS and MMS can be written"
                         " for each other"
                     )
-                    + f", so it may have gone by {' or '.join(p.channels)}"
+                    + f", so it may have gone by {may_be_on(row, p.channels)}"
                 )
                 continue
             if row.id in data.forwarded:

@@ -620,12 +620,15 @@ def form_lines(
 ) -> list[str]:
     """What to say of rows held because they are on an account of `forms`. A party's own number
     is never named as another spelling the checks cannot read: two parties whose numbers end in
-    the same digits are in each other's forms, and a row held on that alone gets its own line
+    the same digits are in each other's forms, and a row held on that alone gets its own line:
+    one between the two themselves, which the check read and did not take as the contact the
+    claim names (a call of another kind, say), is never said to be only maybe between them
     (Claude review on #372)."""
     own = side_ids[0] | side_ids[1]
     other = forms - own
     spelled = [r for r in rows if (r.accounts | set(r.same_line)) & other]
-    alike = [r for r in rows if r not in spelled]
+    between = [r for r in rows if r not in spelled and involves_all(r, list(side_ids))]
+    alike = [r for r in rows if r not in spelled and r not in between]
     out = []
     if spelled:
         out.append(
@@ -639,6 +642,12 @@ def form_lines(
             f"{len(alike)} {what} name {names_on(data, alike, forms)}, one party's own number, "
             f"which is written so like the other party's that {so}: "
             + ", ".join(r.id for r in alike)
+        )
+    if between:
+        out.append(
+            f"{len(between)} {what} are between the two parties themselves and are not read as the "
+            "contact the claim names; the two numbers are written so like each other that they "
+            f"are held open too: {', '.join(r.id for r in between)}"
         )
     return out
 
@@ -657,25 +666,31 @@ def names_line_twice(row: Row) -> bool:
     return row.sender is None and bool(row.same_line)
 
 
+def may_be_on(row: Row | None, channels: Iterable[str]) -> str:
+    """The services of the claim's channels a `channel_maybe` message may have gone by, to print:
+    SMS or MMS for one stored as either, any service named for one with none stored."""
+    near = set(_NEAR_SERVICES) if row is not None and row.service else SERVICE_CHANNELS
+    return " or ".join(c for c in channels if c.strip().lower() in near)
+
+
 def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
     """What to say of messages that may be on a service named but are not certain to be
     (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
-    do state one (Claude review on #372)."""
-    by = " or ".join(channels)
+    do state one, and can only be the other of the two (Claude review on #372)."""
     unsaid = [r for r in rows if r.service is None]
     stated = [r for r in rows if r.service is not None]
     out = []
     if unsaid:
         out.append(
-            f"{len(unsaid)} {what} have no message service stored, so they may have gone by {by}: "
-            + ", ".join(r.id for r in unsaid)
+            f"{len(unsaid)} {what} have no message service stored, so they may have gone by "
+            f"{may_be_on(None, channels)}: " + ", ".join(r.id for r in unsaid)
         )
     if stated:
         out.append(
             f"{len(stated)} {what} are stored as "
             f"{' or '.join(sorted({(r.service or '').upper() for r in stated}))}, and SMS and MMS"
-            f" can be written for each other, so they may have gone by {by}: "
-            + ", ".join(r.id for r in stated)
+            f" can be written for each other, so they may have gone by "
+            f"{may_be_on(stated[0], channels)}: " + ", ".join(r.id for r in stated)
         )
     return out
 

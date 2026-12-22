@@ -381,15 +381,26 @@ def _best(person: Person, group: AccountGroup) -> list[tuple[Level, Seen]]:
 def _verbatim(raw: str, start: int, end: int) -> str:
     """The words of `raw` that its NFC form holds at start:end, as `raw` writes them. An accent
     may be a character of its own there, so the two can differ in length."""
-    whole = _nfc(raw)
-    if whole == raw:
-        return raw[start:end]
-    at = {}  # length of the NFC text before a place in `raw` that splits it cleanly -> place
-    for i in range(len(raw) + 1):
-        head = _nfc(raw[:i])
-        if head + _nfc(raw[i:]) == whole:
-            at.setdefault(len(head), i)
-    return raw[at[start] : at[end]] if start in at and end in at else whole[start:end]
+    first, at = None, 0  # `at`: length of the NFC text read so far
+    # A space never joins the letters beside it, so each run between spaces is read alone, and
+    # the reading stops at the words' end: a long message costs one pass.
+    for m in re.finditer(r"\s|\S+", raw):
+        run, size = m.group(), len(_nfc(m.group()))
+        if first is None and start < at + size:
+            first = m.start() + _raw_length(run, start - at)
+        if first is not None and end <= at + size:
+            return raw[first : m.start() + _raw_length(run, end - at)]
+        at += size
+    return raw[first:] if first is not None else ""
+
+
+def _raw_length(run: str, n: int) -> int:
+    """How many characters of `run` its first `n` NFC characters are written in."""
+    for i in range(len(run) + 1):
+        near = run[: i + 32]  # what follows a place decides if it splits a letter from its mark
+        if len(_nfc(run[:i])) == n and _nfc(run[:i]) + _nfc(near[i:]) == _nfc(near):
+            return i
+    return len(run)
 
 
 def _intros(case: Case, group: AccountGroup) -> list[tuple[str, str, str, str, str, str, str]]:

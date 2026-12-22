@@ -10,6 +10,7 @@ was wrong; the examiner was told something the records do not show. Every value 
 import random
 import re
 import sqlite3
+import time
 import unicodedata
 from collections import Counter
 from datetime import datetime as D
@@ -219,6 +220,10 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
         assert "which side placed" not in line, line
         if "one party's own number" in line:
             read["own number"] += 1
+            assert all(rows[i]["from"] | rows[i]["to"] != {OWN, LINKED} for i in ids), line
+        if "are between the two parties themselves" in line:
+            read["between, held"] += 1
+            assert all(rows[i]["from"] | rows[i]["to"] == {OWN, LINKED} for i in ids), line
         if "between them in the window" in line:
             assert all(rows[i]["ts"] and rows[i]["ts"] == IN for i in ids), line
         if "could not be placed in the window or tied to both parties" in line:
@@ -435,3 +440,43 @@ def test_a_name_an_account_gives_is_quoted_as_the_message_writes_it(
 def test_the_weekday_is_quoted_as_the_words_write_it() -> None:
     d = results(case([held("m", "m:1", LINKED, OWN, body=WORDS)]))["weekday"].detail
     assert "'Friday' is Friday 2026-04-10" in d, d
+
+
+def test_a_long_message_is_quoted_in_one_pass() -> None:
+    # Reading every place of the message for every name took 25 s at this length (Claude review
+    # on #372); 20,000 words now take well under a second.
+    body = unicodedata.normalize("NFD", "café " * 20_000) + "I'm Zoë Müller"
+    whole = unicodedata.normalize("NFC", body)
+    start = whole.index("Zoë")
+    began = time.perf_counter()
+    assert links._verbatim(body, start, len(whole)) == "Zoë Müller"
+    raw = unicodedata.normalize("NFD", body)
+    assert links._verbatim(raw, start, start + 3) == unicodedata.normalize("NFD", "Zoë")
+    assert time.perf_counter() - began < 5
+
+
+def test_a_call_between_two_look_alike_numbers_is_said_to_be_between_them() -> None:
+    # A video call from Y is no voice call; the look-alike numbers hold it open all the same.
+    conn = case([held("c", "c:1", LINKED, OWN, call_kind="video")], "+16175550102")
+    got = results(conn)
+    for name in ("absence of voice calls", "count of voice calls"):
+        d = got[name].detail
+        assert "1 rows are between the two parties themselves" in d and "c:1" in d, (name, d)
+        assert "may be contact between the two" not in d, (name, d)
+
+
+def test_a_service_line_names_only_services_the_message_may_have_gone_by() -> None:
+    rows = [held("m", "m:1", LINKED, OWN, body=WORDS, service="mms"),
+            held("m", "m:2", LINKED, OWN, body=WORDS)]  # fmt: skip
+    conn = case(rows)
+    both: dict[str, Any] = {"person_ids": [OWNER, Y], "window": APRIL_5,
+                            "device_ids": ["dev:p1"], "channels": ["imessage", "sms"]}  # fmt: skip
+    for r in (
+        check(conn, "no_contact", **both),
+        check(conn, "message_count", expected_count=1, count_op="eq", **both),
+    ):
+        assert "so they may have gone by sms: m:1" in r.detail, r.detail
+        assert "so they may have gone by imessage or sms: m:2" in r.detail, r.detail
+    d = check(conn, "sender", quoted_text=WORDS, person_ids=[Y], channels=both["channels"]).detail
+    assert "for each other, so it may have gone by sms" in d, d
+    assert "stored, so it may have gone by imessage or sms" in d, d
