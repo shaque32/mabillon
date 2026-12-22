@@ -88,7 +88,9 @@ IMPORTER_NAME = "ufdr"
 # are read together (sender_owner).
 # 0.5.0: a message's service from its Type and a call's kind from its VideoCall, Type and Status
 # (shared mapper, cellebrite 0.5.0); a copy stating another service is listed, never dropped.
-IMPORTER_VERSION = "0.5.0"
+# 0.5.1: an app notice with no stated direction is no longer incoming (shared mapper,
+# cellebrite 0.5.1).
+IMPORTER_VERSION = "0.5.1"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"

@@ -831,12 +831,20 @@ def message(
         and not marked_not  # M12' or M2: unknown whatever else the importer meets
         and m["direction"] == "unknown"
         and sender
+        and not app_notice(sender)  # M11': no person sent it
         and any(own.possible(p) for p in recips)
     ):
         alts["incoming"] = _message(row, chat, own, force="incoming")["party"]
     if len(alts) > 1:
         m["alternatives"] = alts
     return m
+
+
+def app_notice(sender: dict[str, Any] | None) -> bool:
+    """Row M11': the sender is the app itself, no person: "System Message" or "system", as its
+    identifier or, with none, its name."""
+    said = (sender["ident"] or sender["name"] or "") if sender else ""
+    return said.lower().split() in (["system", "message"], ["system"])
 
 
 def _withheld(
@@ -925,6 +933,8 @@ def _message(
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
     elif o == "yes" or (sender and is_owner(sender)):
         direction = "outgoing"  # M11
+    elif app_notice(sender):
+        direction = "unknown" if own is not None else NOT_CHECKED  # M11'
     elif o == "no":
         # M12; without the owner's accounts, a sender that may be a known owner is M11's
         direction = "incoming" if own is not None or not sender else NOT_CHECKED

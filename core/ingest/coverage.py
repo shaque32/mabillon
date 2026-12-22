@@ -158,6 +158,11 @@ _ATTENTION_COUNTERS = {
         "no owner (no account of the phone's and no party marked as the owner's), imported with "
         "no direction: a tool may mark every party it has not identified that way"
     ),
+    "messages_app_notice_without_direction": (
+        "Notices an app put in a chat itself (the tool names the sender 'System Message'), "
+        "imported with no direction: no person sent them and the source does not say which way "
+        "they went"
+    ),
     "messages_direction_columns_disagree": (
         "Messages whose direction columns disagree (one says sent, another received), imported "
         "with no direction and no sender or receiver"
@@ -590,6 +595,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {be} marked as not sent by the phone's owner on an app where the package names no "
         "owner, so {they} {have} no direction; open each in {tool} before reading which way "
         "{they} went.",
+    ),
+    "app_notice_without_direction": (
+        "attention",
+        "{n} {be} {a}notice{s} the app put in the chat itself, with no person as the sender and "
+        "no stated direction, so {they} {have} no direction; open each in {tool} before reading "
+        "which way a call or message it tells of went.",
     ),
     "owner_marks_disagree": (
         "attention",

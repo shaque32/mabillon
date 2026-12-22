@@ -84,7 +84,9 @@ IMPORTER_NAME = "axiom"
 # 0.4.4): the sides table, docs/ingest/sides.md.
 # 0.4.0: each message's service and each call's kind, where a field of the hit states it
 # (shared mapper, cellebrite 0.5.0).
-IMPORTER_VERSION = "0.4.0"
+# 0.4.1: an app notice with no stated direction is no longer incoming (shared mapper,
+# cellebrite 0.5.1).
+IMPORTER_VERSION = "0.4.1"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"

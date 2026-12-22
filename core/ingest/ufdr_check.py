@@ -54,7 +54,8 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # by the owner's mark.
 # 0.6.0: the message service a Type states and the call kind VideoCall, Type and Status state,
 # read apart from the importer (package_service, package_call_kind).
-CHECK_VERSION = "0.6.0"
+# 0.6.1: an app notice with no stated direction is checked as direction unknown (row M11').
+CHECK_VERSION = "0.6.1"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -1118,6 +1119,12 @@ def status_alone(x: MessageRec) -> bool:
     return (x.status or "").strip().lower().split(" ")[0] in _STATUS_WORDS
 
 
+def from_the_app(x: MessageRec) -> bool:
+    """The sender written is the tool's word for the app itself, no person (row M11' of
+    docs/ingest/sides.md), read apart from the importer: "System Message", or "system"."""
+    return re.fullmatch(r"\s*system(\s+message)?\s*", x.sender or "", re.IGNORECASE) is not None
+
+
 def message_direction(x: MessageRec) -> str | None:
     """The direction a message's Direction, Folder and Status state together: "unknown" when
     one says sent and another received (docs/ingest/sides.md), else the one stated, else
@@ -1770,6 +1777,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             not disagree and (stated is None or (alone and stated == "incoming")) and owner == "no"
         )
         unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
+        notice = stated is None and from_the_app(x)
         clash = unstated_no and known and not unnamed
         if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
@@ -1806,12 +1814,16 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             stated = stated if agrees else "unknown"
         if disagree or clash or unnamed:
             direction.see(dirn == "unknown", loc)
-        elif marked_elsewhere and (alone or stated is None):
+        elif (sender_marked_elsewhere if notice else marked_elsewhere) and (
+            alone or stated is None
+        ):
             direction.not_checked += 1
         elif stated is not None:
             direction.see(dirn == stated, loc)
         elif owner == "yes" or (x.sender is not None and known):
             direction.see(dirn == "outgoing", loc)
+        elif notice:
+            direction.see(dirn == "unknown", loc)  # the app's own notice (M11')
         elif owner == "no" or (
             x.sender is not None
             and (x.recipient_owner or any((slug, r) in t.owner_keys for r in x.recipient_idents))

@@ -320,7 +320,8 @@ different paths links to no file: such attachments are not hashed and are listed
 (`tagged_file_ids_repeated`, `attachment_file_ambiguous`, attention, shown under Limitations).
 
 A system message ("You joined the group") is imported as a message from a party
-named "System message". These samples are not Cellebrite output, so they move nothing to
+named "System message", with direction unknown unless the record states one (row M11' of
+docs/ingest/sides.md). These samples are not Cellebrite output, so they move nothing to
 verified.
 
 ## Before calling it verified

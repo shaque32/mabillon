@@ -84,10 +84,17 @@ decides.
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
+| M11' | None | not Yes, sender not a known owner | the sender is the app itself: "System Message" or "system" (its identifier, or its name when it has none) | unknown | as written | `messages_app_notice_without_direction`, flag `app_notice_without_direction` |
 | M12 | None | No, the owner known for the app | | incoming | as written | `direction_derived_from_owner` |
 | M12' | None | No, no owner known for the app | | unknown | as written | `messages_not_owner_mark_without_known_owner`, flag `not_owner_mark_without_known_owner` |
 | M13 | None | None | a sender, and R yes or a receiver a known owner | incoming | as written | `direction_derived_from_owner` |
 | M14 | None | None | otherwise | unknown | as written | `direction_unknown` |
+
+M11' is a notice the app put in the chat itself ("You called.", "X created the group"). No person
+sent it, so the tool's "not the owner" mark on such a sender and the owner's place in the chat do
+not say which way it went. Until cellebrite 0.5.1 these were stored incoming, so "You called."
+showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). A direction the source does
+state (M7 to M10) is still read as stated.
 
 "As written" means the following:
 - The sender is the first From (or Parties with role From).
