@@ -42,8 +42,13 @@
     allows spaces, dots, dashes and one group in parentheses before the last digits
     ("8345 4182", "+43 1 234567", "(030) 1234567"), so "01 234567" holds "+43 1 234567" and a
     call from "+861012345678" to "010 1234 5678" names one line twice. A North American number
-    in its groups with more after it ("919 555 0102 4") and two numbers in one field keep
-    every reading. Claude duets on eddd24f and a56885a; validation overseer's neighbour probe.
+    in its groups with more after it ("919 555 0102 4", "011 1 919-555-0102 7" behind a
+    prefix) and two numbers in one field are read by every ten-digit run. To tell whether two
+    accounts may be one line, a number also gives every run of whole digit groups that makes
+    exactly ten digits (`_whole_group_numbers`), so an extension in its own group, abroad too,
+    leaves the line readable ("+44 7700 900300 2", "0049 30 12345678 5"). The country code's
+    group after a prefix starts no run; a run starting with the trunk "0" counts only with no
+    prefix and at most one digit after it, since "0151 23 45 67 89" goes on. Claude duets on eddd24f and a56885a; validation overseer's neighbour probe.
   - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
     number, read by digit runs both ways as the hold reads them, not tied to different people
@@ -140,14 +145,22 @@
     national spellings with spaces not held. The overseer's probes, rewritten with separators,
     now read: neighbours held 0 and decided otherwise 0 (225,280 cells); 14 countries'
     spellings not held 0 of 41,816, and 0 of 7,552 when the linked number has spaces;
-    compare_to_main 0 decided otherwise on every probe; no hold lost against a56885a in the
-    sweep, group and doubled rows; replay 0 moves, 0 false. Twelve more neighbour pairs
+    compare_to_main 0 decided otherwise on every probe; replay 0 moves, 0 false. Twelve more neighbour pairs
     (Vienna, Singapore, Berlin, Rome, Sydney, London; spaces, dashes, parentheses) now give
-    main's outcomes; 15 tests fail on a56885a. Then the overseer on 8810dd9a: "011 1
-    919-555-0102 7" (a North American number behind an international prefix, then more) was
-    read as a number abroad, so its last ten digits were the wrong ten and 168 cells of
-    probe_linked_forms part C passed. "1" and an area code written in groups are now a North
-    American number whatever follows; 4 tests fail on 8810dd9a. The rounds below tested the fold as it stood then.
+    main's outcomes; 15 tests fail on a56885a. That round lost holds a56885a had, and its entry
+    said it had not: "011 1 919-555-0102 7" and eleven more spellings (a North American number
+    behind an international prefix, then more) were read as numbers abroad, so probe_linked_forms
+    part C passed 168 cells and 48 caller cells, and a row between a line and such a spelling of
+    it decided (validation overseer and Claude duet on 8810dd9a). Now "1" and an area code in
+    groups are a North American number behind any prefix, and the whole-group rule above reads
+    the line. The duet's prompt asked for every ten-digit run that starts at a group; the run
+    must also end at a group's end, because without that "447700900100" and "447700900101" share
+    "4477009001" again. On the overseer's generated pairs (probe_written_fuzz.py) the prompt's
+    wording pairs 777 of 10,262 plain neighbours abroad and 43 of 2,108 US ones, and with whole
+    groups 53 and 0. tests/checks/test_number_forms.py: 21 such spellings, on the owner's line and
+    on the other side's, messages and calls, both orders, every direction, decide nothing;
+    tests/checks/test_own_number_receiver.py: 17 more neighbour pairs give main's outcomes. 47
+    tests fail on 8810dd9a. @@RUNS@@ The rounds below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -262,14 +275,18 @@
     number that shares a ten-digit run or the last seven digits.
   - Named limit, the seven-digit limit's twin: a row between a line abroad and a national
     spelling of it that shares fewer than ten digits with it reads as on main, so it can
-    decide ("06 1234 5678" for "+390612345678", "0412 345 678" for "+61412345678",
+    decide ("0412 345 678" for "+61412345678",
     "01 234567" for "+431234567", "9123 4567" for "+6591234567"). Matching a line on fewer
     than ten digits makes wrong FAILs. The hold does find those spellings, by their last
     seven digits. Pinned by a test; post-v6 list.
-  - A number abroad with a suffix after it ("+44 7700 900100 (2)") reads wrong, and one
-    written with a slash ("030/1234567") is read by every run, so its neighbour may hold. So
-    may the neighbour of a number abroad grouped like a North American number and an extension
-    ("974 466 5056 232"). An identifier with words before the number ("Ex 447700900100") is
+  - Two neighbours abroad may hold a check when the first ten digits of a longer national
+    number end at a group's end ("+49 2204 1234 56 7" and "+49 2204 1234 56 8"): nothing in the
+    writing tells that last group from an extension. In the overseer's generated pairs, all in
+    random groupings, 53 of 10,262. A short national number (nine digits or fewer) with an
+    extension of its own is not read ("+61 412 345 678 2").
+  - A number abroad written with a slash ("030/1234567") is read by every run, so its
+    neighbour may hold. So may the neighbour of a number abroad grouped like a North American
+    number and an extension ("974 466 5056 232"). An identifier with words before the number ("Ex 447700900100") is
     still read by every run. A short national number abroad with an extension digit
     ("65 053 96 40;ext=4") is not matched to its line ("+61 650539640") when number and
     extension make ten digits; main has no hold there either. Post-v6.

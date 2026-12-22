@@ -416,6 +416,8 @@ _NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
 # its last digits ("010 1234 5678", "(030) 1234567", "+43 (1) 234567"); never "9195550102 (2)",
 # a contact's second entry (Claude duet on a56885a)
 _ALONE_RE = re.compile(r"\+?[\d .\-]*(?:\(\d+\)[\d .\-]*)?\d")
+_LONGEST_COUNTRY_CODE = 3  # digits
+_NATIONAL_DIGITS = 10  # digits a line is matched on
 _LONGEST_NUMBER = 15  # digits in the longest international number (ITU-T E.164)
 # a whole North American number in its own groups, then more ("919 555 0102 4", an extension)
 _NANP_THEN_MORE_RE = re.compile(
@@ -761,16 +763,45 @@ _MSG_SQL = (
 )
 
 
+# the prefix a number starts with, as `_NUMBER_HEAD_RE` reads it, Australia's "0011" too
+_PREFIX_RE = re.compile(r"\s*(?:tel:|sip:)?\s*(\+|0011|011|00)?", re.IGNORECASE)
+
+
+def _whole_group_numbers(acc: Account) -> set[str]:
+    """Every run of whole digit groups that makes exactly ten digits, so that an extension in
+    its own group leaves the number before it readable ("+44 7700 900300 2" writes
+    "7700900300"). After an international prefix the country code's group starts no run, and no
+    run starts with "0", a trunk digit that is no part of the number; with no prefix a run may
+    start with "0" when one digit at most follows it ("06 12 34 56 78 2"), since a national
+    number of more than ten digits goes on ("0151 23 45 67 89"). A run that ended inside a
+    group would join neighbours: "447700900100" and "447700900101" share "4477009001"
+    (validation overseer on the duet's prompt for 8810dd9a)."""
+    shown = _visible(acc.identifier).split("@")[0]
+    m = _PREFIX_RE.match(shown)
+    prefixed = m is not None and m.group(1) is not None
+    groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown[m.end() if m else 0 :])]
+    code = 1 if prefixed and len(groups) > 1 and len(groups[0]) <= _LONGEST_COUNTRY_CODE else 0
+    out: set[str] = set()
+    for i in range(code, len(groups)):
+        for j in range(i + 1, len(groups) + 1):
+            run = "".join(groups[i:j])
+            trunk = run[:1] == "0" and (prefixed or len("".join(groups[j:])) > 1)
+            if len(run) == _NATIONAL_DIGITS and not trunk:
+                out.add(run)
+    return out
+
+
 def _line_numbers(data: CaseData, acc: Account) -> frozenset[str]:
     """The ten-digit numbers an account may write as its own line, read by digit runs
-    (`_party_numbers`); built once per account per CaseData. A number with another country's
-    code than 1 (`_international_digits`) gives only its last ten digits: a run that starts
-    inside the country code is no line, and two neighbours ("+447700900100", "+447700900101")
-    share one (Claude duet on eddd24f). "+449195550101" still gives "9195550101", and
-    "+447700900100" and "07700900100" share "7700900100"."""
+    (`_party_numbers`) and by whole digit groups (`_whole_group_numbers`); built once per
+    account per CaseData. A number with another country's code than 1
+    (`_international_digits`) gives only its last ten digits and its group runs: a run that
+    starts inside the country code is no line, and two neighbours ("+447700900100",
+    "+447700900101") share one (Claude duet on eddd24f). "+449195550101" still gives
+    "9195550101", and "+447700900100" and "07700900100" share "7700900100"."""
     cache = data.__dict__.setdefault("_line_numbers", {})
     if acc.id not in cache:
-        cache[acc.id] = frozenset(_party_numbers(acc)[1])
+        cache[acc.id] = frozenset(_party_numbers(acc)[1] | _whole_group_numbers(acc))
     return cache[acc.id]
 
 

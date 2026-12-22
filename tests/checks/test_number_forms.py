@@ -862,6 +862,8 @@ def _self_row(
     exact_first: bool,
     beside: bool,
     linked: object = None,
+    own_line: str = "+19195550101",
+    y_line: str = "+13125552222",
 ) -> sqlite3.Connection:
     """`other`: NO_ROW (no row), PARTY_ROW (the row between the owner's and Y's exact
     accounts), or an (app, identifier) spelling of `line`'s own number. `linked`: an (app,
@@ -876,8 +878,8 @@ def _self_row(
     conn.execute(
         "INSERT INTO devices VALUES ('d1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
     )
-    accounts = [(O1, "d1", "Native Messages", "+19195550101"),
-                (YP, None, "Native Messages", "+13125552222")]  # fmt: skip
+    accounts = [(O1, "d1", "Native Messages", own_line),
+                (YP, None, "Native Messages", y_line)]  # fmt: skip
     exact = LINES[line][0]
     y_at = YP
     if linked is not None:
@@ -986,6 +988,48 @@ def test_a_row_that_names_one_line_twice_never_decides(
             # (2) where the same row between the two parties would change it, held open
             if party[k] != without[k]:
                 assert v == "inconclusive", (spelling, k, without[k], party[k], v)
+
+
+# A line written with its extension or more digits in a group of their own: the number before
+# them is read by where the digit groups start and end (Claude duet on 8810dd9a; the first
+# twelve are the validation overseer's).
+WRITTEN_WITH_MORE = [
+    ("+19195550102", f"011 1 {body}{sep}7")
+    for body in ("9195550102", "919-555-0102", "(919) 555 0102", "919.555.0102", "919 5550102",
+                 "\uff19\uff11\uff19-\uff15\uff15\uff15-\uff10\uff11\uff10\uff12")
+    for sep in ("-", " ")
+] + [
+    ("+19195550102", "00 1 919 555 0102 7"),
+    ("+19195550102", "001 919 555 0102 7"),
+    ("+19195550102", "011 1 (919) 555-0102 23"),
+    ("+447700900300", "+44 7700 900300 2"),
+    ("+447700900300", "0044 7700 900300 2"),
+    ("+447700900300", "011 44 7700 900300 2"),
+    ("+493012345678", "0049 30 12345678 5"),
+    ("+390612345678", "06 1234 5678"),
+    ("+390612345678", "06 1234 5678 2"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("plain", "written"), WRITTEN_WITH_MORE)
+@pytest.mark.parametrize("line", ["owner", "y"])
+def test_a_line_beside_itself_written_with_more_digits_never_decides(
+    line: str, plain: str, written: str
+) -> None:
+    at = {"own_line" if line == "owner" else "y_line": plain}
+    rows = [(k, d, e) for k, d, ln, e, b in SELF_ROWS if ln == line and not b]
+    for kind, direction, exact_first in rows:
+
+        def run(other: object, row: tuple = (kind, direction, exact_first)) -> dict[str, str]:
+            conn = _self_row(row[0], row[1], line, other, row[2], False, None, **at)
+            return _self_checks(conn, row[0])
+
+        without, party, got = run(NO_ROW), run(PARTY_ROW), run(("Native Messages", written))
+        for k, v in got.items():
+            where = (kind, direction, exact_first, k, without[k], party[k], v)
+            assert v in (without[k], "inconclusive"), where
+            if party[k] != without[k]:
+                assert v == "inconclusive", where
 
 
 CALL_DIRECTIONS = ("outgoing", "incoming", "missed", "unknown")
