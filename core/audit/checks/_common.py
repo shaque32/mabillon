@@ -418,6 +418,8 @@ _NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
 _ALONE_RE = re.compile(r"\+?[\d .\-]*(?:\(\d+\)[\d .\-]*)?\d")
 _NATIONAL_DIGITS = 10  # digits a line is matched on
 _LONGEST_NUMBER = 15  # digits in the longest international number (ITU-T E.164)
+_EXTENSION = 3  # digits in groups after a number that are read as no part of it, at most
+_LONGEST_CODE = 3  # digits in the longest country code (ITU-T E.164)
 # a whole North American number in its own groups, then more ("919 555 0102 4", an extension)
 _NANP_THEN_MORE_RE = re.compile(
     r"\+?(?:1[ .\-]*)?\(?[2-9]\d\d\)?[ .\-]*[2-9]\d\d[ .\-]*\d{4}[ .\-]+\d"
@@ -774,7 +776,16 @@ def _whole_group_numbers(acc: Account) -> set[str]:
     number ("+6591234567 (2)"); and no run starts with "0", a trunk digit that is no part of the
     number. With no prefix a run may start with "0" when one digit at most follows it
     ("06 12 34 56 78 2"), since a national number of more than ten digits goes on
-    ("0151 23 45 67 89"). A run that ended inside a group would join neighbours: "447700900100"
+    ("0151 23 45 67 89"), and after Italy's code, whose numbers keep their "0" abroad.
+
+    A run of whole groups from the number's start, eleven to fifteen digits with three at most
+    after it, gives its last ten too: a national number may be longer than ten digits or carry a
+    trunk "0" ("07700 900300 2", "+49 151 23456700 2"; Claude duet on de4dc111). Four digits
+    more may be the number's own: "+20513493-044-9538" and "+20513493-044-9838" are two lines.
+    The start is the first group after the country code's, and the country code's own group when
+    more shares it ("+447700900300 2").
+
+    A run that ended inside a group would join neighbours: "447700900100"
     and "447700900101" share "4477009001" (validation overseer on the duet's prompt for
     8810dd9a)."""
     shown = _visible(acc.identifier).split("@")[0]
@@ -782,10 +793,20 @@ def _whole_group_numbers(acc: Account) -> set[str]:
     prefixed = m is not None and m.group(1) is not None
     groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown[m.end() if m else 0 :])]
     out: set[str] = set()
+    first = 1 if prefixed else 0
+    starts = [first, 0] if prefixed and groups and len(groups[0]) > _LONGEST_CODE else [first]
+    for i in starts:
+        for j in range(i + 1, len(groups) + 1):
+            run = "".join(groups[i:j])
+            more = len("".join(groups[j:]))
+            if _NATIONAL_DIGITS < len(run) <= _LONGEST_NUMBER and more <= _EXTENSION:
+                out.add(run[-_NATIONAL_DIGITS:])
+    italy = prefixed and groups[:1] == ["39"]
     for i in range(len(groups)):
         for j in range(i + 1, 2 if prefixed and i == 0 else len(groups) + 1):
             run = "".join(groups[i:j])
             trunk = run[:1] == "0" and (prefixed or len("".join(groups[j:])) > 1)
+            trunk = trunk and not (italy and i == 1)
             if len(run) == _NATIONAL_DIGITS and not trunk:
                 out.add(run)
     return out

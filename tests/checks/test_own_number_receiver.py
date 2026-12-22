@@ -384,8 +384,40 @@ NEIGHBOURS = [
     ("447700900100@s.whatsapp.net", "447700900101@s.whatsapp.net", None),
     ("+19195550102", "011 1 919-555-0103 7", "America/New_York"),
     ("555-0102", "555-0103", "America/New_York"),
+    # an extension after a longer national number (Claude duet on de4dc111)
+    ("07700 900300 2", "07700 900301 2", "Europe/London"),
+    ("+49 151 23456700 2", "+49 151 23456701 2", "Europe/Berlin"),
+    ("+447700900300 2", "+447700 900301 2", "Europe/London"),
+    ("+39 06 1234 5678 2", "+39 06 1234 5679 2", "Europe/Rome"),
+    # four digits after eleven may be the number's own (neighbour numbers probe)
+    ("+20513493-044-9538", "+20513493-044-9838", None),
+    ("24751247.315.6433", "24751247.315.6423", None),
     # the country code in one group with what follows it (neighbour numbers probe)
     ("+9979226 688 1016", "+9979226 688 1216", None),
+]
+
+
+# Lines abroad and spellings of them with an extension in a group of its own, whose national
+# number is not ten digits, starts with a trunk "0" or shares a group with the country code
+# (Claude duet on de4dc111: thirteen of these; the rest are the same rule's other shapes)
+EXTENDED = [
+    ("+447700900300", "07700 900300 2", "Europe/London"),
+    ("+447700900300", "07700900300 23", "Europe/London"),
+    ("+447700900300", "+447700900300 2", "Europe/London"),
+    ("+447700900300", "+447700 900300 2", "Europe/London"),
+    ("+447700900300", "+44 (0)7700 900300 2", "Europe/London"),
+    ("+442079460018", "020 7946 0018 2", "Europe/London"),
+    ("+442079460018", "+4420 7946 0018 2", "Europe/London"),
+    ("+493012345678", "030 12345678 5", "Europe/Berlin"),
+    ("+4915123456700", "+49 151 23456700 2", "Europe/Berlin"),
+    ("+4915123456700", "0049 151 2345 6700 2", "Europe/Berlin"),
+    ("+4915123456700", "0151 23456700 2", "Europe/Berlin"),
+    ("+919876543210", "098765 43210 2", "Asia/Kolkata"),
+    ("+861012345678", "010 1234 5678 2", "Asia/Shanghai"),
+    ("+8613800138000", "+86 138 0013 8000 2", "Asia/Shanghai"),
+    ("+390612345678", "+39 06 1234 5678 2", "Europe/Rome"),
+    ("+390612345678", "0039 06 1234 5678 2", "Europe/Rome"),
+    ("+390612345678", "+3906 1234 5678 2", "Europe/Rome"),
 ]
 
 
@@ -478,6 +510,49 @@ def test_neighbouring_numbers_abroad_are_two_lines(
     }
 
 
+@pytest.mark.parametrize(("line", "spelling", "zone"), EXTENDED)
+@pytest.mark.parametrize("direction", ["outgoing", "incoming"])
+@pytest.mark.parametrize("kind", ["message", "call"])
+@pytest.mark.parametrize("shape", ["two parties", "number and phone"])
+@pytest.mark.parametrize("line_is_own", [True, False])
+def test_a_line_abroad_and_its_spelling_with_an_extension_decide_nothing(
+    kind: str, direction: str, line: str, spelling: str, zone: str, shape: str, line_is_own: bool
+) -> None:
+    own, them = (line, spelling) if line_is_own else (spelling, line)
+    got = _neighbour_checks(_neighbours(kind, direction, own, them, zone), kind, zone, shape)
+    assert {r.outcome for r in got.values()} == {CheckOutcome.INCONCLUSIVE}, {
+        k: (r.outcome, r.detail) for k, r in got.items()
+    }
+
+
+@pytest.mark.parametrize(("line", "spelling", "zone"), EXTENDED)
+@pytest.mark.parametrize("sender_first", [True, False])
+def test_the_other_sides_line_abroad_and_its_spelling_decide_no_call(
+    line: str, spelling: str, zone: str, sender_first: bool
+) -> None:
+    # Claude duet on de4dc111: a call from P's account to P's number with an extension passed
+    # "no contact with P" and "at most 0 calls"
+    conn = _neighbours("call", "incoming", "+12125550101", line, zone)
+    conn.execute(
+        "INSERT INTO accounts VALUES ('a:intl:twice', 'p1', 'x', NULL, 'Native Messages', ?, NULL)",
+        (spelling,),
+    )
+    pair = (INTL_THEM, "a:intl:twice") if sender_first else ("a:intl:twice", INTL_THEM)
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", pair)
+    april = window(D(2026, 4, 1), D(2026, 4, 10), "April 1 to 9", tz=zone)
+    sides = {"person_ids": [OWNER], "account_ids": [INTL_THEM], "window": april}
+    got = [
+        check(conn, "no_contact", **sides),
+        check(conn, "no_contact", channels=["call"], **sides),
+    ]
+    got += [
+        check(conn, "message_count", expected_count=0, count_op=op, channels=["call"],
+              device_ids=["d1"], **sides)
+        for op in ("le", "eq")
+    ]  # fmt: skip
+    assert {r.outcome for r in got} == {CheckOutcome.INCONCLUSIVE}, [r.detail for r in got]
+
+
 def test_a_line_abroad_is_read_by_its_national_number() -> None:
     from core.audit.checks._common import Account, CaseData, may_be_same_line
 
@@ -507,6 +582,7 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("+390612345678", "06 1234 5678"),
         ("+390612345678", "06 1234 5678 2"),
         ("+6591234567", "+6591234567 (2)"),
+        *((line, spelling) for line, spelling, _ in EXTENDED),
     ]
     apart = [
         ("+447700900100", "+447700900101"),
@@ -517,6 +593,9 @@ def test_a_line_abroad_is_read_by_its_national_number() -> None:
         ("+43 1 234567", "+43 1 234568"),
         ("0151 23 45 67 89", "0151 23 45 67 80"),
         ("+44 7700 900300 2", "+44 7700 900301 2"),
+        ("07700 900300 2", "07700 900301 2"),
+        ("+49 151 23456700 2", "+49 151 23456701 2"),
+        ("+447700900300 2", "+447700 900301 2"),
         # named limit (changelog Open): a national spelling that shares fewer than ten digits
         ("+61412345678", "0412 345 678"),
         ("+6591234567", "9123 4567"),

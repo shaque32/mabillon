@@ -45,9 +45,15 @@
     in its groups with more after it ("919 555 0102 4", "011 1 919-555-0102 7" behind a
     prefix) and two numbers in one field are read by every ten-digit run. To tell whether two
     accounts may be one line, a number also gives every run of whole digit groups that makes
-    exactly ten digits (`_whole_group_numbers`), so an extension in its own group, abroad too,
-    leaves the line readable ("+44 7700 900300 2", "0049 30 12345678 5"). The first
-    group after a prefix holds the country code and joins no later group; a run starting with the trunk "0" counts only with no
+    exactly ten digits, and the last ten of every run of eleven to fifteen that starts where the
+    number does and has three digits at most after it (`_whole_group_numbers`), so an extension
+    in its own group leaves the line
+    readable, abroad too when the national number has ten digits or more, its trunk "0"
+    counted ("+44 7700 900300 2", "07700 900300 2", "+49 151 23456700 2", "+447700900300 2").
+    The number starts at the first group after the country code's, and at that group too when it
+    holds more than the code. The first
+    group after a prefix joins no later group for the exact runs; an exact run starting with the
+    trunk "0" counts only after Italy's code, whose numbers keep it ("+39 06 1234 5678 2"), or with no
     prefix and at most one digit after it, since "0151 23 45 67 89" goes on. Claude duets on eddd24f and a56885a; validation overseer's neighbour probe.
   - **A row that names one line twice never decides** (`_sides`). A row whose only sides may
     be one line written two ways (`may_be_same_line`: different accounts sharing a ten-digit
@@ -160,12 +166,22 @@
     groups 53 and 0. tests/checks/test_number_forms.py: 21 such spellings, on the owner's line and
     on the other side's, messages and calls, both orders, every direction, decide nothing;
     tests/checks/test_own_number_receiver.py: 18 more neighbour pairs give main's outcomes. 47
-    tests fail on 8810dd9a. Overseer probes on that head: compare_to_main 0 decided otherwise
+    tests fail on 8810dd9a. Overseer probes on 4d148eae (its fix, which also
+    sets "+9979226 688 1016" and "+9979226 688 1216" apart): compare_to_main 0 decided otherwise
     than main in 2,283,512 cells over five runs, exact-account dump = main; neighbours held 0 of
     225,280 cells; linked forms A, B, C 0; the older probes unchanged. Against a56885a the sweep,
     group and doubled rows are the same in every cell, the abroad run holds 474 cells more, and
     the only holds gone are the 256 between neighbours. Replay 0 moves against main, 0 false,
-    X6 0. The rounds below tested the fold as it stood then.
+    X6 0. The duet on de4dc111 found an extension after a trunk-"0", an eleven-digit or an Italian
+    number still unread ("07700 900300 2", "+49 151 23456700 2", "+39 06 1234 5678 2"), so a row
+    between a line and such a spelling of it decided, as on main. The run from the number's
+    start reads them. tests/checks/test_own_number_receiver.py: 17 lines and such spellings, on
+    either side, messages and calls, both directions, decide nothing, and 6 more neighbour pairs
+    give main's outcomes; 289 tests fail on de4dc111. On the overseer's generated pairs
+    (probe_written_fuzz.py, 120,000) it finds 35,101 of 49,763 spellings of one line abroad
+    (30,697 on de4dc111) and pairs 614 of 49,982 neighbours abroad (545), all holds. Every
+    probe above gives the same cells as on de4dc111. Replay 0 moves, 0 false, X6 0. The rounds
+    below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -288,8 +304,13 @@
   - Two neighbours abroad may hold a check when the first ten digits of a longer national
     number end at a group's end ("+49 2204 1234 56 7" and "+49 2204 1234 56 8"): nothing in the
     writing tells that last group from an extension. In the overseer's generated pairs, all in
-    random groupings, 53 of 10,262 plain ones. A short national number (nine digits or fewer) with an
-    extension of its own is not read ("+61 412 345 678 2").
+    random groupings, 41 of 6,535 plain ones (31 on de4dc111). A short national number (nine digits
+    or fewer) with an extension of its own is not read ("+61 412 345 678 2"), nor an extension of four digits
+    or more after a longer number ("07700 900300 2345": those digits may be the number's own, as in
+    "+20513493-044-9538"), nor one written with
+    no prefix whose ten digits start with "0" before an extension of two digits or more
+    ("06 1234 5678 23", which "0151 23 45 67 89" looks like), nor a number that starts with
+    a trunk "011" and an area code ("011 98765-4321", Brazil), as that is North America's prefix.
   - A number abroad written with a slash ("030/1234567") is read by every run, so its
     neighbour may hold. So may the neighbour of a number abroad grouped like a North American
     number and an extension ("974 466 5056 232"). An identifier with words before the number ("Ex 447700900100") is
