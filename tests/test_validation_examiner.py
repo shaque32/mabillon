@@ -192,6 +192,73 @@ def test_a_change_outside_the_review_actions_is_listed(
     assert e["other_actions"] == {"person.add": 1}
 
 
+def test_a_withdrawn_stipulation_is_listed_and_moves_no_verdict(
+    scored,
+    tmp_path,
+    monkeypatch,
+    case,
+) -> None:
+    """The rules read stipulations, and the plan gives the examiner none (review on #367)."""
+    plain = _score(scored, tmp_path / "a", case, monkeypatch)["after_review"]["examiner"]
+    seen = []
+    from core.audit import rules
+
+    real = rules.decide_verdict
+
+    def spy(claim, assumptions, evidence, checks, stipulations, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        seen.append([s.status.value for s in stipulations])
+        return real(claim, assumptions, evidence, checks, stipulations, *a, **k)
+
+    with closing(connect(case)) as conn:
+        for (sid,) in conn.execute("SELECT id FROM stipulations").fetchall():
+            actions.withdraw_stipulation(conn, sid, EXAMINER)
+    monkeypatch.setattr(rules, "decide_verdict", spy)
+    e = _score(scored, tmp_path / "b", case, monkeypatch)["after_review"]["examiner"]
+    assert seen and all(s == ["confirmed"] for s in seen)
+    assert e["other_actions"] == {"stipulation.withdraw": 1}
+    assert e["other_tables_changed"] == ["stipulations"]
+    assert e["after_review"] == plain["after_review"]
+
+
+@pytest.mark.parametrize("how", ["counsel", "removed"])
+def test_a_review_that_is_not_the_examiners_is_refused(
+    scored,
+    tmp_path,
+    monkeypatch,
+    case,
+    how,
+) -> None:
+    """The audit log ties only an expert's decisions to itself (review on #367)."""
+    first = tmp_path / "first.db"
+    if how == "removed":  # the run's own case holds an AI review, gone from the returned one
+        with closing(connect(case)) as before, closing(sqlite3.connect(":memory:")) as after:
+            _counsel_row(before)
+            before.backup(after)
+            after.execute("DROP TRIGGER IF EXISTS evidence_reviews_no_delete")
+            after.execute("DELETE FROM evidence_reviews")
+            after.commit()
+            monkeypatch.setattr(score_examiner.audit_log, "require_intact", lambda conn: None)
+            with pytest.raises(SystemExit, match="changed or removed"):
+                score_examiner._same_case(before, after, first.name)
+        return
+    with closing(connect(case)) as conn:
+        _counsel_row(conn)
+    with pytest.raises(SystemExit, match="not an examiner's own decision"):
+        _score(scored, tmp_path, case, monkeypatch)
+
+
+def _counsel_row(conn) -> None:  # noqa: ANN001
+    with conn:
+        item = conn.execute("SELECT id FROM evidence_items ORDER BY id").fetchone()[0]
+        conn.execute(
+            "INSERT INTO evidence_reviews"
+            " (id, evidence_id, seq, reviewer, reviewer_kind, status, reason, decided_at_utc)"
+            " VALUES ('rv:c', ?, 9, 'counsel:Someone', 'counsel', 'counsel_accepted', 'made up',"
+            " '2026-12-22T00:00:00Z')",
+            (item,),
+        )
+
+
 def test_a_decision_written_outside_the_app_is_refused(scored, tmp_path, monkeypatch, case) -> None:
     """The log's start still matches; the stored decision has no entry (Claude review on #363)."""
     with closing(connect(case)) as conn, conn:

@@ -2,16 +2,18 @@
 - Changed: validation scorer 1.8.0 (`eval/validation/score_hickman.py`, new
   `eval/validation/score_examiner.py`). With `--plan v6` the score also reports the verdicts after
   someone has reviewed them, as v6 plan amendment 2 words it (draft; Arsh has not signed it yet):
-  - **Accept everything:** the rubber-stamp expert accepts every labeled item. It is a bound on
-    the worst reviewer, never an accuracy. Identity links are left alone: re-deciding reads the
+  - **Accept everything:** the rubber-stamp expert accepts every labeled item. It shows the
+    worst a reviewer who approves everything could do, never an accuracy, and it is not a ceiling
+    on false Supported: one who accepts only the support could cause more. Identity links are left alone: re-deciding reads the
     stored checks and never the links, so confirming one cannot change these verdicts.
   - **A blind examiner on 30 claims:** `--examiner-case` reads the case an examiner reviewed and
     handed back. Claims are taken in a fixed hash order of their ids until 30 have an item to
     review; the claims passed on the way keep the run's verdict, and all of them are scored.
     `python -m eval.validation.score_examiner results.zip` prints the 30. A case that is not the
     scored run, reviewed, is refused: another build, a broken audit log or one that does not
-    continue the run's, a decision the log does not hold, or a changed record, label, check or
-    model call. An override is listed and never scored; so is an action outside the plan.
+    continue the run's, a decision the log does not hold, a new review that is not an expert's, or a changed record, label, check or
+    model call. An override or an action outside the plan is listed and never scored; the run's
+    own stipulations are used even if the examiner changed one.
   - A run audited under other rules than the checkout's is refused with `--plan v6`.
   - Both are reported, never a bar. No bar, no measure and no other plan's score changes.
   - For a claim printed across a page break, the score now says whether the filler read it whole or

@@ -3,7 +3,9 @@ someone has reviewed them. score_hickman runs it with --plan v6; nothing here is
 
 A. Accept everything: the rubber-stamp expert (eval/simulated_expert.py) accepts every labeled
    item of the run on a private copy, then the rules decide again. It needs no key and no person,
-   so it is a bound on the worst reviewer, never an accuracy. Identity links are left alone:
+   so it shows the worst a reviewer who approves everything could do, never an accuracy. It is not
+   a ceiling on false Supported: accepting a contradicting item can stop a claim from being
+   Supported, and a reviewer who dismisses it would not be stopped. Identity links are left alone:
    re-deciding reads the stored checks and never the links, so confirming one cannot change a
    verdict until the audit runs again.
 B. A blind examiner on a fixed sample: they review the run's own case in the app and hand back
@@ -228,6 +230,12 @@ def _same_case(before: sqlite3.Connection, after: sqlite3.Connection, name: str)
     if second[: len(first)] != first:
         raise SystemExit(f"{name}: its audit log does not continue the scored run's")
     changed = _changed_tables(before, after)
+    # require_intact ties only an expert's decisions to the log, and the plan has no other reviewer
+    was, now = _reviews(before), _reviews(after)
+    if any(now.get(k) != row for k, row in was.items()):
+        raise SystemExit(f"{name}: a review the scored run holds was changed or removed")
+    if any(kind != "expert" for k, (kind, *_) in now.items() if k not in was):
+        raise SystemExit(f"{name}: it holds a new review that is not an examiner's own decision")
     fixed = [t for t in changed if t in FIXED]
     if fixed:
         raise SystemExit(
@@ -235,6 +243,27 @@ def _same_case(before: sqlite3.Connection, after: sqlite3.Connection, name: str)
             f" ({', '.join(fixed)}), so this is not that run, reviewed"
         )
     return changed
+
+
+def _reviews(conn: sqlite3.Connection) -> dict[str, tuple]:
+    return {
+        r[0]: r[1:]
+        for r in conn.execute(
+            "SELECT id, reviewer_kind, evidence_id, seq, reviewer, status, reason, model_run_id,"
+            " model_call_id, decided_at_utc FROM evidence_reviews"
+        )
+    }
+
+
+def _run_stipulations(before: sqlite3.Connection, after: sqlite3.Connection) -> None:
+    """Put the scored run's stipulations back on the private copy, so one the examiner confirmed
+    or withdrew, which the plan does not allow, is listed and never moves a scored verdict."""
+    rows = before.execute("SELECT * FROM stipulations").fetchall()
+    with after:
+        after.execute("DELETE FROM stipulations")
+        if rows:
+            marks = ", ".join("?" * len(rows[0]))
+            after.executemany(f"INSERT INTO stipulations VALUES ({marks})", rows)  # noqa: S608
 
 
 def _reviewers(conn: sqlite3.Connection, before: sqlite3.Connection) -> list[str]:
@@ -295,7 +324,9 @@ def examiner_step(
             raise SystemExit("examiner step: the scored run holds no completed audit")
         _this_rules(run)
         other = _same_case(before, after, reviewed.name)
+        outside = _other_actions(before, after)
         reviewers = _reviewers(after, before)
+        _run_stipulations(before, after)
         first_states = claim_states(before, run=run)
         drawn = examiner_sample([g.claim_id for g in mapped], _reviewable(first_states), size)
         sample = drawn.claims
@@ -324,7 +355,6 @@ def examiner_step(
                 _Final(c, Verdict(p.rules_verdict), SupportedBasis(basis) if basis else None)
             )
         undecided = [c for c in drawn.review if states[c].expert_decided == 0]
-        outside = _other_actions(before, after)
     got = {p.claim_id: p.verdict for p in final}
     wrong = {g.claim_id for g in gold if g.gold_verdict is not Verdict.SUPPORTED}
     accepted = sorted(c for c in shown & wrong if got[c] is Verdict.SUPPORTED)
@@ -388,9 +418,11 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
     lines = [
         "## After a review (plan amendment 2; reported, never a bar)",
         "",
-        "### A. Accept everything: a bound, not an accuracy",
+        "### A. Accept everything: a reviewer who approves it all, not an accuracy",
         "",
-        "A reviewer who accepts every labeled item, whatever it says. The rules decide again; no"
+        "A reviewer who accepts every labeled item, whatever it says, contradicting items included."
+        " So this is not the most false Supported a reviewer could cause: one who accepts only the"
+        " support could cause more. The rules decide again; no"
         " check is re-run, so an identity link cannot change these verdicts. Proposed links in the"
         f" case: {accept['links_proposed']}.",
         "",
