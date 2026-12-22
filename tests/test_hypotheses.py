@@ -1611,6 +1611,13 @@ def test_a_record_two_statements_find_counts_once(conn):
     )
 
 
+def test_one_statement_on_two_accounts_does_not_speak_of_the_account(conn):
+    two = _asm(conn, "C19", "person_identity")  # a Telegram id and a phone number
+    alt = explain._other_user(explain.load(conn), [two])
+    assert "using one of the accounts or phones" in alt.summary, alt.summary
+    assert "the account's user" not in alt.summary
+
+
 def test_statements_with_their_own_sentences_say_how_many_records_there_are_in_all(conn):
     alt = alts_for(conn, "C16")["other_user"]
     assert re.findall(r"(\d+) record\(s\)", alt.summary) == ["2", "1", "2"]

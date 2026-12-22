@@ -29,10 +29,10 @@
   quotes. It fails on main. Replay of 663 development claims against main: every result, verdict,
   basis, rule, search note and cited record the same; the text changed on 14 claims. The
   alternatives and link proposals of the same 13 cases: same rows, scores and order; one note
-  changed, in letter case only, and six summaries of two or more statements now give one number,
-  equal to the list. tests/test_hypotheses.py checks that number on every case01 claim;
-  tests/test_coverage_display.py renders every import note for 1 and for 2 records. `make eval`
-  numbers unchanged.
+  changed, in letter case only, and twelve summaries now give one number, equal to the list, or say
+  "one of the accounts" where a claim is on several. tests/test_hypotheses.py checks that number on
+  every case01 claim; tests/test_coverage_display.py renders every import note for 1 and for 2
+  records. `make eval` numbers unchanged.
 - Open: a line that lists more than ten rows still names the first ten and counts the rest, where it
   did before. Reports already exported keep the old wording and the old check versions; no import
   stores the notes' text (they are written from the stored coverage record), so no importer version

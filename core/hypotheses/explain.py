@@ -690,7 +690,7 @@ def _other_user(
     # The statements that found something, by the people they name: what each found, for one
     # sentence that counts the records of all of them.
     against: dict[str, list[_Found]] = {}
-    held_by: dict[str, set[frozenset[Key]]] = {}  # the accounts of each of those statements
+    held_by: dict[str, set[Key]] = {}  # the accounts those statements are about
     about_account = all(a.template_id == "person_identity" for a in mine)
     hand_pairs: list[tuple[Row, str]] = []  # collapsed across statements, as copies may repeat
     for a in mine:
@@ -738,7 +738,7 @@ def _other_user(
         if hands or len(fits) > before:
             who = " or ".join(cite(p.name) for p in persons)
             against.setdefault(who, []).append((hands, fits[before:]))
-            held_by.setdefault(who, set()).add(frozenset(keys))
+            held_by.setdefault(who, set()).update(keys)
     # A hand-off message held on both phones, found by statements about each, shows once.
     # Hand-off words near the message come first: evidence about the message itself, ahead of
     # names and introductions from the account's whole history.
@@ -754,7 +754,7 @@ def _other_user(
     for who, found in against.items():
         n = _listed(case, found)
         # each record's own line names its account
-        one = len(held_by[who]) == 1
+        one = len(held_by[who]) < 2
         using = "using the account or phone" if one else "using one of the accounts or phones"
         words = (
             f"For the statement{'s' if len(found) > 1 else ''} naming {who}: {n} record(s) point "
