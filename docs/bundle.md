@@ -35,7 +35,7 @@ include it:
 | `dismissed` | Evidence items dismissed when their verdict was decided and still dismissed, with their reviews and the expert's `evidence.decide` and `rationale.acknowledge` entries for them |
 | `irrelevant` | Evidence items the model labelled irrelevant, likewise |
 | `prompts` | Every other model call (prompt and answer), and every `cloud.sent` entry (each holds the prompt sent) |
-| `records` | The rest of the phone: records, threads, accounts, recipients, translations and locations no shipped row cites |
+| `records` | The rest of the phone: records (with each message's service and call's kind), threads, accounts, recipients, translations and locations no shipped row cites |
 | `history` | Earlier audit runs' assumptions, checks, evidence, reviews and verdicts |
 | `feedback` | The expert's flags about Mabillon (`flag.add`, `flag.withdraw`) |
 
