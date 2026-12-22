@@ -14,11 +14,11 @@
     model call. An override is listed and never scored; so is an action outside the plan.
   - A run audited under other rules than the checkout's is refused with `--plan v6`.
   - Both are reported, never a bar. No bar, no measure and no other plan's score changes.
-- Changed: the validation driver (setup 8) prints no claim across two pages, and records
-  `cut_paragraphs`, the claims whose stored paragraph the filler reads in part. On v5's claims
-  there were two: one split between two sentences by a page break (fixed by the layout), and one
-  whose last printed line is "EDT." after "3:03 p.m.", which the affidavit reader stores as a
-  paragraph of its own.
+  - The validation driver (setup 8) prints no claim across two pages, and records
+    `cut_paragraphs`, the claims whose stored paragraph the filler reads in part. On v5's claims
+    there were two: one split between two sentences by a page break (fixed by the layout), and one
+    whose last printed line is "EDT." after "3:03 p.m.", which the affidavit reader stores as a
+    paragraph of its own.
 - Where: PR #363
 - Verified: `tests/test_validation_examiner.py` and `tests/test_validation_run.py` (synthetic
   data). On a free replay of the v5 two-phone run on main 18aea6c (stored answers, no model call,
