@@ -3499,7 +3499,8 @@ def _refused(tmp_path: Path, lv: Lava, table: str, mid: str) -> None:
     path = lv.write_zip(tmp_path / "phone.zip")
     conn = _db()
     said = rf"^phone\.zip was not imported: its table {table} gives message id {mid} to more than"
-    with pytest.raises(ValueError, match=rf"{said} one message, .* on one user's data"):
+    then = "What to do: run .LEAPP again on one user's data only"
+    with pytest.raises(ValueError, match=rf"{said} one message, .* {then}"):
         LeappImporter(source_id="s").import_source(path, conn)
     for t in ("sources", "messages", "calls", "contacts"):
         assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone() == (0,)  # noqa: S608

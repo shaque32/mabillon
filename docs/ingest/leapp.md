@@ -317,8 +317,9 @@ directions, threads or parties; iOS rows that state different times, directions,
 texts), the output may hold two message stores: two users of one phone, or a store and a copy of
 it. Its message, chat and thread ids then name different things, and its calls may be two
 people's, so importer 0.4.3 refuses the output before storing anything, naming the table and the
-id. Run LEAPP on one user's data at a time, or import the phone's UFDR. Before it, a second SMS
-row stopped the import on a database error, and MMS or iOS rows were joined into one message.
+id. Run LEAPP again on one user's data only, with no copy of it, or import the phone's UFDR.
+Before it, a second SMS row stopped the import on a database error, and MMS or iOS rows were
+joined into one message.
 
 iOS writes U+FFFC (the object replacement character) in a message's text where an attachment
 sits; it is removed from the text, and the attachment is recorded on its own.

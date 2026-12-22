@@ -2679,8 +2679,9 @@ def _refuse_two_stores(lava: Lava, read: list[tuple[Spec, Artifact]], file_name:
             raise ValueError(
                 f"{file_name} was not imported: its table {art.name} gives message id {twice} to "
                 "more than one message, so it may hold two message stores (two users of the "
-                "phone, or one store and a copy of it) that cannot be told apart. Run "
-                f"{lava.leapp_name} on one user's data at a time, or import the phone's UFDR."
+                "phone, or one store and a copy of it) that cannot be told apart. What to do: run "
+                f"{lava.leapp_name} again on one user's data only, with no copy of it, and import "
+                "that, or import the phone's UFDR."
             )
 
 
