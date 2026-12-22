@@ -1,4 +1,4 @@
-## 2026-12-22: Validation scorer reports v6's verdicts after a review (#PRNUM)
+## 2026-12-22: Validation scorer reports v6's verdicts after a review (#363)
 - Changed: validation scorer 1.8.0 (`eval/validation/score_hickman.py`, new
   `eval/validation/score_examiner.py`). With `--plan v6` the score also reports the verdicts after
   someone has reviewed them, as v6 plan amendment 2 words it (draft; Arsh has not signed it yet):
@@ -13,7 +13,7 @@
   - Both are reported, never a bar. No bar, no measure and no other plan's score changes.
   - The driver and the score no longer say the filler reads only the opening part of a claim
     printed across a page break: since #300 it reads the whole paragraph.
-- Where: PR #PRNUM
+- Where: PR #363
 - Verified: `tests/test_validation_examiner.py` (12 tests, synthetic data). On a free replay of the
   v5 two-phone run on main 18aea6c (stored answers, no model call, development data) the score's
   bars were the same under scorers 1.7.0 and 1.8.0. The app opened that run's published case and
@@ -25,4 +25,4 @@
   checks, so a link confirmed in the review changes only what the rules read.
 - Affects: none (evaluation only; no `core/` change)
 - Status doc: pending: in the header's version list, change "validation scorer 1.7.0" to
-  "validation scorer 1.8.0" and add "1.8.0 #PRNUM" to its version history.
+  "validation scorer 1.8.0" and add "1.8.0 #363" to its version history.
