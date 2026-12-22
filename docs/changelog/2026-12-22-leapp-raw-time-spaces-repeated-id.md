@@ -10,7 +10,7 @@
   the output may hold two message stores (two users of the phone, or a store and a copy of it)
   and its calls may be two people's: it is now refused before anything is stored, in plain words
   that name the table and the id and say what to do.
-- Where: branch, not merged (saved as a patch, no PR yet)
+- Where: PR #369
 - Verified: Full tests pass (15,554) and make eval is unchanged (case01 gated 1.00, hostile PASS,
   case02 aggregate 0.90, 0 false supported). Two synthetic outputs (one iLEAPP, one ALEAPP)
   and the LEAPP outputs of the two public development phones (Android 13, iOS 15) hold the same
