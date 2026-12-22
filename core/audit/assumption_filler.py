@@ -302,7 +302,10 @@ MAX_PROPOSALS = 8
 #      one incoming", "two FaceTime video calls with X"), or an absence of calls one side
 #      placed ("logged no calls from X"), is read when the whole sentence is one of a closed
 #      list of plain forms (`call_tally.py`), as called_by and call_kinds of contracts 0.10.0.
-FILLER_VERSION = "29"
+#  30: a claim that places its act after another and gives its own clock time ("about six
+#      minutes later, at 9:14 p.m., X called Y") keeps that time when the words are one of a
+#      closed list right before it (`_LATER`); how long after what stays an expert's part.
+FILLER_VERSION = "30"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1723,10 +1726,33 @@ _AT_TIME_RE = re.compile(
 # "approximately between 9 and 11 p.m.": both ends approximate (`_range_approx`)
 _PRE_ABOUT = rf"(?P<pre>\b{_ABOUT_W}\s+)?"
 _AT_RANGE_RE = re.compile(_PRE_ABOUT + _RANGE_TIME + _zone_opt("z") + _TIED, re.IGNORECASE)
-# the date first, then its time: "On April 30, 2023, at approximately 11:11 a.m. EDT"
+# How long after the act before it a claim's own act came, right before that act's clock time:
+# "about six minutes later, at 9:14 p.m.", "Shortly thereafter, at about 9:14 p.m.", "Later that
+# evening, at 9:14 p.m.". A closed list; nothing but a comma may stand before "at".
+_LATER_N = (
+    r"(?:\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|"
+    r"twenty|thirty|forty|forty-five|fifty)"
+)
+_LATER = (
+    r"(?:(?:(?:just|only)\s+)?(?:(?:about|approximately|around|roughly|some|less\s+than|"
+    r"under|within)\s+)?"
+    rf"(?:(?P<later_n>{_LATER_N})|a\s+few|several|a\s+couple(?:\s+of)?)\s+"
+    r"(?P<later_unit>seconds?|minutes?|hours?)\s+later"
+    r"|(?:moments|seconds|minutes)\s+later"
+    r"|(?:shortly|soon)\s+(?:thereafter|afterwards?)"
+    r"|later\s+(?:that|the\s+same)\s+(?P<later_part>day|morning|afternoon|evening|night))"
+)
+_LATER_AT_RE = re.compile(
+    rf"\b{_LATER}\s*,?\s+at\s+(?:(?:about|approximately|around)\s+)?{_clock_re('t')}",
+    re.IGNORECASE,
+)
+# the date first, then its time: "On April 30, 2023, at approximately 11:11 a.m. EDT", also
+# with how long after another act it was between them (`_LATER`)
 _THEN = r"^\s*,?\s*"
+_THEN_LATER = re.sub(r"\?P<\w+>", "?:", _LATER)
 _THEN_TIME_RE = re.compile(
-    rf"{_THEN}(?P<at>at\s+)?(?P<about>(?:about|approximately|around)\s+)?{_clock_re('t')}"
+    rf"{_THEN}(?:{_THEN_LATER}\s*,?\s+(?=at\s))?(?P<at>at\s+)?"
+    rf"(?P<about>(?:about|approximately|around)\s+)?{_clock_re('t')}"
     rf"{_zone_opt('z')}",
     re.IGNORECASE,
 )
@@ -2215,6 +2241,69 @@ _RELATIVE_TIME_RE = re.compile(
     r"\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?|days?)\s+(?:of|after|before)\b",
     re.IGNORECASE,
 )
+# a word that may start another act before "six minutes later, at": the act the later one is
+# counted from ("PETROV texted REYES and six minutes later, at 9:14 p.m., called")
+_JOINS_AN_ACT_RE = re.compile(
+    r"[;:.](?=\s)|\b(?:and|but|or|then|while|when|as|after|before|until|since|once|who|which|"
+    r"that|whom|whose|having|where)\b",
+    re.IGNORECASE,
+)
+
+# a second act that no such word starts ("PETROV called REYES for five minutes, calling again
+# about 30 minutes later, at 11:00 a.m."): the clock time is that act's
+_ANOTHER_ACT_RE = re.compile(
+    r"\b(?:again|another|second|next|follow\w*|(?!during\b|morning\b|evening\b|lasting\b)\w{3,}ing)\b",
+    re.IGNORECASE,
+)
+
+
+def _times_one_act_from_another(text: str) -> bool:
+    """Whether the claim's one stated time may be another act's: it times an act from another
+    (`_RELATIVE_TIME_RE`), unless the words are one of a closed list set right before the
+    claim's only clock time ("About six minutes later, at 9:14 p.m., PETROV called REYES").
+    There "at" gives the later act its own time. It is read only when the words open the claim,
+    alone or beside its date, or follow one plain act ("PETROV called REYES about six minutes
+    later, at 9:14 p.m."), and only with the claim's own date: a date the paragraph gives is
+    the earlier act's. A clock time so early that the earlier act may lie on the day before
+    keeps the refusal, since the date may be that act's ("On March 12, 2026, 20 minutes later,
+    at 12:05 a.m."). How long after what stays a part no check reads (`unread_words`)."""
+    bare = _unquoted(_flat(_nfc(text)))
+    said = list(_RELATIVE_TIME_RE.finditer(bare))
+    if not said:
+        return False
+    m = _LATER_AT_RE.search(bare)
+    if m is None or len(said) != 1 or not m.start() <= said[0].start() < m.end():
+        return True
+    if len(list(_ANY_TIME_RE.finditer(bare))) != 1 or len(date_mentions(bare)) != 1:
+        return True
+    if all(d.year is None for d in date_mentions(bare)) or _SEQUENCE_RE.search(bare):
+        return True
+    lead = _LEAD_DATE_RE.sub(" ", bare[: m.start()])
+    if not _LEAD_REST_RE.fullmatch(lead) and (
+        any(_JOINS_AN_ACT_RE.search(x) for x in (lead, bare[m.end() :]))
+        or "," in lead.strip(" ,")
+        or _ANOTHER_ACT_RE.search(lead)
+    ):
+        return True
+    t = _clock(m.group("th"), m.group("tm"), m.group("tap"), m.group("tw"))
+    if t is None:
+        return True
+    part = (m.group("later_part") or "").lower()
+    if part:
+        # "later that night, at 12:05 a.m." is the next day's
+        return t.hour < 6 or (t.hour < 12 and part not in ("morning", "day"))
+    unit = (m.group("later_unit") or "").lower()
+    n = (m.group("later_n") or "").lower()
+    hours = unit.startswith("hour")
+    amount = _number(n) if n else None
+    if amount is None:
+        amount = 12 if hours else 60
+    if unit.startswith("second"):
+        amount = 5
+    gap = timedelta(hours=amount) if hours else timedelta(minutes=amount)
+    return timedelta(hours=t.hour, minutes=t.minute) < gap * 1.5 + timedelta(minutes=15)
+
+
 # Two acts joined in order, one clock time (filler 16, v5 fidelity audit V150): "at
 # approximately 3:38 p.m., SUBJECT-3 sent a picture, after which SUBJECT-2 wrote "Got it."".
 # The clock time is the first act's; the second has only "after it". A day ("On March 12,
@@ -7935,7 +8024,7 @@ class LocalAssumptionFiller:
         ):
             # "first made contact on March 12" means none before it, not none that day.
             raise Reject("the claim's range for no contact is not a plain stated range")
-        if _RELATIVE_TIME_RE.search(_unquoted(_flat(_nfc(claim.text)))):
+        if _times_one_act_from_another(claim.text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -11142,7 +11231,7 @@ class LocalAssumptionFiller:
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
-        if _RELATIVE_TIME_RE.search(_unquoted(_flat(_nfc(claim_text)))):
+        if _times_one_act_from_another(claim_text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
