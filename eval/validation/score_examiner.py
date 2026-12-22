@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from core.audit import rules
+from core.bundle import verify
 from core.contracts import GoldClaim, SupportedBasis, Verdict
 from core.pipeline import RUN_ACTION
 from core.review import audit_log
@@ -234,6 +235,10 @@ def _same_case(before: sqlite3.Connection, after: sqlite3.Connection, name: str)
     was, now = _reviews(before), _reviews(after)
     if any(now.get(k) != row for k, row in was.items()):
         raise SystemExit(f"{name}: a review the scored run holds was changed or removed")
+    tied = verify._Out()  # require_intact reads an entry's status and reason; this reads the rest
+    verify._expert_reviews(after, tied)
+    if tied.failed():
+        raise SystemExit(f"{name}: a decision's item, examiner or time is not the one it logged")
     if any(kind != "expert" for k, (kind, *_) in now.items() if k not in was):
         raise SystemExit(f"{name}: it holds a new review that is not an examiner's own decision")
     fixed = [t for t in changed if t in FIXED]

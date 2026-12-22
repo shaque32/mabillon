@@ -220,6 +220,32 @@ def test_a_withdrawn_stipulation_is_listed_and_moves_no_verdict(
     assert e["after_review"] == plain["after_review"]
 
 
+@pytest.mark.parametrize("column", ["evidence_id", "reviewer", "decided_at_utc"])
+def test_a_decision_moved_to_another_item_or_examiner_is_refused(
+    scored,
+    tmp_path,
+    monkeypatch,
+    case,
+    column,
+) -> None:
+    """The log's status and reason still match; the row names something else (review on #367)."""
+    _review(case, "C01", EvidenceStatus.ACCEPTED, Stance.SUPPORTS)
+    with closing(sqlite3.connect(case)) as conn, conn:
+        for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        ).fetchall():
+            conn.execute(f'DROP TRIGGER "{name}"')
+        row = conn.execute("SELECT id FROM evidence_reviews").fetchone()[0]
+        to = {
+            "evidence_id": "ev:other",
+            "reviewer": "expert:Other",
+            "decided_at_utc": "2026-01-01T00:00:00Z",
+        }
+        conn.execute(f"UPDATE evidence_reviews SET {column} = ? WHERE id = ?", (to[column], row))
+    with pytest.raises(SystemExit, match="is not the one it logged"):
+        _score(scored, tmp_path, case, monkeypatch)
+
+
 @pytest.mark.parametrize("how", ["counsel", "removed"])
 def test_a_review_that_is_not_the_examiners_is_refused(
     scored,
