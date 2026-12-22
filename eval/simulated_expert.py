@@ -53,7 +53,6 @@ from core.contracts import (
     EvidenceItem,
     EvidenceStatus,
     GoldClaim,
-    IdentityLinkStatus,
     ModelRun,
     Retriever,
     Stance,
@@ -186,8 +185,6 @@ class ExpertReview:
     error_rate: float | None = None
     wrong_accepts: list[str] = field(default_factory=list)  # evidence ids
     wrong_dismissals: list[str] = field(default_factory=list)  # evidence ids
-    # the rubber stamp with confirm_links only: the links it confirmed
-    links_confirmed: list[str] | None = None
 
     def summary(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -196,8 +193,6 @@ class ExpertReview:
             "dismissed": sum(self.dismissed.values()),
             "claims_with_an_acceptance": sorted(c for c, v in self.accepted.items() if v),
         }
-        if self.links_confirmed is not None:
-            out["links_confirmed"] = len(self.links_confirmed)
         if self.error_rate is not None:
             decided = out["accepted"] + out["dismissed"]  # type: ignore[operator]
             claims = [c for c in self.accepted if self.accepted[c] or self.dismissed.get(c)]
@@ -255,7 +250,6 @@ def rubber_stamp_review(
     conn: sqlite3.Connection,
     manifest: dict[str, dict[str, list[str]]],
     clock: Callable[[], datetime],
-    confirm_links: bool = False,
 ) -> ExpertReview:
     """The rubber-stamp expert: accepts every labeled item the run surfaced, whatever it says,
     through the same expert actions. Irrelevant labels are left alone, as above.
@@ -264,30 +258,11 @@ def rubber_stamp_review(
     is measured under for the challenge step (core/audit/challenge.py): every false SUPPORTED
     it lets through is one only the expert's judgment would have stopped, and an item the
     challenge step adds counts against it as an accepted doubt. The signed-key simulated expert
-    above stays the merge gate; the fallible expert below errs at a set rate.
-
-    confirm_links also confirms every identity link still proposed (validation v6, plan
-    amendment 2, measure A); off by default, so no other run changes."""
+    above stays the merge gate; the fallible expert below errs at a set rate."""
     from core.pipeline import load_evidence
     from core.review import actions
 
     out = ExpertReview(actor=RUBBER_STAMP)
-    if confirm_links:
-        out.links_confirmed = [
-            r[0]
-            for r in conn.execute(
-                "SELECT id FROM identity_links WHERE status = 'proposed' ORDER BY id"
-            ).fetchall()
-        ]
-        for link_id in out.links_confirmed:
-            actions.decide_identity_link(
-                conn,
-                link_id,
-                IdentityLinkStatus.CONFIRMED,
-                RUBBER_STAMP,
-                "Rubber-stamp expert (eval): confirms every proposed link.",
-                clock,
-            )
     for claim_id in sorted(manifest):
         out.accepted[claim_id] = []
         out.dismissed[claim_id] = 0

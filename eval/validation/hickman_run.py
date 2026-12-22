@@ -113,8 +113,10 @@ RESULT_FILES = ("case.db", "run.json", "report.html", "progress.log")
 # built.ok that records none. Setup 7 maps each claim to its paragraph's opening part and stops
 # on a paragraph whose stored parts do not read as the claim (paragraph_mismatch); setup 6 mapped
 # it to the last numbered row, so a setup 6 case is not resumed (Grok review on #294). It also
-# records the claims printed across stored parts (split_paragraphs).
-SETUP = 7
+# records the claims printed across stored parts (split_paragraphs), and those the filler
+# reads in part (cut_paragraphs). Setup 8 prints no paragraph across two pages: v5's reader stored
+# the rest of two such claims as paragraphs of their own, which the filler does not read.
+SETUP = 8
 BUILD_ACTION = "validation.build"
 
 
@@ -211,11 +213,14 @@ def load_claims(path: Path) -> list[dict]:
 
 
 def render_affidavit(claims: list[dict], path: Path) -> Path:
-    """Claim n as printed paragraph n, laid out like the synthetic govdoc fixtures."""
+    """Claim n as printed paragraph n, laid out like the synthetic govdoc fixtures. No paragraph
+    is split over two pages: the affidavit only carries the claims to the filler, and v6's
+    go/no-go needs every claim read as the claims file has it. How the reader handles a paragraph
+    that does cross a page is tested on the synthetic documents (tests/test_govdoc*.py)."""
     from eval.synthetic import govdocs as g
 
     paras = (g.Para(TITLE, heading=True),) + tuple(g.Para(c["text"], c["para_no"]) for c in claims)
-    g._write(g._layout(paras, indent_style=False), path, TITLE)
+    g._write(g._layout(paras, indent_style=False, keep_together=True), path, TITLE)
     return path
 
 
@@ -513,7 +518,7 @@ def build(  # noqa: ANN001
             render_affidavit(claims, out / "affidavit.pdf"), conn
         )
         by_label = paragraph_parts(paragraphs)
-        split = []
+        split, cut = [], []
         for c in claims:
             parts = by_label.get(str(c["para_no"]))
             if not parts:
@@ -524,6 +529,8 @@ def build(  # noqa: ANN001
             para = parts[0]  # the part that opens the paragraph, where its number is printed
             if len(parts) > 1:
                 split.append(c["claim_id"])
+                if paragraph_cut(conn, c, para):
+                    cut.append(c["claim_id"])
             kind = ClaimType(c["claim_type"])
             actions.add_claim(conn, c["claim_id"], para.id, c["text"], kind, ACTOR)
         owners = {ph.owner for ph in phones}
@@ -535,9 +542,12 @@ def build(  # noqa: ANN001
                 linked[name] = link_defined_number(conn, pid, defined[name])
         build_id = stamp_build(conn)
         if split:
-            # the filler reads these whole (core.ingest.govdoc.whole_text, #300), and
-            # paragraph_mismatch above has checked that the parts read as the claim
             log(f"{len(split)} claim(s) printed across a page break: {', '.join(split)}")
+        if cut:
+            log(
+                f"{len(cut)} of them the filler reads in part only, since the reader stored the"
+                f" rest as another paragraph: {', '.join(cut)}"
+            )
     finally:
         conn.close()
     log(
@@ -546,7 +556,7 @@ def build(  # noqa: ANN001
         + f"; other people: {', '.join(others) or 'none'}"
         + "".join(f"; {n} linked to {len(ids)} accounts by number" for n, ids in linked.items())
     )
-    return imported, build_id, split
+    return imported, build_id, split, cut
 
 
 def paragraph_parts(paragraphs: list[Any]) -> dict[str, list[Any]]:
@@ -576,9 +586,8 @@ def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
     """Why the stored paragraph does not read as the claim, or None. The affidavit prints claim n
     as paragraph n word for word, so its parts joined, without the printed number, must equal
     the claim's text (spacing aside). Otherwise the run stops before any model call: the reader
-    stored text other than the claim's. A paragraph stored in several parts passes, but the
-    claim names its opening part and the filler reads only that row, so the build logs those
-    claims; reading the whole paragraph is the filler's change (Claude review on #294)."""
+    stored text other than the claim's. A paragraph stored in several parts passes; paragraph_cut
+    finds those the filler still reads in part."""
     label = parts[0].label
     joined = " ".join(p.text for p in parts)
     joined = re.sub(rf"^\s*{re.escape(label)}\.\s*", "", joined) if label else joined
@@ -588,6 +597,19 @@ def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
         f"{claim['claim_id']}: paragraph {claim['para_no']} as stored ({len(parts)} part(s)) does"
         " not read as the claim's text; the affidavit reader split or cut it"
     )
+
+
+def paragraph_cut(conn, claim: dict[str, Any], para: Any) -> bool:  # noqa: ANN001, ANN401
+    """Whether the filler reads less than the claim's paragraph. It reads every stored part that
+    shares the claim's paragraph (core.ingest.govdoc.whole_text, #300). When a page breaks between
+    two sentences the reader can store the rest as a paragraph of its own, which paragraph_parts
+    still joins to the claim but the filler does not (Claude review on #363)."""
+    from core.ingest.govdoc import whole_text
+
+    read = whole_text(conn, para.id) or ""
+    if para.label:
+        read = re.sub(rf"^\s*{re.escape(para.label)}\.\s*", "", read)
+    return _bare(read) != _bare(claim["text"])
 
 
 def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
@@ -1728,7 +1750,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             report_sha = report_xml_sha256(a.ufdr)
             if a.report_sha256 and report_sha != a.report_sha256:
                 raise SystemExit(f"report.xml SHA-256 {report_sha}, expected {a.report_sha256}")
-        imported, build_id, split = build(phones, claims, a.out, log, defined)
+        imported, build_id, split, cut = build(phones, claims, a.out, log, defined)
         inputs = {
             "claims_sha256": claims_sha,
             "report_xml_sha256": report_sha,
@@ -1737,6 +1759,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             "imported": imported,
             "build_id": build_id,
             "split_paragraphs": split,
+            "cut_paragraphs": cut,
         }
         _write_json(built, inputs, indent=None)
         was = inputs  # the record the audit checks the case.db against
@@ -1745,9 +1768,11 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     run["phones"] = imported
     # the build whose case.db the zip holds, so the scorer can tie the two (CodeRabbit on #269)
     run["build_id"] = was["build_id"]
-    # claims whose paragraph is printed across a page break; the filler reads each whole (#300), so
-    # v6's go/no-go condition holds for them too (recorded since Grok's review on #294)
+    # claims whose paragraph is printed across a page break, and those of them the filler reads in
+    # part only (paragraph_cut); v6's go/no-go needs none of the second. A case built before the
+    # second was recorded says so with None (Grok review on #294, Claude review on #363)
     run["split_paragraphs"] = was.get("split_paragraphs", [])
+    run["cut_paragraphs"] = was.get("cut_paragraphs")
     run["phone_zone_given"] = phones[0].zone if len(phones) == 1 else None
     run["source_id"] = setup["source_id"]
     run["definitions"] = defs

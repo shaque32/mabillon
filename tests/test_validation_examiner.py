@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import sqlite3
 import zipfile
 from contextlib import closing
@@ -17,7 +16,6 @@ from core.db import connect
 from core.pipeline import last_run, load_evidence
 from core.review import actions
 from core.review.redecide import redecide
-from eval.simulated_expert import rubber_stamp_review
 from eval.validation import score_examiner, score_hickman
 from tests.test_validation_score import scored  # noqa: F401  # the shared synthetic run
 
@@ -57,18 +55,30 @@ def _score(scored, tmp_path, reviewed: Path | None, monkeypatch, plan: str = "v6
     )  # fmt: skip
 
 
-def test_the_sample_is_the_amendments_hash_order_and_only_grows() -> None:
+def test_the_sample_follows_the_amendments_hash_order_to_the_30th_reviewable_claim() -> None:
     ids = [f"W{n:03d}" for n in range(1, 151)]
     by_hand = sorted(
         ids, key=lambda c: hashlib.sha256(f"v6-examiner-2026-12-15:{c}".encode()).hexdigest()
     )
-    assert score_examiner.examiner_sample(ids) == by_hand[:30]
-    assert score_examiner.examiner_sample(ids[::-1]) == by_hand[:30]  # the file's order is no part
-    assert score_examiner.examiner_sample(ids, 40)[:30] == by_hand[:30]
-    with pytest.raises(SystemExit, match="cannot be drawn"):
-        score_examiner.examiner_sample(ids[:29])
+    even = {c for c in ids if int(c[1:]) % 2 == 0}
+    drawn = score_examiner.examiner_sample(ids, even)
+    assert drawn.review == [c for c in by_hand if c in even][:30]
+    assert drawn.claims == by_hand[: by_hand.index(drawn.review[-1]) + 1]
+    assert score_examiner.examiner_sample(ids[::-1], even) == drawn  # the file's order is no part
+    assert score_examiner.examiner_sample(ids, even, 40).review[:30] == drawn.review
+    few = score_examiner.examiner_sample(ids, set(by_hand[:5]))
+    assert few.review == by_hand[:5] and few.claims == by_hand  # too few: every claim is scored
+    with pytest.raises(SystemExit, match="no claim has an item"):
+        score_examiner.examiner_sample(ids, set())
     with pytest.raises(SystemExit, match="repeated"):
-        score_examiner.examiner_sample(["W001", "W001"], 1)
+        score_examiner.examiner_sample(["W001", "W001"], {"W001"}, 1)
+
+
+def test_the_claims_to_review_are_printed_from_the_results_alone(scored, capsys) -> None:
+    run, _ = scored
+    assert score_examiner.main([str(run / "results.zip")]) == 0
+    printed = capsys.readouterr().out.split()
+    assert "C01" in printed and set(printed) <= {"C01", "C02", "C03"}
 
 
 def test_the_accept_everything_bound_is_scored_with_no_reviewed_case(
@@ -79,14 +89,23 @@ def test_the_accept_everything_bound_is_scored_with_no_reviewed_case(
     s = _score(scored, tmp_path, None, monkeypatch)
     after = s["after_review"]
     assert after["examiner"] is None
-    for way in ("no_links", "all_links"):
-        assert after["accept_everything"][way]["card"]["claims"] == 3
-        assert after["accept_everything"][way]["review"]["accepted"] > 0
+    assert after["accept_everything"]["card"]["claims"] == 3
+    assert after["accept_everything"]["review"]["accepted"] > 0
+    assert after["accept_everything"]["links_proposed"] == 0
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
     assert "## After a review (plan amendment 2; reported, never a bar)" in md
     assert "Not scored: no reviewed case was given (--examiner-case)." in md
     # nothing about the bars or R1 moves with it
     assert s["r1_card"]["card"]["decided_recall"]["k"] == 0
+
+
+def test_a_run_under_other_rules_is_not_re_decided(scored, tmp_path, monkeypatch) -> None:
+    """Else a change of the rules would read as the reviewer's effect (Claude review on #363)."""
+    from core.audit import rules
+
+    monkeypatch.setattr(rules, "RULE_VERSION", "99.0.0")
+    with pytest.raises(SystemExit, match="score it from the commit it ran on"):
+        _score(scored, tmp_path, None, monkeypatch)
 
 
 def test_other_plans_have_no_examiner_step(scored, tmp_path, monkeypatch, case) -> None:
@@ -100,6 +119,8 @@ def test_an_examiners_accept_is_scored_by_the_rules(scored, tmp_path, monkeypatc
     before = case.read_bytes()
     e = _score(scored, tmp_path, case, monkeypatch)["after_review"]["examiner"]
     assert sorted(e["sample"]) == ["C01", "C02", "C03"]
+    assert "C01" in e["to_review"]
+    assert e["after_review_asked"]["claims"] == len(e["to_review"])
     # the examiner never pressed "re-run the verdicts": the scorer decides again on its copy
     assert e["after_review"]["missed_supported"]["k"] == 0
     assert e["before_review"]["missed_supported"]["k"] == 1
@@ -109,6 +130,7 @@ def test_an_examiners_accept_is_scored_by_the_rules(scored, tmp_path, monkeypatc
     assert case.read_bytes() == before  # what they handed back is never written to
     assert "C01" not in e["never_reviewed"]
     assert e["overridden"] == e["other_tables_changed"] == []
+    assert e["other_actions"] == {}
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
     assert f"Reviewed by: {EXAMINER}." in md and "After the examiner" in md
 
@@ -167,6 +189,21 @@ def test_a_change_outside_the_review_actions_is_listed(
         actions.add_person(conn, "Someone Else", EXAMINER)
     e = _score(scored, tmp_path, case, monkeypatch)["after_review"]["examiner"]
     assert e["other_tables_changed"] == ["persons"]
+    assert e["other_actions"] == {"person.add": 1}
+
+
+def test_a_decision_written_outside_the_app_is_refused(scored, tmp_path, monkeypatch, case) -> None:
+    """The log's start still matches; the stored decision has no entry (Claude review on #363)."""
+    with closing(connect(case)) as conn, conn:
+        item = conn.execute("SELECT id FROM evidence_items ORDER BY id").fetchone()[0]
+        conn.execute(
+            "INSERT INTO evidence_reviews"
+            " (id, evidence_id, seq, reviewer, reviewer_kind, status, reason, decided_at_utc)"
+            " VALUES ('rv:x', ?, 9, ?, 'expert', 'accepted', 'made up', '2026-12-22T00:00:00Z')",
+            (item, EXAMINER),
+        )
+    with pytest.raises(SystemExit, match="added outside Mabillon"):
+        _score(scored, tmp_path, case, monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -195,26 +232,3 @@ def test_a_case_that_is_not_that_run_reviewed_is_refused(
     with pytest.raises(SystemExit, match=why):
         _score(scored, tmp_path, case, monkeypatch)
     assert not (tmp_path / "out" / "score.json").exists()
-
-
-def test_the_rubber_stamp_confirms_links_only_when_asked(case) -> None:
-    other = case.with_name("other.db")
-    shutil.copyfile(case, other)
-    for path, asked in ((case, False), (other, True)):
-        with closing(connect(path)) as conn:
-            account = conn.execute("SELECT id FROM accounts ORDER BY id").fetchone()[0]
-            who = actions.add_person(conn, "Pat Doe", EXAMINER)
-            with conn:
-                conn.execute(
-                    "INSERT INTO identity_links (id, account_id, person_id, status, tier, basis)"
-                    " VALUES ('link:t', ?, ?, 'proposed', 'inferred', 'test')",
-                    (account, who),
-                )
-            now = score_examiner.datetime.now(score_examiner.UTC)
-            manifest = last_run(conn)["manifest"]
-            done = rubber_stamp_review(conn, manifest, lambda now=now: now, confirm_links=asked)
-            status = conn.execute(
-                "SELECT status FROM identity_links WHERE id = 'link:t'"
-            ).fetchone()[0]
-        assert status == ("confirmed" if asked else "proposed")
-        assert done.summary().get("links_confirmed") == (1 if asked else None)

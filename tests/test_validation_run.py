@@ -94,9 +94,11 @@ def test_the_run_builds_the_case_audits_it_and_zips_the_results(ufdr, tmp_path):
     assert hickman_run.main(args) == 0
     again = json.loads((out / "run.json").read_text(encoding="utf-8"))
     for key in ("phones", "phone_zone_given", "source_id", "definitions", "report_xml_sha256",
-                "split_paragraphs"):  # fmt: skip
+                "split_paragraphs", "cut_paragraphs"):  # fmt: skip
         assert again[key] == run[key], key
-    assert run["split_paragraphs"] == []  # recorded from built.ok on a resume too (Grok on #294)
+    assert (
+        run["split_paragraphs"] == run["cut_paragraphs"] == []
+    )  # recorded from built.ok on a resume too (Grok on #294)
 
 
 def test_a_claims_file_with_answers_is_refused(ufdr, tmp_path):
@@ -157,9 +159,9 @@ def test_a_resume_with_other_inputs_is_refused(ufdr, tmp_path):
     # A case setup 6 built (claims mapped to the paragraph's last numbered row) is never resumed
     # (Grok review on #294)
     built = json.loads((out / "built.ok").read_text(encoding="utf-8"))
-    assert built["setup"] == hickman_run.SETUP == 7
+    assert built["setup"] == hickman_run.SETUP == 8
     (out / "built.ok").write_text(json.dumps({**built, "setup": 6}), encoding="utf-8")
-    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 7\)"):
+    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 8\)"):
         hickman_run.main(
             ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(out), "--fake"]
         )
@@ -2397,6 +2399,58 @@ def test_a_paragraph_split_by_the_reader_maps_to_its_first_part_and_reads_whole(
     assert hickman_run.paragraph_mismatch(claim, parts["1"]) is None
     cut = {**claim, "text": claim["text"] + " And more the reader lost."}
     assert "does not read as the claim's text" in hickman_run.paragraph_mismatch(cut, parts["1"])
+
+
+def test_a_claim_the_filler_reads_in_part_is_told_from_one_it_reads_whole(tmp_path):
+    """Claude review on #363: when a page breaks between two sentences the reader can store the
+    rest as a paragraph of its own; the driver joins the two, the filler reads the first only."""
+    from types import SimpleNamespace as P
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE govdoc_paragraphs"
+        " (id TEXT, govdoc_id TEXT, para_no INT, page INT, char_start INT, text TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO govdoc_paragraphs VALUES (?, 'g', ?, ?, 0, ?)",
+        [
+            ("a", 1, 1, "1. SUBJECT-1 sent the first"),
+            ("b", 1, 2, "half on two pages."),
+            ("c", 2, 2, "2. SUBJECT-1 wrote once."),
+            ("d", 3, 3, "Nobody answered."),
+        ],
+    )
+    whole = {"text": "SUBJECT-1 sent the first half on two pages."}
+    cut = {"text": "SUBJECT-1 wrote once. Nobody answered."}
+    assert not hickman_run.paragraph_cut(conn, whole, P(id="a", label="1"))
+    assert hickman_run.paragraph_cut(conn, cut, P(id="c", label="2"))
+    conn.close()
+
+
+def test_the_printed_affidavit_splits_no_claim_over_two_pages(tmp_path):
+    from core.contracts import DocKind
+    from core.db import apply_schema, connect
+    from core.ingest.govdoc import PdfGovDocIngester
+
+    claims = [
+        {
+            "claim_id": f"X{n}",
+            "para_no": n,
+            "text": " ".join(["SUBJECT-1 sent a message to the person."] * (n % 7 + 1)),
+        }
+        for n in range(1, 81)
+    ]
+    conn = connect(tmp_path / "case.db")
+    apply_schema(conn)
+    _, rows = PdfGovDocIngester(DocKind.AFFIDAVIT).ingest(
+        hickman_run.render_affidavit(claims, tmp_path / "a.pdf"), conn
+    )
+    parts = hickman_run.paragraph_parts(rows)
+    assert max(p.page for p in rows) > 3
+    for c in claims:
+        (only,) = parts[str(c["para_no"])]
+        assert not hickman_run.paragraph_cut(conn, c, only)
+    conn.close()
 
 
 def test_a_call_log_leapp_read_twice_passes_the_call_log_gate(tmp_path):

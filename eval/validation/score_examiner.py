@@ -2,39 +2,56 @@
 someone has reviewed them. score_hickman runs it with --plan v6; nothing here is a bar.
 
 A. Accept everything: the rubber-stamp expert (eval/simulated_expert.py) accepts every labeled
-   item of the run on a private copy, then the rules decide again. Twice: with no proposed
-   identity link confirmed, and with every one confirmed. It needs no key and no person, so it
-   is a bound on the worst reviewer, never an accuracy.
+   item of the run on a private copy, then the rules decide again. It needs no key and no person,
+   so it is a bound on the worst reviewer, never an accuracy. Identity links are left alone:
+   re-deciding reads the stored checks and never the links, so confirming one cannot change a
+   verdict until the audit runs again.
 B. A blind examiner on a fixed sample: they review the run's own case in the app and hand back
-   the case database. The sample is drawn from the claim ids alone (examiner_sample), so nobody
-   chooses it. The rules decide again on a private copy of what they hand back, and only the
-   sample's claims are scored, beside the same claims before the review.
+   the case database. The claims are taken in a hash order of their ids until SAMPLE_SIZE of them
+   have an item the run labeled (examiner_sample), so nobody chooses them. The examiner reviews
+   those; the claims passed on the way have nothing to accept or dismiss and keep the run's
+   verdict. The rules decide again on a private copy of what comes back, and the sample is scored
+   whole, beside the same claims before the review, and again over the reviewable claims only.
+
+`python -m eval.validation.score_examiner results.zip` prints the claims to review. It reads no key.
 
 What a reviewed case must be, or it is refused: the case the scored results.zip holds (same
 build, and the audit log it was handed over with is the start of the one that came back), with
 no claim, record, assumption, check, label or model call added or changed. A review can change
 only what the app's review actions write (REVIEW_WRITES); a change to any other table (a person,
-a stipulation, a name) is outside the plan's instructions, so it is listed beside the result.
+a stipulation, a name) is outside the plan's instructions, so it is listed beside the result, and
+so is every logged action the plan does not name. The returned audit log must verify, and must
+agree with the stored decisions, as when the app opens a case. A run audited under other rules
+than this checkout's is refused: its verdicts would change with no review at all.
 The verdicts scored are the rules' own: an examiner's override is listed, never scored.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import shutil
 import sqlite3
+import tempfile
+import zipfile
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.audit import rules
 from core.contracts import GoldClaim, SupportedBasis, Verdict
+from core.pipeline import RUN_ACTION
+from core.review import audit_log
+from core.review.redecide import CARRY_ACTION
 from eval.validation.card import build_card, rate
 from eval.validation.hickman_run import SQLITE_SIDECARS, stamped_build
 
-# Amendment 2: sort the claim ids by SHA-256 of "<prefix>:<id>" and take the first 30.
+# Amendment 2: sort the claim ids by SHA-256 of "<prefix>:<id>", and take them in that order until
+# 30 of them have an item to review.
 SAMPLE_PREFIX = "v6-examiner-2026-12-15"
 SAMPLE_SIZE = 30
 # The tables the plan's review actions write: accept or dismiss an item, confirm or reject a
@@ -74,19 +91,52 @@ FIXED = frozenset(
         "check_results",
     }
 )
+# What the log may hold after a review: the plan's own actions, and the entries the app writes for
+# itself. An override is listed on its own; anything else is listed as outside the plan.
+PLAN_ACTIONS = frozenset({"evidence.decide", "identity.decide", "verdict.override"})
+APP_ACTIONS = frozenset({"view", RUN_ACTION, CARRY_ACTION})
 SCORER = "expert:eval-examiner-score"
 
 
-def examiner_sample(claim_ids: list[str], size: int = SAMPLE_SIZE) -> list[str]:
-    """The first `size` claim ids in the amendment's hash order. A larger sample only adds to a
+@dataclass(frozen=True)
+class Sample:
+    """The claims scored, in hash order, and those of them the examiner reviews."""
+
+    claims: list[str]
+    review: list[str]
+
+
+def examiner_sample(claim_ids: list[str], reviewable: set[str], size: int = SAMPLE_SIZE) -> Sample:
+    """The claim ids in the amendment's hash order, up to and including the `size`-th one with an
+    item to review; every claim when fewer than that have one. A larger sample only adds to a
     smaller one."""
     if len(set(claim_ids)) != len(claim_ids):
         raise SystemExit("examiner sample: a claim id is repeated")
-    if not 0 < size <= len(claim_ids):
-        raise SystemExit(f"examiner sample: {size} of {len(claim_ids)} claims cannot be drawn")
-    return sorted(
+    if size < 1:
+        raise SystemExit("examiner sample: draw at least one claim")
+    order = sorted(
         claim_ids, key=lambda c: hashlib.sha256(f"{SAMPLE_PREFIX}:{c}".encode()).hexdigest()
-    )[:size]
+    )
+    review = [c for c in order if c in reviewable][:size]
+    if not review:
+        raise SystemExit("examiner sample: no claim has an item to review")
+    end = order.index(review[-1]) + 1 if len(review) == size else len(order)
+    return Sample(order[:end], review)
+
+
+def _reviewable(states: list[Any]) -> set[str]:
+    """The claims with an item an examiner can accept or dismiss that a verdict can rest on."""
+    return {s.claim.id for s in states if _to_review(s)}
+
+
+def _this_rules(run: dict[str, Any]) -> None:
+    """Refuse a run audited under other rules: re-deciding would mix their change with the
+    review's."""
+    if run.get("rule_version") != rules.RULE_VERSION:
+        raise SystemExit(
+            f"examiner step: the run was audited under rules {run.get('rule_version')} and this"
+            f" checkout decides under {rules.RULE_VERSION}; score it from the commit it ran on"
+        )
 
 
 def _copy(case: Path, to: Path) -> Path:
@@ -102,25 +152,25 @@ def _copy(case: Path, to: Path) -> Path:
 
 
 def accept_everything(case: Path, mapped: list[GoldClaim], work: Path) -> dict[str, Any]:
-    """Measure A, both ways, on copies of the audited case."""
+    """Measure A, on a copy of the audited case."""
     from core import pipeline
     from core.db import connect
     from core.review.redecide import redecide
     from eval.simulated_expert import RUBBER_STAMP, rubber_stamp_review
 
     now = datetime.now(UTC)
-    out: dict[str, Any] = {}
-    for name, links in (("no_links", False), ("all_links", True)):
-        db = _copy(case, work / f"accept_{name}.db")
-        with closing(connect(db)) as conn:
-            run = pipeline.last_run(conn)
-            if run is None:
-                raise SystemExit("examiner step: the case holds no completed audit")
-            decided = rubber_stamp_review(conn, run["manifest"], lambda: now, confirm_links=links)
-            redecide(conn, RUBBER_STAMP, lambda: now)
-            card = build_card(mapped, pipeline.predictions(conn))
-        out[name] = {"review": decided.summary(), "card": card}
-    return out
+    with closing(connect(_copy(case, work / "accept.db"))) as conn:
+        run = pipeline.last_run(conn)
+        if run is None:
+            raise SystemExit("examiner step: the case holds no completed audit")
+        _this_rules(run)
+        links = conn.execute(
+            "SELECT COUNT(*) FROM identity_links WHERE status = 'proposed'"
+        ).fetchone()[0]
+        decided = rubber_stamp_review(conn, run["manifest"], lambda: now)
+        redecide(conn, RUBBER_STAMP, lambda: now)
+        card = build_card(mapped, pipeline.predictions(conn))
+    return {"review": decided.summary(), "card": card, "links_proposed": links}
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -154,9 +204,24 @@ def _log(conn: sqlite3.Connection) -> list[tuple]:
     return conn.execute("SELECT * FROM audit_log ORDER BY seq").fetchall()
 
 
+def _other_actions(before: sqlite3.Connection, after: sqlite3.Connection) -> dict[str, int]:
+    """The logged actions of the review that the plan does not name, with their counts."""
+    done = Counter(
+        action
+        for (action,) in after.execute(
+            "SELECT action FROM audit_log WHERE seq > ?", (len(_log(before)),)
+        )
+    )
+    return {a: done[a] for a in sorted(done) if a not in PLAN_ACTIONS | APP_ACTIONS}
+
+
 def _same_case(before: sqlite3.Connection, after: sqlite3.Connection, name: str) -> list[str]:
     """Refuse a returned case that is not the audited one, reviewed. Returns the other tables
     that changed, for the score to list."""
+    try:
+        audit_log.require_intact(after)  # its chain, and each stored decision against the log
+    except audit_log.ChainBroken as e:
+        raise SystemExit(f"{name}: {e}") from None
     if stamped_build(before) != stamped_build(after):
         raise SystemExit(f"{name}: not the case the scored run published (another build)")
     first, second = _log(before), _log(after)
@@ -219,10 +284,8 @@ def examiner_step(
     from core import pipeline
     from core.db import connect
     from core.review.redecide import _priors, redecide
-    from core.review.status import claim_states
+    from core.review.status import AWAITING_EXPERT, claim_states
 
-    sample = examiner_sample([g.claim_id for g in mapped], size)
-    gold = [g for g in mapped if g.claim_id in set(sample)]
     with (
         closing(connect(_copy(case, work / "before.db"))) as before,
         closing(connect(_copy(reviewed, work / "after.db"))) as after,
@@ -230,12 +293,15 @@ def examiner_step(
         run = pipeline.last_run(before)
         if run is None:
             raise SystemExit("examiner step: the scored run holds no completed audit")
+        _this_rules(run)
         other = _same_case(before, after, reviewed.name)
         reviewers = _reviewers(after, before)
-        # what the tool put to the examiner, before any review
-        shown = {s.claim.id for s in claim_states(before, run=run) if s.awaiting_expert} & set(
-            sample
-        )
+        first_states = claim_states(before, run=run)
+        drawn = examiner_sample([g.claim_id for g in mapped], _reviewable(first_states), size)
+        sample = drawn.claims
+        gold = [g for g in mapped if g.claim_id in set(sample)]
+        # what the app showed as support found, before any review
+        shown = {s.claim.id for s in first_states if s.label == AWAITING_EXPERT} & set(sample)
         first = [p for p in pipeline.predictions(before) if p.claim_id in set(sample)]
 
         now = datetime.now(UTC)
@@ -257,22 +323,28 @@ def examiner_step(
             final.append(
                 _Final(c, Verdict(p.rules_verdict), SupportedBasis(basis) if basis else None)
             )
-        undecided = [c for c in sample if _to_review(states[c]) and states[c].expert_decided == 0]
+        undecided = [c for c in drawn.review if states[c].expert_decided == 0]
+        outside = _other_actions(before, after)
     got = {p.claim_id: p.verdict for p in final}
     wrong = {g.claim_id for g in gold if g.gold_verdict is not Verdict.SUPPORTED}
     accepted = sorted(c for c in shown & wrong if got[c] is Verdict.SUPPORTED)
+    asked = [g for g in gold if g.claim_id in set(drawn.review)]
     return {
         "sample": sample,
+        "to_review": drawn.review,
         "reviewed_sha256": hashlib.sha256(reviewed.read_bytes()).hexdigest(),
         "reviewers": reviewers,
         "after_review": build_card(gold, final),  # type: ignore[arg-type]
         "before_review": build_card(gold, first),
+        "after_review_asked": build_card(asked, final),  # type: ignore[arg-type]
+        "before_review_asked": build_card(asked, first),
         # claims shown as support found whose key verdict is not Supported, and those of them
         # the review made Supported
         "wrong_support_accepted": rate(len(accepted), len(shown & wrong)) | {"claims": accepted},
-        "never_reviewed": undecided,  # had items to decide, and none was decided
+        "never_reviewed": undecided,  # asked to review, and no item was decided
         "overridden": overridden,  # scored by the rules' verdict, not the override
         "other_tables_changed": other,
+        "other_actions": outside,
     }
 
 
@@ -313,21 +385,16 @@ def _table(columns: list[tuple[str, dict[str, Any]]]) -> list[str]:
 
 def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | None) -> list[str]:
     accept = accept_everything
-    links = accept["all_links"]["review"]["links_confirmed"]
     lines = [
         "## After a review (plan amendment 2; reported, never a bar)",
         "",
         "### A. Accept everything: a bound, not an accuracy",
         "",
-        "A reviewer who accepts every labeled item, whatever it says. The rules decide again;"
-        f" no check is re-run. Proposed identity links in the case: {links}.",
+        "A reviewer who accepts every labeled item, whatever it says. The rules decide again; no"
+        " check is re-run, so an identity link cannot change these verdicts. Proposed links in the"
+        f" case: {accept['links_proposed']}.",
         "",
-        *_table(
-            [
-                ("No link confirmed", accept["no_links"]["card"]),
-                ("Every link confirmed", accept["all_links"]["card"]),
-            ]
-        ),
+        *_table([("Every item accepted", accept["card"])]),
         "",
         "### B. A blind examiner on the fixed sample",
         "",
@@ -335,20 +402,27 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
     if examiner is None:
         return [*lines, "Not scored: no reviewed case was given (--examiner-case).", ""]
     e = examiner
+    actions = [f"{a} ({n})" for a, n in e["other_actions"].items()]
     named = (
-        ("Claims with items to review and none decided", e["never_reviewed"]),
+        ("Claims to review with no item decided", e["never_reviewed"]),
         ("Claims the examiner overrode (scored by the rules' verdict)", e["overridden"]),
+        ("Actions outside the plan", actions),
         ("Other tables changed, outside the plan's review actions", e["other_tables_changed"]),
     )
     return [
         *lines,
-        f"{len(e['sample'])} claims, drawn from the claim ids alone. Reviewed case SHA-256"
-        f" `{e['reviewed_sha256']}`. Reviewed by: {', '.join(e['reviewers']) or 'nobody'}.",
+        f"{len(e['sample'])} claims in the amendment's hash order. {len(e['to_review'])} of them"
+        " had an item to review and went to the examiner; the rest had none and keep the run's"
+        " verdict."
+        f" Reviewed case SHA-256 `{e['reviewed_sha256']}`."
+        f" Reviewed by: {', '.join(e['reviewers']) or 'nobody'}.",
         "",
         *_table(
             [
                 ("After the examiner", e["after_review"]),
                 ("Before any review", e["before_review"]),
+                ("After, claims reviewed only", e["after_review_asked"]),
+                ("Before, claims reviewed only", e["before_review_asked"]),
             ]
         ),
         "",
@@ -358,3 +432,30 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
         *(f"{label}: {', '.join(ids) or 'none'}." for label, ids in named),
         "",
     ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print the claims the examiner reviews, in order, from the run's results.zip."""
+    from core import pipeline
+    from core.db import connect
+    from core.review.status import claim_states
+
+    ap = argparse.ArgumentParser(description="The claims v6's blind examiner reviews.")
+    ap.add_argument("results", type=Path, help="the results.zip pass 1 published")
+    a = ap.parse_args(argv)
+    with tempfile.TemporaryDirectory() as work:
+        db = Path(work) / "case.db"
+        with zipfile.ZipFile(a.results) as z:
+            db.write_bytes(z.read("case.db"))
+        with closing(connect(db)) as conn:
+            run = pipeline.last_run(conn)
+            if run is None:
+                raise SystemExit("examiner step: the case holds no completed audit")
+            states = claim_states(conn, run=run)
+            drawn = examiner_sample([s.claim.id for s in states], _reviewable(states))
+    print("\n".join(drawn.review))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -85,7 +85,8 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # 1.8.0: --plan v6 also reports the verdicts after a review (plan amendment 2,
 # eval/validation/score_examiner.py): the accept-everything bound, and with --examiner-case the
 # blind examiner's 30 claims. Reported, never a bar; no bar and no other plan's score changes.
-# A claim printed across a page break is no longer said to be read in part (#300 reads it whole).
+# A claim printed across a page break is said to be read in part only when it is (#300 reads the
+# parts the reader joined; the driver records the rest as cut_paragraphs).
 SCORER_VERSION = "1.8.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
@@ -1401,12 +1402,19 @@ def render(s: dict[str, Any]) -> str:
         ]
     if s.get("repeat_driver_checked") is False:
         lines += [UNCHECKED_REPEAT, ""]
-    split = (s.get("run_record") or {}).get("split_paragraphs")
+    record = s.get("run_record") or {}
+    split, cut = record.get("split_paragraphs"), record.get("cut_paragraphs")
     if split:
         lines += [
-            f"{len(split)} claim(s) printed across a page break: {', '.join(split)}. The driver"
-            " checked that their stored parts read as the claim, and the filler reads them whole"
-            " (#300; a run before it read the opening part only).",
+            f"{len(split)} claim(s) printed across a page break: {', '.join(split)}. "
+            + (
+                "The run did not record which of them the filler read whole; v6's go/no-go needs"
+                " none read in part."
+                if cut is None
+                else f"The filler read part only of {', '.join(cut)}; v6's go/no-go needs none."
+                if cut
+                else "The filler read each one whole."
+            ),
             "",
         ]
     if "bars" in s or "v4_bars" in s:
