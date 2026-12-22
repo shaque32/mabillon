@@ -112,7 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import case_events
+from core.audit import call_tally, case_events
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -298,7 +298,11 @@ MAX_PROPOSALS = 8
 #      under ten minutes" passed a call of one second. "Nearly" and "almost" are below the
 #      number, no longer 25% either side of it, and each such word, "well over" and the like
 #      included, keeps a core event for the examiner (validation overseer, 2026-12-24).
-FILLER_VERSION = "28"
+#  29: a count of calls by who placed them or by kind ("three calls with X: two outgoing and
+#      one incoming", "two FaceTime video calls with X"), or an absence of calls one side
+#      placed ("logged no calls from X"), is read when the whole sentence is one of a closed
+#      list of plain forms (`call_tally.py`), as called_by and call_kinds of contracts 0.10.0.
+FILLER_VERSION = "29"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -8187,6 +8191,8 @@ class LocalAssumptionFiller:
         phone the expert named "the SAMSUNG": the words may be the phone or any Samsung), it
         keeps nothing for the claim and records why: the claim stays unproven, and the audit
         goes on (Codex on #211)."""
+        if (tally := self._call_tally(claim, para, out, allowed_ids, call_id)) is not None:
+            return tally
         try:
             out = self._shaped(claim, self._add_sender(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._add_record_time(claim, para, out, allowed_ids), call_id)
@@ -8411,6 +8417,164 @@ class LocalAssumptionFiller:
         except Reject:
             return out  # the call's time stays tested; its count does not
         return [*out, Proposal("message_count", params, is_core=True, code_made=True)]
+
+    def _call_tally(
+        self,
+        claim: Claim,
+        para: str,
+        out: list[Proposal],
+        allowed_ids: set[str],
+        call_id: str | None,
+    ) -> list[Proposal] | None:
+        """The rows for a count or absence claim that counts calls by who placed them or by
+        kind, or says one side placed none, when the model's answer left no count or absence and
+        the whole sentence is one plain form (`core/audit/call_tally.py`); None otherwise, and
+        the claim is read as before. A count gives one row for all the calls and one for each
+        part the words count ("two outgoing and one incoming"), with the side as called_by and
+        the kind as call_kinds (contracts 0.10.0).
+
+        The form is the whole claim, so the model's other rows are dropped but for a person's
+        identity: they came with an answer that missed what the claim counts."""
+        done = {"message_count", "no_contact"}
+        if claim.claim_type not in (ClaimType.COUNT, ClaimType.ABSENCE):
+            return None
+        if any(p.template_id in done for p in out):
+            return None
+        try:
+            rows = self._tally_rows(claim, para)
+        except Reject as e:
+            self._drop(claim, None, f"calls by side or kind: {e}", call_id)
+            return None
+        if not rows or not {p.template_id for p in rows} <= allowed_ids:
+            return None
+        made = self._shaped(claim, rows, call_id)
+        if len(made) != len(rows):
+            return None  # a part no row tests: the claim is not judged on the others
+        return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _tally_rows(self, claim: Claim, para: str) -> list[Proposal]:
+        """The rows of `_call_tally`; none when the sentence is not one of the forms. Raises
+        Reject where it is one but a side, the app or the time is not plainly one."""
+        text = _flat(_nfc(claim.text))
+        try:
+            # the party tokens do not hang on the app, but for an account's bare identifier,
+            # which is a party only on the app the claim names
+            named = self._named_apps(claim.text)
+            app = named[0] if len(named) == 1 else NATIVE_CALL_APP
+            skeleton, tokens = self._party_tokens(claim.text, app)
+        except Reject:
+            return []
+        form = call_tally.read(skeleton, _number)
+        if form is None or not form.placed_by and not form.parts and not form.kind:
+            return []
+        for start, end in form.plain:
+            for w in _words(text[start:end]).split():
+                if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
+                    raise Reject(f"{_as_written(claim.text, w)!r} is no part of a date")
+
+        if not one_absence_period(" ; ".join(text[start:end] for start, end in form.plain)):
+            # "June 1 and June 4" is no range: June 2 and 3 are not the claim's days
+            raise Reject("the claim writes more than one day or period")
+
+        def words(start: int) -> str:
+            return text[start : skeleton.index("\x02", start) + 1]
+
+        a, b = tokens[form.a], tokens[form.b]
+        if b[0] == "phone" or (form.same_as_a is not None and tokens[form.same_as_a] != a):
+            raise Reject("the two sides of the calls are not a phone or person and one other")
+        phone, owner = self._tally_phone(a, None if form.via is None else tokens[form.via])
+        # The same sentence with nothing said of side or kind, which code reads as it reads any
+        # count of calls or absence of them: one party each side, on the one app it names.
+        lead = text[: form.a]
+        who, party = words(form.a), words(form.b)
+        if form.n is None:
+            if form.b_id is not None or form.apps:
+                raise Reject("an absence by side is read on calls of every app only")
+            on = who if a[0] == "phone" else words(form.via) if form.via is not None else phone
+            plain = claim.model_copy(update={"text": f"{lead}{on} had no calls with {party}."})
+            params: dict[str, Any] = {}
+            devices = self._absence_parties(plain, params, [phone], para)
+            template_id = "no_contact"
+        else:
+            said = f"{form.apps[0]} " if form.apps else ""
+            plain = claim.model_copy(
+                update={"text": f"{lead}{who} had {form.n} {said}calls with {party}."}
+            )
+            params, devices = {"device_ids": [phone]}, [phone]
+            self._count_calls(plain, params)
+            (app,) = [c for c in params["channels"] if c != CALL_CHANNEL]
+            if not all(self._is_app_name(x, app) for x in form.apps):
+                raise Reject("the words before the calls are not the one app they were on")
+            if form.b_id is not None:
+                name, ident = (
+                    self._tally_keys(words(x), app, phone, plain.text) for x in (form.b, form.b_id)
+                )
+                if name != ident:
+                    raise Reject("the name and the id beside it are not one account")
+            template_id = "message_count"
+        people, accounts = params.get("person_ids", []), params.get("account_ids", [])
+        if owner not in people or len(people) + bool(accounts) != 2:
+            raise Reject("the two sides of the calls are not both plain")
+        other = [p for p in people if p != owner] or accounts
+        sides = {"a": [owner], "b": other}
+        params |= {
+            "device_ids": devices,
+            "window": self._stated(claim, para, devices, template_id, None),
+        }
+        if form.kind:
+            params["call_kinds"] = [form.kind]
+        if form.placed_by:
+            params["called_by"] = sides[form.placed_by]
+        if form.n is not None:
+            params |= {"count_op": "eq", "expected_count": form.n}
+        rows = [params]
+        for part in form.parts:
+            side = part.placed_by
+            if isinstance(side, int):
+                side = {a: "a", b: "b"}.get(tokens[side])
+                if side is None:
+                    raise Reject("the claim says a third party placed some of the calls")
+            elif side is not None and a[0] != "phone":
+                raise Reject("incoming and outgoing are read from a phone, and none is written")
+            row = params | {"expected_count": part.n}
+            if side is not None:
+                row["called_by"] = sides[side]
+            if part.kind is not None:
+                row["call_kinds"] = [part.kind]
+                if part.app is not None and not self._is_app_name(part.app, app):
+                    raise Reject("the claim counts calls on two apps together")
+            rows.append(row)
+        return [Proposal(template_id, r, is_core=True, code_made=True) for r in rows]
+
+    def _tally_phone(self, first: tuple[str, str], via: tuple[str, str] | None) -> tuple[str, str]:
+        """(the phone whose records are read, its exact owner by confirmed stipulation): the
+        phone the sentence writes as its first side, or, for a person, the phone it writes the
+        calls were made from, else the case's only phone. Raises Reject when the sentence's
+        first side is not that phone or its owner."""
+        if via is not None and (via[0] != "phone" or first[0] == "phone"):
+            raise Reject("the claim writes the calls were made from something but one phone")
+        if first[0] == "phone":
+            phone = first[1]
+        elif via is not None:
+            phone = via[1]
+        else:
+            phones = [d for (d,) in self.conn.execute("SELECT id FROM devices")]
+            if len(phones) != 1:
+                raise Reject("the claim writes no phone, and the case holds more than one")
+            (phone,) = phones
+        owner = self._phone_owner(phone)
+        if owner is None or first[0] == "person" and first[1] != owner or first[0] == "acct":
+            raise Reject("the first side of the calls is not the phone or its one owner")
+        return phone, owner
+
+    def _tally_keys(self, written: str, app: str, phone: str, claim_text: str) -> set[Key]:
+        """The account keys a name or an id written for one side is on the calls' app."""
+        acc = _Account(as_written=written.strip().strip('"\u201c\u201d').strip(" ,"), app=app)
+        try:
+            found = self._accounts(acc, [phone], claim_text)
+        except Reject:
+            found = self._accounts_named(acc, [phone], claim_text)
+        return {self.data.accounts[a].key for a in found}
 
     def claim_apps(self, claim_text: str) -> frozenset[str]:
         """The apps, casefolded, that `_bind_named_app` gives a message row the model left on no

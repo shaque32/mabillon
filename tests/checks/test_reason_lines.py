@@ -152,8 +152,8 @@ def stored(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "ts": ts,
             "service": service.get(i),
         }
-    for i, frm, to_, ts in conn.execute(
-        "SELECT id, from_account_id, to_account_id, ts_utc FROM calls"
+    for i, frm, to_, ts, way in conn.execute(
+        "SELECT id, from_account_id, to_account_id, ts_utc, direction FROM calls"
     ):
         out[i] = {
             "noun": "calls",
@@ -161,6 +161,7 @@ def stored(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "to": {to_} - {None},
             "ts": ts,
             "kind": kind.get(i),
+            "way": way,
         }
     return out
 
@@ -251,7 +252,12 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
         if "do not say their kind" in line:
             read["no kind"] += 1
             assert not any(rows[i]["kind"] for i in ids), line
-        assert "which side placed" not in line, line
+        if "do not say for certain who placed them" in line:
+            read["no caller"] += 1
+            for i in ids:  # no direction, or one that does not fit the owner's side of the call
+                way, x = rows[i]["way"], rows[i]
+                mine = OWN in x["from"] if way == "outgoing" else OWN in x["to"] or not x["to"]
+                assert way == "unknown" or not mine or not x["from"], line
         if "are on a party's own number (" in line:
             read["own number"] += 1
             said = {a for a, shown in named.items() if shown in line}
@@ -278,7 +284,7 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
 
 
 SEEN = ("numbers", "unplaced", "one phone line twice", SIDELESS, "no service", "stated service",
-        "no kind", "someone else's")  # fmt: skip
+        "no kind", "no caller", "someone else's")  # fmt: skip
 SIDES = [
     (LINKED, OWN), (OWN, LINKED), (PLAIN, OWN), (OWN, LOCAL), (INTL, OWN), (LINKED, None),
     (None, LINKED), (PLAIN, None), (None, None), (OWN, None), (None, OWN), (LINKED, PLAIN),

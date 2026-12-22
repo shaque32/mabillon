@@ -35,6 +35,7 @@ from core.audit.checks._common import (
     placed_by,
     read_apps_for,
     sentences,
+    why_held,
     why_service,
     window_str,
     zone_notes,
@@ -63,7 +64,9 @@ class AbsenceCheck(TemplateCheck):
     # said to lack a party or a time (fidelity check, 2026-12-22).
     # 1.3.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
-    version = "1.3.2"
+    # 1.3.3: a call whose stored direction does not bear out its stored sides does not say who
+    # placed it (`_side_borne_out`).
+    version = "1.3.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -275,14 +278,10 @@ class AbsenceCheck(TemplateCheck):
             else ["Found none"]
         )
         messages = [r for r in unsure if r.kind == "message"]
-        calls = [r.id for r in unsure if r.kind == "call"]
+        calls = [r for r in unsure if r.kind == "call"]
         lines += why_service(messages, p.channels, "messages between them in the window")
-        if calls:
-            # who placed them is always known here: `placed_by` reads it on every such row
-            lines.append(
-                f"{len(calls)} calls between them in the window do not say their kind, so they "
-                f"may be the calls the claim rules out: {', '.join(calls)}"
-            )
+        so = "may be the calls the claim rules out"
+        lines += why_held(calls, p.call_kinds, "between them in the window", so)
         if untied:
             lines.append(
                 f"{len(untied)} rows could not be placed in the window or tied to both "

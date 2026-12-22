@@ -709,6 +709,26 @@ def may_be_on(row: Row | None, channels: Iterable[str]) -> str:
     return " or ".join(c for c in channels if c.strip().lower() in near)
 
 
+def why_held(calls: list[Row], kinds: Iterable[CallKind | str], what: str, so: str) -> list[str]:
+    """What to say of calls between the two sides that may be ones the claim means but are not
+    certain to be: those whose kind the source did not give (`kind_maybe`) apart from those that
+    do not say for certain who placed them (`placed_by`)."""
+    unsaid = [r.id for r in calls if kind_maybe(r, kinds)]
+    unplaced = [r.id for r in calls if r.id not in set(unsaid)]
+    out = []
+    if unsaid:
+        out.append(
+            f"{len(unsaid)} calls {what} do not say their kind, so they {so}: {', '.join(unsaid)}"
+        )
+    if unplaced:
+        out.append(
+            f"{len(unplaced)} calls {what} do not say for certain who placed them (the direction "
+            f"stored is missing or does not fit the two numbers), so they {so}: "
+            + ", ".join(unplaced)
+        )
+    return out
+
+
 def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
     """What to say of messages that may be on a service named but are not certain to be
     (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
@@ -919,6 +939,7 @@ class Row:
     # recipients set aside as maybe the sender's line in another spelling; a row with none
     # left names one line twice and holds all its accounts here, read as no side (`_sides`)
     same_line: tuple[str, ...] = ()
+    side_sure: bool = True  # calls: False when the direction stored does not bear the sides out
 
     @property
     def accounts(self) -> set[str]:
@@ -1318,17 +1339,34 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     ]
 
 
+def _side_borne_out(way: str, frm: str | None, to: str | None, own: set[str]) -> bool:
+    """Whether the direction stored for a call agrees with the sides stored for it, `own` being
+    the phone's own accounts: the phone calls on an outgoing call and is called on an incoming
+    or missed one. A side the source left blank is the phone's. A call of unknown direction, or
+    one marked incoming but stored as from the phone's own account, does not say who placed it,
+    as in the caller check."""
+    if way == "outgoing":
+        return frm is None or frm in own or (to is not None and to not in own)
+    if way in ("incoming", "missed"):
+        return frm is not None and frm not in own
+    return False
+
+
 def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     if not account_ids:
         return []
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         "SELECT id, source_id, app, from_account_id, to_account_id, ts_utc, ts_raw, duration_s,"
-        " deleted_flag FROM calls"
+        " deleted_flag, device_id, direction FROM calls"
         " WHERE from_account_id IN (SELECT value FROM json_each(?))"
         " OR to_account_id IN (SELECT value FROM json_each(?)) ORDER BY id",
         (ids, ids),
     )
+    own: dict[str, set[str]] = defaultdict(set)
+    for acct in data.accounts.values():
+        if acct.device_id:
+            own[acct.device_id].add(acct.id)
     return [
         Row(
             id=cid,
@@ -1345,8 +1383,9 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             duration_s=dur,
             deleted=None if deleted is None else bool(deleted),
             call_kind=data.call_kinds.get(cid),
+            side_sure=_side_borne_out(way, frm, to, own[dev]),
         )
-        for cid, sid, app, frm, to, ts, raw, dur, deleted in rows
+        for cid, sid, app, frm, to, ts, raw, dur, deleted, dev, way in rows
         for sides in [_sides(data, frm, [to] if to else [])]
     ]
 
@@ -1616,7 +1655,10 @@ def placed_by(row: Row, caller_ids: set[str], owner_rows: set[str]) -> bool | No
     `caller_ids` (`AssumptionParams.called_by`): by its calling side; for a call
     `owners_calls` reads as the phone owner's (`owner_rows`: only the other side is named), by
     the owner when the named side received it, so by `caller_ids` when the one named account is
-    not theirs. None when the row records no calling side and is not read as the owner's."""
+    not theirs. None when the row records no calling side and is not read as the owner's, and
+    when the direction stored does not bear its sides out (`_side_borne_out`)."""
+    if not row.side_sure:
+        return None
     if row.sender is not None:
         return row.sender in caller_ids
     if row.id in owner_rows:

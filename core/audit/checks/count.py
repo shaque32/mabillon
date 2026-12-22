@@ -29,6 +29,7 @@ from core.audit.checks._common import (
     placed_by,
     read_apps_for,
     sentences,
+    why_held,
     why_service,
     why_unplaced,
     window_str,
@@ -233,7 +234,9 @@ class CountCheck(TemplateCheck):
     # (fidelity check, 2026-12-22).
     # 1.6.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
-    version = "1.6.2"
+    # 1.6.3: a call whose stored direction does not bear out its stored sides does not say who
+    # placed it (`_side_borne_out`).
+    version = "1.6.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -767,11 +770,7 @@ class CountCheck(TemplateCheck):
                 f"(no account is stored on either side of the row, though the source row may "
                 f"state a number), so they may be among them: {shown}{more}"
             )
-        if open_kind:
-            lines.append(
-                f"{len(open_kind)} calls between them do not say their kind, so they may be among "
-                f"them: {', '.join(r.id for r in open_kind)}"
-            )
+        lines += why_held(open_kind, p.call_kinds, "between them", "may be among them")
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".
         unconnected = sum(1 for r in counted if not r.duration_s)
