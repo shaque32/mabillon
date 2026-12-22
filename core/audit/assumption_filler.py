@@ -112,7 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import call_tally, case_events, no_contact
+from core.audit import call_tally, case_events, no_contact, saved_contact
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -313,7 +313,11 @@ MAX_PROPOSALS = 8
 #      when the whole sentence is one of a closed list of plain forms (`no_contact.py`), also
 #      over a whole month or year. A core event stands beside the absence, so a record between
 #      the two contradicts the claim and finding none waits for an examiner.
-FILLER_VERSION = "32"
+#  33: a number or an e-mail address a phone's contact list saves under a quoted name, held by
+#      no account in the case, is read when the whole sentence is one of a closed list of
+#      plain forms (`saved_contact.py`): one contact row for each. Identity claims only, so no
+#      check supports one alone.
+FILLER_VERSION = "33"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -7390,6 +7394,8 @@ class LocalAssumptionFiller:
         if channels:
             params["channels"] = channels
 
+        # a contact's number as a handle is code's own (`_saved_contact`), never a model's
+        takes_handles = "handles" in tpl.allowed and tpl.id != "contact_entry"
         account_ids: set[str] = set()
         handles = [h.strip() for h in p.handles]
         named: set[str] = set()  # people the model wrote as accounts
@@ -7448,7 +7454,7 @@ class LocalAssumptionFiller:
                     named.add(person)
                     named_on.add(on)
                     continue
-                if "handles" in tpl.allowed and (written.startswith("@") or written in handles):
+                if takes_handles and (written.startswith("@") or written in handles):
                     if written not in handles:
                         handles.append(written)
                     continue
@@ -7480,7 +7486,7 @@ class LocalAssumptionFiller:
             # another app has a sender on that app, which would read as someone else.
             params["channels"] = sorted(text_apps, key=str.lower)
         if handles:
-            if "handles" not in tpl.allowed:
+            if not takes_handles:
                 raise Reject(f"template {tpl.id!r} does not take handles")
             params["handles"] = handles  # the checks resolve them from the data
         if account_ids:
@@ -8294,6 +8300,7 @@ class LocalAssumptionFiller:
             none := self._no_contact_of_any_kind(claim, para, out, allowed_ids, call_id)
         ) is not None:
             return none
+        out = self._saved_contact(claim, out, allowed_ids, call_id)
         try:
             out = self._shaped(claim, self._add_sender(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._add_record_time(claim, para, out, allowed_ids), call_id)
@@ -8582,6 +8589,74 @@ class LocalAssumptionFiller:
         if len(made) != 2:
             return None  # never the absence without the event that keeps it from a pass
         return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _saved_contact(
+        self, claim: Claim, out: list[Proposal], allowed_ids: set[str], call_id: str | None
+    ) -> list[Proposal]:
+        """An identity claim with nothing left of the model's answer that is wholly one plain
+        sentence of `core/audit/saved_contact.py` gets one core contact_entry row for each number
+        or address it writes, on the one phone it writes, with a core event no check reads
+        where it says one entry holds several. Such claims are lost otherwise: a number that
+        is only in the contact list is no account of the case. A contact found is for an
+        examiner to accept; none found settles nothing."""
+        if claim.claim_type is not ClaimType.IDENTITY or out:
+            return out
+        if not {"contact_entry", "event"} <= allowed_ids:
+            return out
+        text = _flat(_nfc(claim.text))
+        bare = _unquoted(text)
+        try:
+            phones = self._phone_spans(bare)
+        except Reject:
+            return out
+        quotes = [m for m in _QUOTE_SPAN_RE.finditer(text) if m.group(0)[1:-1].strip()]
+        if len(phones) != 1 or len(quotes) != 1:
+            return out
+        idents: list[tuple[int, int]] = [m.span() for m in _MAIL_ADDRESS_RE.finditer(bare)]
+        for m in _PHONE_RE.finditer(bare):
+            words = m.group(0).strip(" .,-")
+            if phone_digits(words) is not None:
+                st = m.start() + m.group(0).index(words)
+                idents.append((st, st + len(words)))
+        held = {a.key for a in self.data.accounts.values()}
+        if any(key("Phone", text[st:en]) in held for st, en in idents):
+            return out  # an account of the case: the account's own row reads it
+        marks = [
+            (*phones[0][1:], saved_contact.PHONE),
+            (*quotes[0].span(), saved_contact.NAME),
+            *((st, en, saved_contact.IDENT) for st, en in idents),
+        ]
+        skeleton, at = "", 0
+        for st, en, mark in sorted(marks):
+            if st < at:
+                return out  # two readings of the same words
+            skeleton += text[at:st] + mark
+            at = en
+        form = saved_contact.read(skeleton + text[at:])
+        if form is None:
+            return out
+        device = phones[0][0]
+        name = quotes[0].group(0)[1:-1].strip()
+        if (
+            name.endswith((".", ","))
+            and not self.conn.execute(
+                "SELECT 1 FROM contacts WHERE trim(name) = ?", (name,)
+            ).fetchone()
+        ):
+            name = name[:-1].rstrip()  # the claim's own punctuation, inside its closing mark
+        made = [
+            Proposal(
+                "contact_entry",
+                {"device_ids": [device], "quoted_text": name, "handles": [text[st:en]]},
+                is_core=True,
+                code_made=True,
+            )
+            for st, en in sorted(idents)
+        ]
+        if form.one_entry:
+            made.append(self._unread_event(made))
+        kept = self._shaped(claim, made, call_id)
+        return kept if len(kept) == len(made) else out
 
     def _no_contact_row(self, claim: Claim, para: str) -> Proposal | None:
         """The absence row of `_no_contact_of_any_kind`; None when the sentence is not one of
@@ -11683,6 +11758,7 @@ class LocalAssumptionFiller:
 
 
 _PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,24}")
+_MAIL_ADDRESS_RE = re.compile(r"(?<![\w.+@-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w@-])")
 # the North American form: "(919) 888-7386", "919-888-7386", "1-919-888-7386"
 _NANP_RE = re.compile(r"(1[\s.\-]?)?(?:\((\d{3})\)\s?|(\d{3})[\s.\-])(\d{3})[\s.\-](\d{4})")
 
