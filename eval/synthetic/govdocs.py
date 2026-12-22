@@ -249,18 +249,22 @@ def _layout(
     page_break_before: int | None = None,
     split_para: int | None = None,
     split_after_lines: int = 3,
+    keep_together: bool = False,
 ) -> list[list[tuple[float, float, str]]]:
     """Place lines on pages. Returns, per page, (x, baseline_y, text).
 
     page_break_before: index of a paragraph forced to start a new page.
     split_para: index of a paragraph forced to run across a page break after
     split_after_lines of its lines.
+    keep_together: a paragraph that would run off the page starts the next one instead (one
+    longer than a page still splits).
     """
     pages: list[list[tuple[float, float, str]]] = [[]]
     y = TOP
     for i, p in enumerate(paras):
         lines = _indented_lines(p) if indent_style else _lines(p)
-        if i == page_break_before and pages[-1]:
+        too_long = keep_together and y > TOP and y + (len(lines) - 1) * LEADING > BOTTOM
+        if (i == page_break_before or too_long) and pages[-1]:
             pages.append([])
             y = TOP
         for j, (x, text) in enumerate(lines):
