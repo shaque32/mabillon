@@ -427,8 +427,8 @@ def _international_digits(acc: Account) -> str | None:
     """The digits of a number with another country's code than 1, written at the start of the
     identifier: ten digits or more after "+", "00" or "011" ("+44 7700 900100", "0049 151
     23456700"), or more than ten digits alone ("447700900100", the WhatsApp id
-    "447700900100@s.whatsapp.net"); a "1" then more than ten digits, written alone, is no North
-    American number either. None for any other identifier."""
+    "447700900100@s.whatsapp.net"); a "1" then more than ten digits, written solid, is
+    no North American number either. None for any other identifier."""
     head = _visible(acc.identifier).strip().lower().split("@")[0]
     m = _NUMBER_HEAD_RE.match(head)
     if m is None:
@@ -440,7 +440,12 @@ def _international_digits(acc: Account) -> str | None:
     if len(digits) > _LONGEST_NUMBER and not m.group(2).isdigit():
         return None  # two numbers in one field ("555-0102 2125550188")
     if digits.startswith("1"):
-        return digits if plain and len(digits) > 11 else None
+        # written solid, such digits are a number of their own ("+191955501027"); in groups, "1"
+        # is North America's code and the rest a number, then more ("011 1 919-555-0102 7",
+        # "1 91955501027"), but for Australia's prefix ("0011 44 ...": no area code starts "1")
+        prefixed = m.group(1) is not None
+        abroad = m.group(2).isdigit() or (prefixed and digits[1] not in _AREA_OR_EXCHANGE)
+        return digits if plain and len(digits) > 11 and abroad else None
     # after a prefix, ten digits are a whole number too ("+6591234567;ext=4")
     return digits if len(digits) > 10 or (m.group(1) and len(digits) == 10) else None
 

@@ -143,7 +143,11 @@
     compare_to_main 0 decided otherwise on every probe; no hold lost against a56885a in the
     sweep, group and doubled rows; replay 0 moves, 0 false. Twelve more neighbour pairs
     (Vienna, Singapore, Berlin, Rome, Sydney, London; spaces, dashes, parentheses) now give
-    main's outcomes; 15 tests fail on a56885a. The rounds below tested the fold as it stood then.
+    main's outcomes; 15 tests fail on a56885a. Then the overseer on 8810dd9a: "011 1
+    919-555-0102 7" (a North American number behind an international prefix, then more) was
+    read as a number abroad, so its last ten digits were the wrong ten and 168 cells of
+    probe_linked_forms part C passed. "1" and an area code written in groups are now a North
+    American number whatever follows; 4 tests fail on 8810dd9a. The rounds below tested the fold as it stood then.
   - tests/checks/test_number_forms.py (84 tests at first, 278 now). 11 fail without the change: each folding
     spelling, each held form and the one-way count hold. Overseer probe (2026-12-16, 22
     shapes): 6 decorated spellings passed an absence and "at most 0" on the first version.
@@ -266,7 +270,9 @@
     written with a slash ("030/1234567") is read by every run, so its neighbour may hold. So
     may the neighbour of a number abroad grouped like a North American number and an extension
     ("974 466 5056 232"). An identifier with words before the number ("Ex 447700900100") is
-    still read by every run. Post-v6.
+    still read by every run. A short national number abroad with an extension digit
+    ("65 053 96 40;ext=4") is not matched to its line ("+61 650539640") when number and
+    extension make ten digits; main has no hold there either. Post-v6.
   - A UFDR "unknown" app may also label a chat app with no Source. Its ten-digit identifiers
     are read as numbers by the receiver rule.
   - The importer-side cure is to store one account per number (ingestion thread).
