@@ -765,6 +765,7 @@ class _Mapper:
         if art.hidden:
             self.cov.hidden_sheets.append(art.name)
         used, ts_fields, notes = self._resolve(art, kind, tc)
+        self.in_full = _READ_IN_FULL.get(kind, ())  # by the artifact, also when grouped as a chat
         tc.header_notes = notes
         if truncated:
             tc.header_notes.append(
@@ -930,7 +931,7 @@ class _Mapper:
                 "direction": get("direction"),
                 "type": get("type"),
                 # a chat app's own Type or Service is not read: it is listed as a field that is not
-                **self._every("service", _READ_IN_FULL.get(kind.value, ()), loc, hit),
+                **self._every("service", self.in_full, loc, hit),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),

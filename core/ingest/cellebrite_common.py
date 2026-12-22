@@ -617,6 +617,7 @@ _SERVICES = {
     "rcs": MessageService.RCS,
 }
 _IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
+_SERVICES_ONLY_RE = re.compile(r"i[\s_\-]*message|sms|mms|rcs|and|[\s_\-/\\,;&+|()]")
 SERVICE_FIELDS = ("service", "type")
 # "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
 KIND_FIELDS = ("direction", "type", "kind", "status")
@@ -626,12 +627,22 @@ def read_service(value: str | None) -> MessageService | None:
     return _SERVICES.get(_squeezed(value)) if value is not None else None
 
 
-def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
+def _service_values(row: Row, app: str) -> list[str]:
+    """Every value of the service and type columns, but the app's own name ('Native Messages',
+    'GO SMS Pro' in a Service column) unless it is made only of services ('SMS', 'SMS/MMS')."""
+    return [
+        v
+        for v in row.texts(*SERVICE_FIELDS)
+        if norm(v) != norm(app) or not _SERVICES_ONLY_RE.sub("", v.lower())
+    ]
+
+
+def stated_service(row: Row, app: str) -> tuple[tuple[MessageService, str] | None, bool]:
     """(the service the record's own columns state and the value as written, else None; whether
     they disagree, which is stored as none). Every service or type column is read. One states a
     service only as its whole value; one that names another service inside other words ('SMS/MMS'
     beside 'iMessage') disagrees with it."""
-    values = row.texts(*SERVICE_FIELDS)
+    values = _service_values(row, app)
     said = [(s, v) for v in values if (s := read_service(v))]
     if not said:
         return None, False
@@ -657,9 +668,8 @@ def service_unread(row: Row, app: str) -> bool:
     service."""
     own = norm(app) in PHONE_TEXT_APPS
     return any(
-        _services_named(v)
-        or (own and _first_word(v) not in _MSG_IN | _MSG_OUT and norm(v) != norm(app))
-        for v in row.texts(*SERVICE_FIELDS)
+        _services_named(v) or (own and _first_word(v) not in _MSG_IN | _MSG_OUT)
+        for v in _service_values(row, app)
     )
 
 
@@ -2432,7 +2442,7 @@ def _messages(
                 owner_said, to_owner, status_out, *pending,
                 *(sms_keys or (None, None, None, None)), owner_named, _slug(app),
                 alone and not status_out))  # fmt: skip
-        service, disagree_service = stated_service(r)
+        service, disagree_service = stated_service(r, app)
         if service is not None:
             w.message_services.append((mid, service[0].value, service[1]))
         elif disagree_service:

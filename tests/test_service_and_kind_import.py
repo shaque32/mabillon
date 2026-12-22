@@ -783,6 +783,44 @@ def test_an_axiom_chat_artifacts_type_is_not_read_and_is_said_not_to_be(tmp_path
     assert not _services(conn) and "service_columns_disagree" not in _codes(conn)
 
 
+def test_an_axiom_sms_artifact_grouped_by_a_chat_id_is_read_as_one_without(tmp_path):
+    """Seventh Claude review on #364."""
+
+    def hit(*extra: tuple[str, str]) -> list[tuple[str, str | None]]:
+        return [("Sender", JO[0]), ("Message", "a"), *extra]
+
+    cases = [
+        (hit(("Service", "iMessage")), ("imessage", "iMessage")),
+        (hit(("Service", "iMessage"), ("Type", "SMS")), None),
+        (hit(("Service", "SMS/MMS")), None),
+        (hit(("Type", "SMS"), ("Type", "iMessage")), None),
+    ]
+    for chat_id in ([], [("Chat ID", "7")]):
+        hits = [[*h, *chat_id] for h, _want in cases]
+        conn, payload = _axiom(tmp_path, "iOS iMessage/SMS/MMS", hits)
+        assert _services(conn) == {"Artifact[1]/Hit[1]": cases[0][1]}
+        assert _codes(conn)["service_columns_disagree"] == (
+            "Artifact[1]/Hit[2]",
+            "Artifact[1]/Hit[4]",
+        )
+        assert _codes(conn)["service_not_read"] == ("Artifact[1]/Hit[3]",)
+        assert payload["tables"][0]["kind"] == ("chats" if chat_id else "sms")
+
+
+def test_an_apps_own_name_in_a_service_column_is_no_service(tmp_path):
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    rows = [("GO SMS Pro", None), ("GO SMS Pro", "Incoming"), ("GO SMS Pro", "MMS"),
+            ("SMS/MMS", None), ("SMS/MMS", "SMS")]  # fmt: skip
+    texts = [["#", "Service", "From", "To", "Timestamp", "Body", "Type"]] + [
+        [i, s, "+15550100002 Jo", "+15550100001", when, f"b{i}", t]
+        for i, (s, t) in enumerate(rows, 1)
+    ]
+    conn, _p = _import(_xlsx(tmp_path, {"SMS Messages": texts}), CellebriteExcelImporter)
+    assert _services(conn) == {"SMS Messages!4": ("mms", "MMS")}
+    assert _codes(conn)["service_not_read"] == ("SMS Messages!5",)
+    assert _codes(conn)["service_columns_disagree"] == ("SMS Messages!6",)
+
+
 def test_a_stated_voice_call_beside_voicemail_and_a_direction_is_listed(tmp_path):
     calls = [
         _call("c1", "Signal", Direction="Incoming", Status="Voicemail", VideoCall="False"),
