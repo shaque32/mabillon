@@ -2366,8 +2366,13 @@ class _RecordMapper:
             self._flag(table, "duration_unread", locator)
         senders = [p for p, _r in _parties(m.models("from"))]
         to = [p for p, _r in _parties(m.models("to"))]
+        video = m.every("videocall")
         if m.text("source") is None:
             self._app_not_stated(table, locator, [m])
+            if m.text("serviceidentifier"):
+                # an app's call whose app is not named, like an 'Unspecified App Call', where
+                # VideoCall False is written on every one and says nothing (_NO_APP_NAMED)
+                video = [v for v in video if v.lower() not in ("false", "no")]
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "ts": self._time(table, m, locator, CALL_TS_FIELDS),
@@ -2377,7 +2382,7 @@ class _RecordMapper:
             "status": m.text("status"),
             "deleted": state,
             **_numbered("kind", m.every(*_CALL_KIND_NAMES)),
-            **_numbered("video_call", m.every("videocall")),
+            **_numbered("video_call", video),
         }
         parties = {
             "from": senders,

@@ -302,6 +302,11 @@ CALLS = [  # app, fields, (kind, raw) stored
     # a voicemail in other words is neither a voicemail for certain nor a voice call
     (None, {"Direction": "Unknown", "Type": "Visual Voicemail", "VideoCall": "False"}, None),
     (None, {"Direction": "Unknown", "Status": "Voicemail (new)"}, None),
+    # an app given only as a service id is not named either (tenth Claude review on #364)
+    (None, {"Direction": "Incoming", "VideoCall": "False",
+            "ServiceIdentifier": "net.whatsapp.WhatsApp"}, None),
+    (None, {"Direction": "Incoming", "VideoCall": "True",
+            "ServiceIdentifier": "net.whatsapp.WhatsApp"}, ("video", "True")),
 ]  # fmt: skip
 
 

@@ -311,7 +311,9 @@ def call_kind(row: dict[str, Any]) -> str | None:
     kinds |= {"video" for w in named if w in VIDEO_WORDS}
     if "true" in video or "yes" in video:
         kinds.add("video")
-    no_app = (text(row.get("fields") or {}, "source") or "").lower() == "unspecified app call"
+    f = row.get("fields") or {}
+    app = (text(f, "source") or "").lower()
+    no_app = app == "unspecified app call" or (not app and bool(text(f, "serviceidentifier")))
     if ("false" in video or "no" in video) and not no_app:
         kinds.add("voice")
     mail = "voicemail" in named

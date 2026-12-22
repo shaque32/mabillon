@@ -88,8 +88,9 @@ model's type (`SMS`, `MMS`), the app, the source and the record's shape are neve
   stored: it may be a call sent to voicemail (listed when another field says voice).
 - Else a call is video when `VideoCall` is True or one of those three says video, and voice when
   `VideoCall` is False or one says voice. `FaceTime`, `Cellular` and `VoIP` name a service or a
-  network, so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader
-  writes it on every such call (34 of 34 on the public iOS 15 phone).
+  network, so they state no kind. `VideoCall` False on an `Unspecified App Call` states none:
+  Reader writes it on every one (34 of 34 on the public iOS 15 phone). Nor does it on a call with a
+  `ServiceIdentifier` and no `Source`, whose app is not named either (no public package has one).
 - Any doubt stores nothing and lists the record (attention). Fields that disagree, one that names
   another service or kind inside other words (`SMS/MMS` beside `IMessage`, `Missed Video Call` beside
   `VideoCall` False), are `service_columns_disagree` or `call_kind_columns_disagree`; a field written

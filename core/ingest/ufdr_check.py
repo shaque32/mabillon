@@ -301,6 +301,7 @@ class CallRec:
     sender_ident: str | None = None
     recipient_ident: str | None = None
     app: str | None = None  # its Source as written
+    app_not_named: bool = False  # 'Unspecified App Call', or a service id with no Source
     video: tuple[str, ...] = ()  # each VideoCall it writes, and each Direction, Type and Status
     words: tuple[str, ...] = ()  # (_word)
 
@@ -824,6 +825,9 @@ class Tally:
             sender_ident=frm[0][0] if frm else None,
             recipient_ident=to[0][0] if to else None,
             app=_text(f.fields.get("source")),
+            app_not_named=(_text(f.fields.get("source")) or "").lower() == "unspecified app call"
+            or not _text(f.fields.get("source"))
+            and bool(_text(f.fields.get("serviceidentifier"))),
             video=tuple(_every(f, "videocall")),
             words=tuple(_every(f, "direction", "type", "status")),
         )
@@ -1638,7 +1642,7 @@ def package_call_kind(x: CallRec) -> str | None:
             stated.add("voicemail")
     if {"true", "yes"} & set(x.video):
         stated.add("video")
-    if {"false", "no"} & set(x.video) and (x.app or "").strip().lower() != "unspecified app call":
+    if {"false", "no"} & set(x.video) and not x.app_not_named:
         stated.add("voice")
     if not stated:
         return None
