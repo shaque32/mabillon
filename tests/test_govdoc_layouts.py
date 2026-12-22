@@ -126,50 +126,60 @@ def test_all_caps_first_line_after_a_page_break_continues_the_sentence(tmp_path)
     ]
 
 
-# A last line in capitals after an abbreviation: the abbreviation's full stop is not the end of
-# the sentence, so the line belongs to the paragraph.
-AFTER_ABBREVIATION = [
-    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "EDT."),
-    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "(EDT)."),
-    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 P.M.", "UTC-5."),
-    ("DIAZ called HERRERA from the TARGET PHONE at 3:03a.m.", "PST."),
-    ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p. m.", "EDT."),
+# A last line in capitals after an abbreviation: the abbreviation's full stop need not be the end
+# of the sentence. After a title it never is. After the others the layout tells: the line belongs
+# to the paragraph when its first word would not have fitted on the line above.
+def _to_the_margin(text: str, right: float = W - 72) -> str:
+    """`text` with words put before it until the line is full, set as `body` sets it."""
+    fits = True
+    while fits:
+        fits = False
+        for word in ("afterwards", "that", "a"):
+            if stringWidth(f"2. {word} {text}", "Times-Roman", 11) <= right - 72:
+                text, fits = f"{word} {text}", True
+                break
+    return text
+
+
+FIRST = "1. The phone was seized on March 3, 2026."
+THIRD = "3. The third paragraph."
+AFTER_TITLE = [
     ("The records show that the message was sent by Mr.", "DIAZ."),
     ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
     ("The phone was seized that afternoon by Det.", "O'NEIL."),
-    ("The phone was seized that afternoon by an officer of the U.S.", "DEA."),
-    ("The account was registered in March 2025 to Acme Inc.", "LLC."),
-    ("The account was registered in March 2025 to John Smith, Jr.", "DIAZ."),
-    ("The warrant names the device as Exhibit No.", "A-12."),
-    ("The message was sent by a contact saved as Maria L.", "DIAZ."),
+    ("The case the agents opened was United States vs.", "DIAZ."),
 ]
+AFTER_ABBREVIATION = [
+    ("DIAZ called HERRERA at 3:03 p.m.", "EDT."),
+    ("DIAZ called HERRERA at 3:03 p.m.", "(EDT)."),
+    ("DIAZ called HERRERA at 3:03 P.M.", "UTC-5."),
+    ("DIAZ called HERRERA at 3:03a.m.", "PST."),
+    ("DIAZ called HERRERA at 3:03 p. m.", "EDT."),
+    ("It was seized by an officer of the U.S.", "DEA."),
+    ("The account was registered to Acme Inc.", "LLC."),
+    ("The account was registered to John Smith, Jr.", "DIAZ."),
+    ("The warrant names the device as Exhibit No.", "A-12."),
+    ("The message was sent by Maria L.", "DIAZ."),
+]
+RUNS_ON = AFTER_TITLE + [(_to_the_margin(b), last) for b, last in AFTER_ABBREVIATION]
 
 
-@pytest.mark.parametrize(("before", "last"), AFTER_ABBREVIATION)
+@pytest.mark.parametrize(("before", "last"), RUNS_ON)
 def test_a_last_line_in_capitals_after_an_abbreviation_stays_in_its_paragraph(
     tmp_path, before, last
 ):
-    lines = ["1. The phone was seized on March 3, 2026.", f"2. {before}", last]
-    r = parse(write(tmp_path / "abbr.pdf", [body([*lines, "3. The third paragraph."])]))
-    assert list(whole(r.paragraphs).values()) == [
-        "1. The phone was seized on March 3, 2026.",
-        f"2. {before} {last}",
-        "3. The third paragraph.",
-    ]
+    r = parse(write(tmp_path / "abbr.pdf", [body([FIRST, f"2. {before}", last, THIRD])]))
+    assert list(whole(r.paragraphs).values()) == [FIRST, f"2. {before} {last}", THIRD]
 
 
-@pytest.mark.parametrize(("before", "last"), AFTER_ABBREVIATION)
+@pytest.mark.parametrize(("before", "last"), RUNS_ON)
 def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
     tmp_path, conn, before, last
 ):
-    p1 = body(["1. The phone was seized on March 3, 2026.", f"2. {before}"])
-    path = write(tmp_path / "abbr-break.pdf", [p1, body([last, "3. The third paragraph."])])
+    pages = [body([FIRST, f"2. {before}"]), body([last, THIRD])]
+    path = write(tmp_path / "abbr-break.pdf", pages)
     r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(path, conn)
-    assert list(whole(r.paragraphs).values()) == [
-        "1. The phone was seized on March 3, 2026.",
-        f"2. {before} {last}",
-        "3. The third paragraph.",
-    ]
+    assert list(whole(r.paragraphs).values()) == [FIRST, f"2. {before} {last}", THIRD]
     # the join is a layout guess, so the printed pages are named for a check
     note = page_break_note(conn, r.paragraphs[1].id)
     assert note is not None and "from page 1 to page 2" in note
@@ -178,22 +188,68 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
 @pytest.mark.parametrize(
     ("before", "heading"),
     [
-        ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "THE SEIZED PHONES"),
+        # no full stop: a heading, whatever comes before
+        ("DIAZ called HERRERA at 3:03 p.m.", "THE SEIZED PHONES"),
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "THE SEIZED PHONES"),
         ("The records show that the message was sent by Mr.", "PROBABLE CAUSE"),
         ("DIAZ answered and then ended the call.", "CONCLUSION"),
-        ("DIAZ answered and then ended the call.", "CONCLUSION."),
-        ("HERRERA asked for the money and DIAZ said no.", "CONCLUSION."),
-        ("The phone the agents seized that day was DIAZ's.", "CONCLUSION."),
-        ("The phone the agents seized that day was an iPhone 5s.", "CONCLUSION."),
+        # the line above ends a sentence, full or not
+        (_to_the_margin("DIAZ answered and then ended the call."), "CONCLUSION."),
+        (_to_the_margin("HERRERA asked for the money and DIAZ said no."), "CONCLUSION."),
+        (_to_the_margin("The phone the agents seized was DIAZ's."), "CONCLUSION."),
+        (_to_the_margin("The phone the agents seized was an iPhone 5s."), "CONCLUSION."),
+        (_to_the_margin("The phone is described in Attachment A."), "BACKGROUND."),
+        (_to_the_margin("The phone is referred to here as Phone C."), "BACKGROUND."),
+        # the abbreviation's line stopped short, so the break was the writer's
+        ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "CONCLUSION."),
+        ("This affidavit was sworn at Washington, D.C.", "JOHN SMITH, JR."),
+        ("The account was registered in March 2025 to Acme Inc.", "BACKGROUND."),
+        # a numbered heading
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "II. PROBABLE CAUSE."),
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "B. THE PHONES."),
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "14. THE PHONES."),
     ],
 )
 @pytest.mark.parametrize("broken_page", [False, True])
 def test_a_heading_after_a_finished_sentence_stays_apart(tmp_path, before, heading, broken_page):
-    top = ["1. The phone was seized on March 3, 2026.", f"2. {before}"]
-    rest = [heading, "3. The third paragraph."]
+    top = [FIRST, f"2. {before}"]
+    rest = [heading, "The agents opened this case in 2025."]
     pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
     r = parse(write(tmp_path / "apart.pdf", pages))
-    assert list(whole(r.paragraphs).values()) == [*top, heading, "3. The third paragraph."]
+    assert list(whole(r.paragraphs).values()) == [*top, *rest]
+
+
+@pytest.mark.parametrize(
+    ("before", "last"),
+    [
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "EDT."),
+        ("The records show that the message was sent by Mr.", "DIAZ."),
+        ('Both accounts display the name "ThisIs', 'DFIR."'),
+    ],
+)
+@pytest.mark.parametrize("broken_page", [False, True])
+def test_a_heading_after_the_last_line_in_capitals_stays_apart(tmp_path, before, last, broken_page):
+    top, rest = [FIRST, f"2. {before}"], [last, "THE SEIZED PHONES", THIRD]
+    pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
+    r = parse(write(tmp_path / "heading-after.pdf", pages))
+    assert list(whole(r.paragraphs).values()) == [
+        FIRST, f"2. {before} {last}", "THE SEIZED PHONES", THIRD
+    ]  # fmt: skip
+
+
+def test_lines_that_all_stop_short_of_the_margin_set_the_right_edge(tmp_path):
+    """The v5 affidavit wraps after a count of characters, so its lines end about 30 points left
+    of the right margin: '... arrived at 3:03 p.m.' / 'EDT.' is still a wrapped line."""
+    before = _to_the_margin("DIAZ called HERRERA at 3:03 p.m.", W - 102)
+    lines = [FIRST[:-1], _to_the_margin("on that day.", W - 102), f"2. {before}", "EDT.", THIRD]
+    r = parse(write(tmp_path / "narrow.pdf", [body(lines)]))
+    assert list(whole(r.paragraphs).values())[1:] == [f"2. {before} EDT.", THIRD]
+
+
+def test_short_lines_alone_do_not_set_the_right_edge(tmp_path):
+    lines = [FIRST, "2. DIAZ called HERRERA at 3:03 p.m.", "CONCLUSION.", "The case is open."]
+    r = parse(write(tmp_path / "short.pdf", [body(lines)]))
+    assert list(whole(r.paragraphs).values()) == lines
 
 
 def test_blank_space_above_a_line_in_capitals_still_starts_a_paragraph(tmp_path):

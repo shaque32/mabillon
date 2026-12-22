@@ -73,6 +73,7 @@ OCR_DPI = 300
 MARGIN_FRAC = 0.08  # top and bottom band where headers, footers and Bates stamps live
 REPEAT_FRAC = 0.6  # a margin line on at least this share of pages is furniture
 PARA_GAP_RATIO = 1.35  # line pitch above this multiple of the page's usual pitch
+FULL_LINE_FRAC = 0.9  # a line this share of the text width shows where the page's lines end
 INDENT_PT = 12.0  # a first-line indent at least this deep starts a paragraph
 MARK_RAISE = 0.2  # a footnote mark's foot sits at least this share of the line's height higher
 MARK_RAISE_UNSIZED = 0.4  # the same when font sizes are unknown: clear of the descenders
@@ -85,14 +86,24 @@ _PAGE_NUMBER = re.compile(
 )
 _TERMINAL = re.compile(r"[.!?:;\"'”’)\]]\s*$")
 _SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*\s*$")
-# Abbreviations whose full stop need not end a sentence, at the end of a line: dotted letters
-# (U.S., D.C., a single initial), a.m. and p.m. (also straight after the digits), titles, name
-# suffixes, No. and company forms. Cased as printed, so "said no." still ends one.
+# Abbreviations at the end of a line. After a title a sentence always goes on. After the others
+# (dotted letters such as U.S. and a single initial, a.m. and p.m., Jr., No., company forms) it may
+# or may not, so the layout decides. Cased as printed, so "said no." still ends a sentence.
+_TITLE_END = re.compile(
+    r"(?<![\w'’])(?:Mr|Mrs|Ms|Mx|Dr|Prof|Hon|Rev|Sgt|Det|Lt|Capt|Cpl|Col|Gen|Maj|Cmdr|Ofc|Insp"
+    r"|Agt|Supt|vs)\.\s*$"
+)
 _ABBREVIATION_END = re.compile(
     r"(?:(?<![\w'’])(?:[^\W\d_]\.)+|(?<![^\W\d_])[AaPp]\.\s?[Mm]\."
-    r"|(?<![\w'’])(?:Mr|Mrs|Ms|Mx|Dr|Prof|Hon|Rev|Sgt|Det|Lt|Capt|Cpl|Col|Gen|Maj|Cmdr|Ofc|Insp"
-    r"|Agt|Supt|Jr|Sr|No|Nos|Inc|Co|Corp|Ltd|vs)\.)\s*$"
+    r"|(?<![\w'’])(?:Jr|Sr|No|Nos|Inc|Co|Corp|Ltd)\.)\s*$"
 )
+# 'Attachment A.', 'Phone C.': a letter that names a thing, not an initial
+_LETTERED_END = re.compile(
+    r"\b(?:Addendum|Annex|Appendix|Attachment|Count|Device|Exhibit|Figure|Group|Item|Part|Phone"
+    r"|Schedule|Section|Subject|Table|Tab|Unit|Victim|Witness)\s+[A-Z]\.\s*$",
+    re.IGNORECASE,
+)
+_NUMBERED_HEADING = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]+|[A-Z])[.)]\s")
 _MARK = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})\s*$")  # a footnote mark on its own
 _NOTE_START = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})(\s|$)")
 _BARE_NUMBER = re.compile(r"^\s*(\d{1,2})\s*$")
@@ -435,16 +446,21 @@ def _terminal(text: str) -> bool:
     return bool(_TERMINAL.search(text))
 
 
-def _caps_run_on(prev: str, line: str) -> bool:
+def _caps_run_on(prev: str, line: str, wrapped: bool) -> bool:
     """An all-capitals line that finishes the sentence before it ('... the name "ThisIs' /
     'DFIR."'), not a heading: the line before is body text left mid-sentence, and the line ends
-    the sentence (a heading ends with no full stop). An abbreviation does not end the line
-    before ('at 3:03 p.m.' / 'EDT.', 'from Mr.' / 'DIAZ.')."""
+    the sentence (a heading ends with no full stop). The full stop of a title ('from Mr.' /
+    'DIAZ.') does not end the line before; that of another abbreviation ('at 3:03 p.m.' /
+    'EDT.') does not when the line was `wrapped`: full, with no room for the next word."""
+    if not _is_heading(line) or not _SENTENCE_END.search(line) or _is_heading(prev):
+        return False
+    if not _terminal(prev) or _TITLE_END.search(prev):
+        return True
     return (
-        _is_heading(line)
-        and bool(_SENTENCE_END.search(line))
-        and not _is_heading(prev)
-        and (not _terminal(prev) or bool(_ABBREVIATION_END.search(prev)))
+        wrapped
+        and bool(_ABBREVIATION_END.search(prev))
+        and not _LETTERED_END.search(prev)
+        and not _NUMBERED_HEADING.match(line)
     )
 
 
@@ -475,6 +491,24 @@ def _room_left(prev: Line, line: Line, right: float) -> bool:
     return right - prev.x1 > char * (len(words[0]) + 1)
 
 
+def _wrapped(page: PageText, body: list[Line], prev: Line, line: Line) -> bool:
+    """`prev`, a line of `body`, was full: the first word of the line after it, at that line's
+    own letter width (capitals are wide), would not have fitted. The page's lines are taken to
+    end where its other lines do, if those fill most of the page (some printers wrap short of the
+    margin), else at the left margin mirrored. False when the page's width is not known."""
+    words = line.text.split()
+    if not words or not prev.text or not page.width:
+        return False
+    left = min(ln.x0 for ln in body)
+    margin = page.width - left
+    furthest = max((ln.x1 for ln in body if ln is not prev), default=0.0)
+    full = furthest >= left + FULL_LINE_FRAC * (margin - left)
+    right = max(furthest, prev.x1) if full else margin
+    word = (line.x1 - line.x0) * len(words[0]) / len(line.text)
+    char = (prev.x1 - prev.x0) / len(prev.text)
+    return right - prev.x1 < word + 2 * char  # a space, and the blank sides of the end letters
+
+
 def _usual_pitch(lines: list[Line]) -> float:
     """The page's plain line pitch: the lower quartile of the steps down from line to line."""
     pitches = sorted(b.y0 - a.y0 for a, b in zip(lines, lines[1:], strict=False) if b.y0 > a.y0)
@@ -482,11 +516,17 @@ def _usual_pitch(lines: list[Line]) -> float:
 
 
 def _split_page(
-    page: PageText, body: list[Line], last_marker: int | None, grid: float | None = None
+    page: PageText,
+    body: list[Line],
+    last_marker: int | None,
+    grid: float | None = None,
+    opens_run_on: bool = False,
 ) -> tuple[list[_Para], int | None]:
     """Group body lines into paragraphs. Returns the paragraphs and the last printed
     paragraph number seen, so numbering can carry across pages. `grid` is the line pitch of a
-    pleading page's numbered lines, which a single-spaced caption must not shrink."""
+    pleading page's numbered lines, which a single-spaced caption must not shrink.
+    `opens_run_on`: the first line finishes the page before's last sentence (_caps_run_on), so
+    what follows it is a paragraph of its own."""
     paras: list[_Para] = []
     usual = grid if grid else _usual_pitch(body)
     right = _right_edge(page, body)
@@ -500,6 +540,8 @@ def _split_page(
             expected = 1 if last_marker is None else last_marker + 1
             if pitch > PARA_GAP_RATIO * usual or pitch < 0:
                 new = True  # blank space before the line, or a jump back up (new column)
+            elif opens_run_on and len(paras) == 1 and len(cur.lines) == 1:
+                new = True  # after the end of the page before's sentence
             elif (
                 m
                 and int(m.group(1)) == expected
@@ -521,7 +563,7 @@ def _split_page(
             ):
                 new = True  # first-line indent
             elif _is_heading(cur.lines[0].text) != _is_heading(line.text) and not (
-                _caps_run_on(prev.text, line.text)
+                _caps_run_on(prev.text, line.text, _wrapped(page, body, prev, line))
             ):
                 new = True  # a heading starts or ends (a body line after a run-on capitals line
                 # keeps its paragraph, as the paragraph's first line is body text)
@@ -633,6 +675,7 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
     start_at = _first_marker(pages, furniture)
     last_marker: int | None = start_at - 1 if start_at is not None else None
     prev_text: str | None = None
+    before: tuple[PageText, list[Line]] | None = None  # the last page with body lines
     notes: list[tuple[PageText, list[Line]]] = []
     for p in pages:
         body = [ln for k, ln in enumerate(p.lines) if (p.page, k) not in furniture]
@@ -640,7 +683,15 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
         notes += [(p, n) for n in page_notes]
         numbered = sorted((p.lines[k] for k in _line_numbers(p)), key=lambda ln: ln.y0)
         grid = _usual_pitch(numbered) if numbered else None
-        paras, marker_after = _split_page(p, body, last_marker, grid)
+        m = _MARKER.match(body[0].text) if body else None
+        opens_run_on = (
+            bool(body)
+            and prev_text is not None
+            and before is not None
+            and not (m and int(m.group(1)) == (1 if last_marker is None else last_marker + 1))
+            and _caps_run_on(prev_text, body[0].text, _wrapped(*before, before[1][-1], body[0]))
+        )
+        paras, marker_after = _split_page(p, body, last_marker, grid, opens_run_on)
         for i, para in enumerate(paras):
             first = para.lines[0].text
             m = _MARKER.match(first)
@@ -650,16 +701,16 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
             continues = (
                 i == 0
                 and prev_text is not None
-                # a sentence left open, or one a closing quote only seemed to end: a paragraph
-                # never opens in lower case ('the user "DFIR Two"' / 'asked "This Is DFIR," ...'),
-                # or an abbreviation before a line in capitals ('at 3:03 p.m.' / 'EDT.')
                 and (
-                    not _terminal(prev_text)
-                    or _quote_ran_on(prev_text, first)
-                    or _caps_run_on(prev_text, first)
+                    opens_run_on
+                    # a sentence left open, or one a closing quote only seemed to end: a paragraph
+                    # never opens in lower case ('the user "DFIR Two"' / 'asked "This Is DFIR,"')
+                    or (
+                        (not _terminal(prev_text) or _quote_ran_on(prev_text, first))
+                        and not _is_heading(prev_text)
+                        and not _is_heading(first)
+                    )
                 )
-                and not _is_heading(prev_text)
-                and (not _is_heading(first) or _caps_run_on(prev_text, first))
                 and not starts_numbered
             )
             if not continues:
@@ -672,6 +723,8 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
             if m and starts_numbered:
                 last_marker = int(m.group(1))
         last_marker = marker_after if marker_after is not None else last_marker
+        if body:
+            before = (p, body)
     # Footnotes are paragraphs of their own, numbered after the body so a paragraph that runs on
     # past a footnote block keeps one number.
     for p, lines in notes:
