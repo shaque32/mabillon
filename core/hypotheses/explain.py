@@ -61,7 +61,8 @@ from core.identity.links import cite
 
 # 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
 # (`_sides`, import check 2026-12-16 F1)
-# 1.2.1: wording only: a name an account's user gives is quoted as the message writes it
+# 1.2.1: wording only: a name an account's user gives is quoted as the message writes it, and a
+# summary states as many records as the list under it holds
 VERSION = "1.2.1"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
@@ -686,7 +687,9 @@ def _other_user(
     claimed_by_quote = _claimed_rows(case, mine)
     fits: list[Fit] = []
     searched: list[str] = []
-    against: list[str] = []  # one sentence per statement that found something
+    # The statements that found something, by the people they name: what each found, for one
+    # sentence that counts the records of all of them.
+    against: dict[str, list[_Found]] = {}
     about_account = all(a.template_id == "person_identity" for a in mine)
     hand_pairs: list[tuple[Row, str]] = []  # collapsed across statements, as copies may repeat
     for a in mine:
@@ -731,18 +734,9 @@ def _other_user(
             if s:
                 searched.append(s)
             hand_pairs += hands
-        found = len({f.record_id for f in fits[before:]} | {r.id for r, _ in hands})
-        if found and persons:
+        if hands or len(fits) > before:
             who = " or ".join(cite(p.name) for p in persons)
-            against.append(
-                f"For the statement naming {who}: {found} record(s) point to someone else "
-                "using the account or phone."
-            )
-        elif found:
-            against.append(
-                f"{found} record(s) give the account's user a name, or point to another person "
-                "using the account or phone; compare them with the person the claim names."
-            )
+            against.setdefault(who, []).append((hands, fits[before:]))
     # A hand-off message held on both phones, found by statements about each, shows once.
     # Hand-off words near the message come first: evidence about the message itself, ahead of
     # names and introductions from the account's whole history.
@@ -754,17 +748,47 @@ def _other_user(
         if about_account
         else "Someone else may have written it"
     )
-    summary = " ".join(dict.fromkeys(against))
+    sentences: list[tuple[int, str]] = []
+    for who, found in against.items():
+        n = _listed(case, found)
+        words = (
+            f"For the statement{'s' if len(found) > 1 else ''} naming {who}: {n} record(s) point "
+            "to someone else using the account or phone."
+            if who
+            else f"{n} record(s) give the account's user a name, or point to another person "
+            "using the account or phone; compare them with the person the claim names."
+        )
+        sentences.append((n, words))
     return Alternative(
         "other_user",
         "authorship",
         title,
-        summary,
+        _counts(sentences, len(fits)),
         tuple(fits[:MAX_FITS]),
         len(fits),
         _searched(searched),
         tuple(a.id for a in mine),
     )
+
+
+# What one statement found: hand-off rows, whose copies on two phones share a line, and lines.
+_Found = tuple[list[tuple[Row, str]], list[Fit]]
+
+
+def _listed(case: Case, found: list[_Found]) -> int:
+    """How many lines the records these statements found make in the list: a record two of them
+    found, or a copy of it on another phone, is one."""
+    pairs = [p for hands, _ in found for p in hands]
+    return len(_merge(_collapse(case, pairs) + [f for _, own in found for f in own]))
+
+
+def _counts(sentences: list[tuple[int, str]], total: int) -> str:
+    """The summary: each sentence with the number it states, and the number listed when the
+    sentences share records, so what the reader adds up is what the list shows."""
+    words = " ".join(w for _, w in sentences)
+    if sum(n for n, _ in sentences) != total:
+        words += f" Each is listed once, {total} record(s) in all."
+    return words
 
 
 def _merge(fits: list[Fit]) -> list[Fit]:
@@ -1015,8 +1039,8 @@ def _other_app(
     fits: list[Fit] = []
     used: list[str] = []
     tried: list[str] = []  # the statements searched, for keep_empty
-    summaries: list[str] = []
-    pairs: list[tuple[Row, str]] = []
+    # What was found inside each window, outside each set of apps: one sentence for each.
+    found: dict[tuple[str, str, str], list[_Found]] = {}
     for a in assumptions:
         p = a.params
         apps = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -1049,11 +1073,7 @@ def _other_app(
         used.append(a.id)
         services = {c.strip().lower() for c in apps} & SERVICE_CHANNELS
         elsewhere = "other services, apps or calls" if services else "other apps or calls"
-        # One sentence per statement, so each names only its own apps and window.
-        summaries.append(
-            f"Inside {cite(window.raw)} the same people were in contact outside "
-            f"{_joined(apps)}: {len(others)} record(s) on {elsewhere}."
-        )
+        pairs: list[tuple[Row, str]] = []
         for r in _by_time(others):
             what = "A call" if r.kind == "call" else f"A {cite(r.app)} message"
             if r.kind == "message" and services and r.service:
@@ -1065,14 +1085,25 @@ def _other_app(
                     f"{_joined(apps)}.",
                 )
             )
-    fits = _collapse(case, pairs)
+        found.setdefault((cite(window.raw), _joined(apps), elsewhere), []).append((pairs, []))
+    fits = _collapse(case, [p for fs in found.values() for pairs, _ in fs for p in pairs])
     if not fits and not (keep_empty and tried):
         return None
+    sentences: list[tuple[int, str]] = []
+    for (raw, named, elsewhere), fs in found.items():
+        n = _listed(case, fs)
+        sentences.append(
+            (
+                n,
+                f"Inside {raw} the same people were in contact outside {named}: {n} record(s) on "
+                f"{elsewhere}.",
+            )
+        )
     return Alternative(
         "other_app",
         "completeness",
         "The conversation may have gone on another app",
-        " ".join(dict.fromkeys(summaries)),
+        _counts(sentences, len(fits)),
         tuple(fits[:MAX_FITS]),
         len(fits),
         "Searched messages and calls between the parties the claim names, inside its window, on "

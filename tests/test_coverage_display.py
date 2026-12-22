@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import io
+import re
 import sqlite3
 from pathlib import Path
 
@@ -277,3 +278,56 @@ def test_every_rendered_coverage_line_passes_the_word_check(importer, xml, n):
     printed = "".join(f"<li>{coverage.render(i, q, html.escape)}</li>" for i in s.items)
     assert "Deleted" in printed
     check_report_text(f"<p>{html.escape(s.headline)}</p><ul>{printed}</ul>")
+
+
+# "read them is" right, "them have" is wrong: the object form before a verb, or opening a clause.
+_VERBS = (
+    r"is|are|was|were|has|have|had|do|does|did|may|might|can|cannot|could|will|would|went|go|"
+    r"name|names|give|gives|say|says"
+)
+# "a count over them is open": the object of these may stand before the sentence's own verb
+_OBJECT_OF = "".join(rf"(?<!\b{w} )" for w in "of over from sent naming holding".split())
+_WRONG_FOR_ANY = re.compile(
+    r"\b(?:so|which way|because|since) them\b"
+    rf"|{_OBJECT_OF}\bthem (?:{_VERBS})\b",
+    re.IGNORECASE,
+)
+_WRONG_FOR_ONE = re.compile(
+    r"\b(?:it|record|value|artifact) (?:are|were|have|do|name|give|say)\b|\brecord open\b"
+    r"|\b(?:is|may be) (?:each|call notices|group calls|sent MMS|(?:that|another) app's calls)\b"
+    r"|\b(?:is|and) (?:received|sent)[\w ']*(?:but|and) (?:do|name)\b"
+    r"|\bas (?:messages|phone calls)\b|\b(?:They|These records|their)\b|\bover them\b"
+)
+_WRONG_FOR_TWO = re.compile(
+    r"\b(?:they|records|rows|values|artifacts) (?:is|was|has|does|names|gives|says|opens)\b"
+    r"|\bare a (?:call notice|group call|forwarded)\b"
+)
+
+
+@pytest.mark.parametrize("importer", [*coverage.READERS, "cellebrite_excel"])
+@pytest.mark.parametrize("xml", [True, False])
+@pytest.mark.parametrize("n", [1, 2])
+def test_every_import_note_agrees_with_its_count(importer, xml, n):
+    """One record "has" and "it"; two "have" and "they", and "them" only as an object ("before
+    reading who sent them"). The notes said "so them have no direction"."""
+    items = coverage.summarize(_every_branch(importer, xml, n)).items
+    # the lines that open with a count of records; a total printed after a colon has its own words
+    counted = [i.plain for i in items if re.search(rf"\b{n} [a-z]", i.plain)]
+    assert len(counted) > 60
+    wrong = _WRONG_FOR_ONE if n == 1 else _WRONG_FOR_TWO
+    assert [t for t in counted if _WRONG_FOR_ANY.search(t) or wrong.search(t)] == []
+    assert [i.plain for i in items if _WRONG_FOR_ANY.search(i.plain)] == []
+
+
+@pytest.mark.parametrize(
+    ("n", "words", "missing"),
+    [
+        (1, "1 other artifact in the LEAPP output was not imported", "missing from it is"),
+        (2, "2 other artifacts in the LEAPP output were not imported", "missing from them is"),
+    ],
+)
+def test_the_leapp_artifacts_line_agrees_with_its_count(n, words, missing):
+    c = _every_branch("leapp", False, n)
+    c.payload["not_imported"] = [{"name": f"Notes {i}", "records": 3} for i in range(n)]
+    line = next(i.plain for i in coverage.summarize(c).items if i.code == "not_imported")
+    assert words in line and missing in line

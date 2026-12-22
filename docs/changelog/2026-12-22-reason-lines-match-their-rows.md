@@ -15,7 +15,11 @@
   because the two parties' numbers end alike get their own line, and the caller check says when
   such a call is on a phone the claim does not name; (9)
   "Other explanations to check", the identity page and the weekday check quote a name or weekday as the
-  message or claim writes it ("DFIR Two"), not in lower case.
+  message or claim writes it ("DFIR Two"), not in lower case; (10) "Someone else may ..." and "The
+  conversation may have gone on another app" state as many records as they list: two statements
+  that each found 3 said 3 above a list of 6, and now say 6, a record both found counting once;
+  (11) the notes on what an import did not read agree with their counts ("so they have no
+  direction", not "so them have"; "1 record is a group call", not "is group calls").
 - Where: PR #372
 - Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every
   number, count and quoted name in it against the rows it cites, on random logs (6 seeds in the
@@ -23,10 +27,16 @@
   curly quotes. It fails on main. Replay of 663 development claims against main: every result,
   verdict, basis, rule, search note and cited record the same; the text changed on 14 claims.
   The alternatives and link proposals of the same 13 cases: same rows, scores and order; one note
-  changed, in letter case only. `make eval` numbers unchanged.
+  changed, in letter case only, and six summaries of two or more statements now give one number,
+  equal to the list. tests/test_hypotheses.py checks that number on every case01 claim;
+  tests/test_coverage_display.py renders every import note for 1 and for 2 records.
+  `make eval` numbers unchanged.
 - Open: a line that lists more than ten rows still names the first ten and counts the rest, where
-  it did before. Reports already exported keep the old wording and the old check versions. Check
+  it did before. Reports already exported keep the old wording and the old check versions; no
+  import stores the notes' text (they are written from the stored coverage record), so no importer
+  version or digest changes, but the report prints them, so its version does. Check
   lines still name an account with its app in lower case ("native messages +1..."), not in quotes.
 - Affects: capabilities (explanation text)
 - Status doc: pending: in the check versions, count 1.6.1, absence 1.3.1, sender 1.4.1, time 1.6.1,
-  weekday 1.2.1 and caller 1.1.1 (wording only); alternatives 1.2.1 (wording only)
+  weekday 1.2.1 and caller 1.1.1 (wording only); alternatives 1.2.1 (wording only); report 0.45.1
+  (wording only)
