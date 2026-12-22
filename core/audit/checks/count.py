@@ -230,7 +230,9 @@ class CountCheck(TemplateCheck):
     # 1.6.1: wording only: only rows that store no account on a side are said to name none,
     # the other held rows are named with their own reason, and so are rows with no time
     # (fidelity check, 2026-12-22).
-    version = "1.6.1"
+    # 1.6.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    version = "1.6.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

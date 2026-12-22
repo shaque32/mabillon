@@ -1668,7 +1668,7 @@ def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
 def test_day_boundary_reads_no_other_spelling_as_the_party():
     # explain 1.2.0 (#323) is for the receiver guard (`_sides`), not a fold; 1.2.1 (#372) is
     # wording only
-    assert explain.VERSION == "1.2.1"
+    assert explain.VERSION == "1.2.2"
     assert _late_spelling("America/New_York") == []
     assert _late_spelling("America/Mexico_City") == []
     assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == []
