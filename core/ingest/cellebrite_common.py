@@ -405,7 +405,8 @@ class HeaderMap:
     fields: dict[str, int]  # field -> column index; the first matching column wins
     attachments: list[int]
     unknown: list[str]  # header names Mabillon does not know
-    duplicates: list[tuple[str, str]]  # (column, field) for a field already mapped; not read
+    # (column, field) for a field already mapped; not read, but for a second Type (_SECOND_TYPE)
+    duplicates: list[tuple[str, str]]
     offsets: dict[str, int]  # time field -> fixed offset stated in its header
     qualifiers: dict[str, str]  # time field -> zone named in its header, not applied
 
@@ -428,6 +429,15 @@ def _split_header(n: str, aliases: dict[str, str]) -> tuple[str, int | None, str
     return n, None, None
 
 
+# A second Type column ('Message Type' beside 'Type', 'Call Type' beside 'Type') is read for the
+# message's service or the call's kind alone, so a disagreement is never stored as either.
+_SECOND_TYPE = {
+    RecordKind.CHATS: "message_type",
+    RecordKind.SMS: "message_type",
+    RecordKind.CALLS: "kind_type",
+}
+
+
 def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
     """Map header cells to fields by name, never by position."""
     aliases = {n: f for f, names in FIELD_ALIASES[kind].items() for n in names}
@@ -447,6 +457,8 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
             f = aliases[n]
             if f in hm.fields:
                 hm.duplicates.append((raw, f))
+                if f == "type" and kind in _SECOND_TYPE:
+                    hm.fields.setdefault(_SECOND_TYPE[kind], i)
                 continue
             hm.fields[f] = i
             if offset is not None:
@@ -597,22 +609,31 @@ def read_service(value: str | None) -> MessageService | None:
 
 def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
     """(the service the record's own columns state and the value as written, else None; whether
-    two columns state different services, which is stored as none)."""
-    said = [(s, v) for f in SERVICE_FIELDS if (v := row.text(f)) and (s := read_service(v))]
-    if len({s for s, _v in said}) > 1:
-        return None, True
-    return (said[0] if said else None), False
+    they disagree, which is stored as none). A column that also names another service in words
+    Mabillon does not read whole ('SMS/MMS' beside 'iMessage') disagrees too."""
+    values = [v for f in SERVICE_FIELDS if (v := row.text(f))]
+    said = [(s, v) for v in values if (s := read_service(v))]
+    if not said:
+        return None, False
+    named = {s for s, _v in said}.union(*(_services_named(v) for v in values))
+    return (said[0], False) if len(named) == 1 else (None, True)
+
+
+def _services_named(value: str) -> set[MessageService]:
+    """The services a value names anywhere in it ('Incoming SMS', 'SMS/MMS')."""
+    v = _squeezed(value)
+    return {s for word, s in _SERVICES.items() if word in v}
 
 
 def service_unread(row: Row, app: str) -> bool:
-    """Whether a phone's own message has a filled service or type column that names no service
-    Mabillon reads and no direction, and none that names one: listed, so its service is never
-    lost without a word. A chat app's Type is no service."""
+    """Whether a phone's own message has no column naming a service Mabillon reads, and a filled
+    service or type column that is no plain direction ('Text', 'SMS/MMS', 'Incoming SMS'):
+    listed, so its service is never lost without a word. A chat app's Type is no service."""
     if norm(app) not in PHONE_TEXT_APPS:
         return False
     said = [v for f in SERVICE_FIELDS if (v := row.text(f))]
     return not any(read_service(v) for v in said) and any(
-        _first_word(v) not in _MSG_IN | _MSG_OUT for v in said
+        _first_word(v) not in _MSG_IN | _MSG_OUT or _services_named(v) for v in said
     )
 
 
@@ -827,6 +848,10 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
     ):
         said.append((k, video))
     kinds = {k for k, _v in said}
+    if said:  # a column naming the other kind in words not read whole disagrees too
+        kinds = kinds.union(
+            *(_kinds_named(v) for f in (*named, "video_call") if (v := row.text(f)))
+        )
     if mail:
         if CallKind.VIDEO in kinds:
             return None, True
@@ -836,6 +861,24 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
     if len(kinds) > 1:
         return None, True
     return (said[0] if said else None), False
+
+
+def _kinds_named(value: str) -> set[CallKind]:
+    """The kinds a value names anywhere in it ('Incoming Video', 'Voice (missed)')."""
+    v = _squeezed(value).replace("voicemail", "")
+    words = {"voice": CallKind.VOICE, "audio": CallKind.VOICE, "video": CallKind.VIDEO}
+    return {k for word, k in words.items() if word in v}
+
+
+def call_kind_unread(row: Row) -> bool:
+    """Whether a call with no kind stored holds a value about one that Mabillon cannot read: a
+    Video Call that is not yes or no, or a voice or video word inside another value."""
+    video = row.text("video_call")
+    return (video is not None and _squeezed(video) not in _VIDEO_CALL_VALUES) or any(
+        _kinds_named(v)
+        for f in ("direction", "type", "kind", "kind_type")
+        if (v := row.text(f)) and _squeezed(v) not in _CALL_KIND_WORDS
+    )
 
 
 def _not_answered(value: str) -> bool:
@@ -2489,9 +2532,8 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             w.call_kinds.append((f"call:{w.src}:{r.locator}", kind[0].value, kind[1]))
         elif disagree_kind:
             w.flag(tctx.tc, "call_kind_columns_disagree", r.locator)
-        video = r.text("video_call")
-        if video is not None and _squeezed(video) not in _VIDEO_CALL_VALUES:
-            w.flag(tctx.tc, "video_call_not_read", r.locator)
+        elif call_kind_unread(r):
+            w.flag(tctx.tc, "call_kind_not_read", r.locator)
         ts = _row_time(r, tctx, cov)
         w.calls.append(
             (

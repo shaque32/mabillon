@@ -68,8 +68,8 @@ Rules, field by field:
 - kind (call): voicemail when Direction, Type or Status is voicemail and each other one is blank,
   Unknown or a word for a kind of call or its network; none when another word stands beside it;
   else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
-  an 'Unspecified App Call') and a Direction or Type naming one; None when nothing says or they
-  differ.
+  an 'Unspecified App Call') and a Direction or Type that is one's word; None when nothing
+  says, when they differ, or when a Direction or Type holds the other's word ('Incoming Video').
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
   Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
   model type names a picture or photo; a contact with none has one row with "".
@@ -284,6 +284,10 @@ def call_kind(fields: dict[str, Any]) -> str | None:
     no_app = (text(fields, "source") or "").lower() == "unspecified app call"
     if video in ("false", "no") and not no_app:
         kinds.add("voice")
+    for v in (*named[:2], video) if kinds else ():
+        rest = squeezed(v or "").replace("voicemail", "")
+        kinds |= {k for k, w in (("video", "video"), ("voice", "voice"), ("voice", "audio"))
+                  if w in rest}  # fmt: skip
     if any(v is not None and squeezed(v) == "voicemail" for v in named):
         plain = all(v is None or squeezed(v) in BESIDE_VOICEMAIL for v in named)
         return "voicemail" if plain and "video" not in kinds else None

@@ -83,16 +83,17 @@ Every artifact may carry `Source` (the file inside the image the hit came from, 
 record. `Recovery method` is read for flags (below). Any other field is listed in coverage as a
 field Mabillon does not read.
 
-**Message service and call kind** (importer 0.4.0). Stored only when a field of the hit states one:
-`iMessage`, `SMS`, `MMS` or `RCS` for a message; `Voicemail` (with nothing stated about its direction or how it ended), a voice or
-video word, or `Video Call` Yes or No for a call. The artifact's name (`iOS iMessage/SMS/MMS`) is
-never read for it. `Service`, `Message Service`, `Type` and `Message Type` are each
-read, as are `Call Type` and `Type`: two that disagree store none and are listed. So is a filled one
-that names no service, or a `Video Call` value, Mabillon cannot read (`service_not_read`,
-`video_call_not_read`, attention). The field names `Service`, `Message Service` and `Video Call` are assumed: no
-public AXIOM export or column list naming them was found (2026-12-22), so on a real export they may
-be called something else, and then no service or kind is stored and the field is listed as one
-Mabillon does not read. The rules are the Cellebrite importers' (docs/ingest/cellebrite_report.md).
+**Message service and call kind** (importer 0.4.0). Stored only when a field of the hit states
+one: `iMessage`, `SMS`, `MMS` or `RCS` for a message; `Voicemail` (with nothing stated about its
+direction or how it ended), a voice or video word, or `Video Call` Yes or No for a call. The
+artifact's name (`iOS iMessage/SMS/MMS`) is never read for it. `Service`, `Message Service`,
+`Type` and `Message Type` are each read, as are `Call Type` and `Type`: two that disagree store
+none and are listed. So is a value about a service, or about voice or video, that Mabillon does
+not read (`service_not_read`, `call_kind_not_read`, attention). The field names `Service`,
+`Message Service` and `Video Call` are assumed: no public AXIOM export or column list naming them
+was found (2026-12-22), so on a real export they may be called something else, and then no
+service or kind is stored and the field is listed as one Mabillon does not read. The rules are
+the Cellebrite importers' (docs/ingest/cellebrite_report.md).
 
 A message's time comes from `Message Date/Time`, `Message Sent Date/Time`, `Sent Date/Time`,
 `Message Received Date/Time`, `Received Date/Time`, `Created Date/Time` or `Date/Time`, in that

@@ -1600,6 +1600,11 @@ def package_call_kind(x: CallRec) -> str | None:
         said.add("video")
     elif video in ("false", "no") and (x.app or "").strip().lower() != "unspecified app call":
         said.add("voice")
+    if said:  # words that also name the other kind say two things
+        for w in (*words[:2], re.sub(r"[\s_\-]+", "", video)):
+            rest = w.replace("voicemail", "")
+            said |= {"video"} if "video" in rest else set()
+            said |= {"voice"} if "voice" in rest or "audio" in rest else set()
     if "voicemail" in words:
         # any other word (a direction, or how the call ended) says it was a call
         plain = all(w in _BESIDE_VOICEMAIL for w in words)

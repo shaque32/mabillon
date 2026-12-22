@@ -6,18 +6,18 @@
   read for it, and a record that does not say keeps none. Two fields that disagree store none and
   are listed for review (`service_columns_disagree`, `call_kind_columns_disagree`); a phone text
   whose `Type` or `Service` is no service Mabillon knows is listed too (`service_not_read`), as is
-  a `Video Call` value it cannot read (`video_call_not_read`). `Voicemail` beside a direction or a
-  word saying how the call ended stores no kind. `VideoCall` False on an `Unspecified App Call`
-  states no kind. A UFDR copy held twice is dropped only when both state the same service or
-  neither states one; else it is imported and listed. `mabillon ufdr-check` (0.6.0) and the import
-  check (1.4.0, eval only) read both fields on their own and compare them record by record.
-  Versions: `ufdr` 0.5.0, Cellebrite Excel and PDF 0.5.0, AXIOM 0.4.0.
+  a call whose value about voice or video it cannot read (`call_kind_not_read`). `Voicemail`
+  beside a direction or a word saying how the call ended stores no kind. `VideoCall` False on an
+  `Unspecified App Call` states no kind. A UFDR copy held twice is dropped only when both state
+  the same service or neither states one; else it is imported and listed. `mabillon ufdr-check`
+  (0.6.0) and the import check (1.4.0, eval only) read both fields on their own and compare them
+  record by record. Versions: `ufdr` 0.5.0, Cellebrite Excel and PDF 0.5.0, AXIOM 0.4.0.
 - Where: PR #364
-- Verified: tests/test_service_and_kind_import.py (28: each format, batches, copies, planted
+- Verified: tests/test_service_and_kind_import.py (30: each format, batches, copies, planted
   faults both checkers must catch). The three public UFDRs (Android 12, Android 13, iOS 15)
   imported on main 18aea6c and on this change, 2026-12-22, cloud container: every message, call,
   recipient, thread and account row the same; 388 of 2,818 messages gained a service and 205 of
-  454 calls a kind; `ufdr-check` 0 differences on all three. Full tests pass (14,839) and make eval
+  454 calls a kind; `ufdr-check` 0 differences on all three. Full tests pass (14,841) and make eval
   prints what it prints on main (case01 gated 1.00, case02 0.90, case01 report-only 0.55, 0 false
   supported).
 - Open: Two gaps in core/audit/checks/_common.py (Claude review on #364) must close on main before

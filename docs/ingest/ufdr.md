@@ -91,7 +91,8 @@ model's type (`SMS`, `MMS`), the app, the source and the record's shape are neve
   or `Direction` says voice or video. `FaceTime`, `Cellular` and `VoIP` name a service or a network,
   so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader writes it
   on every such call (34 of 34 on the public iOS 15 phone). Fields that disagree store none and are
-  listed (`call_kind_columns_disagree`, attention).
+  listed (`call_kind_columns_disagree`, attention), as is a value naming voice or video that is not
+  read (`call_kind_not_read`).
 - No row means the package did not say. An Android phone's own calls carry no `VideoCall`, so they
   have no kind. `Sms` is stored as SMS, but the checks count it toward a claim about SMS only as a
   maybe, as they do iLEAPP's `SMS`.
@@ -266,7 +267,7 @@ the record states seen. Codes added: `format_unverified`, `carved`,
 `decoding_confidence_not_high`, `attachment_file_not_in_package`, `attachment_hash_differs`,
 `attachment_without_name`, `duration_unread`, `no_time`, `partial_extraction`,
 `rows_skipped_same_id_as_an_earlier_record`, `forwarded`, `service_not_read`,
-`service_columns_disagree`, `call_kind_columns_disagree`, `video_call_not_read`,
+`service_columns_disagree`, `call_kind_columns_disagree`, `call_kind_not_read`,
 `embedded_message_not_imported`, `related_copy_unmatched` (attention);
 `several_extractions`, `unknown_namespace`, `package_files`, `tagged_files`, `record_states`,
 `attachment_files_hashed`, `attachment_files_encrypted_not_hashed`, `chats_without_messages`,

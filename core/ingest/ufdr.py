@@ -1884,14 +1884,16 @@ class _RecordMapper:
             idents0 = set(w.owner_idents)
             w.names_journal = []
             w.deferred_journal = []
+            self.row_flags = []  # what the shared mapper lists goes with a dropped copy too
             _messages(w, kind, [r], self.tctx[table], None)
+            mapped, self.row_flags = self.row_flags, None
             names, w.names_journal = w.names_journal, None
             waiting, w.deferred_journal = w.deferred_journal, None
             read, flags = self.row_added.pop(r.locator, (Counter(), []))
             added = _Added(
                 (cov.counters - c0) + read,
                 cov.unmapped_direction_values - u0,
-                flags,
+                [*flags, *mapped],
                 w.new_accounts[n_accounts:],
                 sorted(w.owner_accounts - owners0),
                 names,

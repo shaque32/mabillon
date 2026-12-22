@@ -212,6 +212,16 @@ def test_a_dropped_copy_leaves_no_service_behind(tmp_path):
     assert payload["counts"]["messages_with_service"] == 1
 
 
+def test_a_dropped_copy_is_not_counted_among_services_not_read(tmp_path):
+    guid = field("Identifier", "0E9A6B1C-1111-2222-3333-444455556666")
+    chat = _chat(*(_msg(f"m{i}", "Text", guid) for i in range(3)))
+    conn, payload = _import(_ufdr(tmp_path / "three.ufdr", Chat=[chat]))
+    assert len(payload["ufdr"]["held_twice"]) == 2
+    (table,) = [t for t in payload["tables"] if t["flag_counts"].get("service_not_read")]
+    assert table["flag_counts"]["service_not_read"] == 1
+    assert _codes(conn)["service_not_read"] == ("Chat[1]/Messages[1]",)
+
+
 def test_a_copy_stating_another_service_is_kept_and_listed(tmp_path):
     guid = field("Identifier", "0E9A6B1C-1111-2222-3333-444455556666")
     chat = _chat(_msg("m1", "IMessage", guid), _msg("m2", "Sms", guid))
@@ -282,6 +292,10 @@ CALLS = [  # app, fields, (kind, raw) stored
     (None, {"Status": "Voicemail", "Type": "Declined"}, None),
     (None, {"Status": "Answered", "Type": "Voicemail"}, None),
     (None, {"Status": "Voicemail", "Type": "Cellular"}, ("voicemail", "Voicemail")),
+    # a value naming the other kind in words not read whole disagrees; alone it is listed
+    ("Signal", {"Direction": "Incoming Video", "VideoCall": "False"}, None),
+    ("Signal", {"Type": "Voice", "VideoCall": "Video"}, None),
+    ("Signal", {"Type": "Incoming Video"}, None),
 ]  # fmt: skip
 
 
@@ -296,7 +310,9 @@ def test_a_ufdr_calls_kind_is_what_its_own_fields_state(called):
     want = {f"Call[{i}]": k for i, (_a, _f, k) in enumerate(CALLS, 1) if k is not None}
     assert _kinds(conn) == want
     assert payload["counts"]["calls_with_kind"] == len(want)
-    assert _codes(conn)["call_kind_columns_disagree"] == ("Call[16]", "Call[17]")
+    assert _codes(conn)["call_kind_columns_disagree"] == ("Call[16]", "Call[17]", "Call[22]",
+                                                           "Call[23]")  # fmt: skip
+    assert _codes(conn)["call_kind_not_read"] == ("Call[5]", "Call[24]")
 
 
 def test_the_two_checks_read_the_same_kinds_on_their_own(called, tmp_path):
@@ -389,6 +405,28 @@ def test_an_excel_call_log_gives_the_kind_its_columns_state(tmp_path):
     assert dirs == ["incoming"] * 4 + ["outgoing"]
 
 
+def test_a_second_type_column_is_read_for_the_service_and_the_kind(tmp_path):
+    """'Type' beside 'Message Type' or 'Call Type': a disagreement is never stored as either
+    (Claude review on #364)."""
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    texts = [["#", "From", "To", "Timestamp", "Body", "Type", "Message Type"]] + [
+        [i, "+15550100002 Jo", "+15550100001", when, f"b{i}", a, b]
+        for i, (a, b) in enumerate([("iMessage", "SMS"), ("Incoming", "MMS"), ("SMS", None)], 1)
+    ]
+    calls = [["#", "Source", "Parties", "Timestamp", "Duration", "Type", "Call Type"]] + [
+        [i, "Signal", "+15550100002", when, "00:01:00", a, b]
+        for i, (a, b) in enumerate([("Voice", "Video"), ("Incoming", "Video")], 1)
+    ]
+    path = _xlsx(tmp_path, {"SMS Messages": texts, "Call Log": calls})
+    conn, _p = _import(path, CellebriteExcelImporter)
+    assert _services(conn) == {"SMS Messages!3": ("mms", "MMS"), "SMS Messages!4": ("sms", "SMS")}
+    assert _kinds(conn) == {"Call Log!3": ("video", "Video")}
+    assert _codes(conn)["service_columns_disagree"] == ("SMS Messages!2",)
+    assert _codes(conn)["call_kind_columns_disagree"] == ("Call Log!2",)
+    said = {i.plain for i in coverage.summary(conn, "s").items if i.code == "duplicate_column"}
+    assert len(said) == 2 and all("read only for the message's service" in x for x in said)
+
+
 # ---------------------------------------------------------------- AXIOM
 
 SMS_TS = "Message Sent Date/Time - UTC+00:00 (M/d/yyyy)"
@@ -460,7 +498,7 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
     }
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
     assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown", "incoming"]
-    assert _codes(conn)["video_call_not_read"] == ("Artifact[1]/Hit[6]",)
+    assert _codes(conn)["call_kind_not_read"] == ("Artifact[1]/Hit[6]",)
 
 
 def test_every_axiom_field_that_may_state_a_service_or_kind_is_read(tmp_path):
@@ -480,15 +518,23 @@ def test_every_axiom_field_that_may_state_a_service_or_kind_is_read(tmp_path):
             hit(Type="Incoming", Message_Type="MMS"),
             hit(Type="Text", Service="SMS"),
             hit(Type="Text"),
+            # another service named in words not read whole (Claude review on #364)
+            hit(Service="iMessage", Type="SMS/MMS"),
+            hit(Message_Service="RCS Chat", Service="iMessage"),
+            hit(Type="Incoming SMS"),
+            hit(Type="Incoming SMS", Service="SMS"),
         ],
     )
     assert _services(conn) == {
         "Artifact[1]/Hit[2]": ("rcs", "RCS"),
         "Artifact[1]/Hit[3]": ("mms", "MMS"),
         "Artifact[1]/Hit[4]": ("sms", "SMS"),
+        "Artifact[1]/Hit[9]": ("sms", "SMS"),
     }
-    assert _codes(conn)["service_columns_disagree"] == ("Artifact[1]/Hit[1]",)
-    assert _codes(conn)["service_not_read"] == ("Artifact[1]/Hit[5]",)
+    assert _codes(conn)["service_columns_disagree"] == tuple(
+        f"Artifact[1]/Hit[{n}]" for n in (1, 6, 7)
+    )
+    assert _codes(conn)["service_not_read"] == ("Artifact[1]/Hit[5]", "Artifact[1]/Hit[8]")
 
     def call(**extra: str) -> list[tuple[str, str | None]]:
         fields = {k.replace("_", " "): v for k, v in extra.items()}

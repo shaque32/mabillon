@@ -606,10 +606,10 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have} two columns stating different message services, so {them} {be} imported "
         "with no service and no check counts {them} toward a service a claim names.",
     ),
-    "video_call_not_read": (
+    "call_kind_not_read": (
         "attention",
-        "{n} {have} a video call value that is not yes, no, true or false, so it was not read "
-        "for the kind of call.",
+        "{n} {have} a value about whether {them} {be} a voice or a video call that Mabillon does "
+        "not read, so no kind was recorded and no check counts {them} toward one a claim names.",
     ),
     "call_kind_columns_disagree": (
         "attention",
@@ -907,7 +907,12 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                     *where,
                     _t("column "),
                     _q(d.get("column")),
-                    _t(" was not read: an earlier column, "),
+                    _t(
+                        " was read only for the message's service or the kind of call: an earlier "
+                        "column, "
+                        if d.get("field") == "type"
+                        else " was not read: an earlier column, "
+                    ),
                     _q(d.get("used")),
                     _t(", holds the same field."),
                 ),
