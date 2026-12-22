@@ -108,6 +108,32 @@ def test_a_run_under_other_rules_is_not_re_decided(scored, tmp_path, monkeypatch
         _score(scored, tmp_path, None, monkeypatch)
 
 
+def test_a_run_that_used_an_agents_proposal_is_refused(scored, tmp_path, monkeypatch, case) -> None:
+    """An examiner's later confirm of such a proposal would move a scored verdict."""
+    from core.audit import testability
+
+    monkeypatch.setattr(testability, "accepted_in", lambda conn, run: {"C01": (["a"], "sha")})
+    with pytest.raises(SystemExit, match="used an agent's proposal"):
+        _score(scored, tmp_path, case, monkeypatch)
+
+
+def test_a_journal_handed_back_with_the_case_is_scored_and_hashed(
+    scored, tmp_path, monkeypatch, case
+) -> None:
+    """Decisions still in the -wal are read, so the score names that file's hash too."""
+    with closing(sqlite3.connect(case)) as held:  # an app left open: nothing is folded back
+        held.execute("PRAGMA journal_mode = wal")
+        held.execute("SELECT COUNT(*) FROM claims").fetchone()
+        assert _review(case, "C01", EvidenceStatus.ACCEPTED, Stance.SUPPORTS)
+        wal = case.with_name("case.db-wal")
+        sha = hashlib.sha256(wal.read_bytes()).hexdigest()
+        e = _score(scored, tmp_path, case, monkeypatch)["after_review"]["examiner"]
+        assert hashlib.sha256(wal.read_bytes()).hexdigest() == sha
+    assert e["reviewers"] == [EXAMINER]
+    assert e["reviewed_journals_sha256"] == {"-wal": sha}
+    assert f"its -wal file `{sha}`" in (tmp_path / "out" / "score.md").read_text("utf-8")
+
+
 def test_other_plans_have_no_examiner_step(scored, tmp_path, monkeypatch, case) -> None:
     assert "after_review" not in _score(scored, tmp_path, None, monkeypatch, plan="v5")
     with pytest.raises(SystemExit, match="--plan v6"):
@@ -127,6 +153,7 @@ def test_an_examiners_accept_is_scored_by_the_rules(scored, tmp_path, monkeypatc
     assert e["after_review"]["false_supported"]["k"] == 0
     assert e["reviewers"] == [EXAMINER]
     assert e["reviewed_sha256"] == hashlib.sha256(before).hexdigest()
+    assert e["reviewed_journals_sha256"] == {}
     assert case.read_bytes() == before  # what they handed back is never written to
     assert "C01" not in e["never_reviewed"]
     assert e["overridden"] == e["other_tables_changed"] == []

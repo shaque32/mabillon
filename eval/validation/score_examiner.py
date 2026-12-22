@@ -44,7 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from core.audit import rules
+from core.audit import rules, testability
 from core.bundle import verify
 from core.contracts import GoldClaim, SupportedBasis, Verdict
 from core.pipeline import RUN_ACTION
@@ -152,6 +152,16 @@ def _copy(case: Path, to: Path) -> Path:
         if side.exists():
             shutil.copyfile(side, to.with_name(to.name + s))
     return to
+
+
+def _journals(case: Path) -> dict[str, str]:
+    """The hash of each journal that came back with the case, which holds part of what is scored
+    (-shm is only an index of -wal)."""
+    return {
+        s: hashlib.sha256(side.read_bytes()).hexdigest()
+        for s in SQLITE_SIDECARS
+        if s != "-shm" and (side := case.with_name(case.name + s)).exists()
+    }
 
 
 def accept_everything(case: Path, mapped: list[GoldClaim], work: Path) -> dict[str, Any]:
@@ -328,6 +338,10 @@ def examiner_step(
         if run is None:
             raise SystemExit("examiner step: the scored run holds no completed audit")
         _this_rules(run)
+        if testability.accepted_in(before, run):  # a later confirm there would move a verdict
+            raise SystemExit(
+                "examiner step: the scored run used an agent's proposal, which the plan has none of"
+            )
         other = _same_case(before, after, reviewed.name)
         outside = _other_actions(before, after)
         reviewers = _reviewers(after, before)
@@ -368,6 +382,7 @@ def examiner_step(
         "sample": sample,
         "to_review": drawn.review,
         "reviewed_sha256": hashlib.sha256(reviewed.read_bytes()).hexdigest(),
+        "reviewed_journals_sha256": _journals(reviewed),
         "reviewers": reviewers,
         "after_review": build_card(gold, final),  # type: ignore[arg-type]
         "before_review": build_card(gold, first),
@@ -451,7 +466,9 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
         f"{len(e['sample'])} claims in the amendment's hash order. {len(e['to_review'])} of them"
         " had an item to review and went to the examiner; the rest had none and keep the run's"
         " verdict."
-        f" Reviewed case SHA-256 `{e['reviewed_sha256']}`."
+        f" Reviewed case SHA-256 `{e['reviewed_sha256']}`"
+        + "".join(f", its {s} file `{h}`" for s, h in e["reviewed_journals_sha256"].items())
+        + "."
         f" Reviewed by: {', '.join(e['reviewers']) or 'nobody'}.",
         "",
         *_table(

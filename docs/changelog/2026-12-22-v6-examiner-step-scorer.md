@@ -12,7 +12,9 @@
     `python -m eval.validation.score_examiner results.zip` prints the 30. A case that is not the
     scored run, reviewed, is refused: another build, a broken audit log or one that does not
     continue the run's, a decision the log does not hold, a new review that is not an expert's, or a changed record, label, check or
-    model call. An override or an action outside the plan is listed and never scored; the run's
+    model call. So is a run that used an agent's proposal (v6 has none), since a later confirm of
+    it would move a verdict. A journal file that comes back beside the case is scored with it and
+    its hash is named too. An override or an action outside the plan is listed and never scored; the run's
     own stipulations are used even if the examiner changed one.
   - A run audited under other rules than the checkout's is refused with `--plan v6`.
   - Both are reported, never a bar. No bar, no measure and no other plan's score changes.
@@ -29,4 +31,5 @@
 - Open: amendment 2 needs Arsh's signature; without it v6 does not use the examiner step.
 - Affects: none (evaluation only; no `core/` change)
 - Status doc: pending: in the header's version list, change "validation scorer 1.7.0" to
-  "validation scorer 1.8.0" and add "1.8.0 #367" to its version history.
+  "validation scorer 1.8.0" and add "1.8.0 #367" to its version history; under "Later plans and tooling", change
+  "scorer 1.7.0 (header)" to "scorer 1.8.0 (header)".
