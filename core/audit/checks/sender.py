@@ -10,6 +10,7 @@ from core.audit.checks._common import (
     channel_maybe,
     channel_ok,
     fmt_key,
+    form_accounts,
     messages_with_text,
     parties,
     person_party,
@@ -84,7 +85,10 @@ class SenderCheck(TemplateCheck):
     # unknown.
     # 1.3.0 (contracts 0.10.0): a copy that may be on the service the channels name but is not
     # stored as it (`channel_maybe`) is unknown.
-    version = "1.3.0"
+    # 1.4.0: a copy from an account that may write the party's number in another spelling or
+    # form is unknown unless a confirmed fact ties it to someone else (`form_accounts`); no two
+    # spellings are read as one party's.
+    version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -122,6 +126,11 @@ class SenderCheck(TemplateCheck):
 
         good, bad, unknown, lines = [], [], [], []
         tied = _tied_people(data)
+        # accounts that may write the party's number in another spelling or form, among them
+        # another spelling of a phone's own line: who sent a copy from one is open unless a
+        # confirmed fact ties it to someone else (Claude duet review on e4cd532)
+        forms = form_accounts(data, [party], [sender_ids])
+        people = set(p.person_ids)
         for row in rows:
             acc = data.accounts.get(row.sender or "")
             if channel_maybe(row, p.channels):
@@ -158,6 +167,12 @@ class SenderCheck(TemplateCheck):
             )
             if row.sender in sender_ids:
                 good.append(row.id)
+            elif row.sender in forms and not tied.get(acc.key, set()) - people:
+                unknown.append(row.id)
+                lines.append(
+                    f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the checks"
+                    " do not read as the same number, so who sent it is open"
+                )
             elif why := _someone_else(data, row, party.keys, tied):
                 bad.append(row.id)
                 lines.append(why)

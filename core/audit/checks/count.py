@@ -21,6 +21,7 @@ from core.audit.checks._common import (
     kind_ok,
     may_be_between,
     messages_for_accounts,
+    other_form_rows,
     owners_calls,
     parties,
     placed_by,
@@ -217,7 +218,12 @@ class CountCheck(TemplateCheck):
     # side or kind the source did not give holds them open.
     # 1.5.1: a call that names neither side holds an "exactly" or "at most" count of calls open
     # (overseer, 2026-12-15; #308).
-    version = "1.5.1"
+    # 1.6.0: rows on an account that may write a party's number in another spelling or form
+    # hold "at most" and "exactly" open (`other_form_rows`); no two spellings are read as one
+    # party's. A row that may name one line twice, in two spellings, reads with no side and
+    # holds them open (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer
+    # on 60b09be).
+    version = "1.6.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -272,6 +278,22 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A party's number written in another spelling or form: its rows may be among
+        # them, so "at most" and "exactly" do not pass over them.
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            p.channels,
+            p.window,
+            calls=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
+        form_ids = {r.id for r in forms}
+        if forms_line:
+            notes = [*notes, forms_line]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         # Messages that may be on the service the channels name but are not stored as it (no
         # stored service on a phone's own messages app, or an SMS for an MMS): never counted,
@@ -371,6 +393,8 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
                 or r.sender in mine
+                # a number in another spelling may be either side's (`other_form_rows`)
+                or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]
             other_service = [r for r in other_service if r.sender is None or r.sender in mine]
@@ -632,6 +656,19 @@ class CountCheck(TemplateCheck):
             and not excluded(r)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            p.window,
+            messages=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced} | owner_rows]
+        if forms_line:
+            notes = [*notes, forms_line]
         # A call that names neither side (an Android voicemail row) may be one of theirs: it
         # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
         # Unlike the caller check, only the claim's own apps are read here, not the "unknown"
