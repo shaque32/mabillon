@@ -12,9 +12,11 @@ from core.audit.checks._common import (
     CALL_CHANNEL,
     SIDELESS_SHOWN,
     CaseData,
+    Party,
     Row,
     _sides,
     _ts,
+    calls_for_accounts,
     calls_with_no_side,
     form_lines,
     in_window,
@@ -31,8 +33,10 @@ from core.audit.checks._common import (
 )
 from core.audit.checks.base import TemplateCheck
 from core.audit.checks.count import DUPLICATE_S, _sending_side
+from core.audit.checks.timing import _untied_calls
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, TimeWindow
 
+LONGEST_S = 86_400  # any length: the claim states none
 _PLACED_BY_PHONE = frozenset({"outgoing"})
 _PLACED_BY_OTHER = frozenset({"incoming", "missed"})
 _ABOUT_RE = re.compile(r"\b(?:about|approximately|around)\b", re.IGNORECASE)
@@ -76,7 +80,9 @@ class CallerCheck(TemplateCheck):
     # was placed as claimed; placed the other way, it is named and the check stays open (Arsh,
     # 2026-12-24). Calls held since 1.1.0 (another spelling, one line named twice) count among
     # the others.
-    version = "1.2.0"
+    # 1.2.1: a call with a number nobody is linked to, which the claimed caller may have placed,
+    # holds a fail open.
+    version = "1.2.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]
@@ -383,6 +389,25 @@ class CallerCheck(TemplateCheck):
                 f"Rows {'; '.join(f'{x} and {y}' for x, y in twins)} are within {DUPLICATE_S} "
                 "seconds of each other, so they may be one call stored twice"
             )
+        # A call with a number no confirmed link ties to anyone may be the claim's call, as the
+        # time check reads it (`_untied_calls`; Arsh, 2026-12-21): it holds a fail open, unless
+        # the log shows the other side placed it too.
+        untied = []
+        if against and not agree and not unread:
+            mine = [r for r in calls_for_accounts(data, ids[0] | ids[1]) if r.id in against]
+            length = p.duration_s or (0, LONGEST_S)
+            untied = [
+                r
+                for r, why in _untied_calls(data, p, mine, ids, p.window, length, sources, apps)
+                if why is None and _may_have_placed(data, side, r)
+            ]
+        if untied:
+            unread = sorted(r.id for r in untied)
+            record_ids = [*record_ids, *unread]
+            lines.append(
+                f"No confirmed link ties the other side of {', '.join(unread)} to anyone, so it "
+                "may be the claim's call"
+            )
         if agree and not against and not unread:
             outcome, verdict = CheckOutcome.PASS, f"Every such call was placed by {side.label}"
         elif against and not agree and not unread:
@@ -433,6 +458,18 @@ def _in_the_minute(minute: datetime, times: dict[str, datetime | None]) -> set[s
     near = {i for i, t in times.items() if t is not None and minute - one <= t < minute + 2 * one}
     named = {i for i in near if minute <= times[i] < minute + one}  # type: ignore[operator]
     return named if named and near == named else None
+
+
+def _may_have_placed(data: CaseData, side: Party, r: Row) -> bool:
+    """Whether the claimed caller may have placed this call: not when the log shows it was the
+    phone's own and the caller is not the phone's, or the other way round."""
+    if r.sender not in data.accounts:
+        own = [data.accounts[x].is_owner for x in r.recipients if x in data.accounts]
+        placed_by_phone = False if any(own) else None
+    else:
+        placed_by_phone = data.accounts[r.sender].is_owner
+    phone = any(data.accounts[x].is_owner for x in data.account_ids(side.keys))
+    return placed_by_phone is None or placed_by_phone == phone
 
 
 def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:

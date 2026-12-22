@@ -103,7 +103,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -145,6 +145,7 @@ from core.audit.checks._common import (
     key,
     namespace,
     person_party,
+    resolve_handle,
 )
 from core.audit.checks.claim_date import written_date, wrong_weekday
 from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
@@ -305,7 +306,10 @@ MAX_PROPOSALS = 8
 #  30: a claim that places its act after another and gives its own clock time ("about six
 #      minutes later, at 9:14 p.m., X called Y") keeps that time when the words are one of a
 #      closed list right before it (`_LATER`); how long after what stays an expert's part.
-FILLER_VERSION = "30"
+#  31: who placed a call the claim puts on no app is read when its other side is a person the
+#      expert named or a display name that is one account ("the TARGET PHONE received a call
+#      from SUBJECT-4"); the row reads every app's calls (`_caller_on_no_app`).
+FILLER_VERSION = "31"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -10614,6 +10618,11 @@ class LocalAssumptionFiller:
         params, missed, unread = made
         if unread and "event" not in allowed_ids:
             return out  # "a second call": no caller row without the event an expert carries
+        if params.get("device_ids") and not rt.get("device_ids"):
+            # the claim's call is on the phone it writes as a side, so its time range searches
+            # that phone too (`_caller_on_no_app`)
+            rt["device_ids"] = list(params["device_ids"])
+            out = [replace(p, params=dict(rt)) if p is times[0] else p for p in out]
         out = [*out, Proposal("caller", params, is_core=True, code_made=True)]
         if missed and "event" in allowed_ids:
             allowed = TEMPLATES["event"].allowed
@@ -10654,6 +10663,8 @@ class LocalAssumptionFiller:
         Reject where the form's sides are not the time range's parties."""
         handles = list(rt.get("handles", []))
         channels = [c for c in rt.get("channels", []) if c != CALL_CHANNEL]
+        if (got := self._caller_on_no_app(claim, rt, channels)) is not None:
+            return got
         app = self._call_app(claim.text, channels)
         form = self.call_form(claim, app)
         if form is None or form.caller is None:
@@ -10712,12 +10723,7 @@ class LocalAssumptionFiller:
             # sent_by names persons or accounts only; a handle side is resolved by the checks,
             # so code names a caller only when the caller is the other side, a person.
             return None
-        tested = rt.get("duration_s")
-        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
-            tested = None  # "answered" is no length the clause states (filler 26)
-        if bool(form.length) != bool(tested):
-            return None  # a length the time range does not test, or one the claim does not state
-        if form.length and duration_range(form.length, claim.text) != tuple(rt["duration_s"]):
+        if not self._same_length(claim, form, rt):
             return None
         params: dict[str, Any] = {
             "person_ids": persons,
@@ -10733,6 +10739,104 @@ class LocalAssumptionFiller:
             params["handles"] = handles
         if device_ids:
             params["device_ids"] = device_ids
+        if rt.get("duration_s"):
+            params["duration_s"] = rt["duration_s"]
+        return params, form.missed, form.unread
+
+    @staticmethod
+    def _same_length(claim: Claim, form: CallForm, rt: dict[str, Any]) -> bool:
+        """Whether the time range tests the very length the call's clause states, or neither has
+        one."""
+        tested = rt.get("duration_s")
+        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
+            tested = None  # "answered" is no length the clause states (filler 26)
+        if bool(form.length) != bool(tested):
+            return False  # a length the time range does not test, or one the claim does not state
+        return not form.length or duration_range(form.length, claim.text) == tuple(tested or ())
+
+    def _may_hold_another_account(self, person: str) -> bool:
+        """Whether an account no confirmed link ties to the person shows their name or ends in
+        the ten digits of an account that is theirs: a call on no named app may be that
+        account's, and no one has said it is theirs. It holds, never ties, so it reads any
+        ten digits."""
+
+        def ending(identifier: str) -> str:
+            digits = re.sub(r"\D", "", identifier)
+            return digits[-10:] if len(digits) >= 10 else ""
+
+        keys = person_party(self.data, person).keys
+        ours = {ending(a.identifier) for a in self.data.accounts.values() if a.key in keys} - {""}
+        others = [a for a in self.data.accounts.values() if a.key not in keys]
+        shown = {_nfc(a.display_name.strip()) for a in others if a.display_name}
+        return any(ending(a.identifier) in ours for a in others) or any(
+            self._person_named(name) == person for name in sorted(shown)
+        )
+
+    def _caller_on_no_app(
+        self, claim: Claim, rt: dict[str, Any], channels: list[str]
+    ) -> tuple[dict[str, Any], bool, bool] | None:
+        """`_caller_params` for a call the claim puts on no app whose other side is a person the
+        expert named or a display name ("the TARGET PHONE received a call from SUBJECT-4"), or
+        None when it is not one. Such a call may be on any app, so the caller row reads every
+        app's calls, as its time range does. The one phone the claim writes or the range searches
+        is its exact owner's (`_phone_owner`), who must be a side; the other side is a person, or
+        a display name that the checks resolve to one account (`resolve_handle`), which the row
+        then names by its accounts. A person who may hold another account too
+        (`_may_hold_another_account`) is not read. A phone number keeps its own
+        reading (`_call_app`: the phone's call log)."""
+        bare = _unquoted(_nfc(claim.text))
+        if channels or self._named_apps(claim.text) or _names_an_app_off_the_case(bare):
+            return None
+        form = self.call_form(claim, "")
+        written = sorted(self._written_phones(bare))
+        device_ids = list(rt.get("device_ids", [])) or written
+        if form is None or form.caller is None or form.one_account or len(device_ids) > 1:
+            return None
+        if written and device_ids != written:
+            return None  # the time range searches another phone than the one the claim names
+        owner = self._phone_owner(device_ids[0]) if device_ids else None
+        handles = list(rt.get("handles", []))
+        sides: list[str] = []
+        accounts: list[str] = []
+        for kind, value in (form.a, form.b):
+            if kind == "phone":
+                if [value] != device_ids or owner is None:
+                    return None
+                sides.append(owner)
+            elif kind == "person":
+                if value != owner and self._may_hold_another_account(value):
+                    return None
+                sides.append(value)
+            else:
+                if len(handles) != 1 or _words(handles[0]).split() != _words(value).split():
+                    return None  # not the display name the time range names
+                if self._person_named(handles[0]) is not None:
+                    return None
+                keys = resolve_handle(self.data, handles[0], None).keys
+                if len(keys) != 1:
+                    return None
+                accounts = sorted(self.data.account_ids(keys))
+                sides.append("accounts")
+        persons = sorted(set(sides) - {"accounts"})
+        if len(set(sides)) != 2 or bool(accounts) != bool(handles):
+            return None
+        if device_ids and owner not in persons:
+            return None
+        if set(persons) - {owner} != set(rt.get("person_ids", [])) - {owner}:
+            return None  # the time range tests other parties than the clause names
+        if rt.get("account_ids") or not self._same_length(claim, form, rt):
+            return None
+        caller = sides[0] if form.caller == "a" else sides[1]
+        params: dict[str, Any] = {
+            "person_ids": persons,
+            "sent_by": accounts if caller == "accounts" else [caller],
+            "window": rt["window"],
+            "channels": [CALL_CHANNEL],
+        }
+        if device_ids:
+            params["device_ids"] = device_ids
+        if accounts:
+            params["account_ids"] = accounts
         if rt.get("duration_s"):
             params["duration_s"] = rt["duration_s"]
         return params, form.missed, form.unread
