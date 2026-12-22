@@ -104,8 +104,21 @@ _LETTERED_END = re.compile(
     r"|Suite|Table|Tab|Unit|Victim|Wing|Witness|Zone)\s+[A-Z]\.\s*$",
     re.IGNORECASE,
 )
-_NUMBERED_HEADING = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]{2,})[.)]\s")  # '14. ...', 'II. ...'
-_LETTERED_HEADING = re.compile(r"^\s*[A-Z][.)]\s")  # 'B. THE PHONES.', or an initial
+# '14. ...', 'II. ...', 'C) ...'
+_NUMBERED_HEADING = re.compile(r"^\s*(?:(?:\d{1,3}|[IVXLC]{2,})[.)]|[A-Z]\))\s")
+# One-word headings: read as a heading, not as the last word of a wrapped sentence
+_HEADING_WORDS = frozenset(
+    "AFFIANT AFFIDAVIT ALLEGATIONS ANALYSIS APPENDIX ATTACHMENT ATTACHMENTS AUTHENTICATION"
+    " AUTHORITY AUTHORIZATION BACKGROUND BASIS CERTIFICATION CHARGES CHRONOLOGY CONCLUSION"
+    " CONCLUSIONS CONSPIRACY CREDENTIALS DECLARATION DEFENDANT DEFENDANTS DEFINITIONS DETAILS"
+    " DEVICES DISCUSSION EVIDENCE EXAMINATION EXHIBIT EXHIBITS EXPERIENCE EXTRACTION FACTS"
+    " FINDINGS FORFEITURE INTRODUCTION INVESTIGATION ITEMS JURISDICTION JURAT LOCATION METHOD"
+    " METHODOLOGY METHODS NARRATIVE NOTES OATH OBJECTIVE OFFENSE OFFENSES OPINION OPINIONS"
+    " OVERVIEW PARTIES PERSONS PHONES PREFACE PREMISES PROCEDURE PROCEDURES PROPERTY PURPOSE"
+    " QUALIFICATIONS RECOMMENDATION RECOMMENDATIONS REPORT REQUEST RESULTS SCOPE SEARCH SEIZURE"
+    " SIGNATURE STATEMENT STATUTES SUBJECTS SUMMARY SURVEILLANCE SUSPECTS TARGETS TECHNOLOGY"
+    " TERMS TIMELINE TRAINING VEHICLES VENUE VICTIMS WARRANT WITNESSES".split()
+)
 _MARK = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})\s*$")  # a footnote mark on its own
 _NOTE_START = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})(\s|$)")
 _BARE_NUMBER = re.compile(r"^\s*(\d{1,2})\s*$")
@@ -453,9 +466,9 @@ def _caps_run_on(prev: str, line: str, wrapped: bool) -> bool:
     'DFIR."'), not a heading: the line before is body text left mid-sentence, and the line ends
     the sentence (a heading ends with no full stop). The full stop of a title ('from Mr.' /
     'DIAZ.') does not end the line before; that of another abbreviation ('at 3:03 p.m.' /
-    'EDT.') does not when the line was `wrapped`: full, with no room for the next word. A
-    numbered heading never runs on; a lettered one only after a title, where the letter is an
-    initial ('from Mr.' / 'J. DIAZ.')."""
+    'EDT.') does not when the line was `wrapped` (full, with no room for the next word) and
+    the line in capitals is one word that headings do not use. After either, a numbered heading
+    does not run on."""
     if not _is_heading(line) or not _SENTENCE_END.search(line) or _is_heading(prev):
         return False
     if not _terminal(prev):
@@ -468,7 +481,8 @@ def _caps_run_on(prev: str, line: str, wrapped: bool) -> bool:
         wrapped
         and bool(_ABBREVIATION_END.search(prev))
         and not _LETTERED_END.search(prev)
-        and not _LETTERED_HEADING.match(line)
+        and len(line.split()) == 1
+        and line.strip(" ().,;:!?\"'“”‘’") not in _HEADING_WORDS
     )
 
 
@@ -538,6 +552,8 @@ def _split_page(
     paras: list[_Para] = []
     usual = grid if grid else _usual_pitch(body)
     right = _right_edge(page, body)
+    ended = opens_run_on  # the line before, in capitals, finished a sentence past an
+    # abbreviation (_caps_run_on), so what follows is a paragraph of its own
     for line in body:
         cur = paras[-1] if paras else None
         new = cur is None
@@ -548,8 +564,8 @@ def _split_page(
             expected = 1 if last_marker is None else last_marker + 1
             if pitch > PARA_GAP_RATIO * usual or pitch < 0:
                 new = True  # blank space before the line, or a jump back up (new column)
-            elif opens_run_on and len(paras) == 1 and len(cur.lines) == 1:
-                new = True  # after the end of the page before's sentence
+            elif ended:
+                new = True
             elif (
                 m
                 and int(m.group(1)) == expected
@@ -575,6 +591,12 @@ def _split_page(
             ):
                 new = True  # a heading starts or ends (a body line after a run-on capitals line
                 # keeps its paragraph, as the paragraph's first line is body text)
+            ended = (
+                not new
+                and _is_heading(line.text)
+                and not _is_heading(cur.lines[0].text)
+                and _terminal(prev.text)
+            )
         if new:
             paras.append(_Para(page.page, [line]))
         else:

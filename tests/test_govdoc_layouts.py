@@ -215,9 +215,17 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
         (_to_the_margin("The records name the Adjutant Gen."), "III. THE PHONES."),
         (_to_the_margin("The phone was found in Room B."), "BACKGROUND."),
         (_to_the_margin("The agents searched Building C."), "BACKGROUND."),
+        # a heading, even where a wrapped word would look the same: a word headings use, or more
+        # than one word
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "BACKGROUND."),
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "PROBABLE CAUSE."),
+        (_to_the_margin("DIAZ lives at 4417 Willow Creek Dr."), "CONCLUSION."),
+        (_to_the_margin("DIAZ lives at 4417 Willow Creek Dr."), "THE SEIZED PHONES."),
+        (_to_the_margin("The account was registered to Acme Inc."), "ITEMS TO BE SEIZED."),
         # a numbered heading
         ("The records show that the message was sent by Mr.", "II. PROBABLE CAUSE."),
         ("The records show that the message was sent by Mr.", "14. PROBABLE CAUSE."),
+        ("The records show that the message was sent by Mr.", "C) THE PHONES."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "II. PROBABLE CAUSE."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "B. THE PHONES."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "14. THE PHONES."),
@@ -247,6 +255,27 @@ def test_a_heading_after_the_last_line_in_capitals_stays_apart(tmp_path, before,
     r = parse(write(tmp_path / "heading-after.pdf", pages))
     assert list(whole(r.paragraphs).values()) == [
         FIRST, f"2. {before} {last}", "THE SEIZED PHONES", THIRD
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("before", "last"),
+    [
+        (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "EDT."),
+        (_to_the_margin("The phone was examined by Dr."), "DIAZ."),
+        ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
+        ("The records show that the message was sent by Mr.", "DIAZ."),
+    ],
+)
+@pytest.mark.parametrize("broken_page", [False, True])
+def test_text_after_the_last_line_in_capitals_is_never_joined(tmp_path, before, last, broken_page):
+    """The line in capitals ends its sentence and its paragraph, so only it joins."""
+    section = ["Agents seized three phones that day.", "They took them to the lab."]
+    top, rest = [FIRST, f"2. {before}"], [last, *section, THIRD]
+    pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
+    r = parse(write(tmp_path / "section.pdf", pages))
+    assert list(whole(r.paragraphs).values()) == [
+        FIRST, f"2. {before} {last}", " ".join(section), THIRD
     ]  # fmt: skip
 
 
