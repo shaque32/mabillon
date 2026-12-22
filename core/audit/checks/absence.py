@@ -41,7 +41,14 @@ from core.audit.checks._common import (
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
-from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity, TimeWindow
+from core.contracts import (
+    AssumptionParams,
+    CallKind,
+    CheckOutcome,
+    CheckResult,
+    Fidelity,
+    TimeWindow,
+)
 
 
 class AbsenceCheck(TemplateCheck):
@@ -66,7 +73,9 @@ class AbsenceCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.3.3: a call whose stored direction does not bear out its stored sides does not say who
     # placed it (`_side_borne_out`).
-    version = "1.3.3"
+    # 1.4.0: a call not shown answered leaves "no contact" open; it still ends "no calls"
+    # (`_unanswered`; overseer, 2026-12-22).
+    version = "1.4.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -232,7 +241,10 @@ class AbsenceCheck(TemplateCheck):
             if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
 
-        if found:
+        # "no contact" is not contradicted by a call nobody is shown to have answered
+        names_calls = CALL_CHANNEL in {c.strip().lower() for c in p.channels}
+        unanswered = [] if names_calls else _unanswered(data, found)
+        if len(found) > len(unanswered):  # beside contact, such a call is shown with it
             shown = "; ".join(
                 f"{r.id} ({r.kind} on {r.app}) at {local_str(data, r)}" for r in found
             )
@@ -242,6 +254,25 @@ class AbsenceCheck(TemplateCheck):
                 searched,
                 sentences(f"Found {len(found)} inside the window: {shown}", notes),
                 [r.id for r in found],
+                sources,
+            )
+
+        if unanswered:
+            shown = "; ".join(f"{r.id} on {r.app} at {local_str(data, r)}" for r in unanswered)
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    ("1 call" if len(unanswered) == 1 else f"{len(unanswered)} calls")
+                    + " between them inside the window, and no record shows "
+                    + ("it was" if len(unanswered) == 1 else "any was")
+                    + " answered (logged missed or as voicemail, or with no length above 0): "
+                    + shown,
+                    "Whether such a call is contact is for an examiner to say",
+                    notes,
+                ),
+                [r.id for r in unanswered],
                 sources,
             )
 
@@ -315,6 +346,20 @@ class AbsenceCheck(TemplateCheck):
             [r.id for r in unplaced + sideless[:SIDELESS_SHOWN]],
             sources,
         )
+
+
+def _unanswered(data: CaseData, rows: list[Row]) -> list[Row]:
+    """The calls among the rows that no record shows were answered: logged missed or as a
+    voicemail, or stored with no length or a length of 0."""
+    missed = {
+        cid for (cid,) in data.conn.execute("SELECT id FROM calls WHERE direction = 'missed'")
+    }
+    return [
+        r
+        for r in rows
+        if r.kind == "call"
+        and (not r.duration_s or r.id in missed or r.call_kind == CallKind.VOICEMAIL)
+    ]
 
 
 def _party_gaps(
