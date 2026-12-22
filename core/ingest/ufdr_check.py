@@ -748,7 +748,7 @@ class Tally:
             kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
             .strip()
             .lower(),
-            service=package_service(_every(f, "type", "messagetype")),
+            service=package_service(_written(f, "type", "messagetype")),
             service_said=tuple(_every(f, "type", "messagetype")),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
@@ -1595,17 +1595,29 @@ def _word(value: str | None) -> str:
     return re.sub(r"[\s_\-]+", "", value or "").lower()
 
 
+def _written(f: _Frame, *names: str) -> list[str]:
+    """Each filled value of these fields as written, one written twice included."""
+    return [v for n in names for v in (f.fields.get(n), *f.more.get(n, ())) if v and _word(v)]
+
+
 def _every(f: _Frame, *names: str) -> list[str]:
-    """Each filled value of these fields, one written twice included (_word)."""
-    return [w for n in names for v in (f.fields.get(n), *f.more.get(n, ())) if (w := _word(v))]
+    """The same, as compared (_word)."""
+    return [_word(v) for v in _written(f, *names)]
 
 
-def package_service(words: list[str]) -> str | None:
+# iMessage inside a longer value, where no letter runs into it ('Emoji Message' names none)
+_IMESSAGE_IN = re.compile(r"(?:^|[^a-z])i[\s_\-]*message", re.I)
+
+
+def package_service(values: list[str]) -> str | None:
     """The message service a message's Type and MessageType values name: iMessage, SMS, MMS or
     RCS, however it is spaced or cased; None for any other value (AppMessage, a content kind) or
     none, or when between them they name two, even inside other words."""
-    named = {s for s in ("imessage", "sms", "mms", "rcs") for w in words if s in w}
-    return named.pop() if len(named) == 1 and named & set(words) else None
+    whole = {_word(v) for v in values} & {"imessage", "sms", "mms", "rcs"}
+    named = whole | {s for s in ("sms", "mms", "rcs") for v in values if s in v.lower()}
+    if any(_IMESSAGE_IN.search(v) for v in values):
+        named.add("imessage")
+    return named.pop() if len(named) == 1 and whole else None
 
 
 def package_call_kind(x: CallRec) -> str | None:

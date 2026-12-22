@@ -293,7 +293,6 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
 _SERVICE_NAMES = (*_SMS_FIELDS["service"], *_SMS_FIELDS["type"])
 _KIND_NAMES = (*_CALL_FIELDS["direction"], *_CALL_FIELDS["status"])
 _READ_IN_FULL: dict[str, tuple[str, ...]] = {
-    RecordKind.CHATS.value: _SERVICE_NAMES,
     RecordKind.SMS.value: _SERVICE_NAMES,
     RecordKind.CALLS.value: (*_KIND_NAMES, *_CALL_FIELDS["video_call"]),
 }
@@ -930,7 +929,8 @@ class _Mapper:
                 "ts": get("ts"),
                 "direction": get("direction"),
                 "type": get("type"),
-                **self._every("service", _SERVICE_NAMES, loc, hit),
+                # a chat app's own Type or Service is not read: it is listed as a field that is not
+                **self._every("service", _READ_IN_FULL.get(kind.value, ()), loc, hit),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),

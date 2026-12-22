@@ -85,7 +85,7 @@ model's type (`SMS`, `MMS`), the app, the source and the record's shape are neve
 - A call is a voicemail when its `Direction`, `Type` or `Status` is `Voicemail` and the others are
   blank, `Unknown` or a word for a kind of call, as an Android call log's voicemail rows read.
   Beside a direction, or a word saying how the call ended (`Rejected`, `Answered`), no kind is
-  stored: it may be a call sent to voicemail.
+  stored: it may be a call sent to voicemail (listed when another field says voice).
 - Else a call is video when `VideoCall` is True or one of those three says video, and voice when
   `VideoCall` is False or one says voice. `FaceTime`, `Cellular` and `VoIP` name a service or a
   network, so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader

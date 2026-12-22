@@ -16,11 +16,11 @@
   was stored as, it may be either" (report 0.46.0). Versions: `ufdr` 0.5.0, Cellebrite Excel and PDF 0.5.0,
   AXIOM 0.4.0.
 - Where: PR #364
-- Verified: tests/test_service_and_kind_import.py (42: each format, batches, copies, planted
+- Verified: tests/test_service_and_kind_import.py (45: each format, batches, copies, planted
   faults both checkers must catch). The three public UFDRs (Android 12, Android 13, iOS 15)
   imported on main 18aea6c and on this change, 2026-12-22, cloud container: every message, call,
   recipient, thread and account row the same; 388 of 2,818 messages gained a service and 205 of
-  454 calls a kind; `ufdr-check` 0 differences on all three. Full tests pass (14,853) and make eval
+  454 calls a kind; `ufdr-check` 0 differences on all three. Full tests pass (14,856) and make eval
   prints what it prints on main (case01 gated 1.00, case02 0.90, case01 report-only 0.55, 0 false
   supported).
 - Open: Two gaps in core/audit/checks/_common.py (Claude review on #364) must close on main before
@@ -32,7 +32,8 @@
   45ffb96) does not cover this importer code; a new blind check of UFDR, Excel and AXIOM is owed
   after merge, and pilot use of those formats waits for it. The AXIOM field names `Service`,
   `Message Service` and `Video Call`, and the Excel column `Video call`, are assumed: no real
-  export or public column list naming them was found, so a real one may store none. The checks
+  export or public column list naming them was found, so a real one may store none. An AXIOM chat artifact, Google Messages
+  included, stores no service. The checks
   count a stored `Sms` toward a claim about SMS only as a maybe, on Android too (the raw word is
   the one iOS uses loosely). Android 13 writes 72 one-recipient texts with no attachment as `Mms`;
   they are stored as stated, though they may be RCS (a guess). An Android phone's own calls state

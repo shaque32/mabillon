@@ -83,7 +83,8 @@ Every artifact may carry `Source` (the file inside the image the hit came from, 
 record. `Recovery method` is read for flags (below). Any other field is listed in coverage as a
 field Mabillon does not read.
 
-**Message service and call kind** (importer 0.4.0). Read from `Service`, `Message Service`,
+**Message service and call kind** (importer 0.4.0). A chat app's artifact stores no service: its
+`Type` and `Service` are listed as not read. Else read from `Service`, `Message Service`,
 `Type` and `Message Type` for a message, and `Direction`, `Call Direction`, `Call Type`, `Type`,
 `Call Status`, `Status` and `Video Call` for a call, by the Cellebrite importers' rules
 (docs/ingest/cellebrite_report.md), with the same codes for what is listed. Every one a hit fills

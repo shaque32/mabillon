@@ -616,6 +616,7 @@ _SERVICES = {
     "mms": MessageService.MMS,
     "rcs": MessageService.RCS,
 }
+_IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
 SERVICE_FIELDS = ("service", "type")
 # "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
 KIND_FIELDS = ("direction", "type", "kind", "status")
@@ -639,9 +640,13 @@ def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
 
 
 def _services_named(value: str) -> set[MessageService]:
-    """The services a value names anywhere in it ('Incoming SMS', 'SMS/MMS')."""
-    v = _squeezed(value)
-    return {s for word, s in _SERVICES.items() if word in v}
+    """The services a value names anywhere in it ('Incoming SMS', 'SMS/MMS'). iMessage only where
+    no letter runs into it: 'Emoji Message' and 'Multi Message' name none."""
+    v = value.lower()
+    named = {s for word, s in _SERVICES.items() if word in v and s is not MessageService.IMESSAGE}
+    if _IMESSAGE_RE.search(v):
+        named.add(MessageService.IMESSAGE)
+    return named | ({whole} if (whole := read_service(value)) else set())
 
 
 def service_unread(row: Row, app: str) -> bool:
@@ -853,7 +858,7 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
     - Voicemail: a value of 'Voicemail' with every other one blank, 'Unknown' or a call-kind
       word, as an Android call log's voicemail row reads. Beside a direction, or a word saying
       how the call ended ('Rejected', 'Answered'), it may be a call that was sent to voicemail
-      (`not_put_through`), so no kind is stored.
+      (`not_put_through`), so no kind is stored; one stating voice too disagrees.
     - Voice or video: a word for one (`_CALL_KIND_WORDS`), or a Video Call of yes or no."""
     columns, video = row.texts(*KIND_FIELDS), row.texts("video_call")
     said = [(k, v) for v in columns if (k := _CALL_KIND_WORDS.get(_squeezed(v)))]
@@ -871,7 +876,7 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
         if CallKind.VIDEO in named:
             return None, True
         if any(_squeezed(v) not in _CALL_KINDS | {"voicemail", "unknown"} for v in columns):
-            return None, False
+            return None, bool(said)
         return (CallKind.VOICEMAIL, mail[0]), False
     return (said[0], False) if len(named) == 1 else (None, True)
 

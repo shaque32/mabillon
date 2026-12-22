@@ -773,6 +773,48 @@ def test_a_repeated_ufdr_field_counts_with_both_its_values(tmp_path):
     _both_checks_agree(path, tmp_path)
 
 
+def test_an_axiom_chat_artifacts_type_is_not_read_and_is_said_not_to_be(tmp_path):
+    """Sixth Claude review on #364: read for an SMS artifact only, as coverage says."""
+    conn, payload = _axiom(tmp_path, "Android Google Messages", [
+        [("Sender", JO[0]), ("Message", "a"), ("Type", "RCS"), ("Service", "SMS")]
+    ])  # fmt: skip
+    (table,) = [t for t in payload["tables"] if t["name"] == "Android Google Messages"]
+    assert table["kind"] == "chats" and table["unknown_columns"] == ["Type", "Service"]
+    assert not _services(conn) and "service_columns_disagree" not in _codes(conn)
+
+
+def test_a_stated_voice_call_beside_voicemail_and_a_direction_is_listed(tmp_path):
+    calls = [
+        _call("c1", "Signal", Direction="Incoming", Status="Voicemail", VideoCall="False"),
+        _call("c2", None, Direction="Incoming", Status="Voicemail"),
+    ]
+    path = _ufdr(tmp_path / "vm.ufdr", Call=calls)
+    conn, _p = _import(path)
+    assert not _kinds(conn)
+    assert _codes(conn)["call_kind_columns_disagree"] == ("Call[1]",)
+    _both_checks_agree(path, tmp_path)
+
+
+def test_words_running_into_message_do_not_name_imessage(tmp_path):
+    kinds = [("Sms", "Multi Message"), ("Sms", "Emoji Message"), ("Sms", "wi_fi-message"),
+             ("Sms", "Incoming i-Message"), ("Sms", "iMessage/SMS"), ("I Message", None),
+             ("RcsChat", "Sms")]  # fmt: skip
+    msgs = [
+        _msg(f"m{i}", a, field("MessageType", b), body=str(i)) for i, (a, b) in enumerate(kinds)
+    ]
+    wechat = _chat(_msg("w", "Emoji Message", app="WeChat"), app="WeChat", key="k2")
+    path = _ufdr(tmp_path / "im.ufdr", Chat=[_chat(*msgs), wechat])
+    conn, _p = _import(path)
+    at = [f"Chat[1]/Messages[{n}]" for n in range(1, 8)]
+    assert _services(conn) == {
+        **{at[n]: ("sms", "Sms") for n in range(3)},
+        at[5]: ("imessage", "I Message"),
+    }
+    assert _codes(conn)["service_columns_disagree"] == (at[3], at[4], at[6])
+    assert "service_not_read" not in _codes(conn)
+    _both_checks_agree(path, tmp_path)
+
+
 # ---------------------------------------------------------------- what the import records
 
 

@@ -268,18 +268,31 @@ def duration(fields: dict[str, Any]) -> int | None:
     return int(d or 0) * 86400 + int(h) * 3600 + int(mi) * 60 + int(s)
 
 
-def every(row: dict[str, Any], *names: str) -> list[str]:
-    """Each filled value of these fields, one written twice included, as compared for a service
-    or a call kind (`squeezed`)."""
+def written(row: dict[str, Any], *names: str) -> list[str]:
+    """Each filled value of these fields as written, one written twice included."""
     f, further = row.get("fields") or {}, row.get("further") or {}
     values = [v for n in names for v in (raw(f, n), *further.get(n, ()))]
-    return [w for v in values if (w := squeezed((v or "").strip()))]
+    return [v for v in values if v and squeezed(v)]
+
+
+def every(row: dict[str, Any], *names: str) -> list[str]:
+    """The same, as compared for a service or a call kind (`squeezed`)."""
+    return [squeezed(v) for v in written(row, *names)]
+
+
+def named_in(value: str) -> set[str]:
+    """The services a value names, whole or inside other words. The i of iMessage must start a
+    word: 'Emoji Message' names none."""
+    v = value.lower()
+    out = {s for s in SERVICES if s != "imessage" and s in v} | ({squeezed(value)} & set(SERVICES))
+    return out | ({"imessage"} if re.search(r"(?<![a-z])i[-_\s]*message", v) else set())
 
 
 def service(row: dict[str, Any]) -> str | None:
-    said = service_said(row)
-    named = {s for s in SERVICES if any(s in w for w in said)}
-    return next(iter(named)) if len(named) == 1 and named & set(said) else None
+    values = written(row, "type", "messagetype")
+    named = set().union(*(named_in(v) for v in values))
+    stated = any(squeezed(v) in SERVICES for v in values)
+    return next(iter(named)) if len(named) == 1 and stated else None
 
 
 def service_said(row: dict[str, Any]) -> list[str]:
