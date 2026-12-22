@@ -112,7 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import call_tally, case_events
+from core.audit import call_tally, case_events, no_contact
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -309,7 +309,11 @@ MAX_PROPOSALS = 8
 #  31: who placed a call the claim puts on no app is read when its other side is a person the
 #      expert named or a display name that is one account ("the TARGET PHONE received a call
 #      from SUBJECT-4"); the row reads every app's calls (`_caller_on_no_app`).
-FILLER_VERSION = "31"
+#  32: "no contact of any kind" between a phone or its one owner and one other party is read
+#      when the whole sentence is one of a closed list of plain forms (`no_contact.py`), also
+#      over a whole month or year. A core event stands beside the absence, so a record between
+#      the two contradicts the claim and finding none waits for an examiner.
+FILLER_VERSION = "32"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -8286,6 +8290,10 @@ class LocalAssumptionFiller:
         goes on (Codex on #211)."""
         if (tally := self._call_tally(claim, para, out, allowed_ids, call_id)) is not None:
             return tally
+        if (
+            none := self._no_contact_of_any_kind(claim, para, out, allowed_ids, call_id)
+        ) is not None:
+            return none
         try:
             out = self._shaped(claim, self._add_sender(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._add_record_time(claim, para, out, allowed_ids), call_id)
@@ -8544,6 +8552,94 @@ class LocalAssumptionFiller:
         if len(made) != len(rows):
             return None  # a part no row tests: the claim is not judged on the others
         return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _no_contact_of_any_kind(
+        self,
+        claim: Claim,
+        para: str,
+        out: list[Proposal],
+        allowed_ids: set[str],
+        call_id: str | None,
+    ) -> list[Proposal] | None:
+        """The rows for an absence claim of any contact between a phone, or its one owner, and
+        one other party, when the model's answer left no absence and the whole sentence is one
+        plain form (`core/audit/no_contact.py`); None otherwise, and the claim is read as
+        before. A core event no check reads stands beside the absence, so a record between the
+        two sides contradicts the claim and finding none never supports it (overseer,
+        2026-12-22: the pass side waits for policy P3)."""
+        if claim.claim_type is not ClaimType.ABSENCE or not {"no_contact", "event"} <= allowed_ids:
+            return None
+        if any(p.template_id in {"message_count", "no_contact"} for p in out):
+            return None
+        try:
+            row = self._no_contact_row(claim, para)
+        except Reject as e:
+            self._drop(claim, None, f"no contact of any kind: {e}", call_id)
+            return None
+        if row is None:
+            return None
+        made = self._shaped(claim, [row, self._unread_event([row])], call_id)
+        if len(made) != 2:
+            return None  # never the absence without the event that keeps it from a pass
+        return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _no_contact_row(self, claim: Claim, para: str) -> Proposal | None:
+        """The absence row of `_no_contact_of_any_kind`; None when the sentence is not one of
+        the forms. Raises Reject where it is one but a side, the app or the time is not plain."""
+        text = _flat(_nfc(claim.text))
+        try:
+            named = self._named_apps(claim.text)
+            app = named[0] if len(named) == 1 else NATIVE_CALL_APP
+            skeleton, tokens = self._party_tokens(claim.text, app)
+        except Reject:
+            return None
+        form = no_contact.read(skeleton)
+        if form is None:
+            return None
+        if tokens[form.b][0] == "phone":
+            raise Reject("the two sides are not a phone or its owner and one other")
+        if form.app is not None and not (len(named) == 1 and self._is_app_name(form.app, app)):
+            raise Reject("the word before the contact is not one app the case holds")
+        phone, owner = self._tally_phone(tokens[form.a], None)
+        party = text[form.b : skeleton.index("\x02", form.b) + 1]
+        if _unquoted(party) != party:
+            # 'no Skype communication between SUBJECT-1 and "Kay R"': a display name, which
+            # must be one account on the one app the claim names
+            if form.app is None or self._person_named(party.strip('"\u201c\u201d ,')) is not None:
+                raise Reject("a display name is read only on the app the claim names")
+            keys = self._tally_keys(party, app, phone, claim.text)
+            if len(keys) != 1:
+                raise Reject(f"{party} is not one account on {app}")
+            accounts = sorted(self.data.account_ids(keys))
+            params: dict[str, Any] = {
+                "person_ids": [owner],
+                "account_ids": accounts,
+                "channels": [app],
+            }
+            devices = [phone]
+        else:
+            # The same sentence in the one wording the absence's sides are read from.
+            on = f"by {form.app} " if form.app is not None else ""
+            plain = claim.model_copy(
+                update={"text": f"There was no contact {on}between {phone} and {party}."}
+            )
+            params = {}
+            devices = self._absence_parties(plain, params, [phone], para)
+        lead, tail = (text[a:b] for a, b in form.plain)
+        said = [x for x in (lead, tail) if x.strip(" ,")]
+        whole = no_contact.whole_period(said[0]) if len(said) == 1 else None
+        if whole is not None:
+            start, end, raw = whole
+            window = self._zoned_window(None, start, end, devices, raw)
+        else:
+            for w in _words(f"{lead} {tail}").split():
+                if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
+                    raise Reject(f"{_as_written(claim.text, w)!r} is no part of a date")
+            if not one_absence_period(f"{lead} ; {tail}"):  # not a phone's "SECOND PHONE"
+                raise Reject("the claim writes more than one day or period")  # "March 7 and 14"
+            window = self._stated(claim, para, devices, "no_contact", None)
+        params |= {"device_ids": devices, "window": window}
+        return Proposal("no_contact", params, is_core=True, code_made=True)
 
     def _tally_rows(self, claim: Claim, para: str) -> list[Proposal]:
         """The rows of `_call_tally`; none when the sentence is not one of the forms. Raises
