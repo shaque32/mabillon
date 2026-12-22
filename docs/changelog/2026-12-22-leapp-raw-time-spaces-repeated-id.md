@@ -17,11 +17,14 @@
   records before and after in every table but for the raw time's added words and the importer
   version; neither phone repeats a message id. New tests: each trap, Google Messages' copy of an
   MMS with spaces still found, and the import check's own rules reading the same rows alike.
-- Open: A time check's detail line (`local_str`, core/audit/checks/) still prints the bare number
-  with no note; that one-line change is the accuracy thread's, saved beside this patch. No real or public export with a repeated MSG ID has been seen; the case is synthetic. The
-  scored import check runs so far read the old importer: a fresh one is owed before pilot use.
-  A voicemail or blocked call's other party is still not stored as a side of the call (a choice
-  for the count and absence checks, not changed here).
+- Open: `local_str` (core/audit/checks/_common.py) prints the bare number with no note
+  ("(printed 1706799845)"), so it shows in the time, weekday, caller and absence checks' details
+  and in the alternative explanations (core/hypotheses/explain.py). No verdict reads it. The
+  one-line fix and its LEAPP test go in their own PR right after this one, since the checks are
+  not changed here. No real or public export with a repeated MSG ID has been seen; the case is
+  synthetic. The scored import check runs so far read the old importer: a fresh one is owed before
+  pilot use. A voicemail or blocked call's other party is still not stored as a side of the call
+  (a choice for the count and absence checks, not changed here).
 - Affects: capabilities (an output whose MMS or iOS rows were joined is now refused). A case or
   bundle made before keeps its old raw times and texts until the file is imported again; a call's
   record text shows its raw time, so that text loses the added words. Verdict rules, privacy and
