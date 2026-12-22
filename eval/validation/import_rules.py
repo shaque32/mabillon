@@ -289,7 +289,12 @@ def named_in(value: str) -> set[str]:
 
 
 def service(row: dict[str, Any]) -> str | None:
-    values = written(row, "type", "messagetype")
+    # an app's package id ('com.android.mms') names no service
+    values = [
+        v
+        for v in written(row, "type", "messagetype")
+        if not re.fullmatch(r"\w[\w-]*(\.[\w-]+)+", v.strip())
+    ]
     named = set().union(*(named_in(v) for v in values))
     stated = any(squeezed(v) in SERVICES for v in values)
     return next(iter(named)) if len(named) == 1 and stated else None

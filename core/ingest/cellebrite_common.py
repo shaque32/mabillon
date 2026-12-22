@@ -618,6 +618,7 @@ _SERVICES = {
 }
 _IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
 _SERVICES_ONLY_RE = re.compile(r"i[\s_\-]*message|sms|mms|rcs|and|[\s_\-/\\,;&+|()]")
+_APP_ID_RE = re.compile(r"[a-z][\w\-]*(?:\.[\w\-]+)+", re.I)
 SERVICE_FIELDS = ("service", "type")
 # "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
 KIND_FIELDS = ("direction", "type", "kind", "status")
@@ -629,11 +630,13 @@ def read_service(value: str | None) -> MessageService | None:
 
 def _service_values(row: Row, app: str) -> list[str]:
     """Every value of the service and type columns, but the app's own name ('Native Messages',
-    'GO SMS Pro' in a Service column) unless it is made only of services ('SMS', 'SMS/MMS')."""
+    'GO SMS Pro' in a Service column) unless it is made only of services ('SMS', 'SMS/MMS'), and
+    any package or bundle id ('com.android.mms'): that names an app too."""
     return [
         v
         for v in row.texts(*SERVICE_FIELDS)
-        if norm(v) != norm(app) or not _SERVICES_ONLY_RE.sub("", v.lower())
+        if not _APP_ID_RE.fullmatch(v.strip())
+        and (norm(v) != norm(app) or not _SERVICES_ONLY_RE.sub("", v.lower()))
     ]
 
 

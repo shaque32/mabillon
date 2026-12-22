@@ -1612,7 +1612,9 @@ _IMESSAGE_IN = re.compile(r"(?:^|[^a-z])i[\s_\-]*message", re.I)
 def package_service(values: list[str]) -> str | None:
     """The message service a message's Type and MessageType values name: iMessage, SMS, MMS or
     RCS, however it is spaced or cased; None for any other value (AppMessage, a content kind) or
-    none, or when between them they name two, even inside other words."""
+    none, or when between them they name two, even inside other words. An app's package id
+    ('com.android.mms') names none."""
+    values = [v for v in values if "." not in v.strip(". ") or re.search(r"\s", v.strip())]
     whole = {_word(v) for v in values} & {"imessage", "sms", "mms", "rcs"}
     named = whole | {s for s in ("sms", "mms", "rcs") for v in values if s in v.lower()}
     if any(_IMESSAGE_IN.search(v) for v in values):

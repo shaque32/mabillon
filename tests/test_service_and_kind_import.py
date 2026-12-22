@@ -866,6 +866,23 @@ def test_a_copy_saying_one_service_in_two_fields_is_still_a_copy(tmp_path):
     assert len({frozenset(import_rules.service_said(r)) for r in plain.full["messages"]}) == 1
 
 
+def test_an_apps_package_id_names_no_service(tmp_path):
+    """Ninth Claude review on #364."""
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    rows = [("com.android.mms", "SMS"), ("com.apple.MobileSMS", None), ("com.android.mms", "MMS")]
+    texts = [["#", "Source", "Service", "From", "To", "Timestamp", "Body", "Type"]] + [
+        [i, NATIVE, s, "+15550100002 Jo", "+15550100001", when, f"b{i}", t]
+        for i, (s, t) in enumerate(rows, 1)
+    ]
+    conn, _p = _import(_xlsx(tmp_path, {"SMS Messages": texts}), CellebriteExcelImporter)
+    assert _services(conn) == {"SMS Messages!2": ("sms", "SMS"), "SMS Messages!4": ("mms", "MMS")}
+    assert not {"service_columns_disagree", "service_not_read"} & _codes(conn).keys()
+    chat = _chat(_msg("m1", "Sms", field("MessageType", "com.android.mms")))
+    path = _ufdr(tmp_path / "pkg.ufdr", Chat=[chat])
+    assert _services(_import(path)[0]) == {"Chat[1]/Messages[1]": ("sms", "Sms")}
+    _both_checks_agree(path, tmp_path)
+
+
 # ---------------------------------------------------------------- what the import records
 
 

@@ -90,7 +90,7 @@ stays one name).
 
 A message's service is stored when a `Type`, `Message Type`, `Service` or `Message Service` cell
 reads `iMessage`, `SMS`, `MMS` or `RCS`, in any case or spacing (`Service` still gives the app too,
-and an app's own name there, `GO SMS Pro`, is no service). A call is a voicemail when a `Direction`,
+and an app's own name there, `GO SMS Pro`, or a package id, `com.android.mms`, is no service). A call is a voicemail when a `Direction`,
 `Call Direction`, `Type`, `Call Type` or `Status` cell reads `Voicemail` and the others are blank,
 `Unknown` or a word for a kind of call; else voice or video when one of them says so or a `Video
 call` column says yes or no. Every such column is read, a second one for this alone, never for
