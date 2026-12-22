@@ -92,8 +92,8 @@ model's type (`SMS`, `MMS`), the app, the source and the record's shape are neve
   writes it on every such call (34 of 34 on the public iOS 15 phone).
 - Any doubt stores nothing and lists the record (attention). Fields that disagree, one that names
   another service or kind inside other words (`SMS/MMS` beside `IMessage`, `Missed Video Call` beside
-  `VideoCall` False), and one written twice are `service_columns_disagree` or
-  `call_kind_columns_disagree`. A value naming a service or kind only inside other words (`Visual
+  `VideoCall` False), are `service_columns_disagree` or `call_kind_columns_disagree`; a field written
+  twice counts with both its values. A value naming a service or kind only inside other words (`Visual
   Voicemail`), and any other `Type` on the phone's own messaging, is `service_not_read` or
   `call_kind_not_read`.
 - No row means the package did not say. An Android phone's own calls carry no `VideoCall`, so they

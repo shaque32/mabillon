@@ -84,9 +84,10 @@ record. `Recovery method` is read for flags (below). Any other field is listed i
 field Mabillon does not read.
 
 **Message service and call kind** (importer 0.4.0). Read from `Service`, `Message Service`,
-`Type` and `Message Type` for a message, and `Direction`, `Call Type`, `Type`, `Call Status` and
-`Video Call` for a call, by the Cellebrite importers' rules (docs/ingest/cellebrite_report.md),
-with the same codes for what is listed; a field an artifact writes twice stores none. The
+`Type` and `Message Type` for a message, and `Direction`, `Call Direction`, `Call Type`, `Type`,
+`Call Status`, `Status` and `Video Call` for a call, by the Cellebrite importers' rules
+(docs/ingest/cellebrite_report.md), with the same codes for what is listed. Every one a hit fills
+is read, a field written twice with both its values, each hit on its own. The
 artifact's name (`iOS iMessage/SMS/MMS`) is never read for it. The field names `Service`,
 `Message Service` and `Video Call` are assumed: no public AXIOM export or column list naming them
 was found (2026-12-22), so on a real export they may be called something else, and then no

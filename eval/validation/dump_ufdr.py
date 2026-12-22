@@ -85,11 +85,15 @@ def fields(m):
     return out
 
 
-def repeated(m):
-    """The simple fields (lower case) written with a value more than once on this model."""
-    seen = [(c.get("name") or "").lower() for c in m
-            if t(c) == "field" and c.find(NS + "value") is not None]  # fmt: skip
-    return sorted({n for n in seen if seen.count(n) > 1})
+def further(m):
+    """Name (lower case) -> the values after the first, of a simple field written twice: each
+    field's first value, as `fields` reads it."""
+    out = {}
+    for c in m:
+        v = c.find(NS + "value") if t(c) == "field" else None
+        if v is not None:
+            out.setdefault((c.get("name") or "").lower(), []).append(v.text or "")
+    return {n: vs[1:] for n, vs in out.items() if len(vs) > 1}
 
 
 def models(m, skip=()):
@@ -134,7 +138,7 @@ def plain(m, locator, order, skip=()):
         "order": order,
         "attrs": dict(m.attrib),
         "fields": fields(m),
-        "repeated": repeated(m),
+        "further": further(m),
         "models": models(m, skip),
         "embedded": embedded(m),
     }

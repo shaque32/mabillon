@@ -65,14 +65,14 @@ Rules, field by field:
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
 - service (message): its Type or MessageType, with case, spaces, dashes and underscores set
   aside, when it is imessage, sms, mms or rcs; None when neither is, when between them they name
-  two, even inside other words ('SMS/MMS'), or when one is written twice. Never from the app or
-  the record's shape.
+  two, even inside other words ('SMS/MMS'). A field written twice counts with both values. Never
+  from the app or the record's shape.
 - kind (call): voicemail when Direction, Type or Status is voicemail and each other one is blank,
   Unknown or a word for a kind of call or its network; none when another word stands beside it;
   else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
   an 'Unspecified App Call') and a Direction, Type or Status that is one's word; None when nothing
   says, when any of them names a second kind, even inside other words ('Missed Video Call',
-  'Visual Voicemail'), or when one is written twice.
+  'Visual Voicemail'). A field written twice counts with both values.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
   Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
   model type names a picture or photo; a contact with none has one row with "".
@@ -81,7 +81,6 @@ Rules, field by field:
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -269,37 +268,38 @@ def duration(fields: dict[str, Any]) -> int | None:
     return int(d or 0) * 86400 + int(h) * 3600 + int(mi) * 60 + int(s)
 
 
-def service(fields: dict[str, Any], repeated: Iterable[str] = ()) -> str | None:
-    said = [squeezed(text(fields, n) or "") for n in ("type", "messagetype")]
-    if {"type", "messagetype"} & set(repeated):
-        return None
+def every(row: dict[str, Any], *names: str) -> list[str]:
+    """Each filled value of these fields, one written twice included, as compared for a service
+    or a call kind (`squeezed`)."""
+    f, further = row.get("fields") or {}, row.get("further") or {}
+    values = [v for n in names for v in (raw(f, n), *further.get(n, ()))]
+    return [w for v in values if (w := squeezed((v or "").strip()))]
+
+
+def service(row: dict[str, Any]) -> str | None:
+    said = service_said(row)
     named = {s for s in SERVICES if any(s in w for w in said)}
     return next(iter(named)) if len(named) == 1 and named & set(said) else None
 
 
-def service_said(row: dict[str, Any]) -> tuple[Any, ...]:
+def service_said(row: dict[str, Any]) -> list[str]:
     """All a message says about its service, read or not, as two copies are compared."""
-    f, twice = row.get("fields") or {}, set(row.get("repeated") or ())
-    names = ("type", "messagetype")
-    return (*(squeezed(text(f, n) or "") for n in names), bool(twice & set(names)))
+    return every(row, "type", "messagetype")
 
 
-def call_kind(fields: dict[str, Any], repeated: Iterable[str] = ()) -> str | None:
-    if {"direction", "type", "status", "videocall"} & set(repeated):
-        return None
-    named = [squeezed(text(fields, n) or "") for n in ("direction", "type", "status")]
-    video = squeezed(text(fields, "videocall") or "")
+def call_kind(row: dict[str, Any]) -> str | None:
+    named, video = every(row, "direction", "type", "status"), every(row, "videocall")
     kinds = {"voice" for w in named if w in VOICE_WORDS}
     kinds |= {"video" for w in named if w in VIDEO_WORDS}
-    if video in ("true", "yes"):
+    if "true" in video or "yes" in video:
         kinds.add("video")
-    no_app = (text(fields, "source") or "").lower() == "unspecified app call"
-    if video in ("false", "no") and not no_app:
+    no_app = (text(row.get("fields") or {}, "source") or "").lower() == "unspecified app call"
+    if ("false" in video or "no" in video) and not no_app:
         kinds.add("voice")
     mail = "voicemail" in named
     if not kinds and not mail:
         return None
-    for w in (*named, video):  # a kind named inside other words
+    for w in (*named, *video):  # a kind named inside other words
         rest = w.replace("voicemail", "")
         if rest != w:
             kinds.add("voicemail")
@@ -308,7 +308,7 @@ def call_kind(fields: dict[str, Any], repeated: Iterable[str] = ()) -> str | Non
         if "voice" in rest or "audio" in rest:
             kinds.add("voice")
     if mail:
-        plain = all(w == "" or w in BESIDE_VOICEMAIL for w in named)
+        plain = all(w in BESIDE_VOICEMAIL for w in named)
         return "voicemail" if plain and "video" not in kinds else None
     return kinds.pop() if len(kinds) == 1 else None
 
@@ -855,7 +855,7 @@ def _message(
     common = {
         "app": app,
         "text": body if body is not None else "",
-        "service": service(f, row.get("repeated") or ()),
+        "service": service(row),
         **time(f, TS),
     }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
@@ -1037,7 +1037,7 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
             "callee": account(callee) if callee else None,
         },
         "duration": duration(f),
-        "kind": call_kind(f, row.get("repeated") or ()),
+        "kind": call_kind(row),
         **time(f, CALL_TS),
     }
 

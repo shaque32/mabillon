@@ -50,9 +50,6 @@ from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     _OWNER_RE,
     HEADER_SCAN_ROWS,
-    KIND_FIELDS,
-    REPEATED,
-    SERVICE_FIELDS,
     Cell,
     Coverage,
     DateOrder,
@@ -266,9 +263,7 @@ _NOT_CONTENT = frozenset(
         "quoted_from_id",
         "quoted_from_name",
         "service",
-        "message_service",
         "kind",
-        "kind_type",
         "video_call",
     }
 )
@@ -277,9 +272,7 @@ _NOT_CONTENT = frozenset(
 _SMS_FIELDS = {
     **_CHAT_FIELDS,
     "type": ("type", "message type"),
-    "message_type": ("message type",),
-    "service": ("service",),
-    "message_service": ("message service",),
+    "service": ("service", "message service"),
 }
 _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "partner_id": ("partner", "partners", "phone number", "number", "partner(s)"),
@@ -291,11 +284,18 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "direction": ("direction", "call direction", "call type", "type"),
     "status": ("call status", "status"),
     # read only for the call's kind (voice, video), never its direction: ASSUMED names
-    "kind": ("call type",),
-    "kind_type": ("type",),
+    "kind": ("call type", "type"),
     "video_call": ("video call",),
     "deleted": ("deleted", "deleted state", "record status"),
     "recovery": ("recovery method",),
+}
+# Every field that may state a message's service, and a call's kind: each one a hit fills is read
+_SERVICE_NAMES = (*_SMS_FIELDS["service"], *_SMS_FIELDS["type"])
+_KIND_NAMES = (*_CALL_FIELDS["direction"], *_CALL_FIELDS["status"])
+_READ_IN_FULL: dict[str, tuple[str, ...]] = {
+    RecordKind.CHATS.value: _SERVICE_NAMES,
+    RecordKind.SMS.value: _SERVICE_NAMES,
+    RecordKind.CALLS.value: (*_KIND_NAMES, *_CALL_FIELDS["video_call"]),
 }
 _CONTACT_FIELDS: dict[str, tuple[str, ...]] = {
     "name": ("display name", "name", "full name", "contact name"),
@@ -358,6 +358,8 @@ class Artifact:
     fields: list[str] = field(default_factory=list)  # names as written, first seen first
     hits: list[tuple[str, dict[str, Cell]]] = field(default_factory=list)
     duplicates: list[str] = field(default_factory=list)  # a field name given twice in a hit
+    # (hit locator, name as written) -> the values after the first, of a field given twice
+    further: dict[tuple[str, str], list[Cell]] = field(default_factory=dict)
     hidden: bool = False
 
     def add_field(self, name: str) -> None:
@@ -416,11 +418,12 @@ class _XmlReader:
             fname, parts = self.frag
             self.frag = None
             self.cur.add_field(fname)
+            value = "".join(parts)
             if fname in self.hit:
                 if fname not in self.cur.duplicates:
                     self.cur.duplicates.append(fname)
+                self.cur.further.setdefault((self.hit_loc, fname), []).append(value)
                 return
-            value = "".join(parts)
             self.hit[fname] = value if value.strip() else None
         elif (
             local == "Hit"
@@ -569,6 +572,8 @@ def read_workbook(data: bytes) -> ReadReport:
                 for n, c in zip(names, cells, strict=False):
                     if n is not None and n not in hit:
                         hit[n] = c
+                    elif n is not None:
+                        art.further.setdefault((loc, n), []).append(c)
                 art.hits.append((loc, hit))
             arts.append(art)
     finally:
@@ -674,11 +679,13 @@ class _Mapper:
         (a hit with the first one blank takes its time from the next); and notes."""
         aliases = FIELDS[kind]
         names = [field_name(n) for n in art.fields]
+        every = _READ_IN_FULL.get(kind, ())
         by_base: dict[str, FieldName] = {}
         for fn in names:
             if fn.base in by_base:
                 tc.duplicate_columns.append(
                     {"column": fn.written, "field": fn.base, "used": by_base[fn.base].written}
+                    | ({"read_for": "kind"} if fn.base in every else {})
                 )
             else:
                 by_base[fn.base] = fn
@@ -699,7 +706,10 @@ class _Mapper:
                 + "."
             )
         for d in art.duplicates:
-            tc.duplicate_columns.append({"column": d, "field": norm(d), "used": d})
+            tc.duplicate_columns.append(
+                {"column": d, "field": norm(d), "used": d}
+                | ({"read_for": "kind"} if field_name(d).base in every else {})
+            )
         return used, ts_fields, notes
 
     def _flag(self, name: str, tc: TableCoverage, reason: str, locator: str) -> None:
@@ -781,9 +791,8 @@ class _Mapper:
                 tc.header_offsets[fn.written] = fn.offset
             elif fn.zone is not None:
                 tc.header_zone_names[fn.written] = fn.zone
-        self.repeated = {field_name(d).base for d in art.duplicates} | {
-            field_name(str(d["column"])).base for d in tc.duplicate_columns
-        }
+        self.names = [field_name(n) for n in art.fields]
+        self.further = art.further
         rows: dict[str, list[Row]] = {fn.written: [] for fn in ts_fields} or {"": []}
         self.copies = []
         n_copies = 0
@@ -866,11 +875,17 @@ class _Mapper:
         tc.date_order = eff.label
         return eff
 
-    def _repeated(self, aliases: dict[str, tuple[str, ...]], keys: tuple[str, ...]) -> str | None:
-        """ "yes" when the artifact writes a field of one of these keys twice: only the first of
-        two is kept, so what they say together is not known (cellebrite_common.REPEATED)."""
-        names = {a for k in keys for a in aliases.get(k, ())}
-        return "yes" if names & self.repeated else None
+    def _every(
+        self, key: str, bases: tuple[str, ...], loc: str, hit: dict[str, Cell]
+    ) -> dict[str, Cell]:
+        """Every filled field of a hit named by one of `bases`, one written twice included, as
+        key, key#2, key#3 ... (Row.texts)."""
+        found: list[Cell] = []
+        for fn in self.names:
+            if fn.base in bases:
+                found += [hit.get(fn.written), *self.further.get((loc, fn.written), ())]
+        said = [v for v in found if text(v) is not None]
+        return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(said, 1)}
 
     def _row(
         self,
@@ -915,10 +930,7 @@ class _Mapper:
                 "ts": get("ts"),
                 "direction": get("direction"),
                 "type": get("type"),
-                "message_type": get("message_type"),
-                "service": get("service"),
-                "message_service": get("message_service"),
-                REPEATED: self._repeated(_SMS_FIELDS, SERVICE_FIELDS),
+                **self._every("service", _SERVICE_NAMES, loc, hit),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
@@ -945,10 +957,8 @@ class _Mapper:
                 "direction": get("direction"),
                 "status": get("status"),
                 "deleted": get("deleted"),
-                "kind": get("kind"),
-                "kind_type": get("kind_type"),
-                "video_call": get("video_call"),
-                REPEATED: self._repeated(_CALL_FIELDS, (*KIND_FIELDS, "video_call")),
+                **self._every("kind", _KIND_NAMES, loc, hit),
+                **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),
             }
             raw = get("duration")
             if text(raw) is not None and _duration(raw) is None:

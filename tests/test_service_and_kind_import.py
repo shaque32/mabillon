@@ -147,7 +147,7 @@ def test_a_ufdr_messages_type_gives_its_service_and_nothing_else_does(typed):
 
 def test_the_two_checks_read_the_same_services_on_their_own(typed, tmp_path):
     plain = import_check.plain_dump(typed, tmp_path / "plain")
-    got = {r["locator"]: import_rules.service(r["fields"]) for r in plain.full["messages"]}
+    got = {r["locator"]: import_rules.service(r) for r in plain.full["messages"]}
     assert got == {f"Chat[1]/Messages[{i}]": s for i, (_k, s) in enumerate(TYPES, 1)}
     d = ufdr_check.run(typed).shareable
     (c,) = [c for c in d["checks"] if c["check"] == "service"]
@@ -324,7 +324,7 @@ def test_a_ufdr_calls_kind_is_what_its_own_fields_state(called):
 
 def test_the_two_checks_read_the_same_kinds_on_their_own(called, tmp_path):
     plain = import_check.plain_dump(called, tmp_path / "plain")
-    got = {r["locator"]: import_rules.call_kind(r["fields"]) for r in plain.full["calls"]}
+    got = {r["locator"]: import_rules.call_kind(r) for r in plain.full["calls"]}
     assert got == {f"Call[{i}]": k[0] if k else None for i, (_a, _f, k) in enumerate(CALLS, 1)}
     d = ufdr_check.run(called).shareable
     (c,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "kind"]
@@ -573,14 +573,14 @@ def _both_checks_agree(path: Path, tmp_path: Path) -> None:
     conn, _p = _import(path)
     plain = import_check.plain_dump(path, tmp_path / "plain")
     for r in plain.full["messages"]:
-        want = import_rules.service(r["fields"], r["repeated"])
+        want = import_rules.service(r)
         assert _services(conn).get(r["locator"], (None,))[0] == want, r["locator"]
     for r in plain.full["calls"]:
-        want = import_rules.call_kind(r["fields"], r["repeated"])
+        want = import_rules.call_kind(r)
         assert _kinds(conn).get(r["locator"], (None,))[0] == want, r["locator"]
 
 
-def test_a_ufdr_field_written_twice_states_nothing_and_is_listed(tmp_path):
+def test_a_ufdr_field_written_twice_with_two_values_is_listed(tmp_path):
     chat = _chat(_msg("m1", "Sms", field("Type", "IMessage")), _msg("m2", "Sms"))
     call = _call("c1", "Signal", VideoCall="False")
     cut = call.rindex("</model>")
@@ -591,7 +591,7 @@ def test_a_ufdr_field_written_twice_states_nothing_and_is_listed(tmp_path):
     assert _codes(conn)["service_columns_disagree"] == ("Chat[1]/Messages[1]",)
     assert _codes(conn)["call_kind_columns_disagree"] == ("Call[1]",)
     said = [i.plain for i in coverage.summary(conn, "s").items if i.code == "duplicate_column"]
-    assert said and all("was not read" in x for x in said)
+    assert len(said) == 2 and all("read only for the message's service" in x for x in said)
     _both_checks_agree(path, tmp_path)
 
 
@@ -648,12 +648,129 @@ def test_every_type_and_video_column_of_a_report_is_read(tmp_path):
     assert "rows_skipped_no_values_in_known_columns" in codes
 
 
-def test_an_axiom_field_written_twice_states_nothing_and_is_listed(tmp_path):
+def test_an_axiom_field_written_twice_with_two_values_is_listed(tmp_path):
     conn, _p = _axiom(tmp_path, "Android SMS", [
         [("Sender", JO[0]), ("Message", "a"), ("Type", "SMS"), ("Type", "iMessage")]
     ])  # fmt: skip
     assert not _services(conn)
     assert _codes(conn)["service_columns_disagree"] == ("Artifact[1]/Hit[1]",)
+    (said,) = [i.plain for i in coverage.summary(conn, "s").items if i.code == "duplicate_column"]
+    assert "read only for the message's service" in said
+
+
+# ---------------------------------------------------------------- every column and field counts
+# (fifth Claude review on #364)
+
+
+def test_a_reports_service_column_is_read_for_the_service_beside_type(tmp_path):
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    ends = ["+15550100002 Jo", "+15550100001", when]
+    texts = [["#", "Service", "From", "To", "Timestamp", "Body", "Type", "Message Service"]] + [
+        [i, s, *ends, f"b{i}", t, m]
+        for i, (s, t, m) in enumerate(
+            [("iMessage", "SMS", None), ("iMessage", "Incoming", None), ("SMS", "SMS", "RCS"),
+             ("Native Messages", "SMS", None), ("Native Messages", None, None)], 1)
+    ]  # fmt: skip
+    conn, _p = _import(_xlsx(tmp_path, {"SMS Messages": texts}), CellebriteExcelImporter)
+    assert _services(conn) == {
+        "SMS Messages!3": ("imessage", "iMessage"),
+        "SMS Messages!5": ("sms", "SMS"),
+    }
+    codes = _codes(conn)
+    assert codes["service_columns_disagree"] == ("SMS Messages!2", "SMS Messages!4")
+    assert "service_not_read" not in codes  # the app's own name is no service left unread
+    apps = {a for (a,) in conn.execute("SELECT app FROM threads")}
+    assert apps == {"iMessage", "SMS", "Native Messages"}  # still read as the app too
+
+
+def test_a_second_direction_or_status_column_is_read_for_the_kind(tmp_path):
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    calls = [
+        ["#", "Source", "Parties", "Timestamp", "Direction", "Call Direction", "Video Call"],
+        [1, "Signal", "+15550100002", when, "Incoming", "Incoming Video", "No"],
+        [2, "Signal", "+15550100002", when, "Incoming", "Incoming", "No"],
+    ]
+    conn, _p = _import(_xlsx(tmp_path, {"Call Log": calls}), CellebriteExcelImporter)
+    assert _kinds(conn) == {"Call Log!3": ("voice", "No")}
+    assert _codes(conn)["call_kind_columns_disagree"] == ("Call Log!2",)
+
+    def hit(*extra: tuple[str, str]) -> list[tuple[str, str | None]]:
+        return [("Partner", JO[0]), (CALL_TS, "3/5/2026 9:31:00 PM"), *extra]
+
+    conn, _p = _axiom(
+        tmp_path,
+        "iOS Call Logs",
+        [
+            hit(("Call Status", "Answered"), ("Status", "Missed Video Call"), ("Video Call", "No")),
+            hit(("Direction", "Incoming"), ("Call Direction", "Video"), ("Video Call", "No")),
+            hit(("Direction", "Incoming"), ("Call Status", "Answered"), ("Video Call", "No")),
+        ],
+    )
+    assert _kinds(conn) == {"Artifact[1]/Hit[3]": ("voice", "No")}
+    assert _codes(conn)["call_kind_columns_disagree"] == (
+        "Artifact[1]/Hit[1]",
+        "Artifact[1]/Hit[2]",
+    )
+
+
+def test_one_hits_repeated_field_says_nothing_about_the_others(tmp_path):
+    def hit(*types: str | None) -> list[tuple[str, str | None]]:
+        return [("Sender", JO[0]), ("Message", "a"), *(("Type", t) for t in types)]
+
+    conn, _p = _axiom(
+        tmp_path,
+        "Android SMS",
+        [hit("SMS", "iMessage"), hit("SMS"), hit(None, "MMS"), hit("Incoming", "Incoming"),
+         hit("RCS", "RCS")],
+    )  # fmt: skip
+    assert _services(conn) == {
+        "Artifact[1]/Hit[2]": ("sms", "SMS"),
+        "Artifact[1]/Hit[3]": ("mms", "MMS"),
+        "Artifact[1]/Hit[5]": ("rcs", "RCS"),
+    }
+    codes = _codes(conn)
+    assert codes["service_columns_disagree"] == ("Artifact[1]/Hit[1]",)
+    assert "service_not_read" not in codes  # a direction written twice names no service
+
+
+def test_a_hit_holding_only_a_message_type_beside_a_type_field_is_not_a_record(tmp_path):
+    hits = [[("Message", "a"), ("Type", "SMS")], [("Message Type", "SMS")]]
+    conn, _p = _axiom(tmp_path, "Android SMS", hits)
+    assert conn.execute("SELECT count(*) FROM messages").fetchone() == (1,)
+
+
+def test_a_repeated_ufdr_field_counts_with_both_its_values(tmp_path):
+    def call(cid: str, *more: str, **fields: str) -> str:
+        c = _call(cid, "Signal", **fields)
+        cut = c.rindex("</model>")
+        return c[:cut] + "".join(more) + c[cut:]
+
+    chat = _chat(
+        _msg("m1", "", field("Type", "Sms"), body="a"),  # a blank first one hides nothing
+        _msg("m2", "Sms", field("Type", "Sms"), body="b"),
+        _msg("m3", "", field("Type", "SMS/MMS"), body="c"),
+    )
+    other = _chat(
+        _msg("w1", "AppMessage", field("Type", "AppMessage"), app="WhatsApp"),
+        app="WhatsApp",
+        key="k2",
+    )
+    calls = [
+        call("c1", field("Status", "Answered"), Status="Answered", Direction="Incoming"),
+        call("c2", field("VideoCall", "True"), VideoCall=""),
+        call("c3", field("Direction", "Incoming"), Direction="Incoming", VideoCall="False"),
+    ]
+    path = _ufdr(tmp_path / "both.ufdr", Chat=[chat, other], Call=calls)
+    conn, _p = _import(path)
+    assert _services(conn) == {
+        "Chat[1]/Messages[1]": ("sms", "Sms"),
+        "Chat[1]/Messages[2]": ("sms", "Sms"),
+    }
+    assert _kinds(conn) == {"Call[2]": ("video", "True"), "Call[3]": ("voice", "False")}
+    codes = _codes(conn)
+    assert codes["service_not_read"] == ("Chat[1]/Messages[3]",)
+    assert not {"service_columns_disagree", "call_kind_columns_disagree"} & codes.keys()
+    _both_checks_agree(path, tmp_path)
 
 
 # ---------------------------------------------------------------- what the import records

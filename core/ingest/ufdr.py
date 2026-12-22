@@ -49,7 +49,6 @@ from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
     PHONE_TEXT_APPS,
-    REPEATED,
     Cell,
     Coverage,
     DateOrder,
@@ -251,7 +250,8 @@ class _Model:
     fields: dict[str, str] = field(default_factory=dict)  # lowercased name -> first value
     field_names: list[str] = field(default_factory=list)  # names as written, in order
     duplicates: list[str] = field(default_factory=list)  # a field name given twice
-    repeated: set[str] = field(default_factory=set)  # lowercased names given two values
+    # lowercased name -> the values after the first, of a field written twice
+    more: dict[str, list[str]] = field(default_factory=dict)
     one: dict[str, _Model] = field(default_factory=dict)  # modelField
     many: dict[str, list[_Model]] = field(default_factory=dict)  # multiModelField
     multi_values: dict[str, list[str]] = field(default_factory=dict)  # multiField
@@ -270,6 +270,11 @@ class _Model:
             if v is not None and v.strip():
                 return v.strip()
         return None
+
+    def every(self, *names: str) -> list[str]:
+        """The non-blank value of each of these fields, one written twice included, stripped."""
+        found = [v for n in names for v in (self.fields.get(n), *self.more.get(n, ()))]
+        return [v.strip() for v in found if v is not None and v.strip()]
 
     def models(self, *names: str) -> list[_Model]:
         out: list[_Model] = []
@@ -291,7 +296,7 @@ def _model(el: _El) -> _Model:
             if key in m.fields:
                 m.duplicates.append(name)
                 if values:
-                    m.repeated.add(key)
+                    m.more.setdefault(key, []).append(values[0].joined())
                 continue
             if values:
                 m.fields[key] = values[0].joined()
@@ -1439,18 +1444,19 @@ class _Ident:
 
 # The fields read for a message's service and for a call's kind
 _SERVICE_NAMES = ("type", "messagetype")
-_CALL_KIND_NAMES = ("direction", "type", "status", "videocall")
+_CALL_KIND_NAMES = ("direction", "type", "status")
+_READ_IN_FULL = {"message": _SERVICE_NAMES, "Call": (*_CALL_KIND_NAMES, "videocall")}
 
 
-def _repeated(m: _Model, names: tuple[str, ...]) -> str | None:
-    return "yes" if m.repeated & set(names) else None
+def _numbered(key: str, values: list[str]) -> dict[str, Cell]:
+    """key, key#2, key#3 ... -> each value (Row.texts reads them all)."""
+    return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(values, 1)}
 
 
 def _service_said(m: _Model) -> tuple[str, ...]:
     """What a message says about its service, read or not: two copies that differ here do not
     say the same (case, spaces, dashes and underscores set aside)."""
-    said = tuple(re.sub(r"[\s_\-]+", "", (m.text(n) or "").lower()) for n in _SERVICE_NAMES)
-    return (*said, _repeated(m, _SERVICE_NAMES) or "")
+    return tuple(re.sub(r"[\s_\-]+", "", v.lower()) for v in m.every(*_SERVICE_NAMES))
 
 
 def _kind(m: _Model) -> str:
@@ -1622,7 +1628,11 @@ class _RecordMapper:
         tc = self.tables[table]
         for n in m.duplicates:
             if all(d["column"] != n for d in tc.duplicate_columns):
-                tc.duplicate_columns.append({"column": n, "field": n.lower(), "used": n})
+                every = _READ_IN_FULL.get(known_key, ())
+                tc.duplicate_columns.append(
+                    {"column": n, "field": n.lower(), "used": n}
+                    | ({"read_for": "kind"} if n.lower() in every else {})
+                )
 
     def _flags(
         self, table: str, m: _Model, locator: str, embedded_in: _Model | None = None
@@ -2198,9 +2208,7 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
-            "service": m.text("type"),
-            "message_type": m.text("messagetype"),
-            REPEATED: _repeated(m, _SERVICE_NAMES),
+            **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
@@ -2282,9 +2290,7 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
-            "service": m.text("type"),
-            "message_type": m.text("messagetype"),
-            REPEATED: _repeated(m, _SERVICE_NAMES),
+            **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
@@ -2368,8 +2374,8 @@ class _RecordMapper:
             "type": m.text("type"),
             "status": m.text("status"),
             "deleted": state,
-            "video_call": m.text("videocall"),
-            REPEATED: _repeated(m, _CALL_KIND_NAMES),
+            **_numbered("kind", m.every(*_CALL_KIND_NAMES)),
+            **_numbered("video_call", m.every("videocall")),
         }
         parties = {
             "from": senders,
@@ -2468,7 +2474,7 @@ def _content_key(m: _Model) -> bytes:
             # every field the call mapper reads a direction from (stated_call_direction)
             # or a kind from (stated_call_kind)
             (m.raw("direction"), m.raw("type"), m.raw("status"), m.raw("videocall")),
-            _repeated(m, _CALL_KIND_NAMES),
+            m.every(*_CALL_KIND_NAMES, "videocall"),  # one written twice included
             parties,
             _unnamed_marks(m),
             _deleted_state(m),

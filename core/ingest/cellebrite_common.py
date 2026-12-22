@@ -274,6 +274,7 @@ _MSG = {
     "body": ["body", "message", "text", "content", "message body", "body text", "message text"],
     "direction": ["direction", "message direction"],
     "type": ["type", "message type"],
+    "service": ["message service"],
     "folder": ["folder"],
     "status": ["status"],
     "owner_account": ["account", "owner account"],
@@ -409,10 +410,21 @@ class HeaderMap:
     duplicates: list[tuple[str, str]]
     offsets: dict[str, int]  # time field -> fixed offset stated in its header
     qualifiers: dict[str, str]  # time field -> zone named in its header, not applied
+    # columns read beside the one their field is read from, for a service or kind (_EVERY_COLUMN)
+    beside: set[str] = field(default_factory=set)
+
+    def also(self, f: str, i: int, raw: str) -> None:
+        """Map one more column of `f`: 'f', else 'f#2', 'f#3' ..."""
+        name, n = f, 2
+        while name in self.fields:
+            name, n = f"{f}#{n}", n + 1
+        self.fields[name] = i
+        self.beside.add(raw)
 
     @property
     def hits(self) -> int:
-        mapped = sum(1 for f in self.fields if "#" not in f)  # 'type#2' is among the duplicates
+        # 'type#2' is among the duplicates, and a Service column is the app's
+        mapped = sum(1 for f in self.fields if "#" not in f and f != "service")
         return mapped + len(self.duplicates) + (1 if self.attachments else 0)
 
 
@@ -430,13 +442,13 @@ def _split_header(n: str, aliases: dict[str, str]) -> tuple[str, int | None, str
     return n, None, None
 
 
-# Fields every column of is read, for the message's service or the call's kind: a second one
-# ('Message Type' or 'Call Type' beside 'Type') is mapped as 'type#2', 'type#3' ..., never read
-# for anything else, so a disagreement is never stored as either (Row.texts).
+# Fields read from every column of theirs, for the message's service or the call's kind: a second
+# one ('Message Type' beside 'Type', 'Call Direction' beside 'Direction') is mapped as 'type#2',
+# 'type#3' ..., never read for anything else, so a disagreement is never stored (Row.texts).
 _EVERY_COLUMN = {
-    RecordKind.CHATS: ("type",),
-    RecordKind.SMS: ("type",),
-    RecordKind.CALLS: ("type", "video_call"),
+    RecordKind.CHATS: ("type", "service"),
+    RecordKind.SMS: ("type", "service"),
+    RecordKind.CALLS: ("direction", "type", "status", "video_call"),
 }
 
 
@@ -455,15 +467,15 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
         aliases = {**aliases, "date": "ts_date", "time": "ts_time"}
     hm = HeaderMap({}, [], [], [], {}, {})
     for i, raw, n, offset, qualifier in parsed:
+        if n == "service" and "service" in _EVERY_COLUMN.get(kind, ()):
+            # read as the app too, below, as it always was: 'Service' may hold either
+            hm.also("service", i, raw)
         if n in aliases:
             f = aliases[n]
             if f in hm.fields:
                 hm.duplicates.append((raw, f))
                 if f in _EVERY_COLUMN.get(kind, ()):
-                    n_th = 2
-                    while f"{f}#{n_th}" in hm.fields:
-                        n_th += 1
-                    hm.fields[f"{f}#{n_th}"] = i
+                    hm.also(f, i, raw)
                 continue
             hm.fields[f] = i
             if offset is not None:
@@ -604,12 +616,9 @@ _SERVICES = {
     "mms": MessageService.MMS,
     "rcs": MessageService.RCS,
 }
-SERVICE_FIELDS = ("service", "message_service", "type", "message_type")
-# "kind", "kind_type": AXIOM's Call Type and Type beside its Direction, never read for direction
-KIND_FIELDS = ("direction", "type", "kind", "kind_type", "status")
-# Set on a row whose export writes one of these fields twice on one record: which one it means
-# is not known, so nothing is stored for it.
-REPEATED = "repeated"
+SERVICE_FIELDS = ("service", "type")
+# "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
+KIND_FIELDS = ("direction", "type", "kind", "status")
 
 
 def read_service(value: str | None) -> MessageService | None:
@@ -622,8 +631,6 @@ def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
     service only as its whole value; one that names another service inside other words ('SMS/MMS'
     beside 'iMessage') disagrees with it."""
     values = row.texts(*SERVICE_FIELDS)
-    if values and row.text(REPEATED):
-        return None, True
     said = [(s, v) for v in values if (s := read_service(v))]
     if not said:
         return None, False
@@ -641,10 +648,12 @@ def service_unread(row: Row, app: str) -> bool:
     """Whether a message with no service stored has a value about one that Mabillon does not
     read, so its service is never lost without a word: a service named inside other words
     ('SMS/MMS', 'Incoming SMS') on any app, or, on the phone's own messaging, any service or
-    type value that is no direction ('Text'). A chat app's own Type is no service."""
+    type value that is no direction ('Text') nor the app's own name. A chat app's own Type is no
+    service."""
     own = norm(app) in PHONE_TEXT_APPS
     return any(
-        _services_named(v) or (own and _first_word(v) not in _MSG_IN | _MSG_OUT)
+        _services_named(v)
+        or (own and _first_word(v) not in _MSG_IN | _MSG_OUT and norm(v) != norm(app))
         for v in row.texts(*SERVICE_FIELDS)
     )
 
@@ -847,8 +856,6 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
       (`not_put_through`), so no kind is stored.
     - Voice or video: a word for one (`_CALL_KIND_WORDS`), or a Video Call of yes or no."""
     columns, video = row.texts(*KIND_FIELDS), row.texts("video_call")
-    if (columns or video) and row.text(REPEATED):
-        return None, True
     said = [(k, v) for v in columns if (k := _CALL_KIND_WORDS.get(_squeezed(v)))]
     said += [
         (k, v)
@@ -1433,7 +1440,8 @@ class Row:
         """True when every mapped column and attachment column is blank (a footer such as
         'Total: 45', or a value only in a column Mabillon does not read). A column read only for
         the kind of a call or a message's service makes no record."""
-        kept = (i for f, i in self.fields.items() if "#" not in f and f != "video_call")
+        aside = ("video_call", "service")
+        kept = (i for f, i in self.fields.items() if "#" not in f and f not in aside)
         cols = [*kept, *self.attachment_cols]
         return all(text(self.cells[i]) is None for i in cols if i < len(self.cells))
 
@@ -2707,7 +2715,7 @@ def _table_rows(
     tc.duplicate_columns = [
         {"column": col, "field": f, "used": str(headers[hm.fields[f]]).strip()}
         # read for the service or kind alone (_EVERY_COLUMN), as coverage says
-        | ({"read_for": "kind"} if f in _EVERY_COLUMN.get(rkind, ()) else {})
+        | ({"read_for": "kind"} if col in hm.beside else {})
         for col, f in hm.duplicates
     ]
     tc.header_offsets = {str(headers[hm.fields[f]]).strip(): o for f, o in hm.offsets.items()}
