@@ -16,7 +16,13 @@ from reportlab.pdfgen import canvas
 from core.claims.propose import load_paragraphs
 from core.contracts import GovDocParagraph
 from core.db import apply_schema
-from core.ingest.govdoc import GovDocIngestResult, PdfGovDocIngester, page_break_note
+from core.ingest.govdoc import (
+    _SHORT_FORMS,
+    _TITLES,
+    GovDocIngestResult,
+    PdfGovDocIngester,
+    page_break_note,
+)
 from eval.synthetic import govdocs as syn
 
 FIXED = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
@@ -146,7 +152,6 @@ THIRD = "3. The third paragraph."
 AFTER_TITLE = [
     ("The records show that the message was sent by Mr.", "DIAZ."),
     ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
-    ("The phone was seized that afternoon by Det.", "O'NEIL."),
     ("The case the agents opened was United States vs.", "DIAZ."),
     ("The records show that the message was sent by Mr.", "J. DIAZ."),  # an initial, not a heading
 ]
@@ -162,6 +167,7 @@ AFTER_ABBREVIATION = [
     ("The warrant names the device as Exhibit No.", "A-12."),
     ("The message was sent by Maria L.", "DIAZ."),
     ("The phone was examined by Dr.", "DIAZ."),
+    ("The phone was seized that afternoon by Det.", "O'NEIL."),
 ]
 RUNS_ON = AFTER_TITLE + [(_to_the_margin(b), last) for b, last in AFTER_ABBREVIATION]
 
@@ -215,6 +221,15 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
         (_to_the_margin("The records name the Adjutant Gen."), "III. THE PHONES."),
         (_to_the_margin("The phone was found in Room B."), "BACKGROUND."),
         (_to_the_margin("The agents searched Building C."), "BACKGROUND."),
+        # a rank ends a sentence too
+        ("I served in the Robbery Squad, where I hold the rank of Det.", "PROBABLE CAUSE."),
+        ("I served in the Robbery Squad, where I hold the rank of Det.", "FACTS."),
+        (_to_the_margin("There I hold the rank of Det."), "PROBABLE CAUSE."),
+        (_to_the_margin("There I hold the rank of Det."), "FACTS."),
+        ("In 2021 I was promoted to the rank of Sgt.", "B. THE SEARCH."),
+        ("In 2021 I was promoted to the rank of Sgt.", "I. INTRODUCTION."),
+        (_to_the_margin("I was promoted to the rank of Sgt."), "B. THE SEARCH."),
+        (_to_the_margin("I was promoted to the rank of Sgt."), "I. INTRODUCTION."),
         # a heading, even where a wrapped word would look the same: a word headings use, or more
         # than one word
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "BACKGROUND."),
@@ -238,6 +253,59 @@ def test_a_heading_after_a_finished_sentence_stays_apart(tmp_path, before, headi
     pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
     r = parse(write(tmp_path / "apart.pdf", pages))
     assert list(whole(r.paragraphs).values()) == [*top, *rest]
+
+
+HEADINGS = [
+    "PROBABLE CAUSE.",
+    "THE SEIZED PHONES.",
+    "ITEMS TO BE SEIZED.",
+    "FACTS.",
+    "BACKGROUND.",
+    "CONCLUSION.",
+    "ARGUMENT.",
+    "RECORDS.",
+    "I. INTRODUCTION.",
+    "II. THE PHONES.",
+    "V. CONCLUSION.",
+    "24. THE PHONES.",
+    "B. THE SEARCH.",
+    "C) THE PHONES.",
+    "I.",
+    "V.",
+    "II.",
+    "B.",
+]
+SHORT_FORM_ENDS = [
+    *(f"{form}." for form in _SHORT_FORMS),
+    *("U.S.", "D.C.", "N.Y.", "J.", "a.m.", "p.m.", "P.M.", "p. m.", "Attachment A.", "Room B."),
+]
+
+
+@pytest.mark.parametrize("broken_page", [False, True])
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("end", SHORT_FORM_ENDS)
+def test_no_heading_joins_after_any_short_form(tmp_path, end, full, broken_page):
+    """Every short form the reader knows (its own list, so one added later is covered) before
+    every kind of heading: each heading stays a paragraph of its own."""
+    text = f"the records show {end}"
+    before = _to_the_margin(text, W - 78) if full else text  # room for a two-digit number
+    pairs = [(f"{n}. {before}", heading) for n, heading in enumerate(HEADINGS, start=1)]
+    if broken_page:
+        ends = [""] + [heading for _, heading in pairs]
+        pages = [body([x for x in (h, b) if x]) for h, (b, _) in zip(ends, pairs, strict=False)]
+        pages.append(body([ends[-1]]))
+    else:
+        pages = [body([line for pair in pairs for line in pair])]
+    r = parse(write(tmp_path / "cross.pdf", pages))
+    assert list(whole(r.paragraphs).values()) == [line for pair in pairs for line in pair]
+
+
+@pytest.mark.parametrize("title", _TITLES)
+def test_only_a_plain_title_lets_a_line_of_several_words_join(tmp_path, title):
+    lines = [FIRST, f"2. It was sent by {title}.", "J. DIAZ.", THIRD]
+    r = parse(write(tmp_path / "title.pdf", [body(lines)]))
+    assert list(whole(r.paragraphs).values()) == [FIRST, f"{lines[1]} J. DIAZ.", THIRD]
+    assert _TITLES == ("Mr", "Mrs", "Ms", "Mx", "vs")  # a rank ends a sentence: not one of these
 
 
 @pytest.mark.parametrize(

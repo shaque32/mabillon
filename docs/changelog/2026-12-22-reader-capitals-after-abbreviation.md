@@ -3,33 +3,39 @@
   line above ended in an abbreviation ("at 3:03 p.m.", "from Mr."): the reader took the
   abbreviation's full stop for the end of the sentence and stored the last line as a paragraph
   of its own, so a claim could lose its time zone or a person's name. Now a line in capitals
-  that ends with a full stop stays in the paragraph in two cases. (1) After a title that never
-  ends a sentence (Mr., Det., vs.). (2) After a.m., p.m., dotted letters (U.S., a single
-  initial), Jr., Sr., No., company forms and titles with a second sense (Dr. is also Drive),
-  when the line above was full, so the next word would not have fitted, and the line in
-  capitals is one word that headings do not use. A line after a lettered name ("Attachment A.",
-  "Room B.") stays apart, and a numbered heading ("II. PROBABLE CAUSE.") never joins after an
-  abbreviation or a title. Whatever follows the joined line starts a paragraph of its own. The
+  that ends with a full stop stays in the paragraph in two cases. (1) After Mr., Mrs., Ms., Mx.
+  or vs., which only stand before a name. (2) After any other abbreviation the reader knows
+  (ranks and professional titles such as Det. and Dr., a.m., p.m., dotted letters such as U.S.
+  or a single initial, Jr., Sr., No., company forms), when the line above was full, so the next
+  word would not have fitted, and the line in capitals is one word that is not in the reader's
+  list of heading words and not a heading's number or letter ("V."). A line after a lettered
+  name ("Attachment A.", "Room B.") stays apart, and "14. ...", "II. ..." and "C) ..." never
+  join after either group. Whatever follows the joined line starts a paragraph of its own. The
   same rule reads a page break, where the join carries the note to check the printed pages
   (`_caps_run_on`, `_wrapped`, `core/ingest/govdoc.py`). Found by the validation overseer; the
-  Dr. and heading cases by the Claude duet.
+  Dr., rank and heading cases by the Claude duet.
 - Where: PR #365
-- Verified: 113 new layout tests, 46 of them failing on main 18aea6c, the rest controls.
-  The overseer's probes of drawn layouts (Times, Helvetica, Courier; one page and across a
-  break): 0 wrong of 8,000 wrapped lines and controls, and 0 of 1,728 headings after a full
-  line joined. Every stored paragraph of 15 open public and synthetic documents (2,470 rows),
-  old reader against new: one change, the v5 public-image affidavit's paragraph 76, which main
-  cut to "arrived at 3:03 p.m." and which now keeps "EDT.". Full tests 15,658 passed and make
-  eval as on main in the cloud container, 2026-12-22.
-- Open: still cut off, as on main: two or more words in capitals after an abbreviation that is
-  not a plain title ("Dr." / "HERRERA DIAZ.", "p.m." / "EASTERN TIME."), and a line in capitals
-  with no full stop ("EDT" alone). New here: a one-word heading that is not in the reader's
-  list, or any unnumbered heading after a line ending in a title such as Mr., joins the
-  paragraph above when it ends with a full stop and has no blank space above it or opens a
-  page. The full-line test is a layout estimate. When a page breaks between two sentences of
-  one numbered paragraph, or after an abbreviation with a line in ordinary letters next, the
-  rest is still stored as a new unnumbered paragraph. A document imported with govdoc-pdf/4
-  keeps its stored paragraphs; importing it again is refused if they differ.
+- Verified: 274 new layout tests, 51 of them failing on main 18aea6c, the rest controls. One
+  test crosses every abbreviation in the reader's own list with 18 headings, after short and
+  full lines, on one page and across a break: none joins. The overseer's probes of drawn layouts
+  (Times, Helvetica, Courier; one page and across a break): 0 of 3,840 controls joined, 0 of
+  1,728 headings after a full line joined, and 3,840 of 4,160 wrapped lines kept whole (the
+  other 320 are all "Phone No." / "A.", see Open). Every stored paragraph of 15 open public and
+  synthetic documents (2,470 rows), old reader against new: one change, the v5 public-image
+  affidavit's paragraph 76, which main cut to "arrived at 3:03 p.m." and which now keeps "EDT.".
+  Full tests 15,819 passed and make eval as on main in the cloud container, 2026-12-22.
+- Open: still cut off, as on main: two or more words in capitals after an abbreviation other
+  than Mr., Mrs., Ms., Mx. and vs. ("Det." / "HERRERA DIAZ.", "Sgt." / "J. DIAZ.", "p.m." /
+  "EASTERN TIME."), a last word that is also a heading word ("RECORDS.") or a lone letter or
+  roman numeral ("Phone No." / "A."), and a line in capitals with no full stop ("EDT" alone).
+  New here, when the line ends with a full stop and has no blank space above it or opens a page:
+  a one-word heading that is not in the reader's list joins after a full line ending in an
+  abbreviation, and an unnumbered or single-letter heading ("I. INTRODUCTION.", read as an
+  initial like "J. DIAZ.") joins after Mr., Mrs., Ms., Mx. or vs. The full-line test is a layout
+  estimate. When a page breaks between two sentences of one numbered paragraph, or after an
+  abbreviation with a line in ordinary letters next, the rest is still stored as a new
+  unnumbered paragraph. A document imported with govdoc-pdf/4 keeps its stored paragraphs;
+  importing it again is refused if they differ.
 - Affects: capabilities (claims proposed from an affidavit, and what the claim page quotes)
 - Status doc: pending: the version list before section 1, "government document reader
   `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300)" becomes "`govdoc-pdf/5`
