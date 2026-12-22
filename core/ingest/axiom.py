@@ -69,7 +69,6 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_parties,
     parse_time,
-    read_service,
     text,
 )
 from core.ingest.source_file import require_sha256
@@ -264,7 +263,9 @@ _NOT_CONTENT = frozenset(
         "quoted_from_id",
         "quoted_from_name",
         "service",
+        "message_service",
         "kind",
+        "kind_type",
         "video_call",
     }
 )
@@ -273,7 +274,9 @@ _NOT_CONTENT = frozenset(
 _SMS_FIELDS = {
     **_CHAT_FIELDS,
     "type": ("type", "message type"),
-    "service": ("service", "message service"),
+    "message_type": ("message type",),
+    "service": ("service",),
+    "message_service": ("message service",),
 }
 _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "partner_id": ("partner", "partners", "phone number", "number", "partner(s)"),
@@ -285,7 +288,8 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "direction": ("direction", "call direction", "call type", "type"),
     "status": ("call status", "status"),
     # read only for the call's kind (voice, video), never its direction: ASSUMED names
-    "kind": ("call type", "type"),
+    "kind": ("call type",),
+    "kind_type": ("type",),
     "video_call": ("video call",),
     "deleted": ("deleted", "deleted state", "record status"),
     "recovery": ("recovery method",),
@@ -899,14 +903,13 @@ class _Mapper:
                 "ts": get("ts"),
                 "direction": get("direction"),
                 "type": get("type"),
+                "message_type": get("message_type"),
                 "service": get("service"),
+                "message_service": get("message_service"),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
             }
-            service = text(values["service"])
-            if service is not None and read_service(service) is None:
-                self._flag(artifact, tc, "service_not_read", loc)
             att = text(get("attachment"))
             attachments = [a for a in (att or "").splitlines() if a.strip()]
             if (
@@ -930,6 +933,7 @@ class _Mapper:
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "kind": get("kind"),
+                "kind_type": get("kind_type"),
                 "video_call": get("video_call"),
             }
             raw = get("duration")

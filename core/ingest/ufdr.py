@@ -2179,7 +2179,6 @@ class _RecordMapper:
             "deleted": state,
             "service": m.text("type"),
         }
-        self._service_not_read(table, locator, app, m)
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
             self._record_key(locator, m)
@@ -2207,13 +2206,6 @@ class _RecordMapper:
         if any(x.text("serviceidentifier") for x in holders):
             self.cov.counters["records_app_given_only_as_service_id"] += 1
             self._flag(table, "app_given_only_as_service_id", locator)
-
-    def _service_not_read(self, table: str, locator: str, app: str | None, m: _Model) -> None:
-        """List a phone's own message whose Type is not a service Mabillon reads: imported with
-        no service, so no check counts it toward one. A chat app's Type is no service."""
-        kind = m.text("type")
-        if kind and read_service(kind) is None and norm(app or "") in PHONE_TEXT_APPS:
-            self._flag(table, "service_not_read", locator)
 
     def _begin_row(self, m: _Model) -> Counter[str] | None:
         """For a message that may be a copy (_indexed): the counters before its row is read,
@@ -2267,7 +2259,6 @@ class _RecordMapper:
             "deleted": state,
             "service": m.text("type"),
         }
-        self._service_not_read(table, locator, m.text("source") or "SMS", m)
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
         self._note_ident(locator, m)

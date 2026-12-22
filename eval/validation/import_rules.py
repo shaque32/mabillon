@@ -65,8 +65,9 @@ Rules, field by field:
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
 - service (message): its Type, with case, spaces, dashes and underscores set aside, when it is
   imessage, sms, mms or rcs; else None. Never from the app or the record's shape.
-- kind (call): voicemail when Type or Status is voicemail and no column's first word is a
-  direction; else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
+- kind (call): voicemail when Direction, Type or Status is voicemail and each other one is blank,
+  Unknown or a word for a kind of call or its network; none when another word stands beside it;
+  else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
   an 'Unspecified App Call') and a Direction or Type naming one; None when nothing says or they
   differ.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
@@ -109,6 +110,10 @@ CALL_KINDS = frozenset(
 )  # fmt: skip
 VOICE_WORDS = {"voice", "voicecall", "audio", "audiocall", "facetimeaudio"}
 VIDEO_WORDS = {"video", "videocall", "facetimevideo"}
+# what may stand beside Voicemail: nothing said, or a word for a kind of call or its network
+BESIDE_VOICEMAIL = VOICE_WORDS | VIDEO_WORDS | {
+    "voicemail", "unknown", "facetime", "cellular", "voip", "wificall", "vowifi", "volte",
+}  # fmt: skip
 SERVICES = {"imessage", "sms", "mms", "rcs"}
 NOT_ANSWERED = (
     "missed", "rejected", "declined", "notestablished", "unanswered", "notanswered", "noanswer",
@@ -280,8 +285,8 @@ def call_kind(fields: dict[str, Any]) -> str | None:
     if video in ("false", "no") and not no_app:
         kinds.add("voice")
     if any(v is not None and squeezed(v) == "voicemail" for v in named):
-        directed = any(v is not None and first_word(v) in CALL_WORDS for v in named)
-        return None if directed or "video" in kinds else "voicemail"
+        plain = all(v is None or squeezed(v) in BESIDE_VOICEMAIL for v in named)
+        return "voicemail" if plain and "video" not in kinds else None
     return kinds.pop() if len(kinds) == 1 else None
 
 

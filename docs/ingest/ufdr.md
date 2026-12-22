@@ -83,9 +83,10 @@ model's type (`SMS`, `MMS`), the app, the source and the record's shape are neve
 - A message whose `Type` is `IMessage`, `Sms`, `Mms` or `RCS` (in any case or spacing) went by
   that service. `AppMessage` (a chat app's) states none. Any other `Type` on the phone's own
   messaging is stored as none and listed (`service_not_read`, attention).
-- A call is a voicemail when its `Type` or `Status` is `Voicemail` and no field names a direction,
-  as an Android call log's voicemail rows read. Beside a direction no kind is stored: it may be a
-  call sent to voicemail.
+- A call is a voicemail when its `Type` or `Status` is `Voicemail` and every other of
+  `Direction`, `Type` and `Status` is blank, `Unknown` or a word for a kind of call, as an Android
+  call log's voicemail rows read. Beside a direction, or a word saying how the call ended
+  (`Rejected`, `Answered`), no kind is stored: it may be a call sent to voicemail.
 - Else a call is video when `VideoCall` is True, voice when it is False, and either when its `Type`
   or `Direction` says voice or video. `FaceTime`, `Cellular` and `VoIP` name a service or a network,
   so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader writes it

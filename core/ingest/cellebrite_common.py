@@ -587,7 +587,8 @@ _SERVICES = {
     "mms": MessageService.MMS,
     "rcs": MessageService.RCS,
 }
-SERVICE_FIELDS = ("service", "type")
+# "message_service" and "message_type": an AXIOM hit may hold each beside Service and Type
+SERVICE_FIELDS = ("service", "message_service", "type", "message_type")
 
 
 def read_service(value: str | None) -> MessageService | None:
@@ -601,6 +602,18 @@ def stated_service(row: Row) -> tuple[tuple[MessageService, str] | None, bool]:
     if len({s for s, _v in said}) > 1:
         return None, True
     return (said[0] if said else None), False
+
+
+def service_unread(row: Row, app: str) -> bool:
+    """Whether a phone's own message has a filled service or type column that names no service
+    Mabillon reads and no direction, and none that names one: listed, so its service is never
+    lost without a word. A chat app's Type is no service."""
+    if norm(app) not in PHONE_TEXT_APPS:
+        return False
+    said = [v for f in SERVICE_FIELDS if (v := row.text(f))]
+    return not any(read_service(v) for v in said) and any(
+        _first_word(v) not in _MSG_IN | _MSG_OUT for v in said
+    )
 
 
 def _first_word(value: str) -> str:
@@ -793,13 +806,14 @@ def _squeezed(value: str) -> str:
 def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, bool]:
     """(the call's kind its own columns state and the value as written, else None; whether they
     disagree, which is stored as none).
-    - Voicemail: a Type or Status of 'Voicemail' with no column stating a direction, as an
-      Android call log's voicemail row reads. Beside a direction it may be a call that was sent
-      to voicemail (`not_put_through`), so no kind is stored.
+    - Voicemail: a Type or Status of 'Voicemail' with every other column blank, 'Unknown' or a
+      call-kind word, as an Android call log's voicemail row reads. Beside a direction, or a word
+      saying how the call ended ('Rejected', 'Answered'), it may be a call that was sent to
+      voicemail (`not_put_through`), so no kind is stored.
     - Voice or video: a Direction or Type naming one (`_CALL_KIND_WORDS`), or a Video Call
       column saying yes or no."""
-    # "kind": AXIOM's Call Type beside a Direction field, read for the kind alone
-    named = ("direction", "type", "kind")
+    # "kind", "kind_type": AXIOM's Call Type and Type, read for the kind alone
+    named = ("direction", "type", "kind", "kind_type")
     columns = [v for f in (*named, "status") if (v := row.text(f)) is not None]
     mail = [v for v in columns if _squeezed(v) == "voicemail"]
     said = [(k, v) for f in named
@@ -816,7 +830,7 @@ def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, b
     if mail:
         if CallKind.VIDEO in kinds:
             return None, True
-        if any(_first_word(v) in _CALL_DIR for v in columns):
+        if any(_squeezed(v) not in _CALL_KINDS | {"voicemail", "unknown"} for v in columns):
             return None, False
         return (CallKind.VOICEMAIL, mail[0]), False
     if len(kinds) > 1:
@@ -2354,6 +2368,8 @@ def _messages(
             w.message_services.append((mid, service[0].value, service[1]))
         elif disagree_service:
             w.flag(tc, "service_columns_disagree", r.locator)
+        elif service_unread(r, app):
+            w.flag(tc, "service_not_read", r.locator)
         if r.locator in tc.numbered_copies:
             cov.numbered_copy_records.append(mid)
         if is_forwarded_label(r.text("label")):

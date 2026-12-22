@@ -89,8 +89,9 @@ stays one name).
 ### Message service and call kind (importer 0.5.0)
 
 A message's service is stored when its `Type` cell reads `iMessage`, `SMS`, `MMS` or `RCS`, in any
-case or spacing. A call is a voicemail when a cell in its `Direction`, `Type` or `Status` column
-reads `Voicemail` and none names a direction; else voice or video when `Direction` or `Type` says so or
+case or spacing; on the phone's own messaging any other `Type` that is no direction is listed
+(`service_not_read`, attention). A call is a voicemail when a cell in its `Direction`, `Type` or `Status` column
+reads `Voicemail` and the others are blank, `Unknown` or a word for a kind of call; else voice or video when `Direction` or `Type` says so or
 a `Video call` column says yes or no. Columns that disagree store none and are listed
 (`service_columns_disagree`, `call_kind_columns_disagree`, attention). A sheet or table title
 (`SMS Messages`) is never read for either, and no stored value means the report did not say. The

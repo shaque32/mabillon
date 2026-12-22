@@ -277,6 +277,11 @@ CALLS = [  # app, fields, (kind, raw) stored
     # two columns that disagree
     ("Signal", {"Direction": "Outgoing", "Type": "Voice", "VideoCall": "True"}, None),
     (None, {"Direction": "Unknown", "Status": "Voicemail", "VideoCall": "True"}, None),
+    # a word saying how a call ended: a call sent to voicemail, not one (Claude review on #364)
+    (None, {"Direction": "Unknown", "Status": "Voicemail", "Type": "Rejected"}, None),
+    (None, {"Status": "Voicemail", "Type": "Declined"}, None),
+    (None, {"Status": "Answered", "Type": "Voicemail"}, None),
+    (None, {"Status": "Voicemail", "Type": "Cellular"}, ("voicemail", "Voicemail")),
 ]  # fmt: skip
 
 
@@ -347,7 +352,7 @@ def test_an_excel_reports_type_column_gives_the_service_not_the_sheet_title(tmp_
         [i, "+15550100002 Jo", "+15550100001", when, f"b{i}", d, kind]
         for i, (d, kind) in enumerate(
             [("Incoming", "SMS"), ("Incoming", "iMessage"), ("Incoming", None), (None, "MMS"),
-             ("Outgoing", "Group")], 1)
+             ("Outgoing", "Group"), ("Incoming", "SMS/MMS"), (None, "Incoming")], 1)
     ]  # fmt: skip
     path = _xlsx(tmp_path, {"SMS Messages": [head, *rows]})
     conn, payload = _import(path, CellebriteExcelImporter)
@@ -356,6 +361,8 @@ def test_an_excel_reports_type_column_gives_the_service_not_the_sheet_title(tmp_
         "SMS Messages!3": ("imessage", "iMessage"),
         "SMS Messages!5": ("mms", "MMS"),
     }
+    # a Type that is no service is listed, a direction in it is not (Claude review on #364)
+    assert _codes(conn)["service_not_read"] == ("SMS Messages!6", "SMS Messages!7")
     # 'MMS' was read as the service, so it is not listed as a direction Mabillon cannot read
     assert "MMS" not in payload.get("unmapped_direction_values", {})
 
@@ -454,6 +461,49 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
     assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown", "incoming"]
     assert _codes(conn)["video_call_not_read"] == ("Artifact[1]/Hit[6]",)
+
+
+def test_every_axiom_field_that_may_state_a_service_or_kind_is_read(tmp_path):
+    """Service beside Message Service, and Call Type beside Type: neither hides the other
+    (Claude review on #364)."""
+
+    def hit(**extra: str) -> list[tuple[str, str | None]]:
+        fields = {k.replace("_", " "): v for k, v in extra.items()}
+        return [("Sender", JO[0]), ("Message", "a"), *fields.items()]
+
+    conn, _p = _axiom(
+        tmp_path,
+        "Android SMS",
+        [
+            hit(Service="SMS", Message_Service="iMessage"),
+            hit(Message_Service="RCS"),
+            hit(Type="Incoming", Message_Type="MMS"),
+            hit(Type="Text", Service="SMS"),
+            hit(Type="Text"),
+        ],
+    )
+    assert _services(conn) == {
+        "Artifact[1]/Hit[2]": ("rcs", "RCS"),
+        "Artifact[1]/Hit[3]": ("mms", "MMS"),
+        "Artifact[1]/Hit[4]": ("sms", "SMS"),
+    }
+    assert _codes(conn)["service_columns_disagree"] == ("Artifact[1]/Hit[1]",)
+    assert _codes(conn)["service_not_read"] == ("Artifact[1]/Hit[5]",)
+
+    def call(**extra: str) -> list[tuple[str, str | None]]:
+        fields = {k.replace("_", " "): v for k, v in extra.items()}
+        return [("Partner", JO[0]), (CALL_TS, "3/5/2026 9:31:00 PM"), *fields.items()]
+
+    conn, _p = _axiom(
+        tmp_path,
+        "iOS Call Logs",
+        [
+            call(Direction="Incoming", Call_Type="Incoming", Type="FaceTime Video"),
+            call(Direction="Incoming", Call_Type="Voice", Type="Video"),
+        ],
+    )
+    assert _kinds(conn) == {"Artifact[1]/Hit[1]": ("video", "FaceTime Video")}
+    assert _codes(conn)["call_kind_columns_disagree"] == ("Artifact[1]/Hit[2]",)
 
 
 def test_a_hit_holding_only_a_service_or_a_kind_is_not_a_record(tmp_path):

@@ -1583,9 +1583,10 @@ def package_service(kind: str | None) -> str | None:
 
 def package_call_kind(x: CallRec) -> str | None:
     """What a call record says it was: a voicemail (its Type or Status says so and no column
-    names a direction), else a video call or not (VideoCall, or a Type or Direction naming
-    voice or video). None when nothing says, when the record says two things, or when VideoCall
-    False sits on a call the package ties to no app ('Unspecified App Call')."""
+    names a direction or how the call ended), else a video call or not (VideoCall, or a Type or
+    Direction naming voice or video). None when nothing says, when the record says two things,
+    or when VideoCall False sits on a call the package ties to no app ('Unspecified App
+    Call')."""
     type_, status = x.answered
     words = [re.sub(r"[\s_\-]+", "", v or "").lower() for v in (x.direction, type_, status)]
     said = set()
@@ -1600,15 +1601,19 @@ def package_call_kind(x: CallRec) -> str | None:
     elif video in ("false", "no") and (x.app or "").strip().lower() != "unspecified app call":
         said.add("voice")
     if "voicemail" in words:
-        directed = any(
-            (v or "").split()[:1] and (v or "").split()[0].lower() in _DIRECTED
-            for v in (x.direction, type_, status)
-        )
-        return None if directed or "video" in said else "voicemail"
+        # any other word (a direction, or how the call ended) says it was a call
+        plain = all(w in _BESIDE_VOICEMAIL for w in words)
+        return "voicemail" if plain and "video" not in said else None
     return said.pop() if len(said) == 1 else None
 
 
-_DIRECTED = {"incoming", "received", "outgoing", "dialed", "dialled", "missed"}
+_BESIDE_VOICEMAIL = frozenset(
+    {
+        "", "voicemail", "unknown", "voice", "video", "audio", "voicecall", "videocall",
+        "audiocall", "facetime", "facetimeaudio", "facetimevideo", "cellular", "voip",
+        "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
 
 
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
