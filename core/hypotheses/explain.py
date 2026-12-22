@@ -776,6 +776,9 @@ def _other_user(
     )
 
 
+_Period = tuple[str, datetime, datetime]  # a stated time: its words, start and end
+
+
 # What one statement found: hand-off rows, whose copies on two phones share a line, and lines.
 _Found = tuple[list[tuple[Row, str]], list[Fit]]
 
@@ -1055,7 +1058,7 @@ def _other_app(
     tried: list[str] = []  # the statements searched, for keep_empty
     # What was found between each two people, inside each window and outside each set of apps:
     # one sentence for each, so no sentence adds up records of different people.
-    found: dict[tuple[frozenset[frozenset[str]], str, str, str], list[_Found]] = {}
+    found: dict[tuple[frozenset[frozenset[str]], _Period, str, str], list[_Found]] = {}
     who: dict[frozenset[frozenset[str]], str] = {}
     for a in assumptions:
         p = a.params
@@ -1103,20 +1106,24 @@ def _other_app(
             )
         sides = frozenset(frozenset(s) for s in got[1])
         who.setdefault(sides, _side_names(case, a))
-        found.setdefault((sides, cite(window.raw), _joined(apps), elsewhere), []).append(
-            (pairs, [])
-        )
+        period = (window.raw, window.start_utc, window.end_utc)
+        found.setdefault((sides, period, _joined(apps), elsewhere), []).append((pairs, []))
     fits = _collapse(case, [p for fs in found.values() for pairs, _ in fs for p in pairs])
     if not fits and not (keep_empty and tried):
         return None
     sentences: list[tuple[int, str]] = []
-    for (sides, raw, named, elsewhere), fs in found.items():
+    periods = {period for _, period, _, _ in found}
+    for (sides, period, named, elsewhere), fs in found.items():
         n = _listed(case, fs)
+        raw, start, end = period
+        inside = cite(raw)
+        if sum(p[0] == raw for p in periods) > 1:  # "that night" of two dates
+            inside += f" ({_day(start)} to {_day(end)} UTC)"
         people = "the same people" if len(who) == 1 else who[sides]
         sentences.append(
             (
                 n,
-                f"Inside {raw} {people} were in contact outside {named}: {n} record(s) on "
+                f"Inside {inside} {people} were in contact outside {named}: {n} record(s) on "
                 f"{elsewhere}.",
             )
         )

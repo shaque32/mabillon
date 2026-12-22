@@ -719,7 +719,7 @@ def why_unplaced(
     data: CaseData,
     rows: list[Row],
     forms: set[str],
-    own: set[str],
+    party_ids: list[set[str]],
     what: str,
     so: str,
     lacks: str,
@@ -727,13 +727,16 @@ def why_unplaced(
     """Why rows that may be the claim's could not be tied to its sides, one line for each reason
     that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
     that do not; a row may name one line twice; a row is on an account of `forms`, which may
-    write a party's number in another spelling, or is confirmed as someone else's (`own` are the
-    parties' accounts). A row that lacks a side and is on such an account is in both lines
-    (Claude review on #372)."""
-    others = confirmed_others(data, forms, own)
+    write a party's number in another spelling, or is confirmed as someone else's; a row that
+    names every party (`party_ids`, the accounts of each) is on such an account beside them. A
+    row that lacks a side and is on such an account is in both lines (Claude review on #372)."""
+    others = confirmed_others(data, forms, set().union(*party_ids))
     twice = [r for r in rows if names_line_twice(r)]
     lacking = [r for r in rows if incomplete(r) and not names_line_twice(r)]
-    on_forms = [r for r in rows if not incomplete(r) or (r.accounts & forms)]
+    # a group message between the parties that a look-alike number is on too
+    beside = [r for r in rows if party_ids and not incomplete(r) and involves_all(r, party_ids)]
+    seen = {r.id for r in beside}
+    on_forms = [r for r in rows if r.id not in seen and (not incomplete(r) or (r.accounts & forms))]
     unsure = forms - others
     known = [r for r in on_forms if r.accounts & others and not r.accounts & unsure]
     seen = {r.id for r in known}
@@ -752,6 +755,13 @@ def why_unplaced(
             f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
             "party's phone number in a spelling the checks do not read as the same number, so "
             f"{so}: {', '.join(r.id for r in spelled)}"
+        )
+    if beside:
+        every = "the party" if len(party_ids) == 1 else "every party"
+        out.append(
+            f"{len(beside)} {what} name {every} the claim names, and also "
+            f"{names_on(data, beside, forms)}, written so like a party's number that the checks "
+            f"hold them open: {', '.join(r.id for r in beside)}"
         )
     return out + _others_line(data, known, others, what)
 

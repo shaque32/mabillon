@@ -208,6 +208,12 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
             assert all(said & accounts for accounts in on), f"a row holds none of them: {line}"
             # neither a party's own number nor one a confirmed fact ties to someone else
             assert not said & {LINKED, OTHER, THIRD, OWN}, line
+        if "name every party the claim names" in line or "name the party the claim" in line:
+            read["beside"] += 1
+            assert "may write" not in line and "confirmed as" not in line, line
+            for i in ids:
+                on_row = rows[i]["from"] | rows[i]["to"]
+                assert LINKED in on_row and ("every" not in line or OWN in on_row), line
         if "confirmed as someone else's" in line:
             read["someone else's"] += 1
             said = {a for a, shown in named.items() if shown in line}
@@ -558,3 +564,21 @@ def test_a_number_confirmed_as_someone_else_s_is_not_said_to_be_maybe_a_party_s(
     conn.execute("DELETE FROM identity_links WHERE id = 'link:y'")
     d = results(conn)["time, one party"].detail
     assert "may write" in d and "someone else's" not in d, d
+
+
+def test_a_message_between_the_parties_that_also_names_a_look_alike_says_both() -> None:
+    """A group message from Y to the owner and to Z, whose number ends in the digits of Y's: the
+    line says the parties are on it (Claude review of fe7776f2 on #372)."""
+    for beside, shown in ((THIRD, "+12125550102"), (LOCAL, "5550102")):
+        conn = case([held("m", "m:1", LINKED, OWN, body=WORDS)])
+        conn.execute(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES ('m:1', ?)", (beside,)
+        )
+        d = results(conn)["weekday"].detail
+        assert "1 messages with the words name every party the claim names, and also native " in d
+        assert f"messages {shown}, written so like a party's number" in d and "m:1" in d, d
+        assert "confirmed as someone else's" not in d and "may write" not in d, d
+    # a claim that names only Y: Y's own message to the owner, whose number ends like Y's
+    rows = [held("m", "m:1", LINKED, OWN, body=WORDS, ts=OUT)]
+    d = results(case(rows, own="+16175550102"))["time, one party"].detail
+    assert "1 messages with the words name the party the claim names, and also native " in d, d

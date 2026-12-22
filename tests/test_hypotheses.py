@@ -1687,6 +1687,32 @@ def test_other_app_never_adds_two_pairs_of_people_together(conn):
     assert "+12125550999" in second and "+12125550999" not in first
 
 
+def test_other_app_never_adds_two_periods_worded_alike_together(conn):
+    """ "that night" of two dates is two periods (Claude review of fe7776f2 on #372)."""
+    a = _asm(conn, "C14", "no_contact", channels=("WhatsApp",))
+    w = a.params.window
+    middle = w.start_utc + (w.end_utc - w.start_utc) / 2
+    nights = [
+        a.model_copy(update={"id": f"asm:{i}", "params": a.params.model_copy(update={"window": x})})
+        for i, x in enumerate(
+            (
+                w.model_copy(update={"raw": "that night", "end_utc": middle}),
+                w.model_copy(update={"raw": "that night", "start_utc": middle}),
+            )
+        )
+    ]
+    case = explain.load(conn)
+    alone = [explain._other_app(case, [n]) for n in nights]
+    assert all(alone), "both halves need a record for this test to say anything"
+    both = explain._other_app(case, nights)
+    sentences = re.findall(r"Inside .*?: (\d+) record\(s\) on", both.summary)
+    assert [int(n) for n in sentences] == [x.total for x in alone]
+    assert both.total == _counted(both)
+    firsts = [f"{explain._day(n.params.window.start_utc)}" for n in nights]
+    assert all(d in both.summary for d in firsts), both.summary  # the dates tell them apart
+    assert " UTC" not in alone[0].summary
+
+
 @pytest.mark.parametrize("claim_id", [f"C{i:02}" for i in range(1, 21)])
 def test_every_summary_that_counts_records_counts_its_list(conn, claim_id):
     for kind, alt in alts_for(conn, claim_id).items():
