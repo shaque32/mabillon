@@ -15,7 +15,7 @@
   own. The same rule reads a page break, where the join carries the note to check the printed
   pages (`_caps_run_on`, `_wrapped`, `core/ingest/govdoc.py`). Found by the validation overseer;
   the Dr., rank and heading cases by the Claude duet.
-- Where: PR #365
+- Where: main (#365, merged 2026-12-22)
 - Verified: 302 new layout tests, 53 of them failing on main 18aea6c, the rest controls. One
   test crosses every title and abbreviation in the reader's own lists with 24 headings, after
   short and full lines, on one page and across a break: none joins. The overseer's probes of
@@ -39,8 +39,4 @@
   unnumbered paragraph. A document imported with govdoc-pdf/4 keeps its stored paragraphs;
   importing it again is refused if they differ.
 - Affects: capabilities (claims proposed from an affidavit, and what the claim page quotes)
-- Status doc: pending: the version list before section 1, "government document reader
-  `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300)" becomes "`govdoc-pdf/5`
-  (`core/ingest/govdoc.py`, #300, #365)"; in section 9, "(govdoc-pdf/4, #300)" becomes
-  "(govdoc-pdf/5, #300; a last line in capitals after an abbreviation such as p.m. or Mr. stays
-  in its paragraph, #365)".
+- Status doc: applied 2026-12-22
