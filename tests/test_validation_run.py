@@ -2427,6 +2427,19 @@ def test_a_claim_the_filler_reads_in_part_is_told_from_one_it_reads_whole(tmp_pa
     conn.close()
 
 
+def test_a_run_records_and_logs_a_claim_the_filler_reads_in_part(ufdr, tmp_path):
+    # only a paragraph longer than a page still splits; between sentences the rest is lost
+    long = " ".join(["SUBJECT-1 sent a message to the person."] * 120)
+    rows = [CLAIMS[0], {**CLAIMS[1], "text": long}]
+    out = tmp_path / "out"
+    args = ["--ufdr", str(ufdr), "--claims", str(_claims(tmp_path, rows)), "--out", str(out)]
+    assert hickman_run.main([*args, "--fake"]) == 0
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    assert run["split_paragraphs"] == run["cut_paragraphs"] == ["C02"]
+    log = (out / "progress.log").read_text(encoding="utf-8")
+    assert "1 of them the filler reads in part only" in log
+
+
 def test_the_printed_affidavit_splits_no_claim_over_two_pages(tmp_path):
     from core.contracts import DocKind
     from core.db import apply_schema, connect
