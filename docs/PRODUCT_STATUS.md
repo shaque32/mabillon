@@ -4,8 +4,8 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-22 (status refresh after #323)
-- **main:** `418c014` (merge of #323, 2026-12-22). Everything merged through #366 and #323 is covered.
+- **As of:** 2026-12-22 (status refresh after #365)
+- **main:** `d382116` (merge of #365, 2026-12-22). Everything merged through #366, #323 and #365 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
@@ -18,7 +18,7 @@ or is only reported in a changelog entry or project record, it says so.
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refresh that of #323 (#358, #359 and #363 record no status change; #328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365 (#358, #359 and #363 record no status change; #328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -121,7 +121,7 @@ or is only reported in a changelog entry or project record, it says so.
   no quote keeps no clock time; 26 #304: a claim that its one call was answered gives the call's
   time row a length of 1 second to a day, read only beside a caller row); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.2.0
   (`core/hypotheses/explain.py`, #289; 1.2.0 #323: a row that may name one line twice reads with no side); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
-  `govdoc-pdf/4` (`core/ingest/govdoc.py`, #300); challenge step 1.0.0
+  `govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
   pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
   1.3.0 (`core/bundle/export.py`, #299); validation scorer 1.7.0
@@ -773,13 +773,14 @@ part is said once under Already decided and nine smaller screen text cuts, no st
 Merged 2026-12-22: the v6 validation driver prints no claim across two pages and records claims
 read in part, eval only, no status change (#363); status refresh (#366); a party's number in another spelling
 holds a check open and is never read as one, absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0,
-weekday 1.2.0, alternatives 1.2.0 (#323).
+weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a last line in capitals after an
+abbreviation stays in its paragraph (#365).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-22:
-#336 (LEAPP zone sources), #365 (affidavit reader, last line in capitals), #367 (validation scorer 1.8.0); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports); Dependabot #242. None
+#336 (LEAPP zone sources), #367 (validation scorer 1.8.0); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
@@ -857,8 +858,8 @@ PRs, never merged.
    owner-only plain file; a key is sealed under the case key only when the expert picks Only this case
    (#302); a case on Fast needs no local
    model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
-   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/4,
-   #300); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; a last line in capitals after an abbreviation such as p.m. or Mr. stays
+   in its paragraph, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
    unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
