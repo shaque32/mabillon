@@ -1,4 +1,4 @@
-## 2026-12-22: The default bundle of a LEAPP case exports again (#PR)
+## 2026-12-22: The default bundle of a LEAPP case exports again (#370)
 - Changed: the default (scoped) `export-bundle` was refused for any case holding a stored message
   service or call kind on a message or call no verdict cites, which is most LEAPP cases: "the
   bundle would not pass verify-bundle (its message_services rows are not the ones its import
@@ -10,7 +10,7 @@
   #299 (the import digest) passed alone; no test exported a LEAPP case. Found by the independent
   re-run of the fidelity bars. A case that lacks the two tables, whose import logged no row in
   them, still previews.
-- Where: PR #PR
+- Where: PR #370
 - Verified: 19 new tests on a synthetic iLEAPP phone (`tests/test_bundle_side_rows.py`): it
   exports and verifies under all 128 combinations of parts, with the left-out rows counted and
   hashed; every digested table a scope can trim must be one it lists by hash, so a later side
@@ -27,4 +27,4 @@
 - Affects: capabilities
 - Status doc: pending: section "Reproducibility bundle (#104)", after "Bundle format 1.3.0 (#299)
   ... lists what it does not bind": add "A scoped bundle lists the message services and call kinds
-  it leaves out by hash too (#PR); before that, the default export refused most LEAPP cases."
+  it leaves out by hash too (#370); before that, the default export refused most LEAPP cases."
