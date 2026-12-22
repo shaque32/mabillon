@@ -151,9 +151,11 @@ FIRST = "1. The phone was seized on March 3, 2026."
 THIRD = "3. The third paragraph."
 AFTER_TITLE = [
     ("The records show that the message was sent by Mr.", "DIAZ."),
-    ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
+    ("The records show that the message was sent by Mr.", "O'NEIL."),
     ("The case the agents opened was United States vs.", "DIAZ."),
-    ("The records show that the message was sent by Mr.", "J. DIAZ."),  # an initial, not a heading
+    # initials, not a heading's letter
+    ("The records show that the message was sent by Mr.", "J. DIAZ."),
+    ("The records show that the message was sent by Mr.", "J. R. DIAZ."),
 ]
 AFTER_ABBREVIATION = [
     ("DIAZ called HERRERA at 3:03 p.m.", "EDT."),
@@ -241,6 +243,10 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
         ("The records show that the message was sent by Mr.", "II. PROBABLE CAUSE."),
         ("The records show that the message was sent by Mr.", "14. PROBABLE CAUSE."),
         ("The records show that the message was sent by Mr.", "C) THE PHONES."),
+        # after a title only a name joins: initials, then one word that headings do not use
+        ("The records show that the message was sent by Mr.", "PROBABLE CAUSE."),
+        ("The records show that the message was sent by Mr.", "I. INTRODUCTION."),
+        ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "II. PROBABLE CAUSE."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "B. THE PHONES."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "14. THE PHONES."),
@@ -264,6 +270,10 @@ HEADINGS = [
     "CONCLUSION.",
     "ARGUMENT.",
     "RECORDS.",
+    "ADDENDUM.",
+    "INVENTORY.",
+    "AUTHORITIES.",
+    "PRAYER.",
     "I. INTRODUCTION.",
     "II. THE PHONES.",
     "V. CONCLUSION.",
@@ -274,9 +284,11 @@ HEADINGS = [
     "V.",
     "II.",
     "B.",
+    "II.B.",
+    "3A.",
 ]
 SHORT_FORM_ENDS = [
-    *(f"{form}." for form in _SHORT_FORMS),
+    *(f"{form}." for form in (*_TITLES, *_SHORT_FORMS)),
     *("U.S.", "D.C.", "N.Y.", "J.", "a.m.", "p.m.", "P.M.", "p. m.", "Attachment A.", "Room B."),
 ]
 
@@ -301,7 +313,7 @@ def test_no_heading_joins_after_any_short_form(tmp_path, end, full, broken_page)
 
 
 @pytest.mark.parametrize("title", _TITLES)
-def test_only_a_plain_title_lets_a_line_of_several_words_join(tmp_path, title):
+def test_after_a_plain_title_a_name_with_initials_joins(tmp_path, title):
     lines = [FIRST, f"2. It was sent by {title}.", "J. DIAZ.", THIRD]
     r = parse(write(tmp_path / "title.pdf", [body(lines)]))
     assert list(whole(r.paragraphs).values()) == [FIRST, f"{lines[1]} J. DIAZ.", THIRD]
@@ -331,7 +343,7 @@ def test_a_heading_after_the_last_line_in_capitals_stays_apart(tmp_path, before,
     [
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "EDT."),
         (_to_the_margin("The phone was examined by Dr."), "DIAZ."),
-        ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
+        ("The records show that the message was sent by Mr.", "J. DIAZ."),
         ("The records show that the message was sent by Mr.", "DIAZ."),
     ],
 )

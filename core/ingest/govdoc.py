@@ -86,11 +86,11 @@ _PAGE_NUMBER = re.compile(
 )
 _TERMINAL = re.compile(r"[.!?:;\"'”’)\]]\s*$")
 _SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*\s*$")
-# Abbreviations at the end of a line. After a title that only stands before a name (and vs.) a
-# sentence always goes on. After the others it may or may not, so the layout and the next line
-# decide: ranks and professions ('the rank of Det.'), Dr. (also Drive), Jr., No., company forms,
-# dotted letters (U.S., a single initial), a.m. and p.m. Cased as printed, so "said no." still
-# ends a sentence.
+# Abbreviations at the end of a line. After a title that only stands before a name (and vs.) the
+# sentence goes on with a name. After the others it may have ended, so the layout decides too:
+# ranks and professions ('the rank of Det.'), Dr. (also Drive), Jr., No., company forms, dotted
+# letters (U.S., a single initial), a.m. and p.m. Cased as printed, so "said no." still ends a
+# sentence.
 _TITLES = ("Mr", "Mrs", "Ms", "Mx", "vs")
 _SHORT_FORMS = (
     *("Agt", "Capt", "Cmdr", "Col", "Cpl", "Det", "Dr", "Gen", "Hon", "Insp", "Lt", "Maj", "Ofc"),
@@ -114,26 +114,27 @@ _NUMBERED_HEADING = re.compile(r"^\s*(?:(?:\d{1,3}|[IVXLC]{2,})[.)]|[A-Z]\))\s")
 _HEADING_LABEL = re.compile(
     r"(?:X{0,3}(?:IX|IV|V?I{0,3})|[A-Z]|\d{1,3}[A-Z]?)(?:\.(?:[IVX]+|[A-Z]|\d{1,2}))?"
 )
+_INITIALS = re.compile(r"[(\"'“‘]*(?:[^\W\d_]\.)+")  # 'J.', 'J.R.'
 # One-word headings: read as a heading, not as the last word of a wrapped sentence
 _HEADING_WORDS = frozenset(
-    "ACCOUNTS ACRONYMS ACTIVITY AFFIANT AFFIDAVIT AGENCY AGENTS ALLEGATIONS ANALYSIS APPENDIX"
-    " ARGUMENT ARGUMENTS ARREST ARRESTS ASSUMPTIONS ATTACHMENT ATTACHMENTS AUTHENTICATION"
-    " AUTHORITY AUTHORIZATION BACKGROUND BASIS CALLS CASE CAUSE CAVEATS CERTIFICATION CHARGES"
-    " CHRONOLOGY CLAIMS COMMUNICATIONS COMPLAINT CONCLUSION CONCLUSIONS CONSPIRACY CONTENTS COUNTS"
-    " CREDENTIALS CRIMES CUSTODY DATA DECLARATION DEFENDANT DEFENDANTS DEFINITIONS DESCRIPTION"
-    " DETAILS DEVICES DISCLOSURE DISCLOSURES DISCUSSION DOCUMENTS EDUCATION EMPLOYMENT EVENTS"
-    " EVIDENCE EXAMINATION EXHIBIT EXHIBITS EXPERIENCE EXTRACTION FACTS FINDINGS FORFEITURE"
-    " GLOSSARY HISTORY IDENTIFICATION IDENTITY INCIDENT INFORMANTS INTERVIEW INTERVIEWS"
-    " INTRODUCTION INVESTIGATION ITEMS JURAT JURISDICTION LIMITATIONS LOCATION LOCATIONS MATERIALS"
-    " MESSAGES METHOD METHODOLOGY METHODS NARRATIVE NOTES NOTICE OATH OBJECTIVE OBSERVATIONS"
-    " OFFENSE OFFENSES OPINION OPINIONS ORDER OVERVIEW PARTIES PENALTIES PERSONNEL PERSONS PHONES"
-    " PHOTOGRAPHS PLACES PREAMBLE PREFACE PREMISES PROCEDURE PROCEDURES PROCESS PROPERTY"
-    " PROVISIONS PURPOSE QUALIFICATIONS RECOMMENDATION RECOMMENDATIONS RECORDS REFERENCES RELIEF"
-    " REPORT REQUEST REQUESTS RESULTS REVIEW SCOPE SEALING SEARCH SEARCHES SEIZURE SEIZURES"
-    " SIGNATURE SOURCES STATEMENT STATEMENTS STATUTE STATUTES SUBJECT SUBJECTS SUMMARY"
-    " SURVEILLANCE SUSPECT SUSPECTS TARGET TARGETS TECHNOLOGY TERMS TIMELINE TOOLS TRAINING"
-    " VEHICLE VEHICLES VENUE VERIFICATION VICTIM VICTIMS VIOLATIONS WARRANT WARRANTS WITNESS"
-    " WITNESSES".split()
+    "ACCOUNTS ACRONYMS ACTIVITY ADDENDUM AFFIANT AFFIDAVIT AGENCY AGENTS ALLEGATIONS ANALYSIS"
+    " ANNEX APPENDIX ARGUMENT ARGUMENTS ARREST ARRESTS ASSUMPTIONS ATTACHMENT ATTACHMENTS"
+    " AUTHENTICATION AUTHORITIES AUTHORITY AUTHORIZATION BACKGROUND BASIS CALLS CASE CAUSE CAVEATS"
+    " CERTIFICATION CHARGES CHRONOLOGY CLAIMS COMMUNICATIONS COMPLAINT CONCLUSION CONCLUSIONS"
+    " CONSPIRACY CONTENTS COUNTS CREDENTIALS CRIMES CUSTODY DATA DECLARATION DEFENDANT DEFENDANTS"
+    " DEFINITIONS DESCRIPTION DETAILS DEVICES DISCLOSURE DISCLOSURES DISCUSSION DOCUMENTS"
+    " EDUCATION EMPLOYMENT EVENTS EVIDENCE EXAMINATION EXHIBIT EXHIBITS EXPERIENCE EXTRACTION"
+    " FACTS FINDINGS FORFEITURE GLOSSARY HISTORY IDENTIFICATION IDENTITY INCIDENT INFORMANTS"
+    " INTERVIEW INTERVIEWS INTRODUCTION INVENTORY INVESTIGATION ITEMS JURAT JURISDICTION"
+    " LIMITATIONS LOCATION LOCATIONS MATERIALS MESSAGES METHOD METHODOLOGY METHODS NARRATIVE NOTES"
+    " NOTICE OATH OBJECTIVE OBSERVATIONS OFFENSE OFFENSES OPINION OPINIONS ORDER OVERVIEW PARTIES"
+    " PENALTIES PERSONNEL PERSONS PHONES PHOTOGRAPHS PLACES PRAYER PREAMBLE PREFACE PREMISES"
+    " PROCEDURE PROCEDURES PROCESS PROPERTY PROVISIONS PURPOSE QUALIFICATIONS RECOMMENDATION"
+    " RECOMMENDATIONS RECORDS REFERENCES RELIEF REPORT REQUEST REQUESTS RESULTS RETURN REVIEW"
+    " SCHEDULE SCHEDULES SCOPE SEALING SEARCH SEARCHES SEIZURE SEIZURES SIGNATURE SOURCES"
+    " STATEMENT STATEMENTS STATUTE STATUTES SUBJECT SUBJECTS SUMMARY SURVEILLANCE SUSPECT SUSPECTS"
+    " TARGET TARGETS TECHNOLOGY TERMS TIMELINE TOOLS TRAINING VEHICLE VEHICLES VENUE VERIFICATION"
+    " VICTIM VICTIMS VIOLATIONS WARRANT WARRANTS WITNESS WITNESSES".split()
 )
 _MARK = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})\s*$")  # a footnote mark on its own
 _NOTE_START = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})(\s|$)")
@@ -480,26 +481,30 @@ def _terminal(text: str) -> bool:
 def _caps_run_on(prev: str, line: str, wrapped: bool) -> bool:
     """An all-capitals line that finishes the sentence before it ('... the name "ThisIs' /
     'DFIR."'), not a heading: the line before is body text left mid-sentence, and the line ends
-    the sentence (a heading ends with no full stop). The full stop of a title ('from Mr.' /
-    'DIAZ.') does not end the line before; that of another abbreviation ('at 3:03 p.m.' /
-    'EDT.') does not when the line was `wrapped` (full, with no room for the next word) and
-    the line in capitals is one word that headings do not use. A numbered heading runs on
-    after neither, but one capital letter after a title is an initial ('J. DIAZ.')."""
+    the sentence (a heading ends with no full stop). The full stop of an abbreviation does not
+    end the line before when the line in capitals is one word that is neither a heading word
+    nor a heading's number or letter, and either
+    - the abbreviation is a title that only stands before a name ('from Mr.' / 'DIAZ.'; the
+      word may have initials, 'J. DIAZ.'), or
+    - the line before was `wrapped`: full, with no room for the word ('at 3:03 p.m.' /
+      'EDT.')."""
     if not _is_heading(line) or not _SENTENCE_END.search(line) or _is_heading(prev):
         return False
     if not _terminal(prev):
         return True
     if _NUMBERED_HEADING.match(line):
         return False
+    *initials, last = line.split()
+    word = last.strip("().,;:!?\"'“”‘’")
+    if word in _HEADING_WORDS or _HEADING_LABEL.fullmatch(word):
+        return False
     if _TITLE_END.search(prev):
-        return True
+        return all(_INITIALS.fullmatch(i) for i in initials)
     return (
         wrapped
+        and not initials
         and bool(_ABBREVIATION_END.search(prev))
         and not _LETTERED_END.search(prev)
-        and len(line.split()) == 1
-        and (word := line.strip(" ().,;:!?\"'“”‘’")) not in _HEADING_WORDS
-        and not _HEADING_LABEL.fullmatch(word)
     )
 
 
