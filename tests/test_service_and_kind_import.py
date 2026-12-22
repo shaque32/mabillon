@@ -223,6 +223,19 @@ def test_a_copy_stating_another_service_is_kept_and_listed(tmp_path):
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
+@pytest.mark.parametrize("types", [(None, "Sms", "IMessage"), ("Sms", None), (None, "Sms")])
+def test_a_copy_that_alone_states_a_service_is_kept_and_listed(tmp_path, types):
+    """Dropping it would lose the service, or a disagreement (Claude review on #364)."""
+    guid = field("Identifier", "0E9A6B1C-1111-2222-3333-444455556666")
+    chat = _chat(*(_msg(f"m{i}", t, guid) for i, t in enumerate(types)))
+    path = _ufdr(tmp_path / "some.ufdr", Chat=[chat])
+    conn, payload = _import(path)
+    assert not payload["ufdr"]["held_twice"]
+    assert {raw for _s, raw in _services(conn).values()} == {t for t in types if t}
+    assert payload["counts"]["messages_that_may_be_held_twice"] == len(types) - 1
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
 def test_a_related_copy_stating_another_service_or_kind_is_listed(tmp_path):
     same = _chat(_msg("m1", "IMessage", related(_msg("r1", "IMessage"))))
     other = _chat(_msg("m2", "IMessage", related(_msg("r2", "Sms")), body="b"), key="k2")
@@ -405,6 +418,8 @@ def test_an_axiom_hits_own_field_gives_the_service_never_the_artifact_name(tmp_p
         "Artifact[1]/Hit[5]": ("rcs", "RCS"),
     }
     assert _codes(conn)["service_columns_disagree"] == ("Artifact[1]/Hit[6]",)
+    # filled, but no service Mabillon reads: listed (Claude review on #364)
+    assert _codes(conn)["service_not_read"] == ("Artifact[1]/Hit[7]",)
 
 
 def test_an_android_sms_artifact_states_no_service_by_its_name(tmp_path):
@@ -428,6 +443,7 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
             hit(Direction="Incoming", Video_Call="No"),
             hit(Direction="Incoming", Call_Type="Voicemail"),
             hit(Direction="Unknown", Call_Type="Voicemail"),
+            hit(Direction="Incoming", Video_Call="Maybe"),
         ],
     )
     assert _kinds(conn) == {
@@ -436,7 +452,8 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
         "Artifact[1]/Hit[5]": ("voicemail", "Voicemail"),
     }
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
-    assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown"]
+    assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown", "incoming"]
+    assert _codes(conn)["video_call_not_read"] == ("Artifact[1]/Hit[6]",)
 
 
 def test_a_hit_holding_only_a_service_or_a_kind_is_not_a_record(tmp_path):

@@ -69,6 +69,7 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_parties,
     parse_time,
+    read_service,
     text,
 )
 from core.ingest.source_file import require_sha256
@@ -903,6 +904,9 @@ class _Mapper:
                 "deleted": get("deleted"),
                 "tag": get("tag"),
             }
+            service = text(values["service"])
+            if service is not None and read_service(service) is None:
+                self._flag(artifact, tc, "service_not_read", loc)
             att = text(get("attachment"))
             attachments = [a for a in (att or "").splitlines() if a.strip()]
             if (

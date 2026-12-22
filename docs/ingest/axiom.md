@@ -86,7 +86,8 @@ field Mabillon does not read.
 **Message service and call kind** (importer 0.4.0). Stored only when a field of the hit states one:
 `iMessage`, `SMS`, `MMS` or `RCS` for a message; `Voicemail` (with no direction stated), a voice or
 video word, or `Video Call` Yes or No for a call. The artifact's name (`iOS iMessage/SMS/MMS`) is
-never read for it. The field names `Service`, `Message Service` and `Video Call` are assumed: no
+never read for it. A filled `Service` or `Video Call` Mabillon cannot read is listed
+(`service_not_read`, `video_call_not_read`, attention). The field names `Service`, `Message Service` and `Video Call` are assumed: no
 public AXIOM export or column list naming them was found (2026-12-22), so on a real export they may
 be called something else, and then no service or kind is stored and the field is listed as one
 Mabillon does not read. The rules are the Cellebrite importers' (docs/ingest/cellebrite_report.md).

@@ -2473,6 +2473,9 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             w.call_kinds.append((f"call:{w.src}:{r.locator}", kind[0].value, kind[1]))
         elif disagree_kind:
             w.flag(tctx.tc, "call_kind_columns_disagree", r.locator)
+        video = r.text("video_call")
+        if video is not None and _squeezed(video) not in _VIDEO_CALL_VALUES:
+            w.flag(tctx.tc, "video_call_not_read", r.locator)
         ts = _row_time(r, tctx, cov)
         w.calls.append(
             (

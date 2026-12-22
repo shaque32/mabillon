@@ -606,6 +606,11 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have} two columns stating different message services, so {them} {be} imported "
         "with no service and no check counts {them} toward a service a claim names.",
     ),
+    "video_call_not_read": (
+        "attention",
+        "{n} {have} a video call value that is not yes, no, true or false, so it was not read "
+        "for the kind of call.",
+    ),
     "call_kind_columns_disagree": (
         "attention",
         "{n} {have} columns that disagree on whether {them} {be} a voice call, a video call or "

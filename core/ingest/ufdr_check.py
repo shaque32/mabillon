@@ -1368,7 +1368,7 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and app == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x, k)
-        and (x.service is None or k.service is None or x.service == k.service)
+        and x.service == k.service  # one that states a service the other does not is kept
         # an app's own message number, or a match with no id on one side (by its words, as the
         # import's text key), holds only within one conversation (Claude review on #297)
         and (

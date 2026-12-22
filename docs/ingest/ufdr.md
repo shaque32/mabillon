@@ -116,8 +116,8 @@ an e-mail address in any case; any other app's user id exactly as written), dire
 attachments (each by name, MIME type and the SHA-256 of its file; a message with an attachment
 that names no file and no name is never dropped), time within two seconds, and the same deleted state as written (an unknown state matches only an
 unknown one); neither may be forwarded, carry an embedded message, be carved or be decoded with
-less than high confidence, since the kept row would not show it; and the two may not state
-different message services. It is counted
+less than high confidence, since the kept row would not show it; and the two must
+state the same message service, or both none. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
 uncapped, with the locator of the message kept (`ufdr.held_twice`). What reading it added to
 the counters (direction, deleted state, no text, attachment files), the flag counts and lists,
@@ -265,7 +265,7 @@ the record states seen. Codes added: `format_unverified`, `carved`,
 `decoding_confidence_not_high`, `attachment_file_not_in_package`, `attachment_hash_differs`,
 `attachment_without_name`, `duration_unread`, `no_time`, `partial_extraction`,
 `rows_skipped_same_id_as_an_earlier_record`, `forwarded`, `service_not_read`,
-`service_columns_disagree`, `call_kind_columns_disagree`,
+`service_columns_disagree`, `call_kind_columns_disagree`, `video_call_not_read`,
 `embedded_message_not_imported`, `related_copy_unmatched` (attention);
 `several_extractions`, `unknown_namespace`, `package_files`, `tagged_files`, `record_states`,
 `attachment_files_hashed`, `attachment_files_encrypted_not_hashed`, `chats_without_messages`,

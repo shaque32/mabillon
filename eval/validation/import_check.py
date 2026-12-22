@@ -588,8 +588,8 @@ def held_twice_problems(
             why = "the two texts differ"
         elif wc["app"] != wk["app"]:
             why = "the two apps differ"
-        elif None not in (wc["service"], wk["service"]) and wc["service"] != wk["service"]:
-            why = "the two state different services"
+        elif wc["service"] != wk["service"]:
+            why = "the two do not state the same service"
         elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
             why = "a sender, recipient or direction cannot be worked out"
         elif _copy_sides(wc) != _copy_sides(wk):

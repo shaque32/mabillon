@@ -1355,8 +1355,9 @@ class _Copy:
             self.others == o.others  # role-less parties differ: listed at most, never dropped
             and not (self.marked or o.marked)
             and self.state == o.state
-            # two stated services are two statements: listed, never dropped
-            and (self.service is None or o.service is None or self.service == o.service)
+            # one that states another service, or states one where the other states none, is
+            # listed, never dropped: the kept row would not show it (Claude review on #364)
+            and self.service == o.service
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
             # both wait on the owner or contradict themselves: dropped only when they state the
