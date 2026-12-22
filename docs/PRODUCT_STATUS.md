@@ -14,7 +14,7 @@ or is only reported in a changelog entry or project record, it says so.
   alternatives 1.1.0 (1.2.0 since #323, re-read at `418c014`) and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; 1.5.0 since #304, re-read at `8d25ce0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
   re-read at `38a4eb3`), weekday 1.1.1; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
-  since #323, re-read at `418c014`, same_account 1.0.2). The 2026-12-17
+  since #323, re-read at `418c014`, same_account 1.0.2; affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`). The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
@@ -773,7 +773,7 @@ part is said once under Already decided and nine smaller screen text cuts, no st
 Merged 2026-12-22: the v6 validation driver prints no claim across two pages and records claims
 read in part, eval only, no status change (#363); status refresh (#366); a party's number in another spelling
 holds a check open and is never read as one, absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0,
-weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a last line in capitals after an
+weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a one-word last line in capitals after an
 abbreviation stays in its paragraph (#365).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
@@ -858,8 +858,10 @@ PRs, never merged.
    owner-only plain file; a key is sealed under the case key only when the expert picks Only this case
    (#302); a case on Fast needs no local
    model, but a case on this computer does (#254). The affidavit reader keeps a paragraph whole
-   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; a last line in capitals after an abbreviation such as p.m. or Mr. stays
-   in its paragraph, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   across page breaks, footnote marks, footnote blocks and pleading line numbers (govdoc-pdf/5, #300; a sentence's last line in capitals after an abbreviation stays in its
+   paragraph only when it is one word: after Mr., Mrs., Ms., Mx. or vs. a name, and after p.m.
+   or another abbreviation a word that is not a heading word, below a full line; two or more
+   words in capitals, such as "EASTERN TIME.", are still cut, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
    unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
