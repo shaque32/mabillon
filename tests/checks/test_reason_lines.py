@@ -27,8 +27,8 @@ from core.identity import links
 from tests.checks.helpers import check, stipulate, window
 
 OWNER, Y = "person:owner", "person:y"
-OWN, LINKED, PLAIN, LOCAL, INTL, OTHER, FAR = (
-    "a:own", "a:y", "a:y:plain", "a:y:local", "a:y:intl", "a:z", "a:far",
+OWN, LINKED, PLAIN, LOCAL, INTL, OTHER, FAR, THIRD = (
+    "a:own", "a:y", "a:y:plain", "a:y:local", "a:y:intl", "a:z", "a:far", "a:third",
 )  # fmt: skip
 APP = "Native Messages"
 ACCOUNTS = [
@@ -39,6 +39,7 @@ ACCOUNTS = [
     (INTL, None, "tel:+19195550102;ext=4"),  # Y's number in another form
     (OTHER, None, "+16175550123"),  # someone else
     (FAR, None, "+449195550102"),  # another country's prefix: on no row of these logs
+    (THIRD, None, "+12125550102"),  # Z's, by a confirmed link: ends in the same seven digits
 ]
 APRIL_5 = window(D(2026, 4, 5), D(2026, 4, 6), "April 5, 2026")
 IN, OUT, NO_TIME = "2026-04-05T15:00:00Z", "2026-04-20T15:00:00Z", None
@@ -96,6 +97,12 @@ def case(rows: list[dict[str, Any]], own: str = "+19195550101") -> sqlite3.Conne
         "INSERT INTO identity_links VALUES ('link:y', ?, ?, 'confirmed', 'confirmed', 'test',"
         " 'expert:test', '2026-10-07T00:00:00Z')",
         (LINKED, Y),
+    )
+    conn.execute("INSERT INTO persons VALUES ('person:z', 'Z', 'expert:test')")
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:z', ?, 'person:z', 'confirmed', 'confirmed',"
+        " 'test', 'expert:test', '2026-10-07T00:00:00Z')",
+        (THIRD,),
     )
     return conn
 
@@ -199,9 +206,18 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
             on = [rows[i]["from"] | rows[i]["to"] for i in ids]
             assert said <= set().union(*on), f"names a number on none of its rows: {line}"
             assert all(said & accounts for accounts in on), f"a row holds none of them: {line}"
-            # a party's own number is none (the owner is no party to a claim that names only Y)
-            assert not said & {LINKED, OTHER}, line
+            # neither a party's own number nor one a confirmed fact ties to someone else
+            assert not said & {LINKED, OTHER, THIRD, OWN}, line
+        if "confirmed as someone else's" in line:
+            read["someone else's"] += 1
+            said = {a for a, shown in named.items() if shown in line}
+            # the owner's number is someone else's to a claim that names only Y
+            assert said and said <= {THIRD, OWN}, line
             assert OWN not in said or "person:owner" not in r.detail, line
+            on = [rows[i]["from"] | rows[i]["to"] for i in ids]
+            assert all(said & accounts for accounts in on), line
+            assert not any({PLAIN, LOCAL, INTL, FAR} & accounts for accounts in on), line
+            assert "may write" not in line and "may be contact" not in line, line
         for phrase, sides in SAYS.items():
             if phrase in line:
                 read[phrase] += 1
@@ -246,11 +262,12 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
 
 
 SEEN = ("numbers", "unplaced", "one phone line twice", SIDELESS, "no service", "stated service",
-        "no kind")  # fmt: skip
+        "no kind", "someone else's")  # fmt: skip
 SIDES = [
     (LINKED, OWN), (OWN, LINKED), (PLAIN, OWN), (OWN, LOCAL), (INTL, OWN), (LINKED, None),
     (None, LINKED), (PLAIN, None), (None, None), (OWN, None), (None, OWN), (LINKED, PLAIN),
     (PLAIN, LINKED), (OTHER, OWN), (OTHER, None), (PLAIN, INTL),
+    (THIRD, OWN), (THIRD, None),
 ]  # fmt: skip
 
 
@@ -524,3 +541,20 @@ def test_a_service_line_names_only_services_the_message_may_have_gone_by() -> No
     d = check(conn, "sender", quoted_text=WORDS, person_ids=[Y], channels=both["channels"]).detail
     assert "for each other, so it may have gone by sms" in d, d
     assert "stored, so it may have gone by imessage or sms" in d, d
+
+
+def test_a_number_confirmed_as_someone_else_s_is_not_said_to_be_maybe_a_party_s() -> None:
+    """Z's number, by a confirmed link, ends in the digits of Y's. Its rows still hold the check,
+    but no line says it may write a party's number (Claude review of ea0e86ef on #372)."""
+    rows = [held("m", "m:1", THIRD, OWN, body=WORDS), held("c", "c:1", THIRD, OWN),
+            held("m", "m:2", LINKED, OWN, body=WORDS, ts=OUT)]  # fmt: skip
+    got = results(case(rows))
+    shown = "a number confirmed as someone else's (native messages +12125550102)"
+    for name in ("absence", "count", "count of calls", "caller", "time", "weekday"):
+        d = got[name].detail
+        assert shown in d and "may write" not in d, (name, d)
+    # a claim that gives Y's number and no person: whose number that is has no confirmed fact
+    conn = case(rows)
+    conn.execute("DELETE FROM identity_links WHERE id = 'link:y'")
+    d = results(conn)["time, one party"].detail
+    assert "may write" in d and "someone else's" not in d, d

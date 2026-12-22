@@ -121,6 +121,7 @@ class WeekdayCheck(TemplateCheck):
                     data,
                     unplaced,
                     forms,
+                    set().union(*party_ids),
                     "messages with the words",
                     "one may be the message meant",
                     "name no sender or no receiver",

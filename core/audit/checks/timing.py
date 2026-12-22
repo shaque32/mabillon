@@ -324,6 +324,7 @@ class TimeCheck(TemplateCheck):
                     data,
                     unplaced,
                     forms,
+                    set().union(*party_ids),
                     "messages with the words" if by_text else "calls",
                     f"one may be the {noun} described",
                     "name no sender or no receiver" if by_text else "name only one side",

@@ -623,18 +623,22 @@ def form_lines(
     the same digits are in each other's forms. A row held on that alone, whoever else is on it,
     gets its own line, which says only that (Claude review on #372)."""
     own = side_ids[0] | side_ids[1]
-    other = forms - own
-    spelled = [r for r in rows if (r.accounts | set(r.same_line)) & other]
+    others = confirmed_others(data, forms, own)
+    unsure = forms - own - others
+    spelled = [r for r in rows if (r.accounts | set(r.same_line)) & unsure]
     seen = {r.id for r in spelled}
+    known = [r for r in rows if r.id not in seen and (r.accounts | set(r.same_line)) & others]
+    seen |= {r.id for r in known}
     alike = [r for r in rows if r.id not in seen]
     out = []
     if spelled:
         out.append(
-            f"{len(spelled)} {what} name {names_on(data, spelled, other)}, which may write a "
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
             "party's phone number in a form the checks do not read as the same number (seven "
             f"digits, another country's prefix, or a chat app), so {so}: "
             + ", ".join(r.id for r in spelled)
         )
+    out += _others_line(data, known, others, what)
     if alike:
         out.append(
             f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
@@ -642,6 +646,30 @@ def form_lines(
             f"rule them out: {', '.join(r.id for r in alike)}"
         )
     return out
+
+
+def confirmed_others(data: CaseData, forms: set[str], own: set[str]) -> set[str]:
+    """The accounts of `forms` a confirmed fact ties to people none of the parties' accounts
+    (`own`) is tied to: someone else's numbers. They are held with the rest, but no line says
+    they may be a party's. Empty when a party's account has no confirmed person: whose number
+    the claim means is then not known (`may_be_same_line` reads ties the same way)."""
+    ties = _ties(data)
+    mine = [ties.get(data.accounts[x].key) for x in own if x in data.accounts]
+    if not mine or not all(mine):
+        return set()
+    people = set().union(*(m for m in mine if m))
+    return {x for x in forms - own if (t := ties.get(data.accounts[x].key)) and not t & people}
+
+
+def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
+    """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
+    if not rows:
+        return []
+    return [
+        f"{len(rows)} {what} are on a number confirmed as someone else's "
+        f"({names_on(data, rows, others)}), written so like a party's number that the checks do "
+        f"not rule them out: {', '.join(r.id for r in rows)}"
+    ]
 
 
 def names_on(data: CaseData, rows: Iterable[Row], among: set[str]) -> str:
@@ -688,16 +716,28 @@ def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str
 
 
 def why_unplaced(
-    data: CaseData, rows: list[Row], forms: set[str], what: str, so: str, lacks: str
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    own: set[str],
+    what: str,
+    so: str,
+    lacks: str,
 ) -> list[str]:
     """Why rows that may be the claim's could not be tied to its sides, one line for each reason
     that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
     that do not; a row may name one line twice; a row is on an account of `forms`, which may
-    write a party's number in another spelling. A row that lacks a side and is on such an
-    account is in both lines (Claude review on #372)."""
+    write a party's number in another spelling, or is confirmed as someone else's (`own` are the
+    parties' accounts). A row that lacks a side and is on such an account is in both lines
+    (Claude review on #372)."""
+    others = confirmed_others(data, forms, own)
     twice = [r for r in rows if names_line_twice(r)]
     lacking = [r for r in rows if incomplete(r) and not names_line_twice(r)]
-    spelled = [r for r in rows if not incomplete(r) or (r.accounts & forms)]
+    on_forms = [r for r in rows if not incomplete(r) or (r.accounts & forms)]
+    unsure = forms - others
+    known = [r for r in on_forms if r.accounts & others and not r.accounts & unsure]
+    seen = {r.id for r in known}
+    spelled = [r for r in on_forms if r.id not in seen]
     ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
     out = []
     if lacking:
@@ -709,11 +749,11 @@ def why_unplaced(
         )
     if spelled:
         out.append(
-            f"{len(spelled)} {what} name {names_on(data, spelled, forms)}, which may write a "
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
             "party's phone number in a spelling the checks do not read as the same number, so "
             f"{so}: {', '.join(r.id for r in spelled)}"
         )
-    return out
+    return out + _others_line(data, known, others, what)
 
 
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:

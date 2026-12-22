@@ -463,6 +463,7 @@ class CountCheck(TemplateCheck):
                 and (r.id not in form_ids or (incomplete(r) and not names_line_twice(r)))
             ],
             set(),
+            set(),
             "messages",
             "they may be among them",
             "name no sender or no receiver",
@@ -737,6 +738,7 @@ class CountCheck(TemplateCheck):
                 if r.id not in no_side
                 and (r.id not in form_ids or (incomplete(r) and r.accounts & (a_ids | b_ids)))
             ],
+            set(),
             set(),
             "calls",
             "they may be among them",

@@ -1589,8 +1589,8 @@ def test_someone_else_counts_the_records_of_every_statement(conn):
     both = explain._other_user(case, _distinct(petrov, login))
     assert both.total == 4
     assert both.summary == (
-        "For the statements naming “Daniel Petrov”: 4 record(s) point to someone else using the "
-        "account or phone."
+        "For the statements naming “Daniel Petrov”: 4 record(s) point to someone else using one "
+        "of the accounts or phones."
     ).replace("“", CITE_OPEN).replace("”", CITE_CLOSE)
 
 
@@ -1599,11 +1599,16 @@ def test_a_record_two_statements_find_counts_once(conn):
     petrov = _asm(conn, "C08", "sender")
     twice = explain._other_user(case, _distinct(petrov, petrov))
     assert twice.total == _counted(twice) == 3
-    # two claims about the same account share one of their two records
+    assert "using the account or phone" in twice.summary  # one account in both statements
+    # two claims share an account and one of their two records; the second gives a further
+    # account, so the sentence does not speak of one (Claude review of ea0e86ef on #372)
     one, two = _asm(conn, "C18", "person_identity"), _asm(conn, "C19", "person_identity")
     shared = explain._other_user(case, _distinct(one, two))
     assert shared.total == _counted(shared) == 2
-    assert shared.summary.count("record(s)") == 1
+    assert shared.summary.startswith(
+        "2 record(s) give an account's user a name, or point to another person using one of the "
+        "accounts or phones; "
+    )
 
 
 def test_statements_with_their_own_sentences_say_how_many_records_there_are_in_all(conn):
