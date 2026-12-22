@@ -87,23 +87,25 @@ _PAGE_NUMBER = re.compile(
 _TERMINAL = re.compile(r"[.!?:;\"'”’)\]]\s*$")
 _SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*\s*$")
 # Abbreviations at the end of a line. After a title a sentence always goes on. After the others
-# (dotted letters such as U.S. and a single initial, a.m. and p.m., Jr., No., company forms) it may
-# or may not, so the layout decides. Cased as printed, so "said no." still ends a sentence.
+# (dotted letters such as U.S. and a single initial, a.m. and p.m., Jr., No., company forms, and
+# titles with a second sense, such as Dr. for Drive) it may or may not, so the layout decides.
+# Cased as printed, so "said no." still ends a sentence.
 _TITLE_END = re.compile(
-    r"(?<![\w'’])(?:Mr|Mrs|Ms|Mx|Dr|Prof|Hon|Rev|Sgt|Det|Lt|Capt|Cpl|Col|Gen|Maj|Cmdr|Ofc|Insp"
-    r"|Agt|Supt|vs)\.\s*$"
+    r"(?<![\w'’])(?:Mr|Mrs|Ms|Mx|Prof|Sgt|Det|Lt|Capt|Cpl|Cmdr|Ofc|Insp|Agt|Supt|vs)\.\s*$"
 )
 _ABBREVIATION_END = re.compile(
     r"(?:(?<![\w'’])(?:[^\W\d_]\.)+|(?<![^\W\d_])[AaPp]\.\s?[Mm]\."
-    r"|(?<![\w'’])(?:Jr|Sr|No|Nos|Inc|Co|Corp|Ltd)\.)\s*$"
+    r"|(?<![\w'’])(?:Dr|Gen|Col|Maj|Rev|Hon|Jr|Sr|No|Nos|Inc|Co|Corp|Ltd)\.)\s*$"
 )
 # 'Attachment A.', 'Phone C.': a letter that names a thing, not an initial
 _LETTERED_END = re.compile(
-    r"\b(?:Addendum|Annex|Appendix|Attachment|Count|Device|Exhibit|Figure|Group|Item|Part|Phone"
-    r"|Schedule|Section|Subject|Table|Tab|Unit|Victim|Witness)\s+[A-Z]\.\s*$",
+    r"\b(?:Addendum|Annex|Apartment|Apt|Appendix|Area|Attachment|Block|Building|Count|Device"
+    r"|Exhibit|Figure|Floor|Gate|Group|Item|Level|Lot|Part|Phone|Room|Schedule|Section|Subject"
+    r"|Suite|Table|Tab|Unit|Victim|Wing|Witness|Zone)\s+[A-Z]\.\s*$",
     re.IGNORECASE,
 )
-_NUMBERED_HEADING = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]+|[A-Z])[.)]\s")
+_NUMBERED_HEADING = re.compile(r"^\s*(?:\d{1,3}|[IVXLC]{2,})[.)]\s")  # '14. ...', 'II. ...'
+_LETTERED_HEADING = re.compile(r"^\s*[A-Z][.)]\s")  # 'B. THE PHONES.', or an initial
 _MARK = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})\s*$")  # a footnote mark on its own
 _NOTE_START = re.compile(r"^\s*(\d{1,3}|[*†‡§]{1,3})(\s|$)")
 _BARE_NUMBER = re.compile(r"^\s*(\d{1,2})\s*$")
@@ -451,16 +453,22 @@ def _caps_run_on(prev: str, line: str, wrapped: bool) -> bool:
     'DFIR."'), not a heading: the line before is body text left mid-sentence, and the line ends
     the sentence (a heading ends with no full stop). The full stop of a title ('from Mr.' /
     'DIAZ.') does not end the line before; that of another abbreviation ('at 3:03 p.m.' /
-    'EDT.') does not when the line was `wrapped`: full, with no room for the next word."""
+    'EDT.') does not when the line was `wrapped`: full, with no room for the next word. A
+    numbered heading never runs on; a lettered one only after a title, where the letter is an
+    initial ('from Mr.' / 'J. DIAZ.')."""
     if not _is_heading(line) or not _SENTENCE_END.search(line) or _is_heading(prev):
         return False
-    if not _terminal(prev) or _TITLE_END.search(prev):
+    if not _terminal(prev):
+        return True
+    if _NUMBERED_HEADING.match(line):
+        return False
+    if _TITLE_END.search(prev):
         return True
     return (
         wrapped
         and bool(_ABBREVIATION_END.search(prev))
         and not _LETTERED_END.search(prev)
-        and not _NUMBERED_HEADING.match(line)
+        and not _LETTERED_HEADING.match(line)
     )
 
 

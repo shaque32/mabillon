@@ -148,6 +148,7 @@ AFTER_TITLE = [
     ("The records show that the message was sent by Mr.", "HERRERA DIAZ."),
     ("The phone was seized that afternoon by Det.", "O'NEIL."),
     ("The case the agents opened was United States vs.", "DIAZ."),
+    ("The records show that the message was sent by Mr.", "J. DIAZ."),  # an initial, not a heading
 ]
 AFTER_ABBREVIATION = [
     ("DIAZ called HERRERA at 3:03 p.m.", "EDT."),
@@ -160,6 +161,7 @@ AFTER_ABBREVIATION = [
     ("The account was registered to John Smith, Jr.", "DIAZ."),
     ("The warrant names the device as Exhibit No.", "A-12."),
     ("The message was sent by Maria L.", "DIAZ."),
+    ("The phone was examined by Dr.", "DIAZ."),
 ]
 RUNS_ON = AFTER_TITLE + [(_to_the_margin(b), last) for b, last in AFTER_ABBREVIATION]
 
@@ -204,7 +206,18 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
         ("DIAZ called HERRERA from the TARGET PHONE at 3:03 p.m.", "CONCLUSION."),
         ("This affidavit was sworn at Washington, D.C.", "JOHN SMITH, JR."),
         ("The account was registered in March 2025 to Acme Inc.", "BACKGROUND."),
+        # 'Dr.' is also Drive, and ends a sentence
+        ("The TARGET RESIDENCE is 4417 Willow Creek Dr.", "PROBABLE CAUSE."),
+        ("The TARGET RESIDENCE is 4417 Willow Creek Dr.", "II. PROBABLE CAUSE."),
+        ("The TARGET RESIDENCE is 4417 Willow Creek Dr.", "B. THE SEARCH."),
+        (_to_the_margin("DIAZ lives at 4417 Willow Creek Dr."), "II. PROBABLE CAUSE."),
+        (_to_the_margin("DIAZ lives at 4417 Willow Creek Dr."), "B. THE SEARCH."),
+        (_to_the_margin("The records name the Adjutant Gen."), "III. THE PHONES."),
+        (_to_the_margin("The phone was found in Room B."), "BACKGROUND."),
+        (_to_the_margin("The agents searched Building C."), "BACKGROUND."),
         # a numbered heading
+        ("The records show that the message was sent by Mr.", "II. PROBABLE CAUSE."),
+        ("The records show that the message was sent by Mr.", "14. PROBABLE CAUSE."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "II. PROBABLE CAUSE."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "B. THE PHONES."),
         (_to_the_margin("DIAZ called HERRERA at 3:03 p.m."), "14. THE PHONES."),
@@ -213,7 +226,7 @@ def test_a_line_in_capitals_after_an_abbreviation_is_read_across_a_page_break(
 @pytest.mark.parametrize("broken_page", [False, True])
 def test_a_heading_after_a_finished_sentence_stays_apart(tmp_path, before, heading, broken_page):
     top = [FIRST, f"2. {before}"]
-    rest = [heading, "The agents opened this case in 2025."]
+    rest = [heading, "The agents seized three phones that day."]
     pages = [body(top), body(rest)] if broken_page else [body(top + rest)]
     r = parse(write(tmp_path / "apart.pdf", pages))
     assert list(whole(r.paragraphs).values()) == [*top, *rest]
