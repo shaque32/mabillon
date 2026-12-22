@@ -853,6 +853,19 @@ def test_words_running_into_message_do_not_name_imessage(tmp_path):
     _both_checks_agree(path, tmp_path)
 
 
+def test_a_copy_saying_one_service_in_two_fields_is_still_a_copy(tmp_path):
+    """Eighth Claude review on #364."""
+    guid = field("Identifier", "0E9A6B1C-1111-2222-3333-444455556666")
+    chat = _chat(_msg("m1", "Sms", guid), _msg("m2", "Sms", field("MessageType", "SMS"), guid))
+    path = _ufdr(tmp_path / "said.ufdr", Chat=[chat])
+    conn, payload = _import(path)
+    assert payload["ufdr"]["held_twice"]
+    assert _services(conn) == {"Chat[1]/Messages[1]": ("sms", "Sms")}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    plain = import_check.plain_dump(path, tmp_path / "plain")
+    assert len({frozenset(import_rules.service_said(r)) for r in plain.full["messages"]}) == 1
+
+
 # ---------------------------------------------------------------- what the import records
 
 

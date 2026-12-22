@@ -1455,8 +1455,10 @@ def _numbered(key: str, values: list[str]) -> dict[str, Cell]:
 
 def _service_said(m: _Model) -> tuple[str, ...]:
     """What a message says about its service, read or not: two copies that differ here do not
-    say the same (case, spaces, dashes and underscores set aside)."""
-    return tuple(re.sub(r"[\s_\-]+", "", v.lower()) for v in m.every(*_SERVICE_NAMES))
+    say the same (case, spaces, dashes and underscores set aside; one value in two fields is
+    said once)."""
+    said = {re.sub(r"[\s_\-]+", "", v.lower()) for v in m.every(*_SERVICE_NAMES)}
+    return tuple(sorted(said))
 
 
 def _kind(m: _Model) -> str:

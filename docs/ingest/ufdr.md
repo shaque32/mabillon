@@ -221,7 +221,9 @@ record was deleted; the flag records what the package stated.
 
 A record with no time value is listed (`no_time`), as the reports' missing time column is.
 A message or call whose model `id` repeats an earlier record's (the same record listed twice,
-say inside a chat and on its own) is imported once; the repeat is listed for review.
+say inside a chat and on its own) is imported once; the repeat is listed for review. What the
+repeat says is not compared, its service and kind included: open it if it matters. None of the three
+public packages repeats an id.
 
 Recovered records: a model marked `carved` (attribute or field) or with a `decoding_confidence`
 other than `High` is imported and listed for review by locator, with a count per record type.

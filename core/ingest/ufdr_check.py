@@ -749,7 +749,7 @@ class Tally:
             .strip()
             .lower(),
             service=package_service(_written(f, "type", "messagetype")),
-            service_said=tuple(_every(f, "type", "messagetype")),
+            service_said=tuple(sorted(set(_every(f, "type", "messagetype")))),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)

@@ -295,9 +295,9 @@ def service(row: dict[str, Any]) -> str | None:
     return next(iter(named)) if len(named) == 1 and stated else None
 
 
-def service_said(row: dict[str, Any]) -> list[str]:
+def service_said(row: dict[str, Any]) -> set[str]:
     """All a message says about its service, read or not, as two copies are compared."""
-    return every(row, "type", "messagetype")
+    return set(every(row, "type", "messagetype"))
 
 
 def call_kind(row: dict[str, Any]) -> str | None:
