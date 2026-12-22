@@ -21,12 +21,14 @@ from core.audit.checks._common import (
     kind_ok,
     may_be_between,
     messages_for_accounts,
+    names_line_twice,
     other_form_rows,
     owners_calls,
     parties,
     placed_by,
     read_apps_for,
     sentences,
+    why_unplaced,
     window_str,
     zone_notes,
 )
@@ -223,7 +225,10 @@ class CountCheck(TemplateCheck):
     # party's. A row that may name one line twice, in two spellings, reads with no side and
     # holds them open (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer
     # on 60b09be).
-    version = "1.6.0"
+    # 1.6.1: wording only: only rows that store no account on a side are said to name none,
+    # the other held rows are named with their own reason, and so are rows with no time
+    # (fidelity check, 2026-12-22).
+    version = "1.6.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -402,7 +407,8 @@ class CountCheck(TemplateCheck):
             if unknown_sender:
                 lines.append(
                     f"{len(unknown_sender)} messages to {(b if side is a else a).describe()} "
-                    "have no recorded sender, so they may be among them"
+                    "have no recorded sender, so they may be among them: "
+                    + ", ".join(r.id for r in unknown_sender)
                 )
         if p.each_way:
             by_a = sum(1 for r in counted if r.sender in a_ids)
@@ -440,17 +446,31 @@ class CountCheck(TemplateCheck):
         if deleted:
             lines.append(f"{deleted} of them carry the source's deletion flag")
         if no_time:
-            lines.append(f"{len(no_time)} matching messages have no usable time")
-        named_already = {r.id for r in unknown_sender}
-        extra = [r for r in unplaced if r.id not in named_already]
-        if extra:
             lines.append(
-                f"{len(extra)} messages name no sender or no receiver, so they may be among "
-                f"them: {', '.join(r.id for r in extra)}"
+                f"{len(no_time)} matching messages have no usable time: "
+                + ", ".join(r.id for r in no_time)
             )
+        named_already = {r.id for r in unknown_sender}
+        # `forms_line` names the rows on another spelling of a number; only a row that stores no
+        # sender or no receiver is said to name none (fidelity check, 2026-12-22)
+        lines += why_unplaced(
+            data,
+            [
+                r
+                for r in unplaced
+                if r.id not in named_already
+                and (r.id not in form_ids or (incomplete(r) and not names_line_twice(r)))
+            ],
+            set(),
+            "messages",
+            "they may be among them",
+            "name no sender or no receiver",
+        )
         if other_service:
+            tied = all(involves_all(r, [a_ids, b_ids]) for r in other_service)
             lines.append(
-                f"{len(other_service)} messages between them do not say they went by the service"
+                f"{len(other_service)} messages {'between' if tied else 'that may be between'} "
+                "them do not say they went by the service"
                 " the claim names, and may have (the source did not say which service, or an SMS"
                 f" may be an MMS): {', '.join(r.id for r in other_service)}"
             )
@@ -700,14 +720,26 @@ class CountCheck(TemplateCheck):
                 "which rows are the same call"
             )
         if no_time:
-            lines.append(f"{len(no_time)} matching calls have no usable time")
-        no_side = {r.id for r in sideless}
-        one_side = [r for r in unplaced if r.id not in no_side]
-        if one_side:
             lines.append(
-                f"{len(one_side)} calls with a party on them name no other side, so they may "
-                f"be among them: {', '.join(r.id for r in one_side)}"
+                f"{len(no_time)} matching calls have no usable time: "
+                + ", ".join(r.id for r in no_time)
             )
+        # as for messages above: `forms_line` names the calls on another spelling of a number,
+        # and only a call that stores one side is said to name no other
+        no_side, form_ids = {r.id for r in sideless}, {r.id for r in forms}
+        lines += why_unplaced(
+            data,
+            [
+                r
+                for r in unplaced
+                if r.id not in no_side
+                and (r.id not in form_ids or (incomplete(r) and r.accounts & (a_ids | b_ids)))
+            ],
+            set(),
+            "calls",
+            "they may be among them",
+            "with a party on them name no other side",
+        )
         if sideless and op != "ge":
             shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
             more = (

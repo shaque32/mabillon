@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     messages_with_text,
     parties,
     sentences,
+    why_unplaced,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult
@@ -48,7 +49,9 @@ class WeekdayCheck(TemplateCheck):
     # may be the message meant (`form_accounts`); no two spellings are read as one party's. A
     # row whose recipient writes the sender's number in another spelling keeps no receiver
     # (`_sides`, import check 2026-12-16 F1).
-    version = "1.2.0"
+    # 1.2.1: wording only: held messages are named each with its own reason
+    # (fidelity check, 2026-12-22).
+    version = "1.2.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -63,7 +66,7 @@ class WeekdayCheck(TemplateCheck):
         )
         notes = [n for x in found for n in x.notes]
 
-        def inconclusive(why: str, ids: tuple[str, ...] = ()) -> CheckResult:
+        def inconclusive(why: str | list[str], ids: tuple[str, ...] = ()) -> CheckResult:
             return self.done(
                 assumption_id, CheckOutcome.INCONCLUSIVE, searched, sentences(why, notes), ids,
                 sources,
@@ -95,7 +98,7 @@ class WeekdayCheck(TemplateCheck):
         ]
         everyone = set().union(*party_ids) if party_ids else set()
         unplaced = [
-            r.id
+            r
             for r in rows
             if party_ids
             and incomplete(r)
@@ -106,15 +109,21 @@ class WeekdayCheck(TemplateCheck):
         # a copy on an account that may write a party's number in another spelling or form
         # may be the message meant (Claude review on #323)
         forms = form_accounts(data, found, party_ids)
-        unplaced += [r.id for r in rows if r.accounts & forms and r.id not in unplaced]
+        seen = {r.id for r in unplaced}
+        unplaced += [r for r in rows if r.accounts & forms and r.id not in seen]
         if unplaced:
             # A LEAPP chat names a sender only: such a message may be the one meant, on
             # another day.
             return inconclusive(
-                f"{len(unplaced)} messages with the words name no sender or no receiver, or a"
-                " spelling of a party's number the checks do not read as the same number, so"
-                f" one may be the message meant: {', '.join(unplaced)}",
-                tuple(unplaced),
+                why_unplaced(
+                    data,
+                    unplaced,
+                    forms,
+                    "messages with the words",
+                    "one may be the message meant",
+                    "name no sender or no receiver",
+                ),
+                tuple(r.id for r in unplaced),
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
         if not rows:

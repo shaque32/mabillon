@@ -39,6 +39,7 @@ from core.audit.checks._common import (
     parties,
     sentence_aligned,
     sentences,
+    why_unplaced,
     window_str,
     zone_notes,
 )
@@ -93,7 +94,10 @@ class TimeCheck(TemplateCheck):
     # two spellings are read as one party's. A row that may name one line twice, in two
     # spellings, reads with no side and keeps it from failing (`_sides`, import check
     # 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
-    version = "1.6.0"
+    # 1.6.1: wording only: held rows are named each with its own reason, and calls are
+    # called calls
+    # (fidelity check, 2026-12-22).
+    version = "1.6.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -191,6 +195,7 @@ class TimeCheck(TemplateCheck):
         # another spelling or form (`other_forms`) may be the one described too, so it
         # keeps the check from failing (Claude review on #323). Read over the rows with the
         # words before the party filter, as such an account is no party's.
+        forms: set[str] = set()
         if by_text and found:
             forms = form_accounts(data, found, party_ids)
             seen = {r.id for r in unplaced}
@@ -313,10 +318,14 @@ class TimeCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             if outside and unplaced:
-                lines.append(
-                    f"{len(unplaced)} messages with the words name no sender or no receiver, or"
-                    " a spelling of a party's number the checks do not read as the same number,"
-                    f" so one may be the message described: {', '.join(r.id for r in unplaced)}"
+                noun = "message" if by_text else "call"
+                lines += why_unplaced(
+                    data,
+                    unplaced,
+                    forms,
+                    "messages with the words" if by_text else "calls",
+                    f"one may be the {noun} described",
+                    "name no sender or no receiver" if by_text else "name only one side",
                 )
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))
@@ -441,8 +450,8 @@ class TimeCheck(TemplateCheck):
                 CheckOutcome.INCONCLUSIVE,
                 [
                     owner_note,
-                    "A call that names one phone line twice, in two spellings, lost a side, so "
-                    "it may be the claim's call: "
+                    "A call that may name one phone line twice, in two spellings, does not show "
+                    "who else was on it, so it may be the claim's call: "
                     + "; ".join(
                         f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in doubled
                     ),

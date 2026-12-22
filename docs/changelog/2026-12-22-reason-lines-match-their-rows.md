@@ -1,0 +1,23 @@
+## 2026-12-22: the lines that explain a held claim say only what their rows show (#372)
+- Changed: wording only, in the check details a reader sees on the claim page and in the report.
+  No verdict was wrong. The fidelity check found lines that said something the rows they cite do
+  not show, some since #323 and some older. Now: (1) the line on another spelling of a number
+  names only the numbers on the rows it cites, not every look-alike number on the phone; (2) only
+  rows that store no account on a side are said to name no sender, receiver or other side, and
+  rows held for another reason (another spelling, or one phone line that may be named twice) are
+  listed with that reason; (3) time checks about calls say calls, not "messages with the words";
+  (4) an absence no longer says that a row between the two parties, held because it does not say
+  its service, kind or caller, could not be tied to them; (5) the sender and caller lines on a row
+  that may name one line twice say so and name the spellings; (6) held rows with no recorded
+  sender or no usable time in a count are now named.
+- Where: PR #372
+- Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every
+  number and count in it against the rows it cites, on random logs (6 seeds in the suite; 200 more
+  seeds run once, 0 wrong lines). It fails on main d3821161. Replay of 663 development claims
+  against main: every result, verdict, basis, rule, search note and cited record the same; the
+  text changed on 14 claims. `make eval` numbers unchanged.
+- Open: a line that lists more than ten rows still names the first ten and counts the rest, where
+  it did before. Reports already exported keep the old wording and the old check versions.
+- Affects: capabilities (explanation text)
+- Status doc: pending: in the check versions, count 1.6.1, absence 1.3.1, sender 1.4.1, time 1.6.1,
+  weekday 1.2.1 and caller 1.1.1 (wording of the lines about held rows only)

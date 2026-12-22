@@ -14,14 +14,15 @@ from core.audit.checks._common import (
     _sides,
     _ts,
     calls_with_no_side,
-    fmt_key,
     in_window,
     local_str,
     may_be_same_line,
+    names_on,
     other_form_rows,
     parties,
     phone_side,
     sentences,
+    side_forms,
     window_str,
     zone_notes,
 )
@@ -61,7 +62,10 @@ class CallerCheck(TemplateCheck):
     # holds it open (`other_form_rows`); no two spellings are read as one party's. A call that
     # may name one line twice, in two spellings, holds it open and is named (`_sides`; Claude
     # duet on 8262f6d, overseer on 60b09be).
-    version = "1.1.0"
+    # 1.1.1: wording only: the line on another spelling of a number names the spellings on
+    # its calls, those of a call that may name one line twice too
+    # (fidelity check, 2026-12-22).
+    version = "1.1.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -228,9 +232,10 @@ class CallerCheck(TemplateCheck):
             unread += twice[:SIDELESS_SHOWN]
             more = f" and {len(twice) - SIDELESS_SHOWN} more" if len(twice) > SIDELESS_SHOWN else ""
             lines.append(
-                f"{len(twice)} calls in the window or with no usable time name one phone line "
-                "twice, in two spellings, so who was on them is not known and any of them may be "
-                f"this call or one placed the other way: {', '.join(twice[:SIDELESS_SHOWN])}{more}"
+                f"{len(twice)} calls in the window or with no usable time may name one phone "
+                "line twice, in two spellings, so who was on them is not known and any of them "
+                "may be this call or one placed the other way: "
+                f"{', '.join(twice[:SIDELESS_SHOWN])}{more}"
             )
         if own_only:
             unread += own_only[:SIDELESS_SHOWN]
@@ -280,17 +285,11 @@ class CallerCheck(TemplateCheck):
         held_forms = [r.id for r in held]
         if held_forms:
             unread += held_forms
-            named = sorted(
-                {
-                    fmt_key(data.accounts[x].key)
-                    for r in held
-                    for x in r.accounts - ids[0] - ids[1]
-                    if x in data.accounts
-                }
-            )
+            spelled = side_forms(data, (a.keys, b.keys), (ids[0], ids[1]))
+            named = names_on(data, held, spelled[0] | spelled[1])
             lines.append(
                 f"{len(held_forms)} calls in the window or with no usable time name "
-                f"{', '.join(named)}, which may write a party's phone number in a form the "
+                f"{named}, which may write a party's phone number in a form the "
                 "checks do not read as the same number (seven digits, another country's "
                 "prefix, or a chat app), so any of them may be this call or one placed the "
                 f"other way: {', '.join(held_forms)}"

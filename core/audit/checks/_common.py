@@ -554,6 +554,13 @@ def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]])
     return set().union(*(other_forms(data, x.keys) for x in found)) - every if found else set()
 
 
+def side_forms(
+    data: CaseData, sides: tuple[set[Key], set[Key]], side_ids: tuple[set[str], set[str]]
+) -> tuple[set[str], set[str]]:
+    """The accounts `other_forms` finds for each of two sides, less that side's own."""
+    return (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+
+
 def other_form_rows(
     data: CaseData,
     sides: tuple[set[Key], set[Key]],
@@ -573,7 +580,7 @@ def other_form_rows(
     as the parties' own rows are: `channel_ok`, or `channel_maybe` (a message that may be on the
     service named), since such a row holds them open too. Returns them and the line that says
     so ("" when none). Rows in `skip` are left out."""
-    forms = (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+    forms = side_forms(data, sides, side_ids)
     every = forms[0] | forms[1]
     if not every:
         return [], ""
@@ -600,13 +607,54 @@ def other_form_rows(
     ]
     if not found:
         return [], ""
-    named = sorted(fmt_key(data.accounts[x].key) for x in every if x in data.accounts)
     return found, (
-        f"{len(found)} rows name {', '.join(named)}, which may write a party's phone number in "
-        "a form the checks do not read as the same number (seven digits, another country's "
-        "prefix, or a chat app), so they may be contact between the two: "
+        f"{len(found)} rows name {names_on(data, found, every)}, which may write a party's phone"
+        " number in a form the checks do not read as the same number (seven digits, another"
+        " country's prefix, or a chat app), so they may be contact between the two: "
         + ", ".join(r.id for r in found)
     )
+
+
+def names_on(data: CaseData, rows: Iterable[Row], among: set[str]) -> str:
+    """The accounts of `among` that are on these rows, named as the case stores them. A line
+    about rows names only what is on them: a big phone holds many look-alike numbers that no
+    row in the window is on (fidelity check, 2026-12-22)."""
+    on = set().union(*(r.accounts | set(r.same_line) for r in rows)) & among
+    return ", ".join(sorted({fmt_key(data.accounts[x].key) for x in on if x in data.accounts}))
+
+
+def names_line_twice(row: Row) -> bool:
+    """True for a row read with no side because both its accounts may be one phone line in two
+    spellings (`_sides`): the source did store both, so no line says it names no sender."""
+    return row.sender is None and bool(row.same_line)
+
+
+def why_unplaced(
+    data: CaseData, rows: list[Row], forms: set[str], what: str, so: str, lacks: str
+) -> list[str]:
+    """Why rows that may be the claim's could not be tied to its sides, one line for each reason
+    that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
+    that do not; a row may name one line twice; a row is on an account of `forms`, which may
+    write a party's number in another spelling."""
+    twice = [r for r in rows if names_line_twice(r)]
+    lacking = [r for r in rows if incomplete(r) and not names_line_twice(r)]
+    spelled = [r for r in rows if not incomplete(r)]
+    ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
+    out = []
+    if lacking:
+        out.append(f"{len(lacking)} {what} {lacks}, so {so}: {ids['l']}")
+    if twice:
+        out.append(
+            f"{len(twice)} {what} may name one phone line twice, in two spellings, so who was on "
+            f"them is not known and {so}: {ids['t']}"
+        )
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, forms)}, which may write a "
+            "party's phone number in a spelling the checks do not read as the same number, so "
+            f"{so}: {', '.join(r.id for r in spelled)}"
+        )
+    return out
 
 
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
