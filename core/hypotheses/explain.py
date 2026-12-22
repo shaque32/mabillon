@@ -58,7 +58,9 @@ from core.contracts import Assumption, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
 
-VERSION = "1.1.0"
+# 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
+# (`_sides`, import check 2026-12-16 F1)
+VERSION = "1.2.0"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
