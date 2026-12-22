@@ -67,7 +67,8 @@ from core.identity.links import cite
 # summary states as many records as the list under it holds
 # 1.2.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's services
 # apart (`checks/_common.py`)
-VERSION = "1.2.2"
+# 1.2.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`)
+VERSION = "1.2.3"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 

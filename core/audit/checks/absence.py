@@ -75,7 +75,8 @@ class AbsenceCheck(TemplateCheck):
     # placed it (`_side_borne_out`).
     # 1.4.0: a call not shown answered leaves "no contact" open; it still ends "no calls"
     # (`_unanswered`; overseer, 2026-12-22).
-    version = "1.4.0"
+    # 1.4.1: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.4.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

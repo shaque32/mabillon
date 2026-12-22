@@ -35,7 +35,8 @@ class SameAccountCheck(TemplateCheck):
     # service and on one holding several ("Native Messages"), as `resolve_handle` reads it from
     # contracts 0.10.0, and keys on two such apps are never told apart as different accounts
     # (Grok review on #289)
-    version = "1.0.2"
+    # 1.0.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.0.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels

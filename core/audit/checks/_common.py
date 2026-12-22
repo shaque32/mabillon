@@ -75,6 +75,13 @@ _NEVER_PHONE_SERVICE_APPS = frozenset(
     }
 )  # fmt: skip
 
+# Microsoft documents "8:" as the mark before a user's id ("8:orgid:", "8:acs:"), "4:" before a
+# phone number (learn.microsoft.com/azure/communication-services/concepts/identifiers). So
+# "8:live:.cid.1a2b" is the Skype id "live:.cid.1a2b" with that mark: one store of a phone writes
+# the id with it and another without. Read off "live:" ids on Skype alone, where it can only be
+# the mark.
+_SKYPE_USER_RE = re.compile(r"^8:(?=live:)")
+
 type Key = tuple[str, str]
 
 
@@ -87,6 +94,8 @@ def norm_identifier(ns: str, identifier: str) -> str:
     ident = unicodedata.normalize("NFC", identifier.strip())
     if ns == "tel":
         return re.sub(r"[\s().\-]", "", ident)
+    if ns == "skype":
+        return _SKYPE_USER_RE.sub("", ident)
     return ident.lower() if ns in {"instagram", "email"} else ident
 
 
@@ -849,11 +858,17 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
         # service or one holding several ("Native Messages") (CodeRabbit on #289)
         ns_wanted |= {namespace(a) for a in _MIXED_PHONE_APPS}
 
+    shown: set[Key] = set()
+
     def take(acc: Account, how: str, rid: str) -> None:
         if acc.is_owner or (ns_wanted is not None and namespace(acc.app) not in ns_wanted):
             return
-        if acc.key not in out.keys:
-            out.notes.append(f'"{handle}" -> {fmt_key(acc.key)} ({how})')
+        # a Skype id as each store wrote it ("8:live:..." and "live:..."): read as one id, shown
+        # as two spellings
+        k = acc.key if acc.key[0] != "skype" else ("skype", acc.identifier.strip())
+        if k not in shown:
+            shown.add(k)
+            out.notes.append(f'"{handle}" -> {fmt_key(k)} ({how})')
         out.keys.add(acc.key)
         out.record_ids.append(rid)
 

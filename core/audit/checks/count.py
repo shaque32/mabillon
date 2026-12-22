@@ -236,7 +236,8 @@ class CountCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.6.3: a call whose stored direction does not bear out its stored sides does not say who
     # placed it (`_side_borne_out`).
-    version = "1.6.3"
+    # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.6.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

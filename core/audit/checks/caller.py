@@ -82,7 +82,8 @@ class CallerCheck(TemplateCheck):
     # the others.
     # 1.2.1: a call with a number nobody is linked to, which the claimed caller may have placed,
     # holds a fail open.
-    version = "1.2.1"
+    # 1.2.2: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.2.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]

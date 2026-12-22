@@ -95,7 +95,8 @@ class SenderCheck(TemplateCheck):
     # (fidelity check, 2026-12-22).
     # 1.4.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
-    version = "1.4.2"
+    # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.4.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)

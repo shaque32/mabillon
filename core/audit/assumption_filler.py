@@ -317,7 +317,9 @@ MAX_PROPOSALS = 8
 #      no account in the case, is read when the whole sentence is one of a closed list of
 #      plain forms (`saved_contact.py`): one contact row for each. Identity claims only, so no
 #      check supports one alone.
-FILLER_VERSION = "33"
+#  34: a display name on one Skype id written with and without Skype's own "8:" before it is
+#      one account (`checks/_common.norm_identifier`), so a caller row is made for it.
+FILLER_VERSION = "34"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
