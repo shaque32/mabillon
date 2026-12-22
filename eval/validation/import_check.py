@@ -588,8 +588,6 @@ def held_twice_problems(
             why = "the two texts differ"
         elif wc["app"] != wk["app"]:
             why = "the two apps differ"
-        elif wc["service"] != wk["service"]:
-            why = "the two do not state the same service"
         elif rules.NOT_CHECKED in (wc["party"], wk["party"], wc["direction"], wk["direction"]):
             why = "a sender, recipient or direction cannot be worked out"
         elif _copy_sides(wc) != _copy_sides(wk):
@@ -599,6 +597,8 @@ def held_twice_problems(
             # owner (file order can let the rules name it for one side only): the one stored
             # for the message kept must suit both
             why = "the two directions differ"
+        elif rules.service_said(c) != rules.service_said(k):
+            why = "the two do not say the same about their service"
         elif _attachment_names(c) != _attachment_names(k):
             why = "the attachments differ"
         elif rules.record_state(c) != rules.record_state(k):

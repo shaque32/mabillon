@@ -64,8 +64,8 @@ entities are ever read). Field names are matched case-insensitively.
 | Model type | Imported as | Fields read |
 |---|---|---|
 | `Chat` | thread + its messages (`Messages`, or any other field holding message models: none is left unread) | `Source` (app), `Id` (thread key), `Name` (title), `Participants` |
-| `InstantMessage` (in a chat, or on its own) | `messages`, `message_recipients`, `attachments` | `Source`, `From`, `To`, `Body`, `TimeStamp`, `Direction`, `Folder`, `Status`, `Type` (the message service only, below), `Attachments` |
-| `SMS`, `MMS` | `messages` in one thread per counterpart | `Source` (else `SMS`), `Parties` with `Role` From/To, `Folder` (Inbox, Sent), `Status`, `Body`, `TimeStamp`, `Type` (the message service only), `Attachments` |
+| `InstantMessage` (in a chat, or on its own) | `messages`, `message_recipients`, `attachments` | `Source`, `From`, `To`, `Body`, `TimeStamp`, `Direction`, `Folder`, `Status`, `Type` and `MessageType` (the message service only, below), `Attachments` |
+| `SMS`, `MMS` | `messages` in one thread per counterpart | `Source` (else `SMS`), `Parties` with `Role` From/To, `Folder` (Inbox, Sent), `Status`, `Body`, `TimeStamp`, `Type` and `MessageType` (the message service only), `Attachments` |
 | `Call` | `calls` | `Source` (else `unknown`), `Type` (Incoming, Outgoing, Missed), `Direction`, `Status` (an incoming call whose `Type` or `Status` is Missed, Rejected, Declined or NotEstablished... is missed: Reader 7.48 writes these as Direction Incoming), `TimeStamp`, `Duration` (`[d.]hh:mm:ss[.fff]` or seconds; fractions dropped), `VideoCall` (the call's kind, below), `Parties` with `Role` |
 | `Contact` | `contacts`, one row per entry | `Name`, `Entries` (each entry's `Value`) |
 | `UserAccount` | the phone's own `accounts` | `Source`, `Username` (else the first entry), `Name` |
@@ -80,19 +80,22 @@ are listed with their counts; any other type is listed for review as not recogni
 and `call_kinds`, with the value as written, only when a field of the record itself states it. The
 model's type (`SMS`, `MMS`), the app, the source and the record's shape are never read for one.
 
-- A message whose `Type` is `IMessage`, `Sms`, `Mms` or `RCS` (in any case or spacing) went by
-  that service. `AppMessage` (a chat app's) states none. Any other `Type` on the phone's own
-  messaging is stored as none and listed (`service_not_read`, attention).
-- A call is a voicemail when its `Type` or `Status` is `Voicemail` and every other of
-  `Direction`, `Type` and `Status` is blank, `Unknown` or a word for a kind of call, as an Android
-  call log's voicemail rows read. Beside a direction, or a word saying how the call ended
-  (`Rejected`, `Answered`), no kind is stored: it may be a call sent to voicemail.
-- Else a call is video when `VideoCall` is True, voice when it is False, and either when its `Type`
-  or `Direction` says voice or video. `FaceTime`, `Cellular` and `VoIP` name a service or a network,
-  so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader writes it
-  on every such call (34 of 34 on the public iOS 15 phone). Fields that disagree store none and are
-  listed (`call_kind_columns_disagree`, attention), as is a value naming voice or video that is not
-  read (`call_kind_not_read`).
+- A message whose `Type` or `MessageType` is `IMessage`, `Sms`, `Mms` or `RCS` (in any case or
+  spacing) went by that service. `AppMessage` (a chat app's) states none.
+- A call is a voicemail when its `Direction`, `Type` or `Status` is `Voicemail` and the others are
+  blank, `Unknown` or a word for a kind of call, as an Android call log's voicemail rows read.
+  Beside a direction, or a word saying how the call ended (`Rejected`, `Answered`), no kind is
+  stored: it may be a call sent to voicemail.
+- Else a call is video when `VideoCall` is True or one of those three says video, and voice when
+  `VideoCall` is False or one says voice. `FaceTime`, `Cellular` and `VoIP` name a service or a
+  network, so they state no kind. `VideoCall` False on an `Unspecified App Call` states none: Reader
+  writes it on every such call (34 of 34 on the public iOS 15 phone).
+- Any doubt stores nothing and lists the record (attention). Fields that disagree, one that names
+  another service or kind inside other words (`SMS/MMS` beside `IMessage`, `Missed Video Call` beside
+  `VideoCall` False), and one written twice are `service_columns_disagree` or
+  `call_kind_columns_disagree`. A value naming a service or kind only inside other words (`Visual
+  Voicemail`), and any other `Type` on the phone's own messaging, is `service_not_read` or
+  `call_kind_not_read`.
 - No row means the package did not say. An Android phone's own calls carry no `VideoCall`, so they
   have no kind. `Sms` is stored as SMS, but the checks count it toward a claim about SMS only as a
   maybe, as they do iLEAPP's `SMS`.
@@ -119,7 +122,7 @@ attachments (each by name, MIME type and the SHA-256 of its file; a message with
 that names no file and no name is never dropped), time within two seconds, and the same deleted state as written (an unknown state matches only an
 unknown one); neither may be forwarded, carry an embedded message, be carved or be decoded with
 less than high confidence, since the kept row would not show it; and the two must
-state the same message service, or both none. It is counted
+say the same about their message service, read or not. It is counted
 (`rows_skipped.held_twice`, attention, with the first locators) and every one is listed,
 uncapped, with the locator of the message kept (`ufdr.held_twice`). What reading it added to
 the counters (direction, deleted state, no text, attachment files), the flag counts and lists,

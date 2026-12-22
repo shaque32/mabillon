@@ -49,6 +49,7 @@ from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     MAX_LISTED,
     PHONE_TEXT_APPS,
+    REPEATED,
     Cell,
     Coverage,
     DateOrder,
@@ -69,7 +70,6 @@ from core.ingest.cellebrite_common import (
     norm,
     parse_time,
     party_key,
-    read_service,
     settle_owner_directions,
     stash_owner_pending,
 )
@@ -251,6 +251,7 @@ class _Model:
     fields: dict[str, str] = field(default_factory=dict)  # lowercased name -> first value
     field_names: list[str] = field(default_factory=list)  # names as written, in order
     duplicates: list[str] = field(default_factory=list)  # a field name given twice
+    repeated: set[str] = field(default_factory=set)  # lowercased names given two values
     one: dict[str, _Model] = field(default_factory=dict)  # modelField
     many: dict[str, list[_Model]] = field(default_factory=dict)  # multiModelField
     multi_values: dict[str, list[str]] = field(default_factory=dict)  # multiField
@@ -286,10 +287,12 @@ def _model(el: _El) -> _Model:
         key = name.lower()
         if ch.tag == "field":
             m.field_names.append(name)
+            values = [v for v in ch.children if v.tag == "value"]
             if key in m.fields:
                 m.duplicates.append(name)
+                if values:
+                    m.repeated.add(key)
                 continue
-            values = [v for v in ch.children if v.tag == "value"]
             if values:
                 m.fields[key] = values[0].joined()
         elif ch.tag == "multiField":
@@ -1344,7 +1347,7 @@ class _Copy:
     # copies are compared on it instead of the stored sides (Claude review on #325)
     written: tuple[object, ...] | None = None
     others: frozenset[str] = frozenset()  # a top-level SMS's role-less parties (copy_others)
-    service: str | None = None  # the message service it states (MessageService)
+    service: tuple[str, ...] = ()  # what it says about its service (_service_said)
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
@@ -1355,8 +1358,8 @@ class _Copy:
             self.others == o.others  # role-less parties differ: listed at most, never dropped
             and not (self.marked or o.marked)
             and self.state == o.state
-            # one that states another service, or states one where the other states none, is
-            # listed, never dropped: the kept row would not show it (Claude review on #364)
+            # one that says anything else about its service, read or not, is listed, never
+            # dropped: the kept row would not show it (Claude review on #364)
             and self.service == o.service
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
@@ -1431,6 +1434,23 @@ class _Ident:
     kind: str  # its Type, else the model type, lower case
     state: str | None  # deleted state as written
     marked: bool  # see _Copy.marked
+    service: tuple[str, ...] = ()  # what it says about its service (_service_said)
+
+
+# The fields read for a message's service and for a call's kind
+_SERVICE_NAMES = ("type", "messagetype")
+_CALL_KIND_NAMES = ("direction", "type", "status", "videocall")
+
+
+def _repeated(m: _Model, names: tuple[str, ...]) -> str | None:
+    return "yes" if m.repeated & set(names) else None
+
+
+def _service_said(m: _Model) -> tuple[str, ...]:
+    """What a message says about its service, read or not: two copies that differ here do not
+    say the same (case, spaces, dashes and underscores set aside)."""
+    said = tuple(re.sub(r"[\s_\-]+", "", (m.text(n) or "").lower()) for n in _SERVICE_NAMES)
+    return (*said, _repeated(m, _SERVICE_NAMES) or "")
 
 
 def _kind(m: _Model) -> str:
@@ -1920,7 +1940,6 @@ class _RecordMapper:
         for a in w.attachments[a0:]:
             mime, sha = w.att_meta.get(str(a[0]), (None, None))
             atts.setdefault(str(a[3]), []).append((str(a[4]), mime, sha))
-        services = {mid: service for mid, service, _raw in w.message_services[s0:]}
         drop: set[str] = set()
         for t in w.messages[m0:]:
             mid, loc, tid, direction = str(t[0]), str(t[2]), str(t[3]), str(t[5])
@@ -1946,7 +1965,7 @@ class _RecordMapper:
                     self._copy_party(sig[0]) if sig[0] else None,
                     frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
                 others=others,
-                service=services.get(mid),
+                service=meta.service,
             )  # fmt: skip
             self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
@@ -2180,6 +2199,8 @@ class _RecordMapper:
             "status": m.text("status"),
             "deleted": state,
             "service": m.text("type"),
+            "message_type": m.text("messagetype"),
+            REPEATED: _repeated(m, _SERVICE_NAMES),
         }
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
@@ -2230,7 +2251,9 @@ class _RecordMapper:
             or bool(m.models("embeddedinstantmessage"))
             or any(_recovery(m.attrs, m.text("carved", "iscarved")))
         )
-        self.msg_ident[locator] = _Ident(m.text("identifier"), kind, _deleted_state(m), marked)
+        self.msg_ident[locator] = _Ident(
+            m.text("identifier"), kind, _deleted_state(m), marked, _service_said(m)
+        )
 
     def sms_row(self, table: str, locator: str, m: _Model) -> _ModelRow:
         snap = self._begin_row(m)
@@ -2260,6 +2283,8 @@ class _RecordMapper:
             "status": m.text("status"),
             "deleted": state,
             "service": m.text("type"),
+            "message_type": m.text("messagetype"),
+            REPEATED: _repeated(m, _SERVICE_NAMES),
         }
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
@@ -2344,6 +2369,7 @@ class _RecordMapper:
             "status": m.text("status"),
             "deleted": state,
             "video_call": m.text("videocall"),
+            REPEATED: _repeated(m, _CALL_KIND_NAMES),
         }
         parties = {
             "from": senders,
@@ -2442,6 +2468,7 @@ def _content_key(m: _Model) -> bytes:
             # every field the call mapper reads a direction from (stated_call_direction)
             # or a kind from (stated_call_kind)
             (m.raw("direction"), m.raw("type"), m.raw("status"), m.raw("videocall")),
+            _repeated(m, _CALL_KIND_NAMES),
             parties,
             _unnamed_marks(m),
             _deleted_state(m),
@@ -2481,7 +2508,7 @@ def _content_key(m: _Model) -> bytes:
             m.raw(*TS_FIELDS),
             # every field the message mapper reads a direction from (stated_message_direction)
             (m.raw("direction"), m.raw("folder"), m.raw("status")),
-            read_service(m.text("type")),  # the service it states
+            _service_said(m),
             senders,
             to,
             others,

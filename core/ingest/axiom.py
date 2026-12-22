@@ -50,6 +50,9 @@ from core.ingest import forwarded, rows_digest, tested
 from core.ingest.cellebrite_common import (
     _OWNER_RE,
     HEADER_SCAN_ROWS,
+    KIND_FIELDS,
+    REPEATED,
+    SERVICE_FIELDS,
     Cell,
     Coverage,
     DateOrder,
@@ -778,6 +781,9 @@ class _Mapper:
                 tc.header_offsets[fn.written] = fn.offset
             elif fn.zone is not None:
                 tc.header_zone_names[fn.written] = fn.zone
+        self.repeated = {field_name(d).base for d in art.duplicates} | {
+            field_name(str(d["column"])).base for d in tc.duplicate_columns
+        }
         rows: dict[str, list[Row]] = {fn.written: [] for fn in ts_fields} or {"": []}
         self.copies = []
         n_copies = 0
@@ -860,6 +866,12 @@ class _Mapper:
         tc.date_order = eff.label
         return eff
 
+    def _repeated(self, aliases: dict[str, tuple[str, ...]], keys: tuple[str, ...]) -> str | None:
+        """ "yes" when the artifact writes a field of one of these keys twice: only the first of
+        two is kept, so what they say together is not known (cellebrite_common.REPEATED)."""
+        names = {a for k in keys for a in aliases.get(k, ())}
+        return "yes" if names & self.repeated else None
+
     def _row(
         self,
         artifact: str,
@@ -906,6 +918,7 @@ class _Mapper:
                 "message_type": get("message_type"),
                 "service": get("service"),
                 "message_service": get("message_service"),
+                REPEATED: self._repeated(_SMS_FIELDS, SERVICE_FIELDS),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
@@ -935,6 +948,7 @@ class _Mapper:
                 "kind": get("kind"),
                 "kind_type": get("kind_type"),
                 "video_call": get("video_call"),
+                REPEATED: self._repeated(_CALL_FIELDS, (*KIND_FIELDS, "video_call")),
             }
             raw = get("duration")
             if text(raw) is not None and _duration(raw) is None:

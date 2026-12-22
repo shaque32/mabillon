@@ -50,7 +50,7 @@ records of each kind go in the private sample (default 20). Nothing is added to 
    `+442079460958` and `2079460958` stay two numbers), time within two seconds, each attachment's
    name as the importer reads it (its Filename, else its file's name), MIME type and the SHA-256
    of its file read from the package, deleted state as written, no carving or less-than-high
-   decoding confidence, no Forwarded mark or embedded message, the same message service or none on both, and direction when both state one
+   decoding confidence, no Forwarded mark or embedded message, the same `Type` and `MessageType` on both, and direction when both state one
    (check "held_twice"). Each that does counts as imported once; one that does not, or that is
    not in the package or was imported after all, is a difference, so a run with no differences
    has checked every listed entry.

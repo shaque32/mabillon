@@ -85,6 +85,13 @@ def fields(m):
     return out
 
 
+def repeated(m):
+    """The simple fields (lower case) written with a value more than once on this model."""
+    seen = [(c.get("name") or "").lower() for c in m
+            if t(c) == "field" and c.find(NS + "value") is not None]  # fmt: skip
+    return sorted({n for n in seen if seen.count(n) > 1})
+
+
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelField (of one written twice, the last), and "one", the first model of its
@@ -127,6 +134,7 @@ def plain(m, locator, order, skip=()):
         "order": order,
         "attrs": dict(m.attrib),
         "fields": fields(m),
+        "repeated": repeated(m),
         "models": models(m, skip),
         "embedded": embedded(m),
     }

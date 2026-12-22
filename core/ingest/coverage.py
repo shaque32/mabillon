@@ -910,7 +910,7 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                     _t(
                         " was read only for the message's service or the kind of call: an earlier "
                         "column, "
-                        if d.get("field") == "type"
+                        if d.get("read_for") == "kind"
                         else " was not read: an earlier column, "
                     ),
                     _q(d.get("used")),

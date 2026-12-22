@@ -162,6 +162,9 @@ class _Frame:
     locator: str | None
     top: bool
     fields: dict[str, str] = field(default_factory=dict)  # lowercased name -> first value
+    repeated: set[str] = field(default_factory=set)  # lowercased names written twice
+    child: int = 0  # how many direct children have opened, and the last one a value came from
+    valued: int = 0
     parties: dict[str, list[tuple[str | None, str | None, str, bool]]] = field(default_factory=dict)
     # (named, path, file_id): a file_id is resolved through taggedFiles once the read ends
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
@@ -247,7 +250,8 @@ class MessageRec:
     # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
     # importer's _kind reads it)
     kind: str = ""
-    service: str | None = None  # the message service its Type states (package_service)
+    service: str | None = None  # the message service it states (package_service)
+    service_said: tuple[str, ...] = ()  # all it says about one, read or not
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -297,6 +301,7 @@ class CallRec:
     recipient_ident: str | None = None
     app: str | None = None  # its Source as written
     video: str | None = None  # its VideoCall as written
+    repeated: bool = False  # a field its kind is read from is written twice
 
 
 @dataclass
@@ -460,6 +465,7 @@ class Tally:
             return
 
         if frame is not None and depth == frame.depth + 1:  # a direct child of a model
+            frame.child += 1
             kind = self.kinds[frame.key]
             if local in ("field", "multiField", "modelField", "multiModelField") or "name" in attrs:
                 kind.fields[f"{attrs.get('name', '')} ({local})"] += 1
@@ -476,8 +482,12 @@ class Tally:
             kind = self.kinds[frame.key]
             kind.value_types[f"{fname}: {attrs.get('type', '')}"] += 1
             kind.value_attributes.update(attrs.keys())
-            if fname.lower() not in frame.fields and self._capture is None:
+            if fname.lower() in frame.fields:
+                if frame.valued != frame.child:  # not a second value of the field just read
+                    frame.repeated.add(fname.lower())
+            elif self._capture is None:
                 self._capture = (frame, fname, [])
+                frame.valued = frame.child
             return
         if (
             frame is not None
@@ -736,7 +746,16 @@ class Tally:
             kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
             .strip()
             .lower(),
-            service=package_service(_text(f.fields.get("type"))),
+            service=package_service(
+                _text(f.fields.get("type")),
+                _text(f.fields.get("messagetype")),
+                bool(f.repeated & {"type", "messagetype"}),
+            ),
+            service_said=(
+                _word(f.fields.get("type")),
+                _word(f.fields.get("messagetype")),
+                str(bool(f.repeated & {"type", "messagetype"})),
+            ),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)
@@ -812,6 +831,7 @@ class Tally:
             recipient_ident=to[0][0] if to else None,
             app=_text(f.fields.get("source")),
             video=_text(f.fields.get("videocall")),
+            repeated=bool(f.repeated & {"direction", "type", "status", "videocall"}),
         )
 
     # driving -------------------------------------------------------------
@@ -860,6 +880,7 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             _first_raw(f.fields, CALL_TS),
             _first_raw(f.fields, ("duration",)),
             tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status", "videocall")),
+            bool(f.repeated & {"direction", "type", "status", "videocall"}),
             # each side in the order written: the mapper takes the first party on each
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("from", [])),
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("to", [])),
@@ -1368,7 +1389,7 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and app == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x, k)
-        and x.service == k.service  # one that states a service the other does not is kept
+        and x.service_said == k.service_said  # one that says more about its service is kept
         # an app's own message number, or a match with no id on one side (by its words, as the
         # import's text key), holds only within one conversation (Claude review on #297)
         and (
@@ -1396,7 +1417,7 @@ def _said(x: MessageRec) -> tuple[object, ...]:
         x.body_written,
         x.ts_raw,
         x.meta_written,
-        x.service,
+        x.service_said,
         x.parties_written,
         x.state,
         x.att_written,
@@ -1574,42 +1595,56 @@ def sides_disagree(t: Tally, x: MessageRec) -> bool:
     return stated == "incoming" and owner == "yes" and not x.recipient_owner
 
 
-def package_service(kind: str | None) -> str | None:
-    """The message service a message's Type names: iMessage, SMS, MMS or RCS, however it is
-    spaced or cased; None for any other Type (AppMessage, a content kind) or none."""
-    word = re.sub(r"[\s_\-]+", "", kind or "").lower()
-    return word if word in ("imessage", "sms", "mms", "rcs") else None
+def _word(value: str | None) -> str:
+    """A value as compared for a service or a call kind: lower case, no spaces, dashes or
+    underscores."""
+    return re.sub(r"[\s_\-]+", "", value or "").lower()
+
+
+def package_service(kind: str | None, other: str | None = None, twice: bool = False) -> str | None:
+    """The message service a message's Type (or MessageType) names: iMessage, SMS, MMS or RCS,
+    however it is spaced or cased; None for any other value (AppMessage, a content kind) or
+    none, when the two fields between them name two, or when one is written twice."""
+    words = [_word(kind), _word(other)]
+    known = ("imessage", "sms", "mms", "rcs")
+    named = {s for s in known for w in words if s in w}
+    return named.pop() if len(named) == 1 and not twice and named & set(words) else None
 
 
 def package_call_kind(x: CallRec) -> str | None:
-    """What a call record says it was: a voicemail (its Type or Status says so and no column
-    names a direction or how the call ended), else a video call or not (VideoCall, or a Type or
-    Direction naming voice or video). None when nothing says, when the record says two things,
-    or when VideoCall False sits on a call the package ties to no app ('Unspecified App
-    Call')."""
+    """What a call record says it was: a voicemail (its Direction, Type or Status says so and
+    none says a direction or how the call ended), else a video call or not (VideoCall, or one of
+    the three naming voice or video). None when nothing says, when any of them names a second
+    kind, even inside other words, when a field is written twice, or when VideoCall False sits
+    on a call the package ties to no app ('Unspecified App Call')."""
     type_, status = x.answered
-    words = [re.sub(r"[\s_\-]+", "", v or "").lower() for v in (x.direction, type_, status)]
-    said = set()
-    for w in words[:2]:
+    words = [_word(v) for v in (x.direction, type_, status)]
+    video = _word(x.video)
+    stated = set()
+    for w in words:
         if w in ("video", "videocall", "facetimevideo"):
-            said.add("video")
+            stated.add("video")
         elif w in ("voice", "voicecall", "audio", "audiocall", "facetimeaudio"):
-            said.add("voice")
-    video = (x.video or "").strip().lower()
+            stated.add("voice")
+        elif w == "voicemail":
+            stated.add("voicemail")
     if video in ("true", "yes"):
-        said.add("video")
+        stated.add("video")
     elif video in ("false", "no") and (x.app or "").strip().lower() != "unspecified app call":
-        said.add("voice")
-    if said:  # words that also name the other kind say two things
-        for w in (*words[:2], re.sub(r"[\s_\-]+", "", video)):
-            rest = w.replace("voicemail", "")
-            said |= {"video"} if "video" in rest else set()
-            said |= {"voice"} if "voice" in rest or "audio" in rest else set()
-    if "voicemail" in words:
+        stated.add("voice")
+    if not stated or x.repeated:
+        return None
+    named = set(stated)
+    for w in (*words, video):
+        rest = w.replace("voicemail", "")
+        named |= {"voicemail"} if rest != w else set()
+        named |= {"video"} if "video" in rest else set()
+        named |= {"voice"} if "voice" in rest or "audio" in rest else set()
+    if "voicemail" in stated:
         # any other word (a direction, or how the call ended) says it was a call
         plain = all(w in _BESIDE_VOICEMAIL for w in words)
-        return "voicemail" if plain and "video" not in said else None
-    return said.pop() if len(said) == 1 else None
+        return "voicemail" if plain and "video" not in named else None
+    return named.pop() if len(named) == 1 else None
 
 
 _BESIDE_VOICEMAIL = frozenset(
