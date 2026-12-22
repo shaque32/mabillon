@@ -770,8 +770,8 @@ Closed without merging: #238 and #239 (the counsel review actor and counsel guid
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-22:
-#323 (phone number forms), #336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces); Dependabot #242. None
+#323 (phone number forms), #336 (LEAPP zone sources), #365 (affidavit reader, last line in capitals); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
