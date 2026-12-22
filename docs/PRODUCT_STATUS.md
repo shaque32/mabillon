@@ -774,7 +774,7 @@ Merged 2026-12-22: the v6 validation driver prints no claim across two pages and
 read in part, eval only, no status change (#363); status refresh (#366); a party's number in another spelling
 holds a check open and is never read as one, absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0,
 weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a one-word last line in capitals after an
-abbreviation stays in its paragraph (#365).
+abbreviation can stay in its paragraph (#365).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
@@ -864,8 +864,8 @@ PRs, never merged.
    single-letter initials), or after p.m. or another abbreviation below a full line, a layout
    estimate; the reader cannot tell a name from a heading, so a one-word heading not on its list
    joins the paragraph above there, and two or more words in capitals after an abbreviation, such
-   as "EASTERN TIME.", are still cut; after a line with no end punctuation, a capitals line that
-   ends a sentence joins as in govdoc-pdf/4, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
+   as "EASTERN TIME.", are still cut;
+   other line endings are read as in govdoc-pdf/4, #365); on OCR pages it cannot tell footnotes from body text; a scanned affidavit is refused
    unless Tesseract is installed by hand, and no installer ships it (#298). Assumption filler limits: a call length with a half, two parts or
    a bound ("more than a minute and a half") is read by code as a range of seconds (#153); an
    account the claim writes by a number in another format, a person's name or one account's
