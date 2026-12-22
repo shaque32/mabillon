@@ -17,7 +17,8 @@
   "Other explanations to check", the identity page and the weekday check quote a name or weekday as the
   message or claim writes it ("DFIR Two"), not in lower case; (10) "Someone else may ..." and "The
   conversation may have gone on another app" state as many records as they list: two statements
-  that each found 3 said 3 above a list of 6, and now say 6, a record both found counting once;
+  that each found 3 said 3 above a list of 6, and now say 6, a record both found counting once (records of
+  different pairs of people keep their own numbers, and the pairs are named);
   (11) the notes on what an import did not read agree with their counts ("so they have no
   direction", not "so them have"; "1 record is a group call", not "is group calls").
 - Where: PR #372

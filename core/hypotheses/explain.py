@@ -1033,14 +1033,25 @@ def _day_boundary(
 # ---------------------------------------------------------------- another app
 
 
+def _side_names(case: Case, a: Assumption) -> str:
+    """The parties of a statement, by name, or by account where it gives no person."""
+    out = []
+    for i, side in enumerate(parties(case.data, a.params)):
+        p = case.person(a.params.person_ids[i]) if i < len(a.params.person_ids) else None
+        out.append(cite(p.name) if p is not None else _account_label(case, side.keys))
+    return " and ".join(out)
+
+
 def _other_app(
     case: Case, assumptions: list[Assumption], keep_empty: bool = False
 ) -> Alternative | None:
     fits: list[Fit] = []
     used: list[str] = []
     tried: list[str] = []  # the statements searched, for keep_empty
-    # What was found inside each window, outside each set of apps: one sentence for each.
-    found: dict[tuple[str, str, str], list[_Found]] = {}
+    # What was found between each two people, inside each window and outside each set of apps:
+    # one sentence for each, so no sentence adds up records of different people.
+    found: dict[tuple[frozenset[frozenset[str]], str, str, str], list[_Found]] = {}
+    who: dict[frozenset[frozenset[str]], str] = {}
     for a in assumptions:
         p = a.params
         apps = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -1085,17 +1096,22 @@ def _other_app(
                     f"{_joined(apps)}.",
                 )
             )
-        found.setdefault((cite(window.raw), _joined(apps), elsewhere), []).append((pairs, []))
+        sides = frozenset(frozenset(s) for s in got[1])
+        who.setdefault(sides, _side_names(case, a))
+        found.setdefault((sides, cite(window.raw), _joined(apps), elsewhere), []).append(
+            (pairs, [])
+        )
     fits = _collapse(case, [p for fs in found.values() for pairs, _ in fs for p in pairs])
     if not fits and not (keep_empty and tried):
         return None
     sentences: list[tuple[int, str]] = []
-    for (raw, named, elsewhere), fs in found.items():
+    for (sides, raw, named, elsewhere), fs in found.items():
         n = _listed(case, fs)
+        people = "the same people" if len(who) == 1 else who[sides]
         sentences.append(
             (
                 n,
-                f"Inside {raw} the same people were in contact outside {named}: {n} record(s) on "
+                f"Inside {raw} {people} were in contact outside {named}: {n} record(s) on "
                 f"{elsewhere}.",
             )
         )

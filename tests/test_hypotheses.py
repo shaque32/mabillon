@@ -1637,6 +1637,44 @@ def test_other_app_counts_the_records_of_every_statement(conn):
     assert both.summary.count("record(s)") == 1
 
 
+def test_other_app_never_adds_two_pairs_of_people_together(conn):
+    """No contact with one person and none with another: each pair has its own count and is
+    named (Claude review of e2f1da7a on #372)."""
+    a = _asm(conn, "C14", "no_contact", channels=("WhatsApp",), device_ids=("dev:item1",))
+    owner = a.params.person_ids[0]
+    alone = explain._other_app(explain.load(conn), [a])
+    (own,) = conn.execute(
+        "SELECT id FROM accounts WHERE source_id = 'item1' AND identifier = '+12125550111'"
+    ).fetchone()
+    conn.execute(
+        "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier)"
+        " VALUES ('acct:test:third', 'item1', 'Test!0', 'dev:item1', 'Phone', '+12125550999')"
+    )
+    for n in range(alone.total):  # as many records with the third person, the hardest case
+        at = a.params.window.start_utc + timedelta(hours=1 + n)
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, app, from_account_id, to_account_id,"
+            " direction, ts_utc, ts_raw, duration_s) VALUES (?, 'item1', 'Test!1', 'Phone', ?,"
+            " 'acct:test:third', 'outgoing', ?, 'test', 30)",
+            (f"call:item1:third{n}", own, at.isoformat()),
+        )
+    third = a.model_copy(
+        update={
+            "id": "asm:third",
+            "params": a.params.model_copy(
+                update={"person_ids": (owner,), "account_ids": ("acct:test:third",)}
+            ),
+        }
+    )
+    alt = explain._other_app(explain.load(conn), [a, third])
+    n = alone.total
+    assert alt.total == 2 * n == _counted(alt)
+    first, second = re.findall(r"Inside .*?: \d+ record\(s\) on other apps or calls\.", alt.summary)
+    assert "the same people" not in alt.summary and first != second
+    assert f": {n} record(s)" in first and f": {n} record(s)" in second
+    assert "+12125550999" in second and "+12125550999" not in first
+
+
 @pytest.mark.parametrize("claim_id", [f"C{i:02}" for i in range(1, 21)])
 def test_every_summary_that_counts_records_counts_its_list(conn, claim_id):
     for kind, alt in alts_for(conn, claim_id).items():
