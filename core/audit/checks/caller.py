@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     calls_with_no_side,
     form_lines,
     in_window,
+    involves_all,
     local_str,
     may_be_same_line,
     other_form_rows,
@@ -283,12 +284,21 @@ class CallerCheck(TemplateCheck):
             or p.duration_s[0] <= r.duration_s <= p.duration_s[1]
         ]
         held_forms = [r.id for r in held]
+        # A call both sides are on was read above unless it is on another phone than the claim's:
+        # said so, or the verdict line would deny it (Claude review on #372).
+        elsewhere = [r for r in held if involves_all(r, ids)]
+        if elsewhere:
+            lines.append(
+                f"{len(elsewhere)} calls between them in the window or with no usable time are on "
+                "a phone the claim does not name, and the two numbers are written so like each "
+                f"other that the check does not rule them out: {', '.join(r.id for r in elsewhere)}"
+            )
         if held_forms:
             unread += held_forms
             spelled = side_forms(data, (a.keys, b.keys), (ids[0], ids[1]))
             lines += form_lines(
                 data,
-                held,
+                [r for r in held if not involves_all(r, ids)],
                 spelled[0] | spelled[1],
                 (ids[0], ids[1]),
                 "calls in the window or with no usable time",
@@ -325,8 +335,9 @@ class CallerCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             verdict = (
-                "No call between them in the window names both sides. Not found does not mean "
-                "it did not happen"
+                ("On the phone the claim names, no" if elsewhere else "No")
+                + " call between them in the window names both sides. Not found does not mean it"
+                " did not happen"
                 if only_sideless
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"

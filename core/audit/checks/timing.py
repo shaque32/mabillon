@@ -484,8 +484,9 @@ class TimeCheck(TemplateCheck):
                 CheckOutcome.INCONCLUSIVE,
                 [
                     owner_note,
-                    "A call on a spelling of a party's number the checks do not read as the same "
-                    "number may be the claim's call: "
+                    "A call on a party's number in a spelling the checks do not read as the same "
+                    "number, or on a number written so like it that they do not rule it out, may "
+                    "be the claim's call: "
                     + "; ".join(
                         f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held_forms
                     ),

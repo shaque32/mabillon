@@ -11,9 +11,10 @@
   that may name one line twice say so and name the spellings; (6) held rows with no recorded
   sender or no usable time in a count are now named; (7) a message stored as SMS or MMS is no
   longer said not to state its service, nor a call whose caller is stored not to state it; (8) a
-  party's own number is never listed as another spelling the checks cannot read, and a call
-  between two look-alike numbers is said to be between them; (9) "Other
-  explanations to check", the identity page and the weekday check quote a name or weekday as the
+  party's own number is never listed as another spelling the checks cannot read: rows held only
+  because the two parties' numbers end alike get their own line, and the caller check says when
+  such a call is on a phone the claim does not name; (9)
+  "Other explanations to check", the identity page and the weekday check quote a name or weekday as the
   message or claim writes it ("DFIR Two"), not in lower case.
 - Where: PR #372
 - Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every

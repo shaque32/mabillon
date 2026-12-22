@@ -13,11 +13,13 @@ import sqlite3
 import time
 import unicodedata
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime as D
 from typing import Any
 
 import pytest
 
+from core.audit.checks._common import form_lines, messages_for_accounts
 from core.contracts import CheckOutcome, CheckResult
 from core.db import apply_schema, connect
 from core.hypotheses import explain
@@ -218,12 +220,13 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
             read["no kind"] += 1
             assert not any(rows[i]["kind"] for i in ids), line
         assert "which side placed" not in line, line
-        if "one party's own number" in line:
+        if "are on a party's own number (" in line:
             read["own number"] += 1
-            assert all(rows[i]["from"] | rows[i]["to"] != {OWN, LINKED} for i in ids), line
-        if "are between the two parties themselves" in line:
-            read["between, held"] += 1
-            assert all(rows[i]["from"] | rows[i]["to"] == {OWN, LINKED} for i in ids), line
+            said = {a for a, shown in named.items() if shown in line}
+            assert said <= {OWN, LINKED}, line
+            assert all(said & (rows[i]["from"] | rows[i]["to"]) for i in ids), line
+            assert said <= set().union(*(rows[i]["from"] | rows[i]["to"] for i in ids)), line
+            assert "may be contact between" not in line, line
         if "between them in the window" in line:
             assert all(rows[i]["ts"] and rows[i]["ts"] == IN for i in ids), line
         if "could not be placed in the window or tied to both parties" in line:
@@ -363,7 +366,7 @@ def test_a_party_s_own_number_is_never_named_as_a_spelling_the_checks_cannot_rea
     # a row held on Y's own number alone, beside someone else, says that is why
     d = results(case([held("m", "m:1", LINKED, OTHER)], "+16175550102"))["absence"].detail
     assert "which may write" not in d, d
-    assert "1 rows name native messages +19195550102, one party's own number" in d, d
+    assert "1 rows are on a party's own number (native messages +19195550102), and" in d, d
 
 
 def test_a_message_stored_as_sms_is_not_said_to_have_no_service() -> None:
@@ -455,14 +458,55 @@ def test_a_long_message_is_quoted_in_one_pass() -> None:
     assert time.perf_counter() - began < 5
 
 
-def test_a_call_between_two_look_alike_numbers_is_said_to_be_between_them() -> None:
-    # A video call from Y is no voice call; the look-alike numbers hold it open all the same.
-    conn = case([held("c", "c:1", LINKED, OWN, call_kind="video")], "+16175550102")
-    got = results(conn)
-    for name in ("absence of voice calls", "count of voice calls"):
+def test_a_call_between_two_look_alike_numbers_is_not_said_to_be_only_maybe_one() -> None:
+    # A video call from Y is no voice call; the look-alike numbers hold the absence open all the
+    # same. One that stores only Y is read as the owner's call: the count sets it aside.
+    for to, names in ((OWN, ("absence", "count")), (None, ("absence",))):
+        conn = case([held("c", "c:1", LINKED, to, call_kind="video")], "+16175550102")
+        got = results(conn)
+        for name in ("absence", "count"):
+            d = got[f"{name} of voice calls"].detail
+            assert "may be contact between the two" not in d, (name, d)
+            assert ("1 rows are on a party's own number" in d) == (name in names), (name, d)
+
+
+def test_rows_on_each_party_s_own_number_are_not_said_to_be_on_one_party_s() -> None:
+    rows = [held("m", "m:1", LINKED, OTHER), held("m", "m:2", OTHER, OWN)]
+    d = results(case(rows, "+16175550102"))["absence"].detail
+    assert "(native messages +16175550102, native messages +19195550102), and the two" in d, d
+
+
+def test_a_message_that_lacks_a_side_and_is_on_a_look_alike_says_both() -> None:
+    rows = [held("m", "m:1", PLAIN, None, body=WORDS),
+            held("m", "m:2", LINKED, OWN, body=WORDS) | {"ts": OUT}]  # fmt: skip
+    got = results(case(rows))
+    for name in ("time", "weekday"):
         d = got[name].detail
-        assert "1 rows are between the two parties themselves" in d and "c:1" in d, (name, d)
-        assert "may be contact between the two" not in d, (name, d)
+        assert "1 messages with the words name no sender or no receiver" in d, (name, d)
+        assert "1 messages with the words name native messages 9195550102, which may" in d, d
+
+
+def test_a_call_on_another_phone_is_not_denied_by_the_caller_check() -> None:
+    conn = case([held("c", "c:1", LINKED, OWN)], "+16175550102")
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p2', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
+    )
+    conn.execute("UPDATE calls SET device_id = 'dev:p2' WHERE id = 'c:1'")
+    d = results(conn)["caller"].detail
+    assert "1 calls between them" in d and "on a phone the claim does not name" in d, d
+    assert "On the phone the claim names, no call between them in the window names" in d, d
+
+
+def test_many_look_alike_rows_are_read_in_one_pass() -> None:
+    # 12,000 rows took 14 s when every row was looked up in a list (Claude review on #372).
+    data = explain.load(case([])).data
+    row = next(r for r in messages_for_accounts(data, {LINKED}))
+    many = [replace(row, id=f"m:{i}", sender=PLAIN) for i in range(20_000)]
+    many += [replace(row, id=f"n:{i}") for i in range(20_000)]
+    began = time.perf_counter()
+    said = form_lines(data, many, {PLAIN, LINKED}, ({OWN}, {LINKED}), "rows", "they may be")
+    assert [x.split()[0] for x in said] == ["20000", "20000"]
+    assert time.perf_counter() - began < 5
 
 
 def test_a_service_line_names_only_services_the_message_may_have_gone_by() -> None:

@@ -620,15 +620,13 @@ def form_lines(
 ) -> list[str]:
     """What to say of rows held because they are on an account of `forms`. A party's own number
     is never named as another spelling the checks cannot read: two parties whose numbers end in
-    the same digits are in each other's forms, and a row held on that alone gets its own line:
-    one between the two themselves, which the check read and did not take as the contact the
-    claim names (a call of another kind, say), is never said to be only maybe between them
-    (Claude review on #372)."""
+    the same digits are in each other's forms. A row held on that alone, whoever else is on it,
+    gets its own line, which says only that (Claude review on #372)."""
     own = side_ids[0] | side_ids[1]
     other = forms - own
     spelled = [r for r in rows if (r.accounts | set(r.same_line)) & other]
-    between = [r for r in rows if r not in spelled and involves_all(r, list(side_ids))]
-    alike = [r for r in rows if r not in spelled and r not in between]
+    seen = {r.id for r in spelled}
+    alike = [r for r in rows if r.id not in seen]
     out = []
     if spelled:
         out.append(
@@ -639,15 +637,9 @@ def form_lines(
         )
     if alike:
         out.append(
-            f"{len(alike)} {what} name {names_on(data, alike, forms)}, one party's own number, "
-            f"which is written so like the other party's that {so}: "
-            + ", ".join(r.id for r in alike)
-        )
-    if between:
-        out.append(
-            f"{len(between)} {what} are between the two parties themselves and are not read as the "
-            "contact the claim names; the two numbers are written so like each other that they "
-            f"are held open too: {', '.join(r.id for r in between)}"
+            f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
+            "and the two parties' numbers are written so like each other that the checks do not "
+            f"rule them out: {', '.join(r.id for r in alike)}"
         )
     return out
 
@@ -701,10 +693,11 @@ def why_unplaced(
     """Why rows that may be the claim's could not be tied to its sides, one line for each reason
     that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
     that do not; a row may name one line twice; a row is on an account of `forms`, which may
-    write a party's number in another spelling."""
+    write a party's number in another spelling. A row that lacks a side and is on such an
+    account is in both lines (Claude review on #372)."""
     twice = [r for r in rows if names_line_twice(r)]
     lacking = [r for r in rows if incomplete(r) and not names_line_twice(r)]
-    spelled = [r for r in rows if not incomplete(r)]
+    spelled = [r for r in rows if not incomplete(r) or (r.accounts & forms)]
     ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
     out = []
     if lacking:

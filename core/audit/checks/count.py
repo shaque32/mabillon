@@ -684,9 +684,11 @@ class CountCheck(TemplateCheck):
             sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
             p.window,
             messages=False,
-            skip=[r.id for r in rows],  # a row already read as between the two is counted
+            # a row already read as between the two is counted, or is a call the claim does not
+            # mean: one read as the phone owner's is never held here
+            skip=[*(r.id for r in rows), *owner_rows],
         )
-        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced} | owner_rows]
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
         if forms_line:
             notes = [*notes, forms_line]
         # A call that names neither side (an Android voicemail row) may be one of theirs: it
