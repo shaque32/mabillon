@@ -16,7 +16,7 @@ import pytest
 
 from core import pipeline
 from core.bundle import export
-from core.bundle.verify import FAIL, verify_data
+from core.bundle.verify import FAIL, NOT_BOUND, NOTE, verify_data
 from core.contracts import Assumption, CheckResult, ClaimType, DocKind
 from core.db import apply_schema, connect
 from core.ingest import rows_digest
@@ -193,3 +193,31 @@ def test_a_changed_hash_of_a_left_out_side_row_fails(bundles, table, change):
         # a line left with no hash is no line a scoped bundle writes
         caught = ("import rows: source ios: its " + table, "scope: ")
         assert any(f.startswith(caught) for f in fails), parts
+
+
+def test_a_model_run_no_audited_row_names_is_noted_with_its_start_time(case, tmp_path):  # noqa: ANN001
+    """The default bundle leaves out the assumption filler's calls, so nothing binds when that run
+    started. Verify passes an edit of it, and says so (found on the public phones, 2026-12-22)."""
+    conn = connect(tmp_path / "copy.db")
+    case.backup(conn)
+    run = conn.execute("SELECT id FROM pipeline_runs ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+    conn.execute(
+        "INSERT INTO model_runs (id, pipeline_run_id, purpose, model_name, model_sha256,"
+        " prompt_version, params_json, started_at_utc) VALUES"
+        " ('mr:assumptions:test', ?, 'assumptions', 'test', 'test', 'test', '{}',"
+        " '2026-12-22T09:41:11.939473Z')",
+        (run,),
+    )
+    conn.commit()
+    data = _export(conn, tmp_path, "default.zip").read_bytes()
+    conn.close()
+    name = f"{export.TABLES}model_runs.jsonl"
+    text = _files(data)[name]
+    assert text.count(b"2026-12-22T09:41") == 1
+    edited = _rebuilt(_files(data), name, text.replace(b"2026-12-22T09:41", b"2025-12-22T09:41"))
+    for bundle in (data, edited):
+        found = verify_data(bundle)
+        assert not [f.detail for f in found if f.level == FAIL]
+        (note,) = [f.detail for f in found if f.level == NOTE and "mr:assumptions:test" in f.detail]
+        assert "start time are not bound" in note
+    assert "the start time of a model run no audited row names" in NOT_BOUND

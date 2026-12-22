@@ -246,6 +246,9 @@ the tests until a check binds it or this list names it (`verify.NOT_BOUND`):
   document and its paragraphs, with no import in the log, comes from a case made before the
   reader logged its import. Its paragraphs are bound only where a claim cites them, and verify
   notes the source. Any other source with no import in the log fails.
+- `the start time of a model run no audited row names`: for example the run that filled the
+  assumptions, in a bundle that leaves out its model calls (the default does). With the calls in
+  the bundle, their log entries bind it. No verdict reads it, and verify names the run.
 
 Bundles before 1.3.0 (Mabillon before this release) did not bind a phone's model, OS, zone and
 locator, the document's paragraphs, a claim's progress row, who added a person, or a scoped
