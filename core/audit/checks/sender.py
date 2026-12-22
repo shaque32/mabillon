@@ -141,8 +141,14 @@ class SenderCheck(TemplateCheck):
                 # it may be the message the claim names, on its service, or another one
                 unknown.append(row.id)
                 lines.append(
-                    f"{row.id} on {row.app} does not say it went by "
-                    f"{' or '.join(p.channels)}, and may have"
+                    f"{row.id} on {row.app} "
+                    + (
+                        "has no message service stored"
+                        if row.service is None
+                        else f"is stored as {row.service.upper()}, and SMS and MMS can be written"
+                        " for each other"
+                    )
+                    + f", so it may have gone by {' or '.join(p.channels)}"
                 )
                 continue
             if row.id in data.forwarded:

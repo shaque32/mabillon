@@ -10,6 +10,7 @@ was wrong; the examiner was told something the records do not show. Every value 
 import random
 import re
 import sqlite3
+import unicodedata
 from collections import Counter
 from datetime import datetime as D
 from typing import Any
@@ -18,6 +19,8 @@ import pytest
 
 from core.contracts import CheckOutcome, CheckResult
 from core.db import apply_schema, connect
+from core.hypotheses import explain
+from core.identity import links
 from tests.checks.helpers import check, stipulate, window
 
 OWNER, Y = "person:owner", "person:y"
@@ -39,8 +42,9 @@ IN, OUT, NO_TIME = "2026-04-05T15:00:00Z", "2026-04-20T15:00:00Z", None
 WORDS = "meet me at the dock on Friday"
 
 
-def case(rows: list[dict[str, Any]]) -> sqlite3.Connection:
-    """One full extraction of the owner's phone holding these messages and calls."""
+def case(rows: list[dict[str, Any]], own: str = "+19195550101") -> sqlite3.Connection:
+    """One full extraction of the owner's phone holding these messages and calls. `own` is the
+    owner's number: "+16175550102" ends in the same seven digits as Y's."""
     conn = connect(":memory:")
     apply_schema(conn)
     conn.execute(
@@ -50,7 +54,10 @@ def case(rows: list[dict[str, Any]]) -> sqlite3.Connection:
     conn.execute(
         "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"
     )
-    conn.executemany(f"INSERT INTO accounts VALUES (?, 'p1', 'x', ?, '{APP}', ?, NULL)", ACCOUNTS)
+    conn.executemany(
+        f"INSERT INTO accounts VALUES (?, 'p1', 'x', ?, '{APP}', ?, NULL)",
+        [(i, d, own if i == OWN else n) for i, d, n in ACCOUNTS],
+    )
     conn.execute(f"INSERT INTO threads VALUES ('t1', 'p1', 'x', NULL, '{APP}', NULL)")
     ends = [
         {"id": f"{k}:{w}", "kind": k, "from": OWN, "to": LINKED, "ts": ts, "way": "outgoing"}
@@ -123,18 +130,31 @@ def results(conn: sqlite3.Connection) -> dict[str, CheckResult]:
 def stored(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     """The rows as the case stores them, read with no product code."""
     out: dict[str, dict[str, Any]] = {}
+    service = dict(conn.execute("SELECT message_id, service FROM message_services"))
+    kind = dict(conn.execute("SELECT call_id, kind FROM call_kinds"))
     for i, frm, ts in conn.execute("SELECT id, sender_account_id, ts_utc FROM messages"):
         to = {a for (a,) in conn.execute(
             "SELECT account_id FROM message_recipients WHERE message_id = ?", (i,))}  # fmt: skip
-        out[i] = {"noun": "messages", "from": {frm} - {None}, "to": to, "ts": ts}
+        out[i] = {
+            "noun": "messages",
+            "from": {frm} - {None},
+            "to": to,
+            "ts": ts,
+            "service": service.get(i),
+        }
     for i, frm, to_, ts in conn.execute(
         "SELECT id, from_account_id, to_account_id, ts_utc FROM calls"
     ):
-        out[i] = {"noun": "calls", "from": {frm} - {None}, "to": {to_} - {None}, "ts": ts}
+        out[i] = {
+            "noun": "calls",
+            "from": {frm} - {None},
+            "to": {to_} - {None},
+            "ts": ts,
+            "kind": kind.get(i),
+        }
     return out
 
 
-NAMED = {i: f"{APP.lower()} {number}" for i, _, number in ACCOUNTS}
 SIDELESS = "name neither side"
 # what a line says of its rows' sides: how many of the two sides each row must store
 SAYS = {
@@ -152,6 +172,7 @@ SAYS = {
 def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
     """Check every line of the detail that counts rows; returns the kinds of line read."""
     rows, read = stored(conn), Counter[str]()
+    named = dict(conn.execute("SELECT id, lower(app) || ' ' || identifier FROM accounts"))
     for line in re.split(r"\. (?=[A-Z0-9]|person:)", r.detail):
         ids = [i for i in re.findall(r"\b[mc]:\w+", line) if i in rows]
         m = re.match(r"(\d+) (rows|messages|calls)\b", line)
@@ -169,19 +190,35 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
         if "may write" in line:
             read["numbers"] += 1
             said = {
-                a for a, shown in NAMED.items() if re.search(rf"{re.escape(shown)}(?![\w;])", line)
+                a for a, shown in named.items() if re.search(rf"{re.escape(shown)}(?![\w;])", line)
             }  # noqa: E501
             assert said, line
             on = [rows[i]["from"] | rows[i]["to"] for i in ids]
             assert said <= set().union(*on), f"names a number on none of its rows: {line}"
             assert all(said & accounts for accounts in on), f"a row holds none of them: {line}"
-            assert not said & {OWN, LINKED, OTHER}, line
+            # a party's own number is none (the owner is no party to a claim that names only Y)
+            assert not said & {LINKED, OTHER}, line
+            assert OWN not in said or "person:owner" not in r.detail, line
         for phrase, sides in SAYS.items():
             if phrase in line:
                 read[phrase] += 1
                 for i in ids:
                     n = bool(rows[i]["from"]) + bool(rows[i]["to"])
                     assert n in sides, f"{i} stores {n} sides: {line}"
+        if "have no message service stored" in line:
+            read["no service"] += 1
+            assert not any(rows[i]["service"] for i in ids), line
+        if "are stored as " in line:
+            read["stated service"] += 1
+            said_as = re.search(r"stored as ([A-Z]+(?: or [A-Z]+)?),", line)
+            assert said_as, line
+            assert {rows[i]["service"].upper() for i in ids} == set(said_as[1].split(" or ")), line
+        if "do not say their kind" in line:
+            read["no kind"] += 1
+            assert not any(rows[i]["kind"] for i in ids), line
+        assert "which side placed" not in line, line
+        if "one party's own number" in line:
+            read["own number"] += 1
         if "between them in the window" in line:
             assert all(rows[i]["ts"] and rows[i]["ts"] == IN for i in ids), line
         if "could not be placed in the window or tied to both parties" in line:
@@ -200,6 +237,8 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
     return read
 
 
+SEEN = ("numbers", "unplaced", "one phone line twice", SIDELESS, "no service", "stated service",
+        "no kind")  # fmt: skip
 SIDES = [
     (LINKED, OWN), (OWN, LINKED), (PLAIN, OWN), (OWN, LOCAL), (INTL, OWN), (LINKED, None),
     (None, LINKED), (PLAIN, None), (None, None), (OWN, None), (None, OWN), (LINKED, PLAIN),
@@ -229,8 +268,8 @@ def random_rows(rnd: random.Random) -> list[dict[str, Any]]:
 def test_every_line_about_held_rows_says_what_the_rows_store(seed: int) -> None:
     rnd = random.Random(seed)  # noqa: S311  (test data)
     read: Counter[str] = Counter()
-    for _ in range(40):
-        conn = case(random_rows(rnd))
+    for n in range(40):
+        conn = case(random_rows(rnd), *(["+16175550102"] if n % 4 == 0 else []))
         rows = stored(conn)
         for name, r in results(conn).items():
             read += read_back(conn, r)
@@ -250,7 +289,7 @@ def test_every_line_about_held_rows_says_what_the_rows_store(seed: int) -> None:
                 continue  # its look-alikes are cited, and that line counts repeats, not rows
             unnamed = {i for i in r.record_ids if i in rows and i not in r.detail} - plain
             assert not unnamed, (name, unnamed, r.detail)
-    assert all(read[x] for x in ("numbers", "unplaced", "one phone line twice", SIDELESS)), read
+    assert all(read[x] for x in SEEN), read
 
 
 def held(kind: str, rid: str, frm: str | None, to: str | None, **more: Any) -> dict[str, Any]:
@@ -307,3 +346,92 @@ def test_an_absence_does_not_say_a_row_between_the_two_lacks_a_party() -> None:
     assert got["absence of voice calls"].outcome is CheckOutcome.INCONCLUSIVE
     assert "1 calls between them in the window do not say their kind" in d and "c:1" in d, d
     assert "names both parties" not in d and "could not be placed" not in d, d
+
+
+def test_a_party_s_own_number_is_never_named_as_a_spelling_the_checks_cannot_read() -> None:
+    # The owner's and Y's numbers end in the same seven digits, so each is in the other's forms.
+    conn = case([held("c", "c:1", LOCAL, OWN), held("m", "m:1", LOCAL, OWN)], "+16175550102")
+    got = results(conn)
+    for name in ("caller", "absence", "count", "count of calls"):
+        d = got[name].detail
+        assert "name native messages 5550102, which may write" in d, (name, d)
+    # a row held on Y's own number alone, beside someone else, says that is why
+    d = results(case([held("m", "m:1", LINKED, OTHER)], "+16175550102"))["absence"].detail
+    assert "which may write" not in d, d
+    assert "1 rows name native messages +19195550102, one party's own number" in d, d
+
+
+def test_a_message_stored_as_sms_is_not_said_to_have_no_service() -> None:
+    rows = [held("m", "m:1", LINKED, OWN, body=WORDS, service="mms"),
+            held("m", "m:2", LINKED, OWN, body=WORDS)]  # fmt: skip
+    got = results(case(rows))
+    for name in ("absence of sms", "count of sms"):
+        d = got[name].detail
+        assert "are stored as MMS, and SMS and MMS can be written for each other" in d, (name, d)
+        assert "have no message service stored, so they may have gone by sms: m:2" in d, (name, d)
+
+
+def test_a_call_with_a_stored_caller_is_not_said_to_have_none() -> None:
+    conn = case([held("c", "c:1", LINKED, OWN)])  # Y placed it; its kind is not stored
+    both: dict[str, Any] = {
+        "person_ids": [OWNER, Y], "window": APRIL_5, "device_ids": ["dev:p1"],
+        "channels": ["call"], "call_kinds": ["voice"], "called_by": [Y],
+    }  # fmt: skip
+    for r in (
+        check(conn, "no_contact", **both),
+        check(conn, "message_count", expected_count=1, count_op="eq", **both),
+    ):
+        assert "1 calls between them" in r.detail and "do not say their kind, so" in r.detail
+
+
+# Someone names themselves, over mixed case, accents (one character, or a letter and a mark),
+# curly quotes and two spaces: every spelling a note quotes must be in the message.
+INTROS = [
+    ("This Is DFIR Two sent a photo.", "DFIR Two"),
+    ("hey it\u2019s ZOË Müller, new phone", "ZOË Müller"),
+    (
+        "hey it\u2019s " + unicodedata.normalize("NFD", "ZOË Müller") + " \u201chi\u201d",
+        "ZOË Müller",
+    ),
+    ("I\u2019m  Groß  İlker", "Groß  İlker"),
+    ("im DaNiEl btw", "DaNiEl"),
+    ("caf\u0065\u0301 at 5? \u201cok\u201d. I'm Zoë MÜLLER", "Zoë MÜLLER"),
+]
+
+
+@pytest.mark.parametrize(("body", "name"), INTROS)
+@pytest.mark.parametrize("person", ["DFIR Two", "Zoe Other", "Daniel Petrov", "Zoë Smith"])
+def test_a_name_an_account_gives_is_quoted_as_the_message_writes_it(
+    body: str, name: str, person: str
+) -> None:
+    conn = case([held("m", "m:1", LINKED, OWN, body=body)])
+    conn.execute("UPDATE persons SET name = ? WHERE id = ?", (person, Y))
+    for i, known in enumerate(["DFIR Two", "Zoë Müller", "Groß İlker", "Daniel"]):
+        conn.execute("INSERT INTO contacts (id, source_id, locator, name, identifier) VALUES"
+                     " (?, 'p1', 'x', ?, ?)", (f"k:{i}", known, f"+1212555000{i}"))  # fmt: skip
+    conn.execute("UPDATE accounts SET display_name = 'DFIR Two Zoë Müller Groß İlker Daniel'"
+                 " WHERE id = ?", (OTHER,))  # fmt: skip
+    quoted = re.compile(f"gives the name “?{links.CITE_OPEN}(.*?){links.CITE_CLOSE}")
+    loaded = explain.load(conn)
+    p = loaded.person(Y)
+    assert p is not None
+    notes = [n for ps in ([p], []) for _, n in explain._intro_fits(
+        loaded, {loaded.data.accounts[LINKED].key}, ps)[0]]  # fmt: skip
+    group = loaded.ids.groups[loaded.data.accounts[LINKED].key]
+    found = links._intros(loaded.ids, group)
+    assert [x[0] for x in found] == ["m:1"]
+    side = links._intro_side(p, *found[0][4:])
+    notes += [side[1]] if side else []
+    if unicodedata.is_normalized("NFC", body):
+        assert notes  # `explain` reads no name past a mark of its own (as before)
+    for n in notes:
+        said = quoted.search(n)
+        assert said, n
+        assert said[1] in body, n
+        # the first name alone where the case does not know the second word as a name
+        assert unicodedata.normalize("NFC", said[1]) in (name, name.split()[0]), n
+
+
+def test_the_weekday_is_quoted_as_the_words_write_it() -> None:
+    d = results(case([held("m", "m:1", LINKED, OWN, body=WORDS)]))["weekday"].detail
+    assert "'Friday' is Friday 2026-04-10" in d, d

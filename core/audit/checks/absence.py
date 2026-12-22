@@ -35,6 +35,7 @@ from core.audit.checks._common import (
     placed_by,
     read_apps_for,
     sentences,
+    why_service,
     window_str,
     zone_notes,
 )
@@ -58,8 +59,8 @@ class AbsenceCheck(TemplateCheck):
     # may name one line twice, in two spellings, reads with no side and holds it open
     # (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
     # 1.3.1: wording only: the lines about held rows name only numbers on those rows, and a
-    # row between the two that does not say its service, kind or caller is never said to lack a
-    # party or a time (fidelity check, 2026-12-22).
+    # row between the two that may be on another service, or does not say its kind, is never
+    # said to lack a party or a time (fidelity check, 2026-12-22).
     version = "1.3.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -239,19 +240,21 @@ class AbsenceCheck(TemplateCheck):
                 sources,
             )
 
-        # Rows that name both parties inside the window and are held only because they do not say
-        # they are of the kind the claim names: never said to lack a party or a time (fidelity
-        # check, 2026-12-22).
-        unsure = [
+        # Rows that name both parties inside the window and are held only because they may not
+        # be of the kind the claim names: never said to lack a party or a time (fidelity
+        # check, 2026-12-22). One held only as another spelling of a number (`forms`) is named by
+        # `forms_line`.
+        between = [
             r
             for r in unplaced
             if r.ts_utc is not None
             and in_window(r.ts_utc, p.window)
             and (r.id in owner_rows or involves_all(r, [a_ids, b_ids]))
         ]
-        unsure_ids = {r.id for r in unsure}
-        untied = [r for r in unplaced if r.id not in unsure_ids]
-        both_named = unsure or any(
+        between_ids, form_ids = {r.id for r in between}, {r.id for r in forms}
+        unsure = [r for r in between if r.id not in form_ids]
+        untied = [r for r in unplaced if r.id not in between_ids]
+        both_named = between or any(
             r.ts_utc is not None
             and in_window(r.ts_utc, p.window)
             and (r.id in owner_rows or (r.accounts & a_ids and r.accounts & b_ids))
@@ -269,21 +272,14 @@ class AbsenceCheck(TemplateCheck):
             if unplaced or sideless
             else ["Found none"]
         )
-        messages = [r.id for r in unsure if r.kind == "message"]
+        messages = [r for r in unsure if r.kind == "message"]
         calls = [r.id for r in unsure if r.kind == "call"]
-        if messages:
-            lines.append(
-                f"{len(messages)} messages between them in the window do not say they went by "
-                f"{' or '.join(p.channels)}, and may have: {', '.join(messages)}"
-            )
+        lines += why_service(messages, p.channels, "messages between them in the window")
         if calls:
-            what = [
-                *(["their kind"] if p.call_kinds else []),
-                *(["which side placed them"] if caller_ids is not None else []),
-            ]
+            # who placed them is always known here: `placed_by` reads it on every such row
             lines.append(
-                f"{len(calls)} calls between them in the window do not say {' or '.join(what)}, "
-                f"so they may be the calls the claim rules out: {', '.join(calls)}"
+                f"{len(calls)} calls between them in the window do not say their kind, so they "
+                f"may be the calls the claim rules out: {', '.join(calls)}"
             )
         if untied:
             lines.append(

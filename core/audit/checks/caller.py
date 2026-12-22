@@ -14,10 +14,10 @@ from core.audit.checks._common import (
     _sides,
     _ts,
     calls_with_no_side,
+    form_lines,
     in_window,
     local_str,
     may_be_same_line,
-    names_on,
     other_form_rows,
     parties,
     phone_side,
@@ -286,13 +286,13 @@ class CallerCheck(TemplateCheck):
         if held_forms:
             unread += held_forms
             spelled = side_forms(data, (a.keys, b.keys), (ids[0], ids[1]))
-            named = names_on(data, held, spelled[0] | spelled[1])
-            lines.append(
-                f"{len(held_forms)} calls in the window or with no usable time name "
-                f"{named}, which may write a party's phone number in a form the "
-                "checks do not read as the same number (seven digits, another country's "
-                "prefix, or a chat app), so any of them may be this call or one placed the "
-                f"other way: {', '.join(held_forms)}"
+            lines += form_lines(
+                data,
+                held,
+                spelled[0] | spelled[1],
+                (ids[0], ids[1]),
+                "calls in the window or with no usable time",
+                "any of them may be this call or one placed the other way",
             )
         # only calls naming neither side, or only one side, or a form of a number: no call
         # between them was found (Claude review on #308)

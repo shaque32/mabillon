@@ -28,6 +28,7 @@ from core.audit.checks._common import (
     placed_by,
     read_apps_for,
     sentences,
+    why_service,
     why_unplaced,
     window_str,
     zone_notes,
@@ -468,11 +469,10 @@ class CountCheck(TemplateCheck):
         )
         if other_service:
             tied = all(involves_all(r, [a_ids, b_ids]) for r in other_service)
-            lines.append(
-                f"{len(other_service)} messages {'between' if tied else 'that may be between'} "
-                "them do not say they went by the service"
-                " the claim names, and may have (the source did not say which service, or an SMS"
-                f" may be an MMS): {', '.join(r.id for r in other_service)}"
+            lines += why_service(
+                other_service,
+                p.channels,
+                "messages between them" if tied else "messages that may be between them",
             )
         full = source.fidelity is Fidelity.FULL_EXTRACTION
         if not full:
@@ -754,15 +754,8 @@ class CountCheck(TemplateCheck):
             )
         if open_kind:
             lines.append(
-                f"{len(open_kind)} calls between them do not say "
-                + (
-                    "their kind or which side placed them"
-                    if p.call_kinds and caller_ids is not None
-                    else "their kind"
-                    if p.call_kinds
-                    else "which side placed them"
-                )
-                + f", so they may be among them: {', '.join(r.id for r in open_kind)}"
+                f"{len(open_kind)} calls between them do not say their kind, so they may be among "
+                f"them: {', '.join(r.id for r in open_kind)}"
             )
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".

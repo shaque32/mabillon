@@ -39,6 +39,7 @@ from core.audit.checks._common import (
     parties,
     sentence_aligned,
     sentences,
+    why_service,
     why_unplaced,
     window_str,
     zone_notes,
@@ -330,11 +331,7 @@ class TimeCheck(TemplateCheck):
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))
             if outside and other_service:
-                lines.append(
-                    f"{len(other_service)} messages with the words do not say they went by "
-                    f"{' or '.join(p.channels)}, and may have: "
-                    f"{', '.join(r.id for r in other_service)}"
-                )
+                lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")

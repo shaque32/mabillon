@@ -378,8 +378,23 @@ def _best(person: Person, group: AccountGroup) -> list[tuple[Level, Seen]]:
     return sorted(out, key=lambda x: (-x[0], x[1].record_id))
 
 
-def _intros(case: Case, group: AccountGroup) -> list[tuple[str, str, str, str, str, str]]:
-    """Messages where the account's user names themselves: (id, source, locator, body, w1, w2)."""
+def _verbatim(raw: str, start: int, end: int) -> str:
+    """The words of `raw` that its NFC form holds at start:end, as `raw` writes them. An accent
+    may be a character of its own there, so the two can differ in length."""
+    whole = _nfc(raw)
+    if whole == raw:
+        return raw[start:end]
+    at = {}  # length of the NFC text before a place in `raw` that splits it cleanly -> place
+    for i in range(len(raw) + 1):
+        head = _nfc(raw[:i])
+        if head + _nfc(raw[i:]) == whole:
+            at.setdefault(len(head), i)
+    return raw[at[start] : at[end]] if start in at and end in at else whole[start:end]
+
+
+def _intros(case: Case, group: AccountGroup) -> list[tuple[str, str, str, str, str, str, str]]:
+    """Messages where the account's user names themselves: (id, source, locator, body, w1, w2,
+    the words as the message writes them). w1 and w2 are folded, only to match names."""
     if not group.account_ids:
         return []
     marks = ",".join("?" * len(group.account_ids))
@@ -393,16 +408,20 @@ def _intros(case: Case, group: AccountGroup) -> list[tuple[str, str, str, str, s
             w1 = m.group(1).casefold()
             w2 = (m.group(2) or "").casefold()
             if w1 in case.known_words:
-                out.append((mid, sid, loc, body, w1, w2 if w2 not in _NOT_SURNAME else ""))
+                w2 = w2 if w2 not in _NOT_SURNAME else ""
+                named = _verbatim(body, m.start(1), m.end(2 if w2 else 1))
+                out.append((mid, sid, loc, body, w1, w2, named))
                 break
     return out
 
 
-def _intro_side(person: Person, w1: str, w2: str) -> tuple[str, str] | None:
-    """('for' | 'against', note) for a self-introduction, or None if it says nothing."""
+def _intro_side(person: Person, w1: str, w2: str, written: str) -> tuple[str, str] | None:
+    """('for' | 'against', note) for a self-introduction, or None if it says nothing. The note
+    quotes the words as the message writes them (`written`), never the folded w1 and w2
+    (fidelity check, 2026-12-22)."""
     words = list(person.words)
     first, last = words[0], words[-1]
-    named = cite(f"{w1} {w2}".strip())
+    named = cite(written)
     who = cite(person.name)
     first_ok = w1 == first or _short(first, w1)
     if len(words) > 1:
@@ -486,7 +505,7 @@ def candidate(case: Case, person: Person, group: AccountGroup) -> Candidate | No
         return None
     matched = _best(person, group)
     intros = _intros(case, group)
-    intro_sides = [(i, _intro_side(person, i[4], i[5])) for i in intros]
+    intro_sides = [(i, _intro_side(person, *i[4:])) for i in intros]
     if not matched and not any(side and side[0] == "for" for _, side in intro_sides):
         return None
     level = matched[0][0] if matched else Level.NAME
@@ -513,7 +532,7 @@ def candidate(case: Case, person: Person, group: AccountGroup) -> Candidate | No
                 f"{cite(person.name)}{extra}.",
             )
         )
-    for (mid, sid, loc, body, _w1, _w2), side in intro_sides:
+    for (mid, sid, loc, body, *_words), side in intro_sides:
         if side is None:
             continue
         sig = Signal(mid, sid, loc, body, side[1])

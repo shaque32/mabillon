@@ -49,7 +49,8 @@ class WeekdayCheck(TemplateCheck):
     # may be the message meant (`form_accounts`); no two spellings are read as one party's. A
     # row whose recipient writes the sender's number in another spelling keeps no receiver
     # (`_sides`, import check 2026-12-16 F1).
-    # 1.2.1: wording only: held messages are named each with its own reason
+    # 1.2.1: wording only: held messages are named each with its own reason, and the weekday
+    # is quoted as the words write it
     # (fidelity check, 2026-12-22).
     version = "1.2.1"
 
@@ -88,6 +89,7 @@ class WeekdayCheck(TemplateCheck):
                 "The weekday is qualified (next, this, last...), so the date is open"
             )
         (weekday,) = names
+        written = _NAME.findall(text)[0]  # the quote's own spelling, for the line that quotes it
         target = WEEKDAYS.index(weekday)
 
         rows = [
@@ -143,13 +145,13 @@ class WeekdayCheck(TemplateCheck):
             day = _forward(sent, target)
             resolved.add(day)
             lines.append(
-                f"{r.id} sent {local_str(data, r)}, a {sent:%A}: '{weekday}' is {day:%A %Y-%m-%d}"
+                f"{r.id} sent {local_str(data, r)}, a {sent:%A}: '{written}' is {day:%A %Y-%m-%d}"
             )
         ids = [r.id for r in rows]
         if resolved == {first} and not any(channel_ok(r, p.channels) for r in rows):
             lines.append(
-                f"That is the claimed day, but none of these is certain to be on "
-                f"{', '.join(p.channels)}: the source does not say they went by it"
+                "That is the claimed day, but none of these is certain to have gone by "
+                f"{' or '.join(p.channels)}"
             )
             return self.done(
                 assumption_id, CheckOutcome.INCONCLUSIVE, searched, sentences(lines, notes), ids,

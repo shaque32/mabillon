@@ -605,14 +605,42 @@ def other_form_rows(
             for i in (0, 1)
         )
     ]
-    if not found:
-        return [], ""
-    return found, (
-        f"{len(found)} rows name {names_on(data, found, every)}, which may write a party's phone"
-        " number in a form the checks do not read as the same number (seven digits, another"
-        " country's prefix, or a chat app), so they may be contact between the two: "
-        + ", ".join(r.id for r in found)
+    return found, ". ".join(
+        form_lines(data, found, every, side_ids, "rows", "they may be contact between the two")
     )
+
+
+def form_lines(
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    side_ids: tuple[set[str], set[str]],
+    what: str,
+    so: str,
+) -> list[str]:
+    """What to say of rows held because they are on an account of `forms`. A party's own number
+    is never named as another spelling the checks cannot read: two parties whose numbers end in
+    the same digits are in each other's forms, and a row held on that alone gets its own line
+    (Claude review on #372)."""
+    own = side_ids[0] | side_ids[1]
+    other = forms - own
+    spelled = [r for r in rows if (r.accounts | set(r.same_line)) & other]
+    alike = [r for r in rows if r not in spelled]
+    out = []
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, other)}, which may write a "
+            "party's phone number in a form the checks do not read as the same number (seven "
+            f"digits, another country's prefix, or a chat app), so {so}: "
+            + ", ".join(r.id for r in spelled)
+        )
+    if alike:
+        out.append(
+            f"{len(alike)} {what} name {names_on(data, alike, forms)}, one party's own number, "
+            f"which is written so like the other party's that {so}: "
+            + ", ".join(r.id for r in alike)
+        )
+    return out
 
 
 def names_on(data: CaseData, rows: Iterable[Row], among: set[str]) -> str:
@@ -627,6 +655,29 @@ def names_line_twice(row: Row) -> bool:
     """True for a row read with no side because both its accounts may be one phone line in two
     spellings (`_sides`): the source did store both, so no line says it names no sender."""
     return row.sender is None and bool(row.same_line)
+
+
+def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
+    """What to say of messages that may be on a service named but are not certain to be
+    (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
+    do state one (Claude review on #372)."""
+    by = " or ".join(channels)
+    unsaid = [r for r in rows if r.service is None]
+    stated = [r for r in rows if r.service is not None]
+    out = []
+    if unsaid:
+        out.append(
+            f"{len(unsaid)} {what} have no message service stored, so they may have gone by {by}: "
+            + ", ".join(r.id for r in unsaid)
+        )
+    if stated:
+        out.append(
+            f"{len(stated)} {what} are stored as "
+            f"{' or '.join(sorted({(r.service or '').upper() for r in stated}))}, and SMS and MMS"
+            f" can be written for each other, so they may have gone by {by}: "
+            + ", ".join(r.id for r in stated)
+        )
+    return out
 
 
 def why_unplaced(

@@ -9,15 +9,22 @@
   (4) an absence no longer says that a row between the two parties, held because it does not say
   its service, kind or caller, could not be tied to them; (5) the sender and caller lines on a row
   that may name one line twice say so and name the spellings; (6) held rows with no recorded
-  sender or no usable time in a count are now named.
+  sender or no usable time in a count are now named; (7) a message stored as SMS or MMS is no
+  longer said not to state its service, nor a call whose caller is stored not to state it; (8) a
+  party's own number is never listed as another spelling the checks cannot read; (9) "Other
+  explanations to check", the identity page and the weekday check quote a name or weekday as the
+  message or claim writes it ("DFIR Two"), not in lower case.
 - Where: PR #372
 - Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every
-  number and count in it against the rows it cites, on random logs (6 seeds in the suite; 200 more
-  seeds run once, 0 wrong lines). It fails on main d3821161. Replay of 663 development claims
-  against main: every result, verdict, basis, rule, search note and cited record the same; the
-  text changed on 14 claims. `make eval` numbers unchanged.
+  number, count and quoted name in it against the rows it cites, on random logs (6 seeds in the
+  suite; 200 more seeds run once, 0 wrong lines) and on names in mixed case, with accents and
+  curly quotes. It fails on main. Replay of 663 development claims against main: every result,
+  verdict, basis, rule, search note and cited record the same; the text changed on 14 claims.
+  The alternatives and link proposals of the same 13 cases: same rows, scores and order; one note
+  changed, in letter case only. `make eval` numbers unchanged.
 - Open: a line that lists more than ten rows still names the first ten and counts the rest, where
-  it did before. Reports already exported keep the old wording and the old check versions.
+  it did before. Reports already exported keep the old wording and the old check versions. Check
+  lines still name an account with its app in lower case ("native messages +1..."), not in quotes.
 - Affects: capabilities (explanation text)
 - Status doc: pending: in the check versions, count 1.6.1, absence 1.3.1, sender 1.4.1, time 1.6.1,
-  weekday 1.2.1 and caller 1.1.1 (wording of the lines about held rows only)
+  weekday 1.2.1 and caller 1.1.1 (wording only); alternatives 1.2.1 (wording only)

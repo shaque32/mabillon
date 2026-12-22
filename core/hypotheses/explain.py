@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -60,7 +61,8 @@ from core.identity.links import cite
 
 # 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
 # (`_sides`, import check 2026-12-16 F1)
-VERSION = "1.2.0"
+# 1.2.1: wording only: a name an account's user gives is quoted as the message writes it
+VERSION = "1.2.1"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
@@ -449,7 +451,12 @@ def _intro_fits(
             # so "I'm Daniel working today" stays "Daniel".
             known = w2 and w2 not in _NOT_SURNAME and w2 in case.ids.known_words
             words = [w1] + ([w2] if known else [])
-            named = " ".join(words)
+            # Folded only to match: the note quotes the words as the message writes them, an
+            # accent stored as its own character included (fidelity check, 2026-12-22).
+            body, end = row.text or "", m.end(2 if known else 1)
+            while unicodedata.combining(body[end : end + 1] or " "):
+                end += 1
+            named = body[m.start(1) : end]
             if persons and not all(_intro_conflicts(p, words) for p in persons):
                 continue  # this one fits the claimed person; a later one may not
             if persons:
