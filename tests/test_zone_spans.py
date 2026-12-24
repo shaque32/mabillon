@@ -501,3 +501,27 @@ def test_the_timeline_knows_a_phone_that_changed_zone(tmp_path: Path) -> None:
     conn, _ = _import(tmp_path / "none", Lava(leapp="ALEAPP"))
     (phone,) = CaseRecords(conn).phones.values()
     assert (phone.tz, phone.changed_zone) == (None, False)
+
+
+@pytest.mark.parametrize("names", [(NY,), ()])
+def test_a_phone_that_only_logged_a_change_is_said_to_have_changed_zone(
+    tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    # Fidelity thread on #336: a logged change with one zone name, or none, also gives spans,
+    # so the timeline note must not say the phone recorded more than one zone alone.
+    from core.report.fmt import q
+    from core.timeline.check import changed_zone_note
+    from core.timeline.records import CaseRecords
+
+    lv = Lava(leapp="iLEAPP")
+    for z in names:
+        lv.add("get_biomeDevTimeZone", **{"SEGB Timestamp": "2024-03-01T00:00:00Z", "Timezone": z})
+    lv.add("diagnosticLogdEvents", **{"Timestamp (UTC)": "2024-03-03T00:00:00Z",
+                                      "Event": "Time zone changed"})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert "zone_spans" in device and len(device["zones_seen"]) == len(names)
+    (phone,) = CaseRecords(conn).phones.values()
+    assert (phone.tz, phone.changed_zone) == (None, True)
+    note = changed_zone_note((phone.label,), q)
+    assert "recorded more than one time zone or a change of zone, so its times" in note
+    assert "their" in changed_zone_note(("a", "b"), q)

@@ -234,7 +234,10 @@ def test_a_phone_that_changed_zone_is_not_said_to_state_none(app):
     assert unzoned and all(r.zone_changed == (phone.label,) for r in unzoned)
     assert all(phone.label not in r.zoneless for r in rows)
     report = timeline_html.timeline_rows(unzoned[:1], data)
-    said = "recorded more than one time zone, so its times are not placed in one zone"
+    said = (
+        "recorded more than one time zone or a change of zone, so its times are not placed in one"
+        " zone"
+    )
     assert said in report and "not state its time zone" not in report
     check_report_text(report)
     assert said in screen_rows(unzoned[:1], data, screen_records.Sources(conn))

@@ -20,7 +20,7 @@
   gave on <when> is set aside and not read" and the report's Limitations lists it with who gave
   it, when and why (`core.zones.set_aside_zones`, report 0.45.3; Claude duet on #336). The
   timeline, on the screen and in the report, says such a phone "recorded more than one time
-  zone, so its times are not placed in one zone and its records are not compared here" instead
+  zone or a change of zone, so its times are not placed in one zone and its records are not compared here" instead
   of the untrue "does not state its time zone" (fidelity thread on #336). A claim
   timed on that phone stays untested with the reason "the phone recorded more than one time zone
   or a change of zone ..." (filler `_phone_zone`); a claim that names no phone, in a case of

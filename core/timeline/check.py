@@ -133,8 +133,9 @@ def changed_zone_note(labels: tuple[str, ...], cite: Callable[[str], str]) -> st
     one = len(labels) == 1
     their = "its" if one else "their"
     return (
-        f"{', '.join(cite(x) for x in labels)} recorded more than one time zone, so {their} "
-        f"times are not placed in one zone and {their} records are not compared here."
+        f"{', '.join(cite(x) for x in labels)} recorded more than one time zone or a change of "
+        f"zone, so {their} times are not placed in one zone and {their} records are not compared "
+        "here."
     )
 
 
