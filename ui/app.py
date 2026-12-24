@@ -128,8 +128,14 @@ def report_said(flash: tuple[str, bool] | None) -> str:
 
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
+# The answer to the last form, drawn by `pages.Page.wrap` and `report_said`: plain text, escaped.
+ANSWER = re.compile(
+    r"""(<div class="flash toast(?: err)?" role="status">|"""
+    r"""<p class='screen-said(?: err)?' role='[a-z]+'>)([^<]*)"""
+)
 # The form fields whose words an answer may repeat (`App._keep_typed`): names, which stand in a
-# sentence as they are, and texts, which it repeats only in quotation marks.
+# sentence as they are, and texts, which it repeats only in quotation marks. Only the answer itself
+# may quote either: nowhere else on a page do quoted words count because somebody typed them.
 TYPED_NAMES = ("name", "alias", "label", "file")
 TYPED_TEXTS = ("aliases", "names", "text", "reason", "note", "defined_as")
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
@@ -289,6 +295,7 @@ class App:
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
         self._typed: list[str] = []  # see `_keep_typed`
+        self._given: list[str] = []
         self._typed_text: list[str] = []
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
@@ -2081,6 +2088,8 @@ class App:
             [form[k] for k in fields if FORBIDDEN_WORDS.search(form.get(k, ""))]
             for fields in (TYPED_NAMES, TYPED_TEXTS)
         )
+        listed = [n.strip() for k in ("aliases", "names") for n in form.get(k, "").split(",")]
+        self._given = [*self._typed, *(n for n in listed if FORBIDDEN_WORDS.search(n))]
 
     def _typed_names(self) -> list[str]:
         """The names a person chose that a page may print and the case may not hold: the
@@ -2095,20 +2104,21 @@ class App:
     def _html(self, body: str, status: int = 200) -> Response:
         # nothing to look up on a page with none of the four words
         found = FORBIDDEN_WORDS.search(body)
-        records = (
-            RecordWords(self._open_conn, WORDS, self._typed_names(), self._typed_text)
-            if found
-            else None
-        )
+        names = self._typed_names() if found else []
+        records = RecordWords(self._open_conn, WORDS, names) if found else None
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
             own = TEXTAREA.sub("<textarea></textarea>", body)
-            check_report_text(own, records=records)
+            check_report_text(ANSWER.sub(r"\1", own), records=records)
+            for answer in ANSWER.findall(own) if found else ():
+                typed = [*self._typed, *self._typed_text]
+                said = RecordWords(self._open_conn, WORDS, names, typed, self._given)
+                check_report_text(answer[1], records=said)
         except InvariantViolation as err:
             return self._plain(500, f"page withheld: {err}")
         if found:  # checked as it stands: only then do names get their quotation marks
-            body = quote_names(body, self._open_conn, self._typed_names(), records)
+            body = quote_names(body, self._open_conn, names, records)
         return Response(
             status,
             body.encode("utf-8"),

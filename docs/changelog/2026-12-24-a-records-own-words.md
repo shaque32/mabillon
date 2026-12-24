@@ -7,11 +7,14 @@
   named "Team Leader" blocked the list of cases.
   - A page that holds one of the words is now checked against the case
     (`core/audit/record_words.py`). The word is the record's only when it stands inside a value the
-    case stores, printed as stored: in quotation marks, or as the whole of a name, number, file name
-    or printed time that says more than the word itself. The examiner's name, the cases' names and
-    a name the last form typed count the same way; other text it typed counts only in quotation
-    marks. A stored value of ordinary words, such as a file called "not guilty", also counts only in
-    quotation marks, or beside the app or number Mabillon prints it with. Anything else is
+    case stores, printed as stored: words of a message, a translation, a paragraph or a claim in
+    quotation marks; or a whole name, number, file name or printed time that says more than the word
+    itself. A name of ordinary words or of the word alone ("the leader", "Leader", a file called
+    "not guilty") counts only in the fixed places where Mabillon prints such a name: beside its app
+    or number, or in the words of one fixed line ("Contacts named ... on"). Quotation marks around
+    a name prove nothing. The examiner's and the cases' names count the same way, and stand alone
+    only as a typed or cited span. The answer to a form may repeat the names it was given
+    ("Added Leader.") and quote its text; nothing else on a page may. Anything else is
     Mabillon's word and is refused.
   - A name of an account, a contact, a person, a thread or a phone that holds one of the words is
     printed in quotation marks (`core/report/own_names.py`): sent by telegram 5551234 ("Deleted
@@ -38,17 +41,24 @@
   called "Deleted Account", no claim page and no part of the report prints it bare outside a
   contact's own line. A line of Mabillon's that says the four words, planted in every check and
   every assumption of case01 while records hold the same words, reaches no report, page or bundle.
-  The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06, two seeds each): no claim left out, no page refused. `make eval` is unchanged.
-- Open: a word of Mabillon's own inside quotation marks counts as the record's if a record holds those
-  quoted words. A contact's own line ("name: number") prints the name as the record's text has it.
+  With "the leader" in each of 29 name fields at a time, on case01, case04 and case05, no page is
+  refused; the same line of Mabillon's with a contact, an account, a thread or an examiner of that
+  name, in quotation marks or split by a tag, is left out of the report, the bundle and the page.
+  The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06, two seeds each):
+  no claim left out, 1 of 456 pages refused: a request letter for a phone labelled "<leader>" (a
+  follow-up PR fixes the letter). `make eval` is unchanged.
+- Open: a word of Mabillon's own inside quotation marks counts as the record's if a message, a
+  translation, a paragraph or a claim holds those quoted words. A row whose place in its file is
+  itself ordinary words with one of the four in it refuses the page (importers write a sheet and a
+  row there). A contact's own line ("name: number") prints the name as the record's text has it.
   One message that holds the words of such a name (a chat app's own notice is enough) turns the marks
   off wherever a cited span is only the name, since that may be a quote; a call's line keeps them. A
   bundle that leaves records out is still refused as a whole, not claim by claim. A file name that is
   only the word and an ending ("deleted.zip") counts as a name.
 - Affects: capabilities (the report, the claim pages and the bundles open for cases they refused). No
   verdict, check, quote or time changes. A page that opened before changes only where it prints such
-  a name, and the activity page and the report's activity part mark the examiners' names as typed by a
-  person.
+  a name, and the pages that name the examiner (every page's top line, the audit log, the activity page and
+  the report's activity part) and the list of cases mark those names as typed by a person.
 - Status doc: pending: in the report's description, add "a record's or a person's own words never
   block the report; if one of Mabillon's own lines ever held a word it never prints, that claim is
   named as not shown and the rest is written (report 0.46.0)."

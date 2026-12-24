@@ -184,7 +184,7 @@ class Page:
     ) -> str:
         who = (
             "<span class='who' title='Your name goes with every decision'>"
-            f"{icon('user')}{e(self.expert)}</span>"
+            f"{icon('user')}{said(self.expert)}</span>"
             if self.expert
             else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
@@ -3890,16 +3890,16 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
-        who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
+        who = f"<span class='kind'>{e(kind + sep)}</span>{said(name)}" if sep else e(actor)
         # the sentence; where this screen has none for the action, its id and the start of
         # the stored payload, as the page showed every entry before
-        said = log_words.say(action, payload) or (
+        what = log_words.say(action, payload) or (
             f"<span class='mono'>{e(action)}</span> "
             f"<span class='mono short'>{q(_short(payload, 120))}</span>"
         )
         out.append(
             f"<tr><td>{seq}</td><td class='when'>{screen_records.stamp(at)}</td><td>{who}</td>"
-            f"<td>{said}</td>"
+            f"<td>{what}</td>"
             "<td class='payload'><details><summary>Full entry</summary>"
             f"<div class='mono'>{e(action)} · {e(at)}</div>"
             f"<div class='mono'>{q(payload)}</div></details></td></tr>"
@@ -4064,7 +4064,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
             last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
             f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
-            f"<td>{e(s.examiner)}</td><td>{what}</td>{last}</tr>"
+            f"<td>{said(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -4191,7 +4191,7 @@ def cases_page(
                 f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
-                f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
+                f"<tr><td class='name'>{q(name)}<span class='mono'>{said(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
                 f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
                 f"{e(LOCK_LABEL.get(lock, lock))}</td>"

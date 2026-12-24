@@ -9,17 +9,19 @@ Account", as Telegram names a closed one), a file, a phone. Those words are the 
 So when a page's unmarked text holds one of the four words, each one is looked up in the case. It
 is the record's only when it stands inside a value the case stores, printed as stored:
 
-- in quotation marks: the quoted words are a stored value or whole words of one, or
-- with no quotation marks, for a name, number, file name or printed time only: the whole stored
-  value stands there, capitals and all, and it says more than the word itself. An account whose
-  whole name is "Leader" counts only beside its app or number, as Mabillon prints an account.
-  A value of ordinary words, such as a file called "not guilty", could stand in any sentence of
-  Mabillon's, so it counts only in quotation marks (core/report/own_names.py prints them) or
-  in the same fixed places (overseer's probe on PR 380, 2026-12-24).
+- in quotation marks: the quoted words are whole words of a long text (a message, a translation, a
+  paragraph, a claim). A name never counts for being in quotation marks: a contact called "the
+  leader" would let Mabillon write 'REYES is "the leader"' (Claude duet on PR 380).
+- a name, number, file name or printed time, in quotation marks or not: the whole stored value
+  stands there, capitals and all, and it says more than the word itself. A value of ordinary words
+  ("the leader", a file called "not guilty") or of the word alone ("Leader") could stand in any
+  sentence of Mabillon's, so it counts only in the fixed places where Mabillon prints such a name:
+  beside its app or number, or in the words of one fixed line (`_BESIDE`, `_TYPED`).
 
 What people type counts the same way: the examiner's name, the cases' names, the name of a file that
-was not imported. Without this an examiner named Sam Leader could not open the app. A reason or
-another text typed in a form counts only in quotation marks.
+was not imported. Without this an examiner named Sam Leader could not open the app. Where a page
+prints such a name by itself it is a typed or cited span, which the check leaves out. A text typed
+in a form counts in quotation marks, in the answer to that form only (ui/app.py).
 
 Anything else is Mabillon's word and still refuses the page, also when some record holds the same
 word: a contact named "Leader" does not let Mabillon call anyone a leader. Read only when the page
@@ -98,6 +100,14 @@ _BESIDE = (
     ("devices", "label", ("Device: {}", "by stipulation ({})")),
     ("sources", "file_name", ("{} (curated_report)", "{} (full_extraction)", "{} (unknown)")),
     ("sources", "file_name", ("{} (examiner-curated report)", "{} (full extraction)")),
+    (
+        "contacts",
+        "name",
+        ("Contacts named {} on", "has the contact {} with", "has a contact {} with"),
+    ),
+    ("persons", "name", ("would also match {} (",)),
+    ("threads", "title", ("titled {}", "titled '{}'")),
+    ("messages", "sender_raw", ("sender shown as {}", "sender shown as '{}'")),
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.
@@ -122,12 +132,13 @@ _TYPED = (
     "Unlocked and opened {}.",
     "Encrypted {}:",
     "Backed up {} to",
+    "/{}-backup-",  # the backup's folder
     "Locked {}.",
     "was for the case {}, but",
     ", but {} is",
 )
 _TAG = re.compile(r"<[^>]*>")
-_ATTR = re.compile(r"=\s*(\"[^\"]*\"|'[^']*')")
+_ATTR = re.compile(r"([\w-]*)\s*=\s*(\"[^\"]*\"|'[^']*')")
 _PAIRS = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
 _LONGEST_QUOTE = 20_000  # how far a quotation mark is looked for
 _SPACES = re.compile(r"\s+")
@@ -142,6 +153,12 @@ def _spaced(text: str) -> str:
 
 def _fold(text: str) -> str:
     return _spaced(text).casefold()
+
+
+def _bare(text: str) -> str:
+    """`_spaced`, with the double quotation marks left out: a page may print a name in them or not
+    (core/report/own_names.py), and the words around it are the proof either way."""
+    return _spaced(text).replace('"', "")
 
 
 def ordinary(value: str) -> bool:
@@ -161,17 +178,21 @@ class RecordWords:
         words: tuple[str, ...],
         names: Iterable[str] = (),
         typed: Iterable[str] = (),
+        given: Iterable[str] = (),
     ) -> None:
         """`names`: what a person typed or picked that the screen prints and a case may not hold:
-        the examiner's name, the cases' names, a file that was not imported. `typed`: other text
-        a form held, the record's only between quotation marks."""
+        the examiner's name, the cases' names, a file that was not imported.
+
+        For the answer to a form only. `typed`: what the form held, which the answer may repeat in
+        quotation marks. `given`: the names in it, which the answer says as they are ("Added
+        Leader.")."""
         self._word = re.compile(rf"\b(?:{'|'.join(words)})\b", re.IGNORECASE)
         self._words = words
-        self._texts: list[str] = []  # folded; any field, for words in quotation marks
+        self._texts: list[str] = []  # folded; long texts, for words in quotation marks
         self._whole: set[str] = set()  # as stored, capitals too: stands in a sentence as it is
-        self._plain: set[str] = set()  # the same, of ordinary words: only inside a tag
-        self._alone: set[str] = set()  # a person's or a case's name: a node of its own
+        self._names: set[str] = set()  # every name, whatever it says: the whole of an attribute
         self._texts += [_fold(t) for t in typed if self._word.search(t)]
+        self._whole |= {_bare(n) for n in given if self._word.search(n)}
         for name in names:
             self._person(name)
         if conn is not None:
@@ -185,14 +206,13 @@ class RecordWords:
         for table, column in NAME_FIELDS:
             if column in tables[table]:
                 for value in self._values(conn, table, column):
-                    self._texts.append(_fold(value))
                     self._add(value)
         if {"app", "identifier", "display_name"} <= tables["accounts"]:
             self._accounts(conn)
         for table, column, places in _BESIDE:
             if column in tables[table]:
                 for value in self._values(conn, table, column):
-                    self._whole |= {_spaced(p.format(value)) for p in places}
+                    self._whole |= {_bare(p.format(value)) for p in places}
         self._pairs(conn)
         for actor in self._values(conn, "audit_log", "actor"):  # "expert:Sam Leader"
             self._add(actor)
@@ -216,19 +236,18 @@ class RecordWords:
                 yield value
 
     def _add(self, value: str) -> None:
-        """A value that says more than the word itself; the word alone proves nothing."""
-        if re.search(r"\w", self._word.sub("", value)):
-            (self._plain if ordinary(value) else self._whole).add(_spaced(value))
+        """A name. One of ordinary words, or the word alone, proves nothing in a sentence."""
+        self._names.add(_bare(value))
+        if re.search(r"\w", self._word.sub("", value)) and not ordinary(value):
+            self._whole.add(_bare(value))
 
     def _person(self, name: str) -> None:
         """A name a person gave: the examiner's, or a case's."""
         if not self._word.search(name):
             return
-        self._texts.append(_fold(name))
-        self._alone.add(_spaced(name))
         self._add(name)
         places = _TYPED[1:] if " " in name.strip() and ordinary(name) else _TYPED
-        self._whole |= {_spaced(p.format(name)) for p in places}
+        self._whole |= {_bare(p.format(name)) for p in places}
 
     def _accounts(self, conn: sqlite3.Connection) -> None:
         """An account as Mabillon prints it: its app, its number or handle, and its name."""
@@ -251,7 +270,7 @@ class RecordWords:
     def _beside(self, shown: str) -> None:
         """An app and a number or a name, side by side: a place no sentence of Mabillon's has."""
         if re.search(r"\w", self._word.sub("", shown)):
-            self._whole.add(_spaced(shown))
+            self._whole.add(_bare(shown))
 
     def _pairs(self, conn: sqlite3.Connection) -> None:
         """Two fields of one row that Mabillon prints side by side."""
@@ -264,12 +283,12 @@ class RecordWords:
         ):
             for a, b in conn.execute(sql, args):
                 if a and b and self._word.search(f"{a} {b}"):
-                    self._whole.add(_spaced(shown.format(a, b)))
+                    self._whole.add(_bare(shown.format(a, b)))
         files = "SELECT file_name FROM sources WHERE kind != 'govdoc' {} ORDER BY id"
         for only in ("", "AND fidelity != 'full_extraction'"):  # the lists of what was supplied
             names = ", ".join(f for (f,) in conn.execute(files.format(only)))
             if self._word.search(names):
-                self._whole.add(_spaced(f"reports contain: {names}."))
+                self._whole.add(_bare(f"reports contain: {names}."))
 
     # ---------------------------------------------------------------- reading a page
 
@@ -279,37 +298,39 @@ class RecordWords:
         at = 0
         for tag in _TAG.finditer(page):
             out.append(self._blank(page[at : tag.start()]))
-            out.append(
-                _ATTR.sub(
-                    lambda a: (
-                        "=" + a[1][0] + self._blank(a[1][1:-1], self._whole | self._plain) + a[1][0]
-                    ),
-                    tag[0],
-                )
-            )
+            out.append(_ATTR.sub(self._attribute, tag[0]))
             at = tag.end()
         out.append(self._blank(page[at:]))
         return "".join(out)
+
+    def _attribute(self, a: re.Match[str]) -> str:
+        name, mark, inside = a[1], a[2][0], a[2][1:-1]
+        # a stored name and nothing else, or a box with a list of them: no sentence of Mabillon's
+        text = _bare(html.unescape(inside))
+        if name == "value":
+            own = all(n in self._names for n in text.split(", ") if self._word.search(n))
+        else:  # "Deleted" as the whole of a tooltip would be Mabillon's word
+            own = text in self._names and bool(re.search(r"\w", self._word.sub("", text)))
+        if own:
+            return f"{name}={mark}{mark}"
+        return f"{name}={mark}{self._blank(inside)}{mark}"
 
     def stands(self, text: str, start: int, stop: int) -> bool:
         """`text`: one piece of Mabillon's own as the check reads it, unescaped. Whether each of the
         words in this part of it is a record's own as it stands there,
         with no quotation marks: only such a name may be given them (core/report/own_names.py), so
         the marks never turn Mabillon's word into a record's."""
-        if _spaced(text) in self._alone:
-            return True
         found = [m for m in self._word.finditer(text) if start <= m.start() and m.end() <= stop]
         return all(self._named(text, m, self._whole) for m in found)
 
-    def _blank(self, escaped: str, whole: set[str] | None = None) -> str:
+    def _blank(self, escaped: str) -> str:
         text = html.unescape(escaped)
         if not self._word.search(text):
             return escaped
-        if _spaced(text) in self._alone:
-            return ""
-        names = self._whole if whole is None else whole
         kept = self._word.sub(
-            lambda m: "\u2026" if self._named(text, m, names) or self._quoted(text, m) else m[0],
+            lambda m: (
+                "\u2026" if self._named(text, m, self._whole) or self._quoted(text, m) else m[0]
+            ),
             text,
         )
         return html.escape(kept)
@@ -317,7 +338,7 @@ class RecordWords:
     @staticmethod
     def _named(text: str, word: re.Match[str], names: set[str]) -> bool:
         """The word stands inside a whole stored name, printed as stored."""
-        before, after = _before(text, word.start()), _spaced(text[word.start() :])
+        before, after = _before(text, word.start()), _bare(text[word.start() :])
         here = before + after
         for value in names:
             start = here.find(value)
@@ -362,6 +383,6 @@ class RecordWords:
 
 
 def _before(text: str, at: int) -> str:
-    """The text before a position (`_spaced`), with the space before it kept."""
-    before = _spaced(text[:at])
+    """The text before a position (`_bare`), with the space before it kept."""
+    before = _bare(text[:at])
     return before + " " if at and text[at - 1].isspace() and before else before

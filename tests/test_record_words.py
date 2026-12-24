@@ -20,11 +20,13 @@ import pytest
 import eval.run_pipeline as rp
 from cli.main import main as cli_main
 from core import pipeline
+from core.audit.checks.base import CaseData
+from core.audit.checks.identity import ContactCheck
 from core.audit.invariants import WORDS, InvariantViolation, check_report_text
 from core.audit.record_words import RecordWords
 from core.bundle import export
 from core.bundle.verify import FAIL, PASS, verify_bundle
-from core.contracts import EvidenceStatus
+from core.contracts import AssumptionParams, CheckOutcome, EvidenceStatus
 from core.report.fmt import e, q, said
 from core.report.html import write_report
 from core.report.own_names import quote_names
@@ -33,7 +35,7 @@ from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval.simulated_expert import GoldKey
 from tests.test_start_case import get, multipart
-from ui.app import App, Request
+from ui.app import App, Request, report_said
 
 EXPERT = "expert:Dana Reyes"
 # Every free-text field an importer or a person fills, in groups that leave the rest of the case
@@ -280,7 +282,13 @@ def test_a_value_of_ordinary_words_never_lets_mabillon_say_them_unmarked(conn, f
             check_report_text(f"<p>{own}</p>", conn)
         # nor is it given quotation marks, which would make it read as the record's
         assert quote_names(f"<p>{own}</p>", conn) == f"<p>{own}</p>"
-        check_report_text(f"<p>The file \u201c{value}\u201d was read.</p>", conn)
+        # in quotation marks the words of a long text count, a name's do not
+        marked = f"<p>PETROV is \u201c{value}\u201d of it.</p>"
+        if field == "messages.body":
+            check_report_text(marked, conn)
+        else:
+            with pytest.raises(InvariantViolation):
+                check_report_text(marked, conn)
 
 
 def test_a_name_that_is_the_word_and_a_mark_is_never_put_in_quotation_marks(conn):
@@ -316,9 +324,98 @@ def test_words_on_both_sides_of_a_citation_are_one_text(conn):
         assert quote_names(page, conn, typed, records) == page
         with pytest.raises(InvariantViolation):
             check_report_text(page, records=records)
-    alone = "<td>the leader</td>"  # the name and nothing else
-    check_report_text(alone, records=records)
-    assert quote_names(alone, conn, typed, records) == "<td>\u201cthe leader\u201d</td>"
+    alone = "<td>the leader</td>"  # also with nothing else in the cell: a page prints it as said()
+    assert quote_names(alone, conn, typed, records) == alone
+    with pytest.raises(InvariantViolation):
+        check_report_text(alone, records=records)
+
+
+def _left_out_of_every_output(conn, folder, claim, words, monkeypatch) -> None:  # noqa: ANN001
+    """The claim is named as left out of the report and the bundle, and no page prints the words."""
+    monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))  # planted by hand
+    left_out: dict[str, str] = {}
+    report = write_report(conn, folder / "report.html", left_out=left_out).read_text("utf-8")
+    assert list(left_out) == [claim_state(conn, claim).name]
+    out = folder / "all.zip"
+    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include="all")
+    with zipfile.ZipFile(out) as z:
+        bundled = z.read(export.REPORT).decode("utf-8")
+    path = folder / "case01.db"
+    with sqlite3.connect(path) as copy:
+        conn.backup(copy)
+    r = get(App(path, "Dana Reyes", 8765, model_check=None), "/claim", id=claim)
+    assert r.status == 500 and b"page withheld" in r.body
+    for page in (report, bundled):
+        assert words not in " ".join(re.sub(r"[\"\u201c\u201d]", "", _own(page)).split())
+
+
+def _own(page: str) -> str:
+    """What a page says outside cited and typed spans, with no tags."""
+    page = re.sub(r'<span class="(?:q|said)">[^<]*</span>', "", page)
+    return html.unescape(re.sub(r"<[^>]*>", "", page))
+
+
+def test_a_name_beside_a_tag_never_lets_a_piece_of_a_line_through(
+    conn, only_word_refusals, tmp_path, monkeypatch
+):
+    """An id in the line is printed as a tag, so the words before it are a piece of their own,
+    equal to the examiner's name (Claude duet on PR 380)."""
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
+    person = conn.execute("SELECT id FROM persons WHERE id LIKE 'person:dev:%' LIMIT 1").fetchone()
+    _one(
+        conn,
+        f"UPDATE assumptions SET text = 'the leader {person[0]} sent the message' "  # noqa: S608
+        f"WHERE id = '{aid}'",
+    )
+    item = conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 1").fetchone()[0]
+    actions.decide_evidence(conn, item, EvidenceStatus.OPEN, "expert:the leader", "look again")
+    conn.commit()
+    _left_out_of_every_output(conn, tmp_path, claim, "the leader sent the message", monkeypatch)
+
+
+@pytest.mark.parametrize("field", ["contacts.name", "accounts.display_name", "threads.title"])
+def test_a_name_in_quotation_marks_counts_only_in_a_fixed_line(
+    conn, only_word_refusals, tmp_path, monkeypatch, field
+):
+    """Any sentence can put a name's words in quotation marks (Claude duet on PR 380)."""
+    table, column = field.split(".")
+    _one(
+        conn,
+        f"UPDATE {table} SET {column} = 'the leader' "  # noqa: S608
+        f"WHERE rowid = (SELECT min(rowid) FROM {table})",
+    )
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
+    _one(
+        conn,
+        f"UPDATE assumptions SET text = 'PETROV is \"the leader\" of the cell' WHERE id = '{aid}'",
+    )
+    _left_out_of_every_output(conn, tmp_path, claim, "PETROV is the leader", monkeypatch)
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader", "Team Leader", "not guilty"])
+def test_the_contact_checks_own_lines_may_quote_any_contact(conn, name):
+    """The lines as the check writes them, for a contact with the claim's number and without."""
+    source, number = conn.execute(
+        "SELECT c.source_id, a.identifier FROM contacts c JOIN accounts a"
+        " ON a.identifier = c.identifier ORDER BY c.id LIMIT 1"
+    ).fetchone()
+    device = conn.execute("SELECT id FROM devices WHERE source_id = ?", (source,)).fetchone()[0]
+    accounts = [a for (a,) in conn.execute("SELECT id FROM accounts ORDER BY id")]
+    _one(
+        conn,
+        f"UPDATE contacts SET name = '{name}' WHERE source_id = '{source}' "  # noqa: S608
+        f"AND identifier = '{number}'",
+    )
+    data, seen = CaseData(conn), set()
+    for account in accounts:
+        p = AssumptionParams(device_ids=[device], quoted_text=name, account_ids=[account])
+        got = ContactCheck().evaluate("a1", p, data)
+        seen.add(got.outcome)
+        page = f"<p>{e(got.searched)}</p><p>{e(got.detail)}</p>"
+        assert f"Contacts named &quot;{name}&quot; on" in page
+        check_report_text(page, conn)
+        check_report_text(quote_names(page, conn), conn)
+    assert CheckOutcome.PASS in seen and len(seen) > 1
 
 
 OWN = "SUBJECT-1 is the leader and the chat was deleted; he is not guilty, nor innocent."
@@ -425,11 +522,59 @@ def test_a_typed_text_counts_only_in_quotation_marks(conn):
     check_report_text("<p>No person 'the leader' here.</p>", conn, typed=["the leader"])
 
 
+def test_what_a_form_typed_may_be_quoted_in_its_answer_and_nowhere_else(audited, tmp_path):
+    path = tmp_path / "case01.db"
+    with sqlite3.connect(path) as conn:
+        audited.backup(conn)
+    app = App(path, "Dana Reyes", 8765, model_check=None)
+    line = "PETROV is \u201cthe leader\u201d of it."
+    answer = ("No person \u201cthe leader\u201d here.", True)
+    for form in ({"name": "the leader"}, {"reason": "the leader"}):
+        app._keep_typed(form)
+        page = app._page()
+        assert app._html(page.wrap("Claims", f"<p>{line}</p>")).status == 500
+        page.flash = answer
+        assert app._html(page.wrap("Claims", "<p>x</p>")).status == 200
+        assert app._html(page.wrap("Claims", f"<p>{line}</p>")).status == 500
+        assert app._html(report_said(answer)).status == 200
+    app._keep_typed({})
+    assert app._html(report_said(answer)).status == 500
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader"])
+def test_the_answer_to_a_form_says_the_name_it_was_given(audited, tmp_path, name):
+    path = tmp_path / "case01.db"
+    with sqlite3.connect(path) as conn:
+        audited.backup(conn)
+        device = conn.execute("SELECT id FROM devices ORDER BY id LIMIT 1").fetchone()[0]
+    app = App(path, "Dana Reyes", 8765, model_check=None)
+    for url, form, answer in (
+        ("/person/add", {"name": name}, f"Added {name}. "),
+        ("/device/names", {"device": device, "names": f"HAL, {name}"}, f"Saved HAL, {name}. "),
+    ):
+        form["token"] = app.token
+        assert app.handle(Request("POST", url, {}, _headers(), form)).status == 303
+        page = get(app, "/setup")
+        assert page.status == 200 and answer in page.body.decode("utf-8")
+        line = app._page().wrap("Claims", f"<p>REYES is {name} here.</p>")
+        assert app._html(line).status == 500
+
+
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
     _one(conn, "UPDATE accounts SET display_name = 'Deleted Account' WHERE rowid = 1")
     check_report_text("<p title='from Deleted Account'>x</p>", conn)
     with pytest.raises(InvariantViolation):
         check_report_text("<p title='it was deleted'>x</p>", conn)
+    _one(conn, "UPDATE contacts SET name = 'the leader' WHERE rowid = 1")
+    for own in (
+        "title='REYES is the leader'",
+        "title='HAL, the leader'",
+        "value='he, the leader is'",
+    ):
+        with pytest.raises(InvariantViolation):  # a name in a sentence, also in a tag
+            check_report_text(f"<input {own}>", conn)
+    for name in ("title='the leader'", "value='the leader'", "value='HAL, the leader'"):
+        check_report_text(f"<input {name}>", conn)
 
 
 def test_a_claim_with_a_bad_line_of_mabillons_is_named_and_the_rest_is_written(conn, tmp_path):
