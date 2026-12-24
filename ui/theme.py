@@ -1,7 +1,7 @@
 """The review screen's design system ("Case file"): the tokens, the app chrome and every shared
 control.
 
-One spacing scale, one type scale, one radius scale, three shadows and nineteen colors
+One spacing scale, one type scale, one radius scale, one shadow and nineteen colors
 (TOKENS_CSS). Every rule in this file and in ui/css/ draws from them, and
 tests/test_design_system.py fails on anything else: an off-scale margin, a font size outside the
 scale, a color literal, a gradient, a shadow or a radius that is not a token. The app's pages
@@ -9,22 +9,22 @@ carry only this stylesheet; the exported report keeps its own (core/report/html.
 
 The page is a warm canvas (--paper) that holds white surfaces (--surface): the top bar, fields,
 and every block that is one unit (a claim's row list, an evidence item, a table, a part of a
-claim) is a card with a hairline border, a rounded corner and the smallest shadow. Two quieter
+claim) is a card with a hairline border and one rounded corner, and no shadow. Two quieter
 fills (--well, --sunk) carry notices, table heads, received messages and hover. Hierarchy comes
-from size, weight and space; the larger shadows are kept for what floats over the page (the
-menu, the toast).
+from size, weight and space; the one shadow is kept for what floats over the page (the menu,
+the toast).
 
 Color carries meaning, never decoration. The neutrals hold the page. Three hues, each with a pale
 wash: indigo for what the expert can act on and where they are, green for the claim as stated,
 red against it. Green is earned: only support an expert, counsel or the code checks stand behind
 takes it, never a model's label or the AI reviewer's acceptance, and the same test fails if a
-rule gives it to either. Status words sit in pills; the color is in the pill's mark and tint,
-and the words stay ink. A highlighter marks quoted words.
+rule gives it to either. A verdict is a pill where it is the finding (a claim's card, a claim's
+head); every other tag, count and status is plain words, in the signal color against the claim
+and in ink and bold once an expert confirmed it. A highlighter marks quoted words.
 
-IBM Plex Sans for text, IBM Plex Mono only for ids and hashes, Instrument Serif for the wordmark
-and page titles. Instrument Serif's digit 1 reads as a lowercase L, so the serif stack starts with
-"Serif Figures", IBM Plex Sans cut down to the ten digits: a date or a count in a serif title is
-set in Plex Sans. The fonts (SIL Open Font License) are vendored in ui/static/fonts and served by
+IBM Plex Sans for text and titles, IBM Plex Mono only for ids and hashes, Instrument Serif for
+the wordmark alone: a title holds dates and counts, and the serif's digit 1 reads as a lowercase
+L. The fonts (SIL Open Font License) are vendored in ui/static/fonts and served by
 this screen at /static/fonts/; the font stacks fall back to system fonts. The Mabillon mark and
 the icons (ui/icons.py) are inline SVG, so no image request is ever made.
 
@@ -49,14 +49,11 @@ _LATIN = (
 _CYRILLIC = "U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116"
 
 
-_DIGITS = "U+0030-0039"
-
-
-def _face(family: str, file: str, weight: str, rng: str, extra: str = "") -> str:
+def _face(family: str, file: str, weight: str, rng: str) -> str:
     return (
         f"@font-face {{ font-family: '{family}'; font-style: normal; font-weight: {weight}; "
         f"font-display: swap; src: url('/static/fonts/{file}') format('woff2'); "
-        f"unicode-range: {rng}; {extra}}}\n"
+        f"unicode-range: {rng}; }}\n"
     )
 
 
@@ -66,14 +63,6 @@ FONT_CSS = (
     + _face("Instrument Serif", "instrument-serif-latin-400-normal.woff2", "400", _LATIN)
     + _face("IBM Plex Mono", "ibm-plex-mono-latin-400-normal.woff2", "400", _LATIN)
     + _face("IBM Plex Mono", "ibm-plex-mono-cyrillic-400-normal.woff2", "400", _CYRILLIC)
-    # the digits of serif text: Plex Sans, scaled to sit at the serif's x-height (see --serif)
-    + _face(
-        "Serif Figures",
-        "ibm-plex-sans-latin-wght-normal.woff2",
-        "100 700",
-        _DIGITS,
-        "size-adjust: 86%; ",
-    )
 )
 
 # A ledger page split into "for" and "against". It takes the text color and the page color.
@@ -113,29 +102,25 @@ TOKENS_CSS = """
   --signal-wash: #FBE9E4;
   --signal-line: #F0C4BA;   /* the edge of a signal-wash fill */
   --quote: #f3e3a6;   /* the highlighter: words quoted from a record */
-  /* shadows: a card, a raised card, and what floats over the page (the menu, the toast) */
-  --shadow-1: 0 1px 2px rgba(27, 25, 22, .05);
-  --shadow-2: 0 1px 2px rgba(27, 25, 22, .04), 0 10px 28px -10px rgba(27, 25, 22, .14);
-  --shadow-3: 0 1px 1px rgba(27, 25, 22, .04), 0 2px 6px rgba(27, 25, 22, .04),
+  /* the one shadow: under what floats over the page (the menu, the toast). A card has none. */
+  --shadow: 0 1px 1px rgba(27, 25, 22, .04), 0 2px 6px rgba(27, 25, 22, .04),
     0 24px 48px -16px rgba(27, 25, 22, .18);
   /* space: margin, padding and gap take only these */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
-  /* type: size and its line height, in pairs. 1 is the smallest text, 2 the body; 6 and 7 are
-     serif headlines */
+  /* type: size and its line height, in pairs. 1 is the smallest text, 2 the body, 5 a page's
+     title */
   --t1: 13px; --l1: 18px;
   --t2: 15px; --l2: 22px;
   --t3: 17px; --l3: 24px;
   --t4: 22px; --l4: 28px;
   --t5: 32px; --l5: 38px;
-  --t6: 40px; --l6: 44px;
-  --t7: 60px; --l7: 64px;
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial,
     sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
-  /* "Serif Figures" holds only the digits, in Plex Sans, so a 1 never reads as an l */
-  --serif: "Serif Figures", "Instrument Serif", Georgia, serif;
-  /* shape: a mark or a code chip, a control, a card, a message bubble, a pill */
-  --radius-s: 4px; --radius: 8px; --radius-l: 12px; --radius-xl: 18px; --radius-pill: 999px;
+  /* the wordmark only: titles hold dates and counts, and stay in the sans */
+  --serif: "Instrument Serif", Georgia, serif;
+  /* shape: a mark or a code chip, a control or a card, a message bubble, a pill */
+  --radius-s: 4px; --radius: 8px; --radius-bubble: 18px; --radius-pill: 999px;
   /* layout: a control's height, a status mark, the top bar's height, the reading measure */
   --control: 36px; --dot: 8px; --top: 52px; --measure: 68ch;
   --ease: cubic-bezier(.22, 1, .36, 1);
@@ -160,8 +145,8 @@ main p, main li, main dd, main blockquote { max-width: var(--measure); text-wrap
 ul, ol { margin: 0 0 var(--s3); padding-left: var(--s5); }
 li { margin: 0 0 var(--s1); }
 
-/* type: seven sizes, three weights. A page's title is the serif; everything else is Plex. */
-h1 { font: 400 var(--t6)/var(--l6) var(--serif); margin: 0 0 var(--s4); text-wrap: balance; }
+/* type: five sizes, three weights, one family. Only the wordmark is the serif. */
+h1 { font: 600 var(--t5)/var(--l5) var(--sans); margin: 0 0 var(--s4); text-wrap: balance; }
 h2 { font: 600 var(--t3)/var(--l3) var(--sans); margin: var(--s7) 0 var(--s3); }
 h3, h4 { font: 600 var(--t2)/var(--l2) var(--sans); margin: var(--s5) 0 var(--s2); }
 strong, b { font-weight: 600; }
@@ -194,7 +179,7 @@ svg.i { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
 header.top { position: sticky; top: 0; z-index: 20; background: var(--surface);
   border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; gap: var(--s2); min-height: var(--top);
-  padding: 0 var(--s5); }
+  padding: 0 var(--s6); }
 .brand { flex: none; display: flex; align-items: center; gap: var(--s2); color: var(--ink);
   text-decoration: none; }
 .brand .mark { width: 22px; height: 22px; }
@@ -235,7 +220,7 @@ details.navmore { position: relative; margin: 0; }
 .navmore > .navmenu { position: absolute; top: 100%; right: 0; z-index: 2; display: grid;
   min-width: 220px; max-height: calc(100vh - var(--top) - var(--s5)); overflow-y: auto;
   margin-top: var(--s2); padding: var(--s2); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-3);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
   scrollbar-width: thin; }
 .navmenu a { padding: var(--s2) var(--s3); border-radius: var(--radius); color: var(--ink);
   text-decoration: none; white-space: nowrap; }
@@ -245,12 +230,11 @@ details.navmore { position: relative; margin: 0; }
 .navmenu .sep { margin: var(--s2) var(--s1); border-top: 1px solid var(--line); }
 .bar .right { flex: none; display: flex; align-items: center; gap: var(--s1);
   margin-left: var(--s2); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-/* where the model runs: a ring for this computer, a solid dot (and a link to the choice) for
-   the cloud model */
-.pill { display: inline-flex; align-items: center; gap: var(--s2); height: 28px;
-  margin-right: var(--s1); padding: 0 var(--s3) 0 var(--s2);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
-  background: var(--surface); color: var(--muted); text-decoration: none; white-space: nowrap; }
+/* where the model runs, in words: behind a ring for this computer, behind a solid dot (and as
+   a link to the choice) for the cloud model */
+.pill { display: inline-flex; align-items: center; gap: var(--s2); height: 32px;
+  margin-right: var(--s2); padding: 0 var(--s2); border-radius: var(--radius);
+  color: var(--muted); text-decoration: none; white-space: nowrap; }
 .pill::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
   border-radius: 50%; border: 2px solid var(--muted); }
 a.pill::before { background: var(--muted); }
@@ -285,12 +269,12 @@ a.who:hover { background: var(--well); }
 .banner .banner { margin: var(--s2) 0 0; padding: 0; background: transparent; border: 0; }
 p.warn:not(.format-notice), .caution, .flash { max-width: var(--measure); margin: 0 0 var(--s4);
   padding: var(--s3) var(--s4); background: var(--well); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-l); }
+  border-radius: var(--radius); }
 .flash.err { border-color: var(--signal-line); background: var(--signal-wash);
   color: var(--signal); }
 .flash.toast { position: fixed; right: var(--s5); bottom: var(--s5); z-index: 30; margin: 0;
   max-width: min(420px, calc(100vw - var(--s7))); background: var(--ink);
-  color: var(--surface); border-color: var(--ink); box-shadow: var(--shadow-3);
+  color: var(--surface); border-color: var(--ink); box-shadow: var(--shadow);
   animation: toast-out 0.3s ease 7s forwards; }
 .flash.toast.err { animation: none; background: var(--signal); border-color: var(--signal);
   color: var(--surface); }
@@ -339,18 +323,18 @@ details[open]::details-content { opacity: 1; translate: none; }
 /* ---- tables: a white card. The header is a quiet band, rows sit on hairlines, and every
    cell is inset by the same step so the text never touches the card's edge. */
 table { border-collapse: separate; border-spacing: 0; width: 100%; margin: var(--s2) 0 var(--s5);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); font-variant-numeric: tabular-nums; }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  font-variant-numeric: tabular-nums; }
 th, td { padding: var(--s3) var(--s4); text-align: left; vertical-align: top;
   border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 tbody tr:last-child > td { border-bottom: 0; }
 th { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); white-space: nowrap;
   background: var(--well); vertical-align: bottom; }
 /* the card's corners: the cells at its corners take the same curve, so no fill pokes out */
-thead tr:first-child > :first-child { border-top-left-radius: var(--radius-l); }
-thead tr:first-child > :last-child { border-top-right-radius: var(--radius-l); }
-tbody tr:last-child > td:first-child { border-bottom-left-radius: var(--radius-l); }
-tbody tr:last-child > td:last-child { border-bottom-right-radius: var(--radius-l); }
+thead tr:first-child > :first-child { border-top-left-radius: var(--radius); }
+thead tr:first-child > :last-child { border-top-right-radius: var(--radius); }
+tbody tr:last-child > td:first-child { border-bottom-left-radius: var(--radius); }
+tbody tr:last-child > td:last-child { border-bottom-right-radius: var(--radius); }
 td.when { white-space: nowrap; color: var(--muted); }
 td .mono { display: inline-block; }
 td p { margin: 0; }
@@ -446,7 +430,7 @@ fieldset.choice { margin: 0 0 var(--s3); }
   height: 100%; margin: 0; opacity: 0; translate: none; cursor: pointer; }
 .choice .choice-bar > label:hover { color: var(--ink); background: var(--well); }
 .choice .choice-bar > label:has(> input:checked) { color: var(--ink); font-weight: 600;
-  background: var(--surface); box-shadow: var(--shadow-1); }
+  background: var(--surface); }
 .choice .choice-bar > label:has(> input:focus-visible) { outline: 2px solid var(--accent);
   outline-offset: 0; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -506,18 +490,18 @@ form.settings .actions { display: flex; }
 button, a.button, a.dl { display: inline-flex; align-items: center; justify-content: center;
   gap: var(--s2); min-height: var(--control); padding: 0 var(--s4); margin: 0;
   font: 600 var(--t2)/var(--l2) var(--sans); color: var(--ink); background: var(--surface);
-  border: 1px solid var(--line-strong); border-radius: var(--radius);
-  box-shadow: var(--shadow-1); text-decoration: none; cursor: pointer; vertical-align: middle;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); text-decoration: none;
+  cursor: pointer; vertical-align: middle;
   white-space: nowrap;
   transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
 button:hover, a.button:hover, a.dl:hover { background: var(--well); }
-button:active, a.button:active, a.dl:active { translate: 0 1px; box-shadow: none; }
+button:active, a.button:active, a.dl:active { translate: 0 1px; }
 button.primary, button[value=accepted], a.button.primary { background: var(--accent);
   border-color: var(--accent); color: var(--surface); font-weight: 500; }
 button.primary:hover, button[value=accepted]:hover, a.button.primary:hover {
   background: var(--accent-press); border-color: var(--accent-press); }
 button:disabled, button.primary:disabled { color: var(--muted); background: var(--well);
-  border-color: var(--line); box-shadow: none; translate: none; cursor: not-allowed; }
+  border-color: var(--line); translate: none; cursor: not-allowed; }
 /* the choice already made: it keeps this look under the pointer too, whatever its rank */
 button[aria-pressed=true], button[aria-pressed=true]:hover,
 button.primary[aria-pressed=true]:hover { background: var(--accent-wash);
@@ -595,49 +579,44 @@ details.readmore > :last-child { margin-bottom: 0; }
 .verdict:has(> svg.i).v-await { color: var(--accent); }
 .verdict:has(> svg.i).v-earned { color: var(--support); }
 .verdict.v-unp svg.i { stroke-dasharray: 3.2 3.4; }
-/* every other tag is a small chip: white with a quiet edge. Against the claim takes the signal
-   tint; what an expert confirmed is ink and bold; a count of none recedes. */
+/* A verdict in a row of a list or a table is no pill: its mark and its word, since the heading
+   or the column over it already says what it is. The pill is for where the verdict is the
+   finding: a claim's card and a claim's head. */
+:is(.ledger, table) span.verdict { min-height: 0; padding: 0; background: none;
+  border: 0; }
+/* every other tag is plain words: no box, no fill. Against the claim takes the signal color;
+   what an expert confirmed is ink and bold; a count of none recedes. */
 .badge, .stpill, .chip, .tag, .sel-n { display: inline-flex; align-items: center;
-  gap: var(--s1); min-height: 24px; padding: 0 var(--s2); background: var(--surface);
-  border: 1px solid var(--line-strong); border-radius: var(--radius);
-  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); white-space: nowrap; }
-.badge + .badge, .stpill + .stpill, .badge + .stpill { margin-left: var(--s1); }
+  gap: var(--s1); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
+  white-space: nowrap; }
+.badge + .badge, .stpill + .stpill, .badge + .stpill { margin-left: var(--s3); }
 .b-against, .st-rejected.stpill, .chip.flag, .tag.left, .sel-n { color: var(--signal);
-  background: var(--signal-wash); border-color: var(--signal-line); font-weight: 600; }
-.sel-n.none { color: var(--muted); background: var(--sunk); border-color: var(--sunk);
-  font-weight: 500; }
+  font-weight: 600; }
+.sel-n.none { color: var(--muted); font-weight: 500; }
 .b-conf, .st-confirmed.stpill, .chip.ok, .tag.pick { color: var(--ink); font-weight: 600; }
 /* the Timeline's "Matches": the records agree with the time the document states, by code */
-.tl .chip.ok { color: var(--support); border-color: var(--support); font-weight: 600; }
+.tl .chip.ok { color: var(--support); font-weight: 600; }
 .stpill b { color: var(--ink); margin-left: var(--s1); }
 /* a count of none is not a status: no weight and no signal */
 .stpill.zero, .stpill.zero b { color: var(--muted); font-weight: 400; }
-.stpill.zero { background: var(--sunk); border-color: var(--sunk); }
-.counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); }
 .counts .stpill + .stpill { margin-left: 0; }
-/* a chip's icon; a chip that waits on you (the accent wash, behind a ring unless it has an
-   icon); a chip that only notes something (the quiet fill) */
+/* a tag's icon; a tag that waits on you (ink, behind the accent ring) */
 .chip svg.i { width: 14px; height: 14px; }
-.chip.todo { background: var(--accent-wash); border-color: var(--accent-line); }
+.chip.todo { color: var(--ink); }
 .chip.todo::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
   margin-right: var(--s1); border-radius: 50%; border: 2px solid var(--accent); }
-.chip.todo:has(svg)::before { content: none; }
-.chip.plain { background: var(--sunk); border-color: var(--sunk); }
-/* the one filled tag: this waits on you */
-.gap.you { display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--s3);
-  border-radius: var(--radius-pill); background: var(--accent); color: var(--surface);
-  font-weight: 500; }
 
 /* ---- a list of claims: one card, a row each */
 .ledger { list-style: none; margin: 0; padding: 0; background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 /* no overflow clip on the card, so a row's focus ring shows whole; the end rows take the
    card's corners instead, so a row's hover fill stays inside them */
 .ledger li { position: relative; margin: 0; max-width: none;
   border-bottom: 1px solid var(--line); }
-.ledger li:first-child { border-radius: var(--radius-l) var(--radius-l) 0 0; }
-.ledger li:last-child { border-bottom: 0; border-radius: 0 0 var(--radius-l) var(--radius-l); }
-.ledger li:only-child { border-radius: var(--radius-l); }
+.ledger li:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+.ledger li:last-child { border-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
+.ledger li:only-child { border-radius: var(--radius); }
 .ledger li:hover { background: var(--paper); }
 .ledger .row { padding: var(--s3) var(--s4); }
 .ledger .head { display: flex; flex-wrap: wrap; align-items: center;
@@ -668,28 +647,26 @@ section.group { margin: var(--s7) 0 0; }
   font-size: var(--t1); line-height: var(--l1); color: var(--muted);
   font-variant-numeric: tabular-nums; }
 .msg .body { max-width: min(78%, 520px); padding: var(--s2) var(--s4);
-  border-radius: var(--radius-xl); border-bottom-left-radius: var(--radius-s);
+  border-radius: var(--radius-bubble); border-bottom-left-radius: var(--radius-s);
   background: var(--well); overflow-wrap: anywhere; }
 .msg.out .body { background: var(--ink); color: var(--surface); font-weight: 500;
-  border-bottom-left-radius: var(--radius-xl); border-bottom-right-radius: var(--radius-s); }
+  border-bottom-left-radius: var(--radius-bubble); border-bottom-right-radius: var(--radius-s); }
 .msg.target .body { outline: 2px solid var(--accent); outline-offset: 2px; }
 .msg.target:not(.out) .body { background: var(--surface); }
-.msg .cited { display: inline-flex; align-items: center; min-height: 24px;
-  padding: 0 var(--s2); background: var(--surface); border: 1px solid var(--accent-line);
-  border-radius: var(--radius-pill); font-weight: 600; color: var(--accent); }
+.msg .cited { display: inline-flex; align-items: center; font-weight: 600;
+  color: var(--accent); }
 
 /* ---- an evidence item and other blocks that are one unit: a white card */
 .item { margin: var(--s3) 0; padding: var(--s4) var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .card { margin: var(--s5) 0; }
 section.agent { margin: var(--s5) 0; padding: var(--s4) var(--s5); background: var(--surface);
-  border: 1px solid var(--accent-line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  border: 1px solid var(--accent-line); border-radius: var(--radius); }
 section.agent ul.proposed { margin: var(--s2) 0 var(--s3); }
 details.flag { margin-top: var(--s1); }
 ul.flags form.inline button { margin-left: var(--s2); }
 ul.setuplist { list-style: none; padding: 0; margin: 0 0 var(--s3); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 ul.setuplist li { margin: 0; max-width: none; padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--line); }
 ul.setuplist li:last-child { border-bottom: 0; }
@@ -709,13 +686,11 @@ details.case-settings { margin: var(--s3) 0 var(--s5); }
    beside a section's heading is a small quiet pill. */
 :where(main:has(> .banner, > .ov-notices)) h1 { margin-top: var(--s6); }
 .sheet, form.box.sheet { margin: 0 0 var(--s5); padding: var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .sheet > :first-child { margin-top: 0; }
 .sheet > :last-child { margin-bottom: 0; }
-h2 .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px;
-  margin-left: var(--s1); padding: 0 var(--s2); border-radius: var(--radius-pill);
-  background: var(--sunk); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
-  font-variant-numeric: tabular-nums; vertical-align: 2px; }
+h2 .count { margin-left: var(--s1); font: 500 var(--t2)/var(--l2) var(--sans);
+  color: var(--muted); font-variant-numeric: tabular-nums; }
 /* the link up to the page above this one: quiet, behind an arrow, over the title */
 p.back { margin: 0 0 var(--s3); font: 500 var(--t1)/var(--l1) var(--sans); }
 p.back a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted);

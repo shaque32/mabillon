@@ -14,14 +14,16 @@ from core.audit.checks._common import (
     _sides,
     _ts,
     calls_with_no_side,
-    fmt_key,
+    form_lines,
     in_window,
+    involves_all,
     local_str,
     may_be_same_line,
     other_form_rows,
     parties,
     phone_side,
     sentences,
+    side_forms,
     window_str,
     zone_notes,
 )
@@ -61,7 +63,10 @@ class CallerCheck(TemplateCheck):
     # holds it open (`other_form_rows`); no two spellings are read as one party's. A call that
     # may name one line twice, in two spellings, holds it open and is named (`_sides`; Claude
     # duet on 8262f6d, overseer on 60b09be).
-    version = "1.1.0"
+    # 1.1.1: wording only: the line on another spelling of a number names the spellings on
+    # its calls, those of a call that may name one line twice too
+    # (fidelity check, 2026-12-22).
+    version = "1.1.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -228,9 +233,10 @@ class CallerCheck(TemplateCheck):
             unread += twice[:SIDELESS_SHOWN]
             more = f" and {len(twice) - SIDELESS_SHOWN} more" if len(twice) > SIDELESS_SHOWN else ""
             lines.append(
-                f"{len(twice)} calls in the window or with no usable time name one phone line "
-                "twice, in two spellings, so who was on them is not known and any of them may be "
-                f"this call or one placed the other way: {', '.join(twice[:SIDELESS_SHOWN])}{more}"
+                f"{len(twice)} calls in the window or with no usable time may name one phone "
+                "line twice, in two spellings, so who was on them is not known and any of them "
+                "may be this call or one placed the other way: "
+                f"{', '.join(twice[:SIDELESS_SHOWN])}{more}"
             )
         if own_only:
             unread += own_only[:SIDELESS_SHOWN]
@@ -278,22 +284,25 @@ class CallerCheck(TemplateCheck):
             or p.duration_s[0] <= r.duration_s <= p.duration_s[1]
         ]
         held_forms = [r.id for r in held]
+        # A call both sides are on was read above unless it is on another phone than the claim's:
+        # said so, or the verdict line would deny it (Claude review on #372).
+        elsewhere = [r for r in held if involves_all(r, ids)]
+        if elsewhere:
+            lines.append(
+                f"{len(elsewhere)} calls between them in the window or with no usable time are on "
+                "a phone the claim does not name, and the two numbers are written so like each "
+                f"other that the check does not rule them out: {', '.join(r.id for r in elsewhere)}"
+            )
         if held_forms:
             unread += held_forms
-            named = sorted(
-                {
-                    fmt_key(data.accounts[x].key)
-                    for r in held
-                    for x in r.accounts - ids[0] - ids[1]
-                    if x in data.accounts
-                }
-            )
-            lines.append(
-                f"{len(held_forms)} calls in the window or with no usable time name "
-                f"{', '.join(named)}, which may write a party's phone number in a form the "
-                "checks do not read as the same number (seven digits, another country's "
-                "prefix, or a chat app), so any of them may be this call or one placed the "
-                f"other way: {', '.join(held_forms)}"
+            spelled = side_forms(data, (a.keys, b.keys), (ids[0], ids[1]))
+            lines += form_lines(
+                data,
+                [r for r in held if not involves_all(r, ids)],
+                spelled[0] | spelled[1],
+                (ids[0], ids[1]),
+                "calls in the window or with no usable time",
+                "any of them may be this call or one placed the other way",
             )
         # only calls naming neither side, or only one side, or a form of a number: no call
         # between them was found (Claude review on #308)
@@ -326,8 +335,9 @@ class CallerCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             verdict = (
-                "No call between them in the window names both sides. Not found does not mean "
-                "it did not happen"
+                ("On the phone the claim names, no" if elsewhere else "No")
+                + " call between them in the window names both sides. Not found does not mean it"
+                " did not happen"
                 if only_sideless
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"

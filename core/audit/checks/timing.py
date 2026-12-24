@@ -25,6 +25,7 @@ from core.audit.checks._common import (
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    confirmed_others,
     form_accounts,
     in_window,
     incomplete,
@@ -33,12 +34,15 @@ from core.audit.checks._common import (
     may_be_between,
     may_be_same_line,
     messages_with_text,
+    names_on,
     other_form_rows,
     owners_calls,
     owners_messages,
     parties,
     sentence_aligned,
     sentences,
+    why_service,
+    why_unplaced,
     window_str,
     zone_notes,
 )
@@ -93,7 +97,10 @@ class TimeCheck(TemplateCheck):
     # two spellings are read as one party's. A row that may name one line twice, in two
     # spellings, reads with no side and keeps it from failing (`_sides`, import check
     # 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
-    version = "1.6.0"
+    # 1.6.1: wording only: held rows are named each with its own reason, and calls are
+    # called calls
+    # (fidelity check, 2026-12-22).
+    version = "1.6.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -191,6 +198,7 @@ class TimeCheck(TemplateCheck):
         # another spelling or form (`other_forms`) may be the one described too, so it
         # keeps the check from failing (Claude review on #323). Read over the rows with the
         # words before the party filter, as such an account is no party's.
+        forms: set[str] = set()
         if by_text and found:
             forms = form_accounts(data, found, party_ids)
             seen = {r.id for r in unplaced}
@@ -313,19 +321,20 @@ class TimeCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             if outside and unplaced:
-                lines.append(
-                    f"{len(unplaced)} messages with the words name no sender or no receiver, or"
-                    " a spelling of a party's number the checks do not read as the same number,"
-                    f" so one may be the message described: {', '.join(r.id for r in unplaced)}"
+                noun = "message" if by_text else "call"
+                lines += why_unplaced(
+                    data,
+                    unplaced,
+                    forms,
+                    party_ids,
+                    "messages with the words" if by_text else "calls",
+                    f"one may be the {noun} described",
+                    "name no sender or no receiver" if by_text else "name only one side",
                 )
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))
             if outside and other_service:
-                lines.append(
-                    f"{len(other_service)} messages with the words do not say they went by "
-                    f"{' or '.join(p.channels)}, and may have: "
-                    f"{', '.join(r.id for r in other_service)}"
-                )
+                lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
@@ -441,8 +450,8 @@ class TimeCheck(TemplateCheck):
                 CheckOutcome.INCONCLUSIVE,
                 [
                     owner_note,
-                    "A call that names one phone line twice, in two spellings, lost a side, so "
-                    "it may be the claim's call: "
+                    "A call that may name one phone line twice, in two spellings, does not show "
+                    "who else was on it, so it may be the claim's call: "
                     + "; ".join(
                         f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in doubled
                     ),
@@ -474,18 +483,32 @@ class TimeCheck(TemplateCheck):
         form_odd = _not_connected(data, form_rows)
         held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
         if held_forms:
-            return (
-                CheckOutcome.INCONCLUSIVE,
-                [
-                    owner_note,
-                    "A call on a spelling of a party's number the checks do not read as the same "
-                    "number may be the claim's call: "
-                    + "; ".join(
-                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held_forms
-                    ),
-                ],
-                [r.id for r in held_forms],
-            )
+            own = side_ids[0] | side_ids[1]
+            on = set().union(*(r.accounts for r in held_forms))
+            others = confirmed_others(data, on, own)
+            # calls whose every number is a party's or, by a confirmed fact, someone else's
+            known = [r for r in held_forms if r.accounts & others and r.accounts <= own | others]
+            known_ids = {r.id for r in known}
+            maybe = [r for r in held_forms if r.id not in known_ids]
+            lines = [owner_note]
+            theirs = names_on(data, known, others)
+            for group, reason in (
+                (
+                    maybe,
+                    "A call on a party's number in a spelling the checks do not read as the same "
+                    "number, or on a number written so like it that they do not rule it out, may "
+                    "be the claim's call",
+                ),
+                (
+                    known,
+                    f"A call on a number confirmed as someone else's ({theirs}), written so like a "
+                    "party's number that the checks do not rule it out",
+                ),
+            ):
+                if group:
+                    calls = (f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in group)
+                    lines.append(f"{reason}: " + "; ".join(calls))
+            return CheckOutcome.INCONCLUSIVE, lines, [r.id for r in held_forms]
         if untied:
             # the guard: a row no listed reason dismisses keeps it open, and is named
             return (

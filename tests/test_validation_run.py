@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import zipfile
@@ -159,9 +160,9 @@ def test_a_resume_with_other_inputs_is_refused(ufdr, tmp_path):
     # A case setup 6 built (claims mapped to the paragraph's last numbered row) is never resumed
     # (Grok review on #294)
     built = json.loads((out / "built.ok").read_text(encoding="utf-8"))
-    assert built["setup"] == hickman_run.SETUP == 8
+    assert built["setup"] == hickman_run.SETUP == 9
     (out / "built.ok").write_text(json.dumps({**built, "setup": 6}), encoding="utf-8")
-    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 8\)"):
+    with pytest.raises(SystemExit, match=r"earlier version of this run \(setup 6, now 9\)"):
         hickman_run.main(
             ["--ufdr", str(ufdr), "--claims", str(claims), "--out", str(out), "--fake"]
         )
@@ -236,6 +237,90 @@ def test_a_person_defined_by_a_number_is_linked_to_that_numbers_accounts_only(tm
     assert sorted(links) == [("a:ph", "confirmed", hickman_run.ACTOR),
                              ("a:sig", "confirmed", hickman_run.ACTOR),
                              ("a:wa", "confirmed", hickman_run.ACTOR)]  # fmt: skip
+
+
+# Public formats, country code first; the lines are made up or set aside for fiction.
+ABROAD = (
+    "+44 7700 900123", "+49 30 23125 001", "+33 1 99 00 12 34", "+61 491 570 156",
+    "+353 20 915 1234", "+46 70 174 06 05", "+52 55 5000 1234", "+55 11 95000-1234",
+    "+91 98765 43210", "+86 138 0000 1234", "+81 90-0000-1234", "+39 06 0000 1234",
+    "+65 9000 1234", "+47 400 01 234", "+298 200 123", "+380 (39) 000-12-34",
+)  # fmt: skip
+
+
+def test_a_number_abroad_is_read_whole_with_its_country_code():
+    lines = [hickman_run.line_of(n) for n in ABROAD]
+    assert lines == ["+" + re.sub(r"\D", "", n) for n in ABROAD]
+    for line in lines:
+        assert hickman_run.line_of(line) == line
+        assert hickman_run.line_of(f"{line[1:]}@s.whatsapp.net", "WhatsApp") == line
+        near = line[:-1] + str((int(line[-1]) + 1) % 10)
+        for other in (near, line + "1", line[:-1], "+1" + line[1:], line[1:], "00" + line[1:]):
+            assert hickman_run.line_of(other, "Phone") != line, other
+    for other in ("07700 900123", "0044 7700 900123", "011 44 7700 900123", "447700900123",
+                  "0117 496 0123", "+44 7700", "+0044 7700 900123", "+4477009001234567",
+                  "+44 7700 900123 or so", "x+447700900123"):  # fmt: skip
+        assert hickman_run.line_of(other) is None, other
+
+
+def test_two_countries_with_the_same_last_ten_digits_are_two_lines():
+    same_tail = ("+44 7700 900123", "+49 7700 900123", "+1 770 090 0123", "7700900123")
+    assert [hickman_run.line_of(n) for n in same_tail] == [
+        "+447700900123", "+497700900123", "7700900123", "7700900123"
+    ]  # fmt: skip
+    # "+" and ten digits that no North American number has: a country code first
+    assert hickman_run.line_of("+65 9134 5678") != hickman_run.line_of("(659) 134-5678")
+
+
+def test_a_north_american_number_reads_as_it_always_did():
+    ten = ("(919) 888-7386", "919-888-7386", "919.888.7386", "919 888 7386", "9198887386")
+    for app in (None, "Phone", "unknown", "Native Messages", "Signal", "Telegram", "WhatsApp"):
+        for n in ten:
+            for written in (n, "1 " + n, "+1 " + n, "+1" + n, "+" + n, f" {n} ", n + "0", "2" + n):
+                assert hickman_run.line_of(written, app) == hickman_run.number_digits(written, app)
+        jid = "19198887386@s.whatsapp.net"
+        assert hickman_run.line_of(jid, app) == hickman_run.number_digits(jid, app) == "9198887386"
+
+
+def test_a_person_defined_by_a_number_abroad_is_linked_to_that_numbers_accounts_only(tmp_path):
+    from core.db import apply_schema, connect
+    from core.review import actions
+
+    conn = connect(tmp_path / "case.db")
+    apply_schema(conn)
+    conn.execute(
+        "INSERT INTO sources VALUES ('p', 'synthetic', 'unknown', 'file_system', 'f', '0', NULL,"
+        " NULL, NULL, '2026-05-01T00:00:00Z')"
+    )
+    accounts = [
+        ("a:sms", "Native Messages", "+447700900123", None),
+        ("a:wa", "WhatsApp", "447700900123@s.whatsapp.net", None),
+        ("a:call", "unknown", "+44 7700 900123", None),
+        ("a:bare", "unknown", "447700900123", None),  # no "+": its country would be a guess
+        ("a:out", "unknown", "011447700900123", None),  # as dialed from the US
+        ("a:near", "Native Messages", "+447700900124", None),
+        ("a:home", "unknown", "07700900123", None),  # its country is not said
+        ("a:code", "Native Messages", "+497700900123", None),  # another country's
+        ("a:ten", "Native Messages", "7700900123", None),  # reads as a North American number
+        ("a:tg", "Telegram", "447700900123", None),  # a user id
+        ("a:name", "Line", "u2353528e3ca406ce7a308f29772ee2c9", "+44 7700 900123"),
+    ]
+    conn.executemany(
+        "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier, display_name)"
+        " VALUES (?, 'p', 'x', NULL, ?, ?, ?)",
+        accounts,
+    )
+    pid = actions.add_person(conn, "SUBJECT-3", hickman_run.ACTOR)
+    assert hickman_run.link_defined_number(conn, pid, "+44 7700 900123") == [
+        "a:call", "a:sms", "a:wa"
+    ]  # fmt: skip
+
+
+def test_a_header_with_a_number_abroad_runs(ufdr, tmp_path):
+    defs = _defs(tmp_path, {"SUBJECT-2": "+44 7700 900123"})
+    args = ["--ufdr", str(ufdr), "--claims", str(_claims(tmp_path)), "--out",
+            str(tmp_path / "out"), "--fake", "--definitions", str(defs)]  # fmt: skip
+    assert hickman_run.main(args) == 0
 
 
 class _NoCredit:
@@ -405,6 +490,7 @@ def test_another_phone_takes_its_own_source_id_and_header_definitions(ufdr, tmp_
         ({"SUBJECT-1": "(212) 555-0144"}, "not a SUBJECT-<n> other than SUBJECT-1"),
         ({"BOSS": "(212) 555-0144"}, "not a SUBJECT-<n>"),
         ({"SUBJECT-2": "Marcus"}, "not a number"),
+        ({"SUBJECT-2": "07700 900123"}, "not a number"),  # which country's is not said
         ({"SUBJECT-2": 2125550144}, "names to strings"),
         (["SUBJECT-2"], "names to strings"),
     ],
@@ -2425,6 +2511,19 @@ def test_a_claim_the_filler_reads_in_part_is_told_from_one_it_reads_whole(tmp_pa
     assert not hickman_run.paragraph_cut(conn, whole, P(id="a", label="1"))
     assert hickman_run.paragraph_cut(conn, cut, P(id="c", label="2"))
     conn.close()
+
+
+def test_a_run_records_and_logs_a_claim_the_filler_reads_in_part(ufdr, tmp_path):
+    # only a paragraph longer than a page still splits; between sentences the rest is lost
+    long = " ".join(["SUBJECT-1 sent a message to the person."] * 120)
+    rows = [CLAIMS[0], {**CLAIMS[1], "text": long}]
+    out = tmp_path / "out"
+    args = ["--ufdr", str(ufdr), "--claims", str(_claims(tmp_path, rows)), "--out", str(out)]
+    assert hickman_run.main([*args, "--fake"]) == 0
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    assert run["split_paragraphs"] == run["cut_paragraphs"] == ["C02"]
+    log = (out / "progress.log").read_text(encoding="utf-8")
+    assert "1 of them the filler reads in part only" in log
 
 
 def test_the_printed_affidavit_splits_no_claim_over_two_pages(tmp_path):

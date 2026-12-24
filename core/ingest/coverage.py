@@ -42,7 +42,7 @@ _KEY_FIELD_WORDS = {
     "from": "sender column, so senders are known only where direction says so",
     "name": "name column",
 }
-# Each phrase follows a count; {be}, {have}, {s0} and {them} agree with it.
+# Each phrase follows a count; its fields ({be}, {have}, {they}, ...: _fill) agree with it.
 _SKIP_REASON_WORDS = {
     "no_values_in_known_columns": (
         "had values only in columns Mabillon does not read (for example a footer or a sub-heading)"
@@ -66,9 +66,9 @@ _SKIP_REASON_WORDS = {
         "imported"
     ),
     "same_as_an_sms_or_mms_message": (
-        "are the same messages as SMS or MMS messages already imported from the phone's message "
-        "store (the same direction, text, other party and number of attachments within two "
-        "seconds, each SMS or MMS matched once), so each was imported once"
+        "{be} the same message{s} as {an}SMS or MMS message{s} already imported from the phone's "
+        "message store (the same direction, text, other party and number of attachments within "
+        "two seconds, each SMS or MMS matched once), so each was imported once"
     ),
 }
 _TIME_PROBLEM_WORDS = {
@@ -102,8 +102,15 @@ def _fill(template: str, count: int, **extra: str) -> str:
         **extra,
         be="is" if one else "are",
         have="has" if one else "have",
+        were="was" if one else "were",
         s0="s" if one else "",
-        them="it" if one else "them",
+        they="it" if one else "they",  # the subject: "so {they} {have} no direction"
+        them="it" if one else "them",  # the object: "who sent {them}"
+        each="" if one else "each ",
+        do="does" if one else "do",
+        a="a " if one else "",
+        an="an " if one else "",
+        s="" if one else "s",  # of a noun, as s0 is of a verb: "{a}message{s}"
     )
 
 
@@ -433,59 +440,59 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
 
 
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;
-# {be}, {have}, {s0} and {them} agree with it.
+# the other fields (_fill) agree with it.
 _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "not_owner_mark_without_known_owner": (
         "attention",
         "{n} {be} marked as not sent by the phone's owner on an app where the package names no "
-        "owner, so {them} {have} no direction; open each in {tool} before reading which way "
-        "{them} went.",
+        "owner, so {they} {have} no direction; open each in {tool} before reading which way "
+        "{they} went.",
     ),
     "owner_marks_disagree": (
         "attention",
         "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
-        "own entry disagrees with its chat or the phone's own accounts), so {them} {have} no "
+        "own entry disagrees with its chat or the phone's own accounts), so {they} {have} no "
         "direction and no sender or receiver; open each in {tool} before reading who sent "
         "{them}.",
     ),
     "direction_columns_disagree": (
         "attention",
         "{n} {have} direction columns that disagree (one says sent, another received), so "
-        "{them} {have} no direction and no sender or receiver; open each in {tool}.",
+        "{they} {have} no direction and no sender or receiver; open each in {tool}.",
     ),
     "direction_disagrees_with_owner_marks": (
         "attention",
         "{n} {have} a stated direction that disagrees with the phone owner's marks (such as "
-        "Status Sent on a message the owner did not send), so {them} {have} no direction and "
+        "Status Sent on a message the owner did not send), so {they} {have} no direction and "
         "no sender or receiver; open each in {tool} before reading who sent {them}.",
     ),
     "sender_also_receiver": (
         "attention",
-        "{n} {be} written with the sender also among the receivers, so {them} {have} no "
+        "{n} {be} written with the sender also among the receivers, so {they} {have} no "
         "direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
     ),
     "call_sides_disagree": (
         "attention",
         "{n} {have} statements that disagree on who called whom (direction columns that "
         "disagree, owner marks against the stated direction, the owner on both sides, or one "
-        "party on both sides), so {them} {have} no direction and no caller or callee; open "
+        "party on both sides), so {they} {have} no direction and no caller or callee; open "
         "each in {tool}.",
     ),
     "call_party_unattributed": (
         "attention",
-        "{n} {have} parties with no caller or callee role and no stated direction, so {them} "
+        "{n} {have} parties with no caller or callee role and no stated direction, so {they} "
         "{have} no caller or callee; open each in {tool}.",
     ),
     "direction_only_in_status": (
         "attention",
         "{n} {have} a direction only the Status column states, with no owner mark saying the "
-        "same, so {them} {have} no direction; open each in {tool} before reading which way "
-        "{them} went.",
+        "same, so {they} {have} no direction; open each in {tool} before reading which way "
+        "{they} went.",
     ),
     "app_given_only_as_service_id": (
         "attention",
         "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so "
-        "{them} {be} under app unknown and no check reads {them} as that app; open each in "
+        "{they} {be} under app unknown and no check reads {them} as that app; open each in "
         "{tool} to see the app.",
     ),
     "numbered_as_copy": (
@@ -510,14 +517,14 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "thread_holds_only_messages_held_twice": (
         "attention",
-        "{n} {be} the first message of a chat whose every message repeats one imported from "
+        "{n} {be} {each}the first message of a chat whose every message repeats one imported from "
         "another chat, so that chat shows no messages in Mabillon. Each is listed as held twice "
         "with the message imported in its place; open the chat in {tool} to see it there.",
     ),
     "carved": (
         "attention",
         "{n} {be} marked as recovered by carving (rebuilt from raw or unallocated data), so "
-        "{them} may be incomplete or wrong in text, time or parties. They were imported; check "
+        "{they} may be incomplete or wrong in text, time or parties. Each was imported; check "
         "each one in {tool} before relying on it.",
     ),
     "decoding_confidence_not_high": (
@@ -541,27 +548,27 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "forwarded": (
         "attention",
         "{n} {be} marked as forwarded. Mabillon shows {them} as sent by whoever forwarded {them} "
-        "and has not verified who first wrote {them}, so {them} cannot support or contradict a "
+        "and has not verified who first wrote {them}, so {they} cannot support or contradict a "
         "claim; check each one in {tool} before saying who wrote {them}.",
     ),
     "embedded_message_imported_separately": (
         "attention",
         "{n} {have} a forwarded or quoted message inside {them}; Mabillon imported each such "
         "message as a record of its own (at the locator plus /Embedded[n]), but who wrote which "
-        "words is not verified, so {them} cannot support or contradict a claim; see {them} in "
+        "words is not verified, so {they} cannot support or contradict a claim; see {them} in "
         "{tool}.",
     ),
     "embedded_original_imported": (
         "attention",
-        "{n} {be} a forwarded or quoted message carried inside another message, imported "
+        "{n} {be} {each}a forwarded or quoted message carried inside another message, imported "
         "separately and marked forwarded. The sender shown is the one the extraction "
-        "names for the embedded message, not verified, so {them} cannot support or contradict a "
-        "claim. These records are not in the extraction's own message count.",
+        "names for the embedded message, not verified, so {they} cannot support or contradict a "
+        "claim. The extraction's own message count does not include {them}.",
     ),
     "embedded_message_not_imported": (
         "attention",
         "{n} {have} a forwarded or quoted message nested inside {them} (a second level) whose "
-        "text and attachments Mabillon did not import, so {them} cannot support or contradict a "
+        "text and attachments Mabillon did not import, so {they} cannot support or contradict a "
         "claim; see {them} in {tool}.",
     ),
     "attachment_file_ambiguous": (
@@ -571,7 +578,7 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "related_copy_unmatched": (
         "attention",
-        "{n} {be} held only as a related copy (under another record's RelatedModels) that "
+        "{n} {be} {each}held only as a related copy (under another record's RelatedModels) that "
         "does not say what the record holding it says (app, text or duration, time, "
         "direction, parties, record state and attachments; a copied chat's messages one to "
         "one), so Mabillon did not "
@@ -581,66 +588,66 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "not_sent_or_received": (
         "attention",
         "{n} {be} stored as neither sent nor received (a draft, queued, outbox or failed "
-        "message), so {them} {be} imported with direction unknown and none counts as sent.",
+        "message), so {they} {be} imported with direction unknown and none counts as sent.",
     ),
     "direction_not_stated": (
         "attention",
-        "{n} {have} no direction in the {container}, so {them} {be} imported with direction "
+        "{n} {have} no direction in the {container}, so {they} {be} imported with direction "
         "unknown.",
     ),
     "call_type_not_incoming_outgoing_or_missed": (
         "attention",
         "{n} {have} a call type other than incoming, outgoing, missed or rejected (such as "
-        "voicemail, blocked or answered elsewhere), so {them} {be} imported with direction "
+        "voicemail, blocked or answered elsewhere), so {they} {be} imported with direction "
         "unknown and neither side recorded; no check finds {them}, so the call log is not "
         "treated as read in full.",
     ),
     "service_not_read": (
         "attention",
         "{n} {have} a message service Mabillon does not read (not iMessage, SMS or RCS), so "
-        "{them} {be} imported with no service and no check counts {them} toward a service a "
+        "{they} {be} imported with no service and no check counts {them} toward a service a "
         "claim names.",
     ),
     "sent_without_own_account": (
         "attention",
-        "{n} {be} sent from the phone but name no account or number for it, so no sender was "
+        "{n} {be} sent from the phone but name{s0} no account or number for it, so no sender was "
         "recorded.",
     ),
     "received_without_sender": (
         "attention",
-        "{n} {be} received but name no sender, so no sender was recorded.",
+        "{n} {be} received but name{s0} no sender, so no sender was recorded.",
     ),
     "received_without_own_account": (
         "attention",
-        "{n} {be} received but do not name the phone's own number or account, so the receivers "
+        "{n} {be} received but {do} not name the phone's own number or account, so the receivers "
         "are not all known; none were recorded, and a check holds {them} open as possibly to "
         "anyone.",
     ),
     # LEAPP sent MMS From (importer 0.4.2, Grok review on #307)
     "sent_mms_from_read_as_own": (
         "info",
-        "{n} {be} sent MMS whose From was read as the phone's own line, so that account is marked "
-        "as one of the phone's own. This is inferred from the From of sent MMS; {tool} does not "
-        "say which number is the phone's.",
+        "{n} {be} {a}sent MMS whose From was read as the phone's own line, so that account is "
+        "marked as one of the phone's own. This is inferred from the From of sent MMS; {tool} does "
+        "not say which number is the phone's.",
     ),
     "sent_mms_from_not_a_number": (
         "info",
-        "{n} {be} sent MMS whose From is a display name, an email or a short code, so it was not "
-        "read as the phone's own line.",
+        "{n} {be} {a}sent MMS whose From is a display name, an email or a short code, so it was "
+        "not read as the phone's own line.",
     ),
     "sent_mms_from_is_also_a_correspondent": (
         "info",
-        "{n} {be} sent MMS whose From is a number the phone's messages also name as a party, so "
+        "{n} {be} {a}sent MMS whose From is a number the phone's messages also name as a party, so "
         "it may be a correspondent's and was not read as the phone's own line.",
     ),
     "sent_mms_from_more_than_two_numbers": (
         "info",
-        "{n} {be} sent MMS among more than two different From numbers, so none was read as the "
+        "{n} {be} {a}sent MMS among more than two different From numbers, so none was read as the "
         "phone's own line.",
     ),
     "sent_mms_from_messages_not_read": (
         "info",
-        "{n} {be} sent MMS whose From was not read as the phone's own line, because a message "
+        "{n} {be} {a}sent MMS whose From was not read as the phone's own line, because a message "
         "table needed to tell it from a correspondent's number could not be read.",
     ),
     "sender_name_only": (
@@ -656,38 +663,38 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "call_notice_read_as_call": (
         "info",
-        "{n} {be} call notices in the app's chat (\"[Phone call ...]\"), imported as the app's "
-        "calls, not as messages.",
+        '{n} {be} {a}call notice{s} in the app\'s chat ("[Phone call ...]"), imported as the '
+        "app's call{s}, not as {a}message{s}.",
     ),
     "call_placed_by_another_app": (
         "attention",
         "{n} {be} written to the phone's call log by an app other than the phone's own "
-        "telephony, so {them} may be that app's calls; {them} {be} kept in the call log with "
-        "neither side recorded, so no check reads {them} as phone calls, and neither the call "
+        "telephony, so {they} may be that app's call{s}; {they} {be} kept in the call log with "
+        "neither side recorded, so no check reads {them} as {a}phone call{s}, and neither the call "
         "log nor any chat app's calls are treated as read in full.",
     ),
     "call_package_not_stated": (
         "attention",
-        "{n} {be} in the phone's call log with no app package named, so {them} may be another "
-        "app's calls; {them} {be} kept as phone calls, and neither the call log nor any chat "
-        "app's calls are treated as read in full.",
+        "{n} {be} in the phone's call log with no app package named, so {they} may be another "
+        "app's call{s}; {they} {be} kept as {a}phone call{s}, and neither the call log nor any "
+        "chat app's calls are treated as read in full.",
     ),
     "call_notice_shape_not_checked": (
         "attention",
         "{n} open{s0} like a call notice in the app's chat but {be} not in the form checked "
-        "against a UFDR, so {them} {be} kept as messages, and the app's calls are not treated "
+        "against a UFDR, so {they} {be} kept as {a}message{s}, and the app's calls are not treated "
         "as read in full.",
     ),
     "group_call_parties_not_read": (
         "attention",
-        "{n} {be} group calls; their parties are not read, so {them} {be} imported with "
+        "{n} {be} {a}group call{s}; the parties are not read, so {they} {be} imported with "
         "direction unknown and neither side recorded, and the app's calls are not treated as "
         "read in full.",
     ),
     "call_not_incoming_outgoing_or_missed": (
         "attention",
         "{n} {have} a direction or result other than the incoming, outgoing or missed calls "
-        "checked against a UFDR, so {them} {be} imported with direction unknown and neither "
+        "checked against a UFDR, so {they} {be} imported with direction unknown and neither "
         "side recorded; the app's calls are not treated as read in full.",
     ),
     "may_be_read_twice": (
@@ -706,8 +713,8 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "may_be_same_as_an_sms_or_mms_message": (
         "attention",
         "{n} {have} the same direction and text as an SMS or MMS within two seconds, but the "
-        "other party of one of them is not named or is a group, so it cannot be compared; {them} "
-        "{be} imported, and a count over them may count one message twice.",
+        "other party of one of them is not named or is a group, so it cannot be compared; {they} "
+        "{be} imported, and a count over {them} may count one message twice.",
     ),
     "media_file_not_in_extraction": (
         "attention",
@@ -719,7 +726,7 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "duration_not_readable": (
         "attention",
         "{n} {have} a call length in the {container} that Mabillon could not read as whole "
-        "seconds, so {them} {be} imported with length unknown.",
+        "seconds, so {they} {be} imported with length unknown.",
     ),
 }
 
@@ -855,9 +862,9 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                     *where,
                     _t(
                         f"{_n(count, 'records' if xml else 'rows')} "
-                        f"{'was' if count == 1 else 'were'} not imported: "
-                        f"{'it' if count == 1 else 'they'} "
-                        f"{_SKIP_REASON_WORDS.get(reason, reason.replace('_', ' '))}."
+                        + _fill("{were} not imported: {they} ", count)
+                        + _fill(_SKIP_REASON_WORDS.get(reason, reason.replace("_", " ")), count)
+                        + "."
                     ),
                 ),
                 tuple((t.get("skipped_locators") or {}).get(reason, [])),
@@ -1174,10 +1181,14 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
         names = sorted({str(e.get("name")) for e in with_rows})
         parts: list[Segment] = [
             _t(
-                f"{_n(len(not_imported), 'other artifacts')} in the LEAPP output were not "
-                "imported: Mabillon reads only its messages, calls and contacts tables, so a "
-                "claim resting on any other app or artifact is not tested from this source, and a "
-                "record missing from them is not shown to be absent from the phone."
+                _fill(
+                    "{n} in the LEAPP output {were} not imported: Mabillon reads only its "
+                    "messages, calls and contacts tables, so a claim resting on any other app or "
+                    "artifact is not tested from this source, and a record missing from {them} is "
+                    "not shown to be absent from the phone.",
+                    len(not_imported),
+                    n=_n(len(not_imported), "other artifacts"),
+                )
             )
         ]
         if names:

@@ -13,7 +13,6 @@ this case" is unchecked (CSS :has(), no script; the server still checks them).
 CSS = """
 /* Cases: each row is the case name, one small line of facts and its action at the right. Still
    a <table>; the header row stays for screen readers and is hidden on screen. */
-.pg-cases, main:has(> .pg-cases) > .banner { max-width: 880px; }
 .pg-cases table.caselist, .pg-cases .caselist tbody { display: block; }
 .pg-cases table.caselist { margin: 0 0 var(--s3); }
 .pg-cases .caselist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -38,7 +37,7 @@ CSS = """
 .pg-cases .unlock { display: inline-flex; align-items: center; gap: var(--s2); }
 .pg-cases .unlock input[type=password] { min-width: 0; width: 220px; }
 .pg-cases p.empty { margin: 0 0 var(--s3); padding: var(--s4); color: var(--muted);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-cases p.where { margin: 0 var(--s1); max-width: none; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
 
@@ -60,8 +59,8 @@ CSS = """
 form.nameform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
   margin: 0 0 var(--s5); }
 .pg-cases > form.nameform, .pg-overview > form.nameform, .pg-newclaim > form.nameform {
-  max-width: 880px; padding: var(--s3) var(--s4); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  padding: var(--s3) var(--s4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
 form.nameform p { margin: 0; color: var(--muted); }
 form.nameform p strong { color: var(--ink); }
 form.nameform .row { display: flex; flex: 1 1 320px; align-items: center; gap: var(--s2); }
@@ -70,14 +69,13 @@ form.nameform .row button { margin: 0; }
 
 /* The error page: what went wrong, and one way back */
 .pg-error { max-width: 560px; margin-top: var(--s7); padding: var(--s6);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-error form.box { margin: 0 0 var(--s4); }
 .pg-error form.box .muted { display: block; margin-top: var(--s2); white-space: normal;
   font-size: var(--t1); line-height: var(--l1); }
 .pg-error h1 { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
   margin: 0 0 var(--s2); font-variant-numeric: tabular-nums; }
-.pg-error p.lede { font: 400 var(--t5)/var(--l5) var(--serif); color: var(--ink);
+.pg-error p.lede { font: 600 var(--t4)/var(--l4) var(--sans); color: var(--ink);
   margin: 0 0 var(--s5); }
 .pg-error p.lede::first-letter { text-transform: uppercase; }
 .pg-error .actions { display: flex; flex-wrap: wrap; align-items: center;

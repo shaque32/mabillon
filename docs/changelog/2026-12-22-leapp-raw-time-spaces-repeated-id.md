@@ -31,5 +31,5 @@
   customer-facing claims none.
 - Status doc: pending: importer line `leapp` 0.4.2 -> 0.4.3 (raw times and message texts exactly
   as LEAPP wrote them; an output where one message id names two messages is refused in plain words);
-  report 0.45.0 -> 0.47.0 (0.46.0 is #364's); import check 1.3.1 -> 1.3.2; citation tracer
+  report 0.45.2 -> 0.47.0; import check 1.3.1 -> 1.3.2; citation tracer
   0.3.0 -> 0.3.1.
