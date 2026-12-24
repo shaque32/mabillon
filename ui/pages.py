@@ -5540,17 +5540,20 @@ def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
 
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py), folded under the claims: the
-    paragraphs where a proposal was dropped, the paragraphs never read, each sentence no proposed
-    claim came from, and each sentence whose claims leave part of it out. The dropped proposals'
-    own words are not shown: they failed their check against the document."""
-    if not (left.dropped or left.unclaimed or left.partly or left.unread):
+    paragraphs where a proposal was dropped, the paragraphs never read, each half sentence the
+    model was not sent, each sentence no proposed claim came from, and each sentence whose
+    claims leave part of it out. The dropped proposals' own words are not shown: they failed
+    their check against the document."""
+    if not (left.dropped or left.unclaimed or left.partly or left.unread or left.withheld):
         return ""
     n_drop = sum(len(d.why) for d in left.dropped)
     n_said = sum(len(u.sentences) for u in left.unclaimed)
     n_part = sum(len(p.sentences) for p in left.partly)
+    n_half = sum(len(w.sentences) for w in left.withheld)
     counts = [
         *([f"{_n(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{_n(len(left.unread), 'paragraph')} not read"] if left.unread else []),
+        *([f"{_n(n_half, 'half sentence')} not sent to the model"] if n_half else []),
         *([f"{_n(n_said, 'sentence')} with no proposed claim"] if n_said else []),
         *([f"{_n(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
@@ -5582,6 +5585,21 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
                 )
                 + "</li>"
                 for u in left.unread
+            )
+            + "</ul>"
+        )
+    if left.withheld:
+        out.append(
+            "<h3>Half sentences not sent to the model</h3><p class='muted'>Only part of each "
+            "sentence was found in its paragraph, because of the page's layout or a page break. "
+            "Half a sentence can say what the whole one does not, so the model was not given it. "
+            "Read the whole sentence in the document, and add the claim yourself if there is "
+            "one.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, w.paragraph_id))}"
+                + "".join(f"<blockquote>{q(s)}</blockquote>" for s in w.sentences)
+                + "</li>"
+                for w in left.withheld
             )
             + "</ul>"
         )

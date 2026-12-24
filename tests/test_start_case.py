@@ -909,3 +909,30 @@ def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, input
     disposition = saved.header("Content-Disposition") or ""
     assert "mabillon-report-united-states-v-petrov-synthetic-" in disposition
     assert "Save this report" not in saved.text  # the saved copy has no screen links
+
+
+def test_set_up_names_the_half_sentences_the_model_was_not_sent(app, inputs):
+    """A half sentence held back from the model is named on the page, not only counted in the
+    job's message, and nothing in it is markup."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    pid, text = conn.execute(
+        "SELECT id, text FROM govdoc_paragraphs WHERE text LIKE '%Marc Garage%' LIMIT 1"
+    ).fetchone()
+    half = "On March 14, 2026, the phone was sent a photograph <b>of the"
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (f"{text} {half}", pid))
+    conn.commit()
+    app.extractor_for = lambda c: extract.create(
+        c, model=FakeModel(name="f", respond=lambda _: json.dumps({"claims": []}))
+    )
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    assert "1 half sentence was not sent to the model" in app.jobs.current.message
+    page = get(app, "/setup").text
+    raw = re.search(r"<details class='fold' id='left-out'>.*?</details>", page, re.S).group(0)
+    assert "<b>" not in raw
+    box = html.unescape(re.sub(r"</?(?:span|bdi)[^>]*>", "", raw))
+    assert "1 half sentence not sent to the model" in box
+    assert "<h3>Half sentences not sent to the model</h3>" in box
+    part = box.split("Half sentences not sent to the model</h3>")[1].split("<h3>")[0]
+    assert half in part and "add the claim yourself" in part

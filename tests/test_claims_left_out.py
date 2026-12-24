@@ -241,3 +241,60 @@ def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_p
             {"paragraphs": ["para:gd1:1"], "drops": []},
         )
     assert left_out(conn).dropped == ()
+
+
+# ---------------------------------------------------------------- half sentences not sent
+
+
+def _cut_case(tmp_path):
+    """Paragraph 1 stops inside a sentence and paragraph 2 opens in the middle of one."""
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    for pid, text in (
+        ("para:gd1:1", P3 + " On March 14, 2026, REYES sent PETROV a photograph of the"),
+        ("para:gd1:2", "truck and its plate.\nI believe there is probable cause."),
+    ):
+        conn.execute("UPDATE govdoc_paragraphs SET text = ?, label = 1 WHERE id = ?", (text, pid))
+    conn.execute("UPDATE govdoc_paragraphs SET label = NULL WHERE id = 'para:gd1:2'")
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    return conn
+
+
+def test_a_half_sentence_the_model_was_not_sent_is_listed_on_its_own(tmp_path):
+    """It was in the job's message only, as a count."""
+    got = left_out(_cut_case(tmp_path))
+    assert [(w.paragraph_id, w.sentences) for w in got.withheld] == [
+        ("para:gd1:1", ("On March 14, 2026, REYES sent PETROV a photograph of the",)),
+        ("para:gd1:2", ("truck and its plate.",)),
+    ]
+
+
+def test_a_withheld_half_is_not_also_a_sentence_the_model_passed_over(tmp_path):
+    """'No proposed claim' says the model read the sentence and gave nothing; it never had it."""
+    got = left_out(_cut_case(tmp_path))
+    listed = [s for u in got.unclaimed for s in u.sentences]
+    assert "I believe there is probable cause." in listed
+    assert not any("photograph" in s or "truck" in s for s in listed)
+
+
+def test_a_paragraph_that_was_withheld_whole_is_listed(tmp_path):
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")])
+    text = "and was sent to the other phone."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (text,))
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert ("para:gd1:2", (text,)) in [(w.paragraph_id, w.sentences) for w in got.withheld]
+    assert "para:gd1:2" not in [u.paragraph_id for u in got.unclaimed + got.unread]
+
+
+def test_a_later_proposal_replaces_what_was_withheld(tmp_path):
+    conn = _cut_case(tmp_path)
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (P3,))
+    whole = "I believe there is probable cause."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (whole,))
+    conn.execute("DELETE FROM claims")
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _: '{"claims": []}'), reuse=False)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).withheld == ()

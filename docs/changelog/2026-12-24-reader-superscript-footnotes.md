@@ -22,33 +22,49 @@
   report (report 0.45.3): a paragraph that opens mid-sentence, and an unnumbered paragraph at the
   top of a page that may be the rest of the numbered one before it. (7) `core/claims/propose.py`
   keeps a sentence found cut (`govdoc.cut_ends`) from the model and sends the rest of its paragraph.
-  The end of the proposal, the CLI and the audit-log entry (`cut_sentences`) say how many and where.
+  The end of the proposal, the CLI and the audit-log entry (`cut_sentences`) say how many and where,
+  and the "Not covered" list on Set up shows each of them with the reason (`core/claims/left_out.py`).
+  An independent agent then attacked the reader with a generator of its own, and fixed what it
+  found: (8) printed numbers are followed in the column where they stand, with up to five skipped or
+  one repeated, from any first number, and as "¶ 7"; before, the paragraphs after a skipped number
+  were read as one. (9) Headings in bold, and paragraphs with no space, indent or number between
+  them, are told apart by the short last line. (10) In a document whose paragraphs open with an
+  indent, a page break between two sentences of one paragraph is joined. (11) Footnotes set at 0.9 of
+  the text's size, under a drawn line, or right above a page number are found, and a numbered
+  paragraph is not taken for one. (12) A letter that the PDF text layer reports twice is read once,
+  a word printed in pieces is one word, a hyphen at a line's end is a hyphen and no control
+  character, and a header that the file prints among the lines of the text stays out of the
+  paragraph. (13) The last words of a sentence that two pages both open with are not a header.
 - Where: local only
-- Verified: 75 new reader tests, counting each parameter, and 2 for the proposal. Against the reader
-  on main (eca1268) 62 tests in the reader's test file fail. Every stored paragraph of 21 public and
-  synthetic documents (2,665 rows), old reader against new: 18 documents identical. The re-test's d3
-  gets its cut sentence back and loses three marks; d6 gets back two sentences cut at a
-  double-spaced line; the v5 public-image affidavit gets back paragraph 37, cut inside a telephone
-  number ("(919)" / "205-9852"). On 1,500 drawn affidavits over a random grid of layouts (17,303
-  paragraphs) the old reader got 8,589 paragraphs wrong and the new one 42: 40 at a page break
-  between two sentences, where the second part carries the note, and 2 cut after "Det.", where both
-  parts do. The grid was written while fixing the reader, so it shows the kinds of fault covered,
-  not how often real documents have them. Of 44 single layouts with a known answer the old reader
-  got 33 wrong and the new one 5. No sentence of the 18 affidavits and reports among the 21
-  documents is held back; 26 are in the three image-creation logs, all tables or lines cut
-  mid-sentence. Cloud container, 2026-12-24. The full suite and make eval were not run on this
-  branch (unverified), and no model was run.
-- Open: a page break between two sentences of one numbered paragraph is noted, not joined: nothing
-  printed tells it from a new paragraph. A header printed on one page only, with no page number,
-  still lands between two halves of a sentence, and so can a short line in capitals inside a
-  sentence; both halves are then noted and kept from the model. When the document skips a printed
-  number and leaves no space between paragraphs, the later paragraphs are read as one, with no note.
-  A half sentence that starts with a capital after a full stop is not seen. OCR pages give no type
-  sizes, so only a note that opens with a superscript character after a gap is split off there. A
-  mark whose footnote stands on another page stays in the text. A document imported with
-  govdoc-pdf/5 keeps its stored paragraphs, and importing it again is refused if they differ.
+- Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
+  attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
+  the "Not covered" list. The comparison below is by that agent, not by the author. It then fixed
+  the reader, so the fixes are its own, and the documents counted were drawn after the last fix. On
+  1,600 drawn affidavits in varied styles (41,231 paragraphs, items, headings and table rows), read
+  by the reader on main (eca1268), the author's version, and this one: read wrong 9,998 / 7,595 /
+  1,349; numbered paragraphs wrong 4,684 / 3,060 / 293 of 18,128; part sentences a model would get
+  16,795 / 3,049 / 301, with no note 6,194 / 1,740 / 146 (87 of these are headers or drawn rules).
+  Every printed character is in a paragraph or in the left-out list, once, in all 1,600. 210 blocks
+  in 66 documents that the reader on main reads right are read wrong here, 138 of them table rows
+  read into the text beside them. The styles were invented, so this does not say how often real
+  documents fail. Of 21 stored public and synthetic documents 15 read as on main. The re-test's d3
+  gets its cut sentence back; d6 gets back two sentences and its caption is cut at a blank line; the
+  v5 public-image affidavit gets back paragraph 37; the three image-creation logs lose 1,772 letters
+  that were read twice. No sentence of the 18 affidavits and reports among them is held back. Cloud
+  container, 2026-12-24. The full suite and make eval were not run on this branch (unverified), and
+  no model was run.
+- Open: a paragraph with no number, indent or space before it, whose line before is nearly full, is
+  read into the one above, with no note. A table with no space around it is read into the text beside
+  it. In a document without indents a page break between two sentences of one paragraph is noted, not
+  joined. A footnote that runs on to the next page with no drawn line and no smaller type can end up
+  inside a sentence. 80 whole sentences in the 1,600 drawn documents were held back as half ones;
+  they show in the "Not covered" list. A half sentence that starts with a capital after a full stop
+  is seen only at a page break after an abbreviation. OCR pages give no type sizes, so only a note
+  that opens with a superscript character after a gap is split off there. A mark whose footnote
+  stands on another page stays in the text. A document imported with govdoc-pdf/5 keeps its stored
+  paragraphs, and importing it again is refused if they differ.
 - Affects: capabilities (claims proposed from an affidavit, what the claim page and the report say
-  beside a paragraph)
+  beside a paragraph, the "Not covered" list)
 - Status doc: pending: (1) in the header's version line, change "affidavit reader govdoc-pdf/5 since
   #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #PR", and after "0.45.2 since
   #370, re-read at `906655e`" add "; 0.45.3 since #PR". (2) In "Report version", change "0.45.2 on
@@ -59,7 +75,8 @@
   a paragraph whole across page breaks, footnote marks, footnote blocks and pleading line numbers
   (govdoc-pdf/5, #300;" change govdoc-pdf/5 to govdoc-pdf/6 and add "#PR reads marks written as
   superscript characters, and keeps a sentence it finds cut from the claim model, with a note on the
-  claim page; a page break between two sentences of one paragraph is noted, not joined, and a
-  skipped paragraph number with no space between paragraphs joins those after it;". (5) In the list
+  claim page and the sentence in the 'Not covered' list; a page break between two sentences of one
+  paragraph is joined only where paragraphs open with an indent, else noted, and a paragraph that no
+  number, indent, space or short line sets apart is read into the one above;". (5) In the list
   of merged changes, add "affidavit reader govdoc-pdf/6, footnote marks written as superscript
   characters and cut sentences (#PR)".

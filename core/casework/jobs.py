@@ -339,8 +339,8 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 )
                 + ". Accept, edit or remove each one."
                 + (
-                    f" The document reader found {cut} cut sentence{'' if cut == 1 else 's'}, which"
-                    " the model was not given: read those paragraphs in the document."
+                    f" {cut} half sentence{' was' if cut == 1 else 's were'} not sent to the model,"
+                    " because the document reader found only part of each: step 2 lists them."
                     if cut
                     else ""
                 ),
