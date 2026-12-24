@@ -137,7 +137,10 @@ IMPORTER_NAME = "leapp"
 # 0.4.2: a sent MMS's From is the phone's own account, only when it is a number no SMS, MMS or
 # Google Messages row on the phone names as a party, at most two of them, and every messages
 # table was read (#307)
-IMPORTER_VERSION = "0.4.2"
+# 0.4.3: a time's raw value is LEAPP's cell with nothing added; an MMS or Google Messages text
+# keeps the spaces at its ends; an output where one message id names two messages is refused in
+# plain words (`_refuse_two_stores`): two SMS stopped it on a database error, MMS or iOS were joined
+IMPORTER_VERSION = "0.4.3"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -906,10 +909,11 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _time(v: object) -> Timestamp:
-    """LEAPP's UTC epoch (seconds) as stored; anything else is kept raw with no time."""
-    raw = _text(v)
-    if raw is None:
+    """LEAPP's UTC epoch (seconds); anything else has no time. The raw value is the cell as
+    LEAPP wrote it, with nothing added."""
+    if _text(v) is None:
         return Timestamp(utc=None, offset_min=None, raw=None)
+    raw = str(v)
     try:
         sec = float(raw)
     except ValueError:
@@ -922,7 +926,7 @@ def _time(v: object) -> Timestamp:
         utc = _EPOCH + timedelta(seconds=sec)
     except (OverflowError, ValueError):  # outside years 1-9999, NaN or infinite
         return Timestamp(utc=None, offset_min=None, raw=raw)
-    return Timestamp(utc=utc, offset_min=0, raw=f"{raw} (LEAPP UTC epoch)")
+    return Timestamp(utc=utc, offset_min=0, raw=raw)
 
 
 def _split(v: object) -> list[str]:
@@ -1275,7 +1279,7 @@ def _mms_parts(c: _Ctx, rows: list[tuple[int, dict[str, Any]]], loc: str) -> tup
             media.append(PurePosixPath(b).name)
             c.flag("media_file_not_in_extraction", loc)
         elif b:
-            texts.append(b)
+            texts.append(str(x["Body"]))  # as written, the spaces at its ends included
     return "\n".join(texts), media
 
 
@@ -1562,7 +1566,8 @@ def _android_google_messages(c: _Ctx) -> None:
         d = (_text(r.get("Direction")) or "").lower()
         direction = {"incoming": MessageDirection.INCOMING, "outgoing": MessageDirection.OUTGOING}
         mdir = direction.get(d, MessageDirection.UNKNOWN)
-        texts = [t for t in (_text(x.get("Message")) for _, x in rows) if t]
+        # as written, the spaces at its ends included; a part of only spaces is no text
+        texts = [str(x["Message"]) for _, x in rows if _text(x.get("Message"))]
         body = "\n".join(texts)
         media = [
             PurePosixPath(a).name if "/" in a else a
@@ -2623,6 +2628,63 @@ def apps_read_in_full(lava: Lava, read: list[tuple[Spec, Artifact]]) -> list[str
     return sorted(apps)
 
 
+_MMS_RECEIVERS = ("To Address", "Cc", "Bcc")  # columns of several names, in no fixed order
+# The phone's own message tables, and what every row of one message id states alike there. An SMS
+# is one row, so its id is not repeated at all. iLEAPP's Chat ID is left out: a message held in
+# two chats has a row for each.
+_ONE_MESSAGE: dict[str, tuple[str, tuple[str, ...]]] = {
+    "sms": ("Message Row ID", ("Message Timestamp", "From Me", "Sender", "Message")),
+    "get_sms_mms": ("MSG ID", ()),
+    "get_sms_mms_mms": (
+        "MSG ID",
+        ("Date", "Direction", "Thread ID", "From Address", *_MMS_RECEIVERS),
+    ),
+}
+
+
+def _refuse_two_stores(lava: Lava, read: list[tuple[Spec, Artifact]], file_name: str) -> None:
+    """Refuse the output when one of the phone's own message tables gives one message id to two
+    messages (or to two SMS rows, which are one row each). A phone's store never does, so the
+    output may hold two stores: two users of one phone, or a store and a copy of it (a file read
+    twice whose rows are not all held twice, `Lava.copies`). Reading it would join two people's
+    words in one message or conversation, and its calls may be two people's too. A table that is
+    not read anyway (missing, short of a column, unreadable) says nothing here."""
+    for spec, art in read:
+        if art.key not in _ONE_MESSAGE or not lava.has_table(art):
+            continue
+        if not set(spec.required) <= lava.headers(art):
+            continue
+        id_column, stated = _ONE_MESSAGE[art.key]
+        seen: dict[str, int] = {}
+        twice: str | None = None
+        try:
+            for _, r in lava.rows(art):
+                mid = _text(r.get(id_column))
+                if mid is None:
+                    continue  # a row with no message id is a message of its own
+                # a digest, so a large table is not held in memory
+                details = hash(
+                    tuple(
+                        tuple(sorted(_split(r.get(k)))) if k in _MMS_RECEIVERS else _text(r.get(k))
+                        for k in stated
+                    )
+                )
+                if mid in seen and (not stated or seen[mid] != details):
+                    twice = mid
+                    break
+                seen[mid] = details
+        except (ValueError, *db_errors.Error):
+            continue
+        if twice is not None:
+            raise ValueError(
+                f"{file_name} was not imported: its table {art.name} gives message id {twice} to "
+                "more than one message, so it may hold two message stores (two users of the "
+                "phone, or one store and a copy of it) that cannot be told apart. What to do: run "
+                f"{lava.leapp_name} again on one user's data only, with no copy of it, and import "
+                "that, or import the phone's UFDR."
+            )
+
+
 def _fidelity(m: dict[str, Any]) -> tuple[Fidelity, ExtractionType, str]:
     kind = str(m.get("param_type") or "").strip().lower()
     if m.get("processing_status") != RUN_COMPLETE:
@@ -2773,6 +2835,7 @@ class LeappImporter:
                  "may_hold_records": t["records"] != 0,
                  "read_failed": _reads(lava.leapp_name, str(t.get("key") or ""))}
             )  # fmt: skip
+        _refuse_two_stores(lava, read, path.name)  # before anything is stored
         with conn:
             conn.execute(
                 "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"

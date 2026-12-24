@@ -64,7 +64,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -514,7 +514,8 @@ _CASE_ID_RE = re.compile(r"\(?(?:acct|person|dev|stip|link|para|contact):[^\s()]
 MABILLON_WORDS = frozenset(
     {
         "[call]", "[contact]", "incoming", "outgoing", "missed", "unknown", "call", "calls",
-        "from", "to", "duration", "not given", "s", "LEAPP UTC epoch", "(untitled)", "(no name)",
+        "from", "to", "duration", "not given", "s", "LEAPP UTC epoch", "UTC epoch seconds",
+        "(untitled)", "(no name)",
         "(no file name)", "this phone", "used", "Phone", "FaceTime", "video", "audio", "Calls",
         "Messages",
     }
@@ -553,9 +554,12 @@ def _join_cited(m: re.Match[str]) -> str:
 # how far off), then the record's words and its place in its file
 # the lead's own forms: the time read out (with the no-zone note and the printed time when
 # the row needs them), or only the printed time, then how far off; or how far off alone
+# what Mabillon writes beside a raw time that is a bare number of seconds (epoch_note)
+_EPOCH_NOTE = r"(?: \(UTC epoch seconds\))?"
 _TL_LEAD = (
     r"(?:(?:<span class='lt' title='[^']*'>[^<]*</span>(?: \((?:phone|device) zone unknown\))?"
-    r"(?:, printed <span class=\"q\">[^<]*</span>)?|Printed <span class=\"q\">[^<]*</span>): )?"
+    r"(?:, printed <span class=\"q\">[^<]*</span>" + _EPOCH_NOTE + r")?"
+    r"|Printed <span class=\"q\">[^<]*</span>" + _EPOCH_NOTE + r"): )?"
     r"(?:<span class='d-(?:ok|flag)'>|not compared: )"
 )
 _TL_START = re.compile(r"<li>" + _TL_LEAD)
@@ -592,7 +596,10 @@ _NO_ZONE_RE = re.compile(r" \((?:phone|device) zone unknown\)$")
 _UTC_RE = re.compile(r"\bUTC (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
 _RECID = r"(?:msg|call|contact|loc):[A-Za-z0-9_.-]+:[^\s<'\"·|]+"
 _LOCAL = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [A-Z]{2,5}(?: \(UTC[+-]\d{2}:\d{2}\))?"
-_RAW = r"(?:<span class=\"q\">(?P<raw>[^<]+)</span>|(?P<rawb>[^<;:()]+(?: \([^<()]*\))?))"
+_RAW = (
+    r"(?:<span class=\"q\">(?P<raw>[^<]+)</span>" + _EPOCH_NOTE + r"|"
+    r"(?P<rawb>[^<;:()]+(?: \([^<()]*\))?))"
+)
 # Where a page shows one record with its time. Each pattern gives the record id and the shown
 # UTC time, local time and printed raw value (any may be missing).
 _MENTIONS = (

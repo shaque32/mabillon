@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from core.audit.quotes import find_quote
+from core.enrich.local_time import epoch_note
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
@@ -195,15 +196,17 @@ def compare(st: StatedTime, rec: Record, tol_s: float, relation: Relation = "at"
             off = _offset_str(rec.offset_min)
             # the source's own printed value, cited; with none kept, the tool's reading of it
             raw = (str(rec.ts_raw), True) if rec.ts_raw else (f"{wall:%Y-%m-%d %H:%M:%S}", False)
+            said = epoch_note(rec.ts_raw, rec.ts_utc)
             if status == "differs" and abs(pd) <= tol_s:
                 note = (
                     ("The stated time agrees with the clock the report printed (", False), raw,
-                    (f", UTC{off}), not with the phone's own zone ({rec.tz}).", False),
+                    (f"{said}, UTC{off}), not with the phone's own zone ({rec.tz}).", False),
                 )  # fmt: skip
             elif status != "differs" and abs(pd) > tol_s:
                 note = (
                     ("The report printed ", False), raw,
-                    (f" (UTC{off}); in the phone's own zone ({rec.tz}) it is {rec.when()}.", False),
+                    (f"{said} (UTC{off}); in the phone's own zone ({rec.tz}) it is"
+                     f" {rec.when()}.", False),
                 )  # fmt: skip
     conflict = False
     if relation == "after":

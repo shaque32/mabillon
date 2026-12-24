@@ -307,13 +307,29 @@ Direction and parties:
   `Phone Account Address` is the owner's line on the call. The public Android 13 phone has 38
   voicemail and other such calls, so its call log is not read in full.
 
+An SMS, and each text part of an MMS or a Google Messages message, is stored as written, the
+spaces at its ends included (importer 0.4.3; before it an MMS or Google Messages text lost
+them). A part of only spaces is no text.
+
+A phone's store gives each message its own id. When one of the phone's own message tables gives
+an id to more than one message (two `get_sms_mms` rows; MMS rows that state different times,
+directions, threads or parties; iOS rows that state different times, directions, senders or
+texts), the output may hold two message stores: two users of one phone, or a store and a copy of
+it. Its message, chat and thread ids then name different things, and its calls may be two
+people's, so importer 0.4.3 refuses the output before storing anything, naming the table and the
+id. Run LEAPP again on one user's data only, with no copy of it, or import the phone's UFDR.
+Before it, a second SMS row stopped the import on a database error, and MMS or iOS rows were
+joined into one message.
+
 iOS writes U+FFFC (the object replacement character) in a message's text where an attachment
 sits; it is removed from the text, and the attachment is recorded on its own.
 
 Times: LEAPP converts the phone's value to a UTC epoch in whole seconds (the phone's
-milliseconds are dropped), so each time is stored as UTC with offset 0, and the epoch as stored,
-marked `(LEAPP UTC epoch)`, is the raw value. A timing claim closer than a second needs the
-phone's own value, from the source path LEAPP names.
+milliseconds are dropped), so each time is stored as UTC with offset 0, and the epoch as LEAPP's
+table holds it is the raw value, with nothing added (importer 0.4.3; reports write "(UTC epoch
+seconds)" beside it; before it the raw value carried the words `(LEAPP UTC epoch)`, which a case
+keeps until its file is imported again). A timing claim closer than a second needs the phone's
+own value, from the source path LEAPP names.
 
 The epoch is read as 1970-01-01 UTC plus its seconds (importer 0.3.1), never through the
 platform's `fromtimestamp`, which on Windows refuses times before 1970 or after year 3000 that
@@ -397,7 +413,8 @@ the file it names, and no other text is read as a path) is there a multiple of k
 keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
 `same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
 row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
-every row, and fails closed: each message or call stored from any of its rows is flagged
+every row (an SMS table refuses the output, see "What is read" above), and fails closed: each
+message or call stored from any of its rows is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
 is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
 Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table

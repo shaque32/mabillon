@@ -393,8 +393,8 @@ def _screen_line(
 
 @pytest.mark.parametrize(
     "kw",
-    [{}, {"tz": None}, {"ts": None}, {"noted": True}],
-    ids=["zone", "no zone", "no usable time", "printed shown"],
+    [{}, {"tz": None}, {"ts": None}, {"noted": True}, {"noted": True, "raw": "1705346043"}],
+    ids=["zone", "no zone", "no usable time", "printed shown", "bare epoch shown"],
 )
 def test_every_kind_of_screen_timeline_row_is_read(tracer, kw):
     line = _screen_line(**kw)
@@ -413,11 +413,37 @@ def test_every_kind_of_screen_timeline_row_is_read(tracer, kw):
         ({"ts": datetime(2024, 1, 15, 19, 15, 3, tzinfo=UTC), "tz": None}, tc.WRONG_TIME),
         ({"ts": None, "raw": "1705346044 (LEAPP UTC epoch)"}, tc.WRONG_VALUE),
         ({"noted": True, "raw": "1705346044 (LEAPP UTC epoch)"}, tc.WRONG_VALUE),
+        ({"noted": True, "raw": "1705346042.5"}, tc.WRONG_VALUE),
     ],
-    ids=["moved time", "moved time, no zone", "printed, no usable time", "printed shown"],
+    ids=[
+        "moved time",
+        "moved time, no zone",
+        "printed, no usable time",
+        "printed shown",
+        "bare epoch shown",
+    ],
 )
 def test_a_wrong_value_on_any_kind_of_screen_timeline_row_is_caught(tracer, kw, kind):
     assert kind in _kinds(_check(tracer, _timeline(_screen_line(**kw))))
+
+
+def test_the_note_beside_a_bare_epoch_is_read_in_every_place_a_raw_time_is_shown(tracer):
+    q = '<span class="q">{}</span> (UTC epoch seconds)'
+    rid = "msg:p1:sms/message_row_id=7"
+    shown = (
+        "<li>2024-01-15 14:14:03 EST (stored as 2024-01-15 19:14:03 UTC), printed {}"
+        f" <span class='mono'>sms/message_row_id=7 · {rid}</span></li>",
+        f"<tr id='ev:1'><td>UTC 2024-01-15T19:14:03Z, as printed {{}}</td>"
+        f"<td class='mono'>p1.zip<br>{rid}</td></tr>",
+        "<li>2024-01-15 14:14:03 EST, printed {}: inside"
+        f" <span class='meta'>x · {rid}</span></li>",
+    )
+    for line in shown:
+        for raw, wrong in (("1705346043", False), ("1705346044", True)):
+            rep = _check(tracer, f"<html><body>{line.format(q.format(raw))}</body></html>")
+            assert rep.counts["raw times shown"] == 1, line
+            assert (tc.WRONG_VALUE in _kinds(rep)) == wrong, (line, rep.findings)
+            assert wrong or not _kinds(rep), (line, rep.findings)
 
 
 def test_a_timeline_record_line_no_pattern_reads_fails(tracer):
