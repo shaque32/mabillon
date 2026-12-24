@@ -260,15 +260,39 @@ def test_kept_rows_are_read_once_and_again_after_any_change(own_case):
 
     changes = (
         lambda: _add_call(c, "call:new", "2026-03-15T02:05:00Z"),
-        lambda: c.execute("UPDATE calls SET ts_utc = '2026-03-16T02:05:00Z' WHERE id = 'call:new'"),
-        lambda: c.execute("UPDATE messages SET body = body || ' more' WHERE rowid = 1"),
         lambda: c.execute("DELETE FROM calls WHERE id = 'call:new'"),
         lambda: c.execute("UPDATE sources SET sha256 = 'ff' WHERE rowid = 1"),
+        lambda: c.execute("UPDATE sources SET imported_at_utc = '2026-12-24T00:00:00Z'"),
     )
     for change in changes:
         before = kept.rows(c)
         change()
         assert kept.rows(c) is not before
+
+
+def test_only_importing_or_removing_a_file_writes_the_tables_kept_in_memory():
+    """What Kept rests on (_stamp): any other code that changed a message or a call would leave
+    an old panel on the screen."""
+    write = re.compile(
+        r"(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)"
+        r"\s+[\"'`\[]?(?:(messages|calls|threads|message_recipients|attachments)\b|(\{))",
+        re.IGNORECASE,
+    )
+    root = Path(records_shown.__file__).parents[2]
+    named, any_table = set(), set()
+    for d in ("core", "ui", "cli"):
+        for f in (root / d).rglob("*.py"):
+            for m in write.finditer(f.read_text(encoding="utf-8")):
+                (named if m.group(1) else any_table).add(f.relative_to(root).as_posix())
+    allowed = {"core/casework/remove.py"}
+    assert {f for f in named if not f.startswith("core/ingest/")} <= allowed
+    assert "core/ingest/ufdr.py" in named  # the search finds what it looks for
+    # a table named by a variable: a bundle's export and check, each into a database of its own
+    assert {f for f in any_table if not f.startswith("core/ingest/")} <= {
+        *allowed,
+        "core/bundle/export.py",
+        "core/bundle/verify.py",
+    }
 
 
 def test_a_panel_from_kept_rows_is_never_older_than_the_case(own_case):

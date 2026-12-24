@@ -388,25 +388,23 @@ def _fold(text: str) -> str:
 
 
 def _stamp(conn: sqlite3.Connection) -> tuple:
-    """Changes when a file is added or removed or any row Rows holds is written again."""
+    """Changes when a file is added to the case or removed from it.
+
+    That is enough: the tables Rows reads are written only while a file is imported
+    (core/ingest) or removed (core/casework/remove.py), and both change the sources table. A
+    test fails if any other code writes them. The counts are a second guard, and cheap."""
     return (
         *conn.execute("SELECT id, sha256, imported_at_utc FROM sources ORDER BY id"),
         *(
-            conn.execute(f"SELECT count(*), max(rowid), {sums} FROM {table}").fetchone()  # noqa: S608
-            for table, sums in (
-                ("messages", "total(length(body)), total(julianday(ts_utc))"),
-                ("calls", "total(julianday(ts_utc)), total(length(direction))"),
-                ("threads", "total(length(app))"),
-                ("message_recipients", "total(length(account_id))"),
-                ("attachments", "total(length(file_name))"),
-            )
+            conn.execute(f"SELECT count(*), max(rowid) FROM {table}").fetchone()  # noqa: S608
+            for table in ("messages", "calls", "threads", "message_recipients", "attachments")
         ),
     )
 
 
 class Kept:
     """The rows of the one open case, kept between pages so a large phone is read once. Read
-    again when the case or any of its rows changes; dropped when the case is closed or locked."""
+    again when a file is added or removed (_stamp); dropped when the case is closed or locked."""
 
     def __init__(self) -> None:
         self._held: tuple[str, Rows] | None = None
