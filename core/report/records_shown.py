@@ -1188,7 +1188,7 @@ class Finder:
             self._shared_names(r, shown, contacts),
             tuple(dict.fromkeys(r.no_apps)),
             why,
-            self._unmet(r, sides, why, on_record) if shown else (),
+            self._unmet(r, sides, why, on_record, bool(shown)) if why else (),
             self._doubles(shown),
         )
 
@@ -1237,15 +1237,22 @@ class Finder:
         sides: list[tuple[tuple[str, ...], set[str], set[str]]],
         why: tuple[Why, ...],
         quoted: bool,
+        rows: bool,
     ) -> tuple[Term, ...]:
         """What was looked for that no record shown has: a day, a time, a party with an account,
-        an app the case holds, a direction, a kind, or quoted words some message holds."""
+        an app the case holds, a direction, a kind, or quoted words some message holds. When
+        only saved contacts are shown, each name and number the claim gives is asked for, and no
+        app, which every contact says for itself."""
         met = {t for w in why for t in w.found}
         met |= {Term(t.cited) for t in met if t.own and t.own != ANOTHER_TIME}
+        said = {x for t in met for x in t.cited}
+        parties = [Term(p) for p, ids, phones in sides if ids or phones]
+        if not rows:
+            parties = [Term((x,)) for p, *_ in sides for x in p]
         asked = [
             *(Term((w,)) for w in r.devices.values()),
-            *(Term(p) for p, ids, phones in sides if ids or phones),
-            *(Term((ws[0],)) for ws in r.apps.values()),
+            *(t for t in parties if not said & set(t.cited)),
+            *(Term((ws[0],)) for ws in r.apps.values() if rows),
             *(Term((x[-1],)) for x in (*r.spans, *r.moments, *r.ranges)),
             *([Term((r.direction,))] if r.direction else []),
             *(Term(own=k) for k in dict.fromkeys(r.kind_words) if k in _ROW_KINDS),
@@ -1399,8 +1406,9 @@ class Finder:
         here = self._here(source_id)
         same, owner = [], []
         for w, ids, phones in r.sides():
-            if {name, ident} & set(w) or (number and number in map(_ten, w)) or its & ids:
-                same.append(Term(w))
+            on_it = tuple(x for x in w if x in (name, ident) or (number and number == _ten(x)))
+            if on_it or its & ids:
+                same.append(Term(w if its & ids else on_it))
             elif phones & here:
                 owner.append(Term(w, "this phone's owner"))
         return Why(

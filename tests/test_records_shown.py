@@ -333,6 +333,19 @@ def test_a_contact_says_whose_phone_it_is_on_and_that_its_app_was_not_checked(fi
         assert why["not_under"] == ("WhatsApp (a contact is shown whatever app it is from)",)
 
 
+def test_contacts_alone_still_say_what_none_of_them_has(conn):
+    copy = sqlite3.connect(":memory:")
+    conn.backup(copy)
+    for table in ("attachments", "message_recipients", "messages", "calls"):
+        copy.execute(f"DELETE FROM {table}")
+    text = "The phone's contacts list saves REYES with 212-555-0133 and shows a call."
+    shown, _ = _find(records_shown.Finder(copy), text)
+    assert shown.record_ids and all(i.startswith("contact:") for i in shown.record_ids)
+    assert [_said(t) for t in shown.unmet] == ["REYES", "call"]
+    page = re.sub(r"\s+", " ", _page(copy, text))
+    assert "None of the records shown fits: REYES ; call. One that does may still be" in page
+
+
 def test_a_day_with_no_year_says_which_year_was_searched(finder):
     claim = _claim(finder.conn, "PETROV called REYES on March 9.")
     shown = finder.find(claim.model_copy(update={"paragraph_id": "none"}))
