@@ -5,8 +5,15 @@ Communication, timing and count claims are the ones deterministic checks can mar
 no reviewer (core/audit/rules.py, rule 3c'). The model types its own proposals, and the re-test of
 2026-12-24 found 5-6% of them typed so although they also said something no phone record holds:
 "sent half an hour before the assault", a cell tower or a place, who saved a contact as whom, what
-a message agreed to. Here code reads the claim's words against closed lists and moves such a claim
-to a type only a person can settle: event, content meaning, identity, role or absence.
+a message agreed to. Here code moves such a claim to a type only a person can settle: event,
+content meaning, identity, role or absence.
+
+A claim keeps its type only when every word it writes in lower case outside quotes is on the
+closed list of what may be said (`_PLAIN`): record words, time words and plain grammar. Any other
+word moves it, so a word nobody thought of is held. Before that, patterns catch listed words used
+for something off the phone ("before the search", "at the end of the bar") and choose the type.
+Not caught: a name in capitals that is a place or a person's role ("called from Cleveland", "the
+DEALER"), and who really held the phone.
 
 A time counted from an event the document itself names and defines (`(the "SEARCH")`, "on the
 night before the SEARCH") does not move a claim. The audit dates it only by the day the examiner
@@ -36,9 +43,11 @@ from core.audit.invariants import CODE_SUPPORT_TYPES
 from core.claims import guard
 from core.contracts import ClaimType
 
+# 1.2.0: a claim keeps its type only when every lower-case word outside quotes is on a list of
+# record, time and grammar words; a list of bad words never held on wording it had not seen.
 # 1.1.0: a time counted from an event the document defines, a phone's label, single quote marks and
 # the extraction itself no longer move a claim; an end of contact is an absence.
-TYPE_RULES_VERSION = "1.1.0"
+TYPE_RULES_VERSION = "1.2.0"
 # the audit-log entry of an expert who set a changed type back to the model's
 # (core/review/actions.set_type_back)
 TYPE_BACK_ACTION = "claim.type"
@@ -241,6 +250,185 @@ _COUNTED = re.compile(
 )
 
 
+# The words a communication, timing or count claim may be written in, quotes aside: plain grammar,
+# time, number and order, and what a phone's records hold and say. Any other word in lower case
+# may tell of something off the phone, so it moves the claim. This is a list of what is allowed,
+# not of what is wrong: a word nobody thought of is held, never let through.
+_GRAMMAR = _w(
+    "a an the this that these those it its he "
+    "him his she her hers they them their theirs who whom "
+    "whose which what there here and or but nor so yet if then than as while when where also too "
+    "either neither both all any each every no none not only just even still again already ever "
+    "never such same other others another own itself one's "
+    "at on in to from of by with without within for into onto upon off out up down over under "
+    "between among across through throughout during before after since until till about around "
+    "near past via per plus except including excluding along "
+    "is are was were be been being am has have had having do does did done can "
+    "however respectively overall"
+)
+_AMOUNT = _w(
+    "zero one two three four five six seven "
+    "eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety "
+    "hundred thousand half quarter third fourth fifth sixth seventh eighth ninth tenth eleventh "
+    "twelfth dozen pair several few little many much more most less least fewer fewest some once "
+    "twice thrice times number numbers numbered total totals totaled totaling totalled totalling "
+    "count counts counted single double part portion majority rest remainder remaining set "
+    "series string sequence batch list average combined separate individual distinct different "
+    "various multiple additional further about approximately roughly nearly almost exactly "
+    "precisely around under over apart altogether together"
+)
+_ORDER_AND_TIME = _w(
+    "first second last next previous prior earlier earliest later latest following subsequent "
+    "subsequently preceding preceded precedes followed follows succeeding initial initially final "
+    "consecutive successive simultaneous simultaneously back early late long longer "
+    "longest short shorter shortest brief briefly ago daily nightly weekly hourly local standard "
+    "daylight eastern central mountain pacific zone zones offset clock o'clock hrs hr min mins "
+    "sec secs span spans spanned spanning spread lasting lasted lasts last duration durations "
+    "length lengths gap gaps apart elapsed elapse passed passes pass immediately soon shortly "
+    "midway midday date dated dates dating time times timed timing starts start started starting "
+    "begin begins began begun beginning end ends ended ending runs stretch "
+    "stretches stretched continue continued continues continuing continuous continuously pause "
+    "paused interval intervals calendar year's day's night's evening's same middle"
+)
+_RECORD_TALK = _w(
+    # what is in the records
+    "phone phones telephone telephones cellphone cellphones handset handsets device devices line "
+    "account accounts user users username usernames handle handles name names named display "
+    "number's app apps application applications platform service services sim data database "
+    "databases table row rows report extraction extractions extract extracted backup "
+    "inbox outbox folder album gallery draft drafts content "
+    "contents text's word words worded wording character characters emoji emojis "
+    "line lines mark subject caption captions captioned title titled "
+    "label labeled labelled media audio voice memo memos "
+    "gif gifs sticker stickers document documents pdf jpeg jpg png copy copies version "
+    "receipt receipts indicator status state states id identifier "
+    "registered print printed printout page pages screen "
+    # who took part
+    "sender senders recipient recipients participant participants party parties "
+    "caller callers callee side sides end ends "
+    # kinds
+    "outgoing incoming inbound outbound missed answered unanswered unreturned returned rejected "
+    "declined accepted completed connected disconnected blocked unread read delivered "
+    "undelivered pending direct one-to-one individual plain native deleted "
+    "blank empty identical unsaved saved unknown unlisted international toll video cellular "
+    "original attached unedited edited forwarded quoted full complete entire whole partial active "
+    "automatic automatically two-way one-way one-sided "
+    # what a record, a phone or a party does in the records
+    "send sends sent sending receive receives received receiving call calls called calling text "
+    "texts texted texting message messages messaged messaging write writes wrote written writing "
+    "say says said saying state states stated stating reply replies replied replying respond "
+    "responds responded responding answer answers answered answering exchange exchanges exchanged "
+    "exchanging contact contacts contacted contacting place places placed placing make makes made "
+    "making dial dials dialed dialled dialing dialling redial redialed phone phoned phoning ring "
+    "rings rang ringing forward forwards forwarding post posts posted posting upload "
+    "uploads uploaded uploading download downloads downloaded share shares shared sharing attach "
+    "attaches attaching record records recorded recording log logs logged logging list lists "
+    "listed listing stores stored storing save saves saving show shows showed shown showing "
+    "reflect reflects reflected reflecting indicate indicates indicated indicating contain "
+    "contains contained containing hold holds holding include includes included appear "
+    "appears appeared appearing exist exists existed existing document documents documented "
+    "documenting bear bears "
+    "bore bearing occur occurs occurred occurring happen happened create creates "
+    "created creating modify modified edit open opens opened opening react reacts reacted "
+    "unlock unlocks unlocked unlocking receive "
+    "remain remains remained remaining make up consist "
+    "consists consisted consisting comprise comprises comprised comprising amount amounted "
+    "covers covering reach reaches reached reaching use uses used using speak speaks "
+    "spoke spoken speaking talk talks talked talking communicate communicates communicated "
+    "communicating connect connects connecting attempt attempts "
+    "attempted attempting correspond corresponds "
+    "corresponding match matches matched matching reference according "
+    "account accounts accounted involving between add adds added adding "
+    "remove removed removing join joined joining receive join delete unsend unsent unlock "
+    "view viewed views viewing mark marked marks marking "
+    "recovered recover separated separate separates separating"
+)
+# a report about the phone's records, and what an extraction tool did with them
+_REPORT_TALK = _w(
+    "report reports reported affidavit paragraph paragraphs footnote footnotes section sections "
+    "exhibit exhibits appendix finding findings above below described quoted noted stated "
+    "forensic forensically software logical physical filesystem raw hash "
+    "historical toll billing carrier's detail details detailed browser website internet produced "
+    "performed preserved converted generated parsed exported dated setting settings timer "
+    "disappearing auto automatic delete installed uninstalled install communication recent "
+    "recently otherwise unless marked based "
+    "provider provider's"
+)
+# words that are plain only in a record's own phrase: "left a voicemail", never "left at noon"
+_RECORD_NOUN = (
+    r"(?:messages?|texts?|i?messages?|calls?|voicemails?|repl(?:y|ies)|responses?|photos?"
+    r"|photographs?|pictures?|images?|videos?|screenshots?|recordings?|chats?|threads?"
+    r"|conversations?|exchanges?|e-?mails?|posts?|sms|mms)\b"
+)
+_PHRASES = re.compile(
+    rf"\b(?:left\s+(?:[\w@.'\u2019+-]+\s+){{0,5}}?(?:voicemails?|messages?)"
+    r"|(?:went|go|goes|gone|going)\s+(?:unanswered|unread|unreturned|(?:straight\s+|directly\s+)?to\s+"
+    r"voicemail)"
+    rf"|{_RECORD_NOUN}\s+(?:that\s+|which\s+)?(?:came|comes|went|ran|runs?|got)"
+    r"|(?:ran|runs?|running)\s+(?:for\s+|from\s+|to\s+)?(?=(?:about\s+|over\s+|nearly\s+|just\s+)*\d)"
+    r"|(?:took|takes?|taken|taking)\s+place"
+    rf"|{_RECORD_NOUN}\s+(?:(?:was|were|is|are)\s+)?taken"
+    r"|(?:got|gets?)\s+no\s+(?:reply|response|answer)"
+    rf"|group\s+(?={_RECORD_NOUN})|(?:in|to)\s+(?:the|a)\s+group(?=\s*(?:[,.;\"\u201c]|$|named|called))"
+    r"|turned\s+(?:on|off)(?=\s+(?:at|on|by)\b|\s*[,.]|$)"
+    r"|(?:court\s+orders?|(?:search\s+)?warrants?|subpoenas?)(?!\s+for\b)"
+    r"|(?:extraction|forensic)\s+tools?|raw\s+values?|camera\s+roll|(?:photo|media)\s+library"
+    r"|(?:e-?mail|ip)\s+address(?:es)?|a\s+couple\s+of|work\s+week|(?:private|failed)\s+(?="
+    rf"{_RECORD_NOUN}|group\b)|(?:group|chat)\s+members?|members?\s+of\s+the\s+(?=group|chat)"
+    r"|(?:accounts?|numbers?|usernames?|handles?)\s+associated\s+with"
+    r"|(?:was|were|is|are)\s+found\s+(?=(?:on|in)\b)"
+    r"|pen[- ]registers?|(?:sim|memory|sd)\s+card|toll[- ]free|question\s+mark|could\s+not\s+be|returned\s+the)\b",
+    re.I,
+)
+_PLAIN = (
+    _GRAMMAR
+    | _AMOUNT
+    | _ORDER_AND_TIME
+    | _RECORD_TALK
+    | _REPORT_TALK
+    | _RECORDS
+    | _CALENDAR
+    | _BEFORE_NOUN
+    | _ENDS
+    | _RECORD_ACTS
+) - _w("may march work missing")  # the months have a capital; "at work", "went missing"
+# beside a quote these only introduce it ('warned REYES, "stay off the phone"')
+_INTRODUCES = _w(
+    "ask asks asked asking tell tells told telling warn warns warned warning add adds added "
+    "remark remarked comment commented note noted explain explained announce announced continue "
+    "exclaim exclaimed inquire inquired offer offered"
+)
+_LOWER_WORD = re.compile(r"(?<![\w@.+/#$_'\u2019-])[a-z][a-z'\u2019-]*(?![\w@_/]|\.\w)")
+_FIRST_WORD = re.compile(r"^\W*([A-Z][a-z]+(?:ly|ing|ed))\b(?!\s+[a-z])")
+
+
+def _unlisted(bare: str, quoted: bool, labels: Set[str]) -> str | None:
+    """The first word of the claim that is on none of the lists above, with the word before it. A
+    label's own noun is the document's ("the BELMONT SITE theft")."""
+    for label in labels:
+        bare = re.sub(rf"\b{re.escape(label)}(?=\W)(?:{_LABEL_NOUN.pattern})?", " , ", bare)
+    plain = guard._CLOCK.sub(" ", guard._DATE.sub(" ", bare))
+    plain = _PHRASES.sub(" , ", plain)
+    if (m := _FIRST_WORD.match(plain)) and m.group(1).casefold() not in _PLAIN:
+        return m.group(1)
+    for m in _LOWER_WORD.finditer(plain):
+        word = m.group(0).strip("'\u2019-")
+        if _is_plain(word) or quoted and word in _INTRODUCES:
+            continue
+        before = plain[: m.start()].split()[-1:]
+        joined = before if before and before[0].isalpha() else []
+        return " ".join([*joined, word])
+    return None
+
+
+def _is_plain(word: str) -> bool:
+    """On a list, whole or, for a hyphened word ("41-second", "back-to-back"), in every part;
+    a possessive is read without its ending and "didn't" as "did"."""
+    word = re.sub(r"(?:['\u2019]s|n['\u2019]t)$", "", word)
+    return word in _PLAIN or "-" in word and all(p in _PLAIN for p in word.split("-") if p)
+
+
 def _bare(text: str) -> str:
     """The claim with its quoted words and the words of a phone's label ("the SALE PHONE") taken
     out; a label in quote marks ("TARGET PHONE") stays."""
@@ -346,7 +534,11 @@ def _somewhere(bare: str) -> str | None:
         ):
             continue
         if any(ch.isupper() for ch in first) and not (m.group("near") or m.group("at")):
-            continue  # "from REYES", "in Signal": who or which app, never told from a place
+            # "from REYES", "in Signal": who, or which app; "in Cleveland" is a place
+            if not m.group(0).lower().startswith("in ") or guard._labels_only(first):
+                continue
+            if any(_is_plain(w.casefold()) or w.endswith(("'s", "\u2019s")) for w in what):
+                continue
         if first.islower() and not (m.group("the") or m.group("near")):
             continue
         if m.group("at") and not m.group("the") and guard._labels_only(first):
@@ -433,10 +625,13 @@ def rests_outside(
         return ClaimType.EVENT, words
     if kind is ClaimType.COUNT and (words := _counts_something_else(bare)):
         return ClaimType.EVENT, words
+    known = bare
     for label in labels:  # "the SEARCH" is the document's event, never a search on the phone
-        bare = re.sub(rf"\b{re.escape(label)}\b", " , ", bare)
+        known = re.sub(rf"\b{re.escape(label)}\b", " , ", known)
     if not (
-        quoted or _names_a_record(_words(bare), _RECORDS | _EXTRACTION) or _SPOKEN.search(bare)
+        quoted or _names_a_record(_words(known), _RECORDS | _EXTRACTION) or _SPOKEN.search(known)
     ):
         return ClaimType.EVENT, " ".join(text.split()[:6])
+    if words := _unlisted(bare, quoted, labels):
+        return ClaimType.EVENT, words
     return None
