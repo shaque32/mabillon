@@ -47,8 +47,16 @@ jobs:
 
       - name: pip-audit on that list (fails on any known vulnerability)
         # A separate venv, so pip-audit's own packages are not mistaken for Mabillon's.
+        #
+        # CVE-2026-137940 is ignored (2026-12-24): Pillow, every version up to 13.0.0, no fixed
+        # version yet. PIL.ImageMath crashes the process on INT32_MIN divided by -1. Mabillon
+        # never uses ImageMath and never opens an image file with Pillow: its one use is
+        # core/ingest/govdoc.py (Tesseract.lines), which saves a page drawn by pdfium in
+        # grayscale as a PNG. tests/test_dependency_audit_ignores.py holds that true. Remove the
+        # ignore, and raise the Pillow floor in pyproject.toml, once a fixed Pillow is out.
         run: |
           python -m venv /tmp/audit
           /tmp/audit/bin/python -m pip install pip-audit
           /tmp/audit/bin/pip-audit -r /tmp/resolved.txt --no-deps --disable-pip \
-            --progress-spinner off --desc on
+            --progress-spinner off --desc on \
+            --ignore-vuln CVE-2026-137940
