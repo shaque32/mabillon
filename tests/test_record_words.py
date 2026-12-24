@@ -495,8 +495,24 @@ def test_a_message_that_is_just_the_name_is_cited_word_for_word(closed_account):
         _one(copy, f"UPDATE messages SET body = '{body}' WHERE rowid = 1")  # noqa: S608
         for cited in (q(NAME), q(body)):
             assert quote_names(f"<p>{cited}</p>", copy) == f"<p>{cited}</p>"
-        # no message holds the line Mabillon writes for a call, so it is still marked
+        # no text holds the line Mabillon writes for a call, so it is still marked
         line = f"Incoming call from 5551234 ({NAME}) to unknown, 5 s"
         assert quote_names(q(line), copy) == q(line.replace(NAME, f"\u201c{NAME}\u201d"))
         # in Mabillon's own sentence it is still a name
         assert quote_names(f"<p>By {NAME}.</p>", copy) == f"<p>By \u201c{NAME}\u201d.</p>"
+
+
+def test_a_sentence_of_the_document_is_cited_word_for_word_across_a_line_break(closed_account):
+    conn, _ = closed_account
+    number = conn.execute(
+        "SELECT identifier FROM accounts WHERE display_name = ? LIMIT 1", (NAME,)
+    ).fetchone()[0]
+    said = f"On May 3 the phone took a call from {NAME} at 3 p.m. to say so, see {number} ({NAME})"
+    # a sentence is never a call's line, also where no stored text holds it
+    assert quote_names(q(said), conn) == q(said)
+    with sqlite3.connect(":memory:") as copy:
+        conn.backup(copy)
+        text = said.replace("Deleted Account", "Deleted\nAccount")
+        _one(copy, f"UPDATE govdoc_paragraphs SET text = '{text}' WHERE rowid = 1")  # noqa: S608
+        for cited in (NAME, said, f"{number} ({NAME})"):
+            assert quote_names(q(cited), copy) == q(cited)

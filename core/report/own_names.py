@@ -36,7 +36,11 @@ _NUMBERED = (("accounts", "identifier", "display_name"), ("contacts", "identifie
 _TOKEN = re.compile(r"(<[^>]*>)")
 _CITED = re.compile(r"<span class=['\"]q['\"]>")
 _SAID = re.compile(r"<span class=['\"]said['\"]>")  # what a person typed: as they typed it
-_CALL = re.compile(r"\bcall from ")  # Mabillon's own line for a cited call
+# Mabillon's own line for a cited call, whole: "Incoming call from A to B, 5 s". No sentence of the
+# document or of a message starts like that and goes on to say "to".
+_CALL = re.compile(
+    r"\A(?:incoming|outgoing|missed|unknown)(?: \S+){0,3}? call from \S.* to \S", re.I | re.S
+)
 _TAG_NAME = re.compile(r"</?([a-zA-Z0-9]+)")
 _LEAVE = frozenset({"blockquote", "textarea", "script", "style"})  # as they are
 _CLOSE = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
@@ -56,6 +60,11 @@ def _held(conn: sqlite3.Connection, select: str, table: str, column: str) -> lis
         )
         if FORBIDDEN_WORDS.search(row[-1])
     ]
+
+
+def _folded(text: str) -> str:
+    """With each run of spaces and line breaks as one space, as a page may print a quote."""
+    return " ".join(text.split())
 
 
 def _only_the_word(name: str) -> bool:
@@ -108,12 +117,10 @@ class OwnNames:
                 rows = _held(conn, f"{number}, {name}", table, name)
                 self._parties |= {f"{ident} ({shown})" for ident, shown in rows}
             if names:
-                self._texts = [v for t, c in TEXT_FIELDS for (v,) in _held(conn, c, t, c)]
-            self._cited = {
-                n
-                for n in names
-                if not any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", t) for t in self._texts)
-            }
+                texts = [v for t, c in TEXT_FIELDS for (v,) in _held(conn, c, t, c)]
+                self._texts = [_folded(t) for t in texts]
+            whole = {n: re.compile(rf"(?<!\w){re.escape(_folded(n))}(?!\w)") for n in names}
+            self._cited = {n for n in names if not any(whole[n].search(t) for t in self._texts)}
         self._own = _any_of(names | {v for v in plain if ordinary(v) and not _only_the_word(v)})
         self._called = _any_of(names)
 
@@ -139,10 +146,9 @@ class OwnNames:
         plain = html.unescape(text)
         if plain in self._cited and before[-1:] not in _CLOSE:
             return f"\u201c{text}\u201d"
-        if plain in self._parties:
-            number, _, name = text.partition(" (")
-            return f"{number} (\u201c{name[:-1]}\u201d)"
-        if _CALL.search(plain) and not any(plain in t for t in self._texts):
+        if (plain in self._parties or _CALL.match(plain)) and not any(
+            _folded(plain) in t for t in self._texts
+        ):
             return self._marked(text, self._called)
         return text
 
