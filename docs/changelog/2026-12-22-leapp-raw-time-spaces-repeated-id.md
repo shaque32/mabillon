@@ -11,12 +11,13 @@
   and its calls may be two people's: it is now refused before anything is stored, in plain words
   that name the table and the id and say what to do.
 - Where: PR #369
-- Verified: Full tests pass (15,554) and make eval is unchanged (case01 gated 1.00, hostile PASS,
-  case02 aggregate 0.90, 0 false supported). Two synthetic outputs (one iLEAPP, one ALEAPP)
-  and the LEAPP outputs of the two public development phones (Android 13, iOS 15) hold the same
-  records before and after in every table but for the raw time's added words and the importer
-  version; neither phone repeats a message id. New tests: each trap, Google Messages' copy of an
-  MMS with spaces still found, and the import check's own rules reading the same rows alike.
+- Verified: Full tests pass (17,242 after taking main 67dca15d; the free replay of the 663 stored
+  claims moves nothing) and make eval is unchanged (case01 gated 1.00, hostile PASS, case02
+  aggregate 0.90, 0 false supported). Two synthetic outputs (one iLEAPP, one ALEAPP) and the LEAPP
+  outputs of the two public development phones (Android 13, iOS 15) hold the same records before and
+  after in every table but for the raw time's added words and the importer version; neither phone
+  repeats a message id. New tests: each trap, Google Messages' copy of an MMS with spaces still
+  found, and the import check's own rules reading the same rows alike.
 - Open: `local_str` (core/audit/checks/_common.py) prints the bare number with no note
   ("(printed 1706799845)"), so it shows in the time, weekday, caller and absence checks' details
   and in the alternative explanations (core/hypotheses/explain.py). No verdict reads it. The
