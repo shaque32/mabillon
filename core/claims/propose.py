@@ -8,6 +8,8 @@ removed one) is skipped, so proposing again never duplicates or revives a claim.
 Everything is stored in one transaction: the ModelRun, every model call (kept or dropped),
 the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
 code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
+When the prompt takes one, the entry also says where the earlier place sent beside each paragraph
+stands (core/claims/places.py); its words are in the document and in the logged prompt.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
+from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
 from core.ingest.govdoc import whole_paragraphs
@@ -90,8 +93,10 @@ def propose_claims(
         else:
             todo.append(p)
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
+    doc = load_paragraphs(conn) if todo and extractor.takes_place else ()
     for p in todo:
-        result.claims.extend(extractor.extract_paragraph(p))
+        result.claims.extend(extractor.extract_paragraph(p, doc))
+    sent = [(p.id, extractor.places[p.id]) for p in todo if p.id in extractor.places]
     result.drops = extractor.drops[before:]
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 
@@ -164,6 +169,24 @@ def propose_claims(
                     for r in result.retypes
                 ],
                 "type_rules_version": TYPE_RULES_VERSION,
+                **(
+                    {
+                        "places": [
+                            {
+                                "paragraph_id": pid,
+                                "from": x.paragraph_id,
+                                "kind": x.kind,
+                                "name": x.name,
+                                "spans": [list(s) for s in x.spans],
+                                "day": x.day,
+                            }
+                            for pid, x in sent
+                        ],
+                        "place_rules_version": PLACE_RULES_VERSION,
+                    }
+                    if sent
+                    else {}
+                ),
             },
         )
     return result

@@ -10,7 +10,7 @@
   pointer. Of the 55 distinct claims graded vague, 33 needed another paragraph and 22 of those get
   one. `make eval` not run on this branch.
 - Open: not caught: an event with neither a date nor a defined name, "reported above", a weekday
-  alone, a number given elsewhere. "Accept all" still accepts a claim with a pointer.
+  alone, a number given elsewhere. A pointer alone does not hold a claim back from "Accept all".
 - Affects: capabilities
 - Status doc: pending: in the claim proposal entry add "Set up shows where the document gives a
   proposed claim's missing date, table row or cited paragraph (code only; it never picks a date)."

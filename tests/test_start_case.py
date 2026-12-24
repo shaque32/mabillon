@@ -856,6 +856,47 @@ def test_a_claim_with_no_date_says_where_the_document_has_one(app, inputs):
     assert "This claim has no date." not in row("claim:when")
 
 
+def test_a_claim_that_takes_its_date_from_an_earlier_paragraph_shows_it_and_waits(
+    app, inputs, monkeypatch
+):
+    """With a prompt that takes it (claims prompt v1.2 draft), one earlier sentence goes to the
+    model beside the paragraph (core/claims/places.py). A claim that takes its date from there
+    says so, with the sentence, and Accept all leaves it to the examiner."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    first = "On March 5, 2026 at 3:10 p.m., PETROV texted REYES."
+    then = "At 3:40 p.m., REYES called PETROV. REYES then drove off."
+    with conn:
+        for label, text in (("9", first), ("10", then)):
+            conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE label = ?", (text, label))
+    dated = "At 3:40 p.m. on March 5, 2026, REYES called PETROV."
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        ok = prompt.startswith(then)
+        claim = {"text": dated, "claim_type": "communication", "span": "REYES called PETROV"}
+        return json.dumps({"claims": [claim] if ok else []})
+
+    monkeypatch.setattr(extract, "load_prompt", lambda _name: "{paragraph}\nPLACE: {place}")
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=answer))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    assert f"{then}\nPLACE: {first}" in prompts
+    cid = conn.execute("SELECT id FROM claims").fetchone()[0]
+    page = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+    row = re.search(rf"<tr id='claim-{cid}'>.*?</tr>", page, re.S).group(0)
+    assert "Date taken from paragraph 9:" in row
+    assert f"<blockquote class='points'>{first}</blockquote>" in row
+    assert "not in this paragraph" not in row and "This claim has no date" not in row
+    assert "1 takes a detail from an earlier paragraph or a table and waits for you" in page
+    post(app, "/claims/accept_all", claims=cid, next="/setup")
+    assert "Each takes a detail from an earlier paragraph or a table." in flash(app)
+    assert conn.execute("SELECT status FROM claims").fetchone()[0] == "proposed"
+    post(app, "/claim/edit", claim=cid, status="accepted", next="/setup")
+    assert "Date taken from" not in get(app, "/setup").text
+
+
 def test_a_claim_that_drops_its_paragraphs_limit_is_marked_and_waits(app, inputs):
     """Claim extraction re-test of 2026-12-24: a claim lost a limit, and one said the opposite
     of its sentence. Set up names the missing words, and Accept all leaves it to the examiner."""

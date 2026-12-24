@@ -4729,7 +4729,15 @@ def setup_page(
         for n, cid in enumerate(order, 1):
             c = claims[cid]
             place = _where_short(conn, c.paragraph_id)
-            points = _points(conn, pointers(c.text, c.paragraph_id, doc, entered))
+            sent = a.place if (a := why.get(cid)) else None
+            points = _points(
+                conn,
+                tuple(
+                    p
+                    for p in pointers(c.text, c.paragraph_id, doc, entered)
+                    if sent is None or p.paragraph_id != sent.paragraph_id  # shown already
+                ),
+            )
             out.append(
                 f"<tr id='claim-{e(cid)}'><td class='brief'>{n}</td><td class='brief'>"
                 f"<a href='{e(link('/claim', id=cid))}'>"
@@ -4751,6 +4759,7 @@ def setup_page(
             # a claim can wait for several reasons; it is counted once, under the first
             unclear = sum(a.unclear for a in alone)
             limited = sum(bool(a.limits) and not a.unclear for a in alone)
+            named = sum(bool(a.names) and not (a.unclear or a.limits) for a in alone)
             held_note = "".join(
                 f" {n} {(one if n == 1 else many)} and wait{'s' if n == 1 else ''} for you one by"
                 " one."
@@ -4766,9 +4775,14 @@ def setup_page(
                         "leave out a limit their paragraph gives",
                     ),
                     (
-                        len(alone) - unclear - limited,
+                        named,
                         "writes a name or number its paragraph does not",
                         "write a name or number their paragraph does not",
+                    ),
+                    (
+                        len(alone) - unclear - limited - named,
+                        "takes a detail from an earlier paragraph or a table",
+                        "take a detail from an earlier paragraph or a table",
                     ),
                 )
                 if n
@@ -5565,7 +5579,12 @@ def _claim_marks(c: Claim, why: Alone | None, moved: tuple[str, str] | None) -> 
             f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph"
             " as written."
         )
+    if place := why.place:
+        what = {"date": "Date", "row": "Row"}.get(place.kind, "Detail")
+        marks.append(f"{what} taken from {q(place.name)}:")
     out = "".join(f"<p class='unwritten'>{m}</p>" for m in marks)
+    if place:
+        out += "<blockquote class='points'>" + "<br>".join(map(q, place.parts)) + "</blockquote>"
     if moved is not None:
         was, words = moved
         out += (

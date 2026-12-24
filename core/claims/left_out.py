@@ -5,8 +5,9 @@ many proposals were dropped. This module says where: each paragraph where a prop
 each sentence no proposed claim came from (which also covers what the model itself missed), each
 part of a sentence that the claims from it do not say, and each paragraph the model never read.
 It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
-number its paragraph does not write, a limit of its paragraph it leaves out (core/claims/limits.py),
-or no way to tell which record it means (core/claims/guard.py).
+number its paragraph does not write, a detail taken from the earlier place that was sent beside
+its paragraph (core/claims/places.py), a limit of its paragraph it leaves out
+(core/claims/limits.py), or no way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
 model's answers (model_calls) and the drops in its audit-log entry (core/claims/propose.py). A
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.claims import extract, guard, limits
+from core.claims.places import Place
 from core.claims.propose import PROPOSE_ACTION, has_claims
 from core.contracts import ClaimType, canonical_json
 from core.ingest.govdoc import whole_paragraphs, whole_text
@@ -100,11 +102,34 @@ class LeftOut:
     unread: tuple[Unread, ...] = ()
 
 
+def place_sent(conn: sqlite3.Connection, paragraph_id: str) -> Place | None:
+    """The earlier place that went to the model beside the paragraph (core/claims/places.py), from
+    the latest proposal that read it; its words are read from the document again."""
+    for (payload,) in conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
+        " ORDER BY seq DESC",
+        (PROPOSE_ACTION, json.dumps(paragraph_id)),
+    ):
+        entry = json.loads(payload)
+        if paragraph_id not in entry.get("paragraphs", ()):
+            continue
+        for x in entry.get("places", ()):
+            text = whole_text(conn, x["from"]) if x["paragraph_id"] == paragraph_id else None
+            if text is not None:
+                spans = tuple((s, e) for s, e in x["spans"])
+                words = "\n".join(text[s:e] for s, e in spans)
+                return Place(x["kind"], x["from"], x["name"], spans, words, x["day"])
+        return None
+    return None
+
+
 def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> list[str]:
-    """The words in capitals and numbers the claim writes and its whole paragraph does not
-    (extract.names_not_in); empty for a paragraph that is not there."""
+    """The words in capitals and numbers the claim writes and neither its whole paragraph nor the
+    place sent beside it does (extract.names_not_in); empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
-    return extract.names_not_in(text, paragraph) if paragraph is not None else []
+    if paragraph is None:
+        return []
+    return extract.names_not_in(text, extract.source(paragraph, place_sent(conn, paragraph_id)))
 
 
 @dataclass(frozen=True)
@@ -116,9 +141,10 @@ class Alone:
     points: tuple[str, ...] = ()  # its words that point to something it does not hold
     limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
     names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
+    place: Place | None = None  # the earlier place it took a date, a row or a name from
 
     def __bool__(self) -> bool:
-        return self.unclear or bool(self.limits or self.names)
+        return self.unclear or bool(self.limits or self.names or self.place)
 
 
 def why_alone(
@@ -127,9 +153,11 @@ def why_alone(
     """The reasons one proposed claim waits, read from its words and its whole paragraph."""
     paragraph = whole_text(conn, paragraph_id)
     found: list[limits.Limit] = []
+    place = place_sent(conn, paragraph_id)
     kind = claim_type  # the model's own type when code changed it: the safe type asks for less
     if paragraph is not None:
-        span, model_type = _proposed_as(conn, paragraph_id, paragraph, text)
+        quotable = extract.quotable(paragraph, place)
+        span, model_type = _proposed_as(conn, paragraph_id, quotable, text)
         kind = model_type or claim_type
         found = limits.lost_limits(text, paragraph, kind, span)
     return Alone(
@@ -137,6 +165,7 @@ def why_alone(
         points=tuple(guard.points_elsewhere(text)),
         limits=tuple(found),
         names=tuple(unwritten_names(conn, paragraph_id, text)),
+        place=place if extract.takes_from(text, paragraph or "", place) else None,
     )
 
 

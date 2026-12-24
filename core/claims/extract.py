@@ -11,8 +11,10 @@ document's words (settle_quote_ends). Any other word in capitals the paragraph n
 any number, date or time it does not write whole (names_not_in), does not drop the claim: the Set
 up page marks it and Accept all leaves it to the expert. The model's type is only a proposal: a
 claim that rests on something off the phone never keeps a type code checks alone may settle
-(core/claims/safe_type.py). A paragraph whose whole output is unusable yields no claims and a
-ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
+(core/claims/safe_type.py). When the prompt has a slot for it, the one earlier place the paragraph
+points to (core/claims/places.py) goes beside it, and a claim may take dates, names and numbers
+from there exactly as written (`source`). A paragraph whose whole output is unusable yields no
+claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -40,11 +43,14 @@ from core.audit._llm_json import (
     run_json_call,
 )
 from core.audit._local_model import LocalModel, open_job_run
-from core.claims import guard, safe_type, written
+from core.claims import guard, places, safe_type, written
+from core.claims.places import Place
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
 
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
+PLACE = "place"  # an optional placeholder: the signed v1.1 has none, and no place is then picked
+NO_PLACE = "none"
 MAX_CLAIMS_PER_PARAGRAPH = 20
 MAX_CLAIM_CHARS = 1500  # v1.1 keeps a message's quote with its parties, app and time
 
@@ -440,6 +446,34 @@ def span_in(span: str, paragraph: str) -> bool:
     return re.search(r"\s+".join(map(re.escape, words)), paragraph) is not None
 
 
+_BREAK = "\n\u241e\n"  # no quote or number runs across it
+
+
+def source(paragraph: str, place: Place | None) -> str:
+    """The document's words a claim's names, numbers and dates may come from."""
+    return paragraph if place is None else f"{paragraph}{_BREAK}{place.words}"
+
+
+def quotable(paragraph: str, place: Place | None) -> str:
+    """The document's words a claim may quote: the paragraph's, and a cited table row or
+    paragraph that was sent, never a sentence sent only for its date."""
+    return paragraph if place is None or place.kind == "date" else source(paragraph, place)
+
+
+def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
+    out = {*anchors_not_in(text, paragraph), *names_not_in(text, paragraph)}
+    out |= digit_runs(text) - digit_runs(paragraph)
+    return out if quotes_in(text, quoted) else out | {'"'}
+
+
+def takes_from(text: str, paragraph: str, place: Place | None) -> bool:
+    """True if the claim writes something its paragraph does not and the place does."""
+    if place is None:
+        return False
+    both = _not_in(text, source(paragraph, place), quotable(paragraph, place))
+    return bool(_not_in(text, paragraph, paragraph) - both)
+
+
 CLAIMS_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -530,23 +564,36 @@ class LocalClaimExtractor:
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
         self.retypes: list[Retype] = []
+        self.takes_place = PLACE in required_placeholders(self.template)
+        self.places: dict[str, Place] = {}  # by paragraph id: what was sent beside it
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
     def extract(self, paragraphs: list[GovDocParagraph]) -> list[Claim]:
         claims: list[Claim] = []
         for p in paragraphs:
-            claims.extend(self.extract_paragraph(p))
+            claims.extend(self.extract_paragraph(p, paragraphs))
         return claims
 
-    def extract_paragraph(self, paragraph: GovDocParagraph) -> list[Claim]:
+    def extract_paragraph(
+        self, paragraph: GovDocParagraph, doc: Sequence[GovDocParagraph] = ()
+    ) -> list[Claim]:
+        """The claims the model proposes for one paragraph that pass the checks. `doc` is the
+        whole document, where the earlier place is looked for."""
         if not paragraph.text.strip():
             return []
         run_id = model_run_id(self.model)
         if run_id is None:
             self.drops.append(ClaimDrop(paragraph.id, None, "model has no run id", None))
             return []
-        prompt = fill_prompt(self.template, {"paragraph": paragraph.text})
+        values = {"paragraph": paragraph.text}
+        place = places.pick(paragraph, doc) if self.takes_place else None
+        if self.takes_place:
+            values[PLACE] = place.words if place else NO_PLACE
+        if place:
+            self.places[paragraph.id] = place
+        written_in, may_quote = source(paragraph.text, place), quotable(paragraph.text, place)
+        prompt = fill_prompt(self.template, values)
         try:
             items, call = run_json_call(
                 self.model,
@@ -581,18 +628,20 @@ class LocalClaimExtractor:
                     ClaimDrop(paragraph.id, i, "span not verbatim in paragraph", call.id)
                 )
                 continue
-            text = settle_quote_ends(text, paragraph.text)
-            if not quotes_in(text, paragraph.text):
+            text = settle_quote_ends(text, may_quote)
+            if not quotes_in(text, may_quote):
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
                 )
                 continue
-            missing = anchors_not_in(text, paragraph.text)
+            missing = anchors_not_in(text, written_in)
             if missing:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
-            invented = digit_runs(text) - digit_runs(paragraph.text)
+            invented = digit_runs(text) - digit_runs(written_in)
+            if not invented and place is not None:
+                invented = set(places.stray_days(text, paragraph.text, place))
             if invented:
                 reason = f"numbers not in paragraph: {sorted(invented)}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
