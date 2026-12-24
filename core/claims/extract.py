@@ -123,33 +123,68 @@ def _quote_ends(q: str, para: str) -> list[int]:
     ]
 
 
-# Only the claim's own closing full stop or comma differs when the document's quote ends where the
-# claim's does: at a closing quote mark or the paragraph's end, after one plain mark at most. Never
-# "?", "!" or a run of stops, which are the writer's own marks, and never more words: "I did." cut
-# from "I did not take it" says the opposite (Claude duet review on #379).
-_CLOSED = re.compile(r"[.,;:]?(?:([\"“”«»])|(')(?!\w)|$)")
-# a single quote mark still open: an apostrophe closes nothing ("the boys' car")
-_OPEN_SINGLE = re.compile(r"(?<!\w)'(?:[^']|(?<=\w)'(?=\w))*$")
-# outside the document's own quote marks the claim quotes its prose: one plain mark ends the words
-_PROSE_END = re.compile(r"[.,;:](?![.\w])")
+_OPENED_BY = {'"': '"', "”": "“", "»": "«"}
 
 
-def _ends_there(para: str, end: int) -> bool:
-    """True if the document's own words end at this place in the (plain) paragraph."""
-    closed = _CLOSED.match(para, end)
-    if closed and (not closed.group(2) or _OPEN_SINGLE.search(para[:end])):
-        return True
-    quoted = len(re.findall(r"[\"“”«»]", para[:end])) % 2 or _OPEN_SINGLE.search(para[:end])
-    return not quoted and bool(_PROSE_END.match(para, end))
+def _quotations(para: str) -> list[str]:
+    """The words of each quotation in the (plain) paragraph, its marks paired by nesting so that
+    an inner quotation's closing mark never ends the outer one. None at all when the double marks
+    do not pair up. Where a mark may be something else its words are left out: a straight double
+    mark after a digit may be inches, and single marks may be apostrophes ("the boys' car",
+    "'em"), so those inside one quotation, or outside all, count only when they open and close by
+    turns and each closing one stands after a comma, a stop or the like."""
+    out: list[str] = []
+    # each double quotation still open: its mark, its first word's place, the single marks in it
+    level: list[tuple[str, int, list[tuple[str, int]]]] = [("", 0, [])]
+
+    def singles() -> None:
+        marks = level[-1][2]
+        turns = "".join(kind for kind, _ in marks)
+        if turns == "oc" * (len(marks) // 2):
+            out.extend(para[marks[k][1] + 1 : marks[k + 1][1]] for k in range(0, len(marks), 2))
+
+    for m in re.finditer("[\"“”«»']", para):
+        ch, i = m.group(0), m.start()
+        before, after = para[i - 1 : i], para[i + 1 : i + 2]
+        opens = not re.match(r"\w", before) and bool(re.match(r"\S", after))
+        closes = bool(re.match(r"\S", before)) and not re.match(r"\w", after)
+        if ch == "'":
+            if opens or closes:  # not inside a word
+                sure = closes and before in ".,;:!?…"
+                level[-1][2].append(("c" if sure else "?" if closes else "o", i))
+        elif ch in _OPENED_BY and level[-1][0] == _OPENED_BY[ch]:
+            if not closes:
+                return []
+            singles()
+            _, at, _ = level.pop()
+            if ch != '"' or not before.isdigit():
+                out.append(para[at:i])
+        elif ch in "”»" or not opens:
+            return []
+        else:
+            level.append((ch, i + 1, []))
+    if len(level) > 1:
+        return []
+    singles()
+    return out
+
+
+def _whole_quotation(words: str, para: str) -> bool:
+    """True if the words are the whole of one quotation in the (plain) paragraph, but for one
+    plain mark at its end and the case of its first letter."""
+    same = (words, words[:1].swapcase() + words[1:])
+    return any(q in same or (q[-1:] in tuple(".,;:") and q[:-1] in same) for q in _quotations(para))
 
 
 def settle_quote_ends(text: str, paragraph: str) -> str:
     """The claim with a full stop or comma that stands just inside a closing quote mark, and is
     not the document's, moved outside it ('used "lena.ost."' where the paragraph has
-    "lena.ost,"). American typesetting puts the claim's own full stop inside the quote; left
-    there, the quote is not the document's words and the account would be read as "lena.ost.".
-    In the middle of a sentence a full stop is taken out instead. Nothing else is touched: a
-    quote with any other difference is left as it is, for quotes_in to refuse."""
+    "lena.ost,"). Only where the claim quotes the whole of one quotation: "I did." cut from "I did
+    not take it" says the opposite (Claude duet reviews on #379). American typesetting puts the
+    claim's own full stop inside the quote; left there, the quote is not the document's words and
+    the account would be read as "lena.ost.". In the middle of a sentence a full stop is taken out
+    instead. Nothing else is touched: a quote with any other difference is left as it is, for
+    quotes_in to refuse."""
     para = _plain(paragraph)
 
     def settle(m: re.Match[str]) -> str:
@@ -159,7 +194,7 @@ def settle_quote_ends(text: str, paragraph: str) -> str:
             return whole
         if _quote_ends(_plain(words), para):
             return whole
-        if not any(_ends_there(para, end) for end in _quote_ends(_plain(core), para)):
+        if not _whole_quotation(_plain(core), para):
             return whole
         after = m.string[m.end() :]
         if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):

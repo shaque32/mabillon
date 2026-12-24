@@ -4,9 +4,11 @@
   names, "iMessage" against "iMessages", a full stop inside a closing quote mark where the
   affidavit has a comma). Now:
   - A full stop or comma just inside a closing quote mark that is not the document's is moved
-    outside it, so the stored quote is the document's words. This happens only where the
-    document's own quote ends too: "I did." cut from "I did not take it" still drops the claim
-    (Claude duet review), as any other mismatch does.
+    outside it, so the stored quote is the document's words. Code pairs the paragraph's quotation
+    marks and does this only where the claim quotes the whole of one quotation: "I did." cut from
+    "I did not take it", or "she said 'I took it." from "she said 'I took it' but that was a lie",
+    still drops the claim, as any other mismatch does (Claude duet reviews). So does a paragraph
+    whose marks do not pair up, or a single-quoted message with no comma or stop before its end.
   - A capitalised word, number, date or time the paragraph does not write no longer drops a claim.
     Set up marks the claim with it ("Signal" is not in this paragraph as written), and Accept all
     leaves the claim to the examiner. Handles, accounts, files, labels ("Phone C") and digits found
@@ -29,8 +31,9 @@
 - Open: not caught: a made-up name or word in lower case, a name that opens a sentence and stands
   in the paragraph only as a common word ("Signal was used" beside "the cell signal"), an invented message without quote marks,
   two real names swapped, a real number moved to another fact. As on main, a quote cut short with
-  no full stop inside it ("I did" from "I did not take it") is still the document's words and
-  passes unmarked. The re-test's other failures (dates
+  no full stop inside it ("I did" from "I did not take it", "she said 'I took it") is still the
+  document's words and passes unmarked; #383 marks one that leaves out a "not", "only", "if" or the
+  like. The re-test's other failures (dates
   left in an earlier paragraph, claim types, lost limits, vague claims) are separate changes. The
   extraction bars have not been re-measured on new documents.
 - Affects: capabilities (Set up page, claim proposal, the sentence shown in the report's Timeline;
