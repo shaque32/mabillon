@@ -17,6 +17,7 @@ from eval.probe.govdoc_read_check import (
     reference_unnumbered,
     tokens,
 )
+from eval.synthetic import govdocs
 
 PARA = (
     '4. On March 12, 2026, at about 9:14 p.m., PETROV wrote to @northstar: "need 2 more by '
@@ -223,7 +224,7 @@ class _MeteredFake:
 def test_the_spend_cap_stops_a_case_through_the_real_extractor(tmp_path: Path) -> None:
     """1.0.2's cap raised a plain RuntimeError, which call_model turns into a dropped output:
     a capped case looked like a case where the model proposed nothing."""
-    model = ce.Capped(_MeteredFake(), max_usd=0.75)  # room for 2 calls; case03 has more paras
+    model = ce.Capped(_MeteredFake(), max_usd=1.0)  # room for 3 calls; case03 has more paras
     with pytest.raises(ce.SpendCapReached, match="spend cap"):
         ce.run(["case03"], model, tmp_path, {"model": "claude-opus-5-5"})
     assert not (tmp_path / "case03.db").exists()
@@ -351,6 +352,46 @@ def test_an_unlisted_pdf_is_refused_before_any_model_is_built(tmp_path: Path, mo
     assert not (tmp_path / "o").exists()
 
 
+def test_the_second_arm_sends_only_what_links_change(tmp_path: Path, monkeypatch) -> None:
+    """Both arms are proposed as cloud cases. The second reuses each answer the first got to the
+    same prompt, so it pays for the links call and for the paragraphs that got a link."""
+    from types import SimpleNamespace
+
+    from core.claims import extract
+
+    monkeypatch.setattr(extract, "load_prompt", lambda _name: "Claims of\n{paragraph}\n{place}")
+
+    class Model(_Answers):
+        params = SimpleNamespace(endpoint="test", as_record=lambda: {"where": "cloud"})
+        sent: list[str] = []
+
+        def request(self, prompt, schema):  # noqa: ANN001, ANN201
+            self.sent.append(prompt)
+            return {"prompt": prompt}
+
+    pdf = next(iter(govdocs.FIXTURES.values()))(tmp_path / "doc").read_bytes()
+    first, second = tmp_path / "a", tmp_path / "b"
+    first.mkdir()
+    second.mkdir()
+    model = Model(lambda: '{"claims": []}')
+    one = ce.propose_pdf(model, "n0", pdf, first)
+    assert one["usage"]["calls"] == len(model.sent) >= 1
+    links = Model(lambda: '{"links": []}')
+    its = ce.Reused(links, first / "n0.db")
+    two = ce.propose_pdf(its, "n0", pdf, second, "Links of\n{document}")
+    assert its.reused == one["usage"]["calls"]
+    assert two["usage"]["calls"] == 1  # the links call alone
+
+
+def test_the_second_arm_needs_its_signed_prompt_and_the_first_arms_documents(tmp_path) -> None:
+    first = tmp_path / "a"
+    first.mkdir()
+    with pytest.raises(SystemExit, match="no run.json"):
+        ce.main(["run", "--out", str(tmp_path / "b"), "--cases", "", "--max-usd", "1",
+                 "--links-from", str(first)])  # fmt: skip
+    assert not (tmp_path / "b").exists()
+
+
 def test_the_pinned_fresh_documents_pass_the_allowlist() -> None:
     base = Path("/mnt/project-files/baker/validation/claim-extraction/2026-12-15/fresh-docs")
     if not base.exists():
@@ -367,8 +408,8 @@ def test_the_sealed_remeasure_pdfs_pass_the_allowlist() -> None:
     if not base.exists():
         pytest.skip("the sealed set lives in project files, not the repo")
     names = [n for n in ce.FRESH_DOCS if n not in ("x4a", "x4b")]
-    assert names == ["d1", "d2", "d3", "d4", "d5", "d6"]
-    for name in names:
+    assert names[:6] == ["d1", "d2", "d3", "d4", "d5", "d6"]
+    for name in names[:6]:
         assert ce.check_fresh_doc(name, base / name / "document.pdf")
 
 

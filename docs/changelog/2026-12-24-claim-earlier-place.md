@@ -19,6 +19,9 @@
     (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
 - Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed
   its bar, so the app never creates it and has no setting for it. Only the eval may run it.
+- Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records
+  each prompt's sha256, and can run a second arm with links (`--links-from`), for information only.
+  The next re-measure's eight PDFs are allowed by hash.
 - Where: branch claude/project-thread-hpp3hd-prompt
 - Verified, with Claude Code stand-ins and not the product's model, two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
@@ -26,7 +29,8 @@
     that is now deleted). Both sets: 1 wrong of 193 given, upper 95% limit 2.4%.
   - Links, same set: 1 wrong of 267 (bar 0), 66 of 67 found.
   - 11 development documents, 528 claims to find: 91.3% found with days and without links, 97.2%
-    with both; the lowest document 70% and 92%. Of 670 claims proposed there, none had a wrong date.
+    with both; the lowest document 70% and 92%. Of 681 claims proposed there with both on, none had
+    a wrong date.
   - The new list names 21 of the 29 misses in the two lowest documents, on which it was also
     written, and 3 more were already listed as left out. Of 19 paragraphs it lists in all 11, 4 had
     nothing missing.

@@ -50,7 +50,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.5"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.1.0"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
@@ -62,6 +62,11 @@ VERSION = "1.0.5"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # included) is cut off, matched on the outcome, not the wording; --cases takes only the eval's
 # cases; a fresh PDF is hashed once and the same bytes are ingested.
 # 1.0.5: the sealed re-measure set's six PDFs (d1-d6) are pinned in FRESH_DOCS, by hash only.
+# 1.1.0: a fresh document is proposed as a cloud case, so the days job runs once its prompt is
+# signed; run.json names each prompt by sha256; --links-from runs a second arm with links
+# (core/claims/links.py, off in the app), for information only.
+# Signed for the second arm only, and kept here, not beside the app's prompts.
+LINKS_PROMPT = "claim_links.md"
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -85,6 +90,16 @@ FRESH_DOCS: dict[str, str] = {
     "d4": "4eb3ba99e84f35a6c033d7cf38d3136add18c17884121f723452fc42bb22f5da",
     "d5": "5196a75076f0d8fb26251e279a5ae2bbc7d153ce5a62edcdc73ad422a2ad95f0",
     "d6": "f9cf19d550c0d9ff56f5b836d4c2a7f0a0f772ec482b4ad04603778cdd56417f",
+    # the next re-measure: four of sealed set 2 (drawn by seed) and sealed set 3, hashes as their
+    # writers recorded them, 2026-12-24; no session that works on claims has opened them
+    "n2": "34628c33efb2bd9031c4b1ba7deeb72dc0d60ae4c7d09951907ba84d75d734e0",
+    "n4": "0de5e588a16023b7991d8931daa70167c13bc4eda7052da18b37dc492811d272",
+    "n5": "09d5d9bcc4b3ddd4395e6b0d5a04857b96bc415170a4f7f82220a5ccc448cc99",
+    "n7": "b2d5063e4df4b1ff7e19a59418773fac640f86398209ded37cb3faaf16a896a9",
+    "p1": "7aa513709891c7d2e9eaac6a6822bf6b3ba03aa79f88c2b0235e07a851e9201f",
+    "p2": "406b1eee4a1d04f05f4440baa730154548edb961f6bd7e407277681f69d96ffc",
+    "p3": "311714d183d0a8f261c8c5caebaefb8f5dd53646bdc2beb5b3c50f547a154779",
+    "p4": "15c338b997879994286b1a8a059323f265ab355e768ef19371b4247036d72d18",
 }
 # Types whose claims code checks alone may mark SUPPORTED (core/audit/rules.py _CODE_MAY_SUPPORT).
 CODE_SUPPORT_TYPES = frozenset({"communication", "timing", "count"})
@@ -524,7 +539,7 @@ class SpendCapReached(ModelUnavailable):
 class Capped:
     """A metered cloud model that refuses a call once spend could pass the cap."""
 
-    PER_CALL_HEADROOM_USD = 0.10
+    PER_CALL_HEADROOM_USD = 0.35  # the most one answer can cost: 16,000 output tokens
 
     def __init__(self, model: Any, max_usd: float) -> None:
         from eval.bench.claude_bench import PRICES_PER_MTOK
@@ -541,6 +556,9 @@ class Capped:
         if spent + self.PER_CALL_HEADROOM_USD > self.max_usd:
             raise SpendCapReached(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
         return self._m.generate_json(prompt, schema, params)
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self._m.request(prompt, schema)
 
     def usage(self) -> dict[str, Any]:
         return self._m.usage()
@@ -654,10 +672,59 @@ def check_fresh_doc(name: str, pdf: Path) -> bytes:
     return data
 
 
-def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]:
+class Reused:
+    """The model of a second arm: a prompt the first arm sent for this document gets the first
+    arm's stored answer, at no cost, so the arms differ only where links change a prompt."""
+
+    def __init__(self, model: Any, first: Path) -> None:
+        self._m, self.reused = model, 0
+        self.name, self.sha256, self.params, self.where = (
+            model.name, model.sha256, model.params, model.where
+        )  # fmt: skip
+        conn = sqlite3.connect(f"file:{first}?mode=ro", uri=True)
+        try:
+            self._answers = dict(
+                conn.execute("SELECT prompt, raw_output FROM model_calls WHERE outcome = 'ok'")
+            )
+        finally:
+            conn.close()
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self._m.request(prompt, schema)
+
+    def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
+        from core.llm.runtime import ModelOutput, parse_json_output
+
+        if prompt in self._answers:
+            self.reused += 1
+            raw = self._answers[prompt]
+            return ModelOutput(raw, *parse_json_output(raw, schema))
+        return self._m.generate_json(prompt, schema, params)
+
+    def usage(self) -> dict[str, Any]:
+        return self._m.usage()
+
+
+def prompts(links: str | None = None) -> dict[str, str | None]:
+    """The sha256 of each prompt text a run sends, None for one that is not there."""
+    from core.audit._llm_json import PROMPTS_DIR, load_prompt
+    from core.claims import days, extract
+
+    out: dict[str, str | None] = {}
+    for name in (extract.PROMPT_FILE, days.PROMPT_FILE):
+        there = (PROMPTS_DIR / name).is_file()
+        out[name] = hashlib.sha256(load_prompt(name).encode()).hexdigest() if there else None
+    out[LINKS_PROMPT] = hashlib.sha256(links.encode()).hexdigest() if links else None
+    return out
+
+
+def propose_pdf(
+    model: Any, name: str, data: bytes, out: Path, links_prompt: str | None = None
+) -> dict[str, Any]:
     """Claim proposal on a fresh document's PDF (the bytes check_fresh_doc hashed, written to
-    the run folder as <name>.pdf), ingested as the product ingests one."""
-    from core.claims import extract
+    the run folder as <name>.pdf), ingested as the product ingests one and proposed as in a cloud
+    case; with `links_prompt`, also with links, which the app never runs."""
+    from core.claims import extract, links
     from core.claims.propose import load_paragraphs, propose_claims
     from core.contracts import DocKind
     from core.db import apply_schema, connect
@@ -673,9 +740,12 @@ def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]
         apply_schema(conn)
         PdfGovDocIngester(DocKind.AFFIDAVIT, clock=rp._clock).ingest(pdf, conn)
         before = model.usage()
-        result = propose_claims(
-            conn, extract.create(conn, model=model), load_paragraphs(conn), clock=rp._clock
-        )
+        extractor = extract.create(conn, cloud_model=model)
+        if links_prompt is not None:
+            if not extractor.takes_place:
+                raise SystemExit("the signed claims prompt has no slot for a linked sentence")
+            extractor.link_finder = links.create(conn, links_prompt, cloud_model=model)
+        result = propose_claims(conn, extractor, load_paragraphs(conn), clock=rp._clock)
         after = model.usage()
     except BaseException:
         conn.close()
@@ -726,6 +796,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--cases", default=",".join(CASES))
     r.add_argument("--max-usd", type=float, required=True)
     r.add_argument("--doc", action="append", default=[], help="NAME=PDF, a fresh document")
+    r.add_argument(
+        "--links-from",
+        type=Path,
+        default=None,
+        metavar="RUN",
+        help="second arm, with links: the first arm's --out, whose answers are reused",
+    )
     r.add_argument("--model", default=None)
     r.add_argument("--effort", default=None)
     s = sub.add_parser("score")
@@ -754,6 +831,13 @@ def main(argv: list[str] | None = None) -> int:
         unknown = [c for c in cases if c not in CASES]
         if unknown:
             raise SystemExit(f"--cases {','.join(unknown)}: only {', '.join(CASES)}")
+        links_prompt = None
+        if args.links_from is not None:
+            from core.audit._llm_json import load_prompt
+
+            if cases or set(listed_dbs(args.links_from)) != {n for n, _ in docs_in}:
+                raise SystemExit(f"--links-from {args.links_from}: give --cases '' and its --doc's")
+            links_prompt = load_prompt(LINKS_PROMPT, Path(__file__).parent)
         if (args.out / "run.json").exists():
             raise SystemExit(f"{args.out}: already holds a run; give an empty --out")
         cfg = cloud.load_config()
@@ -762,11 +846,16 @@ def main(argv: list[str] | None = None) -> int:
         model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
         args.out.mkdir(parents=True, exist_ok=True)
         header = {"model": cc.model, "effort": cc.effort, "scorer_version": VERSION,
-                  "max_usd": args.max_usd}  # fmt: skip
+                  "max_usd": args.max_usd, "prompts": prompts(links_prompt)}  # fmt: skip
+        if args.links_from is not None:
+            header["links_from"] = str(args.links_from)
         try:
             run(cases, model, args.out, header)
             for name, data in docs_in:
-                entry = propose_pdf(model, name, data, args.out)
+                its = Reused(model, args.links_from / f"{name}.db") if links_prompt else model
+                entry = propose_pdf(its, name, data, args.out, links_prompt)
+                if links_prompt:
+                    entry["reused_answers"] = its.reused
                 record(args.out, header, name, {**entry, "pdf_sha256": FRESH_DOCS[name]})
         finally:
             usage = model.usage()
