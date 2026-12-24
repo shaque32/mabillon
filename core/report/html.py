@@ -265,7 +265,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.45.3 (#336, after 0.45.2 of #370): a zone the expert gave a phone that its import found to
 #   have changed zone is listed in Limitations as set aside and not read, with who gave it and
 #   when (core.zones.set_aside_zones); the timeline says such a phone recorded more than one
-#   time zone or a change of zone, not that it states none. Renumber if another report version lands first.
+#   time zone or a change of zone, not that it states none. Renumber if another report version
+#   lands first.
 REPORT_VERSION = "0.45.3"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
