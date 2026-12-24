@@ -3,6 +3,7 @@ a short all-caps last line, superscript footnote marks, a footnote block at the 
 that a paragraph runs past, and pleading paper's line-number column. Every document here is
 drawn in the test; none comes from a real case."""
 
+import html
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -1223,3 +1224,99 @@ def test_lists_names_and_headings_are_no_cut_sentences(tmp_path, conn, lines):
     runs = [T(72, 90 + 40 * i, t) for i, t in enumerate([MET, *lines])]
     r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "l.pdf", [runs]), conn)
     assert cut_ends(conn, r.govdoc.id) == {}
+
+
+# ---------------------------------------------------------------- a footnote on the page beside
+
+
+SMALL_1, SMALL_2 = "1 Times are local.", "2 Two of them are listed twice."
+
+
+def _calls(n: int, mark: str, y: float = 104) -> list[T]:
+    """A raised mark with a number right after it: '919 calls, of which' 2 '126 were to DIAZ.'"""
+    parts = (("919 calls, of which", 11, 0), (mark, 7, 4.5), (" 126 were to DIAZ.", 11, 0))
+    return _run(72, y, (f"{n}. The log shows ", 11, 0), *parts)
+
+
+def _foot(text: str, y: float) -> list[T]:
+    mark, words = text.split(" ", 1)
+    return _run(72, y, (mark, 6, 3.5), (f" {words}", SMALL, 0))
+
+
+RANG = _run(72, 90, ("1. It rang four times", 11, 0), ("1", 7, 4.5), (" on March 3.", 11, 0))
+READ = "The log shows 919 calls, of which 126 were to DIAZ."
+
+
+@pytest.mark.parametrize("where", ["after", "before", "before, under another note"])
+def test_a_mark_whose_footnote_is_on_the_page_beside_is_left_out(tmp_path, conn, where):
+    """Overseer's check of #384: Writer moved note 12 to the next page, and Typst set note 2 on
+    the page before, so '919 calls, of which 12 126 were to' put a false number in the claim."""
+    if where == "after":
+        pages = [
+            [*RANG, *_calls(2, "2"), *_foot(SMALL_1, 650)],
+            [*body([RETURNED, "4. It was charged."]), *_foot(SMALL_2, 650)],
+        ]
+    elif where == "before":
+        p1 = [*RANG, *_foot(SMALL_1, 650)]
+        p2 = [*body(["2. It was charged.", "It was locked."]), *_foot(SMALL_2, 650)]
+        pages = [p1, p2, _calls(3, "2", 90)]
+    else:
+        pages = [[*RANG, *_foot(SMALL_1, 650), *_foot(SMALL_2, 662)], _calls(2, "2", 90)]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "b.pdf", pages), conn)
+    read = list(whole(r.paragraphs).values())
+    assert [p[3:] for p in read if "919" in p] == [READ]
+    assert read[-2:] == [SMALL_1, SMALL_2]
+    page = {"after": 1, "before": 3}.get(where, 2)
+    assert r.marks == ((1, "1"), (page, "2"))  # listed as left out
+    assert set(_notes(conn, r).values()) == {None}
+
+
+@pytest.mark.parametrize("why", ["not the next number", "the note has its own mark"])
+def test_a_raised_number_that_does_not_fit_the_count_stays_and_is_noted(tmp_path, conn, why):
+    from core.report.html import render_report
+
+    if why == "not the next number":  # 1, then 5
+        mark = "5"
+        p2 = [
+            *body([RETURNED, "4. It was charged."]),
+            *_foot("5 Two of them are listed twice.", 650),
+        ]
+    else:  # '2' is due, but note 2 belongs to the mark on its own page
+        mark = "2"
+        p2 = [
+            *_run(72, 90, ("3. It was returned", 11, 0), ("2", 7, 4.5), (" to him.", 11, 0)),
+            *_foot(SMALL_2, 650),
+        ]
+    pages = [[*RANG, *_calls(2, mark), *_foot(SMALL_1, 650)], p2]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "k.pdf", pages), conn)
+    kept = next(p for p in r.paragraphs if p.label == "2")
+    assert flat(kept.text) == f"2. The log shows 919 calls, of which {mark} 126 were to DIAZ."
+    assert (1, mark) not in r.marks
+    note = (
+        f"a raised number, {mark}, stands in a sentence on page 1 and may be a footnote's mark;"
+        " check the printed page"
+    )
+    notes = _notes(conn, r)
+    assert notes.pop(flat(kept.text)) == note
+    assert set(notes.values()) == {None}
+    conn.execute(
+        "INSERT INTO claims (id, paragraph_id, text, claim_type, status) VALUES (?, ?, ?, ?, ?)",
+        ("claim:t:1", kept.id, "The log shows 919 calls", "count", "accepted"),
+    )
+    assert f"page 1, paragraph 2 ({html.escape(note)})" in render_report(conn)
+
+
+def test_two_raised_numbers_in_a_paragraph_make_one_note(tmp_path, conn):
+    """No footnote opens with either. A power (10 and a raised 3) is no mark and gets no note."""
+    p = [
+        *_calls(1, "4", 90),
+        *_run(72, 104, ("They went to DIAZ", 11, 0), ("5", 7, 4.5), (" and to no other.", 11, 0)),
+        *_run(72, 118, ("2. The file holds 10", 11, 0), ("3", 7, 4.5), (" points.", 11, 0)),
+    ]
+    PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", [p]), conn)
+    ids = conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY para_no").fetchall()
+    assert [page_break_note(conn, i) for (i,) in ids] == [
+        "raised numbers, 4 and 5, stand in sentences on page 1 and may be footnotes' marks;"
+        " check the printed page",
+        None,
+    ]
