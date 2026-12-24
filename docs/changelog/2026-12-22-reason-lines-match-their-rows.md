@@ -40,6 +40,14 @@
   stores the notes' text (they are written from the stored coverage record), so no importer version
   or digest changes, but the report prints them, so its version does. Check lines still name an
   account with its app in lower case ("native messages +1..."), not in quotes.
+  Three wording faults are known and left for after the v6 tag. No outcome changes with any of
+  them, and none shows on the 663 development claims: (a) an absence can still say "No record inside
+  the window names both parties" when a record on another service does name both, or one whose other
+  side was set aside because the row may name one phone line twice (a group message); (b) a row
+  between two spellings that are both confirmed as someone else's is still said to be maybe the
+  claim's (time, weekday and call-length checks); (c) the caller check can say that the two numbers
+  on a call on another phone are written alike when the look-alike is a party's other number, which
+  is not on that call.
 - Affects: capabilities (explanation text)
 - Status doc: pending: in the check versions, count 1.6.1, absence 1.3.1, sender 1.4.1, time 1.6.1,
   weekday 1.2.1 and caller 1.1.1 (wording only); alternatives 1.2.1 (wording only); report 0.45.1
