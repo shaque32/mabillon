@@ -291,7 +291,9 @@ def _quotes(text: str) -> list[str]:
 def _quote_cut(text: str, paragraph: str) -> list[Limit]:
     """The claim quotes part of a message, and a part it leaves out says "not", "only" or "if":
     the paragraph quotes "i did not take it", the claim "take it". Words the claim quotes in a
-    second quote are not left out, nor is anything where the claim's quote is a whole message."""
+    second quote are not left out, nor is anything where the claim's quote is a whole message, but
+    that message may go on after a comma ("I will," he wrote, "never pay you"), and the same words
+    may be another person's whole message: both are named."""
 
     def words(q: str) -> str:
         bare = (w.strip(".,;:!?()'\"“”«»") for w in extract._plain(q).casefold().split())
@@ -300,12 +302,18 @@ def _quote_cut(text: str, paragraph: str) -> list[Limit]:
     mine = {words(q) for q in _quotes(text)} - {"  "}
     if not mine:
         return []
-    messages = [(q, words(q)) for q in _quotes(paragraph)]
-    cut = mine - {w for _, w in messages}
+    found = _quotes(paragraph)
+    messages = [(q, words(q)) for q in found]
+    plain = " ".join(extract._quote_marks(paragraph).split())
+    for first, then in zip(found, found[1:], strict=False):
+        end = plain.find(first) + len(first)
+        between = plain[end : max(end, plain.find(then, end))]
+        if first.endswith(",") and not re.search(r"[.!?] +[^\W\d_a-z]", between):
+            messages.append((f"{first} ... {then}", words(first) + words(then)))
     out = []
     for q, whole in messages:
         rest = whole
-        for part in cut:
+        for part in mine:
             rest = rest.replace(part, "  ")
         if rest != whole and _TURNS.search(rest):
             out.append(Limit("quote", q))
