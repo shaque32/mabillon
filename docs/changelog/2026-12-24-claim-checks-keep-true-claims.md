@@ -26,7 +26,7 @@
   (these two passes, the 2026-12-15 runs, x4a, x4b) is dropped; 4 are marked. 415,248 planted fakes
   in 1,362 shapes (names, handles, files, labels, numbers, dates, quotes): 0 come through
   unmarked. The rules were written against these same documents and shapes, so this shows no
-  regression, not a pass rate on new documents. Full tests (17,379 passed); eval unchanged from
+  regression, not a pass rate on new documents. Full tests (17,390 passed); eval unchanged from
   main 67dca15.
 - Open: not caught: a made-up name or word in lower case, a name that opens a sentence and stands
   in the paragraph only as a common word ("Signal was used" beside "the cell signal"), an invented message without quote marks,
