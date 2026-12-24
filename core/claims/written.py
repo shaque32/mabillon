@@ -77,6 +77,26 @@ def defined_labels(paragraph: str) -> set[str]:
     return out
 
 
+_ROW = re.compile(r"\brow\s+(\d{1,3})(?!\w)", re.IGNORECASE)
+_ROW_TIME = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?!\d)")
+
+
+def without_row_numbers(text: str, paragraph: str) -> str:
+    """The claim without each "row 3" that is right: counted from under the line of column names,
+    that line of the table holds every time the claim gives. A table seldom numbers its rows."""
+    rows = [line for line in paragraph.splitlines() if line.strip()]
+    if rows and not re.search(r"\d", rows[0]):
+        rows = rows[1:]
+    times = _ROW_TIME.findall(text)
+
+    def right(m: re.Match[str]) -> str:
+        n = int(m.group(1))
+        fits = times and 1 <= n <= len(rows) and all(t in rows[n - 1] for t in times)
+        return "row" if fits else m.group(0)
+
+    return _ROW.sub(right, text)
+
+
 # ---------------------------------------------------------------- apps
 
 _APP = re.compile(

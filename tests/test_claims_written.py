@@ -4,6 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
+from core.claims.written import without_row_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -215,3 +216,15 @@ def test_a_label_may_be_put_together_from_the_words_that_define_it():
     assert anchors_not_in("Device 3A is a phone.", table) == ["Device 3A"]
     prose = "Exhibit list of the court.\n3A was the room number."
     assert anchors_not_in("Exhibit 3A is a phone.", prose) == ["Exhibit 3A"]
+
+
+def test_a_claim_may_count_the_row_it_tells_of():
+    table = 'Date  From  Message\nJan. 22  9:15 p.m.  tk  "got 30"\nJan. 29  1:02 a.m.  pp  "bad"'
+    right = "Row 2 of the table shows that pp wrote at 1:02 a.m."
+    assert without_row_numbers(right, table) == right.replace("Row 2", "row")
+    for wrong in (
+        "Row 1 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 3 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 2 of the table shows that pp wrote.",  # nothing to check the count by
+    ):
+        assert without_row_numbers(wrong, table) == wrong

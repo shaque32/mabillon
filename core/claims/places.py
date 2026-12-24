@@ -40,7 +40,7 @@ class Place:
     name: str  # "paragraph 5", "Table 1"
     spans: tuple[Span, ...]  # in that paragraph's whole text
     words: str  # the document's own, a line for each span: exactly what is sent
-    day: str = ""  # for a date: the one date a claim may take from it
+    day: str = ""  # the one date a claim may take from it, for a day (of a record: with `said`)
     said: str = ""  # for a name or a record: the paragraph's words that mean it (links.py)
 
     @property
@@ -431,22 +431,43 @@ def pick(
 
 
 def shown(found: Sequence[Place]) -> str:
-    """What stands in the prompt's slot: each place with what it is there for."""
-    head = {"date": "The day", "name": '"{}"', "record": '"{}"'}
-    return "\n".join(
-        head.get(p.kind, p.name[:1].upper() + p.name[1:]).format(" ".join(p.said.split()))
-        + f": {p.words}"
-        for p in found
-    )
+    """What stands in the prompt's slot: each sentence once, after what it is there for."""
+    heads: dict[tuple[str, str], list[str]] = {}
+    for p in found:
+        said = '"' + " ".join(p.said.split()).strip('"“”') + '"'
+        if p.kind == "date":
+            head = "the day"
+        elif not p.said:
+            head = p.name
+        else:
+            head = f"the day of {said}" if p.day else said
+        heads.setdefault((p.paragraph_id, p.words), []).append(head)
+    lines = (f"{', '.join(dict.fromkeys(h))}: {words}" for (_, words), h in heads.items())
+    return "\n".join(line[:1].upper() + line[1:] for line in lines)
+
+
+_CITED = re.compile(r"\b(?:\w+\s+in\s+)?(?:paragraphs?|findings?)\s+\d[\d,\sand-]*", re.IGNORECASE)
+_PLAIN_WORDS = _PLAIN | frozenset(
+    "those these my our his her their its i we he she they it on in at of to from by and or for "
+    "with had have has was were is are been first second third last next later same".split()
+)
+
+
+def _names_it(said: str, text: str) -> bool:
+    """True when the text holds every telling word of `said`, words around them aside: "the
+    morning after I watched the net" in "the morning after the affiant watched the eel net"."""
+    words = {w.casefold() for w in re.findall(r"[^\W\d_]+", _CITED.sub(" ", said))} - _PLAIN_WORDS
+    theirs = {w.casefold() for w in re.findall(r"[^\W\d_]+", text)}
+    return bool(words - guard.RECORD_WORDS) and words <= theirs
 
 
 def _same_record(text: str, places: Sequence[Place]) -> bool:
-    """True when the claim is about the record these sentences tell of: it writes the words that
-    point to it, quotes the message, or gives its time."""
+    """True when the claim is about the record these sentences tell of: it writes the words
+    that point to it, quotes the message, or gives its time."""
     words = "\n".join(p.words for p in places)
     said = {" ".join(p.said.split()).casefold() for p in places}
     folded = " ".join(text.split()).casefold()
-    if any(s in folded for s in said):
+    if any(s in folded or _names_it(s, folded) for s in said):
         return True
     held = [_words_of(q.text) for q in stated.quotes(words)]
     if any(_has(_words_of(q.text), h) for q in stated.quotes(text) for h in held):

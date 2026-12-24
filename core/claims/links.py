@@ -7,8 +7,11 @@ names, for each paragraph, the words that point back and the one earlier sentenc
 Code keeps an answer only when
 - the words are the paragraph's own, and the sentence stands word for word in an earlier paragraph
   of the same document;
-- the same words were not given two different sentences, and the model did not say that more than
-  one sentence could be meant.
+- it is no belief, when it says who or what somebody or something is ("I believe the number is used
+  by ROSS" explains no name: it is a claim of its own); and
+- the same words were not given two different sentences, unless they speak of several things
+  ("both phones", "the messages described in paragraphs 8 and 9"), and the model did not say that
+  more than one sentence could be meant.
 Everything else is dropped, and the claim then says no more than its paragraph does.
 
 The sentences go to the claim model beside the paragraph (core/claims/places.py). A claim may take
@@ -86,6 +89,16 @@ class _LinksOut(BaseModel):
     links: list[_LinkOut] = Field(max_length=MAX_LINKS)
 
 
+# words that mean several things at once may have a sentence for each, and so may a cited paragraph
+_SEVERAL = re.compile(
+    r"\b(?:both|either|neither|each|and|these|those)\b|\bparagraphs?\s+\d", re.IGNORECASE
+)
+_BELIEF = re.compile(
+    r"\b(?:believes?|suspects?|concludes?|appears?|apparently|likely|probably|consistent with)\b",
+    re.IGNORECASE,
+)
+
+
 def _folded(words: str) -> str:
     return " ".join(words.split()).casefold()
 
@@ -106,13 +119,30 @@ def _own_day(p: GovDocParagraph, spans: Sequence[places.Span]) -> list[places.Sp
     return [] if days._past_midnight(sent, p.text[slice(*span)]) else [span]
 
 
+def _rows(text: str, at: places.Span) -> list[places.Span]:
+    """The lines of a table those words stand in, after its line of column names; none for prose."""
+    lines = [m.span() for m in re.finditer(r"[^\n]+", text)]
+    hit = [(s, e) for s, e in lines if s < at[1] and at[0] < e]
+    if len(lines) < 2 or not all(
+        re.search(r"\S[ \t]{2,}\S", text[s:e]) for s, e in (lines[0], *hit)
+    ):
+        return []
+    return sorted({lines[0], *hit})
+
+
 def _sentence(source: GovDocParagraph, a: _LinkOut) -> Place | str:
     m = re.search(span_pattern(a.sentence, source.text), source.text) if a.sentence else None
     if m is None:
         return "sentence not verbatim in the earlier paragraph"
+    if source.label is None and (rows := _rows(source.text, m.span())):
+        return places._place("record" if a.what == "record" else "name", source, rows, said=a.words)
     spans = [(s, e) for s, e in places._parts(source.text) if s < m.end() and m.start() < e]
     if len(spans) > MAX_STATEMENTS:
         return "more than one sentence's worth"
+    if a.what == "name" and any(
+        _BELIEF.search(pointers._unquoted(source.text)[s:e]) for s, e in spans
+    ):
+        return "the sentence is a belief"
     if a.what == "record":
         spans = sorted({*spans, *_own_day(source, spans)})
     return places._place("record" if a.what == "record" else "name", source, spans, said=a.words)
@@ -129,16 +159,18 @@ def check(
             (a.source, _folded(a.sentence))
         )
     kept: Counter[int] = Counter()
-    done: set[tuple[int, str]] = set()
+    done: set[tuple[int, str, object]] = set()
     for a in answers:
         if not 1 <= a.paragraph <= len(doc):
             continue
         own, key = doc[a.paragraph - 1], (a.paragraph, _folded(a.words))
-        if key in done:
+        several = a.what != "more_than_one" and _SEVERAL.search(a.words) is not None
+        once = (*key, (a.source, _folded(a.sentence)) if several else None)
+        if once in done:
             continue
-        done.add(key)
+        done.add(once)
         got: Place | str
-        if a.what == "more_than_one" or len(meant[key]) > 1:
+        if a.what == "more_than_one" or (len(meant[key]) > 1 and not several):
             got = "more than one earlier sentence could be meant"
         elif not 1 <= a.source < a.paragraph:
             got = "not an earlier paragraph"

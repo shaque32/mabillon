@@ -645,7 +645,7 @@ class LocalClaimExtractor:
                 # the record's own paragraph has its day from an earlier one
                 there = next(p for p in doc if p.id == link.paragraph_id)
                 if its := self.day_finder.day(there, doc):
-                    out.append(replace(its, kind="record", said=link.said, day=""))
+                    out.append(replace(its, kind="record", said=link.said))
         return tuple(out)
 
     def extract_paragraph(
@@ -715,7 +715,8 @@ class LocalClaimExtractor:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
-            invented = digit_runs(text) - digit_runs(written_in)
+            invented = digit_runs(written.without_row_numbers(text, paragraph.text))
+            invented -= digit_runs(written_in)
             if not invented and sent:
                 invented = set(places.stray_days(text, paragraph.text, sent))
             if invented:

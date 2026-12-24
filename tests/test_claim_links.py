@@ -4,6 +4,7 @@ and what a claim may take from the sentence."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -72,6 +73,37 @@ def test_an_answer_code_cannot_confirm_gives_no_link(answers, why):
     assert len(dropped) == 1 and why in dropped[0]
 
 
+def test_words_that_mean_several_things_get_a_sentence_for_each():
+    own = "Both numbers called ROSS. That number called VANN."
+    second = "ROSS uses (555) 555-0111."
+    answers = [_link(w, n, s) for w in ("Both numbers", "That number")
+               for n, s in ((1, "His number is (555) 555-0186."), (2, second))]  # fmt: skip
+    got, dropped = _found([NUMBER, second, own], *answers, answers[0])
+    assert [p.paragraph_id for p in got] == [_at(1), _at(2)]
+    assert dropped == ["more than one earlier sentence could be meant"]
+
+
+def test_a_table_gives_the_line_that_is_meant_with_the_column_names():
+    rows = [
+        "Date  Time  Message",
+        'Jan. 22  9:15 p.m.  "got the tickts"',
+        'Jan. 23  9:18 p.m.  "ok"',
+    ]
+    doc = _doc([(None, "\n".join(rows)), ("2", OWN)])
+    link = _link("tickts", 1, 'Jan. 22 9:15 p.m. "got the tickts"', "record", 2)
+    got = LinkFinder(FakeModel({"links": [link]}), PROMPT).places(doc[1], doc)
+    assert [p.words for p in got] == ["\n".join(rows[:2])]
+
+
+def test_a_belief_explains_no_name():
+    said = "Based on the bills, I believe (555) 555-0186 is VOSS's number."
+    got, dropped = _found([said, SENT, OWN], _link("VOSS's number", 1, said))
+    assert got == () and dropped == ["the sentence is a belief"]
+    own = "They used the plan described in paragraph 1."
+    answers = [_link("the plan described in paragraph 1", 1, s) for s in ("One came.", "Two came.")]
+    assert len(_found(["One came. Two came.", SENT, own], *answers)[0]) == 2
+
+
 def test_a_link_brings_three_sentences_at_most_and_a_paragraph_eight_links():
     long = "One came. Two came. Three came. Four came."
     assert _found([long, SENT, OWN], _link("tickts", 1, long))[1] == [
@@ -129,6 +161,24 @@ def test_a_claim_may_take_what_the_sentence_says_and_its_date_only_for_that_reco
     assert len(dropped) == len(bad), dropped
 
 
+def test_a_claim_takes_the_date_of_a_record_it_tells_of_in_other_words():
+    def stray(said: str, claim: str) -> list[str]:
+        words = "On April 8, 2026 I found a net in the brook."
+        p = places.Place("record", "p1", "paragraph 5", ((0, len(words)),), words, said=said)
+        return places.stray_days(claim, "It is stamped 0612 hrs.", [p])
+
+    told = "the morning after I watched the net"
+    assert not stray(
+        told, "It is stamped the morning after the affiant watched the net on April 8, 2026."
+    )
+    assert stray(told, "The affiant watched the camera on April 8, 2026.")
+    cited = "the volume of contact described in paragraph 7"
+    assert not stray(
+        cited, "Based on the volume of contact on April 8, 2026, the affiant believes it."
+    )
+    assert stray("those messages", "Two messages were sent on April 8, 2026.")  # says nothing
+
+
 def test_a_names_sentence_never_lends_its_date():
     source = "On May 2, 2026, VOSS, who uses (555) 555-0186, lost a key."
     text = "VOSS's number, (555) 555-0186, called ROSS at 7:48 p.m. on May 2, 2026."
@@ -151,6 +201,11 @@ def test_a_record_takes_the_day_its_own_paragraph_got_from_an_earlier_one():
         ("record", "tickts", rows[1]),
         ("record", "tickts", rows[0]),
     ]
+    assert places.shown(ex.places[doc[2].id]) == (
+        f'"tickts": {rows[1]}\nThe day of "tickts": {rows[0]}'
+    )
+    twice = [replace(p, said='"the text"') for p in ex.places[doc[2].id]]
+    assert places.shown([*ex.places[doc[2].id], *twice]).startswith('"tickts", "the text": While')
 
 
 def test_the_case_keeps_each_link_and_the_claim_waits(tmp_path, monkeypatch):
