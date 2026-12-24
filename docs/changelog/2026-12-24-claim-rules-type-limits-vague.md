@@ -56,12 +56,16 @@
 - Open: a moved claim has no count check and no checks-alone support until the examiner sets it
   back. Not caught by the type rule: who used a phone when the claim only names it ("texted the
   COURIER from the BURNER"), a role written in capitals, and a place in capitals in a claim that
-  names one side only ("received a call from Newark"). "Recovered fourteen deleted messages" moves
-  too, though the report can show it. About one safe claim in ten written in words off the list
-  moves and needs the examiner. Not marked: a dropped "first", "last", "missed" or "outgoing", a
-  split claim that drops its sentence's period, and a vague name for a thing in the world ("the
-  second controlled purchase"), and a cut quote whose missing words change it without one of the
-  listed words. The share of vague proposals itself is unchanged; that is the prompt's job.
+  names one side only ("received a call from Newark"), a place that shares a word with an app, a
+  language or a phone ("Signal Hill", "Spanish Harlem", "Phone Booth Plaza"), a road or street
+  address ("I-95", "14 Birch Ave."), "near Weston", and "that no longer exist on the device"; with
+  88 matching messages the audit still left six such place wordings Unproven (overseer's check).
+  "Recovered fourteen deleted messages" moves too, though the report can show it. About one safe
+  claim in ten written in words off the list moves and needs the examiner. Not marked: a dropped
+  "first", "last", "missed" or "outgoing", a split claim that drops its sentence's period, and a
+  vague name for a thing in the world ("the second controlled purchase"), and a cut quote whose
+  missing words change it without one of the listed words. The share of vague proposals itself is
+  unchanged; that is the prompt's job.
 - Affects: capabilities
 - Status doc: pending: in "Report version", change "0.45.2 on main" to "0.45.3 on main" and add
   "0.45.3 a claim whose type the examiner set back after the audit says so"; in "Other versions
