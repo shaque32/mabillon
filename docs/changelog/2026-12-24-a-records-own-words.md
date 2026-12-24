@@ -9,14 +9,19 @@
     (`core/audit/record_words.py`). The word is the record's only when it stands inside a value the
     case stores, printed as stored: in quotation marks, or as the whole of a name, number, file name
     or printed time that says more than the word itself. The examiner's name, the cases' names and
-    what the last form typed count the same way. Anything else is Mabillon's word and is refused.
+    a name the last form typed count the same way; other text it typed counts only in quotation
+    marks. A stored value of ordinary words, such as a file called "not guilty", also counts only in
+    quotation marks, or beside the app or number Mabillon prints it with. Anything else is
+    Mabillon's word and is refused.
   - A name of an account, a contact, a person, a thread or a phone that holds one of the words is
     printed in quotation marks (`core/report/own_names.py`): sent by telegram 5551234 ("Deleted
-    Account"). So nobody reads it as Mabillon saying that something was deleted. A record's own
-    exported line, such as a cited contact or call, is printed word for word, as before.
-  - If one claim's section still held such a word, the report names that claim as not shown, says it
-    is a fault in Mabillon, and is written with everything else. Before, there was no report at all.
-    Report 0.46.0.
+    Account"). So nobody reads it as Mabillon saying that something was deleted. The same in the line
+    Mabillon writes for a cited call, and for any stored value of ordinary words. The words of a
+    message are never changed.
+  - If one claim's section still held such a word, the report names that claim at its top and in its
+    place as not shown, says it is a fault in Mabillon, and is written with everything else. Before,
+    there was no report at all. The command line says so and ends with an error; `make eval` and the
+    validation run still stop on it. Report 0.46.0.
 - Where: branch, not merged
 - Verified: `tests/test_record_words.py` plants the four words in 36 text fields of synthetic case01,
   audits it, and opens the report, both bundles' reports and every claim page: none refused. One field
@@ -24,9 +29,13 @@
   Planted between two of Mabillon's own words in every stored check line, search line and link note,
   while every one of those fields holds the word too: all refused. With every named account of case01
   called "Deleted Account", no claim page and no part of the report prints it bare outside a
-  record's own line. `make eval` is unchanged.
+  contact's own line. The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06,
+  two seeds each): no claim left out, no page refused. `make eval` is unchanged.
 - Open: a word of Mabillon's own inside quotation marks counts as the record's if a record holds those
-  quoted words. A bundle that leaves records out is still refused as a whole, not claim by claim. A
+  quoted words, and a sentence of Mabillon's that holds a stored value of ordinary words ("not
+  guilty") word for word is printed with those words in quotation marks, not refused. A contact's own
+  line ("name: number") prints the name as the record's text has it. In a case where a message holds
+  the words of such a name, a cited span that is only the name is printed with no marks. A bundle that leaves records out is still refused as a whole, not claim by claim. A
   file name that is only the word and an ending ("deleted.zip") counts as a name.
 - Affects: capabilities (the report, the claim pages and the bundles open for cases they refused). No
   verdict, check, quote or time changes. A page that opened before changes only where it prints such

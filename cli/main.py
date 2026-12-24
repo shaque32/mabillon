@@ -107,7 +107,7 @@ from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
 from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, Verdict, VerdictDecision
 from core.db import CaseLocked, apply_schema, connect
-from core.report.html import write_report
+from core.report.html import left_out_line, write_report
 from core.review import actions, audit_log
 
 if TYPE_CHECKING:
@@ -444,7 +444,12 @@ def cmd_report(a: argparse.Namespace) -> int:
     # A broken or cut-short log stops the export (fail closed); _open anchors the newest entry.
     conn = _open(a.db)
     tl = from_case(Case(Path(a.db)).settings)  # the case's own timeline settings
-    print(f"wrote {write_report(conn, a.out, tl)}")
+    left_out: dict[str, str] = {}
+    print(f"wrote {write_report(conn, a.out, tl, left_out)}")
+    if left_out:
+        why = next(iter(left_out.values()))
+        print(f"{left_out_line(left_out)} First: {why}", file=sys.stderr)
+        return 1
     return 0
 
 

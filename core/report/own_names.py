@@ -3,16 +3,23 @@
 Telegram names a closed account "Deleted Account". Printed bare, "sent by telegram 5551234 (Deleted
 Account)" could be read as Mabillon saying that something was deleted, so such a name of an account,
 a contact, a person, a thread or a phone is put in quotation marks wherever a page or the report
-prints it. No other name changes, and nothing inside a citation or a quoted message does: those are
-the record's words, printed as they are."""
+prints it, also in the line Mabillon writes for a cited call. Any other stored value made of
+ordinary words, such as a file called "not guilty", is marked too: with no marks nobody could tell
+it from Mabillon's own words, and the word check (core/audit/record_words.py) would refuse it.
+
+No other name changes, and nothing inside a quoted message does: when a message, a translation, a
+claim or the document holds a name's words, a cited span that is just those words may be a quote, so
+it is printed as it is."""
 
 from __future__ import annotations
 
 import html
 import re
 import sqlite3
+from collections.abc import Iterable
 
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS
+from core.audit.record_words import NAME_FIELDS, TEXT_FIELDS, ordinary
 
 _NAMES = (
     ("accounts", "display_name"),
@@ -27,39 +34,33 @@ _NAMES = (
 )
 _NUMBERED = (("accounts", "identifier", "display_name"), ("contacts", "identifier", "name"))
 _TOKEN = re.compile(r"(<[^>]*>)")
-_CITED = re.compile(r"<span class=['\"](?:q|said)['\"]>")
+_CITED = re.compile(r"<span class=['\"]q['\"]>")
+_SAID = re.compile(r"<span class=['\"]said['\"]>")  # what a person typed: as they typed it
+_CALL = re.compile(r"\bcall from ")  # Mabillon's own line for a cited call
 _TAG_NAME = re.compile(r"</?([a-zA-Z0-9]+)")
-_LEAVE = frozenset({"blockquote", "textarea", "script", "style", "title"})  # as they are
+_LEAVE = frozenset({"blockquote", "textarea", "script", "style"})  # as they are
 _CLOSE = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
 
 
-def _names(conn: sqlite3.Connection) -> tuple[set[str], set[str]]:
-    """The names that hold one of the words, and "number (name)" as a page prints a party."""
-    like = [f"%{w}%" for w in WORDS]
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-
-    def held(select: str, table: str, column: str) -> list[tuple]:
-        where = " OR ".join(f"{column} LIKE ?" for _ in like)
-        return conn.execute(
+def _held(conn: sqlite3.Connection, select: str, table: str, column: str) -> list[tuple]:
+    """The rows of one column that hold one of the words; none for a table or column it lacks."""
+    have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in have:
+        return []
+    where = " OR ".join(f"{column} LIKE ?" for _ in WORDS)
+    return [
+        row
+        for row in conn.execute(
             f"SELECT DISTINCT {select} FROM {table} WHERE {where}",  # noqa: S608 - names above
-            like,
-        ).fetchall()
+            [f"%{w}%" for w in WORDS],
+        )
+        if FORBIDDEN_WORDS.search(row[-1])
+    ]
 
-    names = {
-        v
-        for table, column in _NAMES
-        if table in tables
-        for (v,) in held(column, table, column)
-        if FORBIDDEN_WORDS.search(v)
-    }
-    parties = {
-        f"{number} ({name})"
-        for table, number_col, column in _NUMBERED
-        if table in tables
-        for number, name in held(f"{number_col}, {column}", table, column)
-        if FORBIDDEN_WORDS.search(name)
-    }
-    return names, parties
+
+def _only_the_word(name: str) -> bool:
+    """A name that is only the word, or the word and marks ("deleted.")."""
+    return not re.search(r"\w", FORBIDDEN_WORDS.sub("", name))
 
 
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
@@ -79,63 +80,95 @@ def _quoted_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def _in_text(text: str, names: set[str]) -> str:
-    """Mabillon's own sentence: each whole name in it, outside quotation marks. A name that is
-    only the word itself ("Leader") is a name only in brackets after its number."""
-    if not FORBIDDEN_WORDS.search(text):
-        return text
-    plain = html.unescape(text)
-    quoted = _quoted_spans(plain)
+def _any_of(names: set[str]) -> re.Pattern[str] | None:
+    """Any of the names, whole. A name that is only the word itself ("Leader") is a name only in
+    brackets after its number, as a check prints an account."""
     forms = [
-        rf"(?<!\w){re.escape(n)}(?!\w)" if FORBIDDEN_WORDS.sub("", n).strip()
-        # after its number, as a check prints an account
-        else rf"(?<=\d \(){re.escape(n)}(?=\))"
+        rf"(?<=\d \(){re.escape(n)}(?=\))" if _only_the_word(n) else rf"(?<!\w){re.escape(n)}(?!\w)"
         for n in sorted(names, key=len, reverse=True)
-    ]  # fmt: skip
-
-    def mark(m: re.Match[str]) -> str:
-        if any(a <= m.start() and m.end() <= b for a, b in quoted):
-            return m[0]
-        return f"\u201c{m[0]}\u201d"
-
-    out = re.sub("|".join(forms), mark, plain)
-    return text if out == plain else html.escape(out)
+    ]
+    return re.compile("|".join(forms)) if forms else None
 
 
-def _in_citation(text: str, before: str, names: set[str], parties: set[str]) -> str:
-    """A cited span that is a name, or a party's number and name; never a longer one."""
-    plain = html.unescape(text)
-    if plain in names and before[-1:] not in _CLOSE:
-        return f"\u201c{text}\u201d"
-    if plain in parties:
-        number, _, name = text.partition(" (")
-        return f"{number} (\u201c{name[:-1]}\u201d)"
-    return text
+class OwnNames:
+    """The names of one case that hold one of the words, read once. `typed`: names a person gave
+    that the case may not hold (the examiner's, the cases')."""
 
+    def __init__(self, conn: sqlite3.Connection | None, typed: Iterable[str] = ()) -> None:
+        plain = {n for n in typed if FORBIDDEN_WORDS.search(n)}
+        names: set[str] = set()
+        self._parties: set[str] = set()  # "number (name)", as a page prints a party
+        self._cited: set[str] = set()
+        if conn is not None:
+            names = {v for t, c in _NAMES for (v,) in _held(conn, c, t, c)}
+            plain |= {v for t, c in NAME_FIELDS for (v,) in _held(conn, c, t, c)}
+            plain |= {v.partition(":")[2] for (v,) in _held(conn, "actor", "audit_log", "actor")}
+            for table, number, name in _NUMBERED:
+                rows = _held(conn, f"{number}, {name}", table, name)
+                self._parties |= {f"{ident} ({shown})" for ident, shown in rows}
+            texts = [v for t, c in TEXT_FIELDS for (v,) in _held(conn, c, t, c)] if names else []
+            self._cited = {
+                n
+                for n in names
+                if not any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", t) for t in texts)
+            }
+        self._own = _any_of(names | {v for v in plain if ordinary(v) and not _only_the_word(v)})
+        self._called = _any_of(self._cited)
 
-def quote_names(page: str, conn: sqlite3.Connection) -> str:
-    """The page with such names in quotation marks; any other page comes back as it is."""
-    if not FORBIDDEN_WORDS.search(page):
-        return page
-    names, parties = _names(conn)
-    if not names:
-        return page
-    out: list[str] = []
-    leave = 0
-    before, cited = "", False
-    for part in _TOKEN.split(page):
-        if part.startswith("<"):
-            tag = _TAG_NAME.match(part)
-            if tag and tag[1].lower() in _LEAVE:
-                leave += -1 if part.startswith("</") else 1
-            cited = bool(_CITED.fullmatch(part))
-        elif part:
-            shown = part
-            if not leave:
-                shown = (
-                    _in_citation(part, before, names, parties) if cited else _in_text(part, names)
+    @staticmethod
+    def _marked(text: str, names: re.Pattern[str] | None) -> str:
+        """Each whole name in the text, outside quotation marks."""
+        if names is None or not FORBIDDEN_WORDS.search(text):
+            return text
+        plain = html.unescape(text)
+        quoted = _quoted_spans(plain)
+
+        def mark(m: re.Match[str]) -> str:
+            if any(a <= m.start() and m.end() <= b for a, b in quoted):
+                return m[0]
+            return f"\u201c{m[0]}\u201d"
+
+        out = names.sub(mark, plain)
+        return text if out == plain else html.escape(out)
+
+    def _in_citation(self, text: str, before: str) -> str:
+        """A cited span that is a name, a party's number and name, or a call's line; never the
+        words of a message."""
+        plain = html.unescape(text)
+        if plain in self._cited and before[-1:] not in _CLOSE:
+            return f"\u201c{text}\u201d"
+        if plain in self._parties:
+            number, _, name = text.partition(" (")
+            return f"{number} (\u201c{name[:-1]}\u201d)"
+        return self._marked(text, self._called) if _CALL.search(plain) else text
+
+    def quote(self, page: str) -> str:
+        """The page with such names in quotation marks; any other page comes back as it is."""
+        if self._own is None or not FORBIDDEN_WORDS.search(page):
+            return page
+        out: list[str] = []
+        leave = 0
+        before, span = "", None
+        for part in _TOKEN.split(page):
+            if part.startswith("<"):
+                tag = _TAG_NAME.match(part)
+                if tag and tag[1].lower() in _LEAVE:
+                    leave += -1 if part.startswith("</") else 1
+                span = (
+                    _CITED if _CITED.fullmatch(part) else _SAID if _SAID.fullmatch(part) else None
                 )
-            before = part
-            part = shown
-        out.append(part)
-    return "".join(out)
+            elif part:
+                shown = part
+                if not leave and span is not _SAID:
+                    shown = (
+                        self._in_citation(part, before) if span else self._marked(part, self._own)
+                    )
+                before = part
+                part = shown
+            out.append(part)
+        return "".join(out)
+
+
+def quote_names(page: str, conn: sqlite3.Connection | None, typed: Iterable[str] = ()) -> str:
+    """The page with such names in quotation marks (`OwnNames`)."""
+    return OwnNames(conn, typed).quote(page) if FORBIDDEN_WORDS.search(page) else page

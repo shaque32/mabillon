@@ -17,6 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 import eval.run_pipeline as rp
+from cli.main import main as cli_main
 from core import pipeline
 from core.audit.invariants import WORDS, InvariantViolation, check_report_text
 from core.audit.record_words import RecordWords
@@ -250,6 +251,51 @@ def test_which_words_are_a_records(conn):
             check_report_text(f"<p>{e(own)}</p>", conn)
 
 
+PLAIN = ("not guilty", "the leader", "was deleted", "deleted messages.", "Deleted messages")
+SAID = (
+    "REYES is not guilty.",
+    "He is the leader of it.",
+    "The chat was deleted.",
+    "It shows deleted messages.",
+    "Deleted messages were found.",
+)
+
+
+@pytest.mark.parametrize(
+    "field",
+    "attachments.file_name sources.file_name govdoc_paragraphs.label accounts.app calls.app "
+    "messages.ts_raw devices.model contacts.name threads.title messages.body".split(),
+)
+def test_a_value_of_ordinary_words_never_lets_mabillon_say_them_unmarked(conn, field):
+    table, column = field.split(".")
+    for value, own in zip(PLAIN, SAID, strict=True):
+        _one(
+            conn,
+            f"UPDATE {table} SET {column} = '{value}' "  # noqa: S608
+            f"WHERE rowid = (SELECT min(rowid) FROM {table})",
+        )
+        with pytest.raises(InvariantViolation):
+            check_report_text(f"<p>{own}</p>", conn)
+        quoted = quote_names(f"<p>{own}</p>", conn)
+        assert quoted in (f"<p>{own}</p>", f"<p>{own.replace(value, f'\u201c{value}\u201d')}</p>")
+        check_report_text(f"<p>The file \u201c{value}\u201d was read.</p>", conn)
+
+
+def test_a_name_that_is_the_word_and_a_mark_is_never_put_in_quotation_marks(conn):
+    _one(conn, "UPDATE contacts SET name = 'deleted.' WHERE rowid = 1")
+    own = "<p>The chat was deleted.</p>"
+    assert quote_names(own, conn) == own
+    with pytest.raises(InvariantViolation):
+        check_report_text(quote_names(own, conn), conn)
+
+
+def test_a_typed_text_counts_only_in_quotation_marks(conn):
+    own = "<p>He is the leader of it.</p>"
+    with pytest.raises(InvariantViolation):
+        check_report_text(own, conn, typed=["the leader"])
+    check_report_text("<p>No person 'the leader' here.</p>", conn, typed=["the leader"])
+
+
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
     _one(conn, "UPDATE accounts SET display_name = 'Deleted Account' WHERE rowid = 1")
     check_report_text("<p title='from Deleted Account'>x</p>", conn)
@@ -268,7 +314,14 @@ def test_a_claim_with_a_bad_line_of_mabillons_is_named_and_the_rest_is_written(c
         "UPDATE check_results SET detail = detail || ' The chat was deleted.' "
         f"WHERE assumption_id = '{aid}'",
     )
-    text = write_report(conn, tmp_path / "after.html").read_text("utf-8")
+    with pytest.raises(InvariantViolation, match="1 claim not shown in full"):
+        write_report(conn, tmp_path / "after.html")  # a caller that does not ask is told
+    assert not (tmp_path / "after.html").exists()
+    left_out: dict[str, str] = {}
+    text = write_report(conn, tmp_path / "after.html", left_out=left_out).read_text("utf-8")
+    ((name, why),) = left_out.items()
+    assert name == claim_state(conn, claim).name and "The chat was deleted." in why
+    assert f"1 claim not shown in full: {name}." in text.split("<h2>Summary</h2>")[0]
     assert "The chat was deleted" in whole + " The chat was deleted"  # the planted words
     assert "The chat was deleted" not in text
     assert text.count("section is not shown.</strong>") == 1
@@ -285,6 +338,19 @@ def test_a_claim_with_a_bad_line_of_mabillons_is_named_and_the_rest_is_written(c
             assert part + here in text
 
 
+def test_the_command_line_names_a_claim_it_could_not_show(audited, tmp_path, capsys):
+    path = tmp_path / "case.db"
+    with sqlite3.connect(path) as copy:
+        audited.backup(copy)
+        copy.execute(
+            "UPDATE check_results SET detail = detail || ' The chat was deleted.' WHERE rowid = 1"
+        )
+    copy.close()
+    out = tmp_path / "report.html"
+    assert cli_main(["report", "--db", str(path), "--out", str(out)]) == 1
+    assert "1 claim not shown in full: C" in capsys.readouterr().err and out.exists()
+
+
 def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):
     home = tmp_path / "Deleted Leader"
     for name in ("Leader", "Team Leader"):
@@ -299,7 +365,7 @@ def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):
         conn.commit()
         write_report(conn, tmp_path / f"{name}.html")
         conn.close()
-        for expert in ("Leader", "Sam Leader"):
+        for expert in ("Leader", "Sam Leader", "the leader"):
             app = App(home=home, expert=expert, port=8765, model_check=None)
             assert get(app, "/cases").status == 200
             form = {"token": app.token, "name": name, "case": name}
@@ -308,15 +374,42 @@ def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):
             assert not _pages(app, each=1)[1]
 
 
+@pytest.mark.parametrize("name", ["Leader", "leader", "the leader"])
+def test_the_claims_an_examiner_of_that_name_signed_are_all_shown(conn, tmp_path, name):
+    who = f"expert:{name}"
+    for (item,) in conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 12").fetchall():
+        actions.decide_evidence(conn, item, EvidenceStatus.ACCEPTED, who, "seen")
+    redecide(conn, who)
+    for (claim,) in conn.execute("SELECT DISTINCT claim_id FROM verdicts").fetchall():
+        actions.confirm_verdict(conn, claim, who)
+    conn.commit()
+    path = tmp_path / "case.db"
+    with sqlite3.connect(path) as copy:
+        conn.backup(copy)
+    copy.close()
+    write_report(conn, tmp_path / "report.html")  # raises if a claim is left out
+    for reader in ("Dana Reyes", name):
+        app = App(path, reader, 8765, model_check=None)
+        assert not _pages(app, each=1)[1]
+
+
 def _headers() -> dict[str, str]:
     return {"host": "127.0.0.1:8765", "origin": "http://127.0.0.1:8765"}
 
 
 def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tmp_path):
     app = App(home=tmp_path, expert="Dana Reyes", port=8765, model_check=None)
-    form = {"token": app.token, "name": "C1", "passphrase": "my leader dog", "note": "a leader"}
+    secret = "my leader dog"
+    form = {"token": app.token, "name": "C1", "passphrase": secret, "note": "a leader"}
     app.handle(Request("POST", "/case/new", {}, _headers(), form))
-    assert app._typed == ["a leader"]
+    assert app._typed == [] and app._typed_text == ["a leader"]
+    for path, fields in (
+        ("/case/passphrase", ("current", "new", "new2")),
+        ("/case/unlock", ("passphrase", "recovery")),
+        ("/cloud/key", ("api_key", "key")),
+    ):
+        app.handle(Request("POST", path, {}, _headers(), dict.fromkeys(fields, secret)))
+        assert secret not in repr((app._typed, app._typed_text))
     assert get(app, "/setup").status == 200
     body, ctype = multipart({"token": app.token, "kind": "govdoc"}, "Leader.pdf", b"%PDF-1.4 no")
     req = Request("POST", "/case/import", {}, {**_headers(), "content-type": ctype}, {})
@@ -343,10 +436,10 @@ def closed_account(tmp_path_factory):  # noqa: ANN201
 
 
 def _bare(page: str) -> list[str]:
-    """Where a page prints the name with no quotation marks, but for a record's own exported line
-    (a contact's "name: number", a call's "from number (name) to number")."""
+    """Where a page prints the name with no quotation marks, but for a contact's own exported line
+    ("name: number")."""
     text = re.sub(r"<blockquote.*?</blockquote>|<textarea.*?</textarea>", "", page, flags=re.S)
-    text = re.sub(rf'<span class="q">(?:{NAME}: |[a-z ]*call from )[^<]*</span>', "", text)
+    text = re.sub(rf'<span class="q">{NAME}: [^<]*</span>', "", text)
     text = html.unescape(re.sub(r"<[^>]*>", "", text))
     return [
         text[max(0, m.start() - 60) : m.end() + 20]
@@ -375,6 +468,12 @@ def test_only_such_a_name_changes_and_never_inside_a_citation(closed_account):
         (f"<p>Sent by {NAME}.</p>", f"<p>Sent by \u201c{NAME}\u201d.</p>"),
         (f"<p>{q(NAME)}</p>", f"<p>{q(f'\u201c{NAME}\u201d')}</p>"),
         (q(f"{number} ({NAME})"), q(f"{number} (\u201c{NAME}\u201d)")),
+        # the line Mabillon writes for a call, with and with no number
+        (
+            q(f"Incoming call from {number} ({NAME}) to unknown, 5 s"),
+            q(f"Incoming call from {number} (\u201c{NAME}\u201d) to unknown, 5 s"),
+        ),
+        (q(f"outgoing call from x to {NAME}"), q(f"outgoing call from x to \u201c{NAME}\u201d")),
         # already quoted, a record's own words, a form, and words that are not the name
         (f"<p>saved as \u201c{q(NAME)}\u201d</p>",) * 2,
         (f"<p>It reads 'I saw {NAME} there'.</p>",) * 2,
@@ -386,3 +485,14 @@ def test_only_such_a_name_changes_and_never_inside_a_citation(closed_account):
     ):
         assert quote_names(page, conn) == shown
         assert quote_names(shown, conn) == shown  # a page is never quoted twice
+
+
+def test_a_message_that_is_just_the_name_is_cited_word_for_word(closed_account):
+    conn, _ = closed_account
+    with sqlite3.connect(":memory:") as copy:
+        conn.backup(copy)
+        _one(copy, f"UPDATE messages SET body = 'It says {NAME} now' WHERE rowid = 1")  # noqa: S608
+        for cited in (q(NAME), q(f"a call from {NAME} came")):
+            assert quote_names(f"<p>{cited}</p>", copy) == f"<p>{cited}</p>"
+        # in Mabillon's own sentence it is still a name
+        assert quote_names(f"<p>By {NAME}.</p>", copy) == f"<p>By \u201c{NAME}\u201d.</p>"

@@ -122,6 +122,10 @@ def report_said(flash: tuple[str, bool] | None) -> str:
 
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
+# The form fields whose words an answer may repeat (`App._keep_typed`): names, which stand in a
+# sentence as they are, and texts, which it repeats only in quotation marks.
+TYPED_NAMES = ("name", "alias", "label", "file")
+TYPED_TEXTS = ("aliases", "names", "text", "reason", "note", "defined_as")
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
@@ -279,6 +283,7 @@ class App:
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
         self._typed: list[str] = []  # see `_keep_typed`
+        self._typed_text: list[str] = []
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
@@ -1800,7 +1805,7 @@ class App:
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
-        self._typed = []
+        self._keep_typed({})
         case = self.case
         try:  # uploads skip handle(), so they check the log here, before a byte is written
             conn = connect(case.db)
@@ -2061,18 +2066,16 @@ class App:
         ]
 
     def _keep_typed(self, form: dict[str, str]) -> None:
-        """What this form typed that holds one of the four words, until the next form. Never a
-        passphrase, a recovery key or the token."""
-        self._typed = [
-            v
-            for k, v in form.items()
-            if not any(secret in k for secret in ("pass", "key", "recovery", "token"))
-            and FORBIDDEN_WORDS.search(v)
-        ]
+        """What this form typed that holds one of the four words, until the next form: the fields
+        listed here and no other, so never a passphrase, a key or the token."""
+        self._typed, self._typed_text = (
+            [form[k] for k in fields if FORBIDDEN_WORDS.search(form.get(k, ""))]
+            for fields in (TYPED_NAMES, TYPED_TEXTS)
+        )
 
     def _typed_names(self) -> list[str]:
         """The names a person chose that a page may print and the case may not hold: the
-        examiner's, each case's with its place on this computer, and what the last form held (its
+        examiner's, each case's with its place on this computer, and a name the last form held (its
         answer may repeat it)."""
         names = [self.expert or "", str(self.home or ""), *self._typed]
         listed = cases.list_cases(self.home) if self.home is not None else []
@@ -2081,14 +2084,14 @@ class App:
         return [n for n in names if n]
 
     def _html(self, body: str, status: int = 200) -> Response:
-        if self._open_conn is not None:
-            body = quote_names(body, self._open_conn)
+        # nothing to look up on a page with none of the four words
+        names = self._typed_names() if FORBIDDEN_WORDS.search(body) else []
+        body = quote_names(body, self._open_conn, names)
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
             own = TEXTAREA.sub("<textarea></textarea>", body)
-            if FORBIDDEN_WORDS.search(own):  # else there is nothing to look up
-                check_report_text(own, self._open_conn, self._typed_names())
+            check_report_text(own, self._open_conn, names, self._typed_text)
         except InvariantViolation as err:
             return self._plain(500, f"page withheld: {err}")
         return Response(

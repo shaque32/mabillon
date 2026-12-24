@@ -80,13 +80,16 @@ import html
 import json
 import sqlite3
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 from core import build, pipeline
 from core.audit import case_events, challenge, invariants, rules, testability
 from core.audit.assumption_filler import WIDER_APPS
+from core.audit.record_words import RecordWords
 from core.contracts import (
     AssumptionKind,
     EvidenceItem,
@@ -110,7 +113,7 @@ from core.report import selection as selection_html
 from core.report import timeline as timeline_html
 from core.report import why
 from core.report.fmt import e, q, said
-from core.report.own_names import quote_names
+from core.report.own_names import OwnNames
 from core.review import account_names, activity, audit_log, device_names
 from core.review.status import (
     AWAITING_EXPERT,
@@ -1141,20 +1144,51 @@ def claim_appendix(
     )
 
 
-def _or_not_shown(
-    conn: sqlite3.Connection | None, st: ClaimState, section: str, instead: str
-) -> str:
-    """One claim's part of the report, or what names it as not shown when Mabillon's own words in
-    it hold a word Mabillon never prints: one such line must not cost the examiner the report.
-    With no case to read the records from, the section stays as it is, for the check on the whole
-    report."""
-    if conn is None:
+class _Printed:
+    """What the report prints of one claim, and the claims left out: one line of Mabillon's own
+    that holds a word Mabillon never prints must not cost the examiner the report. The case's names
+    and words are read once, and only for a report that holds one of the four words."""
+
+    def __init__(self, conn: sqlite3.Connection, whole: bool) -> None:
+        """whole: whether the rows are the whole case's. A scoped bundle leaves records out, so
+        whose words a line holds cannot be read from them: there every section stays as it is, for
+        the export's check of the report against the whole case."""
+        self._conn = conn
+        self._whole = whole
+        self.left_out: dict[str, str] = {}  # the claim's name and why, in the report's order
+
+    @cached_property
+    def names(self) -> OwnNames:
+        return OwnNames(self._conn)
+
+    @cached_property
+    def _records(self) -> RecordWords:
+        return RecordWords(self._conn, invariants.WORDS)
+
+    def quoted(self, page: str) -> str:
+        return self.names.quote(page) if invariants.FORBIDDEN_WORDS.search(page) else page
+
+    def section(self, st: ClaimState, section: str, instead: str) -> str:
+        """One claim's part of the report, or `instead`, which names it as not shown."""
+        if not self._whole or not invariants.FORBIDDEN_WORDS.search(section):
+            return section
+        section = self.quoted(section)
+        try:
+            invariants.check_report_text(section, records=self._records)
+        except invariants.InvariantViolation as err:
+            self.left_out.setdefault(st.name, str(err))
+            return instead
         return section
-    try:
-        invariants.check_report_text(section, conn)
-    except invariants.InvariantViolation:
-        return instead
-    return section
+
+
+def left_out_line(names: Collection[str]) -> str:
+    """Which claims the report could not show, in plain text."""
+    one = len(names) == 1
+    return (
+        f"{len(names)} claim{'' if one else 's'} not shown in full: {', '.join(names)}. A line of "
+        f"Mabillon's own in {'it' if one else 'each'} uses a word Mabillon never prints. This is a "
+        "fault in Mabillon, not in the case: please report it."
+    )
 
 
 def not_shown_block(st: ClaimState) -> str:
@@ -1329,7 +1363,7 @@ def searches_section(
     states: list[ClaimState],
     srcs: list[tuple],
     names: case_names.Names | None = None,
-    conn: sqlite3.Connection | None = None,
+    printed: _Printed | None = None,
 ) -> str:
     """What each completeness (absence or count) check searched, and the sources' coverage."""
     shown = names.html if names else e
@@ -1354,7 +1388,7 @@ def searches_section(
                 f"<td>{shown(c.searched)}</td><td>{e(searched_sources)}</td></tr>"
             )
             left_out = f"<tr><td>{e(st.name)}</td><td colspan='5'>Not shown.</td></tr>"
-            rows.append(_or_not_shown(conn, st, row, left_out))
+            rows.append(printed.section(st, row, left_out) if printed else row)
     out = [
         "<h2>Searches and coverage</h2><p>Absence and count findings rest on searches. A search "
         "that finds nothing shows only that the searched records do not contain it; records a "
@@ -1520,10 +1554,12 @@ def render_report(
     timeline: timeline_html.Settings | None = None,
     scope: BundleScope | None = None,
     header: Header | None = None,
+    left_out: dict[str, str] | None = None,
 ) -> str:
     """timeline: the case's timeline settings (core/timeline/settings.py); defaults if None.
     scope: set when rendering a scoped reproducibility bundle's rows (core/bundle/export.py).
-    header: the case, examiner and time, for a report made on the screen."""
+    header: the case, examiner and time, for a report made on the screen.
+    left_out: takes each claim that could not be shown, by name, and why (`left_out_line`)."""
     srcs = sources(conn)
     run = pipeline.view_run(conn)
     govdocs = [r[0] for r in conn.execute("SELECT title FROM govdocs ORDER BY id")]
@@ -1611,6 +1647,7 @@ def render_report(
 
     if scope is not None:
         parts.append(scope_banner(scope))
+    top = len(parts)  # where a claim that could not be shown is named, once all are written
     parts.append(
         "<h2>Summary</h2><table class='summary'><thead><tr><th>Finding</th><th>Claims</th>"
         "</tr></thead>"
@@ -1628,16 +1665,14 @@ def render_report(
     challenged = challenge.found_items(conn, run)
     marks = repair_marks(testability.used_repairs(conn, run))
     names = case_names.Names(conn)
-    # A scoped bundle leaves records out, so whose words a line holds cannot be read from its
-    # rows: there the export checks the whole report against the whole case instead.
-    known = conn if scope is None else None
+    printed = _Printed(conn, whole=scope is None)
     for st in states:
         named = len(set((manifest.get(st.claim.id) or {}).get("evidence", [])))
         left = max(named - len(st.evidence), 0) if scope is not None and st.decision else 0
         block = _claim_block(conn, st, case, left, challenged, marks, names)
-        parts.append(_or_not_shown(known, st, block, not_shown_block(st)))
+        parts.append(printed.section(st, block, not_shown_block(st)))
 
-    parts.append(searches_section(states, srcs, names, known))
+    parts.append(searches_section(states, srcs, names, printed))
     timeline = timeline or timeline_html.Settings()
     if whole:
         parts.append(timeline_html.report_section(conn, timeline))
@@ -1744,7 +1779,7 @@ def render_report(
         parts.append("</table>")
     parts.append(activity_section(conn, scope))
     appendix = [
-        _or_not_shown(known, st, claim_appendix(conn, st, marks, names), not_shown_appendix(st))
+        printed.section(st, claim_appendix(conn, st, marks, names), not_shown_appendix(st))
         for st in states
     ]
     if any(appendix):
@@ -1755,7 +1790,13 @@ def render_report(
             "above give the same reasons in plain lines.</p>" + "".join(appendix)
         )
     parts.append("</body></html>")
-    return quote_names("".join(parts), conn)
+    if printed.left_out:
+        parts.insert(
+            top, f"<div class='banner'><strong>{e(left_out_line(printed.left_out))}</strong></div>"
+        )
+        if left_out is not None:
+            left_out |= printed.left_out
+    return printed.quoted("".join(parts))
 
 
 def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None) -> str:
@@ -1896,10 +1937,21 @@ def stand_in_banner(run: dict) -> str:
 
 
 def write_report(
-    conn: sqlite3.Connection, path: Path, timeline: timeline_html.Settings | None = None
+    conn: sqlite3.Connection,
+    path: Path,
+    timeline: timeline_html.Settings | None = None,
+    left_out: dict[str, str] | None = None,
 ) -> Path:
-    """Render, check the tool's own wording, then write. Raises InvariantViolation on a bad word."""
-    text = render_report(conn, timeline)
+    """Render, check the tool's own wording, then write. Raises InvariantViolation on a bad word
+    outside a claim, and for one inside a claim too unless the caller takes the claims left
+    out (`left_out`): a caller that does not ask must not miss them."""
+    missing: dict[str, str] = {}
+    text = render_report(conn, timeline, left_out=missing)
+    if missing:
+        if left_out is None:
+            why = next(iter(missing.values()))
+            raise invariants.InvariantViolation(f"{left_out_line(missing)} First: {why}")
+        left_out |= missing
     invariants.check_report_text(text, conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
