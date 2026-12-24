@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from core.db import apply_schema
 from core.ingest import coverage
 from core.ingest.leapp import LeappImporter
@@ -209,6 +211,7 @@ def _travelling_android() -> Lava:
 
 
 def _import(tmp_path: Path, lv: Lava) -> tuple[sqlite3.Connection, dict[str, Any]]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     conn = _db()
     LeappImporter(source_id="p").import_source(lv.write_zip(tmp_path / "p.zip"), conn)
     return conn, coverage.load(conn, "p").payload["leapp"]["device"]
@@ -239,12 +242,27 @@ def test_the_reader_gives_the_zone_of_the_span_and_none_between(tmp_path: Path) 
     assert at(dev, _t("2024-03-09T00:00:00Z")) is None
 
 
+def _given_before(conn: sqlite3.Connection, dev: str, zone: str) -> None:
+    """An expert's zone for the phone in the audit log, as a case made before set_device_zone
+    refused a phone that changed zone holds it."""
+    from core.review import audit_log
+    from core.zones import GIVEN_ACTION
+
+    payload = {"device_id": dev, "label": dev, "zone": zone}
+    with conn:
+        audit_log.append(
+            conn, datetime(2026, 12, 1, tzinfo=UTC), "expert:test", GIVEN_ACTION, payload
+        )
+
+
 def test_an_experts_one_zone_never_fills_a_travelling_phones_gaps(tmp_path: Path) -> None:
     from core.review import actions
 
     conn, _device = _import(tmp_path, _travelling_android())
     (dev,) = conn.execute("SELECT id FROM devices").fetchone()
-    actions.set_device_zone(conn, dev, LA, "expert:test")
+    with pytest.raises(actions.ReviewError, match="more than one time zone"):
+        actions.set_device_zone(conn, dev, LA, "expert:test")
+    _given_before(conn, dev, LA)  # a zone a case made before this change holds
     at = zone_reader(conn)
     assert at(dev, _t("2024-03-04T00:00:00Z")) is None
     assert at(dev, _t("2024-03-02T00:00:00Z")) == NY
@@ -260,7 +278,9 @@ def test_a_phone_with_two_zones_and_no_span_is_read_in_none(tmp_path: Path) -> N
     conn, device = _import(tmp_path, lv)
     assert device["zone_spans"] == []
     (dev,) = conn.execute("SELECT id FROM devices").fetchone()
-    actions.set_device_zone(conn, dev, LA, "expert:test")
+    with pytest.raises(actions.ReviewError, match="more than one time zone"):
+        actions.set_device_zone(conn, dev, LA, "expert:test")
+    _given_before(conn, dev, LA)
     assert zone_reader(conn)(dev, _t("2024-03-01T12:00:00Z")) is None
     s = coverage.summary(conn, "p")
     assert s is not None and "leapp_zone_spans" in {i.code for i in s.items}
@@ -330,3 +350,76 @@ def test_a_phone_with_no_zone_reads_the_experts(tmp_path: Path) -> None:
     assert zone_reader(conn)(dev, _t("2024-03-01T00:00:00Z")) is None
     actions.set_device_zone(conn, dev, LA, "expert:test")
     assert zone_reader(conn)(dev, _t("2024-03-01T00:00:00Z")) == LA
+
+
+def _crossing_phone(zones: tuple[str, ...]) -> Lava:
+    """A phone with two calls on the evening of 2024-03-02: 02:15Z on 03-03 (9:15 p.m. in New
+    York, 6:15 p.m. in Los Angeles) and 05:15Z (9:15 p.m. in Los Angeles). With two zones it
+    is in New York until 14:00Z on 03-02 and in Los Angeles from 22:00Z, the claim's day."""
+    lv = Lava(leapp="ALEAPP")
+    for at in ("2024-03-03T02:15:00Z", "2024-03-03T05:15:00Z"):
+        row = {"Call Date": at, "Partner": "+19195550111", "Duration in Secs": "60",
+               "Phone Account Address": "+19195550100",
+               "Raw Call Type (as stored)": "2"}  # fmt: skip
+        lv.add("get_calllog", **row)
+    times = ("2024-03-01T12:00:00Z", "2024-03-02T14:00:00Z", "2024-03-02T22:00:00Z",
+             "2024-03-03T12:00:00Z")  # fmt: skip
+    for at, z in zip(times, (zones[0], zones[0], zones[-1], zones[-1]), strict=True):
+        lv.add("get_battery_usage_v4", **{"Timestamp": at, "Timezone": z})
+    return lv
+
+
+def test_a_claim_on_a_phone_that_crossed_zones_on_its_day_stays_untested(tmp_path: Path) -> None:
+    # Overseer, 2026-12-24: until the readers take each record's own zone, one zone given for a
+    # phone that moved would read the claim's "9:15 p.m." an hour or more off. Here New York
+    # would take the 6:15 p.m. Los Angeles call and leave out the 9:15 p.m. one, so a time or
+    # count check could pass or fail on the wrong record. The claim stays open and says why.
+    from core.audit.assumption_filler import LocalAssumptionFiller, Reject
+    from core.contracts import Claim, ClaimStatus, ClaimType
+    from core.review import actions
+    from core.zones import ZONE_CHANGED
+    from tests.fake_model import FakeModel
+
+    text = "On March 2, 2024, at about 9:15 p.m., the phone called +1 919-555-0111."
+    claim = Claim(id="X", paragraph_id="para:none", text=text,
+                  claim_type=ClaimType.COMMUNICATION, status=ClaimStatus.ACCEPTED)  # fmt: skip
+
+    def window(conn: sqlite3.Connection, dev: str):  # noqa: ANN202
+        f = LocalAssumptionFiller(
+            FakeModel("{}"), conn, template="{claim} {paragraph} {templates} {channels}"
+        )
+        return f._stated(claim, "", [dev], "record_time", None)
+
+    # one zone recorded: the window is that zone's 9:15 p.m. and holds the 02:15Z call
+    conn, _ = _import(tmp_path / "kept", _crossing_phone((NY,)))
+    (dev,) = conn.execute("SELECT id FROM devices").fetchone()
+    w = window(conn, dev)
+    assert w.start_utc <= _t("2024-03-03T02:15:00Z") <= w.end_utc
+    assert not w.start_utc <= _t("2024-03-03T05:15:00Z") <= w.end_utc
+
+    # the phone moved that day: no zone, none can be given, and one given before is not read
+    conn, device = _import(tmp_path / "moved", _crossing_phone((NY, LA)))
+    (dev,) = conn.execute("SELECT id FROM devices").fetchone()
+    assert device["zone_spans"] and conn.execute("SELECT timezone FROM devices").fetchone() == (
+        None,
+    )
+    with pytest.raises(actions.ReviewError, match="more than one time zone"):
+        actions.set_device_zone(conn, dev, NY, "expert:test")
+    _given_before(conn, dev, NY)
+    from core.zones import device_zones, given_zones
+
+    assert device_zones(conn)[dev] is None and dev not in given_zones(conn)
+    with pytest.raises(Reject) as refused:
+        window(conn, dev)
+    assert str(refused.value) == ZONE_CHANGED
+
+
+def test_the_case_screen_offers_no_zone_for_a_phone_that_changed_zone(tmp_path: Path) -> None:
+    from ui.pages import Page, _devices
+
+    conn, _ = _import(tmp_path / "moved", _crossing_phone((NY, LA)))
+    html = _devices(conn, Page("t", "expert:test"), "/case")
+    assert "No time zone can be given. The phone recorded more than one time zone" in html
+    assert "/device/zone" not in html
+    conn, _ = _import(tmp_path / "none", Lava(leapp="ALEAPP"))
+    assert "/device/zone" in _devices(conn, Page("t", "expert:test"), "/case")

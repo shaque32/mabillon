@@ -13,9 +13,16 @@
   zone reads the report's own getprop persist.sys.timezone value when it has one, else counts as
   a value not read (no zone); a zone found
   only in bug reports never sets the zone alone. A powerlog row written on the system's
-  zone-change notification is a change (cut, no one zone). The coverage
-  page tells the expert that one zone given for a phone that changed zone is read for every
-  record and may misread some. A powerlog name
+  zone-change notification is a change (cut, no one zone). A phone the
+  import found to have changed zone (it has `zone_spans`) takes no zone from the expert: the
+  case screen offers none and says why, `set_device_zone` refuses it, a zone given before is not
+  read (`core.zones.given_zones`), and a claim timed on that phone stays untested with the
+  reason "the phone recorded more than one time zone or a change of zone ..." (filler
+  `_phone_zone`). Before, one given zone was read at every instant: on a synthetic phone that
+  moved from New York to Los Angeles on the claim's day, "at about 9:15 p.m." was read as 9:15
+  p.m. New York and took the 6:15 p.m. Los Angeles call (overseer ask, 2026-12-24). A case
+  that held such a given zone reads differently now, so its earlier verdicts and bundles may
+  not repeat. A powerlog name
   beside a stated offset that zone does not have at that time is a clash: the phone gets no
   zone and an attention item lists it. Each table's zones are kept in time order
   (`leapp.device.zone_runs`). A phone with no one zone gets `leapp.device.zone_spans`: the
@@ -25,7 +32,7 @@
   (one recorded zone, else its span's zone or None, else the expert's). Look-alike zones
   (weather, world clock, calendar, app accounts) are never read. Why: Arsh asked that the import
   learn every zone source (2026-12-19).
-- Where: PR #336 (holds until the validation-v6 tag)
+- Where: PR #336 (merges after #369)
 - Verified: tests/test_zone_sources.py (synthetic LAVA cases: each new source, disagreement,
   bug report with no zone, offset clash, runs, change logs, calendar-edge rows, tableless zone
   entries, and the Claude review cases); tests/test_zone_spans.py (two zones, two
@@ -60,4 +67,7 @@
   usage v4 and v9" add "; since 0.4.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
   Health Services battery tables and a bug report's zone, and a powerlog name whose stated
   offset it lacks sets no zone; a phone with no one zone has its known zone spans recorded and
-  listed on the coverage page, not yet read by checks (#336)".
+  listed on the coverage page, not yet read by checks (#336)"; and in the paragraph "The
+  examiner can give a phone's time zone when its extraction records none", after "#253)" add
+  " Not for a phone the LEAPP import found to have changed zone: none can be given, and its timed
+  claims stay untested (#336)."

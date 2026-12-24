@@ -12,6 +12,8 @@ say so with the source's own words, as before.
 
 When an extraction records no zone, the expert may give one (device_zones, given_zones); every
 reader of a phone's zone goes through device_zones, so a stated zone is read everywhere alike.
+A phone its import found to have changed zone (recorded_spans) takes no given zone: one zone
+would be read at every instant, including after the change, and put some records hours off.
 """
 
 from __future__ import annotations
@@ -93,10 +95,18 @@ def resolve_zone(raw: str | None) -> str | None:
 # device is its zone, and an entry with no zone clears it.
 GIVEN_ACTION = "device.timezone"
 
+# Why a phone that changed zone takes no zone from the expert, as the case screen, the refusal
+# and an untested claim say it.
+ZONE_CHANGED = (
+    "the phone recorded more than one time zone or a change of zone, so no one zone places all "
+    "its records and a timed claim on it is not tested"
+)
+
 
 def given_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
     """Device id -> (zone, actor, at_utc) from the expert's newest `device.timezone` entry for
-    it, when that entry gives a zone."""
+    it, when that entry gives a zone. A phone its import found to have changed zone
+    (recorded_spans) is left out, so a zone given before that was known is never read."""
     newest: dict[str, tuple[str | None, str, str]] = {}
     try:
         rows = conn.execute(
@@ -108,7 +118,10 @@ def given_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
     for actor, at, payload in rows:
         p = json.loads(payload)
         newest[str(p["device_id"])] = (p.get("zone") or None, actor, at)
-    return {did: (z, actor, at) for did, (z, actor, at) in newest.items() if z}
+    changed = recorded_spans(conn)
+    return {
+        did: (z, actor, at) for did, (z, actor, at) in newest.items() if z and did not in changed
+    }
 
 
 def device_zones(conn: sqlite3.Connection) -> dict[str, str | None]:

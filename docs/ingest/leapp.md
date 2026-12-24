@@ -462,7 +462,9 @@ one zone name beside a clash, a value that could not be read or a table that cou
 is not known to have changed zone: it gets no spans, and a zone the expert gives for it is read
 (as the expert's statement). `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
 recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
-fills them), else the expert's zone. The coverage page lists the spans
+fills them), else the expert's zone. A phone with spans (or `[]`) takes no zone from the expert
+at all: the case screen offers none, `set_device_zone` refuses one, a zone given before is not
+read, and its timed claims stay untested with that reason. The coverage page lists the spans
 (`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read
 only the phone's one zone, so a travelling phone's timed claims stay untested as before; the
 readers move to `zone_reader` in the next change.

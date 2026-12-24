@@ -360,11 +360,11 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
     )
     if "zone_spans" in device:
         # the import found the phone did not keep one zone: one given zone would be read for
-        # every record, including those after a change (Claude review on #336)
+        # every record, including those after a change, so none is taken (core.zones)
         fix = (
-            " A claim with a time window is not tested. A zone given on the case screen (or with "
-            "mabillon set-device-zone) would be read for every record of this phone, including "
-            "any recorded after a change of zone, so it may misread some of them."
+            " A claim with a time window is not tested, and no zone can be given for this phone "
+            "on the case screen: one zone would be read for every record, including any "
+            "recorded after a change of zone, and put some of them hours off."
         )
 
     def span(z: dict[str, Any]) -> str:

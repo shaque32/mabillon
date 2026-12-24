@@ -686,7 +686,7 @@ def test_a_phone_that_changed_zone_is_not_told_one_zone_fixes_it(tmp_path: Path)
     assert s is not None
     text = " ".join(i.plain for i in s.items)
     assert "until the phone's zone is set" not in text
-    assert "may misread some of them" in text
+    assert "no zone can be given for this phone" in text
 
 
 def test_a_powerlog_zone_change_trigger_cuts_and_sets_no_one_zone(tmp_path: Path) -> None:

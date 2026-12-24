@@ -159,7 +159,7 @@ from core.identity.aliases import spans as alias_spans
 from core.review import account_names
 from core.review.device_names import keys as phone_keys
 from core.review.device_names import logged_names, name_key
-from core.zones import device_zones, resolve_zone
+from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone
 
 PROMPT_FILE = "assumptions.md"
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels"})
@@ -11070,8 +11070,12 @@ class LocalAssumptionFiller:
         return tz
 
     def _phone_zone(self, device_ids: list[str]) -> str:
-        rows = list(device_zones(self.conn).items())
-        zones = {resolve_zone(tz) for did, tz in rows if not device_ids or did in device_ids}
+        rows = [(d, tz) for d, tz in device_zones(self.conn).items()
+                if not device_ids or d in device_ids]  # fmt: skip
+        changed = recorded_spans(self.conn)
+        if any(tz is None and d in changed for d, tz in rows):
+            raise Reject(ZONE_CHANGED)
+        zones = {resolve_zone(tz) for _d, tz in rows}
         if len(zones) != 1 or None in zones:
             raise Reject("the phones do not share one known time zone; name the phone")
         (tz,) = zones
