@@ -89,8 +89,7 @@
     hold stands beside #308's sideless-call hold in absence and count, and the time check
     reads other spellings over the rows before its party filter (#307), beside #304's
     untied-number and not-connected holds.
-- Where: PR #323 (branch claude/project-thread-x8ap0v; re-synced on main after #304; on the v6
-  freeze list)
+- Where: main (#323, merged 2026-12-22)
 - Verified: new check tests, a 663-claim replay and make eval, as follows.
   - Round 8262f6d, fold dropped (validation overseer ruling, 2026-12-21): every test that
     expected a fold now expects the hold (a spelling of "+1 X" on any phone, zone or none, is
@@ -324,24 +323,4 @@
   appears in another spelling; no net replay change against main); "Other explanations" and
   the challenge searches read the receiver rule (alternatives 1.2.0); no capability, privacy
   or customer-claim change
-- Status doc: pending: (1) In the header list of re-read versions, after "weekday 1.1.1",
-  add "; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and weekday 1.2.0
-  since #323, re-read at" the merge commit, and change "alternatives 1.1.0" to "alternatives
-  1.1.0 (1.2.0 since #323, re-read at" the merge commit ")". (2) In "Other versions (main)":
-  absence 1.2.1 -> 1.3.0 with "; 1.3.0 #323: rows that may hold a party's number in another
-  spelling hold it open, and a row that may name one line twice never decides"; sender 1.3.0 -> 1.4.0 with ", 1.4.0 #323: a copy from another spelling
-  of the party's number, or of a phone's own line, is open"; weekday 1.1.1 -> 1.2.0 with ",
-  1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing";
-  time 1.5.0 -> 1.6.0 with "; 1.6.0 #323: the same copy, or a call on such a spelling that
-  may be the claim's call, keeps it from failing"; count 1.5.1 -> 1.6.0 with "; 1.6.0 #323:
-  rows that may hold a party's number in another spelling hold an exactly or at-most count
-  open"; caller 1.0.1 -> 1.1.0 with "; 1.1.0 #323: a call on another spelling of a party's
-  number holds it open and is named"; alternatives 1.1.0 -> 1.2.0, with "; 1.2.0 #323: a
-  row that may name one line twice reads with no side" added after
-  "#289" in its brackets. (3) In the "6. Checks" row, before the last sentence, add: "Rows
-  that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:",
-  an extension, seven digits, a chat app) hold absences, exact and at-most counts, the
-  caller, time (a quote, or a call's length, also with one party and the phone) and weekday
-  checks open; no two spellings are
-  read as one party's, a phone's own line written another way is held the same way, and a
-  row that may name one line twice, in two spellings, never decides (#323)."
+- Status doc: applied 2026-12-22
