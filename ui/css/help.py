@@ -11,7 +11,7 @@ CSS = """
 /* Help and Account: each section a white card at a reading width. */
 .pg-help, main:has(> .pg-help) > .banner { max-width: 760px; }
 .pg-help section.hs { margin: 0 0 var(--s4); padding: var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-help section.hs > :last-child { margin-bottom: 0; }
 .pg-help section.hs p.actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .pg-help section.hs p.actions button { margin: 0; }
@@ -47,7 +47,7 @@ CSS = """
 .pg-help details.filetext { margin: var(--s2) 0 var(--s4); }
 .pg-help pre.bugreport { margin: 0; max-height: 480px; overflow: auto; padding: var(--s3);
   font: 400 var(--t1)/var(--l1) var(--mono); background: var(--paper);
-  border: 1px solid var(--line); border-radius: var(--radius-l); scrollbar-width: thin; }
+  border: 1px solid var(--line); border-radius: var(--radius); scrollbar-width: thin; }
 
 /* what it does and does not, side by side when there is room */
 .pg-help .dodont { display: grid; gap: 0 var(--s6);

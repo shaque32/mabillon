@@ -30,13 +30,18 @@ def test_the_icon_pill_and_the_chips_are_shared_and_only_an_earned_verdict_is_gr
     # no other icon-pill rule names the support green: a pill without v-earned stays ink
     green = re.findall(r"\.verdict:has\(> svg\.i\)[^{,]*\{[^}]*--support[^}]*\}", THEME_CSS)
     assert len(green) == 1 and ".v-earned" in green[0]
-    # the copies the Claims list and Set up carried are gone: one rule each, in the theme
+    # the copies the Claims list and Set up carried are gone: one rule, in the theme. A tag is
+    # plain words, so the rule sets no fill and no edge, and a tag that only notes something
+    # has no rule of its own.
     for own in (claims.CSS, setup.CSS):
-        assert ".chip.todo { background" not in own and ".chip.plain {" not in own
-    assert THEME_CSS.count(".chip.todo { background") == 1
+        assert ".chip.todo {" not in own and ".chip.plain {" not in own
+    assert THEME_CSS.count(".chip.todo {") == 1 and ".chip.plain {" not in THEME_CSS
+    tags = _rule(THEME_CSS, ".badge, .stpill, .chip, .tag, .sel-n")
+    assert "background" not in tags and "border" not in tags
+    assert _rule(THEME_CSS, ".chip.todo") == " color: var(--ink); "
 
 
-def test_the_audits_progress_shows_each_finding_as_a_pill_with_its_drawing(app):  # noqa: F811
+def test_the_audits_progress_shows_each_finding_as_its_drawing_and_its_words(app):  # noqa: F811
     page = get(app, "/run")
     assert "<div class='pg-run'><h1>Audit progress</h1>" in page
     pills = re.findall(r"<span class='verdict ([^']*)'>(<svg.*?</svg>)<span class='w'>", page)
@@ -150,8 +155,11 @@ def test_the_account_page_draws_as_cards_with_its_state_and_actions():
     assert "<p class='muted'>Renewal was last tried today.</p>" in expired
     for page in (out, expired):
         assert " style=" not in page and "<script" not in page and "<img" not in page
-    # the cards are the Help page's: one rule, so the two pages cannot drift
-    assert "box-shadow: var(--shadow-1)" in _rule(PAGE_CSS, ".pg-help section.hs")
+    # the cards are the Help page's: one rule, so the two pages cannot drift. A card is a
+    # hairline and the one corner, with no shadow under it.
+    card = _rule(PAGE_CSS, ".pg-help section.hs")
+    assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
+    assert "shadow" not in card
 
 
 def test_the_error_pages_are_one_card_with_one_way_back():
@@ -162,7 +170,9 @@ def test_the_error_pages_are_one_card_with_one_way_back():
     assert "<a class='button' href='/cases'>Go to the case list</a>" in none_open
     stored = pages.stored_verdict_page(_page(case_name="Synthetic case"), "a verdict", "/claims")
     assert 'action="/redecide"' in stored and ">Re-run the verdicts</button>" in stored
-    assert "box-shadow: var(--shadow-1)" in _rule(PAGE_CSS, ".pg-error")
+    card = _rule(PAGE_CSS, ".pg-error")
+    assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
+    assert "shadow" not in card
 
 
 def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
@@ -171,3 +181,26 @@ def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
     phone = timeline.CSS.split("@media (max-width: 600px)", 1)[1]
     assert "min-width: 0" in _rule(phone, ".strip")
     assert "min(220px, 100%)" in _rule(timeline.CSS, ".tl-folds form.settings .fields")
+
+
+def test_plain_word_tags_keep_their_meaning_without_their_boxes():
+    """Tags lost their boxes, so what the box did must still be done (review of #373)."""
+    from ui.css import claim, identities, selection, timeline
+
+    # a Timeline row that Matches keeps the support green on its word and drawing: the page's
+    # ink rule for a status stops short of it, so the theme's green rule is the one that shows
+    assert "var(--support)" in _rule(THEME_CSS, ".tl .chip.ok")
+    assert "color" not in _rule(timeline.CSS, ".tl .st .chip")
+    assert _rule(timeline.CSS, ".tl .st .chip:not(.ok)") == " color: var(--ink); "
+    # tags in a row stand a full step apart, so a stance, a tier and a review state read as
+    # three tags and not as one phrase
+    for css, selector in (
+        (claim.CSS, ".ev-tags"),
+        (selection.CSS, ".bub .t"),
+        (identities.CSS, ".pg-ids .idtags"),
+    ):
+        assert "gap: var(--s1) var(--s4);" in _rule(css, selector), selector
+    # the claim's verdict block has no box, so on a phone it is not inset from the claim's words
+    assert "padding" not in _rule(claim.CSS, ".pg-claim .vcard")
+    phone = claim.CSS.split("@media (max-width: 600px)", 1)[1]
+    assert ".pg-claim .vcard {" not in phone

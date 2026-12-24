@@ -1,7 +1,7 @@
 """The app's design system ("Case file") holds: every rule in ui/theme.py and ui/css/ draws from
 the tokens.
 
-One spacing scale, one type scale, one radius scale, three shadows and nineteen colors, and no
+One spacing scale, one type scale, one radius scale, one shadow and nineteen colors, and no
 gradients (TOKENS_CSS in ui/theme.py). This test reads the stylesheet the app puts on every page
 and fails on any value from outside those tokens, so a new off-scale margin, a nineteenth color,
 a hand-written shadow or an odd corner cannot land quietly. It also holds the colors to their
@@ -113,8 +113,8 @@ OPT_IN = ("v-earned", "sup-earned", "sup-confirmed", "unopposed")
 # "Records found" is green only at these tiers: the records, counsel's review, an expert.
 GREEN_TIERS = {"observed", "derived", "counsel_reviewed", "confirmed"}
 SPACING = {f"--s{i + 1}": f"{px}px" for i, px in enumerate((4, 8, 12, 16, 24, 32, 48, 64))}
-# size and line height, in pairs: 1 is the smallest text (13px), 2 the body (15px), 6 and 7 the
-# serif headlines
+# size and line height, in pairs: 1 is the smallest text (13px), 2 the body (15px), 5 a page's
+# title
 TYPE = {
     "--t1": "13px",
     "--l1": "18px",
@@ -126,20 +126,15 @@ TYPE = {
     "--l4": "28px",
     "--t5": "32px",
     "--l5": "38px",
-    "--t6": "40px",
-    "--l6": "44px",
-    "--t7": "60px",
-    "--l7": "64px",
 }
-STEPS = "1-7"  # the type scale's steps, as a character class
+STEPS = "1-5"  # the type scale's steps, as a character class
 RADII = {
     "--radius-s": "4px",
     "--radius": "8px",
-    "--radius-l": "12px",
-    "--radius-xl": "18px",
+    "--radius-bubble": "18px",
     "--radius-pill": "999px",
 }
-SHADOWS = ("--shadow-1", "--shadow-2", "--shadow-3")
+SHADOWS = ("--shadow",)
 LAYOUT = {"--control": "36px", "--dot": "8px", "--top": "52px", "--measure": "68ch"}
 OTHER = ("--sans", "--mono", "--serif", "--ease")
 
@@ -158,8 +153,8 @@ _FONT = re.compile(
     rf"^(inherit|(400|500|600) var\(--t[{STEPS}]\)/var\(--l[{STEPS}]\) var\(--(sans|mono)\)"
     rf"|400 var\(--t[{STEPS}]\)/var\(--l[{STEPS}]\) var\(--serif\))$"
 )
-_SHADOW_VALUE = re.compile(r"^(none|var\(--shadow-[123]\))$")
-_RADIUS_VALUE = re.compile(r"^(0|50%|var\(--radius(-s|-l|-xl|-pill)?\))$")
+_SHADOW_VALUE = re.compile(r"^var\(--shadow\)$")
+_RADIUS_VALUE = re.compile(r"^(0|50%|var\(--radius(-s|-bubble|-pill)?\))$")
 _COLOR_LITERAL = re.compile(
     r"#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|color)\("
 )
@@ -279,16 +274,24 @@ def test_the_token_block_is_the_agreed_scales_and_colors() -> None:
     # a shadow is the one place a color is written out: the ink, thinned. Nothing else is.
     for name in SHADOWS:
         assert set(re.findall(r"rgba\(([^)]*)\)", tokens[name])) <= {
-            f"27, 25, 22, {alpha}" for alpha in (".04", ".05", ".14", ".18")
+            f"27, 25, 22, {alpha}" for alpha in (".04", ".18")
         }, name
     plain = {name: value for name, value in tokens.items() if name not in SHADOWS}
     assert not any(_COLOR_LITERAL.search(v) for n, v in plain.items() if n not in COLORS)
-    # the serif stack starts with the digits-only face, so a 1 in a title is Plex Sans
-    assert tokens["--serif"].startswith('"Serif Figures", "Instrument Serif"')
-    figures = [face for face in FONT_CSS.split("@font-face") if "'Serif Figures'" in face]
-    assert len(figures) == 1
-    assert "ibm-plex-sans-latin-wght-normal.woff2" in figures[0]
-    assert "unicode-range: U+0030-0039;" in figures[0]
+    # the serif is the wordmark's alone, so no face stands in for its digits
+    assert tokens["--serif"].startswith('"Instrument Serif"')
+    assert "Serif Figures" not in FONT_CSS + TOKENS_CSS
+
+
+def test_only_the_wordmark_is_set_in_the_serif() -> None:
+    """A title holds dates and counts, and the serif's 1 reads as an l: titles, claim sentences
+    and numbers are the sans, and the serif is left to the wordmark."""
+    serif = [
+        selector
+        for selector, block in _rules(_app_css())
+        if any("var(--serif)" in value for _prop, value in block)
+    ]
+    assert serif == [".brand span"]
 
 
 def test_a_token_is_defined_once_in_the_token_block() -> None:
@@ -446,8 +449,8 @@ def test_support_green_reaches_only_what_earned_it() -> None:
 
 
 def test_no_gradient_or_opacity_shade_and_shadows_are_tokens() -> None:
-    """No gradient, no half-transparent layer, and a shadow is one of the three shadow tokens:
-    a card's, a raised card's, or the one under what floats over the page."""
+    """No gradient, no half-transparent layer, and the one shadow is the token, under what
+    floats over the page (the menu, the toast): a card, a button and a tab have none."""
     bad = [
         (prop, value)
         for prop, value in _app_declarations()
@@ -535,7 +538,7 @@ def test_type_comes_from_the_scale() -> None:
 
 
 def test_a_size_keeps_its_own_line_height() -> None:
-    """The scale is seven size and line-height pairs: a rule that sets both takes one step."""
+    """The scale is five size and line-height pairs: a rule that sets both takes one step."""
     bad: list[tuple[str, str]] = []
     for block in _app_blocks():
         rule = dict(block)
@@ -555,7 +558,7 @@ def test_a_size_keeps_its_own_line_height() -> None:
 
 
 def test_radii_come_from_the_scale() -> None:
-    """A corner is a step of the radius scale (a mark, a control, a card, a bubble, a pill),
+    """A corner is a step of the radius scale (a mark, a control or a card, a bubble, a pill),
     square, or a circle."""
     bad = [
         (prop, value)

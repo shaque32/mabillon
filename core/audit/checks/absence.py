@@ -29,11 +29,13 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_for_accounts,
+    other_form_rows,
     owners_calls,
     parties,
     placed_by,
     read_apps_for,
     sentences,
+    why_service,
     window_str,
     zone_notes,
 )
@@ -52,7 +54,14 @@ class AbsenceCheck(TemplateCheck):
     # kinds named (`call_kinds`), and a call whose side or kind the source did not give is left
     # unplaced. The coverage of a service is its stored messages, not an app of that name.
     # 1.2.1: a call that names neither side holds it open (overseer, 2026-12-15; #308).
-    version = "1.2.1"
+    # 1.3.0: rows on an account that may write a party's number in another spelling or form
+    # hold it open (`other_form_rows`); no two spellings are read as one party's. A row that
+    # may name one line twice, in two spellings, reads with no side and holds it open
+    # (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
+    # 1.3.1: wording only: the lines about held rows name only numbers on those rows, and a
+    # row between the two that may be on another service, or does not say its kind, is never
+    # said to lack a party or a time (fidelity check, 2026-12-22).
+    version = "1.3.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -193,6 +202,21 @@ class AbsenceCheck(TemplateCheck):
                 elif in_window(r.ts_utc, p.window):
                     found.append(r)
 
+        # A party's number written in another spelling or form ("+1" or not, seven digits,
+        # another country's prefix, a chat app): its rows may be contact, never "none found".
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            sources,
+            p.channels,
+            p.window,
+            messages=not calls_only,
+            skip=[r.id for r in unplaced + found],  # already found, or already held
+        )
+        unplaced += forms
+        if forms_line:
+            notes = [*notes, forms_line]
         # A call that names neither side (an Android voicemail row, a withheld number with no
         # line of the phone's own) may be a call between the two parties: it is never read as
         # absent, so the absence stays open and the rows are named (overseer, 2026-12-15).
@@ -216,17 +240,51 @@ class AbsenceCheck(TemplateCheck):
                 sources,
             )
 
+        # Rows that name both parties inside the window and are held only because they may not
+        # be of the kind the claim names: never said to lack a party or a time (fidelity
+        # check, 2026-12-22). One held only as another spelling of a number (`forms`) is named by
+        # `forms_line`.
+        between = [
+            r
+            for r in unplaced
+            if r.ts_utc is not None
+            and in_window(r.ts_utc, p.window)
+            and (r.id in owner_rows or involves_all(r, [a_ids, b_ids]))
+        ]
+        between_ids, form_ids = {r.id for r in between}, {r.id for r in forms}
+        unsure = [r for r in between if r.id not in form_ids]
+        untied = [r for r in unplaced if r.id not in between_ids]
+        both_named = between or any(
+            r.ts_utc is not None
+            and in_window(r.ts_utc, p.window)
+            and (r.id in owner_rows or (r.accounts & a_ids and r.accounts & b_ids))
+            for r in rows
+        )
         gaps = _coverage_gaps(data, p.window, p.channels, sources)
         gaps += _party_gaps(data, p.channels, sources, [(a.label, a_ids), (b.label, b_ids)])
         lines = (
-            ["No record inside the window names both parties"]
+            [
+                "No record inside the window is certain to be contact of the kind the claim rules"
+                " out"
+                if both_named
+                else "No record inside the window names both parties"
+            ]
             if unplaced or sideless
             else ["Found none"]
         )
-        if unplaced:
+        messages = [r for r in unsure if r.kind == "message"]
+        calls = [r.id for r in unsure if r.kind == "call"]
+        lines += why_service(messages, p.channels, "messages between them in the window")
+        if calls:
+            # who placed them is always known here: `placed_by` reads it on every such row
             lines.append(
-                f"{len(unplaced)} rows could not be placed in the window or tied to both "
-                f"parties: {', '.join(r.id for r in unplaced)}"
+                f"{len(calls)} calls between them in the window do not say their kind, so they "
+                f"may be the calls the claim rules out: {', '.join(calls)}"
+            )
+        if untied:
+            lines.append(
+                f"{len(untied)} rows could not be placed in the window or tied to both "
+                f"parties: {', '.join(r.id for r in untied)}"
             )
         if sideless:
             shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])

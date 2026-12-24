@@ -98,6 +98,7 @@ ZONE_KEY = "phone_time_zone"
 PHONES_KEY = "phones"
 # An identifier that is a telephone number: digits with + ( ) - . and spaces, or a WhatsApp id.
 _NUMBER_ID = re.compile(r"\+?[\d\s().-]+(?:@s\.whatsapp\.net)?")
+_NANP = re.compile(r"[2-9]\d{2}[2-9]\d{6}")  # area code and exchange never start with 0 or 1
 TITLE = "AFFIDAVIT (VALIDATION V1, HICKMAN PUBLIC IMAGE, NOT A REAL CASE)"
 # The batch 3 writer typed "content" for content_meaning; ClaimType has no "content". The claim
 # type only picks which checks run; the signed answers do not depend on it.
@@ -113,8 +114,12 @@ RESULT_FILES = ("case.db", "run.json", "report.html", "progress.log")
 # built.ok that records none. Setup 7 maps each claim to its paragraph's opening part and stops
 # on a paragraph whose stored parts do not read as the claim (paragraph_mismatch); setup 6 mapped
 # it to the last numbered row, so a setup 6 case is not resumed (Grok review on #294). It also
-# records the claims printed across stored parts (split_paragraphs).
-SETUP = 7
+# records the claims printed across stored parts (split_paragraphs), and those the filler
+# reads in part (cut_paragraphs). Setup 8 prints no paragraph across two pages: v5's reader stored
+# the rest of two such claims as paragraphs of their own, which the filler does not read.
+# Setup 9 lets the header define a person by another country's number (line_of), and prints any
+# claim's text so that it reads back (claim_print): emoji, other scripts, long addresses.
+SETUP = 9
 BUILD_ACTION = "validation.build"
 
 
@@ -211,11 +216,16 @@ def load_claims(path: Path) -> list[dict]:
 
 
 def render_affidavit(claims: list[dict], path: Path) -> Path:
-    """Claim n as printed paragraph n, laid out like the synthetic govdoc fixtures."""
+    """Claim n as printed paragraph n, laid out like the synthetic govdoc fixtures. No paragraph
+    is split over two pages: the affidavit only carries the claims to the filler, and v6's
+    go/no-go needs every claim read as the claims file has it. How the reader handles a paragraph
+    that does cross a page is tested on the synthetic documents (tests/test_govdoc*.py)."""
     from eval.synthetic import govdocs as g
+    from eval.validation import claim_print
 
     paras = (g.Para(TITLE, heading=True),) + tuple(g.Para(c["text"], c["para_no"]) for c in claims)
-    g._write(g._layout(paras, indent_style=False), path, TITLE)
+    pages = g._layout(paras, indent_style=False, keep_together=True, wrap=claim_print.wrap)
+    g._write(pages, path, TITLE, draw=claim_print.draw_lines)
     return path
 
 
@@ -260,7 +270,7 @@ def load_definitions(path: Path) -> dict:
             raise SystemExit(
                 f"--definitions: {key!r} is not a SUBJECT-<n> other than {', '.join(owners)}"
             )
-        if number_digits(value) is None:
+        if line_of(value) is None:
             raise SystemExit(f"--definitions: {key} is defined by {value!r}, not a number")
     return raw
 
@@ -513,7 +523,7 @@ def build(  # noqa: ANN001
             render_affidavit(claims, out / "affidavit.pdf"), conn
         )
         by_label = paragraph_parts(paragraphs)
-        split = []
+        split, cut = [], []
         for c in claims:
             parts = by_label.get(str(c["para_no"]))
             if not parts:
@@ -524,6 +534,8 @@ def build(  # noqa: ANN001
             para = parts[0]  # the part that opens the paragraph, where its number is printed
             if len(parts) > 1:
                 split.append(c["claim_id"])
+                if paragraph_cut(conn, c, para):
+                    cut.append(c["claim_id"])
             kind = ClaimType(c["claim_type"])
             actions.add_claim(conn, c["claim_id"], para.id, c["text"], kind, ACTOR)
         owners = {ph.owner for ph in phones}
@@ -535,11 +547,11 @@ def build(  # noqa: ANN001
                 linked[name] = link_defined_number(conn, pid, defined[name])
         build_id = stamp_build(conn)
         if split:
-            # the filler reads only the stored row a claim names, so for these it reads the
-            # paragraph's opening part until it reads the whole paragraph (Claude review on #294)
+            log(f"{len(split)} claim(s) printed across a page break: {', '.join(split)}")
+        if cut:
             log(
-                f"{len(split)} claim(s) printed across stored parts; the filler reads their"
-                f" opening part only: {', '.join(split)}"
+                f"{len(cut)} of them the filler reads in part only, since the reader stored the"
+                f" rest as another paragraph: {', '.join(cut)}"
             )
     finally:
         conn.close()
@@ -549,7 +561,7 @@ def build(  # noqa: ANN001
         + f"; other people: {', '.join(others) or 'none'}"
         + "".join(f"; {n} linked to {len(ids)} accounts by number" for n, ids in linked.items())
     )
-    return imported, build_id, split
+    return imported, build_id, split, cut
 
 
 def paragraph_parts(paragraphs: list[Any]) -> dict[str, list[Any]]:
@@ -579,9 +591,8 @@ def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
     """Why the stored paragraph does not read as the claim, or None. The affidavit prints claim n
     as paragraph n word for word, so its parts joined, without the printed number, must equal
     the claim's text (spacing aside). Otherwise the run stops before any model call: the reader
-    stored text other than the claim's. A paragraph stored in several parts passes, but the
-    claim names its opening part and the filler reads only that row, so the build logs those
-    claims; reading the whole paragraph is the filler's change (Claude review on #294)."""
+    stored text other than the claim's. A paragraph stored in several parts passes; paragraph_cut
+    finds those the filler still reads in part."""
     label = parts[0].label
     joined = " ".join(p.text for p in parts)
     joined = re.sub(rf"^\s*{re.escape(label)}\.\s*", "", joined) if label else joined
@@ -591,6 +602,19 @@ def paragraph_mismatch(claim: dict[str, Any], parts: list[Any]) -> str | None:
         f"{claim['claim_id']}: paragraph {claim['para_no']} as stored ({len(parts)} part(s)) does"
         " not read as the claim's text; the affidavit reader split or cut it"
     )
+
+
+def paragraph_cut(conn, claim: dict[str, Any], para: Any) -> bool:  # noqa: ANN001, ANN401
+    """Whether the filler reads less than the claim's paragraph. It reads every stored part that
+    shares the claim's paragraph (core.ingest.govdoc.whole_text, #300). When a page breaks between
+    two sentences the reader can store the rest as a paragraph of its own, which paragraph_parts
+    still joins to the claim but the filler does not (Claude review on #363)."""
+    from core.ingest.govdoc import whole_text
+
+    read = whole_text(conn, para.id) or ""
+    if para.label:
+        read = re.sub(rf"^\s*{re.escape(para.label)}\.\s*", "", read)
+    return _bare(read) != _bare(claim["text"])
 
 
 def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
@@ -874,16 +898,33 @@ def number_digits(identifier: str, app: str | None = None) -> str | None:
     return digits if len(digits) == 10 else None
 
 
+def line_of(identifier: str, app: str | None = None) -> str | None:
+    """The telephone line an identifier writes, else None. Another country's number is "+" and
+    all its digits ("+447700900123"), and only when its country code is written out as one: after
+    "+", or in a WhatsApp id, which always holds it. Any other identifier reads as number_digits
+    reads it ("9198887386"), so "0044 7700 900123", "07700 900123" and bare digits, whose
+    country would be a guess, are no number abroad. So does "+" and ten digits shaped as a North
+    American number: call logs write one that way ("+9195550102"). Lines are the same only when
+    equal whole."""
+    ident = identifier.strip()
+    if _NUMBER_ID.fullmatch(ident) and (ident[0] == "+" or ident.endswith("@s.whatsapp.net")):
+        digits = re.sub(r"\D", "", ident.split("@", 1)[0])
+        if digits[:1] != "1" and not _NANP.fullmatch(digits):  # 1 is North America's own code
+            # no country code starts with 0, and a full number has at most 15 digits (ITU-T E.164)
+            return "+" + digits if 8 <= len(digits) <= 15 and digits[0] != "0" else None
+    return number_digits(identifier, app)
+
+
 def link_defined_number(conn, person_id: str, number: str) -> list[str]:  # noqa: ANN001
     """Link the person to every account whose identifier is the defined number (R4). A display
     name never links; nor does a number inside a longer identifier. Returns the account ids."""
     from core.review import actions
 
-    want = number_digits(number)
+    want = line_of(number)
     ids = [
         aid
         for aid, app, ident in conn.execute("SELECT id, app, identifier FROM accounts ORDER BY id")
-        if ident and number_digits(ident, app or "") == want
+        if ident and line_of(ident, app or "") == want
     ]
     note = f"The affidavit defines {person_id} as the user of telephone number {number}."
     for aid in ids:
@@ -1731,7 +1772,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             report_sha = report_xml_sha256(a.ufdr)
             if a.report_sha256 and report_sha != a.report_sha256:
                 raise SystemExit(f"report.xml SHA-256 {report_sha}, expected {a.report_sha256}")
-        imported, build_id, split = build(phones, claims, a.out, log, defined)
+        imported, build_id, split, cut = build(phones, claims, a.out, log, defined)
         inputs = {
             "claims_sha256": claims_sha,
             "report_xml_sha256": report_sha,
@@ -1740,6 +1781,7 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
             "imported": imported,
             "build_id": build_id,
             "split_paragraphs": split,
+            "cut_paragraphs": cut,
         }
         _write_json(built, inputs, indent=None)
         was = inputs  # the record the audit checks the case.db against
@@ -1748,9 +1790,11 @@ def _attempt(a, phones, defs, defined, setup) -> int:  # noqa: ANN001
     run["phones"] = imported
     # the build whose case.db the zip holds, so the scorer can tie the two (CodeRabbit on #269)
     run["build_id"] = was["build_id"]
-    # claims whose paragraph is stored in parts: the filler reads their opening part only, and
-    # v6's go/no-go needs none (Grok review on #294)
+    # claims whose paragraph is printed across a page break, and those of them the filler reads in
+    # part only (paragraph_cut); v6's go/no-go needs none of the second. A case built before the
+    # second was recorded says so with None (Grok review on #294, Claude review on #363)
     run["split_paragraphs"] = was.get("split_paragraphs", [])
+    run["cut_paragraphs"] = was.get("cut_paragraphs")
     run["phone_zone_given"] = phones[0].zone if len(phones) == 1 else None
     run["source_id"] = setup["source_id"]
     run["definitions"] = defs

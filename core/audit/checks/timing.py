@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     TEXT_MATCH,
     CaseData,
     Key,
+    Party,
     Row,
     _ts,
     apps_not_read,
@@ -24,17 +25,24 @@ from core.audit.checks._common import (
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    confirmed_others,
+    form_accounts,
     in_window,
     incomplete,
     involves_all,
     local_str,
     may_be_between,
+    may_be_same_line,
     messages_with_text,
+    names_on,
+    other_form_rows,
     owners_calls,
     owners_messages,
     parties,
     sentence_aligned,
     sentences,
+    why_service,
+    why_unplaced,
     window_str,
     zone_notes,
 )
@@ -84,7 +92,15 @@ class TimeCheck(TemplateCheck):
     # phone's own owner with that phone (one side, not two) keep it open (Claude review 2 on
     # #304). A call with a number tied to no one keeps it open unless a closed list of reasons
     # dismisses it (Arsh, 2026-12-21; Claude duet and overseer ruling on #304).
-    version = "1.5.0"
+    # 1.6.0: a quoted message or a call on an account that may write a party's number in
+    # another spelling or form keeps it from failing (`form_accounts`, `other_form_rows`); no
+    # two spellings are read as one party's. A row that may name one line twice, in two
+    # spellings, reads with no side and keeps it from failing (`_sides`, import check
+    # 2026-12-16 F1; Claude duet on 8262f6d; overseer on 60b09be).
+    # 1.6.1: wording only: held rows are named each with its own reason, and calls are
+    # called calls
+    # (fidelity check, 2026-12-22).
+    version = "1.6.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -178,6 +194,15 @@ class TimeCheck(TemplateCheck):
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
             and (length is None or _fits(r, length))
         ]
+        # A message with the words on an account that may write a party's number in a
+        # another spelling or form (`other_forms`) may be the one described too, so it
+        # keeps the check from failing (Claude review on #323). Read over the rows with the
+        # words before the party filter, as such an account is no party's.
+        forms: set[str] = set()
+        if by_text and found:
+            forms = form_accounts(data, found, party_ids)
+            seen = {r.id for r in unplaced}
+            unplaced += [r for r in rows_before if r.accounts & forms and r.id not in seen]
         pool = rows_before
         between = rows
         held: list[Row] = []
@@ -232,7 +257,7 @@ class TimeCheck(TemplateCheck):
             )
         if not rows and length is not None and two_sides:
             failed = self._wrong_length(
-                data, p, length, pool, between, owner_rows, party_ids, sources, owner_note
+                data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
             if failed is not None:
                 outcome, lines, ids = failed
@@ -296,18 +321,20 @@ class TimeCheck(TemplateCheck):
         else:
             outcome = CheckOutcome.INCONCLUSIVE
             if outside and unplaced:
-                lines.append(
-                    f"{len(unplaced)} messages with the words name no sender or no receiver, so "
-                    f"one may be the message described: {', '.join(r.id for r in unplaced)}"
+                noun = "message" if by_text else "call"
+                lines += why_unplaced(
+                    data,
+                    unplaced,
+                    forms,
+                    party_ids,
+                    "messages with the words" if by_text else "calls",
+                    f"one may be the {noun} described",
+                    "name no sender or no receiver" if by_text else "name only one side",
                 )
                 # The outcome rests on them too (CodeRabbit on #264).
                 ids = list(dict.fromkeys(ids + [r.id for r in unplaced]))
             if outside and other_service:
-                lines.append(
-                    f"{len(other_service)} messages with the words do not say they went by "
-                    f"{' or '.join(p.channels)}, and may have: "
-                    f"{', '.join(r.id for r in other_service)}"
-                )
+                lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
@@ -321,6 +348,7 @@ class TimeCheck(TemplateCheck):
         pool: list[Row],
         between: list[Row],
         owner_rows: set[str],
+        found: list[Party],
         party_ids: list[set[str]],
         sources: list[str],
         owner_note: str,
@@ -411,6 +439,76 @@ class TimeCheck(TemplateCheck):
         ]
         if unplaced or sideless:
             return None
+        # A call that names one line twice (`_sides`) lost a side, so who was on it is not known:
+        # it may be the claim's call when one of its spellings may be a party's line, or with
+        # one party the phone's own, whatever the number of parties (Claude duet on 43fa6ee).
+        doubled = _doubled_calls(data, p, party_ids, sources, apps, window)
+        doubled_odd = _not_connected(data, doubled)
+        doubled = [r for r in doubled if may_fit(r) or r.id in doubled_odd]
+        if doubled:
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "A call that may name one phone line twice, in two spellings, does not show "
+                    "who else was on it, so it may be the claim's call: "
+                    + "; ".join(
+                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in doubled
+                    ),
+                ],
+                [r.id for r in doubled],
+            )
+        # A call on a party's number in another spelling or form ("+1" or not, "tel:+1...",
+        # "+1 ...;ext=4") may be the claim's call, as
+        # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
+        # and the phone, the other side is the phone's own lines.
+        if len(found) == 2:
+            sides = (found[0].keys, found[1].keys)
+            side_ids = (party_ids[0], party_ids[1])
+        else:
+            phone = set(p.device_ids)
+            lines = [a for a in data.accounts.values() if a.device_id in phone]
+            sides = (found[0].keys, {a.key for a in lines})
+            side_ids = (party_ids[0], {a.id for a in lines})
+        form_rows, _ = other_form_rows(
+            data,
+            sides,
+            side_ids,
+            sources,
+            sorted(apps) or [CALL_CHANNEL],
+            window,
+            messages=False,
+            skip=[r.id for r in between],
+        )
+        form_odd = _not_connected(data, form_rows)
+        held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
+        if held_forms:
+            own = side_ids[0] | side_ids[1]
+            on = set().union(*(r.accounts for r in held_forms))
+            others = confirmed_others(data, on, own)
+            # calls whose every number is a party's or, by a confirmed fact, someone else's
+            known = [r for r in held_forms if r.accounts & others and r.accounts <= own | others]
+            known_ids = {r.id for r in known}
+            maybe = [r for r in held_forms if r.id not in known_ids]
+            lines = [owner_note]
+            theirs = names_on(data, known, others)
+            for group, reason in (
+                (
+                    maybe,
+                    "A call on a party's number in a spelling the checks do not read as the same "
+                    "number, or on a number written so like it that they do not rule it out, may "
+                    "be the claim's call",
+                ),
+                (
+                    known,
+                    f"A call on a number confirmed as someone else's ({theirs}), written so like a "
+                    "party's number that the checks do not rule it out",
+                ),
+            ):
+                if group:
+                    calls = (f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in group)
+                    lines.append(f"{reason}: " + "; ".join(calls))
+            return CheckOutcome.INCONCLUSIVE, lines, [r.id for r in held_forms]
         if untied:
             # the guard: a row no listed reason dismisses keeps it open, and is named
             return (
@@ -438,6 +536,39 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return CheckOutcome.FAIL, lines, [r.id for r in timed]
+
+
+def _doubled_calls(
+    data: CaseData,
+    p: AssumptionParams,
+    party_ids: list[set[str]],
+    sources: list[str],
+    apps: set[str],
+    window: TimeWindow,
+) -> list[Row]:
+    """Calls on the searched sources and apps, in the window or undated, that name one line
+    twice (`_sides`) where a spelling is a party's account or may be one's line, or with one
+    party the searched phone's own line: the row lost a side, so it may be a call between the
+    two sides."""
+    near = set().union(*party_ids) if party_ids else set()
+    if len(party_ids) == 1:
+        phone = set(p.device_ids)
+        near |= {a.id for a in data.accounts.values() if a.device_id in phone}
+    lines = [data.accounts[a] for a in near if a in data.accounts]
+    touch = near | {
+        a.id
+        for a in data.accounts.values()
+        if a.id not in near and any(may_be_same_line(data, a, b) for b in lines)
+    }
+    return [
+        r
+        for r in calls_for_accounts(data, touch)
+        if r.same_line
+        and r.sender is None
+        and r.source_id in sources
+        and (not apps or r.app.strip().lower() in apps)
+        and (r.ts_utc is None or in_window(r.ts_utc, window))
+    ]
 
 
 def _tied_people(data: CaseData) -> dict[Key, set[str]]:
@@ -480,7 +611,8 @@ def _untied_calls(
     (d) no party the number could be is a person: a party given as a number or handle is that
         account only, and with one party the row must be on the one phone searched.
     A blank side may be any line on the row's phone: a party who is a person, or a party given
-    as an account the phone holds."""
+    as an account the phone holds. A row that names one line twice (`_sides`) is read by the
+    accounts in its `same_line` and one blank side (Claude duet on 43fa6ee)."""
     tied = _tied_people(data)
     people = set(p.person_ids)
     persons = len(p.person_ids)
@@ -516,7 +648,7 @@ def _untied_calls(
             return "outside the window"
         if r.id in connected and r.duration_s is not None and not lo <= r.duration_s <= hi:
             return f"connected, {r.duration_s} s"
-        for side in r.accounts - mine:
+        for side in (r.accounts | set(r.same_line)) - mine:
             acc = data.accounts.get(side)
             if acc is not None and (who := tied.get(acc.key)) and not who <= people:
                 return f"{side} is tied to {', '.join(sorted(who - people))}"
@@ -527,6 +659,10 @@ def _untied_calls(
             return "no two sides"
         device = devices.get(r.id)
         sides: list[str | None] = [r.sender, *(r.recipients or (None,))]
+        if r.sender is None and r.same_line:
+            # a row that names one line twice: its accounts are in `same_line`, and the side it
+            # lost may be any line on the row's phone (Claude duet on 43fa6ee)
+            sides = [*r.same_line, None]
         for i, u in enumerate(sides):
             if u is None or u not in untied:
                 continue

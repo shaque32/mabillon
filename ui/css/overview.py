@@ -1,8 +1,8 @@
 """Case overview (/).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py): the notices (.ov-notices),
-then the page body (.pg-overview). One column, as wide as the status strip, so the notices, the
-status, the set-up rows and the record line up on one left and one right edge. The set-up is
+then the page body (.pg-overview). One column, the width of every other page's, so the notices,
+the status, the set-up rows and the record line up on one left and one right edge. The set-up is
 one card of rows; the record is another, its one line on top and its two folds as the rows under
 it, so the run ids, versions and hashes stay present but quiet.
 """
@@ -10,18 +10,16 @@ it, so the run ids, versions and hashes stay present but quiet.
 CSS = """
 /* The case page: its name, what waits on you, then the set-up and the record as cards of
    rows. The notices above are the shared one-line notices (ui/theme.py). */
-.ov-notices, main:has(> .pg-overview) > .banner { max-width: 880px; }
 .ov-notices { margin: 0 0 var(--s4); }
 .ov-notices .banner details > p { margin-left: var(--s4); }
-.pg-overview { max-width: 880px; }
 
 /* what waits on you: one card. The page's one solid button at the left, then each verdict's
-   count as on Claims: the number in the serif, the verdict's mark and its name. */
+   count as on Claims: the number, the verdict's mark and its name. */
 .pg-overview .casestatus { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s4) var(--s6); margin: 0 0 var(--s5);
   padding: var(--s5); background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
-.pg-overview .casestatus > a.button { min-height: 40px; padding: 0 var(--s5); }
+  border-radius: var(--radius); }
+.pg-overview .casestatus > a.button { padding: 0 var(--s5); }
 .pg-overview .casestatus .findings { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6);
   list-style: none; padding: 0; margin: 0; }
 .pg-overview .casestatus .findings li { margin: 0; }
@@ -31,7 +29,8 @@ CSS = """
   gap: var(--s2); font-weight: 600; }
 .pg-overview .casestatus .findings a:hover .name { text-decoration: underline 1px var(--muted);
   text-underline-offset: 0.2em; }
-.pg-overview .casestatus .findings b { order: -1; font: 400 var(--t4)/var(--l4) var(--serif); }
+.pg-overview .casestatus .findings b { order: -1; font: 600 var(--t4)/var(--l4) var(--sans);
+  font-variant-numeric: tabular-nums; }
 .pg-overview .casestatus .findings .name::before { content: ""; width: 12px;
   height: 12px; border-radius: 50%; border: 2px solid var(--muted); }
 .pg-overview .casestatus .findings .t-con::before { background: var(--signal);
@@ -60,7 +59,6 @@ CSS = """
 .pg-overview .ov-head { display: flex; align-items: baseline; justify-content: space-between;
   margin: var(--s7) 0 var(--s3); }
 .pg-overview .ov-head a { font: 500 var(--t1)/var(--l1) var(--sans); }
-.pg-overview .rec-line, .pg-overview details.custody { box-shadow: var(--shadow-1); }
 .pg-overview details.custody > summary { color: var(--muted); }
 .pg-overview details.custody > summary:hover, .pg-overview details.custody[open] > summary {
   color: var(--ink); }
@@ -73,7 +71,7 @@ CSS = """
 /* the record in one line; the run id, its stored start and the versions are in the fold */
 .pg-overview .rec-line { margin: 0; padding: var(--s3) var(--s4); max-width: none;
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-l) var(--radius-l) 0 0; }
+  border-radius: var(--radius) var(--radius) 0 0; }
 .pg-overview details.custody dl.record { border-top: 0; margin: var(--s1) 0 0; }
 .pg-overview details.custody dl.record dt:last-of-type,
 .pg-overview details.custody dl.record dd:last-of-type { border-bottom: 0; }
@@ -81,7 +79,7 @@ CSS = """
 /* the folds under the record: its details, chain of custody and the reviewer */
 .pg-overview details.custody { margin: 0; padding: var(--s2) var(--s4);
   background: var(--surface); border: 1px solid var(--line); border-top: 0; }
-.pg-overview details.custody:last-child { border-radius: 0 0 var(--radius-l) var(--radius-l); }
+.pg-overview details.custody:last-child { border-radius: 0 0 var(--radius) var(--radius); }
 .pg-overview details.custody[open] { overflow-x: auto; }
 .pg-overview details.custody h2 { font: 600 var(--t2)/var(--l2) var(--sans);
   margin: var(--s4) 0 var(--s1); }
