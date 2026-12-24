@@ -21,17 +21,18 @@
   114.7 / 60.6 to 46.5 / 47.8; peak memory 1,150 to 435 MB. Single runs, and the
   container's speed moves: five runs of Selection on the plain phone, old and new in turn, took
   53.4 to 60.7 s before and 7.9 to 8.7 s after, second opening 5.1 to 7.6 s and 4.4 to 5.8 s.
-  Same results, old code (`eca1268`) against new: every search and every explanation for the 663
-  development claims; every page, report and bundle, byte for byte, of the v5, Android 13 and iOS 15
+  Same results, old code (`eca1268`) against new: all 1,142 searches and 152 explanations of the
+  273 development claims (of 663) that have stored assumptions; every page, report and bundle, byte for byte, of the v5, Android 13 and iOS 15
   development phones and synthetic case01 (2,003 pages, 8 bundles; clock, form token and build id
   held fixed); every claim page, main page and the report of the large phone itself (but the report's
   log hash, which covers a random session id); full audits of the three phones replayed from stored
   model answers, every stored row the same but the random build id. Property tests
   hold the quick fold equal to the full one on random text and on every character of the basic
   plane, and the shared and by-day reads equal to reading every record.
-- Open: an encrypted case's claim page takes 4 to 6 s, then about 2 s, on that container
-  (aimed for: 3 s, then 1 s); a plain case's takes 3.3 to 3.6 s, then under 1 s. An accepted limit. Arsh's Mac is not measured yet (`python -m eval.large_phone`). Selection, Timeline, Gaps and
-  People still take several seconds at this size, and bundle export and check minutes: accepted
-  limits. The audit's own search is a separate change.
+- Open: Arsh's Mac is not measured yet (`python -m eval.large_phone`). Known limits at this size, on
+  that container: a claim page takes 3.3 to 3.6 s the first time, then under 1 s; in an encrypted
+  case 4 to 6 s, then about 2 s (aimed for: 3 s, then 1 s). Selection takes 8 to 11 s, then 4 to
+  8 s; Timeline about 3 s; Gaps 4 to 5 s; People 2 s, encrypted 4.9 s; bundle export and check
+  minutes. The audit's own search is a separate change.
 - Affects: performance
 - Status doc: no change
