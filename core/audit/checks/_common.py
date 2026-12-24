@@ -1088,6 +1088,18 @@ def messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     return [_message_row(r, data) for r in rows]
 
 
+def messages_by_id(data: CaseData, message_ids: Iterable[str]) -> list[Row]:
+    """These messages as the checks read them, in id order. Embedded copies stay out, as in
+    messages_for_accounts."""
+    rows = data.conn.execute(
+        _MSG_SQL  # noqa: S608  (constant SQL; values are bound)
+        + " WHERE m.id IN (SELECT value FROM json_each(?))"  # noqa: S608  (constant SQL; values are bound)
+        f" AND {NOT_COPY} ORDER BY m.id",
+        (json.dumps(sorted(set(message_ids))),),
+    )
+    return [_message_row(r, data) for r in rows]
+
+
 def incomplete(row: Row) -> bool:
     """True when the row records no sender or no receiver: it may be contact between any two
     parties, so a check never treats it as no contact (LEAPP names the other side of a phone's
