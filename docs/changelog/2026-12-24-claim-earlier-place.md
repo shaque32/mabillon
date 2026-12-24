@@ -40,7 +40,8 @@
   - The new list names 21 of the 29 misses in the two lowest documents, on which it was also
     written, and 3 more were already listed as left out. Of 19 paragraphs it lists in all 11, 4 had
     nothing missing.
-  - $0 replay of 1,842 stored answers to the signed v1.1: the same claims and types, none dropped.
+  - $0 replay of 1,842 stored answers to the signed v1.1: the same claims and types as #384, 16
+    dropped, each for a full stop or comma inside a closing quote mark (as on main).
 - Open: prompts v1.2 and days are unsigned and have not run on claude-opus-5-5. Affidavits that
   name a phone or person once and refer back later will still get claims with a gap.
 - Affects: capabilities now; privacy once signed (a request then holds the whole document's text)
