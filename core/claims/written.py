@@ -54,7 +54,7 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
 
 # ---------------------------------------------------------------- numbers
 
-_OWN_NUMBER = re.compile(r"^\s*\d{1,3}[.)]\s")  # the paragraph's own number is not a count
+_OWN_NUMBER = re.compile(r"\s*(\d{1,3})[.)]\s")  # the paragraph's own number is not a count
 # a number, whole; the digits of a name ("CS-1", "SHA-256", "antduq.5") are part of the name
 _NUMBER = re.compile(r"(?<!\w)(?<!\w[.-])[$€£]?(?<!\w)\d+(?:[.,:/⁄-]\d+)*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
@@ -223,7 +223,9 @@ def unwritten_values(text: str, para: str) -> list[str]:
     """Every number, date, time, telephone number and label the claim writes (its quotes set
     aside) and the paragraph does not write whole. Both already have their spacing folded, and
     the phone and item labels are checked by the caller (`labels`)."""
-    para = _OWN_NUMBER.sub(" ", para, count=1)
+    if own := _OWN_NUMBER.match(para):
+        para = para[own.end() :]
+        text = re.sub(rf"\b(paragraph )0*{own.group(1)}(?!\d)", r"\1_", text)
     out = [*_telephones(text, para), *_dates(text, para), *_times(text, para)]
     out += _numbers(text, para)
     return list(dict.fromkeys(out))

@@ -195,3 +195,8 @@ def test_a_count_after_a_label_is_checked():
     para = "At 20:10 PETROV sent 4 texts from Item 2 (No. 25-11873)."
     assert names_not_in("PETROV sent 4 texts from Item 2, 20 in all.", para) == ["20"]
     assert names_not_in("PETROV sent 4 texts from Item 2, 25 in all.", para) == ["25"]
+
+
+def test_a_claim_may_cite_its_own_paragraph_by_number():
+    assert names_not_in("The texts described in paragraph 7 were sent to PETROV.", PARA) == []
+    assert names_not_in("PETROV sent 7 texts.", PARA) == ["7"]
