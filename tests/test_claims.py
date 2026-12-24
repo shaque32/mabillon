@@ -545,6 +545,11 @@ def test_a_closing_stop_or_comma_moves_outside_the_quote(said, stored):
         'PETROV wrote "not at home."',
         'PETROV wrote "it\'s 1."',  # cut from 1,000
         'PETROV wrote "not home rn.."',
+        'PETROV wrote "not home."',  # the document's quote goes on
+        'PETROV wrote "are you."',
+        'PETROV wrote "not."',
+        "PETROV wrote 'pay me by.'",
+        'PETROV wrote "it\'s 1,000,"',  # and past a mark of its own
     ],
 )
 def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
@@ -552,6 +557,14 @@ def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
     assert ex.extract([QUOTED]) == []
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
     assert settle_quote_ends(said, QUOTED.text) == said
+
+
+@pytest.mark.parametrize("words", ["I did not take it", "I did, not that it matters"])
+def test_a_quote_cut_short_never_loses_the_documents_not(words):
+    para = NAMED.model_copy(update={"text": f'7. PETROV wrote "{words}" to REYES.'})
+    ex, _ = extractor(_claims('PETROV wrote "I did."', span="PETROV wrote"))
+    assert ex.extract([para]) == []
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
 
 
 def test_a_quote_the_document_ends_the_same_way_is_left_alone():

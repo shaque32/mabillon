@@ -262,7 +262,7 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-# 0.50.0 (#379, after 0.49.0 of #336): a Timeline sentence no longer ends at a short month before
+# 0.50.0 (#379): a Timeline sentence no longer ends at a short month before
 #   its day ("Feb. 20") or at a rank ("Det. Smith").
 REPORT_VERSION = "0.50.0"
 
