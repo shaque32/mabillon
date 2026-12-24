@@ -1,0 +1,206 @@
+"""The "Case file" look on every page but Claims, one claim and Set up (2026-12-20): cards,
+status pills with a drawing, quiet metadata, and nothing a page said or did changed. Pages of
+the open case run on the scripted demo; the pages the demo cannot reach (Account, the error
+pages, a case list with locked cases) are drawn from their functions with made-up names."""
+
+from __future__ import annotations
+
+import re
+
+from account import license as lic
+from tests.test_read_more import app, get, visible  # noqa: F401
+from ui import account_page, pages, timeline_rows
+from ui.css import PAGE_CSS, claims, setup
+from ui.icons import icon
+from ui.theme import THEME_CSS
+
+
+def _page(**kw) -> pages.Page:  # noqa: ANN003
+    return pages.Page("tok", kw.pop("expert", "Dana Whitfield"), **kw)
+
+
+def _rule(css: str, selector: str) -> str:
+    return css.split(selector + " {", 1)[1].split("}", 1)[0]
+
+
+def test_the_icon_pill_and_the_chips_are_shared_and_only_an_earned_verdict_is_green():
+    # the Claims list's pill with a drawing is the theme's now, for every page that shows one
+    assert ".verdict:has(> svg.i)::before { content: none; }" in THEME_CSS
+    assert "var(--support)" in _rule(THEME_CSS, ".verdict:has(> svg.i).v-earned")
+    # no other icon-pill rule names the support green: a pill without v-earned stays ink
+    green = re.findall(r"\.verdict:has\(> svg\.i\)[^{,]*\{[^}]*--support[^}]*\}", THEME_CSS)
+    assert len(green) == 1 and ".v-earned" in green[0]
+    # the copies the Claims list and Set up carried are gone: one rule, in the theme. A tag is
+    # plain words, so the rule sets no fill and no edge, and a tag that only notes something
+    # has no rule of its own.
+    for own in (claims.CSS, setup.CSS):
+        assert ".chip.todo {" not in own and ".chip.plain {" not in own
+    assert THEME_CSS.count(".chip.todo {") == 1 and ".chip.plain {" not in THEME_CSS
+    tags = _rule(THEME_CSS, ".badge, .stpill, .chip, .tag, .sel-n")
+    assert "background" not in tags and "border" not in tags
+    assert _rule(THEME_CSS, ".chip.todo") == " color: var(--ink); "
+
+
+def test_the_audits_progress_shows_each_finding_as_its_drawing_and_its_words(app):  # noqa: F811
+    page = get(app, "/run")
+    assert "<div class='pg-run'><h1>Audit progress</h1>" in page
+    pills = re.findall(r"<span class='verdict ([^']*)'>(<svg.*?</svg>)<span class='w'>", page)
+    assert len(pills) == 23
+    for cls, drawing in pills:
+        # the tick in a ring is only an expert-confirmed Supported that earned the green
+        ticked = drawing == icon("check-ring")
+        assert ticked == (cls.split() == ["v-sup", "v-earned"]), cls
+    # the label is whole, not the Claims list's short form
+    assert "<span class='w'>Supported (expert-confirmed)</span>" in page
+
+
+def test_a_timeline_status_keeps_the_reports_chip_and_gains_a_drawing(app):  # noqa: F811
+    page = get(app, "/timeline")
+    chips = re.findall(r"<span class='chip ([a-z]*)'>([^<]+)(<svg.*?</svg>)</span>", page)
+    assert len(chips) == 19
+    for cls, _words, drawing in chips:
+        want = {"flag": "x-ring", "ok": "code"}.get(cls, "ring")
+        assert drawing == icon(want)
+    # the tick stays for an expert's confirmation: a match by code is drawn as code
+    assert icon("check-ring") not in page.split("<div class='pg-timeline'>", 1)[1]
+    assert timeline_rows._chip.__doc__
+
+
+def test_timeline_and_gaps_keep_every_limit_in_view(app):  # noqa: F811
+    timeline = visible(get(app, "/timeline").split("<div class='pg-timeline'>", 1)[1])
+    assert "Tier: what the document states and each phone record are observed" in timeline
+    assert "America/New_York" in timeline and "An Excel row is the spreadsheet's own" in timeline
+    gaps = get(app, "/gaps").split("<div class='pg-gaps'>", 1)[1]
+    assert "Not found does not mean it did not happen." in visible(gaps)
+    assert "Pace is a series' average" in visible(gaps)
+    # every card outside the threads fold says what was searched and the source's coverage,
+    # outside any fold
+    cards = gaps.split("<details><summary>Quiet stretches inside single threads", 1)[0]
+    cards = cards.split("<div class='gap'>")[1:]
+    assert cards
+    for card in cards:
+        shown = card.split("<details", 1)[0]
+        assert "<dl class='searched'><dt>Searched</dt>" in shown
+        assert "an examiner-curated report" in shown
+
+
+def test_the_log_says_the_chain_is_verified_in_one_card_and_never_in_green(app):  # noqa: F811
+    page = get(app, "/log")
+    card = page.split("<div class='chaincard'>", 1)[1].split("</div>", 1)[0]
+    assert f"<p class='chain ok'>{icon('check-ring')}Hash chain verified</p>" in card
+    assert "<p class='chainmeta'>" in card and "last hash" in card
+    assert "--support" not in "".join(re.findall(r"\.pg-log[^{]*\{[^}]*\}", PAGE_CSS))
+
+
+def test_forms_on_cards_post_what_they_posted(app):  # noqa: F811
+    new_claim = get(app, "/claim/new")
+    assert '<form method="post" action="/claim/add" class="box sheet">' in new_claim
+    for field in ("name='paragraph'", "name='text'", "name='id'", "name='type'"):
+        assert field in new_claim
+    exhibits = get(app, "/exhibits")
+    assert '<form method="post" action="/exhibit/add" class="box sheet">' in exhibits
+    for field in ("name='label'", "name='paragraph'", "name='text'", "name='split'"):
+        assert field in exhibits
+    ids = get(app, "/identities")
+    assert '<form method="post" action="/identity/link" class="box sheet linkself">' in ids
+    for field in ("name='account'", "name='person'", "name='note'"):
+        assert field in ids
+
+
+def test_a_page_one_level_down_links_back_behind_an_arrow(app):  # noqa: F811
+    from urllib.parse import unquote
+
+    ex_id = unquote(re.search(r"/exhibit\?id=([^'\"]+)", get(app, "/exhibits"))[1])
+    page = get(app, "/exhibit", id=ex_id)
+    assert f"<p class='back'><a href='/exhibits'>{icon('back')}All exhibits</a></p>" in page
+
+
+def test_the_case_list_draws_an_open_padlock_while_any_of_a_case_is_readable():
+    rows = [
+        ("alpha", "Synthetic case alpha", "Not audited yet.", "plain"),
+        ("beta", "Synthetic case beta", "Not audited yet.", "locked"),
+        ("gamma", "Synthetic case gamma", "Not audited yet.", "open"),
+        ("delta", "Synthetic case delta", "Not audited yet.", "partial"),
+    ]
+    page = pages.cases_page(_page(many_cases=True, path="/cases"), "/synthetic/cases", rows, None)
+    for lock, drawing in (
+        ("plain", "unlock"),
+        ("locked", "lock"),
+        ("open", "lock"),
+        ("partial", "unlock"),
+    ):
+        cell = f"<td class='lock lock-{lock}'>{icon(drawing)}{pages.LOCK_LABEL[lock]}</td>"
+        assert cell in page
+    # the locked case still asks for its passphrase in its own row, and the new case form is
+    # one card that posts as before
+    assert "placeholder='Passphrase or recovery key'" in page
+    assert '<form method="post" action="/case/new" class="box sheet">' in page
+    assert "name='passphrase2'" in page and "name='encrypt' value='1' checked" in page
+
+
+def test_the_account_page_draws_as_cards_with_its_state_and_actions():
+    def draw(state: str, message: str, note: str | None = None) -> str:
+        page = _page(account=True, path="/account", many_cases=True)
+        return account_page.account_page(page, lic.Status(state=state, message=message), note)
+
+    out = draw("signed_out", "Not signed in.")
+    assert "<div class='pg-help'><h1>Account</h1>" in out
+    assert out.count("<section class='hs'>") == 4
+    assert "<p class='flash' role='status'>Not signed in.</p>" in out
+    assert "action='/signin/start'" in out and ">Sign in</button>" in out
+    assert "<a href='/account' class='help on'>Account</a>" in out  # its tab is marked
+    expired = draw("expired", "The license expired.", "Renewal was last tried today.")
+    assert "<p class='flash err' role='status'>The license expired.</p>" in expired
+    assert ">Sign in again</button>" in expired and ">Sign out</button>" in expired
+    assert "<p class='muted'>Renewal was last tried today.</p>" in expired
+    for page in (out, expired):
+        assert " style=" not in page and "<script" not in page and "<img" not in page
+    # the cards are the Help page's: one rule, so the two pages cannot drift. A card is a
+    # hairline and the one corner, with no shadow under it.
+    card = _rule(PAGE_CSS, ".pg-help section.hs")
+    assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
+    assert "shadow" not in card
+
+
+def test_the_error_pages_are_one_card_with_one_way_back():
+    lost = pages.error_page(_page(case_name="Synthetic case"), 404, "no such page")
+    assert "<div class='pg-error'><h1>404</h1><p class='lede'>no such page</p>" in lost
+    assert "<a class='button' href='/'>Go to the case</a>" in lost
+    none_open = pages.error_page(_page(many_cases=True), 404, "no such page")
+    assert "<a class='button' href='/cases'>Go to the case list</a>" in none_open
+    stored = pages.stored_verdict_page(_page(case_name="Synthetic case"), "a verdict", "/claims")
+    assert 'action="/redecide"' in stored and ">Re-run the verdicts</button>" in stored
+    card = _rule(PAGE_CSS, ".pg-error")
+    assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
+    assert "shadow" not in card
+
+
+def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
+    from ui.css import timeline
+
+    phone = timeline.CSS.split("@media (max-width: 600px)", 1)[1]
+    assert "min-width: 0" in _rule(phone, ".strip")
+    assert "min(220px, 100%)" in _rule(timeline.CSS, ".tl-folds form.settings .fields")
+
+
+def test_plain_word_tags_keep_their_meaning_without_their_boxes():
+    """Tags lost their boxes, so what the box did must still be done (review of #373)."""
+    from ui.css import claim, identities, selection, timeline
+
+    # a Timeline row that Matches keeps the support green on its word and drawing: the page's
+    # ink rule for a status stops short of it, so the theme's green rule is the one that shows
+    assert "var(--support)" in _rule(THEME_CSS, ".tl .chip.ok")
+    assert "color" not in _rule(timeline.CSS, ".tl .st .chip")
+    assert _rule(timeline.CSS, ".tl .st .chip:not(.ok)") == " color: var(--ink); "
+    # tags in a row stand a full step apart, so a stance, a tier and a review state read as
+    # three tags and not as one phrase
+    for css, selector in (
+        (claim.CSS, ".ev-tags"),
+        (selection.CSS, ".bub .t"),
+        (identities.CSS, ".pg-ids .idtags"),
+    ):
+        assert "gap: var(--s1) var(--s4);" in _rule(css, selector), selector
+    # the claim's verdict block has no box, so on a phone it is not inset from the claim's words
+    assert "padding" not in _rule(claim.CSS, ".pg-claim .vcard")
+    phone = claim.CSS.split("@media (max-width: 600px)", 1)[1]
+    assert ".pg-claim .vcard {" not in phone

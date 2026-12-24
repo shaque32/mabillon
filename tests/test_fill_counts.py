@@ -380,3 +380,26 @@ def test_a_sides_quoted_name_is_read_as_that_side(conn):
     (a,) = counts(made)
     assert a.params.each_way and a.params.person_ids == (PETROV,), filler.drops
     assert CHECKS["count"].run(a, conn).outcome is CheckOutcome.PASS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On March 21, 2026, on dev:item1, PETROV called REYES at least three times.",
+        "On March 21, 2026, on dev:item1, PETROV placed at least three calls to REYES.",
+        "On March 21, 2026, on dev:item1, at least three calls went from PETROV to REYES.",
+        "On March 21, 2026, on dev:item1, REYES answered at least three calls from PETROV.",
+    ],
+)
+def test_a_count_of_calls_one_side_placed_never_passes_on_calls_the_other_way(conn, text):
+    # The count check counts calls both ways, so three calls from REYES to PETROV would pass
+    # "PETROV called REYES at least three times" (validation overseer on X6 R009, 2026-12-15):
+    # the count is refused, or the words that say which way stay unread and hold it open.
+    prop = P("message_count", people=["PETROV", "REYES"], phones=["dev:item1"],
+             channels=["call"], count={"value": 3}, window=MAR21)  # fmt: skip
+    made, filler = build(conn, text, [prop], ClaimType.COUNT)
+    kept = counts(made)
+    assert not kept or any(a.template_id == "event" and a.is_core for a in made), (
+        [a.template_id for a in made],
+        filler.drops,
+    )

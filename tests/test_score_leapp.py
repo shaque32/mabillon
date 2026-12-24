@@ -20,7 +20,7 @@ from core.ingest.leapp import LeappImporter
 from eval.synthetic.leapp import Lava
 from eval.validation import dump_lava, hickman_run, score_hickman, score_leapp
 from eval.validation.score_leapp import LavaPhone
-from tests.test_leapp import _android, _ios
+from tests.test_leapp import _CALLLOG, _android, _ios, _read_twice_zip
 
 
 def _phone(tmp_path: Path, sid: str, zipped: Path) -> LavaPhone:
@@ -446,7 +446,7 @@ def test_a_leapp_run_is_scored_with_its_phones_and_bar_8_by_table(leapp_run):
     args = ["--results", str(results), "--keys", str(keys), "--out", str(out)]
     assert score_hickman.main([*args, "--phone", f"and={zipped}"]) == 0
     s = json.loads((out / "score.json").read_text("utf-8"))
-    assert s["scorer_version"] == "1.7.0"
+    assert s["scorer_version"] == "1.8.0"
     assert s["source"]["kind"] == "leapp"
     assert s["source"]["phones_sha256"] == {"and": hickman_run.sha256_file(zipped)}
     m = s["key_mapping"]
@@ -584,6 +584,8 @@ def test_repeated_empty_dedupe_values_are_each_a_record_and_a_lost_one_fails(tmp
     assert (t["mabillon"], t["reader"], t["empty_key_adjustment"]) == (7, 5, 2)
     assert t["null_dedupe_rows"] == 1
     assert got["pass"]
+    lost = "SELECT id FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'"
+    conn.execute(f"DELETE FROM message_services WHERE message_id IN ({lost})")  # noqa: S608
     conn.execute("DELETE FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'")
     assert not score_leapp.import_counts(conn, phones, _skipped(conn, phones))["pass"]
 
@@ -705,3 +707,24 @@ def test_the_kinds_hash_is_of_the_bytes_parsed(tmp_path, monkeypatch):
     monkeypatch.setattr(score_leapp.json, "loads", parse_then_replace)
     kinds, digest = score_leapp.load_kinds(path)
     assert kinds and digest == hashlib.sha256(first).hexdigest()
+
+
+def test_a_key_citing_a_row_left_by_reading_one_file_twice_maps_to_the_row_kept(tmp_path):
+    # Claude review 4 on #341: the importer sets the copy aside, so its key names the kept row's
+    # record (rowid 5 is the copy of rowid 2 when the call log is listed under two names).
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA foreign_keys = ON")
+    apply_schema(conn)
+    paths = {"get_calllog": f"{_CALLLOG}\nsbin/.magisk/mirror/{_CALLLOG}"}
+    zipped = _read_twice_zip(tmp_path, paths)
+    LeappImporter(source_id="and").import_source(zipped, conn)
+    phones = {"and": _phone(tmp_path, "and", zipped)}
+    ids, why = _map(conn, phones, "lava:and:get_calllog:5")
+    assert why == ""
+    assert _locators(conn, ids) == {"get_calllog/rowid=2"}
+    assert _map(conn, phones, "lava:and:get_calllog:2") == (ids, "")
+    # worked out once per table (bar 8 asks for every skipped Google Messages row)
+    with closing(phones["and"].connect()) as lava:
+        first = phones["and"].read_twice_kept(lava, "get_calllog")
+        assert first == {4: 1, 5: 2, 6: 3}
+        assert phones["and"].read_twice_kept(lava, "get_calllog") is first

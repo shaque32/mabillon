@@ -8,10 +8,12 @@ All data is synthetic.
 
 from __future__ import annotations
 
+import random
 import shutil
 import sqlite3
+from collections import Counter
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -39,7 +41,7 @@ from core.selection.audit import (
     selection_audit,
     summary,
 )
-from core.selection.picks import paragraph_quotes, skip_reason
+from core.selection.picks import Facts, paragraph_quotes, skip_reason
 from core.timeline.gaps import find_gaps
 from core.timeline.records import CaseRecords
 from core.timeline.settings import Settings
@@ -209,6 +211,56 @@ def test_a_copy_whose_exchange_differs_is_shown_with_the_difference(conn) -> Non
     assert (copy.only_here, copy.only_there) == (1, 0)
     page = selection_html(selection_audit(conn))
     assert "this exchange is not the same there" in page
+
+
+def test_blank_messages_at_different_times_are_not_one_message(conn) -> None:
+    """Two blank messages, one on each phone, 40 minutes apart in one exchange: each phone holds
+    one the other lacks. Compared by text alone they cancelled out."""
+    _copy_message(conn, M(904, 2), M(9001, 2), body="", ts_utc="2026-03-05T02:32:00Z")
+    first_id = _unit(selection_audit(conn), "¶8").passages[0].exchange_ids[0]
+    _copy_message(conn, first_id, M(9002), body="", ts_utc="2026-03-05T03:12:00Z")
+    first, copy = _unit(selection_audit(conn), "¶8").passages
+    assert {M(9002), M(9001, 2)} <= {*first.exchange_ids, *copy.exchange_ids}
+    assert (copy.only_here, copy.only_there) == (1, 1) and not copy.same_as_copy
+
+
+def _most_pairs(here: list[Facts], there: list[Facts]) -> int:
+    """The most copies two lists can hold, each record used once: every pairing tried."""
+    if not here:
+        return 0
+    head, rest = here[0], here[1:]
+    best = _most_pairs(rest, there)
+    for k, other in enumerate(there):
+        near = head.utc and other.utc and abs(head.utc - other.utc) <= timedelta(minutes=2)
+        if near and head.body == other.body:
+            best = max(best, 1 + _most_pairs(rest, there[:k] + there[k + 1 :]))
+    return best
+
+
+def test_what_each_phone_lacks_matches_every_pairing_tried_on_random_exchanges() -> None:
+    """Blank and repeated texts, a clock that is off, rows missing on either phone and rows with
+    no usable time."""
+    rng = random.Random(20261222)  # noqa: S311 - a seeded sample, not a secret
+    seen = {"off": 0, "short": 0, "untimed": 0}
+    for _ in range(1500):
+        start = datetime(2024, 1, 30, 18, 0, tzinfo=UTC)
+        off = timedelta(seconds=rng.choice((0, 0, 1, -40, 90, 120, 121, -200)))
+        here: list[Facts] = []
+        there: list[Facts] = []
+        for k in range(rng.randint(1, 7)):
+            start += timedelta(seconds=rng.choice((0, 5, 60, 120, 130, 1800)))
+            text = rng.choice(("", "", "ok", "ok", "on my way"))
+            for source, into, at in (("p", here, start), ("q", there, start + off)):
+                if rng.random() < 0.8:
+                    utc = None if rng.random() < 0.05 else at
+                    into.append(Facts(f"msg:{source}:{k}", f"t-{source}", source, text, utc))
+        pairs = _most_pairs(here, there)
+        assert selection_module.not_copied(here, there) == (len(here) - pairs, len(there) - pairs)
+        by_text = sum((Counter(x.body for x in here) & Counter(x.body for x in there)).values())
+        seen["off"] += off != timedelta(0)
+        seen["short"] += pairs < by_text  # where text alone would count too many copies
+        seen["untimed"] += any(x.utc is None for x in here + there)
+    assert min(seen.values()) > 100, seen
 
 
 def test_names_and_redactions_are_not_looked_up(conn) -> None:
@@ -712,13 +764,13 @@ def test_screen_selection_tab_and_conversation_page(db) -> None:
     app = _app(db)
     page = app.handle(Request("GET", "/selection", {}, dict(HOST)))
     assert page.status == 200
-    assert "<a href='/selection' class=on>Selection</a>" in page.text
+    assert "<a href='/selection' class=on aria-current=page>Selection</a>" in page.text
     assert "Not quoted anywhere in the document" in page.text
     assert "/selection/context?id=msg%3Aitem1%3AChats%21948" in page.text
     assert "<a href='/gaps'>See it on the Gaps tab</a>" in page.text
     ctx = app.handle(Request("GET", "/selection/context", {"id": M(948)}, dict(HOST)))
     assert ctx.status == 200 and "Quoted in ¶6" in ctx.text
-    assert "<a href='/selection' class=on>Selection</a>" in ctx.text
+    assert "<a href='/selection' class=on aria-current=page>Selection</a>" in ctx.text
     missing = app.handle(Request("GET", "/selection/context", {"id": "msg:nope"}, dict(HOST)))
     assert missing.status == 404
 

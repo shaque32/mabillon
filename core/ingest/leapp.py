@@ -51,7 +51,19 @@ What the tables say, and how it is read:
   ALEAPP rejected call (type 5, declined on the phone); any other ALEAPP call type (voicemail,
   blocked, answered elsewhere) is imported with direction unknown.
 - The phone's own line or account is read from iLEAPP's `Destination Caller ID` (and `Account`
-  on sent rows) and from ALEAPP's `Phone Account Address`, and marked as the owner's.
+  on sent rows), from ALEAPP's `Phone Account Address` and from a sent ALEAPP MMS's `From
+  Address`, and marked as the owner's. A sent MMS's From is read so only when it is a number of
+  7 or more digits, no SMS, MMS or Google Messages row names it as a party (the same number
+  however it is written), the sent MMS give at most two such numbers, and every messages table
+  and manifest entry that may hold records was read; otherwise it is flagged and left unmarked.
+- A message's service is stored where the table says it (contracts and schema 0.10.0,
+  `message_services`): iLEAPP's `Service` ("iMessage", "SMS", "RCS"; iOS writes "SMS" for an
+  MMS too), and SMS or MMS for a row of ALEAPP's SMS or MMS table, which hold only that service.
+  A Google Messages row, and an iLEAPP value not listed, get no service: no check counts such a
+  row toward a stated one. A call's kind is stored where the table says it (`call_kinds`):
+  iLEAPP's `Call Type` ("Phone Call" and "FaceTime Audio" are voice, "FaceTime Video" video) and
+  ALEAPP's raw type 4, voicemail. ALEAPP exports no column for video, so no other Android call
+  gets a kind. The value is kept as the source wrote it (`raw`; none for a table-wide service).
 
 A message, call or contact's locator is `<table>/<column>=<value>`: the LAVA table and the
 row id that ties it to the phone's database (iLEAPP's message row id, ALEAPP's message id), or
@@ -61,6 +73,7 @@ read-only handle and hashed again before anything is stored.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -84,9 +97,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import db as db_errors
 from core.contracts import (
     CallDirection,
+    CallKind,
     ExtractionType,
     Fidelity,
     MessageDirection,
+    MessageService,
     Source,
     SourceKind,
     Timestamp,
@@ -95,6 +110,7 @@ from core.encryption import open_input
 from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
+    MAX_LISTED,
     Coverage,
     Party,
     RecordKind,
@@ -114,10 +130,18 @@ IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
 # 0.3.3: an ALEAPP phone whose zone tables recorded no zone takes it from Samsung Digital
 # Wellbeing's zone change log when that log names one zone only (ZONE_CHANGE_LOGS).
-# 0.3.4: reads every zone source of the pinned LEAPP commits (Biome Device.TimeZone, Device
-# Health Services, bug reports, logd zone changes), checks powerlog's stated offset, keeps
-# zone_runs, and records the zone spans of a phone with no one zone (core.zones.zone_spans).
-IMPORTER_VERSION = "0.3.4"
+# 0.4.0: each message's service and each call's kind, where the table states it (contracts and
+# schema 0.10.0).
+# 0.4.1: a table LEAPP filled by reading one database twice, under two paths that name one file
+# (`times_read`), keeps one row of each set of copies (`Lava.copies`).
+# 0.4.2: a sent MMS's From is the phone's own account, only when it is a number no SMS, MMS or
+# Google Messages row on the phone names as a party, at most two of them, and every messages
+# table was read (#307)
+# 0.4.4 (after #369's 0.4.3): reads every zone source of the pinned LEAPP commits (Biome
+# Device.TimeZone, Device Health Services, bug reports, logd zone changes), checks powerlog's
+# stated offset, keeps zone_runs, and records the zone spans of a phone with no one zone
+# (core.zones.zone_spans).
+IMPORTER_VERSION = "0.4.4"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -169,6 +193,21 @@ IOS_CALL_APPS = {"com.apple.telephony": "unknown", "com.apple.facetime": "FaceTi
 _ACCOUNT_PREFIX_RE = re.compile(r"^(?:[EePp]:|tel:|mailto:)")
 _SMS_IN = {"received"}
 _SMS_OUT = {"sent"}
+# What iLEAPP's `Service` says a message went by (contracts 0.10.0, MessageService). iOS
+# writes "SMS" for an MMS too, so an "SMS" row may be either; the checks read it that way.
+# Any other value is stored as no service, so no check counts it toward a stated one.
+_IOS_SERVICES = {"imessage": MessageService.IMESSAGE, "sms": MessageService.SMS,
+                 "rcs": MessageService.RCS}  # fmt: skip
+# What iLEAPP's `Call Type` says a call was. "Third-Party App" and any other value are stored
+# as no kind.
+_IOS_CALL_KINDS = {
+    "phone call": CallKind.VOICE,
+    "facetime audio": CallKind.VOICE,
+    "facetime video": CallKind.VIDEO,
+}
+# Android's call log type 4 (CallLog.Calls.VOICEMAIL_TYPE). ALEAPP exports no column for
+# video, so no other type says whether a call was voice or video, and none gets a kind.
+_ANDROID_VOICEMAIL = "4"
 _ANDROID_CALL_DIR = {
     "1": CallDirection.INCOMING,
     "2": CallDirection.OUTGOING,
@@ -198,6 +237,94 @@ class Artifact:
     record_count: int | None
     source_path: str | None
     data_views: dict[str, Any] = field(default_factory=dict)
+
+
+# The prefix a rooted phone's Magisk mirror puts before a path it also holds at its own place
+# (/sbin/.magisk/mirror/data/..., or under another root on newer Magisk), and Android's own second
+# name for an app's private folder (data/user/0/<app> is data/data/<app>).
+_MIRROR = ".magisk/mirror/"
+_USER_0_RE = re.compile(r"(^|/)data/user/0/")
+
+
+def _plain_path(path: str) -> str:
+    """A listed path with either slash, no surrounding space and no leading slash."""
+    return path.strip().replace("\\", "/").lstrip("/")
+
+
+def _one_name(path: str) -> tuple[str, bool]:
+    """(the path with data/user/0/ written data/data/, and for a Magisk mirror path only the part
+    after the mirror prefix; whether it was a mirror path)."""
+    p = _plain_path(path)
+    at = p.rfind(_MIRROR)
+    mirror = at >= 0
+    if mirror:
+        p = p[at + len(_MIRROR) :].lstrip("/")
+    return _USER_0_RE.sub(r"\1data/data/", p), mirror
+
+
+def file_names(source_path: str | None) -> dict[str, str]:
+    """Each different path an artifact lists (one per line, as `_plain_path` writes it) -> a name
+    for the file it names, shared by every listed path that names the same file. Two plain paths
+    name one file when they are equal with data/user/0/ written data/data/ (Android's two names
+    for an app's folder, under the same extraction folder). A Magisk mirror path names the file of
+    a plain path that is, or ends with /, the part after its mirror prefix, so an extraction
+    folder before either (even one called data) is no matter. Only whole listed paths are
+    matched: no other text is read as a path (Claude review on #341)."""
+    lines = sorted({_plain_path(x) for x in re.split(r"[\r\n]+", source_path or "") if x.strip()})
+    named = {line: _one_name(line) for line in lines}
+    group = {line: line for line in lines}
+
+    def root(x: str) -> str:
+        while group[x] != x:
+            x = group[x]
+        return x
+
+    for a in lines:
+        base_a, mirror_a = named[a]
+        for b in lines:
+            base_b, mirror_b = named[b]
+            if a >= b:
+                continue
+            if mirror_a or mirror_b:
+                m, other = (base_a, base_b) if mirror_a else (base_b, base_a)
+                same = other == m or other.endswith("/" + m)
+            else:
+                same = base_a == base_b
+            if same:
+                group[root(b)] = root(a)
+    return {line: root(line) for line in lines}
+
+
+def times_read(source_path: str | None) -> int:
+    """How many of the different paths an artifact lists (one per line) name one file
+    (`file_names`), at most: 2 when LEAPP read a database at its own place and again through a
+    second name for it. The ALEAPP run on the public Android 13 development phone lists
+    data/user/0/<app> beside data/data/<app> for four tables (Google call screen, Session, a Kik
+    FCM queue), each holding every row twice; a Magisk mirror path is the same shape. One path
+    written twice the same way is one read."""
+    names = file_names(source_path)
+    return max(Counter(names.values()).values(), default=1)
+
+
+def _row_key(vals: tuple[Any, ...], names: dict[str, str]) -> bytes:
+    """A fixed-size key for a row's values as `copies` compares them: a value that is one of the
+    artifact's listed paths as the file it names (`file_names`), any other value as stored. Only
+    a digest is kept, so a large table read twice holds row ids, not every value."""
+    vals = tuple(names.get(_plain_path(v), v) if isinstance(v, str) else v for v in vals)
+    return hashlib.sha256(repr(vals).encode()).digest()
+
+
+@dataclass
+class ReadTwice:
+    """A table whose listed paths name one file `times` times. `copies` (copy rowid -> the rowid
+    kept) are set aside only when every distinct row is there a multiple of `times` times;
+    otherwise none is, and `unsure` lists every rowid of the table: a copy may differ from its row
+    in a value not compared as a path, so any row may be one."""
+
+    table: str
+    times: int
+    copies: dict[int, int] = field(default_factory=dict)
+    unsure: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -232,6 +359,12 @@ class Lava:
     extra_kinds: set[RecordKind] = field(default_factory=set)
     # the folder holding the temporary copy of a database too large for memory, else None
     temp_dir: Path | None = None
+    # each read table whose listed paths name one file twice (`times_read`), worked out once
+    read_twice: dict[str, ReadTwice] = field(default_factory=dict)
+    # locators of records built from several rows (a message's parts) that hold a row listed as
+    # unsure in `read_twice`, by table: the record carries one part's locator, so a lookup by
+    # the unsure rows alone may miss it (Claude review on #341)
+    read_twice_groups: dict[str, set[str]] = field(default_factory=dict)
 
     @property
     def read_from(self) -> str:
@@ -253,11 +386,8 @@ class Lava:
             self._columns[art.table] = [r[1] for r in info]
         return {art.column_map.get(c, c) for c in self._columns[art.table]}
 
-    def rows(self, art: Artifact) -> Iterator[tuple[int, dict[str, Any]]]:
-        """(rowid, {header as LEAPP wrote it: value}) for each row of the artifact's table; none
-        when the table is missing (the importer lists such an artifact as not read)."""
-        if not self.has_table(art):
-            return
+    def _raw(self, art: Artifact) -> Iterator[tuple[int, list[str], tuple[Any, ...]]]:
+        """(rowid, column names as stored, values) for each row of the artifact's table."""
         quoted = art.table.replace(chr(34), chr(34) * 2)
         real = {r[1].lower() for r in self.db.execute(f'PRAGMA table_info("{quoted}")')}
         alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
@@ -266,9 +396,52 @@ class Lava:
             raise ValueError(f"LEAPP table {art.table} has columns that hide its row ids")
         cur = self.db.execute(f'SELECT {alias}, * FROM "{quoted}"')  # noqa: S608  (a table the manifest names, quoted)
         cols = [d[0] for d in cur.description][1:]
-        names = [art.column_map.get(c, c) for c in cols]
         for row in cur:
-            yield int(row[0]), dict(zip(names, row[1:], strict=True))
+            yield int(row[0]), cols, tuple(row[1:])
+
+    def copies(self, art: Artifact) -> ReadTwice | None:
+        """For a table LEAPP filled from one database read twice (`times_read`): its rows that
+        repeat another row in every value (a value that is one of its listed paths compared as
+        the file it names, `file_names`), each mapped to the row kept. Set aside only when every
+        distinct row is held a multiple of that many times, as reading one file twice leaves it;
+        else nothing is set aside and every row is listed as unsure: the listed paths say the
+        file was read twice, and a copy that differs from its row in any value shows no repeat,
+        so it fails closed (Claude review on #341)."""
+        times = times_read(art.source_path)
+        if times < 2 or not self.has_table(art):
+            return None
+        if art.table not in self.read_twice:
+            names = file_names(art.source_path)
+            groups: dict[bytes, list[int]] = defaultdict(list)
+            for rowid, _cols, vals in self._raw(art):
+                groups[_row_key(vals, names)].append(rowid)
+            rt = ReadTwice(art.table, times)
+            if groups and all(len(g) % times == 0 for g in groups.values()):
+                for g in groups.values():
+                    g.sort()
+                    kept = len(g) // times
+                    for i, rowid in enumerate(g[kept:]):
+                        rt.copies[rowid] = g[i % kept]
+            else:
+                rt.unsure = {r for g in groups.values() for r in g}
+            self.read_twice[art.table] = rt
+        return self.read_twice[art.table]
+
+    def rows(self, art: Artifact) -> Iterator[tuple[int, dict[str, Any]]]:
+        """(rowid, {header as LEAPP wrote it: value}) for each row of the artifact's table, but a
+        copy left by reading one database twice (`copies`); none when the table is missing (the
+        importer lists such an artifact as not read)."""
+        if not self.has_table(art):
+            return
+        rt = self.copies(art)
+        skip = rt.copies if rt is not None else {}
+        names: list[str] | None = None
+        for rowid, cols, vals in self._raw(art):
+            if rowid in skip:
+                continue
+            if names is None:
+                names = [art.column_map.get(c, c) for c in cols]
+            yield rowid, dict(zip(names, vals, strict=True))
 
 
 def _member(names: list[str], wanted: tuple[str, ...]) -> list[str]:
@@ -789,6 +962,13 @@ class _Ctx:
         self.tc.flag_counts[reason] += 1
         _listed(self.tc.flagged_locators, reason, locator)
 
+    def note_parts(self, rows: list[tuple[int, dict[str, Any]]], locator: str) -> None:
+        """Note a record built from these rows when any of them is held more than once in a
+        table read twice whose copies were not set aside (`_list_unsure_copies` flags it)."""
+        rt = self.lava.read_twice.get(self.art.table)
+        if rt is not None and rt.unsure and any(r in rt.unsure for r, _ in rows):
+            self.lava.read_twice_groups.setdefault(self.art.table, set()).add(locator)
+
 
 def _party(ident: str | None, owner: bool = False) -> Party:
     return Party(ident, None, owner, None)
@@ -806,6 +986,7 @@ def _add_message(
     ts: Timestamp,
     body: str,
     attachments: list[str],
+    service: tuple[MessageService, str | None] | None = None,
 ) -> None:
     w = c.w
     scope = chat_key
@@ -817,6 +998,8 @@ def _add_message(
         (mid, w.src, locator, tid, sender_id, direction.value, *_ts_cols(ts), body, None, None)
     )
     w.recipients.extend((mid, a) for a in dict.fromkeys(recip_ids) if a != sender_id)
+    if service is not None:
+        w.message_services.append((mid, service[0].value, service[1]))
     for n, fname in enumerate(dict.fromkeys(a for a in attachments if a), start=1):
         w.attachments.append((f"att:{w.src}:{locator}:{n}", w.src, locator, mid, fname))
     if not body.strip() and not attachments:
@@ -836,6 +1019,7 @@ def _ios_sms(c: _Ctx) -> None:
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "message_row_id", r.get("Message Row ID"), rowid)
+        c.note_parts(rows, loc)
         owner_ids = [
             i
             for i in (_ident(r.get("Destination Caller ID")), _ident(r.get("Account")))
@@ -875,9 +1059,14 @@ def _ios_sms(c: _Ctx) -> None:
             _text(x.get("Attachment Name")) or _text(x.get("Attachment Path")) or ""
             for _, x in rows
         ]
+        raw_service = _text(r.get("Service"))
+        known = _IOS_SERVICES.get((raw_service or "").casefold())
+        if raw_service is not None and known is None:
+            c.flag("service_not_read", loc)  # stored with no service, never as a known one
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, title, sender, recips, direction,
             _time(r.get("Message Timestamp")), body, [a for a in atts if a],
+            (known, raw_service) if known is not None else None,
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
@@ -907,9 +1096,10 @@ def _android_sms(c: _Ctx) -> None:
         recips = [_party(other)] if direction is not MessageDirection.INCOMING and other else []
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"sms:{other}" if other else f"row:{loc}"
+        # the phone's SMS table holds SMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, other, sender, recips, direction,
-            _time(r.get("Date")), str(r.get("Body") or ""), [],
+            _time(r.get("Date")), str(r.get("Body") or ""), [], (MessageService.SMS, None),
         )  # fmt: skip
 
 
@@ -919,9 +1109,26 @@ def _android_mms(c: _Ctx) -> None:
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         groups[_text(r.get("MSG ID")) or f"rowid:{rowid}"].append((rowid, r))
+    # Every party the phone's SMS and MMS name as the other side: a sent MMS whose From is one
+    # of them is not read as the phone's own line (Claude review and Grok review on #307).
+    others = _native_correspondents(c)
+    unread = others is None
+    others = others or set()
+    # The numbers sent MMS give as their From: two at most (a dual-SIM phone) are read as the
+    # phone's own lines; more say the column holds something else, and none is (Grok review
+    # on fcdd721, #307).
+    sent_from = {
+        _same_number_key(k)
+        for rows in groups.values()
+        if _android_direction(c, rows[0][1].get("Direction"), "", count=False)
+        is MessageDirection.OUTGOING
+        and (k := _party_key(rows[0][1].get("From Address")))
+    }
+    too_many = len(sent_from - others) > 2
     for rows in groups.values():
         rowid, r = rows[0]
         loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
+        c.note_parts(rows, loc)
         direction = _android_direction(c, r.get("Direction"), loc)
         frm = _ident(r.get("From Address"))
         # Every receiver the MMS names: To, Cc and Bcc (Greptile on #264).
@@ -932,16 +1139,137 @@ def _android_mms(c: _Ctx) -> None:
             # names receivers may leave it out; like a received SMS, it stores none and the
             # checks hold it open as possibly to anyone (Claude review, #264).
             to = []
-        sender = _party(frm) if frm and frm.lower() != "insert-address-token" else None
+        # A sent MMS's From is the phone's own line (Android writes it there, or the token
+        # below), so its account is one of the phone's own, as iLEAPP's Destination Caller ID is
+        # for a sent iMessage; the device_owner stipulation then reads it as the owner's. Only
+        # a number (a display name such as "Mom" never is), never one the phone's SMS or MMS
+        # name as the other side anywhere (`_native_correspondents`, the same number however it
+        # is written), and only while sent MMS give at most two such numbers. Otherwise the From
+        # is flagged and left unmarked (Claude review and Grok review on #307). Each From read
+        # as the phone's own is counted (`sent_mms_from_read_as_own`).
+        own = False
+        if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
+            key = _party_key(frm)
+            if key is None or "@" in key or len(key.lstrip("+")) < 7:
+                # a display name, an email or a short code (Grok review on 82d1cbb)
+                c.flag("sent_mms_from_not_a_number", loc)
+            elif unread:
+                c.flag("sent_mms_from_messages_not_read", loc)
+            elif _is_correspondent(_same_number_key(key), others):
+                c.flag("sent_mms_from_is_also_a_correspondent", loc)
+            elif too_many:
+                c.flag("sent_mms_from_more_than_two_numbers", loc)
+            else:
+                own = True
+                c.flag("sent_mms_from_read_as_own", loc)
+        sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         body, media = _mms_parts(c, rows, loc)
+        # the phone's MMS table holds MMS only: the table says the service, no column does
         _add_message(
             c, NATIVE_MESSAGES_APP, loc, chat_key, frm, sender, to, direction,
-            _time(r.get("Date")), body, media,
+            _time(r.get("Date")), body, media, (MessageService.MMS, None),
         )  # fmt: skip
         if len(rows) > 1:
             c.tc.flag_counts["rows_grouped_into_one_message"] += len(rows) - 1
+
+
+def _same_number_key(key: str) -> str:
+    """A party key as compared for one phone line: a number's last ten digits ("+15550000003"
+    and "5550000003" are one line), an email or a short code as it is."""
+    if "@" in key:
+        return key
+    digits = key.lstrip("+")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def _is_correspondent(key: str, others: set[str]) -> bool:
+    """True when `key` (a `_same_number_key`) is one of `others`, or when one of the two is
+    written with 7 to 9 digits and is the end of the other (a number stored without its area
+    code, on either side; Grok reviews on 82d1cbb and 495a8b6)."""
+
+    def short(x: str) -> bool:
+        return x.isdigit() and 7 <= len(x) <= 9
+
+    return key in others or any(
+        o.isdigit()
+        and key.isdigit()
+        and ((short(o) and key.endswith(o)) or (short(key) and o.endswith(key)))
+        for o in others
+    )
+
+
+def _native_correspondents(c: _Ctx) -> set[str] | None:
+    """`_same_number_key` of every party the phone's messages name, but a sent MMS's From:
+    each SMS's Address in either direction, a received MMS's From, To, Cc and Bcc, a sent
+    MMS's To, Cc and Bcc (Grok review on fcdd721, #307), and Google Messages' sender of a
+    received message and its Other Participant/Conversation Name when that is a number or an
+    email (Grok review on 82d1cbb). A received MMS that lists the phone's own line among its
+    receivers leaves that line unmarked: the safe side, since a group member's number sits in
+    the same columns. None when the phone's messages are not read in full: one of these tables
+    could not be read, or a manifest entry for the phone's messages names no table and may hold
+    records (a key of `_NATIVE_MESSAGE_KEYS` or of these tables, or no key at all). No From is
+    then read as the phone's own."""
+    out: set[str] = set()
+    probe = _Ctx(c.w, TableCoverage(name="", kind=None), c.art, c.lava)
+
+    def add(into: set[str], values: list[str]) -> None:
+        for v in values:
+            if v.lower() != "insert-address-token" and (k := _party_key(v)):
+                into.add(_same_number_key(k))
+
+    gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
+    # the columns read from each table; a table that may hold records but is not there, was
+    # refused, or lacks one of them is a table not read, so no From is marked (Claude duet on
+    # cb5344a, #307)
+    reads = {
+        "get_sms_mms": ("Address",),
+        "get_sms_mms_mms": ("Direction", "From Address", "To Address", "Cc", "Bcc"),
+        "get_googleMessages": gm,
+    }
+    # an entry with no table to read: unless the manifest counts it empty, it may hold the
+    # very message that names the From as a correspondent (Claude duet on 855aeb7, #307). An
+    # entry with no key cannot be told apart from a messages entry, whatever its category, so
+    # it counts as one (Claude duet on e89d864, #307).
+    for t in c.lava.tableless:
+        if t["records"] != 0 and (
+            t["key"] is None or t["key"] in _NATIVE_MESSAGE_KEYS | set(reads)
+        ):
+            return None
+    try:
+        for art in c.lava.artifacts:
+            cols = reads.get(art.key)
+            if cols is None:
+                continue
+            if (
+                not c.lava.has_table(art)
+                or id(art) in c.lava.refused
+                or not set(cols) <= c.lava.headers(art)
+            ):
+                if _may_hold_records(c.lava, art):
+                    return None
+                continue
+            if art.key == "get_sms_mms":
+                for _, r in c.lava.rows(art):
+                    add(out, _split(r.get("Address")))
+            elif art.key == "get_sms_mms_mms":
+                for _, r in c.lava.rows(art):
+                    d = _android_direction(probe, r.get("Direction"), "", count=False)
+                    named = [p for k in ("To Address", "Cc", "Bcc") for p in _split(r.get(k))]
+                    add(out, named)
+                    if d is not MessageDirection.OUTGOING:
+                        add(out, _split(r.get("From Address")))
+            elif art.key == "get_googleMessages":
+                for _, r in c.lava.rows(art):
+                    convo = _text(r.get("Other Participant/Conversation Name"))
+                    if convo and _IDENT_RE.match(convo):
+                        add(out, [convo])
+                    if (_text(r.get("Direction")) or "").lower() != "outgoing":
+                        add(out, [s] if (s := _ident(r.get("Message Sender"))) else [])
+    except (ValueError, *db_errors.Error):
+        return None
+    return out
 
 
 def _mms_parts(c: _Ctx, rows: list[tuple[int, dict[str, Any]]], loc: str) -> tuple[str, list[str]]:
@@ -1273,6 +1601,7 @@ def _android_google_messages(c: _Ctx) -> None:
     ):
         rowid, r = rows[0]
         loc = f"{c.art.table}/rowid={rowid}"
+        c.note_parts(rows, loc)
         ts, mdir, body = m.ts, m.direction, m.body
         if m.several:
             # Parts are grouped by the whole second, with no message id, so two texts from one
@@ -1567,6 +1896,7 @@ def _add_call(
     duration: int | None,
     deleted: bool | None,
     raw_duration: object = None,
+    kind: tuple[CallKind, str | None] | None = None,
 ) -> None:
     w = c.w
     if duration is not None and not 0 <= duration <= _MAX_SQLITE_INT:
@@ -1590,6 +1920,8 @@ def _add_call(
         (f"call:{w.src}:{loc}", w.src, loc, w.dev, app, from_id, to_id, direction.value,
          *_ts_cols(ts), duration, _db_bool(deleted))
     )  # fmt: skip
+    if kind is not None:
+        w.call_kinds.append((f"call:{w.src}:{loc}", kind[0].value, kind[1]))
     if ts.utc is None:
         c.flag("no_time", loc)
     c.tc.rows_imported += 1
@@ -1616,9 +1948,12 @@ def _ios_calls(c: _Ctx) -> None:
             c.flag("direction_not_stated", loc)
             if other.identifier:
                 c.w.account(app, other, loc, f"row:{loc}")
+        raw_kind = _text(r.get("Call Type"))
+        kind = _IOS_CALL_KINDS.get((raw_kind or "").casefold())
         _add_call(
             c, app, loc, frm, to, direction, _time(r.get("Starting Timestamp")),
             _seconds(r.get("Call Duration")), None, r.get("Call Duration"),
+            (kind, raw_kind) if kind is not None else None,
         )  # fmt: skip
 
 
@@ -1684,6 +2019,7 @@ def _android_calls(c: _Ctx) -> None:
             _whole_seconds(dur),
             None if deleted is None else deleted not in ("0", "False", "false"),
             dur,
+            (CallKind.VOICEMAIL, raw_type) if raw_type == _ANDROID_VOICEMAIL else None,
         )  # fmt: skip
 
 
@@ -2765,6 +3101,63 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z") if dt else None
 
 
+# rows_skipped reason for a copy left by LEAPP reading one database twice (`Lava.copies`)
+READ_TWICE = "same_database_read_twice"
+
+
+# The id columns a mapper may cite a row by (`_loc`): an Android SMS or MMS by its MSG ID (an
+# MMS's parts share one), an iOS message by its Message Row ID; any other row by its rowid.
+_ROW_ID_COLUMNS = (("MSG ID", "msg_id"), ("Message Row ID", "message_row_id"))
+
+
+def _row_locators(lava: Lava, table: str, rowids: set[int]) -> list[str]:
+    """Every locator a record stored from one of these rows of the table may carry: its rowid
+    form, and the form for each id column it holds (`_loc`), so a message cited by its MSG ID is
+    found as well as a call cited by its rowid."""
+    locs = {f"{table}/rowid={r}" for r in rowids}
+    art = next((a for a in lava.artifacts if a.table == table), None)
+    if art is None or not lava.has_table(art):
+        return sorted(locs)
+    for rowid, cols, vals in lava._raw(art):
+        if rowid not in rowids:
+            continue
+        row = dict(zip((art.column_map.get(c, c) for c in cols), vals, strict=True))
+        for header, name in _ROW_ID_COLUMNS:
+            if header in row:
+                locs.add(_loc(table, name, row[header], rowid))
+    return sorted(locs)
+
+
+def _list_unsure_copies(
+    conn: sqlite3.Connection,
+    src: str,
+    cov: Coverage,
+    lava: Lava,
+    by_table: dict[str, TableCoverage],
+) -> None:
+    """A table whose listed paths name one file twice but whose rows are not all held that many
+    times keeps every row: each message or call stored from it is flagged `may_be_read_twice` and
+    listed as a possible copy, so a count over it is inconclusive."""
+    for table, rt in sorted(lava.read_twice.items()):
+        tc = by_table.get(table)
+        if tc is None or not rt.unsure:
+            continue
+        locs = sorted(
+            set(_row_locators(lava, table, rt.unsure)) | lava.read_twice_groups.get(table, set())
+        )
+        for kind in ("messages", "calls"):
+            for i in range(0, len(locs), 500):
+                part = locs[i : i + 500]
+                for rid, loc in conn.execute(
+                    f"SELECT id, locator FROM {kind} WHERE source_id = ? AND locator IN "  # noqa: S608  (a fixed table name)
+                    f"({', '.join('?' * len(part))})",
+                    (src, *part),
+                ):
+                    tc.flag_counts["may_be_read_twice"] += 1
+                    _listed(tc.flagged_locators, "may_be_read_twice", loc)
+                    cov.numbered_copy_records.append(rid)
+
+
 class LeappImporter:
     """Implements core.contracts.EvidenceImporter for a zip of an iLEAPP or ALEAPP output
     folder. Format support is UNVERIFIED (module docstring); each import records that."""
@@ -2854,6 +3247,7 @@ class LeappImporter:
             # a chat view that names no text, direction or time, is listed as not read and its
             # app is not read in full.
             done: list[tuple[Spec, Artifact]] = []
+            by_table: dict[str, TableCoverage] = {}
             for kind in ORDER:
                 for spec, art in read:
                     if spec.kind is not kind:
@@ -2876,12 +3270,20 @@ class LeappImporter:
                         cov.not_imported.append(_not_read(lava, art, ctx.failed))
                         continue
                     done.append((spec, art))
-                    if art.record_count is not None and art.record_count != tc.rows_read:
+                    by_table[art.table] = tc
+                    rt = lava.read_twice.get(art.table)
+                    copies = rt.copies if rt is not None else {}
+                    for rowid in sorted(copies):
+                        tc.rows_skipped[READ_TWICE] += 1
+                        _listed(tc.skipped_locators, READ_TWICE, f"{art.table}/rowid={rowid}")
+                    held = tc.rows_read + len(copies)
+                    if art.record_count is not None and art.record_count != held:
                         tc.header_notes.append(
                             f"The manifest states {art.record_count} records; the table holds "
-                            f"{tc.rows_read} rows."
+                            f"{held} rows."
                         )
             w.flush()
+            _list_unsure_copies(conn, src, cov, lava, by_table)
             if _one_clock(conn, src, device):
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
@@ -2927,6 +3329,23 @@ class LeappImporter:
                     # every skipped Google Messages message: its locator, its part rows (LAVA
                     # rowids), the SMS or MMS it matched and how many seconds apart
                     "google_messages_skipped": lava.dropped,
+                    # each read table whose listed paths name one file twice: how many copies
+                    # were set aside, the first MAX_LISTED of them (its row -> the row kept),
+                    # and how many rows were unsure (capped: duet review on #341)
+                    "rows_read_twice": [
+                        {
+                            "table": t,
+                            "times": rt.times,
+                            "copies_set_aside": len(rt.copies),
+                            "copies": {
+                                f"{t}/rowid={c}": f"{t}/rowid={k}"
+                                for c, k in sorted(rt.copies.items())[:MAX_LISTED]
+                            },
+                            "unsure": len(rt.unsure),
+                        }
+                        for t, rt in sorted(lava.read_twice.items())
+                        if t in by_table
+                    ],  # fmt: skip
                     # the device's zone and OS, and every zone its tables recorded
                     "device": device,
                 },

@@ -8,6 +8,7 @@ import re
 from urllib.parse import unquote
 
 from tests.test_read_more import app, get, visible  # noqa: F401
+from ui.icons import icon
 
 
 def test_selection_lists_every_card_at_the_top_each_a_jump_to_its_anchor(app):  # noqa: F811
@@ -70,7 +71,7 @@ def test_the_list_and_the_way_back_name_only_units_that_have_a_card():
     ]
     # a message only a card-less unit picks goes back to the page, not to a missing anchor
     assert selection_pages._back(marks(unplaced, tags), "") == (
-        "<a href='/selection'>Back to the selection audit</a>"
+        f"<a href='/selection'>{icon('back')}Back to the selection audit</a>"
     )
     back = selection_pages._back(marks(unplaced, placed), "")
     assert "#" + selection_pages.anchor(placed.id) in back
@@ -188,7 +189,9 @@ def test_the_match_page_repeats_its_way_back_under_the_conversation(app):  # noq
     exhibit = get(app, "/exhibit", id=unquote(_exhibit(app)))
     match = html.unescape(re.search(r"href='/exhibit/match\?id=([^']+)'", exhibit)[1])
     page = get(app, "/exhibit/match", id=unquote(match))
-    backs = re.findall(r"<p class='back[^']*'><a href='([^']*)'>Back to ", page)
+    backs = re.findall(
+        r"<p class='back[^']*'><a href='([^']*)'>(?:<svg[^>]*>.*?</svg>)?Back to ", page
+    )
     assert len(backs) == 2 and backs[0] == backs[1]
     assert page.rindex("Back to ") > page.index("<table")  # the second one under the rows
 
@@ -221,7 +224,10 @@ def test_identities_with_no_link_says_what_to_do_in_one_line(app):  # noqa: F811
     bar = page.split("<div class='idbar'>", 1)[1].split("</form>", 1)[0]
     assert "None yet" in bar and "<b>0</b>" not in bar  # not four pills that each say 0
     line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "Code proposes a link only where a record puts a person's name" in line
+    assert line.startswith("Add the names the claims use as people below, then confirm or reject")
+    # when code proposes a link is said once, in the fold above the line, not in it too
+    assert "Code proposes a link only where" not in line
+    assert "Code proposes a link only where the extraction itself puts" in page
     assert "href='#link-yourself'" in line and "id='link-yourself'" in page
     # the line sits above the names and the add-a-person form it points to
     assert page.index("<p class='idnext'>") < page.index("Names the claims use with no person yet")
@@ -250,16 +256,16 @@ def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, 
     shared = identity_pages.L.UnplacedName("SMITH", ("C01",), 2)
     monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared])
     line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "No link is proposed for the people below." in line and "add the names" not in line
+    assert "No link is proposed for the people below." in line and "dd the names" not in line
     # one name with no person at all brings the add guidance back
     new = identity_pages.L.UnplacedName("JONES", ("C01",), 0)
     monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared, new])
     line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
     # beside the shared name, the line says which names can be added, in the list's own words
-    assert "add the names marked no person yet below as people" in line
+    assert "Add the names marked no person yet below as people" in line
     monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [new])
     line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "add the names the claims use as people below" in line
+    assert "Add the names the claims use as people below" in line
 
 
 def test_a_selection_of_only_examiner_tags_still_gets_the_list_and_the_key():

@@ -62,4 +62,4 @@ def test_identities_keeps_its_one_fold_and_the_limits_in_view(app):  # noqa: F81
     assert "a link counts in the audit's checks only after you confirm it.</p><p>" in page
     shown = visible(page)
     assert "Phone owner, by stipulation" in shown
-    assert "it is confirmed at once and listed in the report as a limitation" in shown
+    assert "Confirmed at once, and listed in the report as a limitation." in shown

@@ -4,21 +4,33 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     CaseData,
     Party,
     Row,
     apps_not_read,
     calls_for_accounts,
+    calls_with_no_side,
+    channel_maybe,
     channel_ok,
     in_window,
     incomplete,
     incomplete_beside,
     involves_all,
+    kind_maybe,
+    kind_ok,
     may_be_between,
     messages_for_accounts,
+    names_line_twice,
+    only_on_others,
+    other_form_rows,
     owners_calls,
     parties,
+    placed_by,
+    read_apps_for,
     sentences,
+    why_service,
+    why_unplaced,
     window_str,
     zone_notes,
 )
@@ -49,10 +61,13 @@ def look_alikes_matter(n: int, twins: int, want: int, op: str) -> bool:
 
 
 def look_alike_groups(rows: list[Row]) -> list[list[Row]]:
-    """The rows that repeat one another's words (folded case and spaces, never empty), each
-    within TWIN_S seconds of the one before, in groups of two or more in time order: rows a
-    count may hold as one message. The rows chain on purpose: a group only holds a count open,
-    never passes or fails it, so a longer group errs toward the expert (CodeRabbit on #265).
+    """The rows that repeat one another's words (folded case and spaces), each within TWIN_S
+    seconds of the one before, in groups of two or more in time order: rows a count may hold
+    as one message. Rows with no words (a picture-only MMS, an attachment) repeat one another
+    too: one such message stored twice would otherwise count as two, and "at least 2" pass on
+    it (count 1.4.1, import check 2026-12-19). The rows chain on purpose: a group only holds a
+    count open, never passes or fails it, so a longer group errs toward the expert (CodeRabbit
+    on #265).
     The app, sender and direction are left out on purpose: one message's copies in two stores
     can carry different labels ("Native Messages" in one, a number written "9198887386" or no
     sender at all in the other, as on the Android 13 development phone), so a group may be one
@@ -61,8 +76,6 @@ def look_alike_groups(rows: list[Row]) -> list[list[Row]]:
     groups: list[list[Row]] = []
     for r in sorted((r for r in rows if r.ts_utc is not None), key=lambda r: r.ts_utc):
         words = " ".join((r.text or "").casefold().split())
-        if not words:
-            continue
         group = last.get(words)
         if group is not None and (r.ts_utc - group[-1].ts_utc).total_seconds() <= TWIN_S:
             group.append(r)  # rows are in time order, so the latest copy is the nearest
@@ -201,7 +214,23 @@ class CountCheck(TemplateCheck):
     # never counted (CodeRabbit on #265).
     # 1.4.0: a call on the phone that names only the other side is counted as a call with the
     # phone's owner (`owners_calls`), not left unplaced.
-    version = "1.4.0"
+    # 1.4.1 (main): rows with no words are held as look-alikes too.
+    # 1.5.0 (contracts 0.10.0): a count on a phone message service ('imessage', 'sms') counts
+    # the messages stored as that service, and a message that may be of it (no stored service,
+    # or an SMS for an MMS) holds "exactly" and "at most" open; a count of calls keeps only the
+    # side that placed them (`called_by`) and the kinds named (`call_kinds`), and a call whose
+    # side or kind the source did not give holds them open.
+    # 1.5.1: a call that names neither side holds an "exactly" or "at most" count of calls open
+    # (overseer, 2026-12-15; #308).
+    # 1.6.0: rows on an account that may write a party's number in another spelling or form
+    # hold "at most" and "exactly" open (`other_form_rows`); no two spellings are read as one
+    # party's. A row that may name one line twice, in two spellings, reads with no side and
+    # holds them open (`_sides`, import check 2026-12-16 F1; Claude duet on 8262f6d; overseer
+    # on 60b09be).
+    # 1.6.1: wording only: only rows that store no account on a side are said to name none,
+    # the other held rows are named with their own reason, and so are rows with no time
+    # (fidelity check, 2026-12-22).
+    version = "1.6.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -256,7 +285,40 @@ class CountCheck(TemplateCheck):
             and may_be_between(r, a_ids, b_ids)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A party's number written in another spelling or form: its rows may be among
+        # them, so "at most" and "exactly" do not pass over them.
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            p.channels,
+            p.window,
+            calls=False,
+            skip=[r.id for r in rows],  # a row already read as between the two is counted
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
+        form_ids = {r.id for r in forms}
+        if forms_line:
+            notes = [*notes, forms_line]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
+        # Messages that may be on the service the channels name but are not stored as it (no
+        # stored service on a phone's own messages app, or an SMS for an MMS): never counted,
+        # and they hold "exactly" and "at most" open like rows that name no side.
+        maybe_service = {
+            r.id: r
+            for r in messages_for_accounts(data, a_ids | b_ids)
+            + incomplete_beside(data, a_ids | b_ids)
+            if r.source_id == source_id
+            and channel_maybe(r, p.channels)
+            and (
+                involves_all(r, [a_ids, b_ids])
+                or (incomplete(r) and may_be_between(r, a_ids, b_ids))
+            )
+        }.values()
+        other_service = [
+            r for r in maybe_service if r.ts_utc is None or in_window(r.ts_utc, p.window)
+        ]
         # Look-alikes are read over both sides, before a side is chosen, and beside the timed
         # rows that name no sender or no receiver: a row of the side counted may be a copy of
         # one of those, and one may join two counted rows into one message, "ok" at 0, 2 and 4
@@ -276,6 +338,17 @@ class CountCheck(TemplateCheck):
             }.values()
             if r.ts_utc is not None and r.id not in placed and not in_window(r.ts_utc, p.window)
         ]
+        # Timed rows that may be on the service named are read for look-alikes too, never
+        # counted: "ok" stored as iMessage at 0 and 3 seconds with an "ok" of no stored service
+        # at 1 second may be one message (CodeRabbit on #289). Outside the window they are
+        # `beyond`, as above.
+        taken = placed | {r.id for r in outside}
+        maybe_timed = [r for r in maybe_service if r.ts_utc is not None and r.id not in taken]
+        inside = {
+            r.id for r in maybe_timed if r.ts_utc is not None and in_window(r.ts_utc, p.window)
+        }
+        outside += [r for r in maybe_timed if r.id not in inside]
+        timed_unplaced = timed_unplaced + [r for r in maybe_timed if r.id in inside]
         beyond = {r.id for r in outside}
         between = counted + timed_unplaced + outside
         groups = look_alike_groups(between)
@@ -327,13 +400,17 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
                 or r.sender in mine
+                # a number in another spelling may be either side's (`other_form_rows`)
+                or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]
+            other_service = [r for r in other_service if r.sender is None or r.sender in mine]
             searched += f" Only messages {side.describe()} sent."
             if unknown_sender:
                 lines.append(
                     f"{len(unknown_sender)} messages to {(b if side is a else a).describe()} "
-                    "have no recorded sender, so they may be among them"
+                    "have no recorded sender, so they may be among them: "
+                    + ", ".join(r.id for r in unknown_sender)
                 )
         if p.each_way:
             by_a = sum(1 for r in counted if r.sender in a_ids)
@@ -371,19 +448,47 @@ class CountCheck(TemplateCheck):
         if deleted:
             lines.append(f"{deleted} of them carry the source's deletion flag")
         if no_time:
-            lines.append(f"{len(no_time)} matching messages have no usable time")
-        named_already = {r.id for r in unknown_sender}
-        extra = [r for r in unplaced if r.id not in named_already]
-        if extra:
             lines.append(
-                f"{len(extra)} messages name no sender or no receiver, so they may be among "
-                f"them: {', '.join(r.id for r in extra)}"
+                f"{len(no_time)} matching messages have no usable time: "
+                + ", ".join(r.id for r in no_time)
+            )
+        named_already = {r.id for r in unknown_sender}
+        # `forms_line` names the rows on another spelling of a number; only a row that stores no
+        # sender or no receiver is said to name none (fidelity check, 2026-12-22)
+        lines += why_unplaced(
+            data,
+            [
+                r
+                for r in unplaced
+                if r.id not in named_already
+                and (
+                    r.id not in form_ids
+                    or (
+                        incomplete(r)
+                        and not names_line_twice(r)
+                        and not only_on_others(data, r, a_ids | b_ids)
+                    )
+                )
+            ],
+            set(),
+            [],
+            "messages",
+            "they may be among them",
+            "name no sender or no receiver",
+        )
+        if other_service:
+            tied = all(involves_all(r, [a_ids, b_ids]) for r in other_service)
+            lines += why_service(
+                other_service,
+                p.channels,
+                "messages between them" if tied else "messages that may be between them",
             )
         full = source.fidelity is Fidelity.FULL_EXTRACTION
         if not full:
             lines.append(f"{source_id} is a curated report, so it may omit messages")
         # "At most" and "exactly" need every record on the apps counted (CodeRabbit on #264).
-        unread = apps_not_read(data, source_id, {c.strip().lower() for c in p.channels})
+        # a service ('imessage') needs the apps that hold it read in full (`read_apps_for`)
+        unread = apps_not_read(data, source_id, read_apps_for(data, source_id, p.channels))
         if unread and op != "ge":
             lines.append(unread)
 
@@ -415,9 +520,21 @@ class CountCheck(TemplateCheck):
         lo = n - twins
         twins_open = look_alikes_matter(n, twins, want, op)
         if twins:
+            # say why when rows with no words were read as repeats (count 1.4.1): an expert
+            # sees a picture or attachment alone stored twice, or two sent a second apart
+            wordless = any(
+                not (g[0].text or "").strip() for g in groups if any(x.id in mine_ids for x in g)
+            )
             lines.append(
                 f"{twins} of the counted messages repeat another one's words and time "
-                f"(within {TWIN_S} seconds), so the count may hold one message twice"
+                f"(within {TWIN_S} seconds)"
+                + (
+                    ", or have no words beside another row with none (a picture or attachment "
+                    "alone, which may be one message stored twice)"
+                    if wordless
+                    else ""
+                )
+                + ", so the count may hold one message twice"
                 + (
                     " or the other side's message"
                     if p.sent_by and twins > look_alike(counted)
@@ -438,7 +555,7 @@ class CountCheck(TemplateCheck):
             no_time
             or one_side_silent
             or each_way_open
-            or ((unknown_sender or unplaced or unread) and op != "ge")
+            or ((unknown_sender or unplaced or unread or other_service) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
@@ -455,9 +572,16 @@ class CountCheck(TemplateCheck):
             lines.append("Finding fewer than claimed does not mean the others never existed")
         # The outcome rests on the rows that may be among them too (CodeRabbit on #264).
         # ...but not when too many were counted: that FAIL rests on the counted rows alone.
-        held_open = outcome is CheckOutcome.INCONCLUSIVE and (unplaced or unknown_sender)
+        held_open = outcome is CheckOutcome.INCONCLUSIVE and (
+            unplaced or unknown_sender or other_service
+        )
         held_open = held_open and op != "ge"
-        ids = [r.id for r in counted + no_time + ((unknown_sender + unplaced) if held_open else [])]
+        ids = [
+            r.id
+            for r in counted
+            + no_time
+            + ((unknown_sender + unplaced + other_service) if held_open else [])
+        ]
         if twins_open:
             ids += [r.id for r in peers]
         if outcome is CheckOutcome.INCONCLUSIVE:
@@ -482,10 +606,11 @@ class CountCheck(TemplateCheck):
         a_ids, b_ids = data.account_ids(a.keys), data.account_ids(b.keys)
         apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
         on = ", ".join(sorted(apps)) if apps else "every app"
+        kinds = ", ".join(str(k) for k in p.call_kinds)
         searched = (
-            f"Calls on {on} between {a.describe()} and {b.describe()} on "
-            f"{', '.join(p.device_ids)} ({', '.join(sources) or 'no source'}); window "
-            f"{window_str(p.window)}."
+            f"{kinds.capitalize() + ' calls' if kinds else 'Calls'} on {on} between "
+            f"{a.describe()} and {b.describe()} on {', '.join(p.device_ids)} "
+            f"({', '.join(sources) or 'no source'}); window {window_str(p.window)}."
         )
         notes = a.notes + b.notes + zone_notes(data, p.window, sources)
         if len(sources) != 1 or not a_ids or not b_ids:
@@ -502,6 +627,25 @@ class CountCheck(TemplateCheck):
                 [],
                 sources,
             )
+        caller_ids: set[str] | None = None
+        if p.called_by:
+            side = _sending_side(p, a, b, p.called_by)
+            if side is None or a_ids & b_ids:
+                why = (
+                    "called_by is not exactly one side"
+                    if side is None
+                    else "the two sides share an account, so which side placed a call is not known"
+                )
+                return self.done(
+                    assumption_id,
+                    CheckOutcome.INCONCLUSIVE,
+                    searched,
+                    sentences(f"Cannot count by side: {why}", notes),
+                    [],
+                    sources,
+                )
+            caller_ids = a_ids if side is a else b_ids
+            searched += f" Only calls {side.describe()} placed."
         (source_id,) = sources
         pool = [
             r
@@ -513,6 +657,23 @@ class CountCheck(TemplateCheck):
         # (`owners_calls`, as the time and absence checks read it).
         owner_rows = owners_calls(data, p, pool, [a_ids, b_ids])
         rows = [r for r in pool if involves_all(r, [a_ids, b_ids]) or r.id in owner_rows]
+
+        def side_of(r: Row) -> bool | None:
+            return True if caller_ids is None else placed_by(r, caller_ids, owner_rows)
+
+        # A call of another kind than those named, or placed by the other side, is not one of
+        # them. One whose kind the source did not give, or whose calling side the row does not
+        # record, may be (`kind_maybe`, `placed_by`): never counted, and it holds "exactly" and
+        # "at most" open.
+        def excluded(r: Row) -> bool:
+            return (not kind_ok(r, p.call_kinds) and not kind_maybe(r, p.call_kinds)) or side_of(
+                r
+            ) is False
+
+        def uncertain(r: Row) -> bool:
+            return kind_maybe(r, p.call_kinds) or side_of(r) is None
+
+        rows = [r for r in rows if not excluded(r)]
         # A call with a party on it that names no other side (LEAPP names the other side of a
         # phone's call but not the phone's own line) may be a call between them.
         unplaced = [
@@ -521,8 +682,42 @@ class CountCheck(TemplateCheck):
             if r.id not in owner_rows
             and incomplete(r)
             and may_be_between(r, a_ids, b_ids)
+            and not excluded(r)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        forms, forms_line = other_form_rows(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            p.window,
+            messages=False,
+            # a row already read as between the two is counted, or is a call the claim does not
+            # mean: one read as the phone owner's is never held here
+            skip=[*(r.id for r in rows), *owner_rows],
+        )
+        unplaced += [r for r in forms if r.id not in {x.id for x in unplaced}]
+        if forms_line:
+            notes = [*notes, forms_line]
+        # A call that names neither side (an Android voicemail row) may be one of theirs: it
+        # holds "exactly" and "at most" open, never "at least" (overseer, 2026-12-15).
+        # Unlike the caller check, only the claim's own apps are read here, not the "unknown"
+        # call log: a count on a chat app is never on a source whose call log holds another
+        # package's rows, since that takes every chat app off the read-in-full list
+        # (`apps_not_read`; Claude duet on acf65b2).
+        pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        sideless = [
+            r
+            for r in calls_with_no_side(data, [source_id], p.device_ids, pids)
+            if (not apps or r.app.strip().lower() in apps)
+            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        unplaced += sideless[:SIDELESS_SHOWN]
+        open_kind = [
+            r for r in rows if uncertain(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        rows = [r for r in rows if not uncertain(r)]
         counted = [r for r in rows if r.ts_utc is not None and in_window(r.ts_utc, p.window)]
         no_time = [r for r in rows if r.ts_utc is None]
         n, want, op = len(counted), p.expected_count, p.count_op
@@ -536,11 +731,43 @@ class CountCheck(TemplateCheck):
                 "which rows are the same call"
             )
         if no_time:
-            lines.append(f"{len(no_time)} matching calls have no usable time")
-        if unplaced:
             lines.append(
-                f"{len(unplaced)} calls with a party on them name no other side, so they may "
-                f"be among them: {', '.join(r.id for r in unplaced)}"
+                f"{len(no_time)} matching calls have no usable time: "
+                + ", ".join(r.id for r in no_time)
+            )
+        # as for messages above: `forms_line` names the calls on another spelling of a number,
+        # and only a call that stores one side is said to name no other
+        no_side, form_ids = {r.id for r in sideless}, {r.id for r in forms}
+        lines += why_unplaced(
+            data,
+            [
+                r
+                for r in unplaced
+                if r.id not in no_side
+                and (r.id not in form_ids or (incomplete(r) and r.accounts & (a_ids | b_ids)))
+            ],
+            set(),
+            [],
+            "calls",
+            "they may be among them",
+            "with a party on them name no other side",
+        )
+        if sideless and op != "ge":
+            shown = ", ".join(r.id for r in sideless[:SIDELESS_SHOWN])
+            more = (
+                f" and {len(sideless) - SIDELESS_SHOWN} more"
+                if len(sideless) > SIDELESS_SHOWN
+                else ""
+            )
+            lines.append(
+                f"{len(sideless)} calls in the window or with no usable time name neither side "
+                f"(no account is stored on either side of the row, though the source row may "
+                f"state a number), so they may be among them: {shown}{more}"
+            )
+        if open_kind:
+            lines.append(
+                f"{len(open_kind)} calls between them do not say their kind, so they may be among "
+                f"them: {', '.join(r.id for r in open_kind)}"
             )
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".
@@ -568,7 +795,12 @@ class CountCheck(TemplateCheck):
                 f"{len(elsewhere)} calls on other apps are with an account of the same number, "
                 f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
             )
-        if twins or no_time or unconnected or ((unplaced or unread or elsewhere) and op != "ge"):
+        if (
+            twins
+            or no_time
+            or unconnected
+            or ((unplaced or unread or elsewhere or open_kind) and op != "ge")
+        ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
             outcome = CheckOutcome.PASS if n == want else CheckOutcome.INCONCLUSIVE
@@ -584,7 +816,10 @@ class CountCheck(TemplateCheck):
         held_open = outcome is CheckOutcome.INCONCLUSIVE and op != "ge"
         # The rows that hold an "exactly" or "at most" count open are records it rests on
         # (CodeRabbit on #287).
-        ids = [r.id for r in counted + no_time + ((unplaced + elsewhere) if held_open else [])]
+        ids = [
+            r.id
+            for r in counted + no_time + ((unplaced + elsewhere + open_kind) if held_open else [])
+        ]
         return self.done(
             assumption_id,
             outcome,
@@ -657,13 +892,17 @@ def _same_number_elsewhere(
     ]
 
 
-def _sending_side(p: AssumptionParams, a: Party, b: Party) -> Party | None:
-    """The one party `sent_by` names, in `parties` order (each person, then the accounts
-    together): one person, or exactly the accounts; else None."""
+def _sending_side(
+    p: AssumptionParams, a: Party, b: Party, names: tuple[str, ...] | None = None
+) -> Party | None:
+    """The one party `sent_by` (or `names`, such as `called_by`) names, in `parties` order
+    (each person, then the accounts together): one person, or exactly the accounts; else
+    None."""
+    names = p.sent_by if names is None else names
     order = [*p.person_ids, *(["accounts"] if p.account_ids or p.handles else [])]
-    if len(p.sent_by) == 1 and p.sent_by[0] in p.person_ids:
-        at = order.index(p.sent_by[0])
-    elif set(p.sent_by) == set(p.account_ids) and not set(p.sent_by) & set(p.person_ids):
+    if len(names) == 1 and names[0] in p.person_ids:
+        at = order.index(names[0])
+    elif set(names) == set(p.account_ids) and not set(names) & set(p.person_ids):
         at = order.index("accounts")
     else:
         return None

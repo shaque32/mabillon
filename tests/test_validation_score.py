@@ -534,7 +534,7 @@ def test_the_r1_card_scores_the_run_before_any_review(scored):
     assert bars["2"]["pass"] is True and bars["3"]["pass"] is True
     assert bars["8_import_counts"]["pass"] is True
     assert "6" not in bars  # no pass 2 given
-    assert s["scorer_version"] == "1.7.0"
+    assert s["scorer_version"] == "1.8.0"
 
 
 def test_pass_2_is_compared_claim_by_claim(scored, tmp_path):
@@ -1134,3 +1134,18 @@ def test_pass_2_from_another_case_is_refused(tmp_path):
     bare = {"definitions": {}}
     with pytest.raises(SystemExit, match="names no phones"):
         score_hickman._same_case(tmp_path, (bare, ["V1"]), (dict(bare), ["V1"]))
+
+
+@pytest.mark.parametrize(
+    ("cut", "says"),
+    [
+        (["C02"], "The filler read part only of C02; v6's go/no-go needs none."),
+        ([], "The filler read each one whole."),
+        (None, "The run did not record which of them the filler read whole"),
+    ],
+)
+def test_a_split_claim_is_said_to_be_read_in_part_only_when_it_was(scored, cut, says):
+    _, s = scored
+    record = {**s["run_record"], "split_paragraphs": ["C01", "C02"], "cut_paragraphs": cut}
+    md = score_hickman.render({**s, "run_record": record})
+    assert "2 claim(s) printed across a page break: C01, C02." in md and says in md

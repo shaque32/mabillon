@@ -464,7 +464,7 @@ def test_each_other_app_sentence_names_its_own_app(conn):
     alt = explain._other_app(explain.load(conn), [whatsapp, telegram])
     assert alt is not None
     sentences = alt.summary.split(". ")
-    assert len(sentences) == 2
+    assert len(sentences) == 3 and sentences[2].startswith("Each is listed once, ")
     assert "WhatsApp" in sentences[0] and "Telegram" not in sentences[0]
     assert "Telegram" in sentences[1] and "WhatsApp" not in sentences[1]
 
@@ -1525,3 +1525,196 @@ def test_each_claims_leads_carry_no_repeated_page_id():
     fit = explain.Fit("msg:x", "item1", "L", "hi", "Mar 1", "Note.")
     alt = Alternative("other_user", "authorship", "t", "s", (fit,), 1, "", ())
     assert " id=" not in alternatives_html([alt, alt]).replace("<span id=", "")
+
+
+def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
+    """The number-forms phone (tests/checks/test_number_forms.py): Y is confirmed on
+    "+19195550102" and the phone holds one message with "9195550102", moved to 02:00 UTC on
+    April 10, late April 9 in New York. "At most 0 messages, April 1 to 9" between the owner
+    and Y. The checks read no two spellings as one (#323 drops the fold for v6), so the
+    day-boundary search does not take the message as Y's, as on main."""
+    from core.audit.assumptions import instantiate
+    from tests.checks.helpers import window
+    from tests.checks.test_number_forms import OWNER, Y, build
+
+    conn = build("Native Messages", ident)
+    conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:p1'", (zone,))
+    conn.execute("UPDATE messages SET ts_utc = '2026-04-10T02:00:00Z' WHERE id = 'm:apr5'")
+    count = instantiate(
+        "CT",
+        "message_count",
+        {
+            "person_ids": [OWNER, Y],
+            "device_ids": ["dev:p1"],
+            "expected_count": 0,
+            "count_op": "le",
+            "window": window(datetime(2026, 4, 1), datetime(2026, 4, 10), "April 1 to 9"),
+        },
+    )
+    alt = explain._day_boundary(explain.load(conn), [count])
+    return [f.record_id for f in alt.fits] if alt else []
+
+
+def test_day_boundary_reads_no_other_spelling_as_the_party():
+    # explain 1.2.0 (#323) is for the receiver guard (`_sides`), not a fold; 1.2.1 (#372) is
+    # wording only
+    assert explain.VERSION == "1.2.1"
+    assert _late_spelling("America/New_York") == []
+    assert _late_spelling("America/Mexico_City") == []
+    assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == []
+
+
+# ---------------------------------------------------------------- a summary counts its own list
+
+
+def _counted(alt: Alternative) -> int:
+    """The number of records the summary tells the reader the list holds."""
+    in_all = re.search(r" Each is listed once, (\d+) record\(s\) in all\.$", alt.summary)
+    if in_all is not None:
+        return int(in_all[1])
+    return sum(int(n) for n in re.findall(r"(\d+) record\(s\)", alt.summary))
+
+
+def _distinct(*assumptions):  # noqa: ANN002, ANN202
+    return [a.model_copy(update={"id": f"{a.id}:{i}"}) for i, a in enumerate(assumptions)]
+
+
+def test_someone_else_counts_the_records_of_every_statement(conn):
+    """Two statements that each found 3 records were said to have found 3, above a list of 6."""
+    case = explain.load(conn)
+    petrov = _asm(conn, "C08", "sender")  # the account's saved names: three records
+    login = _asm(conn, "C16", "authorship")  # a hand-off message: one more
+    alone = [explain._other_user(case, [a]) for a in (petrov, login)]
+    assert [_counted(a) for a in alone] == [a.total for a in alone] == [3, 1]
+    both = explain._other_user(case, _distinct(petrov, login))
+    assert both.total == 4
+    assert both.summary == (
+        "For the statements naming “Daniel Petrov”: 4 record(s) point to someone else using one "
+        "of the accounts or phones."
+    ).replace("“", CITE_OPEN).replace("”", CITE_CLOSE)
+
+
+def test_a_record_two_statements_find_counts_once(conn):
+    case = explain.load(conn)
+    petrov = _asm(conn, "C08", "sender")
+    twice = explain._other_user(case, _distinct(petrov, petrov))
+    assert twice.total == _counted(twice) == 3
+    assert "using the account or phone" in twice.summary  # one account in both statements
+    # two claims share an account and one of their two records; the second gives a further
+    # account, so the sentence does not speak of one (Claude review of ea0e86ef on #372)
+    one, two = _asm(conn, "C18", "person_identity"), _asm(conn, "C19", "person_identity")
+    shared = explain._other_user(case, _distinct(one, two))
+    assert shared.total == _counted(shared) == 2
+    assert shared.summary.startswith(
+        "2 record(s) give an account's user a name, or point to another person using one of the "
+        "accounts or phones; "
+    )
+
+
+def test_one_statement_on_two_accounts_does_not_speak_of_the_account(conn):
+    two = _asm(conn, "C19", "person_identity")  # a Telegram id and a phone number
+    alt = explain._other_user(explain.load(conn), [two])
+    assert "using one of the accounts or phones" in alt.summary, alt.summary
+    assert "the account's user" not in alt.summary
+
+
+def test_statements_with_their_own_sentences_say_how_many_records_there_are_in_all(conn):
+    alt = alts_for(conn, "C16")["other_user"]
+    assert re.findall(r"(\d+) record\(s\)", alt.summary) == ["2", "1", "2"]
+    assert alt.summary.endswith(" Each is listed once, 2 record(s) in all.")
+    assert alt.total == 2
+
+
+def test_other_app_counts_the_records_of_every_statement(conn):
+    a, b = (
+        _asm(conn, "C14", "no_contact", channels=("WhatsApp",), device_ids=(d,))
+        for d in ("dev:item1", "dev:item2")
+    )
+    case = explain.load(conn)
+    before = explain._other_app(case, _distinct(a, b))
+    assert before.total == _counted(before)
+    # one more call on each phone, not a copy of the other's
+    for n, st in enumerate((a, b)):
+        sid = st.params.device_ids[0].removeprefix("dev:")
+        row = next(r for r in explain._party_rows(case, st)[0] if r.source_id == sid and r.sender)
+        at = st.params.window.start_utc + timedelta(hours=1 + n)
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, app, from_account_id, to_account_id,"
+            " direction, ts_utc, ts_raw, duration_s) VALUES (?, ?, 'Test!1', 'Phone', ?, ?,"
+            " 'outgoing', ?, 'test', 30)",
+            (f"call:{sid}:own", sid, row.sender, sorted(row.recipients)[0], at.isoformat()),
+        )
+    both = explain._other_app(explain.load(conn), _distinct(a, b))
+    assert both.total == before.total + 2 == _counted(both)
+    assert both.summary.count("record(s)") == 1
+
+
+def test_other_app_never_adds_two_pairs_of_people_together(conn):
+    """No contact with one person and none with another: each pair has its own count and is
+    named (Claude review of e2f1da7a on #372)."""
+    a = _asm(conn, "C14", "no_contact", channels=("WhatsApp",), device_ids=("dev:item1",))
+    owner = a.params.person_ids[0]
+    alone = explain._other_app(explain.load(conn), [a])
+    (own,) = conn.execute(
+        "SELECT id FROM accounts WHERE source_id = 'item1' AND identifier = '+12125550111'"
+    ).fetchone()
+    conn.execute(
+        "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier)"
+        " VALUES ('acct:test:third', 'item1', 'Test!0', 'dev:item1', 'Phone', '+12125550999')"
+    )
+    for n in range(alone.total):  # as many records with the third person, the hardest case
+        at = a.params.window.start_utc + timedelta(hours=1 + n)
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, app, from_account_id, to_account_id,"
+            " direction, ts_utc, ts_raw, duration_s) VALUES (?, 'item1', 'Test!1', 'Phone', ?,"
+            " 'acct:test:third', 'outgoing', ?, 'test', 30)",
+            (f"call:item1:third{n}", own, at.isoformat()),
+        )
+    third = a.model_copy(
+        update={
+            "id": "asm:third",
+            "params": a.params.model_copy(
+                update={"person_ids": (owner,), "account_ids": ("acct:test:third",)}
+            ),
+        }
+    )
+    alt = explain._other_app(explain.load(conn), [a, third])
+    n = alone.total
+    assert alt.total == 2 * n == _counted(alt)
+    first, second = re.findall(r"Inside .*?: \d+ record\(s\) on other apps or calls\.", alt.summary)
+    assert "the same people" not in alt.summary and first != second
+    assert f": {n} record(s)" in first and f": {n} record(s)" in second
+    assert "+12125550999" in second and "+12125550999" not in first
+
+
+def test_other_app_never_adds_two_periods_worded_alike_together(conn):
+    """ "that night" of two dates is two periods (Claude review of fe7776f2 on #372)."""
+    a = _asm(conn, "C14", "no_contact", channels=("WhatsApp",))
+    w = a.params.window
+    middle = w.start_utc + (w.end_utc - w.start_utc) / 2
+    nights = [
+        a.model_copy(update={"id": f"asm:{i}", "params": a.params.model_copy(update={"window": x})})
+        for i, x in enumerate(
+            (
+                w.model_copy(update={"raw": "that night", "end_utc": middle}),
+                w.model_copy(update={"raw": "that night", "start_utc": middle}),
+            )
+        )
+    ]
+    case = explain.load(conn)
+    alone = [explain._other_app(case, [n]) for n in nights]
+    assert all(alone), "both halves need a record for this test to say anything"
+    both = explain._other_app(case, nights)
+    sentences = re.findall(r"Inside .*?: (\d+) record\(s\) on", both.summary)
+    assert [int(n) for n in sentences] == [x.total for x in alone]
+    assert both.total == _counted(both)
+    firsts = [f"{explain._day(n.params.window.start_utc)}" for n in nights]
+    assert all(d in both.summary for d in firsts), both.summary  # the dates tell them apart
+    assert " UTC" not in alone[0].summary
+
+
+@pytest.mark.parametrize("claim_id", [f"C{i:02}" for i in range(1, 21)])
+def test_every_summary_that_counts_records_counts_its_list(conn, claim_id):
+    for kind, alt in alts_for(conn, claim_id).items():
+        if kind in ("other_user", "other_app"):
+            assert _counted(alt) == alt.total, alt.summary

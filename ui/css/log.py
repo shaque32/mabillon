@@ -8,18 +8,22 @@ each entry stacks into a few short lines instead of squeezing five columns.
 """
 
 CSS = """
-/* The audit log: the chain's state, the flags tool, then the entries as a ruled table. */
-.pg-log p.chain.ok { display: flex; align-items: baseline; gap: var(--s2);
-  margin: var(--s1) 0 0; font-weight: 600; }
-.pg-log p.chain.ok::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
-  border-radius: 50%; background: var(--ink); }
-.pg-log .flash.chain { margin: var(--s1) 0 var(--s2); }
-.pg-log p.chainmeta { margin: 0 0 0 var(--s4); max-width: none; font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-
+/* The audit log: the chain's state as one card (the state in bold behind its mark, then the
+   counts and the last hash), the entries as a ruled table, then the flags tool. */
+.pg-log .chaincard { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s2) var(--s4); margin: var(--s4) 0 0; padding: var(--s3) var(--s4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.pg-log p.chain.ok { flex: none; display: inline-flex; align-items: center; gap: var(--s1);
+  margin: 0; font: 600 var(--t1)/var(--l1) var(--sans); }
+.pg-log .chaincard .flash.chain { flex-basis: 100%; margin: 0; }
+.pg-log p.chainmeta { flex: 1 1 320px; min-width: 0; margin: 0; max-width: none;
+  font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 /* The flags tool, under the entries: count and how to flag, then the download on one line
    with its note */
-.pg-log .logflags { margin-top: var(--s6); }
+.pg-log .logflags { margin-top: var(--s7); }
+.pg-log .logflags h2 { margin-top: 0; }
+.pg-log form.flagform { margin: 0; padding: var(--s4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-log .logflags > p { margin: 0 0 var(--s3); color: var(--muted); }
 .pg-log .logflags > p strong { color: var(--ink); }
 .pg-log .logflags > p.short { margin-bottom: var(--s1); }
@@ -28,14 +32,20 @@ CSS = """
 .pg-log form.flagform p.muted { flex-basis: 100%; margin: 0; font-size: var(--t1);
   line-height: var(--l1); }
 
-/* Filters: plain links; the current choice is bold and not a link */
-.pg-log .logbar { display: flex; flex-wrap: wrap; align-items: baseline;
-  gap: var(--s2) var(--s5); margin: 0 0 var(--s2); }
-.pg-log .seg { display: inline-flex; align-items: baseline; gap: var(--s3); }
-.pg-log .seg .seglabel { color: var(--muted); }
-.pg-log .seg .on { font-weight: 600; }
+/* Filters: each a segmented control. The choices sit in one quiet track; the current one is
+   the white tab, bold and not a link. */
+.pg-log .logbar { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s2) var(--s5); margin: 0 0 var(--s3); }
+.pg-log .seg { display: inline-flex; align-items: center; gap: var(--s1); padding: var(--s1);
+  background: var(--sunk); border-radius: var(--radius);
+  font: 500 var(--t1)/var(--l1) var(--sans); }
+.pg-log .seg .seglabel { padding: 0 var(--s2); color: var(--muted); }
+.pg-log .seg .on, .pg-log .seg a { display: inline-flex; align-items: center; min-height: 28px;
+  padding: 0 var(--s3); border-radius: var(--radius-s); }
+.pg-log .seg a { color: var(--muted); text-decoration: none; }
+.pg-log .seg a:hover { color: var(--ink); background: var(--well); }
+.pg-log .seg .on { background: var(--surface); font-weight: 600; }
 .pg-log .logbar > .muted { font-size: var(--t1); line-height: var(--l1); }
-
 /* Entries: number and time never wrap; what happened reads as a sentence; the stored entry
    (action id, full time, payload) is the only monospace, and it is folded */
 .pg-log .logtable th:first-child, .pg-log .logtable td:first-child { width: 1%;
@@ -50,17 +60,19 @@ CSS = """
 .pg-log .logtable td.payload summary { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 .pg-log .logtable td.payload details .mono { display: block; margin: var(--s1) 0;
-  padding: 0 0 0 var(--s3); border-left: 1px solid var(--muted); }
+  padding: 0 0 0 var(--s3); border-left: 2px solid var(--line-strong); }
 
 @media (max-width: 600px) {
-  .pg-log p.chainmeta { margin-left: 0; }
+  .pg-log p.chainmeta { flex-basis: 100%; overflow-wrap: anywhere; }
   .pg-log form.flagform input[type=text] { width: 100%; }
   .pg-log table.logtable { display: block; overflow: visible; }
   .pg-log .logtable thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap; }
   .pg-log .logtable tbody { display: block; }
   .pg-log .logtable tr { display: grid; grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    column-gap: var(--s3); padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--line); }
+  .pg-log .logtable tr:last-child { border-bottom: 0; }
   .pg-log .logtable td, .pg-log .logtable td:nth-child(n) { display: block; width: auto;
     padding: 0; border: 0; text-align: left; }
   .pg-log .logtable td:nth-child(1) { grid-area: 1 / 1; }

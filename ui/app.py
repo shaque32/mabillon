@@ -475,6 +475,11 @@ class App:
         finally:
             conn.close()
 
+    def _setup_files(self) -> str:
+        """Where an upload comes back to: Set up with the Files step drawn open, so the file
+        just added (or the reason it was not) is beside the form that sent it."""
+        return "/setup?open=files#files"
+
     def _stale_page(self) -> Response:
         """A post whose token this screen never issued: almost always a tab left open from
         before Mabillon was restarted (each start makes a new token). Nothing was saved."""
@@ -637,16 +642,20 @@ class App:
         if p == "/cases":
             return self._cases()
         if p == "/setup":
-            return self._html(self._setup(conn, req.query.get("claims") == "1"))
+            return self._html(
+                self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
+            )
         if p == "/run":
             return self._html(self._run(conn))
         page = self._page()
         if p == "/":
             return self._html(pages.overview(conn, page))
         if p == "/claims":
-            return self._html(pages.claims_queue(conn, page, self._next_step(conn)))
+            return self._html(
+                pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
+            )
         if p == "/claim":
-            body = pages.claim_page(conn, page, req.query.get("id", ""))
+            body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
             # a refused add refills the form once; with no name yet it is kept, since saving
@@ -1394,7 +1403,9 @@ class App:
 
     # -- set up and run
 
-    def _setup(self, conn: sqlite3.Connection, open_claims: bool = False) -> str:
+    def _setup(
+        self, conn: sqlite3.Connection, open_claims: bool = False, open_step: str = ""
+    ) -> str:
         case = self._open()
         page = self._page()
         job = self._job()
@@ -1482,6 +1493,7 @@ class App:
             cloud_key_from=self._cloud_key_source(),
             audited=_audited(conn),
             open_claims=open_claims,
+            open_step=open_step,
             backup_root=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
             model_ok=None
             if check is None or (job is not None and job.running and job.kind == "model_check")
@@ -1838,7 +1850,7 @@ class App:
                 cases.discard(p)
             _drain(stream, length - counted.read_bytes)
             self.flash = (f"Not imported: {err}", True)
-            return self._redirect("/setup#files")
+            return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
         conn = connect(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
@@ -1862,7 +1874,7 @@ class App:
             self.flash = (f"Not imported: {err}", True)
         finally:
             conn.close()
-        return self._redirect("/setup#files")
+        return self._redirect(self._setup_files())
 
     # -- Context Restore
 

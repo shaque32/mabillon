@@ -101,9 +101,10 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -136,6 +137,7 @@ from core.audit.assumptions import (
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
+    SERVICE_CHANNELS,
     Account,
     CaseData,
     Key,
@@ -143,7 +145,7 @@ from core.audit.checks._common import (
     namespace,
     person_party,
 )
-from core.contracts import Claim, ClaimType, ModelRun, TimeWindow
+from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
     either_lowered,
@@ -242,7 +244,51 @@ MAX_PROPOSALS = 8
 #      stored row it names (its first page part): one part alone could hold another date's
 #      year ("On March 3, 2025, ..." then, past the break, "On May 7, 2026, ..."), and the
 #      claim's "May 7" was read in 2025 (Grok round 1 on #300).
-FILLER_VERSION = "19"
+#  20: a claim that writes only "iMessage" or only "SMS" for a phone's own messages reads, on
+#      an app that holds both (iOS "Native Messages"), the service the case stores per message
+#      (contracts and schema 0.10.0) instead of the whole app: no expert-only event for the
+#      word, and a count or an absence on that service alone. "Texted", "a text message" or a
+#      service the case does not store keep the old reading.
+#  21: a communication, timing or count claim with a core time row, checks on every core row
+#      and no core identity row for a person it names whom only an account ties to its rows
+#      (a confirmed identity link or owner) gets a core person_identity row for that person,
+#      which no check reads: rule 3d'' (rules 0.7.0) reads person_ids alone and took such a
+#      claim as naming no person, so an open "complicates" on its time did not block. The
+#      claim keeps its checks (a failed one still contradicts) and a SUPPORTED needs the
+#      expert (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap later").
+#  22: every quoted span of every claim is read whole against the quotes its tested rows
+#      read, and fails closed: once the rows' words are blanked, anything left but
+#      whitespace, the claim's own sentence punctuation or a lone dash or apostrophe is a
+#      quoted phrase no row reads, an expert-only event. A sender row and a time row reading
+#      "same. bring them thurs" made 'DIAZ texted ORLOV "same. bring them thurs with the
+#      cash"' code-SUPPORTED: a check finds a row's words inside a longer message (Claude duet
+#      on #312, on main).
+#  23: beside a row that tests a call and no row that reads its direction (`caller`), the
+#      words that say which way the call went ("to", "from", "placed", "made", "called",
+#      "outgoing", "answered", "ORLOV's call", "a call by X") are a part no check reads, so the
+#      claim keeps a core event (claim extraction X6, case03 R009: a call placed the other way
+#      passed a timing claim's time row). Beside such a row only `_CALL_FREE_WORDS`, a closed
+#      list of words that never say who placed the call, may stand (Grok review on 0c6cfa4).
+#      Every quoted span of every claim the fill step reads is read once, over the spans the
+#      claim's text pairs and those `_unquoted` pairs after leads are blanked (a quote glued to
+#      "reading" is read), every span beside call rows; "?" and "!" inside a quote beside the
+#      rows' words hold the claim (Claude duet on 5db49b6).
+#  24: a weekday, a time zone or (beside a call row) an app word the claim writes outside the
+#      kept window, which no row reads, keeps a core event: "..., a Friday", "... Pacific
+#      time", "a messaging app call" (validation overseer real-path probe on #312 162406d). A
+#      weekday right before its date, and a zone `written_zone` reads, still stand. (23 is
+#      #312; a later lander renumbers.)
+#  25: an "after" or "before" clause with its own subject and past verb ('after SUBJECT-2
+#      requested a ride', '17 minutes after SUBJECT-2 left the group') is a second act, so a
+#      row with no quote keeps no clock time; a quote in the main clause around one such
+#      clause set off by commas keeps it, and the colon of "9:05" and the dots of "a.m." no
+#      longer end a quote's clause (fidelity validation, v5 V025, Android 13 D063, 2026-12-15).
+#  26: a claim that its one call was answered ("answered a call from X", "the call was
+#      answered"), stating no length, gives the call's time row a length of at least one
+#      second (`ANSWERED_S`), which the time check reads (policy P1, Arsh, 2026-12-09).
+#      "answered" alone counts as read only beside a caller row, since it also says who took
+#      the call (Claude review 2 on #304).
+FILLER_VERSION = "26"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -567,6 +613,23 @@ def _verbatim(value: str, *texts: str) -> bool:
 
 def _words(text: str) -> str:
     return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()) + " "
+
+
+def _as_written(text: str, word: str) -> str:
+    """The text's own spelling of a word or phrase code read in lower case (`_words`,
+    casefold), for a refusal reason that quotes it; the word as given when the text does not
+    write it. A reason never shows the claim's words in a case the claim did not write
+    (fidelity validation, 2026-12-15: "'november'")."""
+    parts = re.findall(r"[^\W_]+", word)
+    if not parts:
+        return word
+    rx = re.compile(
+        r"(?<![^\W_])" + r"\W+".join(map(re.escape, parts)) + r"(?![^\W_])", re.IGNORECASE
+    )
+    # the claim's own words before a quoted message's: "NOVEMBER rain" in a quote is not
+    # the "november" code read outside it (Claude review on #303)
+    m = rx.search(_unquoted(text)) or rx.search(text)
+    return m.group(0) if m else word
 
 
 def _has_word(text: str, phrase: str) -> bool:
@@ -958,6 +1021,41 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
     return found[0] if found else None
 
 
+def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
+    """Where in `_nfc(claim)` the zone words `written_zone` reads for these range words stand:
+    each zone inside the range's words wherever they stand in the claim, and one the claim
+    writes right after them when the words give none."""
+    text, words = _nfc(claim), _nfc(as_written.strip())
+    if not words:
+        return []
+    inner = _unquoted(words)
+    own = [m.span("z") for m in _TIMED_ZONE_RE.finditer(inner)]
+    for d in _DATE_RE.finditer(inner):
+        zm = _DATE_ZONE_RE.match(inner[d.end() :])
+        if zm is not None:
+            g = "z" if zm.group("z") else "z2"
+            own.append((d.end() + zm.start(g), d.end() + zm.end(g)))
+    timed = _ENDS_TIMED_RE.search(words)
+    reads_on = not own and (timed or _ENDS_DATE_RE.search(words))
+    spans: list[tuple[int, int]] = []
+    i = text.find(words)
+    while i >= 0:
+        spans += [(i + a, i + b) for a, b in own]
+        if reads_on:
+            rest = text[i + len(words) :]
+            zm = (
+                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                if timed
+                else _DATE_ZONE_RE.match(rest)
+            )
+            if zm is not None:
+                g = "z" if zm.group("z") else "z2"
+                at = i + len(words)
+                spans.append((at + zm.start(g), at + zm.end(g)))
+        i = text.find(words, i + 1)
+    return spans
+
+
 @dataclass(frozen=True)
 class _DateMention:
     month: int
@@ -1158,6 +1256,35 @@ def _without_claims_comma(words: str, text: str) -> str:
     return w[:-1].rstrip()
 
 
+# What may stand in a quoted span beside the words the rows read: the claim's own sentence
+# punctuation, or a dash or an apostrophe standing alone (Claude duet on #312).
+_QUOTE_PUNCT = ".,;:"
+_LONE_MARKS = frozenset({"-", "\u2013", "\u2014", "'", "\u2019"})
+
+
+def _quote_left_unread(inner: str, read: Collection[str]) -> bool:
+    """True when a quoted span's inner text (without its own marks) holds anything no row
+    reads. One occurrence of one read quote (`read`, case-folded with its spaces made single)
+    is blanked, whichever leaves least; what is left may be only whitespace, the claim's own
+    sentence punctuation (`_QUOTE_PUNCT`) or a dash or an apostrophe standing alone. Anything
+    else, a word, a digit, an emoji, "$" or an arrow, is a quoted phrase no row reads. A
+    message holds a row's words once, so a span writing them twice holds the claim (overseer
+    probe on #354), and so does a span joining two rows' words, which one record may pass
+    (the two-quote rule's reason). A span no row reads at all holds whenever it holds
+    anything: fails closed."""
+
+    def unread(left: str) -> bool:
+        return any(t.strip(_QUOTE_PUNCT) not in ("", *_LONE_MARKS) for t in left.split())
+
+    span = " ".join(_nfc(inner).casefold().split())
+    return unread(span) and all(unread(span.replace(q, " ", 1)) for q in read if q)
+
+
+def _name_key(x: str) -> str:
+    """A name read without case, spaces or punctuation, to tell a quoted party's name."""
+    return re.sub(r"[\W_]+", "", _nfc(x).casefold())
+
+
 def _in_quotes(value: str, text: str) -> bool:
     """True when the value lies inside one quoted span of the text: words the claim quotes,
     not words it uses itself ("call" in "placed a Telegram call")."""
@@ -1213,11 +1340,14 @@ _OFFSET_AFTER_RE = re.compile(
 )
 
 
-def weekday_mismatch(text: str, years: set[int]) -> bool:
-    """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
-    not that date's weekday. A date whose year is not plain is not judged."""
+def _weekday_judgements(text: str, years: set[int]) -> Iterator[tuple[tuple[int, int], bool]]:
+    """Each weekday `weekday_mismatch` compares with a date it resolves: the weekday's span
+    in `text`, and whether it is wrong. A date whose year is not plain is not judged, so its
+    weekday is not listed."""
     for m in _DATE_RE.finditer(text):
-        wd = _WD_BEFORE_RE.search(text[max(0, m.start() - 12) : m.start()])
+        # the whole prefix, so any run of white space (a line break and an indent) between the
+        # weekday and its date still reads as "right before" (Claude duet on 1af1b61, #332)
+        wd = _WD_BEFORE_RE.search(text[: m.start()])
         if wd is None:
             continue
         y = int(m.group(3) or m.group(6) or 0) or (next(iter(years)) if len(years) == 1 else 0)
@@ -1226,10 +1356,15 @@ def weekday_mismatch(text: str, years: set[int]) -> bool:
         try:
             d = date(y, _MONTHS[m.group(1).lower()], int(m.group(2)))
         except ValueError:
-            return True
-        if _WEEKDAYS.index(wd.group(1).lower()) != d.weekday():
-            return True
-    return False
+            yield wd.span(1), True
+            continue
+        yield wd.span(1), _WEEKDAYS.index(wd.group(1).lower()) != d.weekday()
+
+
+def weekday_mismatch(text: str, years: set[int]) -> bool:
+    """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
+    not that date's weekday. A date whose year is not plain is not judged."""
+    return any(wrong for _, wrong in _weekday_judgements(text, years))
 
 
 def _near(t: datetime, times: list[time]) -> bool:
@@ -2113,6 +2248,356 @@ _SECOND_ACT_RE = re.compile(
     r"chats?|exchanges?)\b" + r"|\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?)\b",
     re.IGNORECASE,
 )
+# A clause with its own subject and past verb after "after" or "before" is another act:
+# 'at about 4:00 p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received ...',
+# '"You there?" at 9:05 a.m., about 17 minutes after SUBJECT-2 left the group' (fidelity
+# validation, v5 V025 and Android 13 D063). The subject is a pronoun, a name or a "the"
+# phrase: a pronoun, up to four capitalized words ("SUBJECT-2", "the SECOND PHONE", "Mary
+# Lee"), or "the" and one word ("the call ended"), so 'after the meeting PETROV wrote'
+# is one act; the verb any past form ending in -ed or a common irregular one. "the day after
+# the RAID PETROV sent" dates the act; it names no other one. "Shortly after the RAID PETROV
+# wrote" and "after Mass PETROV wrote" read the main clause's subject and verb as the clause's,
+# so a match is a second act only where `_after_clause_act` finds its clause apart from the
+# main one (Claude review on #303).
+_AFTER_CLAUSE_RE = re.compile(
+    r"\b(?:after|before)\s+"
+    r"(?:(?:he|she|they|we|I|you|it)|(?:the\s+)?(?-i:[A-Z][\w'\u2019-]*)"
+    r"(?:\s+(?-i:[A-Z][\w'\u2019-]*)){0,3}|the\s+[\w-]+)"
+    r"\s+(?:had\s+)?(?:[a-z]+ed|left|sent|got|made|took|"
+    r"came|went|spoke|wrote|told|said|saw|met|ran|rang|gave|found|heard|paid|sold|bought|"
+    r"brought|drove|rode|hung\s+up|shut|put|set|read|deleted|lost|kept|began|broke|"
+    r"threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
+    re.IGNORECASE,
+)
+
+
+def _after_clause_act(flat_claim: str, bare: str, m: re.Match[str]) -> bool:
+    """Whether an "after/before X verbed" match (`_AFTER_CLAUSE_RE`) is a clause of its own:
+    it trails an act verb the claim already wrote ('wrote "You there?" at 9:05 a.m., about 17
+    minutes after SUBJECT-2 left the group', Android 13 D063), or a comma ends it before any
+    quote or clock time (', after SUBJECT-2 requested a ride, the SECOND PHONE received',
+    v5 V025). Otherwise the matched subject and verb may be the main clause's ('Shortly after
+    the RAID PETROV wrote "ok"'), and the claim has one act (Claude review on #303)."""
+    if _SECOND_ACT_VERB_RE.search(bare, 0, m.start()):
+        return True
+    end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
+    if end is None:
+        return False
+    tail = slice(m.end(), end.end())
+    if _QUOTE_SPAN_RE.search(flat_claim[tail]) or _ANY_TIME_RE.search(bare[tail]):
+        return False
+    # the comma must open a main clause with its own act: "..., shortly after the RAID PETROV
+    # called REYES, his brother." sets off an appositive, not a clause (Claude review on #303)
+    main = _MAIN_AFTER_COMMA_RE.match(bare, end.end())
+    rest = bare[end.end() : end.end() + (len(main.group()) if main else 0)]
+    return bool(_SECOND_ACT_VERB_RE.search(rest) or _REPLY_VERB_RE.search(rest))
+
+
+# The words an after-clause runs to (`_after_clause_act`), and the clause after its comma.
+_AFTER_CLAUSE_END_RE = re.compile(r"[^,;:.!?]*,")
+_MAIN_AFTER_COMMA_RE = re.compile(r"[^,;:!?]*?(?=[,;:!?]|\.(?:\s|$)|$)")
+
+
+# A clause opener, for a quote inside the clause (`_in_after_clause`): the opener word alone,
+# whatever subject and verb follow ("after PETROV quickly texted", "after PETROV's brother
+# texted", "by the time PETROV texted"), but not one a clock time follows ("after about 9:10
+# p.m."). The gap from it to the quote breaks only at punctuation, never at "and" or "but"
+# ("after PETROV and his brother texted"; Claude duet on 670177c and b59223d).
+_QUOTE_CLAUSE_OPENER_RE = re.compile(
+    r"\b(?:after|before|until|till|since|because|while|whilst|as|once|when|whenever|although"
+    r"|though|unless|whereas|upon|by\s+the\s+time|the\s+(?:moment|minute|instant)|prior\s+to)\b"
+    r"(?!\s+(?:(?:about|approximately|around|roughly|nearly|just|shortly)\s+)?"
+    r"(?:\d{1,2}(?::\d{2}|\s*[ap]\.?\s?m\b)|\d{3,4}\s*(?:hours|hrs)\b|midnight\b|noon\b))",
+    re.IGNORECASE,
+)
+_GAP_MARK_RE = re.compile(r"[,;!?]|(?<!\d):(?!\d)|(?<!\b[ap])(?<!\b[ap]\.m)\.")
+_INTRO_PUNCT_RE = re.compile(r"[\s,:;]*$")
+_ED_WORD_RE = re.compile(r"\b[a-z]+ed\b", re.IGNORECASE)
+# a word a period may abbreviate: a capitalized word of up to four letters ("Mr", "Dr", "St",
+# "Capt") or dotted letters ("U.S"); a real sentence end after one is not read (safe side)
+_ABBREVIATION_END_RE = re.compile(r"(?<![\w.])(?:[A-Z][A-Za-z]{0,3}|(?:[A-Za-z]\.)+[A-Za-z])$")
+# the words right before a clause opener that only say how long before or after ("the day
+# after", "two hours before", "shortly after"); they are set aside before the lead is read
+_TIME_ONLY_LEAD_RE = re.compile(
+    r"(?<![\w-])(?:(?:the|a|an|one|two|three|four|five|six|several|a\s+few|few|\d+)\s+)?"
+    r"(?:(?:day|night|morning|afternoon|evening|week|month|year|second|minute|hour|moment)s?"
+    r"|shortly|soon|right|just|immediately|long)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _gap_ended(
+    bare: str,
+    opener: re.Match[str],
+    quote_start: int,
+    names: Collection[str],
+    range_words: str,
+) -> bool:
+    """Whether punctuation between a clause opener (ending at `start`) and a quote really ends
+    the clause, failing closed (Claude duet on 9f5f159, #303). The punctuation that introduces
+    the quote ('texted REYES: "..."', 'wrote, "..."') never does. A comma, semicolon, colon or
+    period does only when the words from it to the quote are the plain main-clause shape and
+    no main clause stands before the opener (the sentence's words before it are none, or only
+    `_plain_opener_lead`'s): 'At 9:10 p.m., after REYES called him, PETROV wrote "ok"' ends
+    it; an appositive ('after PETROV, his brother, texted'), a title ('after the retired Mr.
+    PETROV texted') and a mark inside a trailing clause ('went offline since, earlier, PETROV
+    wrote') do not (validation overseer run 11 on f203764). A period also needs a verb before it,
+    so "Mr." and "Dr." never end it. A "!" or "?" never ends it ("(angry!)", "Yahoo!"), nor
+    does a mark that ends a sentence (`_ends_sentence`: the quote then stands in a new sentence,
+    which keeps only a time of its own) or a mark after a clock time of the range inside the
+    clause, that clause's act's time (Claude duet on 921f953 and d0fc27f). An opener that
+    begins its sentence with no verb before the first comma is a
+    phrase, not a clause ("After the meeting, at 9:10 p.m., PETROV wrote", "Before long,
+    ..."), so that comma ends it, when a clock time of the
+    range follows it before the quote: the time is then the main clause's."""
+    start = opener.end()
+    end = start + _INTRO_PUNCT_RE.search(bare[start:quote_start]).start()
+    first = True
+    starts = [e.end() for e in _SENTENCE_END_RE.finditer(bare, 0, opener.start())]
+    lead = bare[starts[-1] if starts else 0 : opener.start()]
+    # no main clause stands before the opener (validation overseer run 11 on f203764)
+    if (how_long := _TIME_ONLY_LEAD_RE.search(lead)) is not None:
+        lead = lead[: how_long.start()]  # "the day after", "two hours before"
+    lead_ok = not lead.strip() or _plain_opener_lead(lead, range_words)
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+    for k in _GAP_MARK_RE.finditer(bare, start, end):
+        mark = k.group()
+        if mark in "!?" or (mark in ".;" and _ends_sentence(bare, k)):
+            # "(angry!)", "Yahoo!": inside the clause. A mark that ends a sentence leaves the
+            # quote in a new one, which `_clock_time_of_another_act` times by its own words
+            # alone; the opener's lead never times it (Claude duet on d0fc27f).
+            continue
+        if _range_time_after(bare, start, range_words, k.start()):
+            continue  # the range's time stands inside the clause: its act's, never the quote's
+        if mark == "." and (
+            _ABBREVIATION_END_RE.search(bare, 0, k.start())
+            or not (
+                _SECOND_ACT_VERB_RE.search(seg := bare[start : k.start()])
+                or _SEND_SAY_WORD_RE.search(seg)
+                or _ED_WORD_RE.search(seg)
+            )
+        ):
+            continue  # "Mr.", "St.", "U.S.", "J.", or a period before the clause's verb
+        if (
+            first
+            and mark == ","
+            and _starts_sentence(bare, opener.start())
+            and _range_time_after(bare, k.end(), range_words, end)
+        ):
+            seg = bare[start : k.start()]
+            if not (
+                _SECOND_ACT_VERB_RE.search(seg)
+                or _SEND_SAY_WORD_RE.search(seg)
+                or _ED_WORD_RE.search(seg)
+            ):
+                return True
+        if mark in ",;:":
+            first = False
+        if not lead_ok:
+            continue
+        rest = bare[k.end() : end]
+        r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+        if r and (found := re.search(re.escape(r), rest, re.IGNORECASE)) is not None:
+            rest = rest[: found.start()] + " " + rest[found.end() :]
+        unnamed = rest
+        for n in written:
+            unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+        if (
+            _plain_main_clause_re(written).fullmatch(rest)
+            and not _MAIN_TIME_WORD_RE.search(rest)
+            and not re.search(r"\d", unnamed)
+        ):
+            return True
+    return False
+
+
+def _ends_sentence(bare: str, mark: re.Match[str]) -> bool:
+    """Whether a mark ends a sentence: a ";", or a ".", "!" or "?" `_SENTENCE_END_RE` reads as
+    one. "Mr." before a name counts, failing closed: it never joins two sentences' words."""
+    return mark.group() == ";" or bool(_SENTENCE_END_RE.match(bare, mark.start()))
+
+
+def _quote_sentence(bare: str, span: tuple[int, int]) -> tuple[int, int]:
+    """The quote's own sentence: from the last sentence end (`_SENTENCE_END_RE`, or a ";")
+    before the quote to the next one after it, or the text's ends."""
+    ends = [*_SENTENCE_END_RE.finditer(bare), *re.finditer(";", bare)]
+    start = max((e.end() for e in ends if e.end() <= span[0]), default=0)
+    stop = min((e.start() for e in ends if e.start() >= span[1]), default=len(bare))
+    return start, stop
+
+
+# A joint in a sentence: where a clause before the quote may end (validation overseer family
+# GS, 12-20, #303). A phone number's "(919)" and an e-mail's dot are none.
+_TIME_ACT_JOINT_RE = re.compile(
+    r"[,;:\[\]\u2014\u2013]|\((?!\d{3}\))|(?<!\(\d{3})\)|\s-\s|\.(?=\s|[A-Z])"
+    r"|\b(?i:and|but)\b"
+)
+# A verb of a timed act: any past form in -ed or a common irregular one ("went offline",
+# "arrived", "left", "was arrested"), as `_AFTER_CLAUSE_RE` reads them
+_TIMED_ACT_VERB_RE = re.compile(
+    r"\b(?:[a-z]+ed|left|got|made|took|came|went|spoke|saw|met|ran|rang|gave|found|heard|paid"
+    r"|sold|bought|brought|drove|rode|hung\s+up|shut|put|set|deleted|lost|kept|began|broke"
+    r"|threw|stole|hid|fled|sat|stood|woke|slept|ate|drank)\b",
+    re.IGNORECASE,
+)
+# The words around a time that change nothing: a zone, "local time", a weekday
+_TIME_FRAME_WORD_RE = re.compile(
+    rf"\b(?:[ECMP][SD]?T|UTC|GMT|(?:eastern|central|mountain|pacific)"
+    rf"(?:\s+(?:standard|daylight))?(?:\s+time)?|local\s+time|{_WD_RE})\b",
+    re.IGNORECASE,
+)
+
+
+def _time_has_its_own_act(
+    flat: str,
+    bare: str,
+    start: int,
+    span: tuple[int, int],
+    range_words: str,
+    names: Collection[str] = (),
+) -> bool:
+    """Whether, in the quote's own sentence, the range's clock time already has an act before
+    the quote: words with a verb of a timed act stand between the time and a joint (`,`, `;`,
+    `:`, a bracket, a dash, a full stop, "and", "but") before the quote ('At 4:00 p.m. the
+    SECOND PHONE went offline, PETROV having texted REYES "sure"', '... went offline and PETROV
+    had earlier texted', '... went offline (PETROV texted', '... went offline.PETROV texted';
+    validation overseer family GS on 28d245b, #303). Not such words: lead words, dates, zones
+    and weekdays; a clause an opener begins ("after REYES called him", read by
+    `_in_after_clause`); words with a send or say word (the quote's own act); and a participle
+    before an "as" that names a quote ('the account displayed as "Ay Bee," user ID 12, wrote'),
+    which names an account, not an act. The plain main-clause shape keeps the time."""
+    if _plain_before_quote(bare, span[0], range_words, names):
+        return False
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    intro = start + _INTRO_PUNCT_RE.search(bare[start : span[0]]).start()
+    quotes = {q.start() for q in _QUOTE_SPAN_RE.finditer(flat)}
+
+    def blank(m: re.Match[str]) -> str:
+        return " " * len(m.group())
+
+    for t in _ANY_TIME_RE.finditer(bare, start, intro):
+        if _range_time_key(t.group()) not in want:
+            continue
+        seg = _LEAD_DATE_RE.sub(blank, bare[t.end() : intro])
+        seg = _TIME_FRAME_WORD_RE.sub(blank, _ANY_TIME_RE.sub(blank, seg))
+        # a participle before an "as" that names a quote names an account, never an act
+        for a in re.finditer(r"(?i)\b[a-z]+ed\s+as\b", seg):
+            after = t.end() + a.end()
+            if after + len(flat[after:]) - len(flat[after:].lstrip()) in quotes:
+                seg = seg[: a.start()] + " " * (a.end() - a.start()) + seg[a.end() :]
+        for j in _TIME_ACT_JOINT_RE.finditer(seg):
+            words = seg[: j.start()].replace(",", " ").strip()
+            lead = _LEAD_REST_RE.match(words)
+            words = words[lead.end() if lead else 0 :]
+            if (
+                words
+                and not _QUOTE_CLAUSE_OPENER_RE.match(words)
+                and not _SEND_SAY_WORD_RE.search(words)
+                and (_SECOND_ACT_VERB_RE.search(words) or _TIMED_ACT_VERB_RE.search(words))
+            ):
+                return True
+    return False
+
+
+def _starts_sentence(bare: str, at: int) -> bool:
+    """Whether only space or opening marks stand between `at` and its sentence's start."""
+    before = bare[:at].rstrip(" \t\n\"'\u201c\u2018(")
+    return not before or before[-1] in ".!?"
+
+
+def _in_after_clause(
+    flat_claim: str,
+    span: tuple[int, int],
+    range_words: str = "",
+    names: Collection[str] = (),
+) -> bool:
+    """Whether a quote sits inside a clause a `_QUOTE_CLAUSE_OPENER_RE` word opens ("after",
+    "because", "by the time", ...), whatever subject and verb follow it: the quoted message is
+    then the clause's act, never the main clause's time. One fail-closed rule for every
+    position of the clause (Claude review round 2 and Claude duet on adb47f3, 670177c and
+    b59223d on #303). A quote whose opening mark follows such an opener, with no punctuation
+    break between them (`_OPENER_GAP_BREAK_RE`; "and" does not break), is the clause's act
+    when a comma closes the clause past the quote ('At 4:00 p.m., after REYES wrote "where
+    are you", PETROV wrote "here"'), or when words other than the range's own, clock times and
+    dates follow the quote to the sentence's end ('after PETROV texted REYES "..." he went
+    offline'). Otherwise it is the clause's act unless (a) a clock time of the range stands
+    after the quote's closing mark in the same clause ('Two days after the RAID PETROV wrote
+    "ok" at 9:10 p.m.'), or (b) the words from the sentence's start to the opener are only the
+    range's own words, one plain date and lead words (`_plain_opener_lead`: 'At 9:10 p.m.
+    after Mass PETROV wrote "ok"'). A main clause before the opener ('the SECOND PHONE went
+    offline two hours after PETROV texted REYES "..."') leaves the quote the clause's act."""
+    bare = _unquoted(flat_claim)
+    quotes = {q.start() for q in _QUOTE_SPAN_RE.finditer(flat_claim)} - {span[0]}
+    for m in _QUOTE_CLAUSE_OPENER_RE.finditer(bare):
+        if m.end() > span[0] or _gap_ended(bare, m, span[0], names, range_words):
+            continue
+        after = m.end() + len(flat_claim[m.end() :]) - len(flat_claim[m.end() :].lstrip())
+        if m.group().casefold() == "as" and after in quotes:
+            continue  # 'displayed as "Josh Hickman,"': this "as" names a quote, opens no clause
+        end = _AFTER_CLAUSE_END_RE.match(bare, m.end())
+        if end is not None and span[1] <= end.end():
+            return True
+        stop = _SENTENCE_END_RE.search(bare, span[1])
+        if _words_past_the_time(flat_claim[span[1] : stop.start() if stop else None],
+                                range_words):  # fmt: skip
+            return True
+        if _range_time_after(bare, span[1], range_words):
+            continue
+        starts = [e.end() for e in _SENTENCE_END_RE.finditer(bare, 0, m.start())]
+        if _plain_opener_lead(bare[starts[-1] if starts else 0 : m.start()], range_words):
+            continue
+        return True
+    return False
+
+
+def _range_time_key(t: str) -> str:
+    return re.sub(r"[\s.]", "", t).casefold()
+
+
+def _plain_opener_lead(lead: str, range_words: str) -> bool:
+    """`_plain_lead`, or the same with the range's clock time standing for its words ("At 9:10
+    p.m." for "at approximately 9:10 p.m."): only the range's own times, one plain date and
+    lead words, and no other clock time."""
+    if _plain_lead(lead, range_words):
+        return True
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    times = list(_ANY_TIME_RE.finditer(lead))
+    if not times or any(_range_time_key(t.group()) not in want for t in times):
+        return False
+    rest, dates = _LEAD_DATE_RE.subn(" ", _ANY_TIME_RE.sub(" ", lead))
+    return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
+
+
+def _range_time_after(bare: str, at: int, range_words: str, stop: int | None = None) -> bool:
+    """Whether a clock time of the range stands after `at`, before the clause's next break
+    (or before `stop`, when given)."""
+    if stop is None:
+        brk = _CLAUSE_END_RE.search(bare, at)
+        stop = brk.start() if brk else None
+    tail = bare[at:stop]
+    want = {
+        _range_time_key(t.group())
+        for t in _ANY_TIME_RE.finditer(_unquoted(_flat(_nfc(range_words))))
+    }
+    return any(_range_time_key(t.group()) in want for t in _ANY_TIME_RE.finditer(tail))
+
+
+def _words_past_the_time(tail: str, range_words: str) -> bool:
+    """Whether the words after a quote hold more than the range's own words, clock times,
+    dates, "at", "on", "about", "around", "approximately" or "roughly", and punctuation."""
+    r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+    if r and (found := re.search(re.escape(r), tail, re.IGNORECASE)) is not None:
+        tail = tail[: found.start()] + " " + tail[found.end() :]
+    tail = _LEAD_DATE_RE.sub(" ", _ANY_TIME_RE.sub(" ", tail))
+    return not _LEAD_REST_RE.fullmatch(re.sub(r"[.!?\u2026\"'\u201d\u2019)\]]", " ", tail))
+
+
 # A clause that opens with "After", "Following", "Upon", "Before" or "Prior to", before any
 # clock time in the claim, times the act it names, unless the words are a bare time ("After 9:10
 # p.m., ..."): 'After a conversation with REYES at about 9:10 p.m., PETROV wrote "..."', 'On
@@ -2343,6 +2828,9 @@ def _second_act_at(flat_claim: str) -> int | None:
         )
     ][:1]
     at += [
+        m.start() for m in _AFTER_CLAUSE_RE.finditer(bare) if _after_clause_act(flat_claim, bare, m)
+    ][:1]
+    at += [
         m.start()
         for m in _LEADING_ACT_RE.finditer(bare)
         if (first_time is None or m.start() < first_time.start())
@@ -2382,16 +2870,84 @@ _SAME_TIME_RE = re.compile(
 
 
 # Where a clause ends after a quote: a clock time past it belongs to the next clause.
-_CLAUSE_END_RE = re.compile(r"[,;.:]|\band\b|\bbut\b", re.IGNORECASE)
+# The colon of "9:05" and the dots of "a.m." and "p.m." end no clause ('wrote "You there?" at
+# 9:05 a.m. on ...'; fidelity validation, Android 13 D063).
+# A dot is part of "a.m." only where an "m" follows the letter: "Phone A." and "Exhibit A."
+# end their clause (Claude duet on 4f5c8a9). The period after "a.m." or "p.m." ends the clause
+# too, unless the same time phrase goes on right after it: a date or weekday ("on March 3",
+# "March 3", "Monday"), a zone ("EDT", "(ET)", "Eastern"), "in the evening" or "that night".
+# Anything else after it (a capital, a lowercase word, a dash, a bracket, a bare time, a line
+# break) starts the next clause ('wrote "ok" at 9:00 p.m. at 9:10 p.m. on March 3, 2026
+# REYES called him'; Claude review and Claude duet on #303).
+_AM_PM_GOES_ON = (
+    r"\s*(?:\(\s*)?(?:(?-i:on\b|in\s+the\s+(?:morning|afternoon|evening|night)\b|"
+    r"that\s+(?:day|night|morning|afternoon|evening)\b|local\b)|"
+    r"(?:eastern|central|mountain|pacific|atlantic)\b|[ecmp][sd]?t\b|utc\b|gmt\b|"
+    r"(?:january|february|march|april|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|may(?=\s+\d)|"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)"
+)
+_CLAUSE_END_RE = re.compile(
+    r"[,;]|(?<!\d):(?!\d)|(?!(?<=\b[ap])\.m\b)(?<!\b[ap]\.m)\.|"
+    rf"(?<=\b[ap]\.m\.)(?!{_AM_PM_GOES_ON})|"
+    r"\band\b|\bbut\b",
+    re.IGNORECASE,
+)
 
 
-def _times_in_first_clause(bare: str, quote_end: int, at: int) -> bool:
+_TIME_AS_MODIFIER_RE = re.compile(
+    r"(?:\b(?:the|a|an|this|that|these|those|his|her|their|its|my|your|our)|['\u2019]s?)\s+"
+    r"(?:(?:about|approximately|roughly|around)\s+)?$",
+    re.IGNORECASE,
+)
+
+
+_RANGE_JOIN_RE = re.compile(r"\s*(?:-|\u2013|\u2014|to|until|till|through|thru)\s*", re.IGNORECASE)
+_RANGE_AND_RE = re.compile(r"\s*and\s*", re.IGNORECASE)
+_BETWEEN_BEFORE_RE = re.compile(r"\bbetween\s+(?:about\s+|approximately\s+)?$", re.IGNORECASE)
+
+
+def _one_range(bare: str, first: re.Match[str], second: re.Match[str]) -> bool:
+    """Whether two clock times are the ends of one range: joined by a dash, "to", "until" or
+    "through", or by "and" after "between"."""
+    gap = bare[first.end() : second.start()]
+    if _RANGE_JOIN_RE.fullmatch(gap):
+        return True
+    return bool(_RANGE_AND_RE.fullmatch(gap)) and bool(
+        _BETWEEN_BEFORE_RE.search(bare, 0, first.start())
+    )
+
+
+def _times_in_first_clause(bare: str, quote_end: int, at: int, quote_start: int = -1) -> bool:
     """Whether every clock time comes before the second act and before the end of the quoted
     message's own clause: 'REYES wrote "..." and, at 9:04 p.m., PETROV called her' times the
     call, not the quote."""
     rest = _CLAUSE_END_RE.search(bare, quote_end, at)
     cut = rest.start() if rest is not None else at
     times = list(_ANY_TIME_RE.finditer(bare))
+    # a time a determiner or a possessive opens names another record ('wrote "ok" to the 9:10
+    # p.m. message PETROV sent', 'an hour before the 9:10 p.m. call'): the clause ends there
+    # (Claude review on #303)
+    for t in times:
+        if quote_end <= t.start() < cut and _TIME_AS_MODIFIER_RE.search(bare, 0, t.start()):
+            cut = t.start()
+            break
+    # a second clock time after the quote, in the clause, belongs to another act unless the
+    # two are one range ("from 9:00 to 9:10 p.m.", "between 9:00 and 9:10 p.m.", "9:00-9:10")
+    # ('wrote "ok" at 9:00 p.m. on March 3 at 11:40 p.m. REYES called him'; Claude duet on
+    # 2db35a0, #303)
+    after = [t for t in times if quote_end <= t.start() < cut]
+    # so does one after the quote beside one before it in the same clause ('at 9:00 p.m.
+    # PETROV wrote "ok" at 11:40 p.m. REYES called him'; Grok round 3 note, Claude duet on
+    # 576ccc8, #303)
+    # ("p.m. PETROV": the dot after p.m. before a name is read as one clause, safe side)
+    before = [t for t in times if t.end() <= quote_start]
+    if after and before and _CLAUSE_END_RE.search(bare, before[-1].end() + 1, quote_start) is None:
+        after = [before[-1], *after]
+    for first, second in pairwise(after):
+        if not _one_range(bare, first, second):
+            cut = second.start()
+            break
     return all(m.end() <= at for m in times) and all(
         m.end() <= cut or m.start() < quote_end for m in times
     )
@@ -2418,7 +2974,9 @@ def _quote_span(flat_claim: str, quote: str) -> tuple[int, int] | None:
     return spans[0] if len(spans) == 1 else None
 
 
-def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "") -> bool:
+def _clock_time_of_another_act(
+    claim_text: str, range_words: str, quote: str = "", names: Collection[str] = ()
+) -> bool:
     """Whether a clock-time range may belong to another act than the records it would time.
     A range of whole days is not refused here: a day dates both acts. Refused: a quoted
     message an answer answered (`_ANSWERED_QUOTE_RE`); and in a claim of two acts
@@ -2426,26 +2984,227 @@ def _clock_time_of_another_act(claim_text: str, range_words: str, quote: str = "
     the second act, with every clock time in its first clause ('At 9:10 p.m. PETROV wrote
     "...", then went offline'). A row with no quote is refused, since code cannot tell which
     act it times. The act after the first gets no range of its own: "after which" sets no end,
-    so any end code chose could fail a true claim (Claude review on #283 and #285)."""
+    so any end code chose could fail a true claim (Claude review on #283 and #285). `names`
+    are the names the case's records give, as the claim writes them (`_main_clause_quote`)."""
     if not _ANY_TIME_RE.search(_unquoted(_flat(_nfc(range_words)))):
         return False
     flat = _flat(_nfc(claim_text))
     bare = _unquoted(flat)
     if _answers_a_quote(flat):
         return True
+    if quote.strip() and (span := _quote_span(flat, quote)) is not None:
+        # A quoted row keeps a clock time only when that time stands in the quote's own
+        # sentence: another sentence's time is another act's ('At 4:00 p.m., after REYES left
+        # the group! PETROV texted "..."', Claude duet on d0fc27f).
+        start, stop = _quote_sentence(bare, span)
+        if not _range_time_after(bare, start, range_words, stop):
+            return True
+        if _time_has_its_own_act(flat, bare, start, span, range_words, names):
+            return True
+    if (
+        quote.strip()
+        and (span := _quote_span(flat, quote)) is not None
+        and _in_after_clause(flat, span, range_words, names)
+    ):
+        return True
+    if (
+        quote.strip()
+        and (span := _quote_span(flat, quote)) is not None
+        and _second_act_at(flat) is None
+        and not _SEND_SAY_WORD_RE.search(_quote_clause(bare, span[0]))
+        and not _PASSIVE_SEND_AFTER_RE.match(bare, span[1])
+    ):
+        # In a claim of one act, a quote keeps a clock time only when a send or say word governs
+        # it: one from a closed list in the quote's own clause before it ("SUBJECT-1 wrote on
+        # Skype, "..."", "a text message reading, "...""), or the quote directly followed by
+        # "was sent", "was received" or "was written" ("SUBJECT-1's WhatsApp message "..." was
+        # sent at"). "after his "sure"", "called REYES about "sure"", "despite "sure"" and
+        # "did not write "ok"" time no act of that quote (validation overseer probes runs 5 and
+        # 6 on ac8595b and 6f81660, #303).
+        return True
     at = _second_act_at(flat)
     if at is None:
         return False
     if quote.strip():
         span = _quote_span(flat, quote)
+        if span is not None and _main_clause_quote(flat, span, names, range_words):
+            return False
         return not (
-            span is not None and span[1] <= at and _times_in_first_clause(bare, span[1], at)
+            span is not None
+            and span[1] <= at
+            and _times_in_first_clause(bare, span[1], at, span[0])
+            and _plain_before_quote(bare, span[0], range_words, names)
         )
     # A row with no quote (a call, an event, or a message the model gave no quote for) could be
     # either act's: code cannot tell which act it times, so it keeps no time in a claim of two
     # acts (Claude review rounds 8 to 15 on #283 and #285: each narrower rule left a wording
     # where a later call, picture or message got the first act's minute).
     return True
+
+
+# An act clause set off by commas after the clock time, before the main clause: 'at about 4:00
+# p.m., after SUBJECT-2 requested a ride, the SECOND PHONE received the text "..."' (v5 V025).
+# The time is the main clause's; the clause's own act has none.
+_EMBEDDED_ACT_CLAUSE_RE = re.compile(
+    r",\s*(?P<w>after|before)\s+[^,;:.!?\"\u201c\u201d]*,", re.IGNORECASE
+)
+
+
+# Before a set-off act clause: a plain date ("July 22, 2024", "Monday, March 3", "3/7/2026")
+# beside the range's own words, and lead words that change nothing ("On", "at", "about").
+_LEAD_DATE_RE = re.compile(
+    rf"(?:\b(?:{_WD_RE}),?\s+)?\b(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:)"
+    r"(?:,?\s+\d{4})?|\b\d{1,2}/\d{1,2}/\d{4}\b",
+    re.IGNORECASE,
+)
+_LEAD_REST_RE = re.compile(
+    r"[\s,]*(?:(?:on|at|about|around|approximately|roughly)\b[\s,]*)*", re.IGNORECASE
+)
+
+
+def _plain_lead(lead: str, range_words: str) -> bool:
+    """Whether the words before a set-off act clause are the range's own words, as written,
+    and a plain date, with only "on", "at", "about", "around", "approximately" or "roughly"
+    and commas beside them. Any other word ("Before", "Not", "An hour after", another act)
+    may move the time off the quote's act."""
+    r = _unquoted(_flat(_nfc(range_words))).strip().rstrip(",")
+    if not r:
+        return False
+    found = re.search(re.escape(r), lead, re.IGNORECASE)  # in the lead itself, never casefolded
+    if found is None:
+        return False
+    rest = lead[: found.start()] + " " + lead[found.end() :]
+    # one date at most: two ("on March 3, 2026, March 9, 2026") may give the range two days
+    # (overseer probe run 4 on adb47f3)
+    rest, dates = _LEAD_DATE_RE.subn(" ", rest)
+    return dates <= 1 and bool(_LEAD_REST_RE.fullmatch(rest))
+
+
+# A send or say word that governs a quote in a claim of one act (`_clock_time_of_another_act`),
+# and the passive shape right after the quote ("... "..." to SUBJECT-2 was sent at")
+_SEND_SAY_WORD_RE = re.compile(
+    r"\b(?:wrote|sent|texted|messaged|received|replied|responded|answered|told|asked|said"
+    r"|stated|reacted|stating|asking|saying|writing|sending|writes|sends"
+    r"|texts|messages|replies|replying|responds|responding|answers|answering|says|states|asks"
+    r"|tells|telling|reacts|reacting|receives|receiving|texting|messaging)\b"
+    # "read" is a say word only right after a message noun, or its "to/from X" ("a text
+    # message reading", "an iMessage to SUBJECT-4 reading"): after a person or "was" it is a
+    # read receipt, an act after the sending (overseer probe run 7 on 0b88c3d)
+    r"|\b(?:text|message|sms|imessage|e-?mail|dm|note|post|reply)s?"
+    r"(?:\s+(?:to|from)\s+[^,;:.\"\u201c]{1,40}?)?,?\s+(?:read|reads|reading)\b",
+    re.IGNORECASE,
+)
+_PASSIVE_SEND_AFTER_RE = re.compile(
+    r"(?:\s+to\s+[\w-]+)?,?\s+(?:was|were)\s+(?:sent|received|written)\b", re.IGNORECASE
+)
+
+
+_SUBORDINATE_LEAD_RE = re.compile(
+    r"\s*(?:after|before|despite|with|without|since|because|once|while|although|though|about"
+    r"|regarding|in|on|upon|following|until|till|unless|if|when|as|for|over|past)\b",
+    re.IGNORECASE,
+)
+
+
+def _quote_clause(bare: str, quote_start: int) -> str:
+    """The words of the quote's own clause before its opening mark, punctuation right before
+    the quote aside: from the last clause break other than a comma (`_CLAUSE_END_RE`), so an
+    appositive ("wrote to REYES, his brother, "..."") stays in the clause. A comma-set phrase
+    a subordinating word or preposition opens ("despite "..."", "with "..." in hand") is a
+    clause of its own."""
+    head = bare[:quote_start].rstrip(" ,:;\t\r\n")
+    breaks = [b for b in _CLAUSE_END_RE.finditer(head) if b.group() != ","]
+    clause = head[breaks[-1].end() :] if breaks else head
+    last = clause.rsplit(",", 1)[-1]
+    return last if _SUBORDINATE_LEAD_RE.match(last) else clause
+
+
+def _plain_before_quote(
+    bare: str, quote_start: int, range_words: str, names: Collection[str] = ()
+) -> bool:
+    """Whether the words from the sentence's start to the quote are the plain main-clause
+    shape (`_plain_main_clause_re`), after the range's own words, one plain date and lead
+    words ("on", "at", "about") are taken out: 'At 9:10 p.m. PETROV wrote "..."', 'SUBJECT-3
+    wrote "..." at 9:05 a.m.'. A joining word, a participle or a possessive before the quote
+    ('having received "..."', 'because REYES had written "..."', 'after REYES's "..."') may
+    make the quote another act's, so the time is not kept (validation overseer probe run 5 on
+    ac8595b, #303)."""
+    start = 0
+    for end in _SENTENCE_END_RE.finditer(bare, 0, quote_start):
+        start = end.end()
+    words = bare[start:quote_start]
+    r = _unquoted(_flat(_nfc(range_words))).strip().strip(",")
+    if r and (found := re.search(re.escape(r), words, re.IGNORECASE)) is not None:
+        words = words[: found.start()] + " " + words[found.end() :]
+    words, dates = _LEAD_DATE_RE.subn(" ", words)
+    lead = _LEAD_REST_RE.match(words)
+    main = words[lead.end() if lead else 0 :]
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+    unnamed = main
+    for n in written:
+        unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+    return (
+        dates <= 1
+        and bool(_plain_main_clause_re(written).fullmatch(main))
+        and not _MAIN_TIME_WORD_RE.search(main)
+        and not re.search(r"\d", unnamed)
+    )
+
+
+def _main_clause_quote(
+    flat_claim: str, span: tuple[int, int], names: Collection[str] = (), range_words: str = ""
+) -> bool:
+    """True when the claim's only second act is one comma-set "after/before X verbed" clause
+    that comes after every clock time, and the quoted row's quote is in the main clause after
+    it, with no other second act: blanking that clause leaves a claim of one act. A row with
+    no quote is still refused, since it may time the clause's act (fidelity validation on
+    v5 V025)."""
+    bare = _unquoted(flat_claim)
+    clauses = [
+        m
+        for m in _EMBEDDED_ACT_CLAUSE_RE.finditer(bare)
+        if (a := _AFTER_CLAUSE_RE.match(bare, m.start("w"))) is not None
+        and _after_clause_act(flat_claim, bare, a)
+    ]
+    if len(clauses) != 1:
+        return False
+    c = clauses[0]
+    times = list(_ANY_TIME_RE.finditer(bare))
+    if not times or any(t.end() > c.start() for t in times) or span[0] < c.end():
+        return False
+    # Only a plain main clause keeps the leading time: a subject, one act verb, an optional
+    # recipient and message noun, the quote, then closing punctuation alone ("the SECOND
+    # PHONE received the text "..."", V025). Any other word may put the quote's own act at
+    # another time ("on the 21st", "eventually", "waited an hour and wrote"), so a list of
+    # words that rule a time out never closes it (Claude duet on e85a1b5 and 576ccc8, #303).
+    main = bare[c.end() : span[0]]
+    written = tuple(sorted({n for n in names if n.strip()}, key=lambda n: (-len(n), n)))
+
+    def dates_its_act(words: str) -> bool:
+        # The word refusal reads the words with the names in them (a name never hides a time
+        # word); only a digit inside a name ("SUBJECT-2") is not a time.
+        unnamed = words
+        for n in written:
+            unnamed = re.sub(rf"(?<![\w-]){re.escape(n)}(?![\w-])", " ", unnamed)
+        return bool(_MAIN_TIME_WORD_RE.search(words) or re.search(r"\d", unnamed))
+
+    # The whole sentence has one form (validation overseer probe run 3 on fa6cada, #303):
+    # before the set-off clause, the range's own words and a plain date alone ("Before 9:10
+    # p.m.", "An hour after 9:10 p.m." and "At 9:10 p.m. REYES logged off and" are refused);
+    # the set-off clause after its "after" or "before" holds no time word ("after REYES
+    # called him the next morning"); and the main clause is plain.
+    if (
+        not _plain_lead(bare[: c.start()], range_words)
+        or dates_its_act(bare[c.end("w") : c.end()])
+        or not _plain_main_clause_re(written).fullmatch(main)
+        or not _QUOTE_TAIL_RE.fullmatch(flat_claim[span[1] :])
+        or dates_its_act(main)
+    ):
+        return False
+    blanked = (
+        flat_claim[: c.start()] + "," + " " * (c.end() - c.start() - 1) + flat_claim[c.end() :]
+    )
+    return _second_act_at(blanked) is None
 
 
 def _answers_a_quote(flat_claim: str) -> bool:
@@ -2462,6 +3221,58 @@ def _answers_a_quote(flat_claim: str) -> bool:
 _REFERS_RE = re.compile(r"\b(?:refers|referred|referring|refer)\b", re.IGNORECASE)
 
 _DAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE}|noon|midnight|today|yesterday|tonight)\b", re.I)
+# A plain main clause after a comma-set act clause (`_main_clause_quote`), every slot closed
+# (validation overseer probes on 27fd5f0 and 1e841b3, #303): a subject, one send or receive
+# verb, then an optional recipient and message noun ("the text", "a WhatsApp message": a named
+# app only), up to the quote's opening mark. A subject or recipient is a pronoun, "the" and a
+# role noun, or a name the case's records give (`names`: a person the expert created or an
+# alias of theirs, a phone's name, as the claim writes it, with or without "the"). A word in
+# capitals the records do not give ("MONDAY PETROV wrote", "PETROV ALREADY wrote") is no name,
+# so it fails the shape whatever list it is on. The verb is a plain past form that times the
+# message's own sending or receipt: "forwarded", "drafted", "deleted" or "did not write" may
+# put the quote's message at another time.
+_MAIN_ROLE = r"(?:user|owner|phone|device|handset|caller|sender|recipient|subject|target|account)"
+_MAIN_SEND_VERB = r"(?:wrote|sent|texted|messaged|received|replied|responded|answered)"
+_MAIN_APP = (
+    r"(?-i:WhatsApp|Telegram|Signal|Viber|Messenger|iMessage|SMS|MMS|Snapchat|Instagram|Wickr"
+    r"|Kik|Teams|LINE|WeChat|Skype|Facebook|Discord|Slack)"
+)
+
+
+@functools.lru_cache(maxsize=256)
+def _plain_main_clause_re(names: tuple[str, ...]) -> re.Pattern[str]:
+    """The plain main clause's shape, its name slots holding only `names` (exact, as written)."""
+    name = (
+        r"(?:the\s+)?(?-i:" + "|".join(re.escape(n) for n in names) + r")(?![\w-])"
+        if names
+        else r"(?!)"
+    )
+    subject = rf"(?:{name}|he|she|they|i|we|you|the\s+{_MAIN_ROLE})"
+    recipient = rf"(?:(?:to|from)\s+)?(?:{name}|him|her|them|me|us|the\s+{_MAIN_ROLE})"
+    return re.compile(
+        rf"\s*{subject}\s+{_MAIN_SEND_VERB}"
+        rf"(?:\s+{recipient})?"
+        rf"(?:\s+(?:the|a|an)\s+(?:{_MAIN_APP}\s+)?(?:text|message|reply|sms|imessage|e-?mail"
+        r"|dm|note)s?)?"
+        rf"(?:\s+(?:to|from)\s+(?:{name}|him|her|them|the\s+{_MAIN_ROLE}))?"
+        r"\s*[,:]?\s*",
+        re.IGNORECASE,
+    )
+
+
+# Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,
+# part of day, number or time word may put the quote's act at another time (validation
+# overseer, 2026-12-20: shape and refusal together, so a miss in one is caught by the other)
+_MAIN_TIME_WORD_RE = re.compile(
+    rf"\b(?:{_WD_RE}|{_MONTH_RE}|today|tomorrow|tonight|yesterday|morning|afternoon|evening"
+    r"|night|noon|midnight|dawn|dusk|daybreak|sunrise|sunset|nightfall|overnight|later|earlier"
+    r"|eventually|soon|thereafter|afterwards?|subsequently|next|following|then|finally|ago"
+    r"|before|after|until|till|since|meanwhile|again|once|last|first|hours?|minutes?|days?"
+    r"|weeks?|months?|years?|weekend|holiday|christmas|eve|not|never|no)\b",
+    re.IGNORECASE,
+)
+# after the quote's closing mark: closing punctuation alone
+_QUOTE_TAIL_RE = re.compile(r"[\s.,;:!?\u2026\"'\u201d\u2019)\]]*")
 
 
 def _times_what_it_refers_to(text: str) -> bool:
@@ -2685,9 +3496,11 @@ _MORE_RELATIVE_DAY_RE = re.compile(
 )
 # a joining word, then at most a few filler words, right before a relative day: "or the
 # following day", "and again the day after", "as well as on the next day"
+# ("as well as throughout the following month": CodeRabbit on #289)
 _JOINED_BEFORE_RE = re.compile(
     r"(?:\bor|\band|&|\bplus|\bas\s+well\s+as|\balong\s+with|\btogether\s+with|\bnor|\bthen)"
-    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|to|from|or|even|the))*,?\s+$",
+    r"(?:,?\s+(?:again|also|then|on|in|during|until|through|throughout|over|across|within|for|"
+    r"all|to|from|or|even|the))*,?\s+$",
     re.IGNORECASE,
 )
 # a year written alone ("or 2027", "in 2027-2028"); digits inside a phone number written in
@@ -3146,7 +3959,7 @@ _EXCEPT_RE = re.compile(
 )
 
 
-_COUNT_NOUNS = r"(?:messages?|texts?|calls?|times|emails?|chats?)"
+_COUNT_NOUNS = r"(?:messages?|imessages?|texts?|calls?|times|emails?|chats?)"  # iMessages: #289
 _APPROX = ("about", "approximately", "around", "roughly", "nearly", "almost", "some", "over",
            "more than", "fewer than", "less than", "under")  # fmt: skip
 
@@ -4156,6 +4969,40 @@ _SECOND_LENGTH_LEAD_RE = re.compile(
     r"just|only|over|under|exactly|some)\s+$",
     re.IGNORECASE,
 )
+# A claim that its one call was answered (policy P1, Arsh, 2026-12-09: "answered means at
+# least 1 second"): the call's time row tests a length of one second to a day. Only the plain
+# forms: "answered a call", "picked up the incoming call", "a call that was answered". A claim
+# with a negation, a missed or declined call, more than one call word or a length of its own
+# is never read so.
+ANSWERED_S = (1, 86400)
+_ANSWERED_CALL_RE = re.compile(
+    r"\b(?:answered|picked\s+up)\s+(?:an?\s+|the\s+|(?:his|her|their)\s+)?(?:incoming\s+)?"
+    r"(?:(?:phone|telephone|cell(?:ular)?)\s+)?call\b(?!s)"
+    r"|\bcall\s+(?:that\s+|which\s+)?(?:was|got)\s+answered\b",
+    re.IGNORECASE,
+)
+_NOT_ANSWERED_RE = re.compile(
+    r"\b(?:not|never|no|without|unanswered|missed|declined|rejected|voicemails?|video|"
+    r"facetime)\b|n't\b",
+    re.IGNORECASE,
+)
+
+
+def answered_call(claim_text: str) -> bool:
+    """True when the claim says its one call was answered, in a plain form, with no length,
+    negation or second call (`_ANSWERED_CALL_RE`)."""
+    text = _unquoted(_nfc(claim_text))
+    return (
+        text == _nfc(claim_text)
+        and len(_ANSWERED_CALL_RE.findall(text)) == 1
+        and len(_CALL_WORD_RE.findall(text)) == 1
+        and not _NOT_ANSWERED_RE.search(text)
+        and not _SPOKEN_LENGTH_RE.search(text)
+        and not _DIGIT_LENGTH_RE.search(text)
+        and not _UNTESTED_LENGTH_RE.search(text)
+    )
+
+
 # A length written in digits: "90 seconds", "1 minute", "a 30-second call" (CodeRabbit and
 # Claude review on #279)
 _DIGIT_LENGTH_RE = re.compile(
@@ -4439,6 +5286,16 @@ _SIDE_LATER_RE = re.compile(
 # A phone's own messages app written by the word that names it (never "texted" or "a text"):
 # "on Telegram and SMS" names two apps (CodeRabbit on #265).
 _PHONE_APP_WORD_RE = re.compile(r"(?i)\b(?:sms|mms|rcs|i-?messages?)\b")
+# The kinds of a phone's own messages ("iMessage", "SMS") an import may store per message
+# (contracts and schema 0.10.0, message_services). On an app that holds several (WIDER_APPS), a
+# row for a claim that names only these reads the service itself, as a channel the checks
+# admit (core/audit/checks/_common.py, SERVICE_CHANNELS), when the case stores it there.
+_SERVICE_KINDS = frozenset({"imessage", "sms"})
+# The words of an absence on those services that are plain ("did not exchange any iMessages
+# with X"): the service's words, and "exchange", either way, as the absence check reads it.
+_SERVICE_ABSENCE_WORDS = frozenset(
+    "imessage imessages sms exchange exchanged exchanging exchanges".split()
+)
 
 
 def _named_in(noun: str, words: list[str]) -> bool:
@@ -4470,6 +5327,63 @@ _CALL_BEFORE_BACK_RE = re.compile(
 _UNTESTED_LENGTH_RE = re.compile(
     rf"\b(?:(?:{_SPOKEN_NUMBERS}|one|and|a|an|half|quarter|three-quarters?)[\s-]+(?:of\s+an?\s+)?)+"
     r"(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b",
+    re.IGNORECASE,
+)
+# A length's unit with no number before it ("spoke for hours", "for minutes and minutes", "an
+# hours-long call"), or "for days": a length no row tests, read as words no check reads. A bare
+# "second" ("DIAZ had it second") is an order no check reads too (validation overseer real-path
+# probe on 47377c6, #312; Supported on main as well).
+_BARE_UNIT_RE = re.compile(
+    r"\b(?:seconds?|minutes?|hours?|secs?|mins?|hrs?)\b|"
+    r"\b(?:for|over|lasted|lasting|lasts|took|spent)\s+"
+    r"(?:(?:many|several|some|a\s+few|few|long|endless|countless)\s+)?(?:days|weeks)\b",
+    re.IGNORECASE,
+)
+# A span word the window's own kept text does not hold ("until morning", "through the night",
+# "since noon"): how long the act went on, which no row reads, whatever follows it (validation
+# overseer real-path probe on 4ca3555, #312). Inside the kept window ("March 9 through March 12")
+# the word is blanked with the window before this is read.
+_SPAN_WORD_RE = re.compile(
+    r"(?<![\w'\u2019])(?:until|untill|till|til|['\u2019]til|through|thru|throughout|since)\b",
+    re.IGNORECASE,
+)
+# A weekday, a time zone or an app word the claim writes outside the kept window that no row
+# reads (validation overseer real-path probe on 162406d, #312: "..., a Friday", "... Pacific
+# time" and "a messaging app call" passed on a time row alone, on main too):
+# - a weekday is freed only where `weekday_mismatch` (`_weekday_judgements`) reports judging it
+#   against its date and finding it right, on the claim text `check_window` reads;
+# - a zone is freed only where `written_zone` reports applying it to a core window
+#   (`_zones_read`); "March 9, 2026 Pacific time" is read by none, so the range stays in the
+#   phone's zone and the zone is a word no check reads;
+# - beside a call row, an app word ("app", "messaging", "service") is read only by a row on an
+#   app (`tests` "app"): the call log is no app.
+_WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
+_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+# a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
+# held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
+_ZONE_LONE_WORD_RE = re.compile(
+    r"(?<![\w'\u2019-])(?:pacific|mountain|central|eastern|atlantic|alaska|alaskan|hawaii|"
+    r"hawaiian|standard|daylight|zones?|local|et|ct|mt|pt|est|edt|cst|cdt|mst|mdt|pst|pdt|"
+    r"utc|gmt|akst|akdt|hst)\b",
+    re.IGNORECASE,
+)
+# a lone region word that names the zone every core window was resolved in ("8:41 a.m.
+# Eastern" on a phone read in Eastern time) says nothing the rows do not already read
+_LONE_ZONE_TZ = {
+    "eastern": "America/New_York",
+    "et": "America/New_York",
+    "central": "America/Chicago",
+    "ct": "America/Chicago",
+    "mountain": "America/Denver",
+    "mt": "America/Denver",
+    "pacific": "America/Los_Angeles",
+    "pt": "America/Los_Angeles",
+    "utc": "UTC",
+    "gmt": "UTC",
+}
+_APP_WORD_RE = re.compile(
+    r"\b(?:apps?|applications?|messaging|messenger|platforms?|services?|voip|internet|online|"
+    r"wi-?fi|data)\b",
     re.IGNORECASE,
 )
 # "last" is never plain: "the last message", "PETROV last wrote" state that no later one
@@ -4709,6 +5623,395 @@ def connected_with_object(bare: str) -> bool:
     )
 
 
+# Words that say which way a call went: "the call from Item 1 to DIAZ was placed", "PETROV
+# called REYES", "an outgoing call". A time or length row on a call finds a call between the two
+# parties whichever side placed it, so beside a call row with no row that reads the direction
+# (`caller`) these words are a part no check reads, and the claim keeps the event an expert
+# carries (claim extraction X6, case03 R009: a call placed the other way passed). The call
+# words left plain then are the direction-free ones: "call", "spoke", "talked", "between",
+# "with" (validation overseer, 2026-12-15: a closed list of what may stand, not of what may not).
+_CALL_DIRECTION_WORDS = frozenset(
+    "to from placed place places placing made make makes making outgoing incoming called "
+    "calling phoned phoning dialed dialled rang contacted contacting answered".split()
+)
+# A side's own call ("ORLOV's call", "his call at 9:10 p.m.", "ORLOV's 9:05 p.m. phone call",
+# up to five words of any kind between, none of them "call") or a call "by" a side says who
+# placed it as well, and so does "whose call" ("ORLOV, whose call"; Claude duet on 628ede1);
+# "their call" (both sides') and the phone's call log do not.
+# A possessive is any "'s" or bare "'" (REYES' call) but a contraction (there's, it's), and
+# one that ends its clause ("the call was REYES's"), or any possessive a punctuation mark or
+# the end follows, wherever it stands ("A 9:05 p.m. call, ORLOV's, with DIAZ"; overseer probe
+# on 8ba3c38). A call verb after a helper ("PETROV did
+# call REYES") or right after a blanked side ("PETROV phones REYES") says who called too
+# (Claude review on #312).
+# words that may stand between a subject and its call verb: "whom Item 1 also phones"
+_VERB_ADVERBS = (
+    "also|then|later|again|often|frequently|regularly|routinely|repeatedly|usually|sometimes|"
+    "always|never|still|too|just|only|first|next|typically|reportedly|allegedly|normally|"
+    "generally|occasionally|constantly|soon|once|twice|really|actually|apparently"
+)
+# one word of a clause: no clause-ending mark (. ; : ! ?) but the dots of "a.m."/"p.m.", a
+# decimal point or a clock's colon, so a side's possessive reads its call anywhere in the clause
+# ("ORLOV's one late night Monday evening phone call", Claude duet on d5c08af, #312)
+_CLAUSE_WORD = r"(?:[^\s.;:!?]|(?<=\b[ap])\.(?=m\b)|(?<=\b[ap]\.m)\.|(?<=\d)[.:](?=\d))+"
+# Names the words that say who placed a call, for the reason an expert reads. It is not what
+# holds a claim: beside a call row with no caller row, the closed list of sentence shapes
+# (`_DIRECTION_FREE_SHAPES_RE`) holds any clause of no listed shape, possessive or not
+# (Shayan's decision on #312, 2026-12-20; tests/test_call_direction_words.py runs the
+# possessive built from parts with this pattern on and off).
+_CALL_DIRECTION_PHRASE_RE = re.compile(
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)(?:['\u2019]s?|\b(?:his|her|its|my|your|our|whose))\s+"
+    rf"(?:(?!calls?\b){_CLAUSE_WORD}\s+)*?"
+    r"calls?\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    # "who's call", "it's call": a contraction right before a call in its clause, with no
+    # article or determiner between, is a misspelt "whose"/"its" (Claude duet on 76f98b2);
+    # "it's a call", "who's the caller" stay contractions
+    r"\b(?:who|it|there|that|here|what|where|he|she)['\u2019]s\s+"
+    rf"(?:(?!(?:a|an|the|this|that|these|those|one|another|calls?)\b){_CLAUSE_WORD}\s+)*?"
+    r"calls?\b(?!\s+(?:log|logs|history|histories|list|lists|records?|details?)\b)|"
+    r"\b(?:was|were|is|are)\s*['\u2019]s?(?=\s*(?:[.,;:!?]|$))|"
+    r"(?<!\bthere)(?<!\bthat)(?<!\bit)(?<!\bhere)(?<!\bwhat)(?<!\bwho)(?<!\bwhere)(?<!\bhe)"
+    r"(?<!\bshe)['\u2019]s?(?=\s*[)\]]*\s*(?:[.,;:!?)\]\-\u2013\u2014]|$))|"
+    r"\bcalls?\s+(?:(?!by\b)\S+\s+){0,5}?by\b"
+    r"(?!\s+(?:phone|telephone|cell(?:ular)?|mobile|landline|voice|video)\b)|"
+    r"\b(?:did|does|do|will|would|could|should|can|may|might|must|to|had|has|have)"
+    r"(?:n['\u2019]t)?\s+(?:not\s+)?(?:call|phone|ring|dial|contact|reach)\b|"
+    rf"(?:^|\s{{2,}})(?:(?:{_VERB_ADVERBS})\s+){{0,2}}(?:calls|phones|rings|dials)\b"
+    r"(?!\s+(?:between|with|log|logs|history|records?|list)\b)|"
+    # a call verb after a subject that is no side: "whom the user phones", "who they also
+    # call", "DIAZ, whom she contacts" (validation overseer run 11 and Claude duet on 162406d,
+    # #312); "which" and "that" are left out, as they also stand before a noun ("that call")
+    rf"\b(?:who|whom|he|she|they|i|we|you|user|users|owner|owners)\s+"
+    rf"(?:(?:{_VERB_ADVERBS})\s+){{0,2}}"
+    r"(?:calls?|phones?|rings?|dials?|contacts?|texts?|messages?|dms?)\b"
+    r"(?!\s+(?:log|logs|history|histories|list|lists|records?|details?|entry|entries)\b)",
+    re.IGNORECASE,
+)
+# Words with "to", "from" or "made" that say no direction ("prior to 7:58 p.m.", "calls were
+# made between them"): read as plain beside a call row (Claude review on #312).
+# "for" before a length, with an approximation word between at most ("for about")
+_FOR_BEFORE_LENGTH_RE = re.compile(
+    r"\bfor\b(?=(?:\s+(?:about|approximately|approx\.?|around|roughly|nearly|almost|just|"
+    r"over|under|only|some|circa|ca\.?))?\s*$)",
+    re.IGNORECASE,
+)
+_DIRECTION_FREE_CALL_RE = re.compile(
+    r"\b(?:prior|up|next|close|due|according)\s+to\b|"
+    # "for" only before a length ("for about two minutes"); "a call for DIAZ" names who it
+    # was for (Claude duet on be8aeb3, #312)
+    r"\bfor\b(?=\s+(?:\S+\s+){0,3}?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b)|"
+    r"\b(?:made|placed|logged|recorded)\b(?=\s+between\b)",
+    re.IGNORECASE,
+)
+
+
+# "by" a side or a pronoun, "call(s) of" a side, or an arrow between two sides: who placed the
+# call, said anywhere in the claim (Grok review on 3f4f197, #312). Each is read against where
+# the claim writes a side, so "by phone", "by WhatsApp" and "a call of two minutes" stay plain.
+_BY_PRONOUN_RE = re.compile(
+    r"\bby\s+(?:him|his|her|them|me|us|you|it|whom|himself|herself)\b", re.IGNORECASE
+)
+# "by the phone number of ORLOV", "the call of the cell phone of ORLOV": a side's line stands
+# for the side (Grok review on 3c3794a, #312)
+_SIDE_LINE_OF = (
+    r"(?:(?:the\s+)?(?:phone\s+number|cell\s*phone|mobile\s+phone|telephone|phone|mobile|"
+    r"handset|device|line|number)\s+of\s+)?(?:the\s+)?"
+)
+_BY_RE_BEFORE = re.compile(rf"\bby\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_CALL_OF_BEFORE = re.compile(rf"\bcalls?\s+of\s+(?:the\s+)?{_SIDE_LINE_OF}\(?$", re.IGNORECASE)
+_ARROW_RE = re.compile(
+    r"\s*(?:->|=>|-->|<-|<=|<--|[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf<>])\s*\(?"
+)
+
+
+def _call_placed_by(bare: str, sides: list[tuple[int, int]]) -> list[str]:
+    """The words of a call claim that say who placed the call beside a side the claim names:
+    "by" right before a side ("had been by ORLOV", "was one by Item 1") or a pronoun ("by
+    him"), "call(s) of" right before a side ("the call of ORLOV with DIAZ"), and an arrow or
+    "<"/">" between two sides ("ORLOV -> DIAZ", "ORLOV\u2192DIAZ"). Casefolded, once each."""
+    out: list[str] = []
+    # a side's span may hold the space or "(" before it (" (718) 555-0111") or the space after
+    # it: read where its own characters start and end (Grok review on 3c3794a, #312)
+    trimmed = [
+        (st + len(bare[st:en]) - len(bare[st:en].lstrip(" \t(")), st + len(bare[st:en].rstrip()))
+        for st, en in sides
+    ]
+    starts = sorted({st for st, en in trimmed if st < en})
+    ends = {en for st, en in trimmed if st < en}
+    for st in starts:
+        before = bare[max(0, st - 40) : st]
+        for rx, word in ((_BY_RE_BEFORE, "by"), (_CALL_OF_BEFORE, "call of")):
+            if rx.search(before) and word not in out:
+                out.append(word)
+    if _BY_PRONOUN_RE.search(bare) and "by" not in out:
+        out.append("by")
+    for en in sorted(ends):
+        m = _ARROW_RE.match(bare, en)
+        if m and m.group(0).strip(" \t(") and any(st == m.end() for st in starts):
+            w = m.group(0).strip(" \t(")
+            if w not in out:
+                out.append(w)
+    return out
+
+
+# The closed list of words that may stand in a call claim beside a call row with no caller row
+# (validation overseer, 2026-12-15, after three Grok rounds on #312 each found new wordings that
+# name a side): words that say when, how long, how many, which record or app, never who. Any
+# other word ("by", "of", "his", "caller"), and any arrow, is a part no check reads, so the
+# claim keeps an event an expert carries. "by phone" and "on/over the
+# phone" are read as one form first. A word added to `_PLAIN_WORDS` later does not join this
+# list on its own.
+_CALL_FREE_WORDS = frozenset(
+    "a a.m about account accounts after afternoon almost also am an and app application approx "
+    "approximately apr april are around as at aug august be been before being between cdt cell "
+    "cellular central chat circa communication communications contact contain contained "
+    "contains cst ct date dates day daylight days dec december did do does during each early "
+    "eastern edt either entries entry est et evening feb february friday gmt had half "
+    "handle has have held hold holds hour hours hr hrs id identifier in is it its jan "
+    "january jul july jun june late line local log logged logs mar march may mdt message "
+    "messaged messaging messenger midnight min mins minute minutes mobile monday morning "
+    "mountain mst mt name named names nearly night noon nov november number numbers oct october "
+    "on one or over p.m pacific pdt phone platform pm prior pst pt quarter record "
+    "recorded records roughly saturday sec second seconds secs send sending sends sent sep "
+    "sept september service since standard sunday telephone text texted texting that the their "
+    "them then these they this those thread through thursday till time tuesday under until user "
+    "username users utc was wednesday were which who whom with write writes writing "
+    "written wrote zone".split()
+)
+# The closed list of whole sentence shapes a call claim may take beside a call row with no
+# caller row (validation overseer, 2026-12-20, after the Claude duet found possessive
+# contractions on #312): the closed word list and the side rules above read words one at a
+# time, and each review round found a new way to say who placed a call with words that are
+# each on the list. A shape is the claim with each side (a person, account, number or the
+# phone) written S, each named app A, a tested length L, a count N, and every time frame (its
+# dates, times, weekdays, zones and their link words) taken out. A claim whose shape is not
+# one of these keeps a part no check reads, whatever its words. Measured on the 279 replay
+# claims that fill rows (2026-12-20): six reach this gate, all in these shapes, so the list
+# moves none. The word and side rules stay underneath it.
+_SHAPE_SIDE = r"(?:the )?S"
+_SHAPE_COUNT = (
+    r"(?:\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen"
+    r"|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+)
+_SHAPE_CALLS = rf"(?:a|{_SHAPE_COUNT}) (?:A )?(?:(?:phone|telephone) )?calls?"
+_SHAPE_BY_PHONE = r"(?:by|on the) (?:phone|telephone)"
+_DIRECTION_FREE_SHAPES_RE = re.compile(
+    # "On dev:item1, PETROV and REYES had 3 Telegram calls": the phone whose records hold it
+    rf"(?:on {_SHAPE_SIDE} (?:, )?)?(?:"
+    + "|".join(
+        (
+            # "the TARGET PHONE had eight Telegram calls with SUBJECT-2", "ORLOV had a call
+            # with DIAZ", "Item 1 logged a call with DIAZ"
+            rf"{_SHAPE_SIDE} (?:had|logged) {_SHAPE_CALLS}"
+            rf" (?:with {_SHAPE_SIDE}|between {_SHAPE_SIDE} and {_SHAPE_SIDE})",
+            # "PETROV talked with REYES on their call"
+            rf"{_SHAPE_SIDE} (?:spoke|talked) with {_SHAPE_SIDE}"
+            rf"(?: {_SHAPE_BY_PHONE}| on their (?:(?:phone|telephone) )?call)?",
+            # "ORLOV and DIAZ had a call (EDT); they spoke by telephone"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} had {_SHAPE_CALLS}"
+            rf"(?: ; they spoke {_SHAPE_BY_PHONE})?",
+            # "FERRO and OKAFOR spoke by phone", "ORLOV and DIAZ spoke on the phone"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} spoke {_SHAPE_BY_PHONE}",
+            # "Marcus Reyes and PETROV were on a 90 second WhatsApp call", "... were on a call on
+            # WhatsApp that connected for about one minute and 30 seconds"
+            rf"{_SHAPE_SIDE} and {_SHAPE_SIDE} were on (?:a|{_SHAPE_COUNT}) (?:L )?(?:A )?"
+            r"(?:(?:phone|telephone) )?calls?(?: on A)?(?: that (?:lasted|connected for|was "
+            r"connected and lasted) (?:(?:about|approximately|around|roughly) )?L)?",
+            # "On Item 1, a call with DIAZ (was logged)"
+            rf"on {_SHAPE_SIDE} (?:, )?{_SHAPE_CALLS} with {_SHAPE_SIDE}(?: (?:was|were) logged)?",
+            # "The call between ORLOV and DIAZ was ...", "The March 12, 2026 phone call between
+            # FERRO and OKAFOR lasted about ten minutes"
+            rf"the (?:A )?(?:(?:phone|telephone) )?calls? between {_SHAPE_SIDE} and {_SHAPE_SIDE}"
+            r" (?:was|were|lasted (?:(?:about|approximately|around|roughly) )?L)",
+        )
+    )
+    + ")"
+)
+# A time frame in a shape: times (T) and the words that lead into or join them only
+_SHAPE_FRAME_LEAD = (
+    r"(?:(?:on|at|between|from|approximately|about|around|roughly|circa|prior to|before|after"
+    r"|since|until|till|through|during) )"
+)
+_SHAPE_FRAME_RE = re.compile(
+    rf"{_SHAPE_FRAME_LEAD}*T(?: (?:(?:,|and|to|-|–|—|through|thru|until|till) )?"
+    rf"{_SHAPE_FRAME_LEAD}*T)*"
+)
+# the words of a time frame no other rule names: a region's zone, "local time"
+_SHAPE_ZONE_RE = re.compile(
+    rf"{_ZONE}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
+    r"(?:\s+time)?|local\s+time|utc|gmt)\b)"
+)
+_SHAPE_WEEKDAY_RE = re.compile(rf"\b(?:{_WD_RE})\b", re.IGNORECASE)
+
+
+def _call_shape(bare: str, typed: Iterable[tuple[int, int, str]]) -> str:
+    """The claim as a sentence shape: each typed span (S a side, A a named app, L a tested
+    length, T a date, time, weekday or zone; later spans win, and spans of one kind that
+    overlap or touch are one) written as its letter, the rest in lower case with its
+    punctuation apart, then every time frame taken out."""
+    label: list[str | None] = [None] * len(bare)
+    for a, b, kind in typed:
+        label[a:b] = [kind] * (b - a)
+    out: list[str] = []
+    for i, ch in enumerate(bare):
+        if label[i] is None:
+            out.append(ch.casefold())
+        elif i == 0 or label[i - 1] != label[i]:  # spans that overlap or touch are one
+            out.append(f" {label[i]} ")
+    shape = re.sub(r"([,;:()\[\]!?]|\.(?=\s|$))", r" \1 ", "".join(out))
+    shape = re.sub(r"[(\[] T [)\]]", "T", " ".join(shape.split()))
+    kept: list[str] = []
+    for w in _SHAPE_FRAME_RE.sub("T", shape).split():
+        if w == "T" or (w == "," and (not kept or kept[-1] in (",", ";"))):
+            continue  # a time frame, and a comma it leaves at an edge or doubled
+        if w in (";", ".") and kept and kept[-1] == ",":
+            kept.pop()
+        kept.append(w)
+    while kept and kept[-1] in (",", "."):
+        kept.pop()
+    return " ".join(kept)
+
+
+# The words that may stand right beside a side in a call claim beside a call row with no caller
+# row (validation overseer probe on 0fa1047, #312): a word that only joins the two sides ("with",
+# "and", "between"), names what the side is ("number", "account"), starts what the two did
+# together ("spoke", "had"), or says how long the call ran ("lasted", "for"). A word between two
+# sides is read as the first side's after-word and the second's before-word, so "ORLOV for DIAZ"
+# still holds. "contact" before a side is the noun ("his WhatsApp contact REYES"): a verb
+# "contact" needs a word after the first side, and that word holds. Any other word right before
+# or after a side ("ORLOV did the phone call", "a call at DIAZ", "ORLOV then DIAZ") may say who
+# placed or got the call, so the claim keeps a part no check reads. Punctuation, the claim's
+# start or end, and a possessive ("'s") are neutral too. A structure, not a pattern list: a new
+# verb beside a side is held without a fix.
+_SIDE_LINK_BEFORE = frozenset(
+    "with and between both or & account handle id identifier name named number user username "
+    "accounts numbers users contact contacts".split()
+)
+_SIDE_LINK_AFTER = frozenset(
+    "and with or & both had has have spoke speak speaks talked talk talks were was is are on at "
+    "in during over around about lasted lasting lasts for".split()
+)
+# a device side is also named where its records are ("on Item 1", "the TARGET PHONE", "in the
+# phone of"), and keeps records ("Item 1 logged", "the phone shows"); none says who placed a call
+_DEVICE_LINK_BEFORE = frozenset("the on in of this same device phone handset item".split())
+_DEVICE_LINK_AFTER = frozenset(
+    "logged logs log recorded records record shows showed show lists listed contains contained "
+    "stored holds held".split()
+)
+_SIDE_WORD_BEFORE_RE = re.compile(r"([\w&]+)$")
+_SIDE_WORD_AFTER_RE = re.compile(r"^([\w&]+)")
+
+
+def _zones_read(claim: str, raws: Collection[str]) -> list[tuple[int, int]]:
+    """Where in the claim (`_nfc(claim)`'s offsets) `written_zone` applies a zone word to a
+    core window, run as `_window` runs it, on the claim as written: the zone words inside the
+    window's own words, and one the claim writes right after them. A window whose words give
+    no zone, or more than one, reads none (Claude duet on 1af1b61 and 5557d06, #332)."""
+    spans: list[tuple[int, int]] = []
+    for raw in raws:
+        try:
+            if written_zone(raw, claim) is None:
+                continue
+        except Reject:
+            continue
+        spans += _written_zone_spans(raw, claim)
+    return spans
+
+
+def _weekday_zone_app_words(
+    blanked: str,
+    tests: Collection[str],
+    read: Collection[tuple[int, int]] = (),
+    judged: Collection[tuple[int, int]] = (),
+) -> list[str]:
+    """The weekdays, time zones and (beside a call row) app words in `blanked` (the claim's own
+    words, kept ranges and read parts blanked) that no row reads (`_WEEKDAY_WORD_RE`). A word
+    is freed only where a check reports reading it, never on a guess that one does (Arsh's
+    whole-class rewrite on #332, after Claude duet rounds on a17aa71, 1af1b61, 2e4dc27 and
+    5557d06): a weekday only at a span in `judged` (`_weekday_judgements` compared it with
+    its date and found it right), a zone word only at a span in `read` (`_zones_read`:
+    `written_zone` applied it to a core window). Every other weekday or zone stays a word."""
+    out: list[str] = []
+    for m in _WEEKDAY_WORD_RE.finditer(blanked):
+        if m.span() not in judged:
+            out.append(m.group(0).casefold())
+    named = list(_ZONE_WORD_RE.finditer(blanked))
+    lone = [
+        m
+        for m in _ZONE_LONE_WORD_RE.finditer(blanked)
+        if not any(z.start() <= m.start() < z.end() for z in named)
+    ]
+    window_tz = {t[3:] for t in tests if t.startswith("tz:")}
+    for m in named + lone:
+        if m in lone and window_tz == {_LONE_ZONE_TZ.get(m.group(0).casefold())}:
+            continue  # "8:41 a.m. Eastern" when every core window is in Eastern time
+        if m in named and any(a <= m.start() and m.end() <= b for a, b in read):
+            continue  # "11:40 p.m. EDT", "March 9, 2026 (UTC)": a zone a core window reads
+        out.append(" ".join(m.group(0).casefold().split()))
+    if "call" in tests and "app" not in tests:
+        out += [m.group(0).casefold() for m in _APP_WORD_RE.finditer(blanked)]
+    return out
+
+
+def _unlinked_side_words(
+    bare: str, sides: list[tuple[int, int]], devices: Collection[tuple[int, int]] = ()
+) -> list[str]:
+    """The words right beside a side that are not neutral links (`_SIDE_LINK_BEFORE/AFTER`).
+    A device side ("Item 1", "the TARGET PHONE") is a side too, with its own neutral words
+    (`_DEVICE_LINK_BEFORE/AFTER`): "whom Item 1 also phones" holds, "the TARGET PHONE logged
+    four calls" does not (Claude duet on 162406d, #312)."""
+    found: list[str] = []
+    inside = [*sides, *devices]
+    for st, en in inside:
+        device = (st, en) in devices
+        before = bare[:st].rstrip()
+        # another side right before ("+1 212 555 0122 ORLOV") is the same side written twice
+        if before and not any(a <= len(before) - 1 < b for a, b in inside):
+            m = _SIDE_WORD_BEFORE_RE.search(before)
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_BEFORE and not (device and w in _DEVICE_LINK_BEFORE):
+                found.append(w)
+        rest = bare[en:]
+        after = rest.lstrip()
+        start = en + len(rest) - len(after)
+        if after and not any(a <= start < b for a, b in inside):
+            m = _SIDE_WORD_AFTER_RE.search(after)
+            w = m.group(1).casefold() if m is not None else ""
+            if w and w not in _SIDE_LINK_AFTER and not (device and w in _DEVICE_LINK_AFTER):
+                found.append(w)
+    return found
+
+
+# A message's verbs ("ORLOV sent DIAZ a call", "texted"): read only beside a row that reads
+# messages ("message" in `tests`); beside call rows alone they are words no check reads,
+# whatever they point at (overseer probe on 5eb8860, #312).
+_MESSAGE_ACT_WORDS = frozenset(
+    "send sends sending sent texted texting messaged wrote write writes writing written".split()
+)
+_MESSAGE_ACT_RE = re.compile(
+    rf"\b(?:{'|'.join(sorted(_MESSAGE_ACT_WORDS, key=len, reverse=True))})\b", re.IGNORECASE
+)
+_DIRECTION_FREE_FORM_RE = re.compile(
+    r"\bby\s+(?:tele)?phone\b|\b(?:on|over)\s+the\s+(?:tele)?phone\b", re.IGNORECASE
+)
+# a symbol that points from one side to the other: an arrow, "<", ">", a guillemet
+_SIDE_SYMBOL_RE = re.compile(r"[<>\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf\u00ab\u00bb]")
+
+
+# an apostrophe-like mark after a word, before "s", a space, closing punctuation or the end:
+# a left quote, acute accent, backtick, prime, fullwidth or modifier apostrophe written as one
+_APOSTROPHE_LIKE_RE = re.compile(
+    r"(?<=\w)[\u2018\u2019\u00b4\u0060\u2032\uff07\u02bc\u02b9](?=s\b|[\s.,;:!?)\]]|$)"
+)
+
+
+def _apostrophes(text: str) -> str:
+    """`text` with each apostrophe-like mark after a word as "'" (same length)."""
+    return _APOSTROPHE_LIKE_RE.sub("'", text)
+
+
 def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = ()) -> list[str]:
     """The words of `words` that `_PLAIN_WORDS` does not hold, casefolded, in order, once each,
     and the words of `_GATED_WORDS` under any key not in `tests`. A possessive "'s" is read off
@@ -4716,13 +6019,41 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
     text before app names were blanked: "a second phone" on a case with an app called "Phone")
     when given."""
     tests = frozenset(tests)
+    words = _apostrophes(words)
+    phrases = _apostrophes(phrases) if phrases is not None else None
     plain = _PLAIN_WORDS.union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+    if "call" in tests and "direction" not in tests:
+        gated = set().union(*(_GATED_WORDS[t] for t in tests if t in _GATED_WORDS))
+        plain = (plain & (_CALL_FREE_WORDS | gated)) - _CALL_DIRECTION_WORDS
+        if "message" not in tests:
+            plain -= _MESSAGE_ACT_WORDS
+        # only the closed list of direction-free forms may stand beside a call row with no
+        # caller row: "by phone" and "on/over the phone" are blanked as such; any other "by",
+        # "of", pronoun, party noun or symbol is read as possibly naming a side (overseer)
+        src = phrases if phrases is not None and len(phrases) == len(words) else words
+        spans = [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(src)]
+        words = _blank(words, spans)
+        if phrases is not None:
+            phrases = _blank(
+                phrases,
+                spans
+                if src is phrases
+                else [m.span() for m in _DIRECTION_FREE_FORM_RE.finditer(phrases)],
+            )
+        sym = [
+            m.group(0) for m in _SIDE_SYMBOL_RE.finditer(phrases if phrases is not None else words)
+        ]
     out: list[str] = []
     never = [_EACH_OTHER_RE, _UNPLAIN_PHRASES_RE, _OWNED_RE, _PASSIVE_TO_RE]
     if "both_ways" in tests:
         never.remove(_EACH_OTHER_RE)
     if "direction" in tests:
         never.remove(_PASSIVE_TO_RE)
+    elif "call" in tests:
+        never.append(_CALL_DIRECTION_PHRASE_RE)
+        words = _blank(words, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(words)])
+        if phrases is not None:
+            phrases = _blank(phrases, [m.span() for m in _DIRECTION_FREE_CALL_RE.finditer(phrases)])
     rest = words
     # `phrases` blanks at its own offsets only when it is `words` before blanking (same
     # length); otherwise its phrases are still reported, and only `words`' own are blanked
@@ -4743,8 +6074,12 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
         gate = "length" if _UNIT_AFTER_RE.match(rest, m.end()) else "count"
         if gate not in tests and m.group(0) not in out:
             out.append(m.group(0))
+    if "call" in tests and "direction" not in tests:
+        for w in sym:
+            if w not in out:
+                out.append(w)
     for m in _WORD_RE.finditer(rest):
-        w = m.group(0).casefold().replace("’", "'")
+        w = m.group(0).casefold()
         w = re.sub(r"'s$", "", w).rstrip(".")
         if w and w not in plain and w not in out:
             out.append(w)
@@ -4778,6 +6113,7 @@ class LocalAssumptionFiller:
         self.drops: list[FillerDrop] = []
         self._case_events: list[case_events.CaseEvent] | None = None
         self._data: CaseData | None = None
+        self._services_on: dict[str, frozenset[str]] = {}
 
     # -- case vocabulary, read once
 
@@ -4883,60 +6219,11 @@ class LocalAssumptionFiller:
         if claim.claim_type not in _CHECKED_TYPES:
             return None
         try:
-            spans = self._person_spans(_unquoted(_nfc(claim.text)))
+            named = self._named_people(claim, proposals)
         except Reject as e:
             return str(e)
-        flat = _flat(_nfc(claim.text))
-        # A person named inside a kept time range's own words is when, not who: in "At 10:05
-        # p.m. ... REYES received a phone call ..., and after that call PETROV sent ..." the
-        # range tests PETROV's message, and the call only dates it.
-        low = flat.casefold()
-        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
-        # texted" does not free SUBJECT-1.
-        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
-        writer = self.stated_sender(claim, quote) if quote else None
-        stated: list[tuple[int, int]] = []
-        for p in proposals:
-            w = p.params.get("window") if isinstance(p.params, Mapping) else None
-            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
-            at = low.find(raw) if raw else -1
-            while at >= 0:
-                stated.append((at, at + len(raw)))
-                at = low.find(raw, at + 1)
-        named = {
-            pid
-            for pid, found in spans.items()
-            if found
-            and not all(
-                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
-            )
-        }
-        data = self.data
-        # By account key (app and identifier), as the checks read a party (person_party): a
-        # confirmed link or owner on one phone's copy of an account binds every copy of it.
-        owners: dict[str, set[str]] = {}
-        for _, device, person, status in data.stipulations:
-            if status == "confirmed":
-                owners.setdefault(device, set()).add(person)
-        by_key: dict[object, set[str]] = {}
-        for _, account_id, person in data.links:
-            if (acc := data.accounts.get(account_id)) is not None:
-                by_key.setdefault(acc.key, set()).add(person)
-        for acc in data.accounts.values():
-            if acc.device_id is not None and acc.device_id in owners:
-                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
-        bound: set[str] = set()
-        for p in proposals:
-            if not p.is_core:
-                continue
-            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
-            bound |= set(params.get("person_ids") or [])
-            handles = {_nfc(h).strip().casefold() for h in params.get("handles") or []}
-            for acc in data.accounts.values():
-                names = (acc.identifier, acc.display_name)
-                written = {_nfc(x).strip().casefold() for x in names if x}
-                if acc.id in (params.get("account_ids") or []) or written & handles:
-                    bound |= by_key.get(acc.key, set())
+        bound = {pid for people in self._binders(proposals).values() for pid in people}
+        stated = self._stated_spans(claim, proposals)
         loose = sorted(named - bound)
         if loose:
             names = person_names(self.conn)
@@ -4959,6 +6246,145 @@ class LocalAssumptionFiller:
                     )
         return None
 
+    @staticmethod
+    def _stated_spans(claim: Claim, proposals: list[Proposal]) -> list[tuple[int, int]]:
+        """Where the claim's flattened, case-folded text holds a kept time range's own words.
+        A person named inside them is when, not who: in "At 10:05 p.m. ... REYES received a
+        phone call ..., and after that call PETROV sent ..." the range tests PETROV's message,
+        and the call only dates it."""
+        low = _flat(_nfc(claim.text)).casefold()
+        stated: list[tuple[int, int]] = []
+        for p in proposals:
+            w = p.params.get("window") if isinstance(p.params, Mapping) else None
+            raw = _flat(_nfc(w.raw)).casefold() if w is not None and w.raw else ""
+            at = low.find(raw) if raw else -1
+            while at >= 0:
+                stated.append((at, at + len(raw)))
+                at = low.find(raw, at + 1)
+        return stated
+
+    def _named_people(self, claim: Claim, proposals: list[Proposal]) -> set[str]:
+        """The people a claim names outside quoted words that unbound_person asks to be bound:
+        not one named only inside a kept time range's own words, unless the writer. Raises
+        Reject when the names cannot be read."""
+        spans = self._person_spans(_unquoted(_nfc(claim.text)))
+        # The quoted message's writer is never only a time: a range that swallows "SUBJECT-1
+        # texted" does not free SUBJECT-1.
+        quote = self.the_quote(claim, proposals) if _QUOTED_MESSAGE.search(claim.text) else None
+        writer = self.stated_sender(claim, quote) if quote else None
+        stated = self._stated_spans(claim, proposals)
+        return {
+            pid
+            for pid, found in spans.items()
+            if found
+            and not all(
+                pid != writer and any(a <= s and e <= b for a, b in stated) for s, e in found
+            )
+        }
+
+    def _binders(
+        self, proposals: list[Proposal]
+    ) -> dict[int, dict[str, tuple[set[str], set[str]]]]:
+        """For each core proposal (by index), the people it binds and how: each person maps to
+        the account ids and handles that tie them, both empty when person_ids name them. A
+        person is tied by an expert's confirmed identity link or device_owner stipulation on
+        an account the proposal names (by id, or a handle that is the account's identifier or
+        display name)."""
+        data = self.data
+        # By account key (app and identifier), as the checks read a party (person_party): a
+        # confirmed link or owner on one phone's copy of an account binds every copy of it.
+        owners: dict[str, set[str]] = {}
+        for _, device, person, status in data.stipulations:
+            if status == "confirmed":
+                owners.setdefault(device, set()).add(person)
+        by_key: dict[object, set[str]] = {}
+        for _, account_id, person in data.links:
+            if (acc := data.accounts.get(account_id)) is not None:
+                by_key.setdefault(acc.key, set()).add(person)
+        for acc in data.accounts.values():
+            if acc.device_id is not None and acc.device_id in owners:
+                by_key.setdefault(acc.key, set()).update(owners[acc.device_id])
+        out: dict[int, dict[str, tuple[set[str], set[str]]]] = {}
+        for i, p in enumerate(proposals):
+            if not p.is_core:
+                continue
+            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
+            mine = out.setdefault(i, {})
+            for pid in params.get("person_ids") or []:
+                mine[pid] = (set(), set())
+            given = list(params.get("handles") or [])
+            handles = {_nfc(h).strip().casefold(): h for h in given}
+            for acc in data.accounts.values():
+                names = (acc.identifier, acc.display_name)
+                written = {_nfc(x).strip().casefold() for x in names if x}
+                by_id = acc.id in (params.get("account_ids") or [])
+                hit = written & handles.keys()
+                if not (by_id or hit):
+                    continue
+                for pid in by_key.get(acc.key, set()):
+                    ids, hs = mine.setdefault(pid, (set(), set()))
+                    if pid in (params.get("person_ids") or []):
+                        continue  # named outright
+                    if by_id:
+                        ids.add(acc.id)
+                    hs.update(handles[h] for h in hit)
+        return out
+
+    def _tie_account_people(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
+        """Filler 21 (Claude review on #288; Arsh 2026-12-09: "Merge as signed, fix gap
+        later"). Rules 3d' and 3d'' (0.6.0, 0.7.0) let an open "complicates" on a checked core
+        time through when a core identity row exists, whoever it ties (3d'), or when no core
+        assumption names a person in person_ids (3d''). A person the claim names whom only an
+        account ties to its rows is in no person_ids, so such a claim read as naming no
+        person. For a communication, timing or count claim with a core time row and checks on
+        every core row, each such person, unless a core row names them in person_ids or a core
+        identity row ties them, gets a core person_identity row ("the account belongs to
+        PETROV") that no check reads: the claim keeps its checks, so a failed one still
+        contradicts, but a SUPPORTED needs the expert to accept that row. Nothing is added
+        when a core row names someone in person_ids and no core row is an identity row, since
+        neither rule can free the label then."""
+        if claim.claim_type not in _CHECKED_TYPES:
+            return out
+        core = [(i, p, TEMPLATES.get(p.template_id)) for i, p in enumerate(out) if p.is_core]
+        if not core or any(t is None or not t.checks for _, _, t in core):
+            return out
+        if not any(t.kind is AssumptionKind.TIME for _, _, t in core if t is not None):
+            return out
+        try:
+            named = self._named_people(claim, out)
+        except Reject:
+            return out  # unbound_person reports it
+        binders = self._binders(out)
+        by_name: set[str] = set()
+        by_identity: set[str] = set()
+        ties: dict[str, tuple[set[str], set[str]]] = {}
+        for i, _, t in core:
+            for pid, (ids, hs) in binders.get(i, {}).items():
+                if not ids and not hs:
+                    by_name.add(pid)
+                if t is not None and t.kind is AssumptionKind.IDENTITY:
+                    by_identity.add(pid)
+                acc_ids, handles = ties.setdefault(pid, (set(), set()))
+                acc_ids |= ids
+                handles |= hs
+        identity = any(t is not None and t.kind is AssumptionKind.IDENTITY for _, _, t in core)
+        if by_name and not identity:
+            # a core row names a person in person_ids and none is an identity row: neither
+            # 3d'' (a person is named) nor 3d' (no identity row) can free the label
+            return out
+        added = list(out)
+        for pid in sorted(named - by_identity - by_name):
+            if pid not in ties:
+                continue  # not bound at all: unbound_person reports it
+            acc_ids, handles = ties[pid]
+            params: dict[str, Any] = {"person_ids": [pid]}
+            if acc_ids:
+                params["account_ids"] = sorted(acc_ids)
+            if handles:
+                params["handles"] = sorted(handles)
+            added.append(Proposal("person_identity", params, is_core=True, code_made=True))
+        return added
+
     def unread_words(
         self,
         text: str,
@@ -4968,6 +6394,8 @@ class LocalAssumptionFiller:
         expected: Collection[int] | None = None,
         devices: Collection[str] | None = None,
         tested_lengths: Collection[tuple[int, int]] = (),
+        read_zones: Collection[str] = (),
+        read_quotes: Collection[str] | None = None,
     ) -> list[str]:
         """The words of a claim, outside quoted words, that no check reads (`plain_tokens`):
         what is left once code blanks the persons, phones, numbers, handles, account names and
@@ -5021,7 +6449,16 @@ class LocalAssumptionFiller:
                         flat = flat[: m.start()] + " " * (m.end() - m.start()) + flat[m.end() :]
                 continue
             flat = rx.sub(lambda m: " " * len(m.group(0)), flat)
-        bare = _unquoted(flat)
+        # every apostrophe-like mark after a word ("ORLOV‘s", "DIAZ´s", "REYES` call") reads as
+        # an apostrophe, once, before anything reads the claim (Claude duet on d5c08af, #312)
+        # the text `_unquoted` pairs quotes on: a word blanked above can open a quote glued to
+        # it ("reading'ORLOV called DIAZ'"), which the claim's own text does not pair (Claude
+        # duet on 5db49b6)
+        paired = re.sub(r"\s", " ", flat)
+        quote_blanked = [
+            i for i, (x, y) in enumerate(zip(flat, _unquoted(flat), strict=True)) if x != y
+        ]
+        bare = _apostrophes(_unquoted(flat))
         cut: list[tuple[int, int]] = []
         ranges: list[tuple[int, int]] = []  # every kept range's words, blanked or not
         for raw in raws:
@@ -5040,6 +6477,7 @@ class LocalAssumptionFiller:
                 expected=expected,
                 devices=devices,
                 tested_lengths=tested_lengths,
+                read_quotes=read_quotes,
             ):
                 cut += found
         extra: list[str] = []
@@ -5218,7 +6656,9 @@ class LocalAssumptionFiller:
             pass  # a name in lower case: its words stay, and read as words no check reads
         cut += [sp for sp in parties if " ".join(bare[slice(*sp)].casefold().split()) not in plural]
         parties += [m.span() for m in _HANDLE_RE.finditer(bare)]
+        phones: list[tuple[int, int]] = []
         for did, st, en in self._phone_spans(bare):
+            phones.append((st, en))
             if devices is None or did in devices:
                 cut.append((st, en))
             elif "a phone no row searches" not in extra:
@@ -5240,11 +6680,39 @@ class LocalAssumptionFiller:
         parties += [
             (a, a + len(bare[a:b].rstrip(" .,-"))) for a, b in named_numbers + phone_numbers
         ]
+        if "call" in tests and "direction" not in tests:
+            # "had been by ORLOV", "the call of ORLOV with DIAZ", "ORLOV -> DIAZ": who placed
+            # the call, said away from the call word, which no row beside a time row reads
+            # (Grok review on 3f4f197, #312)
+            for w in _call_placed_by(bare, parties + phones):
+                if w not in extra:
+                    extra.append(w)
+            # a side with a word beside it that is not a neutral link may be who placed or got
+            # the call (validation overseer probe on 0fa1047, #312)
+            for w in _unlinked_side_words(bare, parties, phones):
+                if w not in extra:
+                    extra.append(w)
+            # A side's own call, read on the claim's own words: a kept range is blanked when
+            # it holds nothing past what code reads, and a range a model keeps as "9:05 p.m.
+            # phone call with DIAZ" must not take the "call" away from "ORLOV's" before it
+            # (overseer probe on 5eb8860, #312).
+            for m in _CALL_DIRECTION_PHRASE_RE.finditer(bare):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in extra:
+                    extra.append(w)
+            if "message" not in tests:
+                # read before apps are blanked too: "texted" also names the phone's own
+                # messages app (APP_ALIASES)
+                for m in _MESSAGE_ACT_RE.finditer(bare):
+                    w = m.group(0).casefold()
+                    if w not in extra:
+                        extra.append(w)
         for m in _TIME_RE.finditer(bare):
             # "between 10 and 11 a.m.": the bare first hour is a time code reads
             if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None:
                 cut.append((h.start(1), h.end(2) if h.group(2) else h.end(1)))
         lengths: list[str] = []
+        length_spans: list[tuple[int, int]] = []  # the lengths a row tests, where written
         if "length" in tests and tested_lengths:
             # a length the claim states is read only where it is the length a row tests: "a
             # second WhatsApp call that lasted two minutes" keeps "a second" (an ordinal), and
@@ -5252,6 +6720,14 @@ class LocalAssumptionFiller:
             # check reads (CodeRabbit and Claude review on #279)
             spans, untested = _tested_lengths_in(bare, tested_lengths)
             cut += spans
+            length_spans = spans
+            # "for" right before a tested length ("connected for about two minutes") says how
+            # long, not who the call was for (Claude duet on be8aeb3, #312)
+            cut += [
+                (m.start(), m.end())
+                for st, _ in spans
+                if (m := _FOR_BEFORE_LENGTH_RE.search(bare[:st])) is not None
+            ]
             extra += [w for w in untested if w not in extra]
         elif "length" in tests:
             # no tested length given (direct callers only; the filler always gives them): every
@@ -5268,6 +6744,35 @@ class LocalAssumptionFiller:
             w = " ".join(m.group(0).casefold().split())
             if w not in lengths:
                 lengths.append(w)
+        # a unit no number leads into is no length a row can test (`_BARE_UNIT_RE`)
+        blanked = _blank(bare, cut)
+        stated = [
+            m.span() for rx in (_UNTESTED_LENGTH_RE, _DIGIT_LENGTH_RE) for m in rx.finditer(blanked)
+        ]
+        for m in _BARE_UNIT_RE.finditer(blanked):
+            if not any(a <= m.start() < b for a, b in stated):
+                w = " ".join(m.group(0).casefold().split())
+                if w not in lengths:
+                    lengths.append(w)
+        for m in _SPAN_WORD_RE.finditer(blanked):
+            w = m.group(0).casefold()
+            if w not in extra:
+                extra.append(w)
+        # what the checks read, found on the claim as written, as `check_window` and `_window`
+        # read it; offsets line up with `bare` only where NFC leaves the claim unchanged, and
+        # otherwise nothing is freed (safe side)
+        same = _nfc(text) == text
+        judged = (
+            [sp for sp, wrong in _weekday_judgements(_unquoted(_flat(text)), set()) if not wrong]
+            if same
+            else []
+        )
+        unread_zone = _weekday_zone_app_words(
+            blanked, tests, _zones_read(text, read_zones) if same else [], judged
+        )
+        for w in unread_zone:
+            if w not in extra:
+                extra.append(w)
         phrases = _blank(bare, cut)
         # An account's or person's name in the case is read only where the claim writes it as
         # a name, not as a plain lower-case word: an account shown as "Photo" never hides
@@ -5343,6 +6848,82 @@ class LocalAssumptionFiller:
             lambda m: " " * len(m.group(0)),
             words,
         )
+        unshaped = quoted = False
+        beside_call = "call" in tests and "direction" not in tests
+        # Every quoted span is read apart, in every claim, and fails closed
+        # (`_quote_left_unread`): a span the rows' quotes do not read in full is a quoted
+        # phrase no row reads. Quoted words are blanked before either list reads the claim, so
+        # beside call rows 'ORLOV had a call with DIAZ at 11:40 p.m., "his call"' passed on
+        # the time row (Claude duet on dc4c5a6); a row reading part of a quote left the rest
+        # unread (on 3ef246f); an emoji, "$$$" or an arrow after the words, or a quote of an
+        # arrow alone, passed a letters-or-digits test (on 1d93e2b). The spans read are those
+        # the claim's own text pairs and those `_unquoted` pairs once words are blanked, so a
+        # quote glued to a blanked word ("reading'ORLOV called DIAZ'", "the two'...'",
+        # "displayed as'...'") is read too (on 5db49b6). Away from call rows a party's name
+        # in quotes is no message (as in the fill step's two-quote rule); beside them every
+        # span is read.
+        # Read only where the caller names the quotes its rows read (the fill step does), and
+        # always beside call rows.
+        reading = beside_call or read_quotes is not None
+        whole = _flat(_nfc(text))
+        read = [q for x in read_quotes or () if (q := " ".join(_nfc(x).casefold().split()))]
+        names = set() if beside_call else {_name_key(n) for n in self._names(text)}
+        spans = (
+            {m.span() for src in (whole, paired) for m in _QUOTE_SPAN_RE.finditer(src)}
+            if reading
+            else set()
+        )
+        for a, b in sorted(spans):
+            inner = whole[a + 1 : b - 1]
+            if (k := _name_key(inner)) and k in names and _quote_is_a_party(whole, a, b):
+                continue
+            if _quote_left_unread(inner, read):
+                quoted = True
+        # The guard (overseer ruling on the third return): a character `_unquoted` blanks that
+        # lies in no span read above is a quoted phrase no row reads, so the blanking and the
+        # read can never part again.
+        if reading and any(not any(a <= i < b for a, b in spans) for i in quote_blanked):
+            quoted = True
+        if beside_call:
+            # the whole sentence, read as a shape: one of a closed list, or held
+            # (`_DIRECTION_FREE_SHAPES_RE`); named only when no word is
+            typed = [
+                (*m.span(), "T")
+                for rx in (
+                    _DATE_RE,
+                    _NUM_DATE_RE,
+                    _TIME_RE,
+                    _TIME24_RE,
+                    _YEAR_RE,
+                )
+                for m in rx.finditer(bare)
+            ]
+            # a weekday or zone is part of a time frame only where a row reads it: one no row
+            # reads (`_weekday_zone_app_words`) stays a word, so its claim fits no shape
+            # (validation overseer, 2026-12-20: no must-hold wording fits a listed shape)
+            unread = {w for z in unread_zone for w in z.split()}
+            typed += [
+                (*m.span(), "T")
+                for rx in (_SHAPE_WEEKDAY_RE, _SHAPE_ZONE_RE)
+                for m in rx.finditer(bare)
+                if not set(m.group(0).casefold().split()) & unread
+            ]
+            typed += [
+                (h.start(1), h.end(2) if h.group(2) else h.end(1), "T")
+                for m in _TIME_RE.finditer(bare)
+                if (h := _BARE_HOUR_RE.search(bare[: m.start()])) is not None
+            ]
+            # a named app only: the phone's own messages app is no call's app
+            shown = {c.casefold() for c in self.channels()} | set(APP_ALIASES)
+            shown |= {a.casefold() for names in APP_ALIASES.values() for a in names}
+            # "Phone", an account's app, is also the shapes' own word ("spoke by phone")
+            shown -= {CALL_CHANNEL, "native messages", "phone", "telephone"}
+            shown -= {a.casefold() for a in APP_ALIASES.get("native messages", ())}
+            typed += [(*sp, "A") for n in sorted(shown) for sp in self._app_mentions(bare, n)]
+            typed += [(a, b, "S") for a, b in parties + phones]
+            typed += [(a, b, "L") for a, b in length_spans]
+            shape = _call_shape(bare, typed)  # empty: a time frame alone
+            unshaped = bool(shape) and not _DIRECTION_FREE_SHAPES_RE.fullmatch(shape)
         out = plain_tokens(words, phrases, tests)
         if "connected" not in out and connected_with_object(bare):
             out.append("connected")
@@ -5360,7 +6941,7 @@ class LocalAssumptionFiller:
         )
         # "his contact" beside "his contact number" is the same side, named once (Claude
         # review on #282)
-        return [
+        unread = [
             w
             for w in named
             if not (
@@ -5368,6 +6949,14 @@ class LocalAssumptionFiller:
                 and w.split()[-1] in _SIDE_NOUNS
                 and any(v != w and v.startswith(w + " ") for v in named)
             )
+        ]
+        return unread or [
+            w
+            for w, why in (
+                ("a quoted phrase no row reads", quoted),
+                ("a call sentence of no direction-free shape", unshaped),
+            )
+            if why
         ]
 
     @staticmethod
@@ -5657,14 +7246,29 @@ class LocalAssumptionFiller:
             params["handles"] = handles  # the checks resolve them from the data
         if account_ids:
             params["account_ids"] = sorted(account_ids)
-        if tpl.id in WHOLE_APP_TEMPLATES:
+        if tpl.id in WHOLE_APP_TEMPLATES and (
+            swap := self._as_services(
+                claim.text,
+                params.get("channels")
+                or sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower),
+            )
+        ):
+            # "175 iMessages from X" on an app that holds iMessage and SMS together: the count
+            # reads the iMessage service the case stores there (`_service_scope`). With no
+            # channel given, an account on such an app is searched on the services alone, not
+            # on every app (which would count or fail on the SMS beside them).
+            params["channels"] = (
+                swap if params.get("channels") else [c for c in swap if c in _SERVICE_KINDS]
+            )
+        elif tpl.id in WHOLE_APP_TEMPLATES:
             # However an account was found, on an app that holds more than the claim's word
             # names a count would count, and an absence fail on, messages it does not name.
             for app in sorted({self.data.accounts[a].app for a in account_ids}, key=str.lower):
                 said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
                 if app.casefold() in WIDER_APPS and said:
+                    shown = _as_written(claim.text, said[0])
                     raise Reject(
-                        f"{app!r} holds more than the claim's {said[0]!r} names, so no count or"
+                        f"{app!r} holds more than the claim's {shown!r} names, so no count or"
                         " absence is read on its accounts"
                     )
 
@@ -5744,7 +7348,8 @@ class LocalAssumptionFiller:
                 # "exchanged Telegram messages in Spanish": the check reads no language,
                 # content or attachment, so it would count every message (Codex on #172)
                 raise Reject(
-                    f"the exchange is limited by words the check does not read ({extra!r})"
+                    "the exchange is limited by words the check does not read"
+                    f" ({_as_written(claim.text, extra)!r})"
                 )
             params["each_way"] = True
             code_made = True
@@ -5760,7 +7365,27 @@ class LocalAssumptionFiller:
             if not _verbatim(p.duration.as_written, claim.text):
                 raise Reject("the duration's words are not written in the claim")
             params["duration_s"] = duration_range(p.duration.as_written, claim.text)
+        elif (
+            tpl.id == "record_time"
+            and CALL_CHANNEL in params.get("channels", [])
+            and not params.get("quoted_text")
+            and answered_call(claim.text)
+        ):
+            # "SUBJECT-2 answered a call from (919) 752-3033 at 10:43": a call of at least one
+            # second (policy P1), which the time check fails when every call between the two
+            # in the window has a length outside it
+            params["duration_s"] = ANSWERED_S
+            code_made = True
 
+        if (
+            tpl.id == "no_contact"
+            and set(params.get("channels") or ()) & SERVICE_CHANNELS
+            and _unquoted(_nfc(claim.text)) != _nfc(claim.text)
+        ):
+            # 'no "urgent" iMessages with X', both sides given: the quoted words narrow the
+            # service's messages, which the absence check reads every one of (CodeRabbit on
+            # #289; `_absence_parties` refuses it when code reads the sides)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         if tpl.id == "no_contact" and not (params.get("person_ids") or account_ids or handles):
             # "The TARGET PHONE never communicated with (919) 555-0142": the model named the
             # phone but no party; code reads both from the claim (validation ruling R5).
@@ -5959,7 +7584,8 @@ class LocalAssumptionFiller:
             prefix[start:end] = " " * (end - start)
         for w in _words("".join(prefix)).split():
             if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
-                raise Reject(f"the claim limits the messages before the count ({w!r})")
+                shown = _as_written(claim_text, w)
+                raise Reject(f"the claim limits the messages before the count ({shown!r})")
 
     def _phones_kept(self, claim_text: str, params: dict[str, Any]) -> None:
         """Raises Reject when the claim writes a phone the count does not search: "exchanged
@@ -6144,7 +7770,10 @@ class LocalAssumptionFiller:
         if extra:
             # "sent REYES one message about the delivery": the check reads no subject or other
             # limit on the messages, so it would count them all (Codex on #172)
-            raise Reject(f"the count is limited by words the check does not read ({extra[0]!r})")
+            raise Reject(
+                "the count is limited by words the check does not read"
+                f" ({_as_written(rest, extra[0])!r})"
+            )
         (side,) = sender
         return sorted(accounts) if side == "accounts" else [side]
 
@@ -6224,7 +7853,7 @@ class LocalAssumptionFiller:
         if len(stated) != 1:
             raise Reject("the time range is not one the claim plainly states")
         (w,) = stated
-        if _clock_time_of_another_act(claim.text, w.raw, quote):
+        if _clock_time_of_another_act(claim.text, w.raw, quote, self._names_written(claim.text)):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -6370,6 +7999,14 @@ class LocalAssumptionFiller:
         # "wrote on his second line" names no Line: a code-made row is never bound to a plain
         # word, as `_bind_named_app` binds none (CodeRabbit on #265)
         named = self._scope_apps(self._named_apps(unphoned), _HANDLE_RE.sub(" ", words))
+        if (
+            named
+            and all(a.strip().casefold() in WIDER_APPS for a in named)
+            and (services := self._service_scope(_HANDLE_RE.sub(" ", words)))
+        ):
+            # "sent an iMessage" names the service the case stores on the app that holds
+            # iMessage and SMS together, not the whole app (`_service_scope`)
+            return services
         if _PHONE_APP_WORD_RE.search(_HANDLE_RE.sub(" ", words)) and not named:
             # "PETROV wrote an SMS" ("on his second line" too, on a case with Line): the kinds
             # the words name, as `_claim_scope` binds them, never the iMessage store beside it,
@@ -6421,7 +8058,8 @@ class LocalAssumptionFiller:
             out = self._shaped(claim, self._add_call_count(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._bind_named_app(claim, out), call_id)
             out = self._add_meaning(claim, out, allowed_ids, call_id)
-            return self._add_unread_event(claim, out, allowed_ids, call_id)
+            out = self._add_unread_event(claim, out, allowed_ids, call_id)
+            return self._shaped(claim, self._tie_account_people(claim, out), call_id)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
@@ -6673,13 +8311,85 @@ class LocalAssumptionFiller:
         """The case's apps of a phone's own messages that the words name by kind ("SMS",
         "MMS", "RCS", "iMessage"), each kind apart, and an app that holds several kinds
         ("Native Messages", WIDER_APPS), where the expert-only event then reads which kind a
-        row was (`_add_unread_event`)."""
+        row was (`_add_unread_event`). Such an app is read as the services the words name
+        instead ("imessage"), when the case stores them there (`_service_scope`)."""
         kinds = {_phone_kind(w) for w in _PHONE_APP_WORD_RE.findall(bare)}
-        return [
-            a
-            for a in self._phone_message_apps()
-            if a.strip().casefold() in WIDER_APPS or _phone_kind(a.strip()) in kinds
-        ]
+        services = self._service_scope(bare)
+        out: list[str] = []
+        for a in self._phone_message_apps():
+            if a.strip().casefold() in WIDER_APPS:
+                out += services or [a]
+            elif _phone_kind(a.strip()) in kinds:
+                out.append(a)
+        return list(dict.fromkeys(out))
+
+    def _stored_services(self, app: str) -> frozenset[str]:
+        """The services the case stores for messages on the app (contracts and schema 0.10.0,
+        message_services); none in a case made before that table."""
+        if app not in self._services_on:
+            if self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_services'"
+            ).fetchone():
+                rows = self.conn.execute(
+                    "SELECT DISTINCT s.service FROM message_services s JOIN messages m"
+                    " ON m.id = s.message_id JOIN threads t ON t.id = m.thread_id"
+                    " WHERE t.app = ?",
+                    (app,),
+                )
+                self._services_on[app] = frozenset(r[0] for r in rows)
+            else:
+                self._services_on[app] = frozenset()
+        return self._services_on[app]
+
+    def _service_scope(self, bare: str) -> list[str] | None:
+        """The services ("imessage", "sms") a claim's words name, which its rows on an app that
+        holds several (iOS "Native Messages", WIDER_APPS) read instead of the whole app: only
+        when every word it writes for a phone's own messages names one of `_SERVICE_KINDS`
+        ("sent an iMessage", "an SMS"; never "texted" or "a text message", which may be
+        either), no other word for that app is written, and the case stores each service on
+        every such app (contracts and schema 0.10.0). A message whose service the source did not
+        give is then never taken as found, and holds a count or an absence open
+        (core/audit/checks/_common.py, `channel_maybe`). None otherwise: the app's own reading
+        stands (an expert-only event, or no count or absence). `bare` is the claim with its
+        quotes, handles, addresses and phone names blanked."""
+        kinds = {_phone_kind(w) for w in _PHONE_APP_WORD_RE.findall(bare)}
+        if not kinds or not kinds <= _SERVICE_KINDS:
+            return None
+        if any(_phone_kind(m.group(0)) not in kinds for m in _TEXT_MESSAGE_RE.finditer(bare)):
+            return None  # "texted", "a text message": either service
+        wider = [a for a in self._phone_message_apps() if a.strip().casefold() in WIDER_APPS]
+        if not wider:
+            return None
+        for app in wider:
+            said = [
+                w
+                for w in APP_ALIASES.get(app.strip().casefold(), ())
+                if _has_alias(bare, w) and _phone_kind(w) not in kinds
+            ]
+            if said or not kinds <= self._stored_services(app):
+                return None
+        return sorted(kinds)
+
+    def _service_bare(self, claim_text: str) -> str:
+        """The claim as `_service_scope` reads it."""
+        text = self._without_phone_names(_nfc(claim_text))
+        return _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", _unquoted(text)))
+
+    def _as_services(self, claim_text: str, channels: Iterable[str]) -> list[str] | None:
+        """The channels with each app that holds several kinds of a phone's own messages
+        replaced by the services the claim names (`_service_scope`); None when no app is
+        replaced."""
+        given = [str(c) for c in channels]
+        if not any(c.strip().casefold() in WIDER_APPS for c in given):
+            return None
+        services = self._service_scope(self._service_bare(claim_text))
+        if not services:
+            return None
+        return list(
+            dict.fromkeys(
+                x for c in given for x in (services if c.strip().casefold() in WIDER_APPS else [c])
+            )
+        )
 
     def _phone_kinds_lacking(self, bare: str) -> list[str]:
         """The kinds of a phone's own messages the words name ("SMS or MMS") that no case app
@@ -6826,6 +8536,20 @@ class LocalAssumptionFiller:
         # a handle ("to @sms") names an account, not an app (CodeRabbit on #265)
         bare = _HANDLE_RE.sub(" ", _ADDRESS_RE.sub(" ", _unquoted(text)))
         apps = self._named_apps(text)
+        # "sent an iMessage" on an app that holds iMessage and SMS together: a row the model or
+        # code put on that app reads the iMessage service instead, when the case stores it
+        # (`_service_scope`, contracts 0.10.0)
+        for i in app_rows:
+            p = out[i]
+            if (swap := self._as_services(claim.text, p.params.get("channels") or ())) is not None:
+                out[i] = Proposal(
+                    p.template_id, {**p.params, "channels": swap}, is_core=p.is_core,
+                    code_made=True, unread=p.unread,
+                )  # fmt: skip
+        if self._service_scope(bare):
+            # the word that names the app ("iMessage" for "Native Messages") names its service
+            # here, which the kinds below bind; the app itself is no app the claim names
+            apps = [a for a in apps if a.strip().casefold() not in WIDER_APPS]
 
         def plain_word(app: str) -> bool:
             # "his second line": a plain word that may name no app at all
@@ -6863,11 +8587,16 @@ class LocalAssumptionFiller:
                 raise Reject(
                     "the claim names one kind of contact, and the absence check reads every kind"
                 )
+            if p.template_id == "no_contact" and set(p.params.get("channels") or ()) & (
+                SERVICE_CHANNELS
+            ):
+                self._service_absence_plain(claim, p)
             chosen = list(p.params.get("channels") or ()) or apps
             if bad := [a for a in chosen if plain_word(a)]:
+                shown = _as_written(claim.text, bad[0])
                 raise Reject(
-                    f"the claim's {bad[0].casefold()!r} may be a plain word, not the app, so"
-                    " no count or absence is read on it"
+                    f"the claim's {shown!r} may be a plain word, not the app, so no count or"
+                    " absence is read on it"
                 )
             # "exactly 2 messages on Telegram and Viber" is never counted on Telegram alone
             # (CodeRabbit on #265)
@@ -7038,6 +8767,9 @@ class LocalAssumptionFiller:
             made[i] = Proposal(
                 p.template_id, {**p.params, "channels": scope}, is_core=True, code_made=True
             )
+            if p.template_id == "no_contact" and set(scope) & SERVICE_CHANNELS:
+                # a row with no app that code puts on the service ("no iMessages with X")
+                self._service_absence_plain(claim, made[i])
         return _parties_reach(made)
 
     def _claim_scope(
@@ -7117,12 +8849,41 @@ class LocalAssumptionFiller:
             # "messaged each other": a message from each side, read only by a count that sets
             # each_way; a total between the two may all be one side's (CodeRabbit on #265)
             tests.add("both_ways")
-        if any(p.params.get("duration_s") for p in core):
+        # "answered" alone (`ANSWERED_S`) also says who took the call, so it is read only beside
+        # a caller row that tests the direction (Claude review 2 on #304): "Item 1 answered a
+        # call from (212) 555-0199" with no caller row keeps its event row
+        if any(
+            (d := p.params.get("duration_s"))
+            and (tuple(d) != ANSWERED_S or any(q.template_id == "caller" for q in core))
+            for p in core
+        ):
             tests.add("length")
         if any(p.template_id == "contact_entry" for p in core):
             tests.add("contact")
         if any(p.template_id == "caller" for p in core):
             tests.add("direction")
+        for p in core:
+            if (w := p.params.get("window")) is not None and getattr(w, "tz", None):
+                tests.add(f"tz:{w.tz}")
+        if any(
+            str(c).strip().casefold() != CALL_CHANNEL
+            for p in core
+            for c in p.params.get("channels") or ()
+        ):
+            # a row on an app reads an app word: "his WhatsApp app", "the messaging service"
+            tests.add("app")
+        if any(
+            p.params.get("quoted_text")
+            or (
+                p.template_id in {"message_count", "no_contact"}
+                and CALL_CHANNEL
+                not in {str(c).strip().casefold() for c in p.params.get("channels") or ()}
+            )
+            for p in core
+        ):
+            # a row that reads messages: a quote's row, or a count or absence not on calls
+            # alone; beside call rows alone a message's verbs are read by none (#312)
+            tests.add("message")
         # the phones the kept rows search: a phone the claim names that none searches is a part
         # no check reads (Claude review on #265)
         # A phone counts as searched only when every row a check reads searches it: a sender
@@ -7145,6 +8906,15 @@ class LocalAssumptionFiller:
             expected=expected,
             devices=devices,
             tested_lengths=lengths,
+            # the core windows' own words: a zone the claim writes is read only where one of
+            # them reads it (Claude duet on 1af1b61, #332)
+            read_zones=[w.raw for p in core if (w := p.params.get("window")) is not None and w.raw],
+            # the words each quote row reads (Claude duet on 3ef246f, #312)
+            read_quotes=[
+                str(q)
+                for p in core
+                if _tested(p.template_id) and (q := p.params.get("quoted_text"))
+            ],
         )
         if not words and any(p.template_id not in WHOLE_APP_TEMPLATES for p in core):
             # "wrote on Telegram and Viber": a row searched on both apps finds the message on
@@ -7191,7 +8961,8 @@ class LocalAssumptionFiller:
         if not words:
             return out
         if "event" not in allowed_ids:
-            raise Reject(f"the claim states more than its checks read ({', '.join(words)})")
+            shown = ", ".join(_as_written(claim.text, w) for w in words)
+            raise Reject(f"the claim states more than its checks read ({shown})")
         return [*out, self._unread_event(out)]
 
     @staticmethod
@@ -7549,6 +9320,19 @@ class LocalAssumptionFiller:
         except Reject:
             return []
 
+    def _names_written(self, text: str) -> frozenset[str]:
+        """The names the case's records give, as the claim writes them outside quotes: a
+        person the expert created or an alias of theirs (`_person_spans`), and a phone's name
+        (`_phone_spans`). None when a name is written in lower case (`_person_spans` refuses
+        it), so no name slot of `_main_clause_quote` is filled (safe side)."""
+        bare = _unquoted(_flat(_nfc(text)))
+        try:
+            persons = [sp for spans in self._person_spans(bare).values() for sp in spans]
+        except Reject:
+            return frozenset()
+        at = [*persons, *((st, en) for _, st, en in self._phone_spans(bare))]
+        return frozenset(bare[st:en].strip() for st, en in at if bare[st:en].strip())
+
     def _person_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         """Person id -> where the text names that person the expert created: their name
         (whole, or the last name, _name_spans) or an alias the expert gave them, whole only,
@@ -7735,7 +9519,12 @@ class LocalAssumptionFiller:
                 raise Reject(f"channel {name!r} is not an app in this case")
             words = CHANNEL_WORDS.get(canon.casefold(), (canon.casefold(),))
             if not any(_has_word(claim_text, w) for w in words):
-                self._alias(claim_text, canon, vocab, template_id)
+                # a count or absence on an app that holds several services reads the one the
+                # claim names, when the case stores it (`_service_scope`); it is rebound later
+                services = template_id in WHOLE_APP_TEMPLATES and bool(
+                    self._as_services(claim_text, [canon])
+                )
+                self._alias(claim_text, canon, vocab, "" if services else template_id)
             out.append(canon)
         return sorted(set(out), key=str.lower)
 
@@ -7758,7 +9547,7 @@ class LocalAssumptionFiller:
         # that holds only Wickr Pro: it means that app, not this one (Codex on #150).
         for k, words in APP_ALIASES.items():
             if k != canon.casefold() and set(words) & set(said) and _has_word(claim_text, k):
-                raise Reject(f"the claim names {k.title()!r}, not {canon!r}")
+                raise Reject(f"the claim names {_as_written(claim_text, k)!r}, not {canon!r}")
         for w in said:
             others = sorted(
                 c
@@ -7771,12 +9560,14 @@ class LocalAssumptionFiller:
                 )
             )
             if others:
+                shown = _as_written(claim_text, w)
                 raise Reject(
-                    f"the claim's {w!r} could be {canon!r} or {', '.join(map(repr, others))}"
+                    f"the claim's {shown!r} could be {canon!r} or {', '.join(map(repr, others))}"
                 )
         if canon.casefold() in WIDER_APPS and template_id in WHOLE_APP_TEMPLATES:
+            shown = _as_written(claim_text, said[0])
             raise Reject(
-                f"{canon!r} holds more than the claim's {said[0]!r} names, so no count or"
+                f"{canon!r} holds more than the claim's {shown!r} names, so no count or"
                 " absence is read on it"
             )
 
@@ -8530,7 +10321,10 @@ class LocalAssumptionFiller:
             # sent_by names persons or accounts only; a handle side is resolved by the checks,
             # so code names a caller only when the caller is the other side, a person.
             return None
-        if bool(form.length) != bool(rt.get("duration_s")):
+        tested = rt.get("duration_s")
+        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
+            tested = None  # "answered" is no length the clause states (filler 26)
+        if bool(form.length) != bool(tested):
             return None  # a length the time range does not test, or one the claim does not state
         if form.length and duration_range(form.length, claim.text) != tuple(rt["duration_s"]):
             return None
@@ -8572,6 +10366,12 @@ class LocalAssumptionFiller:
         other side (`_phone_as_party`): it must be the party the claim's words give, the same
         person, or accounts with the same number or address."""
         bare = _unquoted(_nfc(claim.text))
+        if bare != _nfc(claim.text):
+            # 'no "urgent" iMessages with X': quoted words narrow the scope (a topic, a kind),
+            # which the absence check, reading every record between the sides, cannot keep;
+            # the words below are read with quotes blanked, so they would pass unread
+            # (CodeRabbit on #289)
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
         phones = sorted(set(device_ids) or self._written_phones(bare))
         if len(phones) != 1:
             raise Reject("no contact: the claim writes no one phone for its side")
@@ -8669,7 +10469,10 @@ class LocalAssumptionFiller:
         if call_scope:
             # the call channel alone: every app's calls with the party, and no message
             params["channels"] = [CALL_CHANNEL]
-        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope):
+        # "did not exchange any iMessages with X": the service the case stores on the app that
+        # holds iMessage and SMS together is the absence's one scope (`_service_scope`)
+        services = not call_scope and bool(self._service_scope(self._service_bare(claim.text)))
+        if self._absence_leftover(bare, phones[0], [*spans, *part_day], call_scope, services):
             # "never communicated with REYES about narcotics": a topic, or any word beyond
             # plain contact, is a scope the absence check cannot keep (Codex on #169).
             raise Reject("no contact: the claim says more than plain contact code can check")
@@ -8681,13 +10484,18 @@ class LocalAssumptionFiller:
             elif self._message_apps(scope) != []:
                 # "texted" or "by SMS" may be SMS or iMessage, and a phone app may hold calls
                 raise Reject("no contact by text: code reads no phone-message scope")
+        if swap := self._as_services(claim.text, params.get("channels", [])):
+            # "did not exchange any iMessages with X": the iMessage service the case stores on
+            # the app that holds iMessage and SMS together (`_service_scope`)
+            params["channels"] = swap
         for app in params.get("channels", []):
             # "never communicated by iMessage": iOS "Native Messages" holds SMS too, so an
             # absence there would fail on messages the claim does not name.
             said = [w for w in APP_ALIASES.get(app.casefold(), ()) if _has_alias(claim.text, w)]
             if app.casefold() in WIDER_APPS and said:
+                shown = _as_written(claim.text, said[0])
                 raise Reject(
-                    f"{app!r} holds more than the claim's {said[0]!r} names, so no absence is"
+                    f"{app!r} holds more than the claim's {shown!r} names, so no absence is"
                     " read on it"
                 )
         mine = person_party(self.data, owner).keys
@@ -8700,6 +10508,9 @@ class LocalAssumptionFiller:
             return phones
         sources = set(self.data.sources_for(phones))
         apps = {c.casefold() for c in params.get("channels", []) if c != CALL_CHANNEL}
+        if apps & _SERVICE_KINDS:
+            # a service the claim names is on the app that holds it (`_service_scope`)
+            apps |= {a.casefold() for a in self._phone_message_apps() if a.casefold() in WIDER_APPS}
         if addresses:
             (address,) = addresses
             if not apps:
@@ -8793,13 +10604,39 @@ class LocalAssumptionFiller:
             for start, end in spans
         )
 
+    def _service_absence_plain(self, claim: Claim, p: Proposal) -> None:
+        """Raises Reject when an absence on a phone message service, its sides given by the
+        model or code, writes words the absence check cannot keep: a quote ('no "urgent"
+        iMessages') or any word beyond plain contact once the sides' names, numbers, handles
+        and addresses, the range's date and the phone are taken out ("no iMessages about the
+        car"). On an app that holds both services the old reading refused these (WIDER_APPS);
+        reading the service must not admit them (Claude review on #289)."""
+        whole = _nfc(claim.text)
+        bare = _unquoted(whole)
+        if bare != whole:
+            raise Reject("no contact: the claim quotes words the absence check cannot read")
+        spans = [s for found in self._person_spans(bare).values() for s in found]
+        for pattern in (_PHONE_DIGITS_RE, _HANDLE_RE, _ADDRESS_RE, _ADDRESS_PARTY_RE):
+            spans += [m.span() for m in pattern.finditer(bare)]
+        phones = list(p.params.get("device_ids") or ())
+        if self._absence_leftover(bare, phones[0] if len(phones) == 1 else "", spans,
+                                  services=True):  # fmt: skip
+            raise Reject("no contact: the claim says more than plain contact code can check")
+
     def _absence_leftover(
-        self, bare: str, phone: str, spans: list[tuple[int, int]], calls: bool = False
+        self,
+        bare: str,
+        phone: str,
+        spans: list[tuple[int, int]],
+        calls: bool = False,
+        services: bool = False,
     ) -> bool:
         """True when the claim writes any word beyond plain no-contact wording, once the
         phone's name, the party, the range's date and the case's app names are taken out.
         With `calls` (a call-only absence, `calls_alone`) the words of a call log are plain
-        too ("no call history with", "logged no calls with")."""
+        too ("no call history with", "logged no calls with"); with `services` (an absence on
+        the phone message services the claim names, `_service_scope`) the service's own words
+        and "exchanged" (either way, which the absence check reads) are."""
         cut = [*spans, *_absence_range_dates(bare, spans)]
         months = [m.span() for m in _MONTH_YEAR_RE.finditer(bare)]
         if calls and len(months) == 1 and not _DATE_RE.search(bare):
@@ -8820,7 +10657,11 @@ class LocalAssumptionFiller:
             kept[start:end] = " " * (end - start)
         apps = {w for app in self.channels() for w in re.findall(r"[a-z0-9]+", app.casefold())}
         words = re.findall(r"[^\W_]+", "".join(kept).casefold())
-        plain = _PLAIN_CONTACT_WORDS | (_CALL_LOG_WORDS if calls else frozenset())
+        plain = (
+            _PLAIN_CONTACT_WORDS
+            | (_CALL_LOG_WORDS if calls else frozenset())
+            | (_SERVICE_ABSENCE_WORDS if services else frozenset())
+        )
         return any(w not in plain and w not in apps for w in words)
 
     @staticmethod
@@ -9086,7 +10927,9 @@ class LocalAssumptionFiller:
             check_window(start, end, w.as_written, claim_text, para, template_id)
         elif plain is not None and len(plain) == 1:
             stated = plain[0].stated
-        if _clock_time_of_another_act(claim_text, w.as_written, quote):
+        if _clock_time_of_another_act(
+            claim_text, w.as_written, quote, self._names_written(claim_text)
+        ):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )

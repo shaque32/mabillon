@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,9 +19,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core.audit.quotes import find_quote, find_quotes
 from core.contracts import (
     AssumptionParams,
+    CallKind,
     CheckOutcome,
     CheckResult,
     Fidelity,
+    MessageService,
     TimeWindow,
     check_id,
 )
@@ -32,6 +35,39 @@ from core.zones import device_zones, resolve_zone
 # number space; every other app is its own.
 _TEL_APPS = {"sms", "mms", "phone", "call", "calls", "imessage", "rcs"}
 CALL_CHANNEL = "call"
+# A phone message service, written as a channel ("imessage"), admits a message whose stored
+# service is that one, on any app (contracts and schema 0.10.0, message_services).
+SERVICE_CHANNELS = frozenset(s.value for s in MessageService)
+# Apps that hold a phone's own messages of several services together (iOS and LEAPP "Native
+# Messages", as the filler's WIDER_APPS): a row there whose service the source did not say may
+# be of any of them.
+_MIXED_PHONE_APPS = frozenset({"native messages"})
+# Services one word may also mean on a record, for the checks that read every record: iOS
+# writes "SMS" for an MMS too, and a claim's "SMS" may be an MMS (and the reverse).
+_NEAR_SERVICES: dict[str, frozenset[str]] = {
+    MessageService.SMS.value: frozenset({MessageService.MMS.value}),
+    MessageService.MMS.value: frozenset({MessageService.SMS.value}),
+}
+# A stored service a source's own word gave, and that word may mean another service too: iOS
+# (iLEAPP's `Service`) writes "SMS" for an MMS as well. Such a row is never counted as that
+# service for certain; under it the row is `channel_maybe` (Grok review on #289). A service a
+# table gives for all its rows (raw NULL: ALEAPP's SMS or MMS table) is certain.
+_UNSURE_SERVICE_WORDS: frozenset[tuple[str, str]] = frozenset({(MessageService.SMS.value, "sms")})
+# Third-party apps whose messages are never a phone's own SMS, MMS, iMessage or RCS. A message
+# with no stored service on any other app may be of a service a claim names when the app's name
+# reads like a phone's own messages (a report's "Messages", "Text Messages", "unknown", an
+# "...MobileSMS" bundle id: `phone_like_app`), or its source stores no service for any message
+# (so it tells none apart), and a check that reads every record holds open on it (Grok review on
+# #289). A source that stores services keeps the phone's own messages on its named app ("Native
+# Messages"), so another app there ("Kik Messenger") holds none of them.
+_NEVER_PHONE_SERVICE_APPS = frozenset(
+    {
+        "whatsapp", "whatsapp business", "signal", "telegram", "instagram", "messenger",
+        "facebook messenger", "facebook", "snapchat", "wickr", "wickr me", "kik", "discord",
+        "viber", "line", "wechat", "skype", "threema", "slack", "microsoft teams", "teams",
+        "email", "gmail", "outlook",
+    }
+)  # fmt: skip
 
 type Key = tuple[str, str]
 
@@ -155,6 +191,37 @@ class CaseData:
         self.apps_read: dict[str, frozenset[str]] = (
             apps_read_in_full(conn) if "source_coverage" in tables else {}
         )
+        # message id -> its service, call id -> its kind, where the source said (schema 0.10.0);
+        # a case made before those tables reads as saying none
+        stored = (
+            list(conn.execute("SELECT message_id, service, raw FROM message_services"))
+            if "message_services" in tables
+            else []
+        )
+        self.services: dict[str, str] = {mid: sv for mid, sv, _ in stored}
+        # sources that store a service for some message, so tell the phone's services apart
+        self.service_sources: set[str] = (
+            {
+                str(sid)
+                for (sid,) in conn.execute(
+                    "SELECT DISTINCT m.source_id FROM message_services s"
+                    " JOIN messages m ON m.id = s.message_id"
+                )
+            }
+            if stored
+            else set()
+        )
+        # messages whose stored service came from a source word that may mean another service
+        self.services_unsure: set[str] = {
+            mid
+            for mid, sv, raw in stored
+            if raw is not None and (sv, str(raw).strip().casefold()) in _UNSURE_SERVICE_WORDS
+        }
+        self.call_kinds: dict[str, str] = (
+            dict(conn.execute("SELECT call_id, kind FROM call_kinds"))
+            if "call_kinds" in tables
+            else {}
+        )
         self.has_sender_raw = any(
             r[1] == "sender_raw" for r in conn.execute("PRAGMA table_info(messages)")
         )
@@ -251,6 +318,468 @@ def account_party(data: CaseData, account_ids: Iterable[str]) -> Party:
     return out
 
 
+# Apps whose identifiers are phone numbers: SMS and call apps (the tel namespace), a phone's
+# messages app and its call log. On any other app a run of digits may be a user id.
+_NUMBER_APPS = {"native messages", "unknown"}
+# One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
+# "9198887386" (area code and exchange start 2-9).
+_NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})", re.ASCII)
+_LOCAL_DIGITS = 7  # a number written without its area code
+
+
+def number_of(acc: Account) -> str | None:
+    """The North American number a phone app's account writes, as its ten digits, or None:
+    "+19198887386", "19198887386" and "9198887386" on SMS, a phone's messages app or its call
+    log all give "9198887386". None for another country's number, a seven-digit or short code,
+    eleven bare digits not starting with 1, digits on a chat app (a user id there), or digits
+    in another script. The checks never read two spellings as one party's (#323 drops the
+    fold for v6): this only finds the number, for `_sides` and the hold (`other_forms`)."""
+    if namespace(acc.app) != "tel" and acc.app.strip().lower() not in _NUMBER_APPS:
+        return None
+    return _nanp(acc.identifier)
+
+
+def _visible(text: str) -> str:
+    """The text as a number is read: without Unicode format characters (category Cf), such as
+    the direction marks a phone wraps a contact's number in ("\u202a+1 (919) 555-0102\u202c"),
+    then NFKC-normalized, so full-width "\uff0b\uff11\uff19..." reads as "+19...". Only the
+    number reading uses it: account keys stay on NFC (`key`, `norm_identifier`)."""
+    shown = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return unicodedata.normalize("NFKC", shown)
+
+
+def _ascii_digits(text: str) -> str:
+    """Every decimal digit in the text, in any script, as an ASCII digit ("\u0669" -> "9")."""
+    return "".join(str(unicodedata.decimal(ch)) for ch in text if unicodedata.category(ch) == "Nd")
+
+
+def _nanp(identifier: str) -> str | None:
+    """The ten digits of a North American number written alone ("+1 (919) 555-0102",
+    "19195550102", "9195550102"), or None."""
+    m = _NANP_RE.fullmatch(re.sub(r"[\s().\-]", "", _visible(identifier).strip()))
+    return m.group(1) if m else None
+
+
+def tied_people(data: CaseData) -> dict[Key, set[str]]:
+    """Each account key a confirmed fact ties to a person: an expert-confirmed identity link,
+    or a confirmed device_owner stipulation (the owner accounts of that phone)."""
+    out: dict[Key, set[str]] = {}
+    for _, account_id, pid in data.links:
+        acc = data.accounts.get(account_id)
+        if acc is not None:
+            out.setdefault(acc.key, set()).add(pid)
+    for _, device_id, pid, status in data.stipulations:
+        if status != "confirmed":
+            continue
+        for acc in data.accounts.values():
+            if acc.device_id == device_id:
+                out.setdefault(acc.key, set()).add(pid)
+    return out
+
+
+def _ties(data: CaseData) -> dict[Key, set[str]]:
+    """`tied_people`, built once per CaseData (`_sides` reads it on every row)."""
+    cached = data.__dict__.get("_ties")
+    if cached is None:
+        cached = tied_people(data)
+        data.__dict__["_ties"] = cached
+    return cached
+
+
+def _numbers(data: CaseData) -> dict[Key, str]:
+    """Each account key -> the number `number_of` reads for it; built once per CaseData."""
+    cached = data.__dict__.get("_numbers")
+    if cached is None:
+        cached = {a.key: n for a in data.accounts.values() if (n := number_of(a))}
+        data.__dict__["_numbers"] = cached
+    return cached
+
+
+_DIGIT_GROUP_RE = re.compile(r"\d+")
+_AREA_OR_EXCHANGE = "23456789"  # a North American area code or exchange never starts 0 or 1
+
+
+def _tens(digits: str, *, exchange: bool = True) -> set[str]:
+    """Every run of ten digits that reads as a North American number: its area code, and with
+    `exchange` its exchange too, start 2 to 9."""
+    return {
+        digits[i : i + 10]
+        for i in range(len(digits) - 9)
+        if digits[i] in _AREA_OR_EXCHANGE and (not exchange or digits[i + 3] in _AREA_OR_EXCHANGE)
+    }
+
+
+# a number at the start of an identifier, after an optional "tel:" or "sip:" and an optional
+# international prefix ("+", "00", "011"): the prefix and the number-like characters after it
+_NUMBER_HEAD_RE = re.compile(r"(?:tel:|sip:)?\s*(\+|00|011)?([\d\s().\-]+)")
+# a number written alone: digits, spaces, dots and dashes, and one group in parentheses before
+# its last digits ("010 1234 5678", "(030) 1234567", "+43 (1) 234567"); never "9195550102 (2)",
+# a contact's second entry (Claude duet on a56885a)
+_ALONE_RE = re.compile(r"\+?[\d .\-]*(?:\(\d+\)[\d .\-]*)?\d")
+_NATIONAL_DIGITS = 10  # digits a line is matched on
+_LONGEST_NUMBER = 15  # digits in the longest international number (ITU-T E.164)
+_EXTENSION = 3  # digits in groups after a number that are read as no part of it, at most
+_LONGEST_CODE = 3  # digits in the longest country code (ITU-T E.164)
+# a whole North American number in its own groups, then more ("919 555 0102 4", an extension)
+_NANP_THEN_MORE_RE = re.compile(
+    r"\+?(?:1[ .\-]*)?\(?[2-9]\d\d\)?[ .\-]*[2-9]\d\d[ .\-]*\d{4}[ .\-]+\d"
+)
+
+
+def _international_digits(acc: Account) -> str | None:
+    """The digits of a number with another country's code than 1, written at the start of the
+    identifier: ten digits or more after "+", "00" or "011" ("+44 7700 900100", "0049 151
+    23456700"), or more than ten digits alone ("447700900100", the WhatsApp id
+    "447700900100@s.whatsapp.net"); a "1" then more than ten digits, written solid, is
+    no North American number either. None for any other identifier."""
+    head = _visible(acc.identifier).strip().lower().split("@")[0]
+    m = _NUMBER_HEAD_RE.match(head)
+    if m is None:
+        return None
+    plain = _ALONE_RE.fullmatch(head) is not None or m.end() == len(head) and m.group(2).isdigit()
+    if _NANP_THEN_MORE_RE.match(head) or (m.group(1) is None and not plain):
+        return None
+    digits = _ascii_digits(m.group(2))
+    if len(digits) > _LONGEST_NUMBER and not m.group(2).isdigit():
+        return None  # two numbers in one field ("555-0102 2125550188")
+    if digits.startswith("1"):
+        # written solid, such digits are a number of their own ("+191955501027"); in groups, "1"
+        # is North America's code and the rest a number, then more ("011 1 919-555-0102 7",
+        # "1 91955501027"), but for Australia's prefix ("0011 44 ...": no area code starts "1")
+        prefixed = m.group(1) is not None
+        abroad = m.group(2).isdigit() or (prefixed and digits[1] not in _AREA_OR_EXCHANGE)
+        return digits if plain and len(digits) > 11 and abroad else None
+    # after a prefix, ten digits are a whole number too ("+6591234567;ext=4")
+    return digits if len(digits) > 10 or (m.group(1) and len(digits) == 10) else None
+
+
+def _party_numbers(acc: Account) -> tuple[str, set[str], set[str]]:
+    """How the hold reads a party's own account, by digit runs and no list of separators:
+    its digits (before any "@", else all of them, in any script), the ten-digit numbers it may
+    write, and the seven-digit local numbers. A number `number_of` or `_nanp` reads is the one
+    ten; any other identifier gives every ten-digit run in it that reads as a number
+    ("9195550102p4", "+19195550102:5060", "1-919-555-0102/2", "001 919 555 0102"; with none,
+    a run whose area code alone reads so) and, with no ten, every seven-digit run whose
+    exchange reads so ("5550102p4") (validation overseer on f26c12b: a list of separators
+    always missed one)."""
+    n = number_of(acc) or _nanp(acc.identifier.split("@")[0])
+    if n:
+        return n, {n}, {n[-_LOCAL_DIGITS:]}
+    # another country's number gives its national number, the last ten digits: a run across
+    # the country code is no number of its own (Claude duet on eddd24f)
+    if intl := _international_digits(acc):
+        return intl, {intl[-10:]}, {intl[-_LOCAL_DIGITS:]}
+    shown = _visible(acc.identifier)
+    digits = _ascii_digits(shown.split("@")[0]) or _ascii_digits(shown)
+    tens = _tens(digits) or _tens(digits, exchange=False)  # "+1 555 000 0002"
+    if tens:
+        # seven digits written as their own group or groups, beside a ten, count too: "555-0102
+        # or 2125550188", "555 0102 / 2125550188" (validation overseer run 3 on 625ce28)
+        groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown.split("@")[0])]
+        chunks = {
+            d
+            for i in range(len(groups))
+            for j in range(i + 1, len(groups) + 1)
+            if len(digits) > 10  # ten digits are the one number ("69 516 81 536")
+            and len(d := "".join(groups[i:j])) == _LOCAL_DIGITS
+            and d[0] in _AREA_OR_EXCHANGE
+        }
+        return digits, tens, {t[-_LOCAL_DIGITS:] for t in tens} | chunks
+    if _ALONE_RE.fullmatch(shown.strip().split("@")[0]) and len(digits) >= _LOCAL_DIGITS:
+        # a number written alone, seven to ten digits: the local number is the last seven, not
+        # every run (neighbours "83454182" and "83454181" share "8345418": validation overseer,
+        # neighbour numbers probe on eddd24f; "8345 4182", "+43 1 234567": duet on a56885a)
+        return digits, set(), {digits[-_LOCAL_DIGITS:]}
+    span = range(len(digits) - _LOCAL_DIGITS + 1)
+    return (
+        digits,
+        set(),
+        {digits[i : i + _LOCAL_DIGITS] for i in span if digits[i] in _AREA_OR_EXCHANGE},
+    )
+
+
+def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
+    """Accounts, on any app, that may write one of these accounts' phone numbers in another
+    spelling or form ("+1" or not, too), read by digit runs both ways (`_party_numbers`): the other
+    account's digits hold a party's ten-digit number or its seven-digit local number as a run,
+    or a party's digits hold the other account's ten-digit number or its local number
+    ("tel:+19198887386", "+19198887386;ext=4", "sip:+19198887386@carrier.example",
+    "+44 919 888 7386", "8887386", the number on a chat app; and a party's own account
+    written any of those ways). They may be the same line or not; an absence or an "at most"
+    count never passes over their rows. No spelling joins a party; this hold is loose on purpose.
+    A party account of seven digits or more that gives no number at all (never, by the rule
+    above) holds every account of seven digits or more instead (runtime guard)."""
+    parties = []
+    guard = False
+    for a in data.accounts.values():
+        if a.key not in keys:
+            continue
+        digits, tens, locals_ = _party_numbers(a)
+        if len(digits) < _LOCAL_DIGITS:
+            continue  # a short code or a name: no number
+        if not tens and not locals_:
+            guard = True
+            continue
+        parties.append((digits, tens, locals_))
+    if not parties and not guard:
+        return set()
+    out: set[str] = set()
+    for a in data.accounts.values():
+        if a.key in keys:
+            continue
+        d = _ascii_digits(_visible(a.identifier))
+        if guard and len(d) >= _LOCAL_DIGITS:
+            out.add(a.id)
+            continue
+        theirs = {intl[-10:]} if (intl := _international_digits(a)) else _tens(d)
+        their_locals = {t[-_LOCAL_DIGITS:] for t in theirs} | (
+            {d} if len(d) == _LOCAL_DIGITS else set()
+        )
+        if any(
+            any(t in d for t in tens)
+            or any(x in d for x in locals_)
+            or any(t in digits or t[-_LOCAL_DIGITS:] in locals_ for t in theirs)
+            # a party's local number with more after it ("555-0102 4") has no ten of its own
+            or (not tens and any(x in digits for x in their_locals))
+            for digits, tens, locals_ in parties
+        ):
+            out.add(a.id)
+    return out
+
+
+def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]]) -> set[str]:
+    """Every account `other_forms` finds for any of the parties, less their own: a record on
+    one may be the parties' in another spelling, which the checks never read as theirs."""
+    every = set().union(*party_ids) if party_ids else set()
+    return set().union(*(other_forms(data, x.keys) for x in found)) - every if found else set()
+
+
+def side_forms(
+    data: CaseData, sides: tuple[set[Key], set[Key]], side_ids: tuple[set[str], set[str]]
+) -> tuple[set[str], set[str]]:
+    """The accounts `other_forms` finds for each of two sides, less that side's own."""
+    return (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+
+
+def other_form_rows(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    sources: Iterable[str],
+    channels: Iterable[str],
+    window: TimeWindow,
+    *,
+    messages: bool = True,
+    calls: bool = True,
+    skip: Iterable[str] = (),
+) -> tuple[list[Row], str]:
+    """Rows on the sources and channels, in the window or undated, that hold an account
+    `other_forms` finds for one side beside the other side, or beside nothing either side
+    names: they may be contact between the two in another spelling of a number,
+    so an absence or an "at most" count does not pass over them. A row is read on the channels
+    as the parties' own rows are: `channel_ok`, or `channel_maybe` (a message that may be on the
+    service named), since such a row holds them open too. Returns them and the line that says
+    so ("" when none). Rows in `skip` are left out."""
+    forms = side_forms(data, sides, side_ids)
+    every = forms[0] | forms[1]
+    if not every:
+        return [], ""
+    wanted = set(sources)
+    pool = (messages_for_accounts(data, every) if messages else []) + (
+        calls_for_accounts(data, every) if calls else []
+    )
+    skipped = set(skip)  # rows the check already reads as between the two
+    found = [
+        r
+        for r in pool
+        if r.id not in skipped
+        and r.source_id in wanted
+        # read through the same channel read as the parties' own rows: one that may be on the
+        # channel named holds too, so a held form never passes where the linked account's row
+        # would not (overseer grid on ecb575b)
+        and (channel_ok(r, channels) or channel_maybe(r, channels))
+        and (r.ts_utc is None or in_window(r.ts_utc, window))
+        and any(
+            (r.accounts | set(r.same_line)) & forms[i]
+            and (r.accounts & side_ids[1 - i] or r.accounts & forms[1 - i] or incomplete(r))
+            for i in (0, 1)
+        )
+    ]
+    return found, ". ".join(
+        form_lines(data, found, every, side_ids, "rows", "they may be contact between the two")
+    )
+
+
+def form_lines(
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    side_ids: tuple[set[str], set[str]],
+    what: str,
+    so: str,
+) -> list[str]:
+    """What to say of rows held because they are on an account of `forms`. A party's own number
+    is never named as another spelling the checks cannot read: two parties whose numbers end in
+    the same digits are in each other's forms. A row held on that alone, whoever else is on it,
+    gets its own line, which says only that (Claude review on #372)."""
+    own = side_ids[0] | side_ids[1]
+    others = confirmed_others(data, forms, own)
+    unsure = forms - own - others
+    spelled = [r for r in rows if (r.accounts | set(r.same_line)) & unsure]
+    seen = {r.id for r in spelled}
+    known = [r for r in rows if r.id not in seen and (r.accounts | set(r.same_line)) & others]
+    seen |= {r.id for r in known}
+    alike = [r for r in rows if r.id not in seen]
+    out = []
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
+            "party's phone number in a form the checks do not read as the same number (seven "
+            f"digits, another country's prefix, or a chat app), so {so}: "
+            + ", ".join(r.id for r in spelled)
+        )
+    out += _others_line(data, known, others, what)
+    if alike:
+        out.append(
+            f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
+            "and the two parties' numbers are written so like each other that the checks do not "
+            f"rule them out: {', '.join(r.id for r in alike)}"
+        )
+    return out
+
+
+def confirmed_others(data: CaseData, forms: set[str], own: set[str]) -> set[str]:
+    """The accounts of `forms` a confirmed fact ties to people none of the parties' accounts
+    (`own`) is tied to: someone else's numbers. They are held with the rest, but no line says
+    they may be a party's. Empty when a party's account has no confirmed person: whose number
+    the claim means is then not known (`may_be_same_line` reads ties the same way)."""
+    ties = _ties(data)
+    mine = [ties.get(data.accounts[x].key) for x in own if x in data.accounts]
+    if not mine or not all(mine):
+        return set()
+    people = set().union(*(m for m in mine if m))
+    return {x for x in forms - own if (t := ties.get(data.accounts[x].key)) and not t & people}
+
+
+def only_on_others(data: CaseData, row: Row, own: set[str]) -> bool:
+    """True for a row whose every stored account is someone else's by a confirmed fact: with
+    both sides of the claim named, no line says it may be between them."""
+    return bool(row.accounts) and row.accounts <= confirmed_others(data, row.accounts, own)
+
+
+def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
+    """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
+    if not rows:
+        return []
+    return [
+        f"{len(rows)} {what} are on a number confirmed as someone else's "
+        f"({names_on(data, rows, others)}), written so like a party's number that the checks do "
+        f"not rule them out: {', '.join(r.id for r in rows)}"
+    ]
+
+
+def names_on(data: CaseData, rows: Iterable[Row], among: set[str]) -> str:
+    """The accounts of `among` that are on these rows, named as the case stores them. A line
+    about rows names only what is on them: a big phone holds many look-alike numbers that no
+    row in the window is on (fidelity check, 2026-12-22)."""
+    on = set().union(*(r.accounts | set(r.same_line) for r in rows)) & among
+    return ", ".join(sorted({fmt_key(data.accounts[x].key) for x in on if x in data.accounts}))
+
+
+def names_line_twice(row: Row) -> bool:
+    """True for a row read with no side because both its accounts may be one phone line in two
+    spellings (`_sides`): the source did store both, so no line says it names no sender."""
+    return row.sender is None and bool(row.same_line)
+
+
+def may_be_on(row: Row | None, channels: Iterable[str]) -> str:
+    """The services of the claim's channels a `channel_maybe` message may have gone by, to print:
+    SMS or MMS for one stored as either, any service named for one with none stored."""
+    near = set(_NEAR_SERVICES) if row is not None and row.service else SERVICE_CHANNELS
+    return " or ".join(c for c in channels if c.strip().lower() in near)
+
+
+def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
+    """What to say of messages that may be on a service named but are not certain to be
+    (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
+    do state one, and can only be the other of the two (Claude review on #372)."""
+    unsaid = [r for r in rows if r.service is None]
+    stated = [r for r in rows if r.service is not None]
+    out = []
+    if unsaid:
+        out.append(
+            f"{len(unsaid)} {what} have no message service stored, so they may have gone by "
+            f"{may_be_on(None, channels)}: " + ", ".join(r.id for r in unsaid)
+        )
+    if stated:
+        out.append(
+            f"{len(stated)} {what} are stored as "
+            f"{' or '.join(sorted({(r.service or '').upper() for r in stated}))}, and SMS and MMS"
+            f" can be written for each other, so they may have gone by "
+            f"{may_be_on(stated[0], channels)}: " + ", ".join(r.id for r in stated)
+        )
+    return out
+
+
+def why_unplaced(
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    party_ids: list[set[str]],
+    what: str,
+    so: str,
+    lacks: str,
+) -> list[str]:
+    """Why rows that may be the claim's could not be tied to its sides, one line for each reason
+    that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
+    that do not; a row may name one line twice; a row is on an account of `forms`, which may
+    write a party's number in another spelling, or is confirmed as someone else's; a row that
+    names every party (`party_ids`, the accounts of each) is on such an account beside them. A
+    row that lacks a side and is on such an account is in both lines (Claude review on #372)."""
+    own = set().union(*party_ids)
+    others = confirmed_others(data, forms, own)
+    twice = [r for r in rows if names_line_twice(r)]
+    lacking = [
+        r
+        for r in rows
+        if incomplete(r)
+        and not names_line_twice(r)
+        # with one party named, a message from anyone may be to that party
+        and not (len(party_ids) > 1 and r.accounts & forms and only_on_others(data, r, own))
+    ]
+    # a group message between the parties that a look-alike number is on too
+    beside = [r for r in rows if party_ids and not incomplete(r) and involves_all(r, party_ids)]
+    seen = {r.id for r in beside}
+    on_forms = [r for r in rows if r.id not in seen and (not incomplete(r) or (r.accounts & forms))]
+    unsure = forms - others
+    known = [r for r in on_forms if r.accounts & others and not r.accounts & unsure]
+    seen = {r.id for r in known}
+    spelled = [r for r in on_forms if r.id not in seen]
+    ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
+    out = []
+    if lacking:
+        out.append(f"{len(lacking)} {what} {lacks}, so {so}: {ids['l']}")
+    if twice:
+        out.append(
+            f"{len(twice)} {what} may name one phone line twice, in two spellings, so who was on "
+            f"them is not known and {so}: {ids['t']}"
+        )
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
+            "party's phone number in a spelling the checks do not read as the same number, so "
+            f"{so}: {', '.join(r.id for r in spelled)}"
+        )
+    if beside:
+        every = "the party" if len(party_ids) == 1 else "every party"
+        out.append(
+            f"{len(beside)} {what} name {every} the claim names, and also "
+            f"{names_on(data, beside, forms)}, written so like a party's number that the checks "
+            f"hold them open: {', '.join(r.id for r in beside)}"
+        )
+    return out + _others_line(data, known, others, what)
+
+
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
     """Each person is one party; all account ids and handles together are one more.
 
@@ -284,10 +813,14 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     """Accounts a display name was seen on, and where. A handle is a name, not an identity:
     this reports every account it was seen on, and how."""
     out = Party(handle)
-    ns_wanted = namespace(app) if app else None
+    ns_wanted = {namespace(app)} if app else None
+    if app and app.strip().lower() in SERVICE_CHANNELS:
+        # a phone message service ('imessage'): its accounts are on an app named for a
+        # service or one holding several ("Native Messages") (CodeRabbit on #289)
+        ns_wanted |= {namespace(a) for a in _MIXED_PHONE_APPS}
 
     def take(acc: Account, how: str, rid: str) -> None:
-        if acc.is_owner or (ns_wanted is not None and namespace(acc.app) != ns_wanted):
+        if acc.is_owner or (ns_wanted is not None and namespace(acc.app) not in ns_wanted):
             return
         if acc.key not in out.keys:
             out.notes.append(f'"{handle}" -> {fmt_key(acc.key)} ({how})')
@@ -333,7 +866,7 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     ):
         if _same_text(name, handle) and ident.strip().startswith("+"):
             k = key("Phone", ident)
-            if ns_wanted is None or k[0] == ns_wanted:
+            if ns_wanted is None or k[0] in ns_wanted:
                 if k not in out.keys:
                     out.notes.append(f'"{handle}" -> {fmt_key(k)} (saved contact {cid})')
                 out.keys.add(k)
@@ -368,6 +901,14 @@ class Row:
     duration_s: int | None = None
     deleted: bool | None = None
     direction: str | None = None  # messages: as the phone recorded it, else None
+    service: str | None = None  # messages: the service the source stated (MessageService)
+    service_sure: bool = True  # False: the source's word for it may mean another service too
+    # messages: True when the row's source stores a service for some message (schema 0.10.0)
+    source_tells_services: bool = False
+    call_kind: str | None = None  # calls: the kind the source stated (CallKind)
+    # recipients set aside as maybe the sender's line in another spelling; a row with none
+    # left names one line twice and holds all its accounts here, read as no side (`_sides`)
+    same_line: tuple[str, ...] = ()
 
     @property
     def accounts(self) -> set[str]:
@@ -394,20 +935,140 @@ _MSG_SQL = (
 )
 
 
-def _message_row(r: tuple) -> Row:
+# the prefix a number starts with, as `_NUMBER_HEAD_RE` reads it, Australia's "0011" too
+_PREFIX_RE = re.compile(r"\s*(?:tel:|sip:)?\s*(\+|0011|011|00)?", re.IGNORECASE)
+
+
+def _whole_group_numbers(acc: Account) -> set[str]:
+    """Every run of whole digit groups that makes exactly ten digits, so that an extension in
+    its own group leaves the number before it readable ("+44 7700 900300 2" writes
+    "7700900300"). After an international prefix the first group holds the country code, alone
+    or with what follows it ("+447700 900300"), so it joins no later group, but may be the whole
+    number ("+6591234567 (2)"); and no run starts with "0", a trunk digit that is no part of the
+    number. With no prefix a run may start with "0" when one digit at most follows it
+    ("06 12 34 56 78 2"), since a national number of more than ten digits goes on
+    ("0151 23 45 67 89"), and after Italy's code, whose numbers keep their "0" abroad.
+
+    A run of whole groups from the number's start, eleven to fifteen digits with three at most
+    after it, gives its last ten too: a national number may be longer than ten digits or carry a
+    trunk "0" ("07700 900300 2", "+49 151 23456700 2"; Claude duet on de4dc111). Four digits
+    more may be the number's own: "+20513493-044-9538" and "+20513493-044-9838" are two lines.
+    The start is the first group after the country code's, and the country code's own group when
+    more shares it ("+447700900300 2").
+
+    A run that ended inside a group would join neighbours: "447700900100"
+    and "447700900101" share "4477009001" (validation overseer on the duet's prompt for
+    8810dd9a)."""
+    shown = _visible(acc.identifier).split("@")[0]
+    m = _PREFIX_RE.match(shown)
+    prefixed = m is not None and m.group(1) is not None
+    groups = [_ascii_digits(g) for g in _DIGIT_GROUP_RE.findall(shown[m.end() if m else 0 :])]
+    out: set[str] = set()
+    first = 1 if prefixed else 0
+    starts = [first, 0] if prefixed and groups and len(groups[0]) > _LONGEST_CODE else [first]
+    for i in starts:
+        for j in range(i + 1, len(groups) + 1):
+            run = "".join(groups[i:j])
+            more = len("".join(groups[j:]))
+            if _NATIONAL_DIGITS < len(run) <= _LONGEST_NUMBER and more <= _EXTENSION:
+                out.add(run[-_NATIONAL_DIGITS:])
+    italy = prefixed and groups[:1] == ["39"]
+    for i in range(len(groups)):
+        for j in range(i + 1, 2 if prefixed and i == 0 else len(groups) + 1):
+            run = "".join(groups[i:j])
+            trunk = run[:1] == "0" and (prefixed or len("".join(groups[j:])) > 1)
+            trunk = trunk and not (italy and i == 1)
+            if len(run) == _NATIONAL_DIGITS and not trunk:
+                out.add(run)
+    return out
+
+
+def _line_numbers(data: CaseData, acc: Account) -> frozenset[str]:
+    """The ten-digit numbers an account may write as its own line, read by digit runs
+    (`_party_numbers`) and by whole digit groups (`_whole_group_numbers`); built once per
+    account per CaseData. A number with another country's code than 1
+    (`_international_digits`) gives only its last ten digits and its group runs: a run that
+    starts inside the country code is no line, and two neighbours ("+447700900100",
+    "+447700900101") share one (Claude duet on eddd24f). "+449195550101" still gives
+    "9195550101", and "+447700900100" and "07700900100" share "7700900100"."""
+    cache = data.__dict__.setdefault("_line_numbers", {})
+    if acc.id not in cache:
+        cache[acc.id] = frozenset(_party_numbers(acc)[1] | _whole_group_numbers(acc))
+    return cache[acc.id]
+
+
+def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
+    """True when two accounts on different keys may be one phone line written two ways, and no
+    confirmed fact ties them to different people: they share a ten-digit number, read by
+    digit runs both ways as the hold reads them (`_party_numbers`: "+19195550101",
+    "9195550101", "tel:+19195550101", "+19195550101;ext=4", "9195550101p4", "+449195550101",
+    a WhatsApp id built on it). The checks never read them as one; this only reads the row as
+    naming one line (`_sides`, the caller check's own-side read). Ten-digit runs only: a
+    seven-digit run also sits inside other numbers, so matching on it makes wrong FAILs
+    (validation overseer ruling on a24ab57); a seven-digit spelling of a line is the named
+    limit. The one place two accounts' numbers are compared for a line (tests/checks/
+    test_number_forms.py checks the source)."""
+    if a.key == b.key or not _line_numbers(data, a) & _line_numbers(data, b):
+        return False
+    ties = _ties(data)
+    mine, theirs = ties.get(a.key), ties.get(b.key)
+    return not (mine and theirs and not mine & theirs)
+
+
+def _sides(
+    data: CaseData, sender: str | None, recipients: list[str]
+) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    """The sender and recipients a check may read on a message or a call, and the recipients
+    set aside as maybe the sender's line (`same_line`). A recipient that may be the sender's
+    line in another spelling (`may_be_same_line`) is set aside: the import may have written
+    the lost side as a copy of the sender (a UFDR import stored an incoming SMS with its
+    sender, written without "+1", as the recipient: import check 2026-12-16, F1), or a group
+    list holds the sender's own line spelled another way. The sender and the other recipients
+    stay, as on main (validation overseer on 43fa6ee, Claude duet on 60b09be finding 2).
+    With no recipient left the row names one line twice and who was on it is not known (a
+    call between a line and another spelling of it: Claude duet review on 8262f6d). Such a row
+    reads with no side at all, so no one-party path claims it for the phone's owner (validation
+    overseer on 60b09be) and it is `incomplete`: absence and count hold it open, the caller
+    check holds it, and the call-length time check and its untied-number guard read its
+    accounts from `same_line` (Claude duet on 43fa6ee). Its accounts stay on the row in
+    `same_line`, where `other_form_rows` still finds them. A recipient a confirmed fact ties to
+    a different person is another line, and a recipient on the sender's own key (a note to
+    self) is left as written, as on main."""
+    sent = data.accounts.get(sender or "")
+    if sent is None:
+        return sender, tuple(recipients), ()
+    same = [
+        r
+        for r in recipients
+        if (acc := data.accounts.get(r)) is not None and may_be_same_line(data, sent, acc)
+    ]
+    if not same:
+        return sender, tuple(recipients), ()
+    kept = tuple(r for r in recipients if r not in same)
+    if not kept:
+        return None, (), (sent.id, *recipients)
+    return sender, kept, tuple(same)
+
+
+def _message_row(r: tuple, data: CaseData) -> Row:
     mid, sid, app, sender, ts, raw, body, deleted, recips, direction = r
+    sender, recipients, same_line = _sides(data, sender, json.loads(recips or "[]"))
     return Row(
         id=mid,
         kind="message",
         source_id=sid,
         app=app,
         sender=sender,
-        recipients=tuple(json.loads(recips or "[]")),
+        recipients=recipients,
+        same_line=same_line,
         ts_utc=_ts(ts),
         ts_raw=raw,
         text=body,
         deleted=None if deleted is None else bool(deleted),
         direction=direction,
+        service=data.services.get(mid),
+        service_sure=mid not in data.services_unsure,
+        source_tells_services=sid in data.service_sources,
     )
 
 
@@ -424,7 +1085,7 @@ def messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
         f" AND {NOT_COPY} ORDER BY m.id",
         (ids, ids),
     )
-    return [_message_row(r) for r in rows]
+    return [_message_row(r, data) for r in rows]
 
 
 def incomplete(row: Row) -> bool:
@@ -443,6 +1104,32 @@ def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
         return row.sender in a or row.sender in b
     recips = set(row.recipients)
     return not recips or bool(recips & (a | b))
+
+
+def read_apps_for(data: CaseData, source_id: str, channels: Iterable[str]) -> set[str]:
+    """The apps (lowercase) whose full read a source needs for these channels: each app as
+    named, and for a phone message service ('imessage', SERVICE_CHANNELS) every app among the
+    source's threads whose name reads like a phone's own messages ("Native Messages", "SMS",
+    "Google Messages", "unknown"), any of which may hold a message of that service. A service on
+    a source with no such app needs none: the source then holds no record of it, which the
+    checks report on their own."""
+    out: set[str] = set()
+    for c in channels:
+        name = c.strip().lower()
+        if name not in SERVICE_CHANNELS:
+            out.add(name)
+            continue
+        out |= {
+            str(app).strip().lower()
+            for (app,) in data.conn.execute(
+                "SELECT DISTINCT t.app FROM threads t JOIN messages m ON m.thread_id = t.id"
+                " WHERE m.source_id = ? AND t.app IS NOT NULL",
+                (source_id,),
+            )
+            # an app whose name reads like a phone's own messages (`phone_like_app`, Grok on #289)
+            if phone_like_app(str(app)) and not never_phone_service_app(str(app))
+        }
+    return out
 
 
 def apps_not_read(data: CaseData, source_id: str, apps: set[str]) -> str | None:
@@ -489,7 +1176,7 @@ def incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
         f" AND {NOT_COPY} ORDER BY m.id",
         (ids, ids),
     )
-    return [_message_row(r) for r in rows]
+    return [_message_row(r, data) for r in rows]
 
 
 # A claim types I'm where the phone stored I’m, and one space where the export kept two. The
@@ -602,7 +1289,11 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
         rows = data.conn.execute(_MSG_SQL + " WHERE instr(m.body, ?) > 0 ORDER BY m.id", (piece,))
     else:
         rows = data.conn.execute(_MSG_SQL + " ORDER BY m.id")
-    return [row for row in map(_message_row, rows) if find_quote(want, fold_text(row.text or ""))]
+    return [
+        row
+        for row in (_message_row(r, data) for r in rows)
+        if find_quote(want, fold_text(row.text or ""))
+    ]
 
 
 def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
@@ -622,15 +1313,77 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             kind="call",
             source_id=sid,
             app=app,
-            sender=frm,
-            recipients=(to,) if to else (),
+            # a call that may name one line twice reads with no side (`_sides`)
+            sender=sides[0],
+            recipients=sides[1],
+            same_line=sides[2],
+            ts_utc=_ts(ts),
+            ts_raw=raw,
+            text=None,
+            duration_s=dur,
+            deleted=None if deleted is None else bool(deleted),
+            call_kind=data.call_kinds.get(cid),
+        )
+        for cid, sid, app, frm, to, ts, raw, dur, deleted in rows
+        for sides in [_sides(data, frm, [to] if to else [])]
+    ]
+
+
+SIDELESS_SHOWN = 10  # calls naming neither side that a finding names and cites
+
+
+def calls_with_no_side(
+    data: CaseData,
+    source_ids: Iterable[str],
+    device_ids: Iterable[str] = (),
+    pids: Iterable[str | None] = (),
+) -> list[Row]:
+    """Every call in the sources that names neither side: no account is stored on either side
+    of the row, though the source row may state a number (an Android voicemail row in a LEAPP
+    export). It may be a call between any two parties. Only on the devices
+    named, if any; and when every party is a person (`pids` holds no None), not on a phone
+    whose one confirmed device_owner is none of them and none of whose own accounts a
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
+    ids = json.dumps(sorted(set(source_ids)))
+    wanted = set(device_ids)
+    people = list(pids)
+    owners: dict[str, set[str]] = {}
+    for _stip, device_id, person_id, status in data.stipulations:
+        if status == "confirmed":
+            owners.setdefault(device_id, set()).add(person_id)
+
+    def elsewhere(device_id: str | None) -> bool:
+        mine = owners.get(device_id or "", set())
+        if not (bool(people) and None not in people and len(mine) == 1 and not mine & set(people)):
+            return False
+        own = {a.id for a in data.accounts.values() if a.device_id == device_id}
+        return not any(acc in own and pid in people for _, acc, pid in data.links)
+
+    rows = [
+        (cid, sid, app, ts, raw, dur, deleted)
+        for cid, sid, dev, app, ts, raw, dur, deleted in data.conn.execute(
+            "SELECT id, source_id, device_id, app, ts_utc, ts_raw, duration_s, deleted_flag"
+            " FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
+            " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            (ids,),
+        )
+        if (not wanted or dev in wanted) and not elsewhere(dev)
+    ]
+    return [
+        Row(
+            id=cid,
+            kind="call",
+            source_id=sid,
+            app=app,
+            sender=None,
+            recipients=(),
             ts_utc=_ts(ts),
             ts_raw=raw,
             text=None,
             duration_s=dur,
             deleted=None if deleted is None else bool(deleted),
         )
-        for cid, sid, app, frm, to, ts, raw, dur, deleted in rows
+        for cid, sid, app, ts, raw, dur, deleted in rows
     ]
 
 
@@ -686,6 +1439,49 @@ def owners_calls(
     return out
 
 
+def owners_messages(
+    data: CaseData, p: AssumptionParams, rows: list[Row], party_ids: list[set[str]]
+) -> set[str]:
+    """Messages between two parties, one of them the phone's owner, on rows that store no
+    receiver: an incoming message on a phone's own extraction was received there, so the phone's
+    owner is one of its receivers when the phone's one confirmed device_owner stipulation makes
+    one party its owner and the row's sender is an account of the other party only (LEAPP never
+    names the phone's own line on a received SMS or MMS). A group message still has the owner
+    among its receivers, so it is between the two as `involves_all` reads it. Only LEAPP's
+    phone messages (Native Messages on a LEAPP source), where that holds; another importer's
+    blank receiver is left as it is (Claude review on #307)."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2 or not all(party_ids):
+        return set()
+    leapp = {sid for (sid,) in data.conn.execute("SELECT id FROM sources WHERE kind = 'leapp'")}
+    blank = [
+        r
+        for r in rows
+        if r.kind == "message"
+        and r.source_id in leapp
+        and r.app == "Native Messages"
+        and r.direction == "incoming"
+        and r.sender is not None
+        and not r.recipients
+    ]
+    if not blank:
+        return set()
+    phones: dict[str, list[str]] = defaultdict(list)
+    for did, sid in data.conn.execute("SELECT id, source_id FROM devices"):
+        phones[sid].append(did)
+    out: set[str] = set()
+    for r in blank:
+        on = phones.get(r.source_id, [])
+        # a source that holds more than one phone does not say which one received it
+        owner_at = phone_side(data, on[0], pids) if len(on) == 1 else None
+        if owner_at is None:
+            continue
+        other = party_ids[1 - owner_at]
+        if r.sender in other and r.sender not in party_ids[owner_at]:
+            out.add(r.id)
+    return out
+
+
 def involves_all(row: Row, party_accounts: list[set[str]]) -> bool:
     """True if every party has an account on the row. Two parties must be on opposite sides
     (one sends, the other receives), so a group message between two others does not count."""
@@ -700,13 +1496,100 @@ def involves_all(row: Row, party_accounts: list[set[str]]) -> bool:
 
 def channel_ok(row: Row, channels: Iterable[str]) -> bool:
     """Empty channels means every channel. 'call' admits every call; an app name admits that
-    app's messages and calls."""
-    wanted = {c.strip().lower() for c in channels}
+    app's messages and calls; a phone message service ('imessage', 'sms', SERVICE_CHANNELS)
+    admits a message whose stored service is that one, never one whose service is unknown or
+    was stored by a word that may mean another service too (an iOS "SMS", `service_sure`).
+    An app named for a service ("SMS", "iMessage": an AXIOM "SMS" app holds MMS too) admits
+    its messages only when a channel names it as an app, as written, not as the service's own
+    lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289)."""
+    given = [c.strip() for c in channels]
+    wanted = {c.lower() for c in given}
     if not wanted:
         return True
     if row.kind == "call" and CALL_CHANNEL in wanted:
         return True
-    return row.app.strip().lower() in wanted
+    if (
+        row.kind == "message"
+        and row.service is not None
+        and row.service in wanted
+        and row.service_sure  # one stored by a word that may mean another is `channel_maybe`
+    ):
+        return True
+    app = row.app.strip().lower()
+    if row.kind == "message" and app in SERVICE_CHANNELS:
+        return any(c.lower() == app and c not in SERVICE_CHANNELS for c in given)
+    return app in wanted
+
+
+def phone_message_app(app: str) -> bool:
+    """True for an app of a phone's own messages: one named for a service ("SMS",
+    "iMessage") or one that holds several ("Native Messages")."""
+    return namespace(app) == "tel" or app.strip().lower() in _MIXED_PHONE_APPS
+
+
+def channel_maybe(row: Row, channels: Iterable[str]) -> bool:
+    """True when a message `channel_ok` does not admit may still be on a channel named: the
+    channels name a phone message service, and the row has no stored service and is on an app
+    that reads like a phone's own messages, or on any app but a known third-party one of a source
+    that stores no service; or its stored service was given by a word that may mean another (an
+    iOS "SMS" may be an MMS), or is one the claim's word may also mean. A check that reads every
+    record (a count, an absence) holds open on such a row, and one that looks for a record never
+    takes it as found (fail closed)."""
+    wanted = {c.strip().lower() for c in channels}
+    services = wanted & SERVICE_CHANNELS
+    if not services or row.kind != "message" or channel_ok(row, channels):
+        return False
+    if row.service is None:
+        # no stored service (Grok review on #289: "Messages", "unknown", a bundle id)
+        return not never_phone_service_app(row.app) and (
+            phone_like_app(row.app) or not row.source_tells_services
+        )
+    if row.service in services:
+        return True  # stored as it, by a word that may mean another service too
+    return any(row.service in _NEAR_SERVICES.get(s, frozenset()) for s in services)
+
+
+_PHONE_LIKE_RE = re.compile(r"sms|mms|imessage|\brcs\b|messag(?:e|es|ing)\b|\btexts?\b")
+
+
+def phone_like_app(app: str) -> bool:
+    """True for an app whose name reads like a phone's own messages: one `phone_message_app`
+    names, "unknown" or no name, or a name with a messaging word ("Messages", "Text Messages",
+    "com.apple.MobileSMS", "Google Messages"). "Kik Messenger" or "TikTok" is not."""
+    a = app.strip().casefold()
+    return phone_message_app(app) or a in ("", "unknown") or bool(_PHONE_LIKE_RE.search(a))
+
+
+def never_phone_service_app(app: str) -> bool:
+    """True for a third-party app whose messages are never a phone's own SMS, MMS, iMessage or
+    RCS (`_NEVER_PHONE_SERVICE_APPS`)."""
+    return app.strip().casefold() in _NEVER_PHONE_SERVICE_APPS
+
+
+def kind_ok(row: Row, kinds: Iterable[CallKind | str]) -> bool:
+    """True when a call is of a kind named (`AssumptionParams.call_kinds`; none named: any). A
+    call whose kind the source did not give is never of a stated kind."""
+    wanted = {str(k) for k in kinds}
+    return not wanted or (row.call_kind is not None and row.call_kind in wanted)
+
+
+def kind_maybe(row: Row, kinds: Iterable[CallKind | str]) -> bool:
+    """True when a call `kind_ok` does not admit may still be of a kind named: the source did
+    not give its kind."""
+    return bool(set(kinds)) and row.call_kind is None
+
+
+def placed_by(row: Row, caller_ids: set[str], owner_rows: set[str]) -> bool | None:
+    """Whether a call between the two sides was placed by the side whose accounts are
+    `caller_ids` (`AssumptionParams.called_by`): by its calling side; for a call
+    `owners_calls` reads as the phone owner's (`owner_rows`: only the other side is named), by
+    the owner when the named side received it, so by `caller_ids` when the one named account is
+    not theirs. None when the row records no calling side and is not read as the owner's."""
+    if row.sender is not None:
+        return row.sender in caller_ids
+    if row.id in owner_rows:
+        return not row.accounts & caller_ids
+    return None
 
 
 # ---------------------------------------------------------------- time

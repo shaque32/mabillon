@@ -454,15 +454,17 @@ def test_one_cited_record_is_said_in_the_singular(app) -> None:
 
 
 def test_an_undecided_card_keeps_the_senders_name_from_the_source(app, conn) -> None:
-    # the messages drawn above the line give the account, not its display name
+    # the messages drawn around the record give the account; the record's own bubble gives the
+    # display name the source has for it too
     body = _get(app, "/claim", id="C05")
     item = next(x for x in claim_state(conn, "C05").evidence if x.record_id == M948)
-    card = body.split(f"<div class='item' id='{item.id}'>", 1)[1]
-    rec = card.split("<p class='ev-rec'>", 1)[1].split("</p>", 1)[0]
-    assert rec.startswith(
+    card = _card(body, item.id)
+    target = card.split("<li class='msg out target'>", 1)[1].split("</li>", 1)[0]
+    assert (
         '<span class="q">7001001</span> (account name <span class="q">Dan P</span>, this phone)'
+        in target
     )
-    assert "class='lt'" not in rec  # the bubble above gives the time
+    assert "This record</span>" in target and target.count("class='lt'") == 1  # its time, once
 
 
 def test_the_cited_records_are_a_table_and_their_exported_values_fold_under_it(app, conn) -> None:
@@ -489,7 +491,26 @@ def test_the_cited_records_are_a_table_and_their_exported_values_fold_under_it(a
 
 
 def _card(body: str, item_id: str) -> str:
-    return body.split(f"<div class='item' id='{item_id}'>", 1)[1].split("<div class='item'", 1)[0]
+    """The viewer's card for an item that waits on the expert."""
+    return body.split(f"<article class='v-item' id='{item_id}'", 1)[1].split("</article>", 1)[0]
+
+
+def _row(body: str, item_id: str) -> str:
+    """An item the expert decided: its row under "Already decided", fold included."""
+    return body.split(f"<li id='{item_id}'>", 1)[1].split("</details></li>", 1)[0]
+
+
+def _record_card(body: str, item_id: str) -> str:
+    """The record's card under "Already decided" that holds the item's row: the record, said
+    once, then one row for each part it was judged for."""
+    decided = body.split("<section class='decided' id='decided'>", 1)[1].split("</section>", 1)[0]
+    (card,) = [c for c in decided.split("<div class='d-card'>")[1:] if f"<li id='{item_id}'>" in c]
+    return card
+
+
+def _record(body: str, item_id: str) -> str:
+    """What that card says of the record in view: above its rows, its folded neighbours off."""
+    return _record_card(body, item_id).split("<ol class='d-rows'>", 1)[0].split("<details", 1)[0]
 
 
 def _decided(st: ClaimState) -> set[str]:
@@ -508,21 +529,24 @@ def test_an_open_card_says_the_record_once_and_keeps_the_report_line_in_its_fold
     assert items
     for item in items:
         visible, fold = _card(body, item.id).split("<details class='more'>", 1)
-        assert "<p class='ev-rec'>" in visible and "Excel row" in visible
+        fold = fold.split("</details>", 1)[0]
+        # in view: the record in its conversation, its tier and its place in the file
+        assert visible.count("This record</span>") == 1
+        assert "<span class='v-src'>" in visible and "Excel row" in visible
         assert "UTC 20" not in visible and "as printed" not in visible
-        assert "<summary>Exported values and model note</summary>" in fold
+        # every tier badge is still on its card
+        assert "<div class='v-facts'><span class='badge b-open'>observed</span>" in visible
+        assert fold.startswith("<summary>Exported values and model note</summary>")
         assert record_line(conn, item.record_id) in fold
         assert "spreadsheet row" in fold and "not the report's # column" in fold
         assert item.record_id in fold
-    # the note follows the lines of "What has to be true", which carry the cards
-    evidence = body.split("<section class='truths'>", 1)[1].split("</section>", 1)[1]
+    # the note on how to read the times follows the decided rows, under the two columns
+    rest = body.split("<div class='c-rest'>", 1)[1]
     sources = records.Sources(conn)
     carded = [x.record_id for x in st.evidence if x.stance.value != "irrelevant"]
     how = records.note(records.record_rows(conn, carded), sources)
     assert "(America/New_York)" in how and _text(how).endswith(records.EXCEL_ROW_NOTE)
-    assert how in evidence
-    # every tier badge is still on its card
-    assert body.count("<div class='ev-tags'>") >= len(items)
+    assert how in rest
 
 
 def test_a_decided_item_is_one_row_and_its_details_keep_everything_the_card_had(app, conn) -> None:
@@ -530,17 +554,28 @@ def test_a_decided_item_is_one_row_and_its_details_keep_everything_the_card_had(
     st = claim_state(conn, "C03")
     items = [x for x in st.evidence if x.id in _decided(st)]
     assert len(items) == 12
+    # all 12 were judged for the claim's one part: its wording is said once, under the heading
+    # and above the cards, not again on each row
+    (part,) = {x.assumption_id for x in items}
+    wording = body.split("<div class='ttl'>", 1)[1].split("</div>", 1)[0]
+    decided = body.split("<section class='decided' id='decided'>", 1)[1].split("</section>", 1)[0]
+    assert decided.count(f"<p class='d-part'>All 12 judged for: {wording}</p>") == 1
+    assert decided.index("<p class='d-part'>") < decided.index("<div class='d-card'>")
+    assert "<span class='nm'>" not in decided
     for item in items:
-        card = _card(body, item.id)
-        assert card.startswith("<div class='ev-row'>")
-        visible, fold = card.split("<details class='ev-detail'><summary>Details</summary>", 1)
-        # in view: stance, tier, the quote and the record in short
-        assert "<div class='ev-tags'>" in visible and "confirmed: accepted by an expert" in visible
-        assert "Excel row" in visible and "UTC 20" not in visible
-        # folded: the review (the group says it above, so the row does not), the decision
-        # form, the values as exported, the ids, the model note
-        assert fold.count("<strong>Review:</strong>") == 1 and "name='status' value='open'" in fold
-        assert "dismissed by an expert" not in visible  # accepted: its tier says so
+        visible, fold = _row(body, item.id).split("<details class='why'>", 1)
+        summary, fold = fold.split("</summary>", 1)
+        # in view on the row: stance, tier, and who decided it
+        assert "<span class='tags'>" in visible
+        assert "confirmed: accepted by an expert" in visible
+        assert summary.count("<span class='by'>Accepted by an expert: Demo expert") == 1
+        assert "Dismissed" not in summary and "dismissed by an expert" not in visible
+        # the record in short, once, above the rows judged on it
+        record = _record(body, item.id)
+        assert "<p class='ev-q'>" in record and "<p class='ev-rec'>" in record
+        assert "Excel row" in record and "UTC 20" not in record
+        # folded: the reason, the decision form, the values as exported, the ids, the model note
+        assert "<p class='reason'>“" in fold and "name='status' value='open'" in fold
         assert record_line(conn, item.record_id) in fold
         assert "spreadsheet row" in fold and "not the report's # column" in fold
         assert item.record_id in fold and "Labeled " in fold
@@ -554,7 +589,7 @@ def test_a_decided_row_marks_a_quote_that_is_part_of_its_message(app, conn, monk
 
     def rows() -> list[str]:
         body = _get(app, "/claim", id="C03")
-        return [_card(body, i).split("<details class='ev-detail'>", 1)[0] for i in decided]
+        return [_record(body, i) for i in decided]
 
     # the demo's quotes are whole messages: no mark
     assert all("Quoted:" not in r for r in rows())
@@ -574,6 +609,22 @@ def test_a_decided_row_marks_a_quote_that_is_part_of_its_message(app, conn, monk
     assert all("<p class='ev-q'><span class='muted'>Quoted:</span> " in r for r in rows())
 
 
+def test_an_open_item_marks_a_quote_that_is_part_of_its_message(app, conn, monkeypatch) -> None:
+    from ui import pages
+
+    st = claim_state(conn, "C05")
+    item = next(x for x in st.evidence if x.record_id == M948)
+    assert "Quoted:" not in _card(_get(app, "/claim", id="C05"), item.id)
+    real = pages.build_context
+
+    def longer(*args: object, **kw: object) -> list[ContextLine]:
+        return [replace(ln, body=ln.body + " and more") for ln in real(*args, **kw)]
+
+    monkeypatch.setattr(pages, "build_context", longer)
+    card = _card(_get(app, "/claim", id="C05"), item.id)
+    assert "<p class='quoted'><span class='muted'>Quoted:</span> " in card
+
+
 def test_a_call_or_an_attachment_whose_quote_is_its_whole_text_is_not_marked_quoted(
     app, conn
 ) -> None:
@@ -583,38 +634,38 @@ def test_a_call_or_an_attachment_whose_quote_is_its_whole_text_is_not_marked_quo
         body = _get(app, "/claim", id=claim)
         for x in st.evidence:
             if x.id in _decided(st) and not x.record_id.startswith("msg:"):
-                assert "Quoted:" not in _card(body, x.id).split("<details", 1)[0]
+                assert "Quoted:" not in _record(body, x.id)
                 seen.add(x.record_id.split(":", 1)[0])
     assert {"call", "att"} <= seen
 
 
-def test_a_review_every_decided_row_shares_is_said_once(app, conn) -> None:
+def test_every_decided_row_says_who_decided_it_once(app, conn) -> None:
     body = _get(app, "/claim", id="C03")
-    # said once above the lines of "What has to be true", which carry the rows
-    truths = body.split("<section class='truths'>", 1)[1]
-    assert (
-        "<strong>Review of the 12 items the expert already decided:</strong> Accepted by"
-        in truths.split("<div class='item'", 1)[0]
-    )
-    for i in _decided(claim_state(conn, "C03")):
-        visible = _card(body, i).split("<details class='ev-detail'>", 1)[0]
-        assert "<strong>Review:</strong>" not in visible
+    decided = _decided(claim_state(conn, "C03"))
+    for i in decided:
+        row = _row(body, i)
+        # the decision, with the reviewer's role and name, is in view on the row itself
+        assert row.count("<span class='by'>Accepted by an expert: Demo expert") == 1
+        assert row.count("<p class='reason'>") == 1
+    # and no summary above the rows stands in for them
+    assert "Review of the 12 items" not in body
+    assert body.count("<span class='by'>") == len(decided)
 
 
-def test_a_dismissed_row_says_so_when_the_group_says_the_review_once(app, conn) -> None:
+def test_a_dismissed_row_says_so_and_never_reads_as_confirmed(app, conn) -> None:
     body = _get(app, "/claim", id="C16")
     st = claim_state(conn, "C16")
     gone = [x for x in st.evidence if x.id in _decided(st) and x.status.value == "dismissed"]
     assert gone
     for x in gone:
-        visible = _card(body, x.id).split("<details class='ev-detail'>", 1)[0]
-        assert "<span class='badge b-dismissed'>dismissed by an expert</span>" in visible
-        assert "confirmed: accepted by an expert" not in visible
+        row = _row(body, x.id)
+        assert row.count("<span class='by'>Dismissed by an expert: Demo expert") == 1
+        assert "Accepted" not in row.split("</summary>", 1)[0]
+        assert "confirmed: accepted by an expert" not in row
+        assert "<span class='badge b-open'>observed</span>" in row  # its tier is unchanged
 
 
-def test_the_same_message_under_another_assumption_points_up_instead_of_repeating(
-    app, conn
-) -> None:
+def test_a_message_judged_for_several_parts_is_drawn_once_with_a_row_for_each(app, conn) -> None:
     body = _get(app, "/claim", id="C16")
     st = claim_state(conn, "C16")
     by_record: dict[str, list[str]] = {}
@@ -624,32 +675,38 @@ def test_the_same_message_under_another_assumption_points_up_instead_of_repeatin
     repeats = {rid: ids for rid, ids in by_record.items() if len(ids) > 1}
     assert repeats
     for rid, ids in repeats.items():
-        drawn = [i for i in ids if "The same message as <a" not in _card(body, i)]
-        assert len(drawn) == 1  # drawn once; every other row points up to it
-        assert "The messages around it" in _card(body, drawn[0])
+        (card,) = {_record_card(body, i) for i in ids}  # one card holds every row
+        assert card.count("<li id='") == len(ids)
+        # the record and the messages around it are drawn once, above the rows
+        top, rows = card.split("<ol class='d-rows'>", 1)
+        assert top.count("The messages around it") == 1 and top.count("<ol class='msgs'>") == 1
+        assert "<ol class='msgs'>" not in rows
+        parts = set()
         for i in ids:
-            card = _card(body, i)
-            assert record_line(conn, rid) in card  # each keeps its exported values
-            # the review once: in view, or in the fold when the group says it above
-            assert card.count("<strong>Review:</strong>") == 1
-            assert "name='status' value='open'" in card
-            if i != drawn[0]:  # the conversation is in the first row's fold only
-                assert "The messages around it" not in card and "class='thread mini'" not in card
+            row = _row(body, i)
+            assert record_line(conn, rid) in row  # each keeps its exported values
+            assert row.count("<span class='by'>") == 1  # and says who decided it, once
+            assert "name='status' value='open'" in row
+            parts.add(row.split("<span class='nm'>", 1)[1].split("<span class='tags'>", 1)[0])
+        assert len(parts) == len(ids)  # each row names its own part
 
 
 def test_a_repeated_call_is_not_called_a_message(app, conn) -> None:
     body = _get(app, "/claim", id="C09")
     st = claim_state(conn, "C09")
     calls = [x for x in st.evidence if x.id in _decided(st) and x.record_id.startswith("call:")]
-    cards = [_card(body, x.id) for x in calls]
-    assert any("The same call as <a" in c for c in cards)  # the demo decides one call twice
-    assert not any("The same message" in c for c in cards)
+    cards = {_record_card(body, x.id) for x in calls}
+    assert len(cards) < len(calls)  # the demo decides one call twice: one card, two rows
+    for x in calls:
+        assert "message" not in _text(_record(body, x.id))
+    assert "The same message" not in body
 
 
 def test_an_irrelevant_row_is_short_and_opens_the_item_with_its_exported_values(app, conn) -> None:
     body = _get(app, "/claim", id="C16")
-    rows = body.split("<details id='irrelevant'", 1)[1].split("</details>", 1)[0]
-    assert "labeled irrelevant</summary>" in rows and "Open, or flag this label" in rows
+    rows = body.split("<details class='fold' id='irrelevant'>", 1)[1].split("</details>", 1)[0]
+    assert "labeled irrelevant</span>" in rows.split("</summary>", 1)[0]
+    assert "Open, or flag this label" in rows
     assert "as printed" not in rows and "Excel row" in rows
     hidden = [x for x in claim_state(conn, "C16").evidence if x.stance.value == "irrelevant"]
     sources = records.Sources(conn)
@@ -674,7 +731,7 @@ def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
     try:
         page = html.unescape(_get(app, "/evidence", id=item.id))
         assert "Times are" not in page and records.EXCEL_ROW_NOTE in page
-        rows = _get(app, "/claim", id="C16").split("<details id='irrelevant'", 1)[1]
+        rows = _get(app, "/claim", id="C16").split("<details class='fold' id='irrelevant'>", 1)[1]
         assert "Times are" not in rows.split("</details>", 1)[0]
     finally:
         conn.executemany("UPDATE messages SET ts_utc = ?, ts_raw = ? WHERE id = ?", kept)
@@ -682,17 +739,16 @@ def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
 
 
 def test_the_evidence_note_speaks_for_the_messages_drawn_around_a_record(app, conn) -> None:
-    # C05's cards are both on one message. With that message's time gone, the two messages
+    # C05's items are both on one message. With that message's time gone, the two messages
     # drawn around it still show times, so the note still says how to read them.
     kept = conn.execute("SELECT ts_utc, ts_raw, id FROM messages WHERE id = ?", (M948,)).fetchall()
     conn.execute("UPDATE messages SET ts_utc = NULL, ts_raw = NULL WHERE id = ?", (M948,))
     conn.commit()
     try:
         body = _get(app, "/claim", id="C05")
-        # the cards sit under the lines of "What has to be true"; the note follows the lines
-        truths = body.split("<section class='truths'>", 1)[1]
-        cards, after = truths.split("</section>", 1)
-        assert "class='lt'" in cards
+        # the items sit in the viewer; the note follows, under the two columns
+        viewer, after = body.split("<aside class='viewer", 1)[1].split("</aside>", 1)
+        assert "class='lt'" in viewer
         note = after.split("<p class='muted cited-note'>", 1)[1].split("</p>", 1)[0]
         assert "Times are the phone's local time (America/New_York)" in html.unescape(note)
     finally:
@@ -707,9 +763,11 @@ def test_the_items_own_page_shows_a_forwarded_copys_caution_as_the_claim_page_do
 
     item = next(x for x in claim_state(conn, "C05").evidence if x.record_id == M948)
     monkeypatch.setattr(pages.forwarded, "affected", lambda _conn: {M948: "forwarded"})
-    for page in (_get(app, "/claim", id="C05"), _get(app, "/evidence", id=item.id)):
-        card = page.split(f"<div class='item' id='{item.id}'>", 1)[1].split("<h2", 1)[0]
-        assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]
+    card = _card(_get(app, "/claim", id="C05"), item.id)
+    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]  # in view
+    page = _get(app, "/evidence", id=item.id)
+    card = page.split(f"<div class='item' id='{item.id}'>", 1)[1].split("<h2", 1)[0]
+    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]
 
 
 def test_the_match_page_leaves_the_times_to_the_note_above_the_rows(app, conn) -> None:
@@ -930,28 +988,48 @@ def _lines(body: str) -> list[str]:
     )[1:]
 
 
-def test_each_assumption_is_written_once_with_its_evidence_under_it(app, conn) -> None:
+def test_each_assumption_is_written_once_and_every_item_names_its_own(app, conn) -> None:
     body = _get(app, "/claim", id="C09")
     st = claim_state(conn, "C09")
     lines = _lines(body)
     assert len(lines) == len(st.assumptions)
-    order = [a.id for a in sorted(st.assumptions, key=lambda a: not a.is_core)]
+    wording = {
+        a.id: ln.split("<div class='ttl'>", 1)[1].split("</div>", 1)[0]
+        for a, ln in zip(sorted(st.assumptions, key=lambda a: not a.is_core), lines, strict=True)
+    }
+    assert len(set(wording.values())) == len(wording)
+    decided = _decided(st)
     for x in st.evidence:
         if x.stance.value == "irrelevant":
             continue
-        (line,) = [ln for ln in lines if f"id='{x.id}'" in ln]
-        assert "<div class='asm-ev'>" in line
-        assert lines.index(line) == order.index(x.assumption_id)  # under its own line
+        # a decided item's row, or an open item's card, says the part it is judged for in full
+        assert x.id in decided
+        assert f"<span class='nm'>{wording[x.assumption_id]}</span>" in _row(body, x.id)
     # no "Assumption:" line repeats a line's text, and nothing is left for an Evidence heading
     assert "class='ev-asm'" not in body and "<h2 id='evidence'>" not in body
+    c05 = _get(app, "/claim", id="C05")
+    st = claim_state(conn, "C05")
+    lines = _lines(c05)
+    core_first = sorted(st.assumptions, key=lambda a: not a.is_core)
+    for x in st.evidence:
+        if x.stance.value == "irrelevant":
+            continue
+        (line,) = [ln for a, ln in zip(core_first, lines, strict=True) if a.id == x.assumption_id]
+        part = line.split("<div class='ttl'>", 1)[1].split("</div>", 1)[0]
+        assert f"<span class='lbl'>Judged for</span> <b>{part}</b>" in _card(c05, x.id)
 
 
-def test_the_failed_checks_records_sit_under_the_line_it_failed_on(app, conn) -> None:
+def test_the_failed_checks_records_sit_beside_the_line_it_failed_on(app, conn) -> None:
     body = _get(app, "/claim", id="C10")
     (failed,) = [ln for ln in _lines(body) if "Contradicted by the records" in ln]
-    assert "Records the failed check cites (2)" in failed and "item1.xlsx" in failed
-    assert "Assumption:" not in body.split("<section class='truths'>", 1)[1]
-    assert "under the line it failed on, are the evidence" in body
+    # the line stays in the checklist; the records its check cites fill the viewer beside it,
+    # under the assumption's own words
+    viewer = body.split("<aside class='viewer", 1)[1].split("</aside>", 1)[0]
+    assert "Records the failed check cites (2)" in viewer and "item1.xlsx" in viewer
+    wording = failed.split("<div class='ttl'>", 1)[1].split("</div>", 1)[0]
+    assert f"<p class='muted cited-note'>Assumption: {wording}" in viewer
+    assert "Assumption:" not in body.split("<section class='truths'>", 1)[1].split("</section>")[0]
+    assert "The records that check cites, below, are the evidence" in viewer
 
 
 def test_the_why_lines_show_under_the_verdict_and_backed_parts_fold(app, conn) -> None:
@@ -979,7 +1057,7 @@ def test_the_messages_around_a_record_count_only_its_neighbours(app, conn) -> No
     st = claim_state(conn, "C09")
     first = next(x for x in st.evidence if x.record_id.startswith("call:") and x.id in body)
     # one message either side: two neighbours, the record itself not counted
-    assert "The messages around it (2)" in _card(body, first.id)
+    assert "The messages around it (2)" in _record_card(body, first.id)
 
 
 def test_a_contact_repeated_under_another_assumption_is_called_a_contact(app, conn) -> None:
@@ -1042,3 +1120,56 @@ def test_a_part_folds_on_its_stored_tier_never_on_words_in_its_assumption(app, c
     assert any("AI reviewer" in ln.html for ln in plain)
     assert not any("check of the phone records" in ln.html for ln in plain)
     assert rules.RULE_VERSION  # the rules themselves are untouched
+
+
+def test_a_claim_with_nothing_to_decide_fills_the_viewer_with_what_it_has(app, conn) -> None:
+    """With no open item the right column is never a blank: an absence claim says nothing
+    waits, an untested claim shows the agent's proposal with its Accept and Reject, a failed
+    check shows the records it cites, and a decided claim shows what the expert accepted, read
+    only, with the change form on the item's row."""
+
+    def viewer(claim: str) -> str:
+        body = _get(app, "/claim", id=claim)
+        return body.split("<aside class='viewer", 1)[1].split("</aside>", 1)[0]
+
+    d01 = viewer("D01")
+    assert "No evidence item to decide." in d01
+    assert "<article class='v-item'" not in d01
+    # the line speaks of evidence items only: on C03 every item is decided, but the verdict
+    # still waits for the expert to confirm or override it, so the claim is not done
+    c03 = viewer("C03")
+    assert "No evidence item to decide." in c03 and "Nothing to decide" not in c03
+    assert any("Verdict not yet confirmed" in text for _, text in claim_state(conn, "C03").needs())
+    d03 = viewer("D03")
+    assert "<section class='agent' id='agent'>" in d03 and "Proposed by agent" in d03
+    assert 'action="/testability/decide"' in d03 and "value='reject'>Reject</button>" in d03
+    assert "No evidence item to decide" not in d03  # the proposal waits on the examiner
+    c04 = viewer("C04")
+    assert "Records the failed check cites" in c04 and "<table class='recs'>" in c04
+    c03 = viewer("C03")
+    st = claim_state(conn, "C03")
+    accepted = [x for x in st.evidence if x.id in _decided(st) and x.status.value == "accepted"]
+    assert c03.count("<article class='v-item' aria-label='Item ") == len(accepted)
+    assert c03.count("<span class='badge b-decided'>Accepted by an expert</span>") == len(accepted)
+    # read only: no decision form in the viewer; each links to its row, where the form is
+    assert 'action="/evidence/decide"' not in c03
+    assert c03.count(">Change your decision</a>, under Already decided.") == len(accepted)
+
+
+def test_the_untested_format_limit_is_a_chip_that_opens_the_notice_in_full(app, conn) -> None:
+    from core.report.html import claim_format_notices
+
+    body = _get(app, "/claim", id="C16")
+    verdict = body.split("<section class='vcard' id='verdict' aria-label='Verdict'>", 1)[1]
+    verdict = verdict.split("</section>", 1)[0]
+    chip = verdict.split("<details class='limit'>", 1)[1].split("</details>", 1)[0]
+    assert "Limit: untested export format" in chip.split("</summary>", 1)[0]
+    # every notice, word for word as the report prints it, inside the chip
+    assert claim_format_notices(conn, claim_state(conn, "C16")) in chip
+
+
+def test_the_claim_page_keeps_the_pages_rules_no_script_no_inline_style(app) -> None:
+    for claim in ("C16", "C05", "C04", "D01", "D03"):
+        main = _get(app, "/claim", id=claim).split("<main", 1)[1]
+        assert "<script" not in main and " style=" not in main and "<img" not in main
+        assert " popover" not in main and " onclick" not in main

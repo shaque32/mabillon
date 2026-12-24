@@ -3,7 +3,7 @@
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). Every rule sits under
 .pg-ids, the page's wrapper, so nothing here reaches another page (the claim page's
 <aside class='side'> in particular). ui/theme.py holds only the shared controls and status
-words; the page itself is here: one status bar, a person header with the name first, links
+words; the page itself is here: one status bar, each person a card with the name first, links
 split by hairlines with their records for and against, and one decision line per link.
 """
 
@@ -13,12 +13,16 @@ CSS = """
 .pg-ids > details.more { margin: 0 0 var(--s5); }
 .pg-ids > details.more p { margin: var(--s2) 0 0; color: var(--muted); }
 .pg-ids .idbar { display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: var(--s3) var(--s5); padding: var(--s2) 0;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  justify-content: space-between; gap: var(--s3) var(--s5); padding: var(--s3) var(--s4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-ids .idbar .counts > .muted { margin-right: var(--s3); }
 .pg-ids .idbar form.look { display: flex; align-items: center; flex-wrap: wrap;
   gap: var(--s2) var(--s3); margin: 0; }
 .pg-ids .idbar form.look .muted { font-size: var(--t1); line-height: var(--l1); }
+.pg-ids .stpill svg.i { width: 14px; height: 14px; }
+.pg-ids .stpill.st-proposed svg.i { stroke-dasharray: 3.2 3.4; }
+.pg-ids .idtags { align-items: center; gap: var(--s1) var(--s4); }
+.pg-ids .idtags .badge + .stpill { margin-left: 0; }
 .pg-ids > .banner { margin: var(--s4) 0 0; }
 .pg-ids > p.idnext { margin: var(--s3) 0 0; }
 
@@ -42,8 +46,10 @@ CSS = """
 .pg-ids form.addp p.muted, .pg-ids form.aliasf .hint { grid-column: 1 / -1; margin: 0;
   font-size: var(--t1); line-height: var(--l1); }
 
-/* A person: the name first, what they are in muted text under it, removal at the right */
-.pg-ids section.person { margin: var(--s7) 0 0; }
+/* A person, a card: the name first, what they are in muted text under it, removal at the
+   right */
+.pg-ids section.person { margin: var(--s5) 0 0; padding: var(--s5); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-ids .phead { display: flex; flex-wrap: wrap; align-items: flex-start;
   justify-content: space-between; gap: var(--s2) var(--s4); }
 .pg-ids h2.pname { margin: 0; }
@@ -63,7 +69,7 @@ CSS = """
   gap: var(--s3); }
 .pg-ids .idpair { margin: 0; font: 600 var(--t3)/var(--l3) var(--sans); }
 .pg-ids .idpair .arrow { color: var(--muted); font-weight: 400; margin: 0 var(--s1); }
-.pg-ids .idtags { display: inline-flex; flex: none; align-items: baseline; }
+.pg-ids .idtags { display: inline-flex; flex: none; }
 .pg-ids .idmeta { margin: 0 0 var(--s2); font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 .pg-ids .idbasis { margin: 0; max-width: 80ch; }
@@ -98,6 +104,7 @@ CSS = """
 .pg-ids form.decide .choices button { margin: 0; }
 
 /* Link an account yourself: selects shrink to the column instead of widening the page */
+.pg-ids form.linkself { max-width: 760px; }
 .pg-ids form.linkself .pick { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s4);
   max-width: none; }
 .pg-ids form.linkself .pick label { margin: 0; min-width: 0; max-width: 100%;
@@ -105,12 +112,13 @@ CSS = """
 .pg-ids form.linkself .pick label:first-child { flex: 0 1 420px; }
 .pg-ids form.linkself .pick label:last-child { flex: 0 1 220px; }
 .pg-ids form.linkself input.wide { max-width: 664px; }
-.pg-ids form.linkself select { width: 100%; }
+.pg-ids form.linkself .select { width: 100%; }
 .pg-ids form.linkself .go { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s4); margin: 0; max-width: none; }
 .pg-ids form.linkself .go .muted { font-size: var(--t1); line-height: var(--l1); }
 
 @media (max-width: 600px) {
+  .pg-ids section.person { padding: var(--s4); }
   .pg-ids .idhead { flex-wrap: wrap; }
   .pg-ids .idgrid { grid-template-columns: minmax(0, 1fr); gap: var(--s4) 0; }
   .pg-ids form.addp, .pg-ids form.aliasf { grid-template-columns: minmax(0, 1fr) auto; }

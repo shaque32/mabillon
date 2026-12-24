@@ -216,6 +216,12 @@ _RECORD_PARENTS = {  # a record table's columns naming another record row it is 
     "calls": (("from_account_id", "accounts"), ("to_account_id", "accounts")),
     "attachments": (("message_id", "messages"),),
 }
+# A record's side table: its column naming the record, and that record's table. Its rows ship
+# with the record and are left out with it (a message's service, a call's kind; schema 0.10.0).
+_SIDE_ROWS = {
+    "message_services": ("message_id", "messages"),
+    "call_kinds": ("call_id", "calls"),
+}
 _RECORD_ROWS = (
     "messages",
     "calls",
@@ -227,10 +233,13 @@ _RECORD_ROWS = (
     "message_recipients",
     "translations",
     "exhibit_matches",
+    *_SIDE_ROWS,
 )
 
 # The digested tables (import.rows) whose rows a scope without "records" may leave out; verify
-# fails a withheld rows line for any other table, or while records are included.
+# fails a withheld rows line for any other table, or while records are included. Every digested
+# table `plan` trims must be here, or its left-out rows go unlisted and the bundle is refused
+# (tests/test_bundle_side_rows.py).
 WITHHELD_ROWS = frozenset(_RECORD_ROWS) & frozenset(rows_digest.TABLES)
 
 
@@ -359,6 +368,18 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             keep[table] = {r for i, r in _ids(conn, table).items() if i in want[table]}
         for table in ("locations", "message_recipients", "translations"):
             keep[table] = set()
+        # each shipped message's service and call's kind (schema 0.10.0), which the checks read
+        for table, (col, parent) in _SIDE_ROWS.items():
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone():
+                keep[table] = set()  # a case made before schema 0.10.0
+                continue
+            keep[table] = {
+                r
+                for r, rid in conn.execute(f"SELECT rowid, {col} FROM {table}")  # noqa: S608
+                if rid in want[parent]
+            }
         keep["exhibit_matches"] = {
             r
             for r, rid in conn.execute("SELECT rowid, record_id FROM exhibit_matches")
@@ -420,6 +441,8 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 continue
             cols = list(logged_table.get("columns") or [])
             have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if not have and not logged_table.get("rows"):
+                continue  # a side table the case lacks, and the import stored nothing in it
             if not set(cols) <= have:  # a column the import digested has since gone
                 raise ReviewError(
                     f"source {sid}'s import digest names {table} columns the case no longer "
@@ -433,8 +456,9 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
         {"kind": "audit_log", "seq": seq, **stub} for seq, stub in sorted(withheld_log.items())
     ]
     left_out = {}
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     for table in tables:
-        if keep[table] is not None:
+        if keep[table] is not None and table in have:  # a side table a 0.9.0 case lacks
             total = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
             if total - len(keep[table]):
                 left_out[table] = total - len(keep[table])
@@ -650,8 +674,12 @@ def changed_rows(
 def contents(conn: sqlite3.Connection) -> dict[str, int]:
     """What a bundle of this case holds: every table and its row count. The export names it
     before the examiner confirms, and bundle.json and the export's log entry record it."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     return {
+        # a side table a case made before schema 0.10.0 lacks holds no rows (db.SIDE_TABLES)
         table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
+        if table in have
+        else 0
         for table, _cols in schema_tables()
     }
 

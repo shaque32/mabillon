@@ -26,6 +26,7 @@ is reported beside the live count and never used as the count.
 
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -34,7 +35,9 @@ MANIFEST = "_lava_data.lava"
 DATABASE = "_lava_artifacts.db"
 KINDS = ("message", "call", "contact")
 SKIP = "skip"
-VERSION = "1.0.1"
+# 1.1.0: a table LEAPP filled by reading one database under two names is counted without the
+# repeated rows (`read_twice_copies`), as docs/ingest/leapp.md says the importer keeps them.
+VERSION = "1.1.0"
 
 
 def sha256(path: Path) -> str:
@@ -83,13 +86,103 @@ def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def count(conn: sqlite3.Connection, table: str, dedupe: str | list[str] | None) -> dict:
+MAGISK_MIRROR = ".magisk/mirror/"
+USER_0 = re.compile(r"(^|/)data/user/0/")
+
+
+def tidy(path: str) -> str:
+    """A listed path with either slash, trimmed, with no leading slash."""
+    return path.strip().replace("\\", "/").lstrip("/")
+
+
+def files_named(source_path: object) -> dict[str, str]:
+    """Each different path an artifact lists (one per line, `tidy`) -> one of the listed paths
+    naming the same file. Android keeps one app folder at data/data/<app> and data/user/0/<app>,
+    so two plain paths name one file when they match with data/user/0/ read as data/data/. A
+    rooted phone's Magisk shows every file again under <root>/.magisk/mirror/, so a mirror path
+    names the file of a plain path that is, or ends with /, the part after the mirror (whatever
+    extraction folder either sits in). No other text is read as a path."""
+    if not isinstance(source_path, str):
+        return {}
+    lines = sorted({tidy(x) for x in source_path.splitlines() if x.strip()})
+    spelled: dict[str, tuple[str, bool]] = {}
+    for line in lines:
+        cut = line.rfind(MAGISK_MIRROR)
+        rest = line[cut + len(MAGISK_MIRROR) :].lstrip("/") if cut >= 0 else line
+        spelled[line] = (USER_0.sub(r"\1data/data/", rest), cut >= 0)
+    same_as = {line: line for line in lines}
+    for i, a in enumerate(lines):
+        for b in lines[i + 1 :]:
+            (pa, ma), (pb, mb) = spelled[a], spelled[b]
+            if ma or mb:
+                mirror, plain = (pa, pb) if ma else (pb, pa)
+                match = plain == mirror or plain.endswith("/" + mirror)
+            else:
+                match = pa == pb
+            if match:
+                target = same_as[a]
+                for line, to in same_as.items():
+                    if to == same_as[b]:
+                        same_as[line] = target
+    return same_as
+
+
+def reads_of_one_file(source_path: object) -> int:
+    """The most of an artifact's different listed paths (one per line) that name one file."""
+    groups: dict[str, int] = {}
+    for to in files_named(source_path).values():
+        groups[to] = groups.get(to, 0) + 1
+    return max(groups.values(), default=1)
+
+
+def read_twice_kept(conn: sqlite3.Connection, table: str, source_path: object) -> dict[int, int]:
+    """Each repeat left when a table was filled from one file read k > 1 times
+    (`reads_of_one_file`) -> the row id kept for it: every set of rows equal in every value (a
+    value that is one of the listed paths compared as the file it names, `files_named`) keeps its
+    lowest row ids, one per k rows; none unless every such set has a multiple of k rows."""
+    k = reads_of_one_file(source_path)
+    if k < 2:
+        return {}
+    names = files_named(source_path)
+    real = {fold(r[1]) for r in conn.execute(f"PRAGMA table_info({quote(table)})")}
+    alias = next((a for a in ("_rowid_", "rowid", "oid") if a not in real), None)
+    if alias is None:
+        raise SystemExit(f"dump_lava: table {table!r} hides its row ids")
+    # each row keyed by a digest of its compared values, so a large table holds only ids
+    sets: dict[bytes, list[int]] = {}
+    for row in conn.execute(f"SELECT {alias}, * FROM {quote(table)}"):  # noqa: S608 - quoted
+        vals = tuple(names.get(tidy(v), v) if isinstance(v, str) else v for v in tuple(row)[1:])
+        sets.setdefault(hashlib.sha256(repr(vals).encode()).digest(), []).append(int(row[0]))
+    if not sets or any(len(ids) % k for ids in sets.values()):
+        return {}
+    kept: dict[int, int] = {}
+    for ids in sets.values():
+        ids.sort()
+        keep = len(ids) // k
+        for i, copy in enumerate(ids[keep:]):
+            kept[copy] = ids[i % keep]
+    return kept
+
+
+def read_twice_copies(conn: sqlite3.Connection, table: str, source_path: object) -> set[int]:
+    """The row ids of the repeats `read_twice_kept` finds: rows that make no record."""
+    return set(read_twice_kept(conn, table, source_path))
+
+
+def count(
+    conn: sqlite3.Connection,
+    table: str,
+    dedupe: str | list[str] | None,
+    copies: set[int] | frozenset[int] = frozenset(),
+) -> dict:
     cols = [r[1] for r in conn.execute(f"PRAGMA table_info({quote(table)})")]
     if not cols:
         raise SystemExit(f"dump_lava: table {table!r} is not in {DATABASE}")
     # Names are quoted, and each is one the database itself lists (sqlite_master, table_info).
     rows = conn.execute(f"SELECT COUNT(*) FROM {quote(table)}").fetchone()[0]  # noqa: S608
-    out = {"rows": rows, "count": rows}
+    # a repeat left by reading one file twice is no record (`read_twice_copies`); it equals a
+    # kept row in every value, so a count by distinct dedupe values already counts it once
+    out = {"rows": rows, "count": rows - len(copies), "read_twice_copies": len(copies)}
     if dedupe:
         keys = [dedupe] if isinstance(dedupe, str) else list(dedupe)
         by_case = {fold(c): c for c in cols}  # SQLite column names are case-insensitive
@@ -155,7 +248,12 @@ def read(lava_dir: Path, kinds: dict[str, dict]) -> dict:
                 }
                 continue
             # A skipped table is never counted, so its dedupe columns are never checked.
-            got = count(conn, name, None if kind == SKIP else spec.get("dedupe"))
+            got = count(
+                conn,
+                name,
+                None if kind == SKIP else spec.get("dedupe"),
+                read_twice_copies(conn, name, art.get("source_path")),
+            )
             tables[table] = {
                 "kind": kind,
                 "present": True,
@@ -228,6 +326,7 @@ def artifacts(lava_dir: Path, conn: sqlite3.Connection) -> tuple[str, list[dict]
                 "record_count": art.get("record_count"),
                 # LEAPP's own conversation view of a chat artifact, when the manifest gives one
                 "data_views": art["data_views"] if isinstance(art.get("data_views"), dict) else {},
+                "source_path": art.get("source_path"),
             })  # fmt: skip
     tool = str((manifest.get("parser_info") or {}).get("leapp_name") or "")
     return tool, out

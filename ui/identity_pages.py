@@ -18,7 +18,8 @@ from core import pipeline
 from core.identity import aliases
 from core.identity import links as L
 from ui import records as screen_records
-from ui.pages import Page, _folded, e, link, q
+from ui.icons import icon
+from ui.pages import Page, _folded, _select, e, link, q
 
 # a pick list starts here, so nothing is linked or named by a default the expert did not choose
 CHOOSE = "<option value='' selected disabled>Choose…</option>"
@@ -28,6 +29,13 @@ STATUS_LABEL = {
     "unresolved": "Unresolved",
     "confirmed": "Confirmed by the expert",
     "rejected": "Rejected",
+}
+# the drawing in a link's status pill: a tick only for a link the expert confirmed
+STATUS_ICON = {
+    "proposed": "ring",
+    "unresolved": "help",
+    "confirmed": "check-ring",
+    "rejected": "x-ring",
 }
 
 
@@ -103,7 +111,8 @@ def _link_card(
         f"<div class='idhead'><p class='idpair'>{q(label)} "
         f"<span class='arrow' aria-label='linked to'>→</span> {q(person.name)}</p>"
         f"<span class='idtags'><span class='badge {tier}'>{e(tier_text)}</span>"
-        f"<span class='stpill st-{e(status)}'>{e(STATUS_LABEL[status])}</span></span></div>",
+        f"<span class='stpill st-{e(status)}'>{icon(STATUS_ICON[status])}"
+        f"{e(STATUS_LABEL[status])}</span></span></div>",
         f"<p class='idmeta'>Account used by person{seen}</p>",
         f"<p class='idbasis'>{note_html(cand.basis) if cand else q(row['basis'])}</p>",
     ]
@@ -275,7 +284,8 @@ def _unplaced(page: Page, names: list[L.UnplacedName], persons: list[L.Person]) 
             add += page.form(
                 "/person/alias/add",
                 f"<input type='hidden' name='alias' value='{e(u.name)}'>"
-                f"<select name='id' aria-label='Person' required>{opts}</select> "
+                + _select("id", opts, " aria-label='Person' required")
+                + " "
                 "<button type='submit'>Add as another name</button>",
                 "inline",
                 "/identities",
@@ -366,15 +376,15 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
         if any(u.matches == 0 for u in loose) or not case.persons:
             yourself = ", or <a href='#link-yourself'>link an account yourself</a>"
             # beside a name two people share, say which names can be added (the list's words)
+            # when code proposes a link is in "How links work", above; this line is what to do
             which = (
-                "add the names marked no person yet below as people"
+                "Add the names marked no person yet below as people"
                 if any(u.matches > 1 for u in loose)
-                else "add the names the claims use as people below"
+                else "Add the names the claims use as people below"
             )
             out.append(
-                "<p class='idnext'>Code proposes a link only where a record puts a person's name "
-                f"on an account: {which}, then confirm or "
-                f"reject what it proposes{yourself if can_link else ''}.</p>"
+                f"<p class='idnext'>{which}, then confirm or reject the links code "
+                f"proposes{yourself if can_link else ''}.</p>"
             )
         else:  # every name that could be added is a person already: adding again is refused
             # "none is proposed", not "it found none": code looks only when a person is added,
@@ -430,14 +440,14 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
             + page.form(
                 "/identity/link",
                 "<p class='pick'><label>Account "
-                f"<select name='account' required>{acc_opts}</select></label> <label>Person "
-                f"<select name='person' required>{per_opts}</select></label></p>"
+                f"{_select('account', acc_opts, ' required')}</label> <label>Person "
+                f"{_select('person', per_opts, ' required')}</label></p>"
                 "<p><label>Why (one sentence, recorded with your name)<input type='text' "
                 "name='note' required maxlength='300' class='wide'></label></p>"
                 "<p class='go'><button type='submit' class='primary'>Link and confirm</button> "
-                "<span class='muted'>Your own link is your decision, so it is confirmed at "
-                "once and listed in the report as a limitation.</span></p>",
-                "box linkself",
+                "<span class='muted'>Confirmed at once, and listed in the report as a "
+                "limitation.</span></p>",
+                "box sheet linkself",
                 back="/identities",
                 anchor="link-yourself",  # back to this form, not the top of a long page
             )

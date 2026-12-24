@@ -6,9 +6,9 @@ fragment (core/report/timeline.py); the report keeps its look, and only the scre
 here, under .pg-timeline and .pg-gaps. App pages do not load the report's stylesheet, so every
 rule these rows need on screen is in this module or in ui/theme.py.
 
-Timeline: the stated times read as one ledger (rows split by hairlines, not a stack of cards),
+Timeline: the stated times read as one ledger, a single card whose rows are split by hairlines,
 each row the document's words, the phone records on a quiet rail, and one status.
-Gaps: one panel per phone, the day strip on top and its quiet stretches below it.
+Gaps: per phone, the day strip in a card, then each quiet stretch as a card of its own.
 """
 
 CSS = """
@@ -21,41 +21,60 @@ CSS = """
 .tl-folds { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5);
   margin: var(--s2) 0 0; }
 .tl-folds > details, .tl-folds > details.case-settings { margin: 0; }
+.tl-folds > details { min-width: 0; max-width: 100%; }
 .tl-folds > details[open] { flex-basis: 100%; }
+.tl-folds form.settings .fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.tl-folds form.settings { margin: var(--s2) 0 var(--s4); padding: var(--s4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .tl-folds > details > summary { color: var(--muted); }
 .tl-folds > details > summary:hover, .tl-folds > details[open] > summary { color: var(--ink); }
 .tl-folds > details.more > p { margin: 0 0 var(--s1); color: var(--muted); }
 .tl-folds form.settings { max-width: 720px; }
-.pg-timeline h2 .n, .pg-gaps h2 .n { margin-left: var(--s1); font-weight: 400;
-  color: var(--muted); font-variant-numeric: tabular-nums; }
+.pg-timeline h2 .n, .pg-gaps h2 .n { margin-left: var(--s1);
+  font: 500 var(--t2)/var(--l2) var(--sans); color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.pg-timeline > .tl-summary { font-size: var(--t3); line-height: var(--l3); }
 
-/* Timeline: one ruled row per stated time: what the document says, what the phones hold, and
-   the result at the right */
-.tl { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+/* Timeline: one card, a row per stated time: what the document says, what the phones hold,
+   and the result at the right */
+.tl { list-style: none; margin: 0; padding: 0; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; }
 .tl > li, .tl-head { display: grid; gap: var(--s2) var(--s6); margin: 0; max-width: none;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 120px; }
-.tl > li { padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
-/* the three columns, named once above each list instead of on every row */
-.tl-head { padding: 0 0 var(--s1); font-size: var(--t1); line-height: var(--l1);
+.tl > li { padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); }
+.tl > li:last-child { border-bottom: 0; }
+/* the three columns, named once above each list instead of on every row; inset like the rows */
+.tl-head { padding: 0 var(--s5) var(--s2); font: 500 var(--t1)/var(--l1) var(--sans);
   color: var(--muted); }
 .tl-head > span:last-child { text-align: right; }
-.tl > li:target { outline: 0; background: var(--line); }
+.tl > li:target { outline: 0; background: var(--well); }
 .tl .meta { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tl .said { margin: var(--s1) 0; font-weight: 600; }
+.tl .said { margin: var(--s1) 0; font: 600 var(--t3)/var(--l3) var(--sans); }
 .tl details { margin: 0 0 var(--s1); }
 .tl details > summary { font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 .tl details > summary:hover, .tl details[open] > summary { color: var(--ink); }
 .tl li > div > details > .q { display: block; max-width: 72ch; padding: 0 0 0 var(--s3);
-  border-left: 1px solid var(--muted); }
+  border-left: 2px solid var(--line-strong); }
 .tl .recs { display: grid; gap: var(--s1); align-content: start; }
 .tl .recs ul { list-style: none; margin: var(--s1) 0 0; padding: 0; }
 .tl .recs li { margin: 0 0 var(--s2); padding: 0 0 0 var(--s3); max-width: none;
-  font-size: var(--t1); line-height: var(--l1); border-left: 1px solid var(--line); }
+  font-size: var(--t1); line-height: var(--l1); border-left: 2px solid var(--line); }
 .tl .recs li:last-child { margin-bottom: 0; }
 .tl .recs details.exported { margin: 0; }
 .tl .recs details.exported li, .pg-gaps .gap details.exported li { border-left: 0;
   padding-left: 0; overflow-wrap: anywhere; }
 .tl .st { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); }
+/* the status: its drawing before its words, ink (Matches takes the support green,
+   ui/theme.py). A difference is this page's finding, so it alone is a pill, in the signal. */
+.tl .st .chip { gap: var(--s1); }
+.tl .st .chip:not(.ok) { color: var(--ink); }
+.tl .st .chip svg.i { order: -1; width: 16px; height: 16px; }
+.tl .st .chip.flag { min-height: 26px; padding: 0 var(--s3) 0 var(--s2); color: var(--signal);
+  background: var(--signal-wash); border: 1px solid var(--signal-line);
+  border-radius: var(--radius-pill); }
+.tl .st .chip:not(.flag, .ok) svg.i { color: var(--muted); stroke-dasharray: 3.2 3.4; }
 .tl .notes { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0;
   font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 .tl .notes li { max-width: none; }
@@ -68,9 +87,9 @@ CSS = """
 .tl > li:has(.chip.ok) .d-ok { color: var(--support); }
 .d-flag { color: var(--signal); font-weight: 600; }
 
-/* Gaps: per phone, the day strip, then its quiet stretches as ruled rows */
-.strips { margin: 0 0 var(--s4); padding: var(--s3) 0; overflow-x: auto;
-  border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); }
+/* Gaps: per phone, the day strip in a card, then its quiet stretches, a card each */
+.strips { margin: 0 0 var(--s4); padding: var(--s4) var(--s5); overflow-x: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .strips > div:first-child { margin: 0 0 var(--s2); font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
 /* The phone's name is the heading just above; screen readers still hear it here. */
@@ -81,14 +100,23 @@ CSS = """
   line-height: var(--l1); }
 .bars { display: flex; align-items: flex-end; gap: 0; height: 40px; }
 .bars span { flex: 1; min-height: 0; background: var(--muted);
-  border-left: 1px solid var(--paper); }
+  border-left: 1px solid var(--surface); }
 .bars span.z { background: transparent; }
-.bars span.g { background: var(--line); }
+.bars span.g { background: var(--sunk); }
 .axis { display: flex; justify-content: space-between; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
-.pg-gaps .gap { margin: 0; padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
-.pg-gaps .gap .stmt { margin: 0; font-weight: 600; max-width: 84ch; }
-.pg-gaps .gap .span { margin: 0 0 var(--s2); font-variant-numeric: tabular-nums; }
+.pg-gaps .gap { margin: 0 0 var(--s3); padding: var(--s4) var(--s5); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.pg-gaps .gap .stmt { margin: 0; font: 600 var(--t3)/var(--l3) var(--sans); max-width: 84ch; }
+.pg-gaps .gap .span { margin: 0 0 var(--s3); color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+/* the limits a card keeps in view (what was searched and its coverage, records with no usable
+   time): a quiet band across the card */
+.pg-gaps .gap dl.searched { padding: var(--s3) var(--s4); background: var(--well);
+  border-radius: var(--radius); }
+.pg-gaps .gap dl.searched dt { font-weight: 500; }
+.pg-gaps h2 { margin-top: var(--s7); }
+.pg-gaps > .caveat { font-size: var(--t3); line-height: var(--l3); }
 .pg-gaps .gap details.exported { margin: var(--s2) 0 0; }
 .pg-gaps .gap details.exported ul { list-style: none; margin: 0; padding: 0;
   font-size: var(--t1); line-height: var(--l1); }
@@ -118,7 +146,10 @@ CSS = """
   .tl .st { order: -1; flex-direction: row; align-items: baseline; gap: var(--s2); }
 }
 @media (max-width: 600px) {
+  .tl > li, .strips, .pg-gaps .gap { padding: var(--s4); }
+  .strip { grid-template-columns: 72px minmax(0, 1fr) 60px; gap: var(--s2); min-width: 0; }
   .pg-gaps .gap dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .pg-gaps .gap dl.searched { padding: var(--s3); }
   .pg-gaps .gap dd { margin-bottom: var(--s2); }
 }
 """

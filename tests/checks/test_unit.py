@@ -1,5 +1,6 @@
 """Deterministic checks on a tiny hand-built case. Every value is invented."""
 
+import json
 import sqlite3
 from datetime import datetime as D
 
@@ -328,7 +329,7 @@ def test_checks_never_write_to_the_database() -> None:
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.1.0"
+    assert r.id == f"chk:{a.id}|absence@1.3.1"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -530,25 +531,39 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     participants), so every check resolving handles records a bumped version."""
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
-    assert r.id.endswith("|sender@1.2.0")
-    assert CHECKS["same_account"].version == "1.0.1"
+    assert r.id.endswith("|sender@1.4.1")
+    # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
+    assert CHECKS["same_account"].version == "1.0.2"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
-    # 1.1.0: a call naming only the other side is read through the phone's owner
-    assert CHECKS["absence"].version == "1.1.0"
+    # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
+    # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that
+    # names neither side holds it open; 1.3.0 (and caller 1.1.0, count 1.6.0, sender 1.4.0,
+    # time 1.6.0, weekday 1.2.0): a party's number in another spelling holds them open (no two
+    # spellings are read as one), and a recipient writing the sender's number in another
+    # spelling leaves a row with no receiver (import check F1)
+    assert CHECKS["absence"].version == "1.3.1"
+    assert CHECKS["caller"].version == "1.1.1"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
-    assert CHECKS["weekday"].version == "1.0.3"
+    # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
+    # passes on such messages alone (#289).
+    assert CHECKS["weekday"].version == "1.2.1"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
-    assert CHECKS["sender"].version == "1.2.0"
+    # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
+    assert CHECKS["sender"].version == "1.4.1"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
-    # case
-    assert CHECKS["time"].version == "1.2.1"
+    # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
+    # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
+    # spelling of a party's number keeps it from failing (#323).
+    assert CHECKS["time"].version == "1.6.1"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
-    # a call naming only the other side through the phone's owner (1.4.0)
-    assert CHECKS["count"].version == "1.4.0"
+    # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
+    # words as look-alikes too (1.4.1), and reads a service, a call's side and kind (1.5.0);
+    # 1.5.1: a call that names neither side holds "exactly" and "at most" open
+    assert CHECKS["count"].version == "1.6.1"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
@@ -881,6 +896,27 @@ def test_a_count_of_one_sides_messages_reads_look_alikes_on_the_other_side() -> 
     assert r.outcome is CheckOutcome.PASS, r.detail
 
 
+def test_one_wordless_message_stored_twice_never_passes_a_count_of_two() -> None:
+    # import check 2026-12-19: Bee's picture-only message held twice, same time and sender, no
+    # words in either row. "Bee sent at least 2" passed on n = 2, twins = 0 (count 1.4.1).
+    conn = without_undated_row(build())
+    _march_message(conn, "msg:p1:7", "a:p1:b", "a:p1:own")
+    conn.execute(
+        "UPDATE messages SET body = '', ts_utc = '2026-03-10T15:00:00Z'"
+        " WHERE id IN ('msg:p1:2', 'msg:p1:7')"
+    )
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, sent_by=[B])
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "have no words beside another row with none" in r.detail
+    assert {"msg:p1:2", "msg:p1:7"} <= set(r.record_ids)
+    # a second message with words of its own is a second message
+    conn.execute("UPDATE messages SET body = 'see you' WHERE id = 'msg:p1:7'")
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "no words" not in r.detail
+
+
 def test_a_count_of_one_sides_messages_reads_look_alikes_on_rows_with_no_receiver() -> None:
     # Ay sent "ok" and "hi"; Bee's "ok" a second after Ay's names no receiver. "Ay sent exactly
     # 1" failed on Ay's two rows, though Ay's "ok" may be a copy of Bee's message (CodeRabbit on
@@ -1128,6 +1164,143 @@ def test_a_message_with_the_words_that_names_no_receiver_keeps_time_from_failing
     assert "name no sender or no receiver" in r.detail
 
 
+def test_time_reads_a_received_message_with_no_receiver_as_to_the_phones_owner() -> None:
+    # time 1.3.0: Bee's message on Ay's phone (dev:p1) was received there, and LEAPP stores no
+    # receiver; by the phone's one confirmed device_owner stipulation it is to Ay, so the words
+    # at another time fail the claim instead of holding it open.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r1', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
+    )
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    # Another importer's blank receiver is left as it is (Claude review on #307), even in a
+    # Native Messages thread, as a UFDR stores a phone's messages (Claude duet on fb295bf).
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+    # LEAPP's phone messages (Native Messages on a LEAPP source) store no receiver when received.
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:r1",), r.detail
+    assert "stores no receiver" in r.detail and "device_owner" in r.detail
+    # Cee's received message names neither party as its sender: never read as between them.
+    conn.execute("UPDATE messages SET sender_account_id = 'a:p1:c' WHERE id = 'msg:p1:r1'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:r1" not in r.record_ids, r.detail
+
+
+def test_time_passes_on_a_received_message_read_as_to_the_phones_owner() -> None:
+    # Claude duet on 855aeb7 (#307): the pass side. Bee's LEAPP message received on Ay's phone
+    # inside the window passes; on a source that holds two phones it is not read as to Ay.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r2', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T15:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.PASS and r.record_ids == ("msg:p1:r2",), r.detail
+    conn.execute("INSERT INTO devices VALUES ('dev:p1b', 'p1', 'y', 'phone', NULL, NULL, NULL)")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.PASS, r.detail
+
+
+def test_time_never_reads_a_message_of_unknown_direction_as_to_the_phones_owner() -> None:
+    # A row whose direction the source did not give may be the phone's own: no receiver is read.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    # on a LEAPP source's Native Messages, so only the direction guard keeps the row from
+    # being read as to the owner (Claude duet on bd3f631)
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+
+
+def test_time_never_reads_an_incoming_chat_app_row_as_to_the_phones_owner() -> None:
+    # Claude duet on bd3f631: a LEAPP chat-app row is stored incoming with a sender and no
+    # receivers; only Native Messages rows are read as to the phone's owner.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    conn.execute("UPDATE messages SET direction = 'incoming' WHERE id = 'msg:p1:c7'")
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'WhatsApp' WHERE id = 't1'")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B, A], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "stores no receiver" not in r.detail
+
+
+def _owner_read_case() -> sqlite3.Connection:
+    # Bee's received LEAPP phone message on Ay's phone, with the words outside the window: the
+    # row `owners_messages` reads as to the phone's owner, so the time check fails on it.
+    conn = without_undated_row(build())
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:r3', 'p1', 'x', 't1', 'a:p1:b', 'incoming',"
+        " '2026-03-20T17:30:00Z', 'pick me up at the dock')"
+    )
+    conn.execute("UPDATE sources SET kind = 'leapp' WHERE id = 'p1'")
+    conn.execute("UPDATE threads SET app = 'Native Messages' WHERE id = 't1'")
+    return conn
+
+
+def test_time_reads_a_message_as_to_the_phones_owner_only_inside_every_guard() -> None:
+    # Claude duet on fb295bf (#307): each guard of `owners_messages` that changes what is read
+    # has a case that fails without it. The base case is read as to Ay and fails.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    common = dict(quoted_text="pick me up at the dock", person_ids=[B, A], device_ids=["dev:p1"])
+    r = check(_owner_read_case(), "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.FAIL and "stores no receiver" in r.detail, r.detail
+    # A row that names its receiver is read by that receiver, never as to the phone's owner.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('msg:p1:r3', 'a:p1:c')"
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # The owner's side with no account: both sides must resolve before a row is read as between
+    # them.
+    conn = _owner_read_case()
+    conn.execute("UPDATE accounts SET device_id = NULL WHERE id = 'a:p1:own'")
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "stores no receiver" not in r.detail, r.detail
+    # A sender an expert also tied to the owner may be the owner's own message: never read so.
+    conn = _owner_read_case()
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:b', ?, 'confirmed', 'confirmed',"
+        " 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')",
+        (A,),
+    )
+    r = check(conn, "record_time", window=w, **common)
+    assert r.outcome is not CheckOutcome.FAIL and "stores no receiver" not in r.detail, r.detail
+
+
+def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:
+    # Claude review on #307: with only Bee named, Bee's row with the words and no receiver may
+    # not be the act the claim times (Bee sending it says nothing of Bee receiving it), so it
+    # keeps the check from failing, as since 1.1.1.
+    w = window(D(2026, 3, 20, 11), D(2026, 3, 20, 12), "11 a.m. on March 20")
+    conn = without_undated_row(build())
+    _chat_row(conn, "msg:p1:c7", "a:p1:b", "2026-03-20T17:30:00Z", "pick me up at the dock")
+    r = check(conn, "record_time", window=w, quoted_text="pick me up at the dock",
+              person_ids=[B], device_ids=["dev:p1"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    assert "name no sender or no receiver" in r.detail
+
+
 def test_absence_is_not_held_open_by_a_third_partys_message_in_the_chat() -> None:
     # CodeRabbit on #264: Cee's message naming no receiver, in a chat that also holds Bee's,
     # cannot be contact between Ay and Bee.
@@ -1221,3 +1394,572 @@ def test_a_count_reads_look_alikes_just_outside_the_window() -> None:
     conn.execute("UPDATE messages SET body = 'see you' WHERE id = 'msg:p1:2'")
     r = check(conn, "message_count", expected_count=1, count_op="ge", sent_by=[A], **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
+
+
+# time 1.4.0 (policy P1, Arsh, 2026-12-09): a stated call length, or "answered" (at least one
+# second), fails when every call between the two sides in the window has a length outside it.
+_P1_WINDOW = window(D(2026, 3, 10, 10, 45), D(2026, 3, 10, 11, 15), "about 11 a.m. on March 10")
+
+
+def _side_call(conn: sqlite3.Connection, cid: str, frm: str | None, to: str | None,
+               ts: str | None, dur: int | None) -> None:  # fmt: skip
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc, duration_s) VALUES (?, 'p1', 'x', 'dev:p1',"
+        " 'SMS', ?, ?, 'unknown', ?, ?)",
+        (cid, frm, to, ts, dur),
+    )
+
+
+def test_a_call_length_no_call_in_the_window_has_fails_the_time_check() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])
+    r = check(conn, "record_time", duration_s=(1, 86400), **common)  # "answered"
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    assert r.record_ids == ("call:p1:0",)
+    assert "0 s" in r.detail and "A call the log does not hold is not seen" in r.detail
+    # A length the call has passes as before.
+    r = check(conn, "record_time", duration_s=(0, 30), **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    # One party and the one phone searched are the two sides too.
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[B], device_ids=["dev:p1"],
+              window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    # With no phone named, one party has no second side: never a fail.
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[B], window=_P1_WINDOW,
+              channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_no_call_in_the_window_is_never_a_length_fail() -> None:
+    conn = _with_calls(build(), ["2026-03-12T15:00:00Z"], [0])
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur"),
+    [
+        ("a:p1:own", "a:p1:b", "2026-03-10T15:01:00Z", None),  # between them, no length
+        ("a:p1:own", "a:p1:b", None, 40),  # between them, no usable time, length fits
+        ("a:p1:own", None, "2026-03-10T15:02:00Z", 40),  # Ay's line, no other side named
+        (None, None, "2026-03-10T15:02:00Z", 66),  # no side at all (a LEAPP voicemail row)
+        (None, None, None, None),  # no side, no time, no length
+    ],
+)
+def test_a_call_that_may_be_the_claims_and_may_fit_keeps_a_length_open(frm, to, ts, dur) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:m", frm, to, ts, dur)
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur"),
+    [
+        ("a:p1:own", "a:p1:b", None, 0),  # between them, no usable time, length known outside
+        (None, None, "2026-03-10T15:02:00Z", 0),  # no side at all, length known outside
+        (None, None, "2026-03-11T15:02:00Z", 66),  # no side at all, outside the window
+    ],
+)
+def test_a_call_whose_length_is_known_not_to_fit_never_keeps_it_open(frm, to, ts, dur) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:m", frm, to, ts, dur)
+    # logged as connected, so its length is the call's (a row logged as neither way holds it
+    # open whatever its length; Grok round 1 on #304)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:m'")
+    r = check(conn, "record_time", duration_s=(1, 86400), person_ids=[A, B],
+              device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+@pytest.mark.parametrize("direction", ["unknown", "missed"])
+def test_a_call_logged_as_neither_incoming_nor_outgoing_never_passes_a_length(direction) -> None:
+    # An Android voicemail row imports with direction unknown and a length that may be the
+    # recording's (2 to 76 s on the public phones): it never makes "answered" or a stated
+    # length pass, and it holds the check open (overseer, 2026-12-15).
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [30])
+    conn.execute("UPDATE calls SET direction = ? WHERE id = 'call:p1:0'", (direction,))
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=_P1_WINDOW, channels=["call"])
+    for length in [(1, 86400), (20, 40)]:  # "answered", "lasted about half a minute"
+        r = check(conn, "record_time", duration_s=length, **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+        assert r.record_ids == ("call:p1:0",) and "voicemail" in r.detail
+    # A connected call beside it still passes on its own row.
+    _side_call(conn, "call:p1:m", "a:p1:own", "a:p1:b", "2026-03-10T15:05:00Z", 30)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:m'")
+    r = check(conn, "record_time", duration_s=(1, 86400), **common)
+    assert r.outcome is CheckOutcome.PASS, r.detail
+    assert "call:p1:0" not in r.record_ids
+
+
+# Claude review on #304: a length fail rests only on calls that show the call had another length.
+_P1 = dict(duration_s=(1, 86400), window=_P1_WINDOW)
+
+
+def test_one_party_a_withheld_call_on_the_phone_keeps_a_length_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    one = dict(person_ids=[B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # the control
+    # a call to Ay's own line from a withheld number may be Bee's
+    _side_call(conn, "call:p1:w", None, "a:p1:own", "2026-03-10T15:03:00Z", 240)
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # one naming only someone else's number is a call with them, not a withheld one: with Cee's
+    # number tied to no one it may still be Bee's (Claude duet on #304), so it holds
+    conn.execute("UPDATE calls SET to_account_id = 'a:p1:c' WHERE id = 'call:p1:w'")
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # tied to a third person, it is that person's call
+    conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+        " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+    )
+    r = check(conn, "record_time", **one)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_source_that_read_the_app_only_in_part_never_fails_a_length() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET app = 'Signal'")
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call", "Signal"], **_P1)
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # the control
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('p1', 'leapp', '0', ?)",
+        ('{"apps_read_in_full": ["sms", "phone"]}',),
+    )
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_call_logged_as_neither_way_never_grounds_a_length_fail() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET direction = 'unknown'")
+    r = check(conn, "record_time", person_ids=[A, B], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_call_with_no_side_on_app_unknown_keeps_a_named_apps_length_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    conn.execute("UPDATE calls SET app = 'WhatsApp'")
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call", "WhatsApp"], **_P1)
+    _side_call(conn, "call:p1:v", None, None, "2026-03-10T15:04:00Z", 600)
+    conn.execute("UPDATE calls SET app = 'Telegram' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.FAIL, r.detail  # another named app's row: the control
+    conn.execute("UPDATE calls SET app = 'unknown' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_a_missed_row_outside_the_window_holds_nothing_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _side_call(conn, "call:p1:x", "a:p1:b", "a:p1:own", "2026-03-03T15:00:00Z", 600)
+    conn.execute("UPDATE calls SET direction = 'missed' WHERE id = 'call:p1:x'")
+    r = check(conn, "record_time", person_ids=[A, B], device_ids=["dev:p1"], channels=["call"],
+              duration_s=(500, 700), window=_P1_WINDOW)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    assert "call:p1:x" not in r.record_ids
+
+
+# Claude review 2 on #304: more calls that may be the claim's keep a length open.
+
+
+def test_with_no_app_named_a_call_log_read_only_in_part_never_fails_a_length() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    both = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    payload = {"apps_read_in_full": ["sms", "unknown"]}
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('p1', 'leapp', '0', ?)",
+        (json.dumps(payload),),
+    )
+    assert check(conn, "record_time", **both).outcome is CheckOutcome.FAIL  # call log read
+    payload["apps_read_in_full"] = ["sms"]
+    conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(payload),))
+    r = check(conn, "record_time", **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_the_phone_s_own_owner_with_that_phone_is_one_side_not_two() -> None:
+    # "Ay answered a call on Item 1": Ay owns Item 1, so the call's other side is not named,
+    # and a row naming only the other number is never seen as Ay's
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    r = check(conn, "record_time", person_ids=[A], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # Bee with Ay's phone are two sides, as before
+    r = check(conn, "record_time", person_ids=[B], device_ids=["dev:p1"], channels=["call"],
+              **_P1)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# Grok round 1 on #304: a missed or direction-unknown row that may be the claim's call holds
+# a length open whatever its length (it may be a voicemail's); a connected one of another
+# length does not.
+_P1_20_40 = dict(duration_s=(20, 40), window=_P1_WINDOW, channels=["call"])
+
+
+@pytest.mark.parametrize(
+    ("people", "frm", "to", "odd"),
+    [
+        ([A, B], None, None, "unknown"),  # no side at all
+        ([B], None, "a:p1:own", "unknown"),  # one party; the phone's line, other side withheld
+        ([A, B], "a:p1:b", None, "missed"),  # Bee's call that names no receiver
+    ],
+)
+def test_a_row_logged_as_neither_way_holds_a_length_open_whatever_its_length(
+    people, frm, to, odd
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _side_call(conn, "call:p1:v", frm, to, "2026-03-10T15:04:00Z", 66)
+    conn.execute("UPDATE calls SET direction = ? WHERE id = 'call:p1:v'", (odd,))
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # the same row logged as connected has a length that is the call's: 66 s is not 20-40 s
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:v'")
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_sideless_unknown_row_of_0_s_holds_answered_open() -> None:
+    # decided: a voicemail-style row's 0 s may be the recording's, not the call's, so it may
+    # still be the answered call (changelog, Grok round 1 on #304)
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    common = dict(person_ids=[A, B], device_ids=["dev:p1"], channels=["call"], **_P1)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _side_call(conn, "call:p1:v", None, None, "2026-03-10T15:04:00Z", 0)
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+# time 1.5.0 (Arsh, 2026-12-21, "Keep it open (Unproven)"; Claude duet on #304): a call that
+# may fit, between one party and a number no confirmed link or stipulation ties to anyone
+# ("a side that cannot be placed" under signed P1), keeps a length open when the other party is
+# a person. Cee's number (a:p1:c) is tied to no one in `build`.
+_UNTIED_20_40 = dict(person_ids=[A, B], device_ids=["dev:p1"], **_P1_20_40)
+
+
+def _untied_call(conn: sqlite3.Connection, frm: str, to: str, ts: str | None, dur: int | None,
+                 direction: str = "outgoing") -> None:  # fmt: skip
+    _side_call(conn, "call:p1:u", frm, to, ts, dur)
+    conn.execute("UPDATE calls SET direction = ? WHERE id = 'call:p1:u'", (direction,))
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur", "direction"),
+    [
+        ("a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", 30, "outgoing"),  # Ay to it, fits
+        ("a:p1:c", "a:p1:own", "2026-03-10T15:02:00Z", 30, "incoming"),  # it to Ay, fits
+        ("a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", None, "outgoing"),  # no stored length
+        ("a:p1:c", "a:p1:own", None, 30, "incoming"),  # no usable time, fits
+        ("a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", 66, "unknown"),  # neither way: unchanged
+        ("a:p1:c", "a:p1:own", "2026-03-10T15:02:00Z", 66, "missed"),  # missed: unchanged
+    ],
+)
+def test_a_call_with_a_number_tied_to_no_one_that_may_fit_keeps_a_length_open(
+    frm, to, ts, dur, direction
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    assert check(conn, "record_time", **_UNTIED_20_40).outcome is CheckOutcome.FAIL  # control
+    _untied_call(conn, frm, to, ts, dur, direction)
+    r = check(conn, "record_time", **_UNTIED_20_40)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "ts", "dur"),
+    [
+        ("a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", 66),  # connected, length known outside
+        ("a:p1:c", "a:p1:own", "2026-03-11T15:02:00Z", 30),  # fits, but outside the window
+    ],
+)
+def test_a_call_with_an_untied_number_that_cannot_be_the_claims_never_keeps_it_open(
+    frm, to, ts, dur
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _untied_call(conn, frm, to, ts, dur)
+    r = check(conn, "record_time", **_UNTIED_20_40)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_number_tied_to_a_third_person_is_placed_and_never_keeps_it_open() -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _untied_call(conn, "a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", 30)
+    conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+        " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+    )
+    r = check(conn, "record_time", **_UNTIED_20_40)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+    # A proposed link places nothing: the number is still tied to no one.
+    conn.execute("UPDATE identity_links SET status = 'proposed' WHERE id = 'link:1'")
+    r = check(conn, "record_time", **_UNTIED_20_40)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+def test_another_number_is_not_a_party_the_claim_gives_as_a_number() -> None:
+    # "Ay spoke with +1 555 000 0002 for about half a minute": Bee's number is the other side,
+    # so a call with Cee's untied number is not it.
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    _untied_call(conn, "a:p1:own", "a:p1:c", "2026-03-10T15:02:00Z", 30)
+    r = check(conn, "record_time", person_ids=[A], account_ids=["a:p1:b"], device_ids=["dev:p1"],
+              **_P1_20_40)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# One person and the one phone searched ("the FIRST PHONE called Bee for about half a minute"):
+# a call between the phone's own line and a number tied to no one may be Bee's too (overseer
+# probe on #304).
+_ONE_UNTIED = dict(device_ids=["dev:p1"], **_P1_20_40)
+
+
+@pytest.mark.parametrize(
+    ("frm", "to", "dur", "direction"),
+    [
+        ("a:p1:own", "a:p1:c", 30, "outgoing"),
+        ("a:p1:c", "a:p1:own", 30, "incoming"),
+        # logged as neither way: held whatever its length, as in the two-person form
+        ("a:p1:c", "a:p1:own", 66, "missed"),
+        ("a:p1:own", "a:p1:c", 66, "missed"),
+        ("a:p1:c", "a:p1:own", 66, "unknown"),
+        ("a:p1:own", "a:p1:c", 66, "unknown"),
+    ],
+)
+def test_one_party_and_the_phone_a_call_with_an_untied_number_keeps_a_length_open(
+    frm, to, dur, direction
+):
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [300])
+    assert check(conn, "record_time", person_ids=[B], **_ONE_UNTIED).outcome is CheckOutcome.FAIL
+    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", dur, direction)
+    r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    # Bee given as her number is that account only: another number is not it.
+    r = check(conn, "record_time", account_ids=["a:p1:b"], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+@pytest.mark.parametrize(
+    ("ts", "dur", "linked"),
+    [
+        ("2026-03-10T15:02:00Z", 66, False),  # connected, another known length
+        ("2026-03-11T15:02:00Z", 30, False),  # outside the window
+        ("2026-03-10T15:02:00Z", 30, True),  # a confirmed link ties the number to a third person
+    ],
+)
+def test_one_party_and_the_phone_an_untied_call_that_cannot_be_the_claims_never_holds(
+    ts, dur, linked
+) -> None:
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [300])
+    _untied_call(conn, "a:p1:own", "a:p1:c", ts, dur)
+    if linked:
+        conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+            " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+        )
+    r = check(conn, "record_time", person_ids=[B], **_ONE_UNTIED)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# A call row that names only the untied number and leaves the phone's own side blank (iOS, UFDR
+# and some LEAPP rows store calls so) is a call with that phone's line too: on a phone whose one
+# confirmed device_owner is a person party, or on the one phone searched, it keeps a length open
+# the same way (Claude duet on #304).
+def _blank_side_base() -> sqlite3.Connection:
+    conn = build()
+    _side_call(conn, "call:p1:b", "a:p1:b", None, "2026-03-10T15:00:00Z", 0)
+    conn.execute("UPDATE calls SET direction = 'incoming' WHERE id = 'call:p1:b'")
+    return conn
+
+
+_BLANK_SIDE = [
+    ("a:p1:c", None, 30, "incoming"),
+    (None, "a:p1:c", 30, "outgoing"),
+    ("a:p1:c", None, 66, "missed"),  # logged as neither way: held whatever its length
+]
+
+
+@pytest.mark.parametrize(("frm", "to", "dur", "direction"), _BLANK_SIDE)
+@pytest.mark.parametrize("people", [[A, B], [B]])
+def test_a_call_naming_only_an_untied_number_with_the_phones_side_blank_keeps_a_length_open(
+    people, frm, to, dur, direction
+) -> None:
+    conn = _blank_side_base()
+    common = dict(person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+    _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", dur, direction)
+    r = check(conn, "record_time", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+
+
+@pytest.mark.parametrize("people", [[A, B], [B]])
+@pytest.mark.parametrize(
+    ("ts", "dur", "linked"),
+    [
+        ("2026-03-10T15:02:00Z", 30, True),  # a confirmed link ties the number to a third person
+        ("2026-03-10T15:02:00Z", 66, False),  # connected, another known length
+        ("2026-03-11T15:02:00Z", 30, False),  # outside the window
+    ],
+)
+def test_a_blank_side_call_with_a_number_that_cannot_be_the_claims_never_holds(
+    people, ts, dur, linked
+) -> None:
+    conn = _blank_side_base()
+    _untied_call(conn, "a:p1:c", None, ts, dur, "incoming")
+    if linked:
+        conn.execute("INSERT INTO persons VALUES ('person:c', 'Cee', 'expert:test')")
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('link:1', 'a:p1:c', 'person:c', 'confirmed',"
+            " 'confirmed', 'expert said so', 'expert:test', '2026-10-07T00:00:00Z')"
+        )
+    r = check(conn, "record_time", person_ids=people, device_ids=["dev:p1"], **_P1_20_40)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+def test_a_blank_side_untied_call_is_not_a_party_the_claim_gives_as_a_number() -> None:
+    conn = _blank_side_base()
+    _untied_call(conn, "a:p1:c", None, "2026-03-10T15:02:00Z", 30, "incoming")
+    r = check(conn, "record_time", person_ids=[A], account_ids=["a:p1:b"], device_ids=["dev:p1"],
+              **_P1_20_40)  # fmt: skip
+    assert r.outcome is CheckOutcome.FAIL, r.detail
+
+
+# A blank-side row gives what the same call with the phone's own line named gives, however the
+# parties are given (overseer probe M on #304): two persons, one person and the phone, and a
+# person beside the phone's own number given as an account, in either order.
+@pytest.mark.parametrize(
+    "parties",
+    [
+        dict(person_ids=[A, B]),
+        dict(person_ids=[B, A]),
+        dict(person_ids=[B]),
+        dict(person_ids=[B], account_ids=["a:p1:own"]),
+        dict(person_ids=[A], account_ids=["a:p1:b"]),  # Bee as her number only: never holds
+    ],
+)
+@pytest.mark.parametrize("incoming", [True, False])
+def test_a_blank_side_untied_row_gives_what_its_named_twin_gives(parties, incoming) -> None:
+    outcomes = []
+    for named in (False, True):
+        # the Ay-Bee call names both lines, so every form of the parties places it
+        conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+        common = dict(device_ids=["dev:p1"], **parties, **_P1_20_40)
+        assert check(conn, "record_time", **common).outcome is CheckOutcome.FAIL  # the control
+        line = "a:p1:own" if named else None
+        frm, to = ("a:p1:c", line) if incoming else (line, "a:p1:c")
+        _untied_call(conn, frm, to, "2026-03-10T15:02:00Z", 30,
+                     "incoming" if incoming else "outgoing")  # fmt: skip
+        outcomes.append(check(conn, "record_time", **common).outcome)
+    assert outcomes[0] is outcomes[1], outcomes
+    held = parties.get("account_ids") != ["a:p1:b"]
+    assert outcomes[1] is (CheckOutcome.INCONCLUSIVE if held else CheckOutcome.FAIL)
+
+
+# The untied-number class as one grid (overseer ruling on #304, 2026-12-21): how the row is
+# stored x how the parties are given x the phone x the row. Every judged cell holds and gives
+# what its named twin gives; the same cell with the number tied to a third person, connected at
+# another length, or a day later fails. A cell whose baseline does not fail is not judged.
+def _grid_link(conn: sqlite3.Connection, account: str, person: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO persons VALUES (?, 'x', 'expert:test')", (person,))
+    conn.execute(
+        "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'x',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        (f"link:{account}:{person}", account, person),
+    )
+
+
+def _grid_phone(kind: str) -> tuple[sqlite3.Connection, str]:
+    """A phone variant and the own line its named rows use."""
+    conn = _with_calls(build(), ["2026-03-10T15:00:00Z"], [0])
+    line = "a:p1:own"
+    if kind in ("shared", "no_stip_shared"):  # the phone also holds a line of Bee's
+        conn.execute("INSERT INTO accounts VALUES ('a:p1:wa', 'p1', 'x', 'dev:p1', 'WhatsApp',"
+                     " '+15550000009', NULL)")  # fmt: skip
+        _grid_link(conn, "a:p1:wa", B)
+    if kind in ("no_stip", "no_stip_shared"):  # no owner stipulation; Ay's line is linked
+        conn.execute("DELETE FROM stipulations WHERE subject_id = 'dev:p1'")
+        _grid_link(conn, "a:p1:own", A)
+    if kind == "own2":  # a second own line on the phone
+        conn.execute("INSERT INTO accounts VALUES ('a:p1:own2', 'p1', 'x', 'dev:p1', 'SMS',"
+                     " '+15550000008', NULL)")  # fmt: skip
+        line = "a:p1:own2"
+    return conn, line
+
+
+_GRID_PARTIES = {
+    "[A,B]": dict(person_ids=[A, B]),
+    "[B,A]": dict(person_ids=[B, A]),
+    "[B]": dict(person_ids=[B]),
+    "[B]+own": dict(person_ids=[B], account_ids=["a:p1:own"]),
+    "[A]": dict(person_ids=[A]),
+}
+_GRID_ROWS = {  # (direction, duration, time)
+    "fits": ("connected", 30, "2026-03-10T15:02:00Z"),
+    "missed": ("missed", 66, "2026-03-10T15:02:00Z"),
+    "unknown": ("unknown", 66, "2026-03-10T15:02:00Z"),
+    "no length": ("connected", None, "2026-03-10T15:02:00Z"),
+    "no time": ("connected", 30, None),
+}
+_GRID_CONTROLS = {
+    "third person": ("connected", 30, "2026-03-10T15:02:00Z"),
+    "66 s": ("connected", 66, "2026-03-10T15:02:00Z"),
+    "next day": ("connected", 30, "2026-03-11T15:02:00Z"),
+}
+
+
+def _grid_cell(phone: str, parties: str, storage: str, row: tuple, third: bool = False,
+               line: str | None = None):  # fmt: skip
+    conn, own_line = _grid_phone(phone)
+    line = line or own_line
+    common = dict(device_ids=["dev:p1"], **_GRID_PARTIES[parties], **_P1_20_40)
+    if check(conn, "record_time", **common).outcome is not CheckOutcome.FAIL:
+        return None  # not judged
+    direction, dur, ts = row
+    incoming = storage != "blank to"
+    own = line if storage == "named" else None
+    frm, to = ("a:p1:c", own) if incoming else (own, "a:p1:c")
+    if direction == "connected":
+        direction = "incoming" if incoming else "outgoing"
+    _untied_call(conn, frm, to, ts, dur, direction)
+    if third:
+        _grid_link(conn, "a:p1:c", "person:c")
+    return check(conn, "record_time", **common).outcome
+
+
+def test_the_untied_number_grid_holds_every_cell_and_its_controls_fail() -> None:
+    phones = ("plain", "shared", "no_stip", "no_stip_shared", "own2")
+    bad, judged = [], 0
+    for phone in phones:
+        for parties in _GRID_PARTIES:
+            for name, row in _GRID_ROWS.items():
+                got = {s: _grid_cell(phone, parties, s, row) for s in ("blank from", "blank to")}
+                # a blank side may be any line on the phone, so it gives what one of its named
+                # twins gives (the second own line, or the first)
+                twins = [_grid_cell(phone, parties, "named", row, line=x)
+                         for x in ("a:p1:own2", "a:p1:own")[phone != "own2" :]]  # fmt: skip
+                got["named"] = (
+                    CheckOutcome.INCONCLUSIVE if CheckOutcome.INCONCLUSIVE in twins else twins[0]
+                )
+                if None in got.values():
+                    continue
+                judged += 1
+                if set(got.values()) != {CheckOutcome.INCONCLUSIVE}:
+                    bad.append((phone, parties, name, got))
+            for name, row in _GRID_CONTROLS.items():
+                for storage in ("named", "blank from", "blank to"):
+                    got = _grid_cell(phone, parties, storage, row, third=name == "third person")
+                    if got is not None and got is not CheckOutcome.FAIL:
+                        bad.append((phone, parties, name, storage, got))
+    assert not bad, bad
+    assert judged == 90, judged  # the grid did run
