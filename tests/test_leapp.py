@@ -481,7 +481,8 @@ def test_a_phone_that_recorded_two_zones_gets_none(tmp_path: Path) -> None:
     s = coverage.summary(conn, "and")
     item = next(i for i in s.items if i.code == "leapp_timezones_differ")
     assert item.level == "attention"
-    assert "set-device-zone" in "".join(t for t, _q in item.parts)
+    # the phone changed zone, so no one given zone may stand for it (core.zones.given_zones)
+    assert "no zone can be given for this phone" in "".join(t for t, _q in item.parts)
 
 
 def test_a_phone_with_no_zone_says_so(tmp_path: Path) -> None:
