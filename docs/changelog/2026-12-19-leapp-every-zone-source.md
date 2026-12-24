@@ -16,9 +16,12 @@
   zone-change notification is a change (cut, no one zone). A phone the
   import found to have changed zone (it has `zone_spans`) takes no zone from the expert: the
   case screen offers none and says why, `set_device_zone` refuses it, a zone given before is not
-  read (`core.zones.given_zones`), and a claim timed on that phone stays untested with the
-  reason "the phone recorded more than one time zone or a change of zone ..." (filler
-  `_phone_zone`). Before, one given zone was read at every instant: on a synthetic phone that
+  read (`core.zones.given_zones`) but named: the case screen says "The zone <zone> that <who>
+  gave on <when> is set aside and not read" and the report's Limitations lists it with who gave
+  it, when and why (`core.zones.set_aside_zones`, report 0.45.3; Claude duet on #336). A claim
+  timed on that phone stays untested with the reason "the phone recorded more than one time zone
+  or a change of zone ..." (filler `_phone_zone`); a claim that names no phone, in a case of
+  several phones, is asked to name the phone instead. Before, one given zone was read at every instant: on a synthetic phone that
   moved from New York to Los Angeles on the claim's day, "at about 9:15 p.m." was read as 9:15
   p.m. New York and took the 6:15 p.m. Los Angeles call (overseer ask, 2026-12-24). A case
   that held such a given zone reads differently now, so its earlier verdicts and bundles may
@@ -38,7 +41,10 @@
   entries, and the Claude review cases); tests/test_zone_spans.py (two zones, two
   tables joined, daylight time, same-instant disagreement, a zone inside another table's run,
   unusable dated and undated values, undated names, one clock under two names, fractional
-  seconds, a travelling synthetic Android, the reader with and without an expert's zone); test_zone_same_clock.py unchanged
+  seconds, a travelling synthetic Android, the reader with and without an expert's zone, a claim on a phone
+  that crossed zones on its day, the case screen offering no zone, a zone given before the
+  phone showed a change named as set aside on the case screen and in the report, and a claim
+  that names no phone among several); test_zone_same_clock.py unchanged
   and passing; tests/test_leapp.py (#337's log tests, updated to the gated log) and
   test_validation_run.py (driver cases for logged changes and report-only zones) changed and
   passing. Not run on any real LEAPP output: the new tables'
@@ -61,7 +67,10 @@
   The validation driver (eval/validation/hickman_run.py) now refuses to give one zone to a phone
   that logged a change, as it does for two names.
 - Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
-  zone change or an unreadable zone table gets none, which a phone that got one before may now)
+  zone change or an unreadable zone table gets none, which a phone that got one before may now);
+  the examiner's workflow (no zone can be given for a phone the import found to have changed
+  zone, and one given before is shown as set aside, not read); the report (0.45.3: one new
+  Limitations item)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.4.3 to 0.4.4
   (add "0.4.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
   usage v4 and v9" add "; since 0.4.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
@@ -70,4 +79,7 @@
   listed on the coverage page, not yet read by checks (#336)"; and in the paragraph "The
   examiner can give a phone's time zone when its extraction records none", after "#253)" add
   " Not for a phone the LEAPP import found to have changed zone: none can be given, and its timed
-  claims stay untested (#336)."
+  claims stay untested; a zone given before is listed as set aside (#336)." In "Report version",
+  change "0.45.2 on main" to "0.45.3 on main" and add "0.45.3 a zone the expert gave a phone the
+  import found to have changed zone is listed in Limitations as set aside, with who gave it and
+  when (#336)" (renumber if another report version lands first).

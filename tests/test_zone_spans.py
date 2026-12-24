@@ -423,3 +423,68 @@ def test_the_case_screen_offers_no_zone_for_a_phone_that_changed_zone(tmp_path: 
     assert "/device/zone" not in html
     conn, _ = _import(tmp_path / "none", Lava(leapp="ALEAPP"))
     assert "/device/zone" in _devices(conn, Page("t", "expert:test"), "/case")
+
+
+def test_a_zone_given_before_the_phone_showed_a_change_is_named_as_set_aside(
+    tmp_path: Path,
+) -> None:
+    # Claude duet on #336 (ff8dc84): an examiner gives a zone to a phone that recorded none, then
+    # removes the file and adds the same phone's output again, which now shows a change of zone.
+    # The zone is not read, and the case screen and the report say whose zone was set aside.
+    from core.casework.remove import delete_rows
+    from core.report.html import _limitations, sources
+    from core.review import actions
+    from core.zones import device_zones, given_zones, set_aside_zones
+    from ui.pages import Page, _devices
+
+    (tmp_path / "first").mkdir()
+    (tmp_path / "again").mkdir()
+    conn = _db()
+    first = Lava(leapp="ALEAPP").write_zip(tmp_path / "first" / "p.zip")
+    LeappImporter(source_id="p").import_source(first, conn)
+    (dev,) = conn.execute("SELECT id FROM devices").fetchone()
+    actions.set_device_zone(conn, dev, NY, "expert:jane")
+    with conn:
+        delete_rows(conn, "p")
+    again = _crossing_phone((NY, LA)).write_zip(tmp_path / "again" / "p.zip")
+    LeappImporter(source_id="p").import_source(again, conn)
+    assert conn.execute("SELECT id FROM devices").fetchall() == [(dev,)]
+
+    assert given_zones(conn) == {}
+    assert device_zones(conn) == {dev: None}
+    ((zone, by, at),) = set_aside_zones(conn).values()
+    assert (zone, by) == (NY, "expert:jane")
+    html = _devices(conn, Page("t", "expert:test"), "/case")
+    assert f"The zone {NY} that expert:jane gave on {at} is set aside and not read." in html
+    assert "/device/zone" not in html
+    text = _limitations(conn, sources(conn))
+    assert "A time zone the expert gave a phone was set aside." in text
+    assert f"expert:jane said on {at} that" in text
+    assert f"kept time in {NY}; Mabillon did not" in text
+    assert "the phone recorded more than one time zone or a change of zone" in text
+    assert "time zone is an expert statement" not in text
+
+
+def test_a_claim_that_names_no_phone_is_asked_to_name_one(tmp_path: Path) -> None:
+    # Claude duet note on #336: with several phones and one that changed zone, a claim that
+    # names no phone is told to name it, since another phone may keep one zone.
+    from core.audit.assumption_filler import LocalAssumptionFiller, Reject
+    from core.zones import ZONE_CHANGED
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    conn = _db()
+    LeappImporter(source_id="a").import_source(
+        _crossing_phone((NY, LA)).write_zip(tmp_path / "a" / "a.zip"), conn
+    )
+    LeappImporter(source_id="b").import_source(
+        _crossing_phone((NY,)).write_zip(tmp_path / "b" / "b.zip"), conn
+    )
+    moved, kept = (d for (d,) in conn.execute("SELECT id FROM devices ORDER BY id"))
+    filler = LocalAssumptionFiller(None, conn)
+    with pytest.raises(Reject, match="name the phone"):
+        filler._phone_zone([])
+    with pytest.raises(Reject) as named:
+        filler._phone_zone([moved])
+    assert str(named.value) == ZONE_CHANGED
+    assert filler._phone_zone([kept]) == NY

@@ -11074,7 +11074,12 @@ class LocalAssumptionFiller:
                 if not device_ids or d in device_ids]  # fmt: skip
         changed = recorded_spans(self.conn)
         if any(tz is None and d in changed for d, tz in rows):
-            raise Reject(ZONE_CHANGED)
+            # a claim that names no phone, in a case of several, might be read once it names one
+            raise Reject(
+                "the phones do not share one known time zone; name the phone"
+                if not device_ids and len(rows) > 1
+                else ZONE_CHANGED
+            )
         zones = {resolve_zone(tz) for _d, tz in rows}
         if len(zones) != 1 or None in zones:
             raise Reject("the phones do not share one known time zone; name the phone")

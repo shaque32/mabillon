@@ -127,7 +127,7 @@ from core.review.status import (
 from core.review.status import verdict_label as _verdict_label
 from core.review.withheld import Withheld
 from core.review.withheld import summary as withheld_summary
-from core.zones import given_zones
+from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 
 # 0.4.0 (#76): a "Quote check" row in Versions and the run line, and a call's UTC and printed
 # time beside its line (the review screen shows the same line, through record_line).
@@ -262,7 +262,10 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-REPORT_VERSION = "0.45.2"
+# 0.45.3 (#336, after 0.45.2 of #370): a zone the expert gave a phone that its import found to
+#   have changed zone is listed in Limitations as set aside and not read, with who gave it and
+#   when (core.zones.set_aside_zones). Renumber if another report version lands first.
+REPORT_VERSION = "0.45.3"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -826,6 +829,12 @@ def _limitations(
             f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) records no time zone; "
             f"{e(by)} said on {e(at)} that it kept time in {e(zone)}. Mabillon did not verify "
             "it. Every time range on this phone was read in that zone.</li>"
+        )
+    for did, (zone, by, at) in sorted(set_aside_zones(conn).items()):
+        items.append(
+            "<li><strong>A time zone the expert gave a phone was set aside.</strong> "
+            f"{e(by)} said on {e(at)} that {q(device_labels.get(did, did))} ({e(did)}) kept time "
+            f"in {e(zone)}; Mabillon did not read it, because {e(ZONE_CHANGED)}.</li>"
         )
     for ident, by, at, names in account_names.named_by(conn):
         said = ", ".join(q(n) for n in names)

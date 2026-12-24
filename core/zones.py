@@ -103,10 +103,9 @@ ZONE_CHANGED = (
 )
 
 
-def given_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
+def _newest_given(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
     """Device id -> (zone, actor, at_utc) from the expert's newest `device.timezone` entry for
-    it, when that entry gives a zone. A phone its import found to have changed zone
-    (recorded_spans) is left out, so a zone given before that was known is never read."""
+    it, when that entry gives a zone (an entry with no zone clears it)."""
     newest: dict[str, tuple[str | None, str, str]] = {}
     try:
         rows = conn.execute(
@@ -118,10 +117,23 @@ def given_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
     for actor, at, payload in rows:
         p = json.loads(payload)
         newest[str(p["device_id"])] = (p.get("zone") or None, actor, at)
+    return {did: (z, actor, at) for did, (z, actor, at) in newest.items() if z}
+
+
+def given_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
+    """Device id -> (zone, actor, at_utc): the zone the expert gave a phone. A phone its import
+    found to have changed zone (recorded_spans) is left out, so a zone given before that was
+    known is never read; set_aside_zones names it instead."""
     changed = recorded_spans(conn)
-    return {
-        did: (z, actor, at) for did, (z, actor, at) in newest.items() if z and did not in changed
-    }
+    return {did: g for did, g in _newest_given(conn).items() if did not in changed}
+
+
+def set_aside_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]:
+    """Device id -> (zone, actor, at_utc): a zone the expert gave a phone that its import found
+    to have changed zone. It is not read, and the case screen and the report say so, so the
+    expert's own statement never vanishes without a word."""
+    changed = recorded_spans(conn)
+    return {did: g for did, g in _newest_given(conn).items() if did in changed}
 
 
 def device_zones(conn: sqlite3.Connection) -> dict[str, str | None]:
