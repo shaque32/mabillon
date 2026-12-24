@@ -253,3 +253,80 @@ def test_proposing_reads_labels_from_every_paragraph(tmp_path) -> None:
     one = [p for p in load_paragraphs(conn) if p.id == "para:gd1:1"]  # as the app does, one by one
     (c,) = propose_claims(conn, ex, one, lambda: datetime.now(UTC)).claims
     assert c.claim_type is T
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "word"),
+    [
+        # one plain word no record holds, wherever it stands: none is on a list of bad words
+        ("PETROV texted his dealer at 7:40 p.m.", C, "dealer"),
+        ("REYES used a burner phone to call PETROV on May 4, 2026.", C, "burner"),
+        ("REYES called PETROV in retaliation for the robbery.", C, "retaliation"),
+        ("Item 1 made 41 calls to victims in May 2026.", N, "victims"),
+        ("REYES secretly texted PETROV at 9:05 p.m.", C, "secretly"),
+        ("REYES, a known gang member, texted PETROV at 9:05 p.m.", C, "known"),
+        ("PETROV called REYES from inside the house at 9:05 p.m.", C, "inside"),
+        ("REYES sent PETROV 14 increasingly angry texts.", N, "increasingly"),
+        ("PETROV panicked and called REYES twice.", N, "panicked"),
+        ("Angrily, REYES texted PETROV at 9:05 p.m.", C, "Angrily"),
+        ("REYES sent PETROV a coded text at 9:05 p.m.", C, "coded"),
+        ("After the 9:05 p.m. call, REYES left.", C, "left"),
+        ("PETROV texted REYES, who then went quiet.", C, "went"),
+        ("The group called PETROV at 9:05 p.m.", C, "group"),
+        ("PETROV may have called REYES at 9:05 p.m.", C, "may"),
+        ("PETROV called REYES at work at 9:05 p.m.", C, "work"),
+        ("PETROV placed an order with REYES by text at 9:05 p.m.", C, "order"),
+        ("PETROV called the store at 9:05 p.m.", C, "store"),
+        ("PETROV texted REYES at 9:05 p.m. in Cleveland.", C, "Cleveland"),
+        ("REYES, who is sixteen, texted PETROV at 9:05 p.m.", C, "who is"),
+        ("The package was delivered to REYES at 9:05 p.m., per the messages.", C, "package"),
+        ("PETROV texted REYES in code at 9:05 p.m.", C, "in code"),
+        ("A voicemail left at 9:05 p.m. is in the voice of REYES.", C, "voice of"),
+        ("PETROV passed the code to REYES in a text at 9:05 p.m.", C, "passed"),
+        ("By her own account, REYES received 11 calls on May 4, 2026.", N, "own account"),
+        ('REYES texted PETROV "it is done" at 9:05 p.m., but it was not.', C, "but it was not"),
+        (
+            'PETROV texted REYES "be there" at 9:05 p.m., but REYES was late.',
+            C,
+            "but REYES was late",
+        ),
+        ("The two co-conspirators exchanged 12 calls on May 4, 2026.", N, "conspirators"),
+    ],
+)
+def test_any_word_no_record_holds_moves_the_claim(text, kind, word) -> None:
+    moved = rests_outside(text, kind)
+    assert moved is not None
+    assert word in moved[1]
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("REYES left PETROV a voicemail at 9:05 p.m. on May 4, 2026.", C),
+        ("PETROV did not answer the 9:05 p.m. call.", C),
+        ("PETROV's reply came 40 seconds later.", T),
+        ("The call connected at 9:05 p.m. and went unanswered.", C),
+        ("Of the 14 messages, nine were outgoing and five were incoming.", N),
+        ('REYES forwarded the 9:05 p.m. photo to the group chat "Lot 9".', C),
+        ("The longest of the six calls ran 4 minutes and 12 seconds.", T),
+        ("No fewer than 20 unread WhatsApp messages from REYES were on Item 1.", N),
+        ("At 21:05 UTC (5:05 p.m. local time), Item 1 placed a 41-second call to Item 2.", C),
+        ("PETROV sent REYES a private message in Telegram at 9:05 p.m.", C),
+        ("The calls were made in Central Daylight Time on Reyes's phone.", T),
+        ("After receiving the text, PETROV called REYES at 9:05 p.m.", C),
+        ("The message to REYES was marked as delivered but not read.", C),
+        ('PETROV added REYES to the WhatsApp group "Lot 9" on May 4, 2026.', C),
+        ("PETROV_0417.jpg was created at 21:05 UTC on May 4, 2026.", T),
+        ("PETROV's calls to REYES numbered three on Monday and none on Tuesday.", N),
+        ("PETROV reacted to REYES's 9:05 p.m. message with a thumbs-up emoji.", C),
+        ("PETROV called REYES at 9:05 p.m., but the call was not answered.", C),
+        ("The device designated Item 7 received a text from REYES at 9:05 p.m.", C),
+        ("Agents identified a WhatsApp call from PETROV to REYES at 9:05 p.m.", C),
+        ("A review of the phone showed that PETROV texted REYES at 9:05 p.m.", C),
+        ("The seized phone received a text from REYES at 9:05 p.m.", C),
+        ("Back-to-back calls from PETROV were logged at 9:05 and 9:06 p.m.", T),
+        ("The thread between @reyes.k and @petrov runs from May 1 to May 9, 2026.", T),
+    ],
+)
+def test_a_claim_in_record_words_alone_keeps_its_type(text, kind) -> None:
+    assert rests_outside(text, kind) is None
