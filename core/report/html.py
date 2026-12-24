@@ -258,6 +258,8 @@ from core.zones import given_zones
 # 0.45.0 (#289, after 0.44.0 of #300): a cited message or call shows the service or call kind
 #   the case stores for it, with the source's own word ("stored service sms, source wrote
 #   'SMS'"; schema 0.10.0).
+# 0.45.1 (#372): wording only: the lines on what an import did not read agree with their counts, and
+#   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
 REPORT_VERSION = "0.45.2"
