@@ -14,15 +14,14 @@ CSS = """
 .pg-ids > details.more p { margin: var(--s2) 0 0; color: var(--muted); }
 .pg-ids .idbar { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s3) var(--s5); padding: var(--s3) var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-ids .idbar .counts > .muted { margin-right: var(--s3); }
 .pg-ids .idbar form.look { display: flex; align-items: center; flex-wrap: wrap;
   gap: var(--s2) var(--s3); margin: 0; }
 .pg-ids .idbar form.look .muted { font-size: var(--t1); line-height: var(--l1); }
 .pg-ids .stpill svg.i { width: 14px; height: 14px; }
 .pg-ids .stpill.st-proposed svg.i { stroke-dasharray: 3.2 3.4; }
-.pg-ids .idtags { align-items: center; gap: var(--s1); }
+.pg-ids .idtags { align-items: center; gap: var(--s1) var(--s4); }
 .pg-ids .idtags .badge + .stpill { margin-left: 0; }
 .pg-ids > .banner { margin: var(--s4) 0 0; }
 .pg-ids > p.idnext { margin: var(--s3) 0 0; }
@@ -50,7 +49,7 @@ CSS = """
 /* A person, a card: the name first, what they are in muted text under it, removal at the
    right */
 .pg-ids section.person { margin: var(--s5) 0 0; padding: var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-ids .phead { display: flex; flex-wrap: wrap; align-items: flex-start;
   justify-content: space-between; gap: var(--s2) var(--s4); }
 .pg-ids h2.pname { margin: 0; }

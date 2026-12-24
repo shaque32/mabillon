@@ -4,21 +4,21 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-24 (status refresh after #367)
-- **main:** `8380143` (merge of #367, 2026-12-24). Everything merged through #368, #371 and #367 is covered.
+- **As of:** 2026-12-24 (status refresh after #370)
+- **main:** `906655e` (merge of #370, 2026-12-24). Everything merged through #374, #372 and #370 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
   citation tracer 0.3.0 (#331), and the versions #289 set, re-read at `1c3e59c`: contracts and
-  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0, assumption filler 20 (21 since #311, re-read at `2063484`; 22 since #354, re-read at `aed8800`; 23 since #312, re-read at `fd4bb2a`; 24 since #332, re-read at `4125399`; 25 since #303, re-read at `7192e65`; 26 since #304, re-read at `8d25ce0`), retriever 0.3.0,
+  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0 (0.45.2 since #370, re-read at `906655e`), assumption filler 20 (21 since #311, re-read at `2063484`; 22 since #354, re-read at `aed8800`; 23 since #312, re-read at `fd4bb2a`; 24 since #332, re-read at `4125399`; 25 since #303, re-read at `7192e65`; 26 since #304, re-read at `8d25ce0`), retriever 0.3.0,
   alternatives 1.1.0 (1.2.0 since #323, re-read at `418c014`) and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; 1.5.0 since #304, re-read at `8d25ce0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
   re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and
-  weekday 1.2.0 since #323, re-read at `418c014`), affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`, and validation scorer 1.8.0 since #367, re-read at `8380143`. The 2026-12-17
+  weekday 1.2.0 since #323, re-read at `418c014`), affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`, validation scorer 1.8.0 since #367, re-read at `8380143`, and absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1, weekday 1.2.1 and alternatives 1.2.1 since #372, re-read at `906655e`. The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refresh that of #367 (#358, #359, #363 and #371 record no status change; #328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refreshes those of #367, #372 and #370 (#358, #359, #363 and #371 record no status change; #328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -37,7 +37,7 @@ or is only reported in a changelog entry or project record, it says so.
   (`core/audit/quotes.py`, `VERSION`). Since #91 it also appears, with the Mabillon build and
   rule versions, in the report's top line, on the case overview screen and in the eval's
   `run.json`, and each model run's seed is in the report's versions table.
-- **Report version:** **0.45.0 on main** (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
+- **Report version:** **0.45.2 on main** (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
   (#108): 0.11.0 a scoped bundle's report says what it left out (#104); 0.12.0 Examiner activity
   section (#111); 0.13.0 the product named Mabillon (#127); 0.14.0 each verdict traced and "What
   can be checked again" (#131); 0.15.0 states the local repeat-check result for the tested model
@@ -55,7 +55,9 @@ or is only reported in a changelog entry or project record, it says so.
   stops the report (#267); 0.42.0 a Why line names the tier after the assumption's quoted text
   (#306); 0.43.0 cited names and Timeline sentences kept whole, counsel reviews shown as
   counsel's (#299); 0.44.0 a paragraph read whole across page breaks and footnotes (#300); 0.45.0 message services
-  and call kinds (#289). Each
+  and call kinds (#289); 0.45.1 explanation lines say only what their rows show, wording only (#372);
+  0.45.2 what two phones each hold of one exchange is counted by pairing the messages one to one,
+  by words and time (#370). Each
   entry in `docs/changelog/` names its own bump.
 - **Importers (main):** Cellebrite UFDR `ufdr` 0.4.4 (`core/ingest/ufdr.py`; 0.3.0 #117,
   0.3.1 #130, 0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325);
@@ -86,27 +88,27 @@ or is only reported in a changelog entry or project record, it says so.
   checks the same table.
 - **Other versions (main):** identity proposer 1.1.0 (`core/identity/links.py`, #139: name
   words keep a designation's number, so SUBJECT-1 and SUBJECT-2 are two people); check versions
-  (`core/audit/checks/`): same_account 1.0.2 (#289), contact 1.0.0, absence 1.3.0 (1.0.2 #264: a
+  (`core/audit/checks/`): same_account 1.0.2 (#289), contact 1.0.0, absence 1.3.1 (1.0.2 #264: a
   record with no receiver, or a source that read only some apps, blocks PASS; 1.1.0 call-only
   absences #287; 1.2.0 #289; 1.2.1 #308: a call that names neither side holds it open; 1.3.0 #323: rows that may hold a party's number in another
-  spelling hold it open, and a row that may name one line twice never decides), sender 1.4.0 (1.2.0 #257, 1.3.0 #289, 1.4.0 #323: a copy from another spelling
-  of the party's number, or of a phone's own line, is open), weekday 1.2.0 (1.0.3 #264,
-  1.1.1 #289, 1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing), time 1.6.0 (1.1.0 #257; 1.1.1 #264:
+  spelling hold it open, and a row that may name one line twice never decides; 1.3.1 #372, wording only), sender 1.4.1 (1.2.0 #257, 1.3.0 #289, 1.4.0 #323: a copy from another spelling
+  of the party's number, or of a phone's own line, is open; 1.4.1 #372, wording only), weekday 1.2.1 (1.0.3 #264,
+  1.1.1 #289, 1.2.0 #323: a quote copy on another spelling of a party's number keeps it from passing; 1.2.1 #372, wording only), time 1.6.1 (1.1.0 #257; 1.1.1 #264:
   a message or call that names no sender or no receiver holds them open; 1.2.0 a call row that
   leaves the phone's side blank is the phone owner's, #273; 1.2.1 #287; 1.3.0 #289; 1.4.0 #307: a received phone message (Native Messages) from a LEAPP source, iLEAPP or
   ALEAPP, that stores no receiver is to the phone's owner, by the device_owner stipulation; 1.5.0
   #304: a call's stated length or "answered" fails when every call between the two sides in the
   window has another recorded length (policy P1), and a call that may fit with a number tied to
   no one keeps it open; 1.6.0 #323: the same copy, or a call on such a spelling that
-  may be the claim's call, keeps it from failing), count 1.6.0 (1.2.1
+  may be the claim's call, keeps it from failing; 1.6.1 #372, wording only), count 1.6.1 (1.2.1
   #264: at most and exactly need every counted app read in full; 1.3.0 and 1.3.1 look-alike
   rows, #265; 1.4.0 call counts, #287; 1.4.1 rows with no words within 2 seconds may be one message and hold a count open, #334; 1.5.0
   message services, #289; 1.5.1 #308: a call that names neither side holds an exactly or at-most
   call count open; 1.6.0 #323: rows that may hold a party's number in another spelling hold an exactly or at-most count
-  open), caller 1.1.0 (`core/audit/checks/caller.py`, #255; 1.0.1 #308: a call that
+  open; 1.6.1 #372, wording only), caller 1.1.1 (`core/audit/checks/caller.py`, #255; 1.0.1 #308: a call that
   names neither side, or only the phone's own side, or on a phone no party owns only one party's
   side, holds it open; 1.1.0 #323: a call on another spelling of a party's
-  number holds it open and is named);
+  number holds it open and is named; 1.1.1 #372, wording only);
   assumption filler 26 (`FILLER_VERSION`, `core/audit/assumption_filler.py`; 6 #253, 7 #255, 9
   #257, 10 #261, 11 #263, 12 #265, 13 #273, 14 #279, 15 #282, 16 #283, 17 #285, 18 #287, 19
   #300, 20 #289, 21 #311, 22 #354, 23 #312: beside a call row with no caller row, words that say which way the call went keep a
@@ -119,8 +121,8 @@ or is only reported in a changelog entry or project record, it says so.
   the kept window are words no check reads; 24 #332: a weekday, a time zone or (beside a call
   row) an app word outside the kept window that no row reads keeps a core event; 25 #303: an 'after/before X verbed' clause is a second act, so a row with
   no quote keeps no clock time; 26 #304: a claim that its one call was answered gives the call's
-  time row a length of 1 second to a day, read only beside a caller row); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.2.0
-  (`core/hypotheses/explain.py`, #289; 1.2.0 #323: a row that may name one line twice reads with no side); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
+  time row a length of 1 second to a day, read only beside a caller row); retriever 0.3.0 (`core/audit/retrieval.py`, #289); alternatives 1.2.1
+  (`core/hypotheses/explain.py`, #289; 1.2.0 #323: a row that may name one line twice reads with no side; 1.2.1 #372, wording only); claim proposal guard 1.1.0 (`core/claims/guard.py`, #301); government document reader
   `govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
   pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
@@ -656,7 +658,8 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    version it names the commit to verify with; `docs/bundle.md`); CLI only. Bundle format 1.3.0
    (#299): verify-bundle binds each import's rows (import.rows), claim progress rows, time
    format, verdict JSON and exhibit matches, and lists what it does not bind (`docs/bundle.md`,
-   "What no check binds").
+   "What no check binds"). A scoped bundle lists the message services and call kinds it leaves
+   out by hash too (#370); before that, the default export refused most LEAPP cases.
 7. **Pilot support (#92):** a Help tab on every screen page with the support contact, a short
    what-Mabillon-does, and a bug report shown in full before it is saved (`/help/bug-report.json`,
    `mabillon bug-report`), built from an allowlist with no case names, paths, text or hashes
@@ -777,12 +780,15 @@ weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a one-w
 abbreviation can stay in its paragraph (#365); status refresh (#368).
 Merged 2026-12-24: the v6 validation driver takes a number abroad and prints claims in more scripts, eval only,
 no status change (#371); validation scorer 1.8.0, v6's verdicts after an examiner review under plan
-amendment 2, eval only (#367).
+amendment 2, eval only (#367); status refresh (#374); explanation lines on a held claim say only what
+their rows show, wording only, absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1,
+weekday 1.2.1, alternatives 1.2.1, report 0.45.1 (#372); the default bundle of a LEAPP case exports
+again, and what two phones each hold of one exchange is counted by text and time, report 0.45.2 (#370).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-24:
-#336 (LEAPP zone sources), #370 (LEAPP bundle verifies again, two-phone exchange counts), #372 (explanation lines say only what their rows show); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
 #244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3), #373 (app look: one font, flat cards); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
