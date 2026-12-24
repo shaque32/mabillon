@@ -475,7 +475,11 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
             [
                 *names,
                 *weak,
-                *(m.group(1) for m in _ACCOUNT_NAMED.finditer(rest) if not _written(m[1], para)),
+                *(
+                    m.group(1)
+                    for m in _ACCOUNT_NAMED.finditer(rest)
+                    if not _account_written(m[1], para)
+                ),
                 *written.unwritten_values(rest, plain),
                 *(q for q in quoted if not _quoted_ends(q, _quote_marks(paragraph))),
                 *raised,

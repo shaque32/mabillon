@@ -262,13 +262,15 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-# 0.45.3 (claim type rules): a claim whose type the examiner set back after the audit says so, in
-#   place of "The claim text changed".
-# 0.45.4 (reader govdoc-pdf/6, after 0.45.3 of #383): a paragraph that opens mid-sentence, or that
+# 0.50.0 (#379, after 0.49.0 of #336): a Timeline sentence no longer ends at a short month before
+#   its day ("Feb. 20") or at a rank ("Det. Smith").
+# 0.51.0 (#383, claim type rules): a claim whose type the examiner set back after the audit says so,
+#   in place of "The claim text changed".
+# 0.52.0 (#384, reader govdoc-pdf/6): a paragraph that opens mid-sentence, or that
 #   may be the rest of the numbered paragraph on the page before, says so beside its place, and so
 #   does one with a raised number in a sentence, which may be a footnote's mark
 #   (govdoc.page_break_note).
-REPORT_VERSION = "0.45.4"
+REPORT_VERSION = "0.52.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
