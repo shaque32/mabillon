@@ -18,16 +18,19 @@
   41.0 / 1.0 to 3.6 / 0.5; tested claim 40.4 / 2.7 to 3.3 / 0.9; Selection 38.7 / 4.6 to 8.8 / 5.9;
   report 72.7 / 38.1 to 25.3 / 19.7; peak memory 1,133 to 411 MB. Encrypted: untested claim 37.3 /
   2.4 to 4.2 / 1.7; tested claim 47.0 / 5.2 to 6.1 / 2.6; Selection 60.9 / 9.0 to 11.3 / 7.8; report
-  114.7 / 60.6 to 46.5 / 47.8; peak memory 1,150 to 435 MB. Single runs; repeats moved by up to a
-  fifth.
+  114.7 / 60.6 to 46.5 / 47.8; peak memory 1,150 to 435 MB. Single runs, and the
+  container's speed moves: five runs of Selection on the plain phone, old and new in turn, took
+  53.4 to 60.7 s before and 7.9 to 8.7 s after, second opening 5.1 to 7.6 s and 4.4 to 5.8 s.
   Same results, old code (`eca1268`) against new: every search and every explanation for the 663
   development claims; every page, report and bundle, byte for byte, of the v5, Android 13 and iOS 15
   development phones and synthetic case01 (2,003 pages, 8 bundles; clock, form token and build id
-  held fixed); every claim page, main page and the report of the large phone itself. Property tests
+  held fixed); every claim page, main page and the report of the large phone itself (but the report's
+  log hash, which covers a random session id); full audits of the three phones replayed from stored
+  model answers, every stored row the same but the random build id. Property tests
   hold the quick fold equal to the full one on random text and on every character of the basic
   plane, and the shared and by-day reads equal to reading every record.
-- Open: an encrypted case's claim page is still over the 3 s then 1 s aimed for on that
-  container. Arsh's Mac is not measured yet (`python -m eval.large_phone`). Selection, Timeline, Gaps and
+- Open: an encrypted case's claim page takes 4 to 6 s, then about 2 s, on that container
+  (aimed for: 3 s, then 1 s); a plain case's takes 3.3 to 3.6 s, then under 1 s. An accepted limit. Arsh's Mac is not measured yet (`python -m eval.large_phone`). Selection, Timeline, Gaps and
   People still take several seconds at this size, and bundle export and check minutes: accepted
   limits. The audit's own search is a separate change.
 - Affects: performance
