@@ -23,8 +23,7 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, testability
 from core.audit.context import ContextLine, build_context
-from core.claims import guard as claim_guard
-from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
+from core.claims.left_out import Alone, LeftOut, Retyped, left_out, retyped, why_alone
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
@@ -1075,7 +1074,8 @@ def _need_chips(st: ClaimState) -> str:
     todo: list[str] = []
     note = ""
     if st.edited_after_run:
-        todo.append("Claim text changed: run the full audit again")
+        what = "type" if st.type_changed else "text"
+        todo.append(f"Claim {what} changed: run the full audit again")
     if st.css == "v-supai":
         todo.append("Rests on AI review, not an expert's acceptance")
     if st.untested and st.agent_waiting:
@@ -3537,9 +3537,10 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     if st.incomplete or not st.assumptions:
         return ""
     if st.edited_after_run:
+        what = "type" if st.type_changed else "text"
         return (
             "<p class='muted'>Other explanations are worked out from the audited claim. The claim "
-            "text changed after this audit, so they show again after a re-run.</p>"
+            f"{what} changed after this audit, so they show again after a re-run.</p>"
         )
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:
@@ -4713,6 +4714,12 @@ def setup_page(
                 f"<details class='fold' id='claims-table'{' open' if open_claims else ''}>"
                 f"<summary>{said}: reword, reorder or remove one</summary>"
             )
+        # why each proposed claim waits for the examiner on its own, worked out once for the page
+        why = {
+            cid: why_alone(conn, claims[cid].paragraph_id, claims[cid].text, claims[cid].claim_type)
+            for cid in waiting
+        }
+        moved = retyped(conn)
         out.append(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
@@ -4728,36 +4735,42 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}{_not_in_paragraph(conn, c)}{_claim_paragraph(conn, c)}</td>"
+                f"<td>{q(c.text)}{_claim_marks(why.get(cid))}"
+                f"{_claim_type_note(page, c, moved.get(cid), audit_busy, cback)}"
+                f"{_claim_paragraph(conn, c, bool(why.get(cid)))}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
                 "</td></tr>"
             )
         out.append("</table>")
         if waiting and not audit_busy:
-            alone = [
-                c
-                for c in map(claims.__getitem__, waiting)
-                if waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
-            ]
-            n_held = sum(claim_guard.names_no_record(c.text, c.claim_type) for c in alone)
+            alone = [a for cid in waiting if (a := why[cid])]
             n_w = len(waiting) - len(alone)
-            one = n_held == 1
-            held_note = (
-                f" {n_held} name{'s' if one else ''} no record of {'its' if one else 'their'} own"
-                f" and wait{'s' if one else ''} for you one by one, with"
-                f" {'its' if one else 'their'} paragraph open."
-                if n_held
-                else ""
-            )
-            # a claim can wait for both reasons; it is counted once, under the first
-            if n_named := len(alone) - n_held:
-                one = n_named == 1
-                held_note += (
-                    f" {n_named} write{'s' if one else ''} a name or number"
-                    f" {'its' if one else 'their'} paragraph does not and"
-                    f" wait{'s' if one else ''} for you one by one."
+            # a claim can wait for several reasons; it is counted once, under the first
+            unclear = sum(a.unclear for a in alone)
+            limited = sum(bool(a.limits) and not a.unclear for a in alone)
+            held_note = "".join(
+                f" {n} {(one if n == 1 else many)} and wait{'s' if n == 1 else ''} for you one by"
+                " one."
+                for n, one, many in (
+                    (
+                        unclear,
+                        "does not say which record it means",
+                        "do not say which record they mean",
+                    ),
+                    (
+                        limited,
+                        "leaves out or changes a limit its paragraph gives",
+                        "leave out or change a limit their paragraph gives",
+                    ),
+                    (
+                        len(alone) - unclear - limited,
+                        "writes a name or number its paragraph does not",
+                        "write a name or number their paragraph does not",
+                    ),
                 )
+                if n
+            )
             out.append(
                 page.form(
                     "/claims/accept_all",
@@ -5522,19 +5535,82 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
     return "".join(out) + "</details>"
 
 
-def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
-    """The words in capitals and the numbers a proposed claim writes and its paragraph does not,
-    under the claim: a name the model may have added, or only a word it chose. "As written",
-    because a 5 may stand there inside 9:05. The examiner decides."""
-    if c.status.value != "proposed":
+def _claim_type_note(
+    page: Page, c: Claim, moved: Retyped | None, locked: bool, back: str = "/setup"
+) -> str:
+    """Under a claim whose type code changed (core/claims/safe_type.py): both types, the words
+    behind the change, and one button that gives the claim the model's type again."""
+    if moved is None:
         return ""
-    names = unwritten_names(conn, c.paragraph_id, c.text)
-    if not names:
+    was, now = (t.replace("_", " ") for t in (moved.model, moved.code))
+    if moved.back_by:
+        return (
+            f"<p class='muted'>Listed as {e(was)}, the type the model gave it."
+            f" {e(moved.back_by.removeprefix('expert:'))} set it back from {e(now)}.</p>"
+        )
+    note = (
+        f"<p class='muted'>Listed as {e(now)}, not {e(was)} as the model had it: it says"
+        f" \u201c{q(moved.words)}\u201d, which the phone's records alone cannot settle. As"
+        f" {e(now)}, it needs a person to accept its evidence before it can be supported.</p>"
+    )
+    if locked:
+        return note
+    return note + page.form(
+        "/claim/type",
+        f"<input type='hidden' name='claim' value='{e(c.id)}'>"
+        f"<button type='submit'>List it as {e(was)} again</button>",
+        "inline",
+        back,
+        f"claim-{c.id}",
+    )
+
+
+def _claim_marks(why: Alone | None) -> str:
+    """Under a proposed claim, each thing code found that the examiner should see before
+    deciding (core/claims/left_out.py, why_alone). A mark is not a finding: the claim may be
+    right."""
+    if why is None:
         return ""
-    said = ", ".join(f"\u201c{q(n)}\u201d" for n in names)
+
+    def said(words: Iterable[str]) -> str:
+        return ", ".join(f"\u201c{q(w)}\u201d" for w in words)
+
+    marks = []
+    if lost := [x.words for x in why.limits if x.kind == "lost"]:
+        marks.append(f"Its paragraph says {said(lost)}, and this claim does not.")
+    if added := [x.words for x in why.limits if x.kind == "added"]:
+        marks.append(f"This claim says {said(added)}, and its paragraph does not.")
+    if cut := [x.words for x in why.limits if x.kind == "cut"]:
+        marks.append(
+            f"Its paragraph starts in the middle of a sentence ({said(cut)} \u2026). Read the"
+            " printed page: the missing words can change what it says."
+        )
+    if quote := [x.words for x in why.limits if x.kind == "quote"]:
+        marks.append(
+            f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
+            " message says."
+        )
+    if why.points:
+        marks.append(
+            f"{said(why.points)} point{'s' if len(why.points) == 1 else ''} to something this"
+            " claim does not say."
+        )
+    if why.names:
+        marks.append(
+            f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph"
+            " as written."
+        )
+    if why.unclear and not why.points:
+        marks.append(
+            "It does not say which message, call or other record it means. Find it in the"
+            " paragraph, or edit the claim to give the date with the time, number, account or"
+            " exact words."
+        )
+    if len(marks) < 2:
+        return "".join(f"<p class='unwritten'>{m}</p>" for m in marks)
     return (
-        f"<p class='unwritten'>{said} {'is' if len(names) == 1 else 'are'} not in this"
-        " paragraph as written.</p>"
+        f"<p class='unwritten'>Check {len(marks)} things against the paragraph:</p>"
+        f"<ul class='unwritten'>{''.join(f'<li>{m}</li>' for m in marks)}</ul>"
     )
 
 
@@ -5636,7 +5712,7 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     return "".join(out) + "</details>"
 
 
-def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
+def _claim_paragraph(conn: sqlite3.Connection, c: Claim, held: bool) -> str:
     """The paragraph a proposed claim was read from, folded under the claim's text, so the
     examiner can see what the claim left out before accepting it (claim extraction check X6:
     a claim right for its own words can be narrower than its paragraph). The text and place
@@ -5647,7 +5723,6 @@ def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
     where, text = _where(conn, c.paragraph_id)
     if not text:
         return ""
-    held = waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
     return (
         f"<details class='claim-para'{' open' if held else ''}>"
         f"<summary>Paragraph as printed ({e(where)})</summary>"

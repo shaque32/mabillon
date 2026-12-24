@@ -229,6 +229,12 @@ def _claim_status(p: dict) -> str:
     return f"Changed{which}."
 
 
+def _claim_type(p: dict) -> str:
+    was, now = (_s(p, k).replace("_", " ") for k in ("was", "claim_type"))
+    back = f" from {q(was)} back to {q(now)}" if was and now else " back"
+    return f"Set the type of{_claim(p) or ' a claim'}{back}, the type the model gave it."
+
+
 def _claim_move(p: dict) -> str:
     was, now = _n(p, "from"), _n(p, "to")
     places = f" from place {was} to place {now}" if was is not None and now is not None else ""
@@ -277,6 +283,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "import.rows": _import_rows,
     "claim.add": lambda p: f"Added{_claim(p) or ' a claim'}.",
     "claim.status": _claim_status,
+    "claim.type": _claim_type,
     "claim.move": _claim_move,
     "stipulation.confirm": lambda p: f"Confirmed a stipulation: {q(_s(p, 'statement'))}",
     "stipulation.withdraw": lambda p: "Withdrew a stipulation.",

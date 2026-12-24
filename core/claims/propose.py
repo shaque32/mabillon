@@ -10,7 +10,8 @@ A sentence the reader found cut (core/ingest/govdoc.cut_ends) is not sent to the
 sent, and the audit-log entry says where the sentence stands, for the expert to read by hand.
 
 Everything is stored in one transaction: the ModelRun, every model call (kept or dropped),
-the proposed claims and one audit-log entry naming them and the drops.
+the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
+code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from core.claims.extract import ClaimDrop, LocalClaimExtractor
+from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
+from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
 from core.ingest.govdoc import CutEnds, cut_ends, ends_in_abbreviation, whole_paragraphs
 from core.pipeline import claim_digest
@@ -48,6 +50,7 @@ class ProposeResult:
     model_run_id: str | None
     claims: list[Claim] = field(default_factory=list)
     drops: list[ClaimDrop] = field(default_factory=list)
+    retypes: list[Retype] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
     cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
 
@@ -135,7 +138,9 @@ def propose_claims(
             result.skipped.append(p.id)
         else:
             todo.append(p)
-    before = len(extractor.drops)
+    before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
+    # from every paragraph, not only the ones read now: a label is defined once, for them all
+    extractor.labels = defined_labels(p.text for p in load_paragraphs(conn))
     cuts = _cut_ends_of(conn, todo)
     for p in todo:
         readable, cut = without_cut_sentences(p, cuts[p.id])
@@ -143,6 +148,7 @@ def propose_claims(
         if readable.text.strip():
             result.claims.extend(extractor.extract_paragraph(readable))
     result.drops = extractor.drops[before:]
+    result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 
     with conn:
         for m in runs:
@@ -207,6 +213,16 @@ def propose_claims(
                     {"paragraph_id": d.paragraph_id, "index": d.index, "reason": d.reason}
                     for d in result.drops
                 ],
+                "retyped": [
+                    {
+                        "claim_id": r.claim_id,
+                        "from": r.was.value,
+                        "to": r.now.value,
+                        "words": r.words,
+                    }
+                    for r in result.retypes
+                ],
+                "type_rules_version": TYPE_RULES_VERSION,
             },
         )
     return result

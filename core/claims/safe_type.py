@@ -1,0 +1,442 @@
+"""A proposed claim that rests on something outside the phone's records never keeps a type that
+code checks alone may settle.
+
+Communication, timing and count claims are the ones deterministic checks can mark SUPPORTED with
+no reviewer (core/audit/rules.py, rule 3c'). The model types its own proposals, and the re-test of
+2026-12-24 found 5-6% of them typed so although they also said something no phone record holds:
+"sent half an hour before the assault", a cell tower or a place, who saved a contact as whom, what
+a message agreed to. Here code reads the claim's words against closed lists and moves such a claim
+to a type only a person can settle: event, content meaning, identity, role or absence.
+
+A time counted from an event the document itself names and defines (`(the "SEARCH")`, "on the
+night before the SEARCH") does not move a claim. The audit dates it only by the day the examiner
+entered for that event (core/audit/case_events.py), and either way keeps the event as a core
+assumption for a person to settle, so code alone never makes the claim SUPPORTED
+(core/audit/assumption_filler.py, _add_unread_event; tests/test_claim_type_events.py). Two cases
+still move: "before the assault", a phrase the document never defines, and a timing claim that is
+nothing but a count of days from the event ("was sent two days before the SEARCH").
+
+It moves claims one way only. A claim of any other type is returned as it is, and nothing here can
+give a claim one of the three types. The claim's words are never changed, the model's raw answer
+stays in model_calls, and core/claims/propose.py writes every move in its audit-log entry with the
+words that caused it.
+
+The cost is real: a claim moved here can no longer be SUPPORTED by checks alone, and an event
+claim cannot carry a message count check. When in doubt it moves the claim. Only words outside
+quote marks are read: what a message says is the message's, not the claim's. A label the document
+gives a phone ("the PURCHASE PHONE") is a name, so its words are not read either.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Set
+
+from core.audit.invariants import CODE_SUPPORT_TYPES
+from core.claims import guard
+from core.contracts import ClaimType
+
+# 1.1.0: a time counted from an event the document defines, a phone's label, single quote marks and
+# the extraction itself no longer move a claim; an end of contact is an absence.
+TYPE_RULES_VERSION = "1.1.0"
+# the audit-log entry of an expert who set a changed type back to the model's
+# (core/review/actions.set_type_back)
+TYPE_BACK_ACTION = "claim.type"
+
+
+def _w(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+_RECORDS = guard.RECORD_WORDS
+_SPOKEN = re.compile(
+    r"\b(?:spoke|spoken|talked|speaking|talking)\s+(?:by|on|over)\s+(?:the\s+)?(?:tele)?phone\b",
+    re.I,
+)
+# The same words can name something off the phone ("before the search", "after the exchange"), so
+# beside "before", "after" and the like they do not count.
+_NOT_BESIDE_A_TIME = _w(
+    "search searches event events response responses exchange exchanges contact contacts times "
+    "history note notes"
+)
+# Words that date a thing by the calendar or the clock alone.
+_CALENDAR = _w(
+    "january february march april may june july august september october november december jan feb "
+    "mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday saturday "
+    "sunday noon midnight today clocks utc a.m p.m am pm "
+    "second seconds minute minutes hour hours day days night nights morning mornings evening "
+    "evenings afternoon afternoons week weeks weekend weekends month months year years "
+    "period window interval range time date then it now"
+)
+# Words that may stand before the thing named: they never name it.
+_BEFORE_NOUN = _w(
+    "a an the this that these those its his her their each every all any some no such same other "
+    "another last first second third fourth fifth next previous prior earlier later final initial "
+    "early late whole entire full about approximately around roughly nearly almost exactly only at "
+    "least more less fewer than one two three four five six seven eight nine ten eleven twelve "
+    "dozen several few unanswered missed outgoing incoming quoted work own"
+)
+_DETERMINERS = _w("a an the this that these those his her their its")
+# Where the thing named after "before", "after" or "the night of" ends.
+_ENDS = _w(
+    "at on in to from of by with for and or but that which who was were is are be been had has "
+    "have did does when while where"
+)
+_WHEN = re.compile(
+    r"\b(?:before|after|during|since|until|till|while|when|once|upon|prior\s+to|leading\s+up\s+to"
+    r"|as(?=\s+(?:(?:an?|the|he|she|they)\b|(?!(?-i:[A-Z])[\w.]*\s+\d)(?-i:[A-Z])))|(?<!\bthe\s)following(?=\s+(?:the|his|her|their|an?|[A-Z]))"
+    r"|(?:seconds?|minutes?|hours?|days?|nights?|mornings?|evenings?|afternoons?|weeks?|weekends?"
+    r"|months?|eve|time|date)\s+(?:of|as|into)"
+    r"|(?<=\bthe\s)(?:same\s+)?(?:day|night|morning|afternoon|evening|week|weekend|month|moment|minute"
+    r"|hour)(?=\s+(?:that\b|the\b|(?-i:[A-Z]))))\b",
+    re.I,
+)
+# How a document defines a label: (the "SEARCH"), "referred to below as the "SHOP BURGLARY"".
+_LABEL_WORDS = r"[A-Z][^\"\u201c\u201d()]{1,60}?"
+_DEFINED = re.compile(
+    rf"(?:\((?:[^()\"\u201c\u201d]*\s)?|\b(?:as|is)\s+)"
+    rf"(?:the\s+[\"\u201c]({_LABEL_WORDS})|[\"\u201c]the\s+({_LABEL_WORDS}))[.,]?[\"\u201d]"
+)
+# What may follow a label that dates the claim: the end of the phrase, or the next part of the
+# claim. "the DRIVER left", "the DRIVER's release" and "the SEARCH and the assault" say more.
+_AFTER_LABEL = re.compile(
+    r"\s*(?:$|[,;.)\u2013\u2014])"
+    r"|\s+(?:at|on|in|to|from|by|with|for|but|began|ended|started)\b"
+    r"|\s+and\b(?!\s+(?:the|an?|his|her|their|its)\s+[a-z])"
+    r"|\s+(?=[A-Z\d\"\u201c])"
+)
+# "the BELMONT SITE theft": one plain noun may stand between, never what someone did
+_LABEL_NOUN = re.compile(
+    r"\s+(?!(?:at|on|in|to|from|by|with|for|but|and|began|ended|started|was|were|is|are|had|has|have"
+    r"|did|does|do|who|which|that|of|as|left|went|came|got|took|met|fled|ran|drove|died|fell|made"
+    r"|gave|told|said|saw|found|bought|sold|paid|shot|stole|broke|lost|kept|held|hit|cut|set|put"
+    r"|let|led|spoke|woke|knew|\w+ed|\w+ly)\b)[a-z]+\b"
+)
+# "two days before", "the day after", "the day of": the only ties to a named event code reads by
+# itself (core/audit/assumption_filler.event_windows), never "in the five days before".
+_WHOLE_DAY = re.compile(
+    r"(?<!\bthe )(?<!\bin )(?<!\bwithin )"
+    r"\b(?:the\s+(?:same\s+)?day\s+(?:before|after|of|as)"
+    r"|(?:\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"\s+days?\s+(?:before|after))$",
+    re.I,
+)
+_PHONE_LABEL = re.compile(
+    r"(?<=\b[Tt]he\s)(?:[A-Z][\w-]*\s+){1,3}(?=(?:(?i:phone|cellphone|number|line|account|device"
+    r"|handset))\b)"
+)
+_SINGLE_QUOTED = re.compile(
+    r"(?<!\w)['\u2018](?=\w)((?:[^'\u2018\u2019\"]|(?<=\w)['\u2019](?=\w))+)['\u2019](?!\w)"
+)
+_EXTRACTION = _w("extraction extractions")
+_PHONES = _w("phone phones device devices")  # counted with the extractions of them
+_TOKEN = re.compile(r"[,;:()\u2013\u2014]|[^\s,;:()\u2013\u2014]+")
+
+_PLACE = re.compile(
+    r"\b(?:cell(?:ular)?[- ]?(?:site|tower)s?|towers?|csli|gps|geolocation|coverage\s+area"
+    r"|sectors?(?=\s+(?:\w+\s+)?(?:of|serv\w+)\b)"
+    r"|location\s+(?:data|records?|history|information|services)"
+    r"|(?:meters?|metres?|feet|foot|yards?|miles?|kilomet(?:er|re)s?|km|blocks?)\s+(?:of|from|away))\b",
+    re.I,
+)
+# Where something was, in any words: "at the bar", "from the parking lot", "near Dollar Saver".
+_AT = re.compile(
+    r"\b(?:(?P<near>near|inside|outside|behind|beside|across\s+from)|(?P<at>at)|from|in)\s+"
+    r"(?P<the>(?:the|an?|his|her|their)\s+)?(?P<what>[A-Za-z][\w'\u2019-]*(?:\s+[\w'\u2019-]+){0,2})",
+)
+_TO = re.compile(r"\bto\s+(?:his|her|their|an?|the)\s+([a-z]+(?:\s+[a-z]+){0,2})")
+_NOT_A_PLACE = _w(
+    "extraction extractions report reports evidence affidavit document sentence paragraph table "
+    "row data database backup roll list phone phones device devices number numbers account "
+    "accounts app application case bail paperwork custody contacts total least most once first "
+    "last end start same middle question response rate all each other"
+)
+# What a claim about the phone's records says a person, a phone or a record did.
+_RECORD_ACTS = _w(
+    "reading saying stating asking telling containing showing listing lasting using detailing "
+    "reflecting indicating including messaging texting calling replying responding answering "
+    "sending receiving writing posting recording logging covering spanning totaling totalling "
+    "beginning ending starting remaining involving bearing consisting describing naming "
+    "during morning evening following according outgoing incoming disappearing setting missing "
+    "existing matching corresponding exchanging nothing anything something everything "
+    "lasted ended started began remained contained covered listed showed indicated included "
+    "called texted messaged emailed phoned dialed replied responded answered wrote sent received "
+    "read said posted forwarded uploaded recorded logged stored saved used exchanged contacted "
+    "placed made spoke created deleted unsent sent edited reacted opened unlocked displayed "
+    "named dated timed totaled had was were did went connected"
+)
+_DOING = re.compile(
+    r"\b(?P<ing>[a-z]+ing)\b"
+    r"|\band\s+(?:then\s+|later\s+|also\s+)?(?P<past>[a-z]+ed|drove|took|left|came|got|ran|fled"
+    r"|bought|sold|gave|brought|stole|kept|hid|met|held|paid|threw|told|went|broke|saw|shot|fought)\b"
+)
+# What a message agreed to, asked for or was about is a reading of its words.
+_READING = re.compile(
+    r"\b(?:agree[ds]?|agreement|arrang(?:e|ed|es|ing|ement)|refus(?:ed|al)|meeting|meant|means"
+    r"|meaning|refer(?:s|red|ring)\s+to|coded|discuss(?:ed|ing)?(?!\s+(?:in|above|below)\b)"
+    r"|about\s+(?:the|his|her|their)\s+(?!(?:same|time|date|day|hour|end|start|beginning|middle)\b)"
+    r"|(?:messages?|texts?|calls?|conversations?|spoke|communicated)\s+(?:about|regarding|concerning))\b",
+    re.I,
+)
+# Told in the document's words, not the message's. Beside a quote these only introduce it
+# ('warned the DRIVER to "stay off the phone"').
+_RETOLD = re.compile(
+    r"\b(?:offer(?:s|ed)?|promis(?:e|ed)|threat(?:s|en|ened)?|warnings?|requests?|instructions?)\b"
+    r"|\b(?:asked|asks|told|tells|warned|warns|reported|said|says|let|instructed|informed|confirmed"
+    r"|claimed|admitted|urged|reminded|invited|texted|wrote|messaged|replied|answered)\b"
+    r"(?:\W+[\w'\u2019.@+-]+){0,8}?\W+that\b"
+    r"(?!\s+(?:same|night|evening|morning|afternoon|day|week|month|year|period|time|window|date)\b)"
+    r"|\b(?:asked|asks|told|tells|warned|warns|instructed|urged|reminded|invited)\b"
+    r"(?:\W+[\w'\u2019.@+-]+){0,8}?\W+to\s+(?-i:[a-z]+)\b",
+    re.I,
+)
+# ... unless the retelling runs on before the quoted words ('asked DIAZ to hold "the 6 pieces"')
+_RETOLD_THEN_QUOTE = re.compile(
+    r"\b(?:asked|asks|told|tells|warned|warns|instructed|urged|reminded|invited)\b"
+    r"[^\"\u201c\u201d]*?\bto\s+(?!the\b|an?\b|his\b|her\b)[a-z]+\b[^\"\u201c\u201d]*[\"\u201c]"
+)
+_WHO = re.compile(
+    r"\b(?:(?:is|was|are|were)\s+(?:also\s+)?saved|(?:is|was|are|were)\s+(?:the\s+)?(?:\w+\s+)?users?\s+of|used\s+by|belong(?:s|ed)?\s+to"
+    r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|known\s+as"
+    r"|the\s+(?:two\s+)?(?:man|men|woman|women)"
+    r"|brothers?|sisters?|mother|father|sons?|daughters?|wife|husband|girlfriend|boyfriend|fianc[eé]e?"
+    r"|cousins?|uncle|aunt|nephew|niece|roommate)\b"
+    r"|['’]s?\s+(?:[A-Za-z]+\s+){0,2}accounts?\b",
+    re.I,
+)
+_SENT_SOMEONE = re.compile(r"\bsent\s+(?:the\s+)?[A-Z][\w-]+\s+to\b")
+_ROLE = re.compile(
+    r"\b(?:direct(?:s|ed)|suppl(?:y|ies|ied)|supplier|order(?:s|ed)|recruited|worked\s+for"
+    r"|on\s+behalf\s+of|in\s+charge)\b",
+    re.I,
+)
+# Acts off the phone, what someone knew or saw, and what an officer did.
+_ACT = re.compile(
+    r"\bkept\s+watch\b|\bwatch(?:ed|ing)?\s+on\b|\b(?:knew|knows|believe[sd]?|aware|intend(?:s|ed)|wanted|read\s+(?:the|his|her|their|it)|saw"
+    r"|heard)\b|"
+    r"\b(?:paid|payments?|purchas(?:e|es|ed)|bought|sale|sold|deliver(?:y|ed)|stolen|stole|seized"
+    r"|seizure|arrest(?:ed)?|met|deleted\s+(?:the|his|her|their|all|any|every)\b)\b"
+    r"|\b(?:officers?|affiant|agents?|detectives?|deput(?:y|ies)|examiners?|investigators?|police)"
+    r"\s+(?:(?!that\b)\w+\s+)?(?:reviewed|viewed|watched|examined|opened|stopped|searched|extracted"
+    r"|interviewed|observed|compared|verified)\b",
+    re.I,
+)
+# An end of contact: that nothing more was sent is an absence. Lower case only: "the STOP" is a
+# label.
+_ENDED = re.compile(
+    r"\b(?:stop(?:s|ped|ping)?|ceas(?:e[sd]?|ing)|quit)\s+(?:in\s+|all\s+|any\s+)?(?:\w+\s+)?"
+    r"(?:messag|text|call|writ|contact|communicat|respond|reply|answer)\w*"
+)
+# What a person said, unless it is a record or a part of the document that says it.
+_SAYS = re.compile(
+    r"\b(?:according\s+to|per|as\s+(?:told|stated|said|described|reported)\s+(?:by|to))\b", re.I
+)
+_PAPERS = _w("report reports footnote table data extraction database list bill bills exhibit")
+_NUMBER_WORD = (
+    r"(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen"
+    r"|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|dozen)"
+)
+_COUNTED = re.compile(
+    rf"(?<![\w.:/+()-]){_NUMBER_WORD}(?![\w:/-]|\.\d)((?:\s+[\w'’-]+){{1,5}})", re.I
+)
+
+
+def _bare(text: str) -> str:
+    """The claim with its quoted words and the words of a phone's label ("the SALE PHONE") taken
+    out; a label in quote marks ("TARGET PHONE") stays."""
+
+    def label_or_gap(m: re.Match[str]) -> str:
+        return m.group(1) if guard._labels_only(m.group(1)) else " , "
+
+    out = guard._QUOTE.sub(label_or_gap, text)
+    return _PHONE_LABEL.sub("", _SINGLE_QUOTED.sub(label_or_gap, out))
+
+
+def defined_labels(paragraphs: Iterable[str]) -> frozenset[str]:
+    """The labels a document defines in its own words (`(the "SEARCH")`), line breaks folded."""
+    return frozenset(
+        " ".join((m.group(1) or m.group(2)).split()).rstrip(".,")
+        for text in paragraphs
+        for m in _DEFINED.finditer(text)
+    )
+
+
+def _dated_by_label(rest: str, labels: Set[str]) -> str | None:
+    """The words after "before", "the night of" and the like when they are a label of the
+    document, on its own or with one plain noun ("the BELMONT SITE theft")."""
+    for label in labels:
+        m = re.match(rf"\s+(?:the\s+)?{re.escape(label)}(?![\w'\u2019-])", rest)
+        if m is None:
+            continue
+        noun = _LABEL_NOUN.match(rest, m.end())
+        for x in filter(None, (m, noun)):
+            if _AFTER_LABEL.match(rest, x.end()):
+                return rest[: x.end()]
+    return None
+
+
+def _words(s: str) -> list[str]:
+    return [t.strip(".'’\"“”") for t in _TOKEN.findall(s)]
+
+
+def _names_a_record(words: list[str], among: frozenset[str] = _RECORDS) -> bool:
+    return any(w.casefold() in among for w in words)
+
+
+def _plain_noun(word: str) -> bool:
+    return word.isalpha() and word.islower() and word not in _CALENDAR | _RECORDS | _DETERMINERS
+
+
+def _outside_event(bare: str, labels: Set[str] | None = None, timing: bool = False) -> str | None:
+    """The words that date the claim by something other than a date, a time or a record ("before
+    the assault", "the night of the LOCKER BURGLARY"); None when every such phrase names one.
+    With `labels`, the ones the document defines date it too, and so does the extraction; for a
+    `timing` claim, never by a count of days."""
+    records = _RECORDS - _NOT_BESIDE_A_TIME | (_EXTRACTION if labels is not None else frozenset())
+    whole_days = timing and not guard._CLOCK.search(bare)  # beside a clock time it reads neither
+    for m in _WHEN.finditer(bare):
+        if labels and not m.group(0).isupper():  # never in a claim written all in capitals
+            if label := _dated_by_label(bare[m.end() :], labels):
+                if whole_days and (days := _WHOLE_DAY.search(bare[: m.end()])):
+                    return " ".join([*days.group(0).split(), *label.split()])
+                continue
+        named: list[str] = []
+        for t in _words(bare[m.end() :]):
+            low = t.casefold()
+            if not t or t in ",;:()\u2013\u2014" or low in _ENDS and named:
+                break
+            if low in _DETERMINERS and any(n.casefold() not in _BEFORE_NOUN for n in named):
+                break  # the claim's next part ("After the SEARCH the phone ...")
+            named.append(t)
+            if len(named) == 7:
+                break
+        content = [n for n in named if n.casefold() not in _BEFORE_NOUN]
+        if not content or re.search(r"\d", content[0]):
+            continue
+        if content[0].casefold() in _CALENDAR and not (  # "the November burglary"
+            content[0][0].isupper() and len(content) > 1 and _plain_noun(content[1])
+        ):
+            continue
+        if _names_a_record(content, records) or content[0].startswith("@"):
+            continue
+        return " ".join([*m.group(0).split(), *named])
+    return None
+
+
+def is_paper(source: str) -> bool:
+    """The source named is a record or a part of the document, not a person."""
+    return _names_a_record(_words(source), _RECORDS | _PAPERS)
+
+
+def _person_says(bare: str) -> str | None:
+    for m in _SAYS.finditer(bare):
+        source = re.split(r"[,;:(]", bare[m.end() :], maxsplit=1)[0].split()[:8]
+        if not is_paper(" ".join(source)):
+            return " ".join([*m.group(0).split(), *source[:4]])
+    return None
+
+
+def _somewhere(bare: str) -> str | None:
+    """The words that say where something was, in the world and not in the records."""
+    for m in _AT.finditer(bare):
+        what = m.group("what").split()
+        first = what[0]
+        if any(
+            w.casefold() in among for w in what for among in (_RECORDS, _NOT_A_PLACE, _CALENDAR)
+        ):
+            continue
+        if any(ch.isupper() for ch in first) and not (m.group("near") or m.group("at")):
+            continue  # "from REYES", "in Signal": who or which app, never told from a place
+        if first.islower() and not (m.group("the") or m.group("near")):
+            continue
+        if m.group("at") and not m.group("the") and guard._labels_only(first):
+            continue
+        return " ".join(m.group(0).split())
+    return None
+
+
+def _to_someone(bare: str) -> str | None:
+    """A party named only by who they are ("to his parole officer"): no record says that."""
+    for m in _TO.finditer(bare):
+        if not any(w in among for w in m.group(1).split() for among in (_RECORDS, _NOT_A_PLACE)):
+            return " ".join(m.group(0).split())
+    return None
+
+
+def _done(bare: str) -> str | None:
+    """An act no phone records, beside the record the claim is about ("and picked up the bag",
+    "confirming the deal")."""
+    for m in _DOING.finditer(bare):
+        if (m.group("ing") or m.group("past")) not in _RECORD_ACTS:
+            return " ".join([*m.group(0).split(), *bare[m.end() :].split()[:2]]).strip(" ,.;:")
+    return None
+
+
+def _counts_something_else(bare: str) -> str | None:
+    """What a count claim counts when none of its numbers counts records ("nine wristwatches")."""
+    plain = guard._CLOCK.sub(" , ", guard._DATE.sub(" , ", bare))
+    plain = re.sub(
+        r"\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{4})?",
+        " , ",
+        plain,
+        flags=re.I,
+    )
+    among = _RECORDS | _PHONES if _names_a_record(_words(bare), _EXTRACTION) else _RECORDS
+    seen = None
+    for m in _COUNTED.finditer(plain):
+        if _names_a_record(m.group(1).split(), among):
+            return None
+        seen = seen or " ".join(m.group(0).split()[:3])
+    return seen
+
+
+def rests_outside(
+    text: str, claim_type: ClaimType | str, labels: Set[str] = frozenset()
+) -> tuple[ClaimType, str] | None:
+    """The type a proposed claim gets instead of the model's, and the claim's own words that say
+    something the phone's records do not hold; None when the model's type stays. Only ever for a
+    communication, timing or count claim, and only ever to another type. `labels` are the ones the
+    whole document defines (`defined_labels`)."""
+    kind = ClaimType(claim_type)
+    if kind not in CODE_SUPPORT_TYPES:
+        return None
+    bare = _bare(text)
+    quoted = guard._quote(text) or any(
+        not guard._labels_only(m.group(1)) for m in _SINGLE_QUOTED.finditer(text)
+    )
+
+    def said(m: re.Match[str]) -> str:
+        return " ".join(re.sub(r"^['\u2019]s?\s", "", m.group(0)).split())
+
+    if m := _ROLE.search(bare):
+        return ClaimType.ROLE, said(m)
+    if (m := _SENT_SOMEONE.search(text)) and not _names_a_record(m.group(0).split()[1:]):
+        return ClaimType.ROLE, said(m)
+    if m := _READING.search(bare) or (None if quoted else _RETOLD.search(bare)):
+        return ClaimType.CONTENT_MEANING, said(m)
+    if m := _RETOLD_THEN_QUOTE.search(text):
+        return ClaimType.CONTENT_MEANING, " ".join(m.group(0)[:-1].split())
+    if m := _WHO.search(bare):
+        return ClaimType.IDENTITY, said(m)
+    if words := _to_someone(bare):
+        return ClaimType.IDENTITY, words
+    if m := _PLACE.search(bare) or _ACT.search(bare):
+        return ClaimType.EVENT, said(m)
+    if m := _ENDED.search(bare):
+        return ClaimType.ABSENCE, said(m)
+    if words := (
+        _outside_event(bare, labels, kind is ClaimType.TIMING)
+        or _person_says(bare)
+        or _somewhere(bare)
+        or _done(bare)
+    ):
+        return ClaimType.EVENT, words
+    if kind is ClaimType.COUNT and (words := _counts_something_else(bare)):
+        return ClaimType.EVENT, words
+    for label in labels:  # "the SEARCH" is the document's event, never a search on the phone
+        bare = re.sub(rf"\b{re.escape(label)}\b", " , ", bare)
+    if not (
+        quoted or _names_a_record(_words(bare), _RECORDS | _EXTRACTION) or _SPOKEN.search(bare)
+    ):
+        return ClaimType.EVENT, " ".join(text.split()[:6])
+    return None

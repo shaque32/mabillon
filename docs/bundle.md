@@ -163,8 +163,9 @@ something could not be checked, and 1 when anything failed:
    evidence item, by the expert and at the time its `evidence.decide` entry names. Each audited
    claim, audited or not, is the one the latest entry recording it logged (`pipeline.claim`,
    the proposer's `claims.proposed`, the expert's `claim.add`), or what the expert's logged
-   changes since (`claim.status`, which records the text it replaced) made of it; no claim the
-   log names is missing.
+   changes since (`claim.status`, which records the text it replaced; `claim.type`, which sets a
+   type code changed back to the proposing model's, once) made of it; no claim the log names is
+   missing.
 9. **Model calls.** Each claim's stored model calls (every column, and the model run each
    names) match the digest its log entry recorded, a left-out call by its listed hash; each
    hosted answer the bundle holds that a digest names matches a `cloud.received` hash.

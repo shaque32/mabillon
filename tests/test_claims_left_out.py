@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 
 from core.claims import extract
-from core.claims.left_out import left_out, unwritten_names
+from core.claims.left_out import Retyped, left_out, retyped, unwritten_names, waits_alone, why_alone
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import ClaimStatus, ClaimType
 from core.llm.runtime import FakeModel
@@ -241,6 +241,39 @@ def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_p
             {"paragraphs": ["para:gd1:1"], "drops": []},
         )
     assert left_out(conn).dropped == ()
+
+
+def test_why_a_claim_waits_reads_its_paragraph_and_the_models_own_answer(tmp_path):
+    conn, ex = _case(
+        tmp_path,
+        [
+            _claim(QUOTE, "PETROV wrote to @northstar"),
+            _claim("PETROV or REYES wrote again.", "Neither of them wrote again.", "event"),
+            _claim("PETROV called REYES that night.", "REYES called PETROV at 9:05 p.m."),
+        ],
+        [],
+    )
+    quote, again, night = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+
+    def why(c):
+        return why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+
+    assert not why(quote)
+    assert not waits_alone(conn, quote.paragraph_id, quote.text, quote.claim_type)
+    assert [x.words for x in why(again).limits] == ["Neither of"]
+    assert why(night).unclear
+    assert why(night).points == ("that night",)
+
+
+def test_a_claim_whose_type_code_changed_still_names_its_record(tmp_path):
+    """The safe type asks for less than a communication claim must give, so the model's own type
+    is the one read: a changed type never lets a claim past "Accept all"."""
+    text = "On March 12, 2026, REYES called PETROV before the raid."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV at 9:05 p.m.")], [])
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.claim_type is ClaimType.EVENT
+    assert retyped(conn) == {c.id: Retyped("communication", "event", "before the raid")}
+    assert why_alone(conn, c.paragraph_id, c.text, c.claim_type).unclear
 
 
 # ---------------------------------------------------------------- half sentences not sent

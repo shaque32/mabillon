@@ -83,14 +83,31 @@ unencrypted-backup warning stay on the closed rows.
    of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
-   up or down: the audit runs them in that order. A proposal that writes a name or number its
-   paragraph does not is marked with it, and "Accept all" leaves it to be decided on its own. "Not
-   covered", folded under the claims, names each paragraph where the checks left a proposal out,
-   each paragraph that was not read, each sentence no proposed claim came from, and each sentence
-   whose claims leave part of it out, with that part. The audit
-   cannot start while a proposal is undecided. After a finished audit with nothing left to decide, the claims table folds under
-   one line ("23 claims: reword, reorder or remove one"); a change made inside it brings the
-   page back with the table open (`/setup?claims=1`).
+   up or down: the audit runs them in that order. "Accept all" leaves three kinds of proposal
+   to be decided one by one, each with its paragraph open and a line saying why (a short list
+   when there are several reasons):
+   - it does not say on its own which message, call or other record it means: it points to
+     something it does not hold ("the message described in paragraph 4", "later that night"), or
+     it gives no quote, file name, or date with a time, number or account;
+   - it leaves out a limit its paragraph gives ("about", "at least", "only", "not", "none of",
+     "during the review period"), or says "not", "only", "at least", "exactly" or "at most" where
+     its paragraph does not;
+   - it writes a name, number, date or time its paragraph does not.
+
+   These marks are reading aids, not findings: the claim may be right, and a claim with no mark can
+   still be wrong. When a claim typed as a communication, timing or count rests on something the
+   phone's records cannot settle ("before the raid", "at the shop", who a person is), code lists it
+   under a type that the records alone can never support, and the row names the model's type and the
+   words behind the change. A time counted from an event the document names as a label (`the
+   "SEARCH"`) keeps the claim's type: the audit leaves that event to a person. "List it as timing
+   again" on the row sets the model's type back in one step, logged under the expert's name
+   (`claim.type`); it is refused while an audit runs, and after an audit the page asks for a new
+   one. The claim's own words are never changed. "Not covered", folded under the claims, names each
+   paragraph where the checks left a proposal out, each paragraph that was not read, each sentence
+   no proposed claim came from, and each sentence whose claims leave part of it out, with that part.
+   The audit cannot start while a proposal is undecided. After a finished audit with nothing left to
+   decide, the claims table folds under one line ("23 claims: reword, reorder or remove one"); a
+   change made inside it brings the page back with the table open (`/setup?claims=1`).
 3. **Who used each phone.** Stipulate each device's user before the audit, so the sender checks
    decide instead of coming back inconclusive. The expert may go on without one, after ticking
    that they accept inconclusive sender checks.

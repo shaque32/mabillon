@@ -501,6 +501,47 @@ def set_claim_status(
         )
 
 
+def set_type_back(
+    conn: sqlite3.Connection, claim_id: str, actor: str, clock: Clock | None = None
+) -> ClaimType:
+    """Give a claim whose type code changed (core/claims/safe_type.py) the type the model gave it
+    again, and nothing else: no other claim, no other type, never the claim's words. The rules
+    may then let checks alone support it, so it is the expert's own logged decision. Returns the
+    type."""
+    from core.claims.left_out import retyped
+    from core.claims.safe_type import TYPE_BACK_ACTION
+
+    _expert(actor)
+    row = conn.execute("SELECT claim_type, status FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if row is None:
+        raise ReviewError(f"no claim {claim_id}")
+    if row[1] == ClaimStatus.REMOVED.value:
+        raise ReviewError("this claim was removed")
+    moved = retyped(conn).get(claim_id)
+    if moved is None:
+        raise ReviewError("code did not change this claim's type, so there is nothing to set back")
+    if moved.back_by or row[0] != moved.code:
+        raise ReviewError(f"this claim's type is already {row[0].replace('_', ' ')}")
+    if conn.execute("SELECT 1 FROM pipeline_runs WHERE status = 'running' LIMIT 1").fetchone():
+        raise ReviewError("the audit is running; set the type back when it ends")
+    back = ClaimType(moved.model)
+    with conn:
+        conn.execute("UPDATE claims SET claim_type = ? WHERE id = ?", (back.value, claim_id))
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            TYPE_BACK_ACTION,
+            {
+                "claim_id": claim_id,
+                "claim_type": back.value,
+                "was": moved.code,
+                "words": moved.words,
+            },
+        )
+    return back
+
+
 # ---------------------------------------------------------------- identity
 
 
