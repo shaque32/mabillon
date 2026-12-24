@@ -52,7 +52,8 @@ the document or the case data. It fails closed at every step:
   calls only. A call on no named app (a native phone call) or on two is left as it was.
 - A call's stated length ("about two minutes", "a minute and a half", "more than two
   minutes") is turned into seconds by code, with any bound the claim writes right before it
-  (`duration_range`).
+  (`duration_range`). "Just over" and "nearly" stay near the number, and only an
+  examiner can judge them.
 - A count's number must appear in the claim, in figures or words ("thirteen"), and its
   comparison ("at least", "at most", exactly) is read from the claim's words by code, not
   taken from the model. The count check
@@ -292,7 +293,12 @@ MAX_PROPOSALS = 8
 #  27: a claim that writes a date with the wrong weekday ("Tuesday, April 24, 2023", a Monday)
 #      gets a core `claim_date` row naming those words, which the calendar check reads (rule 1c,
 #      rules 0.9.0, Arsh, 2026-12-24). A range on that date is still refused.
-FILLER_VERSION = "27"
+#  28: a word near a stated call length has a far end on its own side (`duration_range`).
+#      "Just over a minute" was 61 seconds to a day, so a call of 30 minutes passed, and "just
+#      under ten minutes" passed a call of one second. "Nearly" and "almost" are below the
+#      number, no longer 25% either side of it, and each such word, "well over" and the like
+#      included, keeps a core event for the examiner (validation overseer, 2026-12-24).
+FILLER_VERSION = "28"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4305,18 +4311,47 @@ _NUMBER_WORDS = {
     )
 } | {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 _UNITS = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
-_ABOUT = ("about", "approximately", "around", "roughly", "nearly", "almost", "some")
+_ABOUT = ("about", "approximately", "around", "roughly", "some", "close to", "near")
+_ABOVE = ("over", "more than", "longer than", "above", "upwards of", "upward of", "in excess of",
+          "exceeding")  # fmt: skip
+_BELOW = ("under", "less than", "shorter than", "below")
+# Words before a bound that put the length near the number ("just over", "a bit less than") or
+# far from it ("well over"). A near one has a far end; a far one is read as the plain bound.
+# Neither passes a claim on its own: code cannot judge the word, so it stays for the examiner
+# (`_judged_leads`).
+_NEAR_WORDS = ("just", "only just", "a little", "little", "a bit", "slightly", "barely",
+               "marginally", "a touch", "a hair")  # fmt: skip
+_FAR_WORDS = ("well", "far", "much", "way", "considerably", "significantly", "substantially")
 # What a word before a stated call length makes of it. A bound reads as an open range, up to
 # LONGEST_CALL_S above or from 1 second below (a call that lasted 0 seconds never connected).
 _LENGTH_LEADS = {
     **dict.fromkeys(_ABOUT, "about"),
-    **dict.fromkeys(("more than", "over", "longer than", "just over", "a little over",
-                     "a little more than", "slightly more than", "well over"), "over"),
+    **dict.fromkeys((*_ABOVE, *(f"{w} {b}" for w in _FAR_WORDS for b in _ABOVE)), "over"),
+    **dict.fromkeys((*_BELOW, *(f"{w} {b}" for w in _FAR_WORDS for b in _BELOW)), "under"),
+    **dict.fromkeys((f"{w} {b}" for w in _NEAR_WORDS for b in _ABOVE), "just over"),
+    **dict.fromkeys((f"{w} {b}" for w in _NEAR_WORDS for b in _BELOW), "just under"),
+    **dict.fromkeys(
+        (
+            "nearly",
+            "almost",
+            "not quite",
+            "shy of",
+            "short of",
+            "just shy of",
+            "just short of",
+            "a little shy of",
+            "a little short of",
+        ),
+        "just under",
+    ),
     **dict.fromkeys(("at least", "no less than", "no shorter than"), "at least"),
-    **dict.fromkeys(("less than", "under", "shorter than", "just under", "a little under",
-                     "a little less than", "slightly less than", "well under"), "under"),
     **dict.fromkeys(("at most", "no more than", "no longer than", "up to"), "at most"),
-}  # fmt: skip
+}
+_JUDGED_LEADS = (
+    frozenset(_LENGTH_LEADS)
+    - {*_ABOUT, *_ABOVE, *_BELOW}
+    - {w for w, kind in _LENGTH_LEADS.items() if kind in ("at least", "at most")}
+)
 LONGEST_CALL_S = 86_400  # the open end of "more than" and "at least": one day
 _LEAD_ALT = "|".join(w.replace(" ", r"\s+") for w in sorted(_LENGTH_LEADS, key=len, reverse=True))
 _LENGTH_LEAD_RE = re.compile(rf"^(?P<lead>{_LEAD_ALT})\s+(?P<rest>.+)$", re.IGNORECASE)
@@ -4347,6 +4382,18 @@ _CALL_NOUN_BEFORE_RE = re.compile(
 _LENGTH_GOES_ON_RE = re.compile(
     rf"^\s*,?\s*(?:and\s+)?(?:a\s+half\b|(?:\d+|(?:{_NUMBER_WORD})(?:[-\s](?:{_NUMBER_WORD}))?)"
     rf"\s+{_UNIT}(?!\w))",
+    re.IGNORECASE,
+)
+# "between one and two minutes", "two to three minutes", "one or two minutes": one end of a range
+_RANGE_BEFORE_RE = re.compile(
+    rf"(?<![\w-])(?:\d+|an?|{_NUMBER_WORD})\s*(?:to|or|and|through|[-\u2013\u2014])\s*$|"
+    r"\bbetween\s+$",
+    re.IGNORECASE,
+)
+# a word no closed list reads as a bound: read without it, the length would be exact
+_HEDGE_BEFORE_RE = re.compile(
+    rf"\b(?:barely|hardly|scarcely|virtually|practically|maybe|perhaps|possibly|probably|beyond|"
+    rf"past|within|inside|(?:{_LEAD_ALT})\s+(?:exactly|precisely|a\s+full))\s+$",
     re.IGNORECASE,
 )
 _LENGTH_GOES_BEFORE_RE = re.compile(rf"(?<!\w){_UNIT}\s*,?\s*(?:and\s+)?$", re.IGNORECASE)
@@ -4420,6 +4467,18 @@ def _length(words: str) -> tuple[int, int]:
     raise Reject(f"cannot read the duration {words!r}")
 
 
+def _judged_leads(text: str, spans: Iterable[tuple[int, int]]) -> list[str]:
+    """The words right before a tested length that only an examiner can judge: "just over",
+    "nearly", "well under"."""
+    out = []
+    for start, _ in spans:
+        m = _LEAD_BEFORE_RE.search(text[:start])
+        lead = " ".join(m.group("lead").lower().split()) if m else ""
+        if lead in _JUDGED_LEADS and lead not in out:
+            out.append(lead)
+    return out
+
+
 def _plain_apostrophes(words: str) -> str:
     return words.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
 
@@ -4430,9 +4489,17 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
       90 to 119; "two minutes and 30 seconds" is 150.
     - "about two minutes" (or "approximately", "around", ...) is 90 to 150 (25% either side).
+    - A word near the number has a far end on its own side (25%) and a small allowance on the
+      number's other side (5%, at least 5 seconds), since a call outside the range contradicts
+      the claim: "just over ten minutes" (or "a little more than", "slightly over", ...) is 570
+      to 750 seconds, "just under ten minutes" (or "nearly", "almost", ...) 450 to 630. Above a
+      length in minutes the far end is never before the end of the minute stated: "just over a
+      minute" is 55 to 119, since "a minute" is 60 to 119. Whether a call that fits is "just"
+      over is for the examiner: the word keeps a core event (`_judged_leads`).
     - A bound is an open range: "more than a minute and a half" is 91 seconds to a day,
       "at least two minutes" 120 to a day, "under two minutes" 1 to 119, "at most two minutes"
-      1 to 120.
+      1 to 120. "Well over" and "well under" read as the plain bound: a call on the wrong side
+      of it is not the claim's, and one just past it is for the examiner.
     - The claim's own words before the length count, whole: in "lasting more than two
       minutes", the words "two minutes" are read as "more than two minutes", and in "no more
       than two minutes" the words "more than two minutes" are read as "no more than".
@@ -4461,6 +4528,12 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
             before = _LEAD_BEFORE_RE.search(head)
             if before is not None:
                 head = head[: before.start()]
+                if _LEAD_BEFORE_RE.search(head):  # "at least just over", "almost exactly"
+                    raise Reject(f"the claim writes two bounds before the duration {as_written!r}")
+            elif _HEDGE_BEFORE_RE.search(head):
+                raise Reject(f"code does not read the word before the duration {as_written!r}")
+            if _RANGE_BEFORE_RE.search(head):
+                raise Reject(f"the duration {as_written!r} is one end of a range in the claim")
             if _NEGATED_RE.search(head):
                 raise Reject(
                     f"the claim writes 'not' or 'never' before the duration {as_written!r}"
@@ -4478,17 +4551,26 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
             lead = leads.pop()
     v, step = _length(rest)
     kind = _LENGTH_LEADS[" ".join(lead.lower().split())] if lead else None
+    none = Reject(f"the duration {as_written!r} is not a call length")
     if v < 1 or v > LONGEST_CALL_S:
-        raise Reject(f"the duration {as_written!r} is not a call length")
+        raise none
+    if kind in ("over", "just over") and v == LONGEST_CALL_S:
+        raise none
+    if kind in ("under", "just under") and v < 2:
+        raise none
     if kind == "about":
         return round(v * 0.75), round(v * 1.25)
+    slack = max(5, round(v * 0.05))
+    if kind == "just over":
+        far = max(v + 1, round(v * 1.25), v + min(step, 60) - 1)
+        return max(1, v - slack), min(far, LONGEST_CALL_S)
+    if kind == "just under":
+        return min(round(v * 0.75), v - 1), min(v + slack, LONGEST_CALL_S)
     if kind == "over":
         return v + 1, LONGEST_CALL_S
     if kind == "at least":
         return v, LONGEST_CALL_S
     if kind == "under":
-        if v < 2:
-            raise Reject(f"the duration {as_written!r} is not a call length")
         return 1, v - 1
     if kind == "at most":
         return 1, v
@@ -6783,6 +6865,7 @@ class LocalAssumptionFiller:
                 for st, _ in spans
                 if (m := _FOR_BEFORE_LENGTH_RE.search(bare[:st])) is not None
             ]
+            untested += _judged_leads(bare, spans)
             extra += [w for w in untested if w not in extra]
         elif "length" in tests:
             # no tested length given (direct callers only; the filler always gives them): every

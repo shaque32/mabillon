@@ -1343,11 +1343,88 @@ def test_the_claims_whole_lead_counts_when_the_models_words_carry_part_of_it():
     no_more, no_less = "a call of no more than two minutes", "a call of no less than two minutes"
     assert duration_range("more than two minutes", no_more) == (1, 120)
     assert duration_range("less than two minutes", no_less) == (120, 86400)
-    assert duration_range("over two minutes", "a call of just over two minutes") == (121, 86400)
+    # "just over" is near the number, so it has a far end; the whole lead decides (filler 27)
+    assert duration_range("over two minutes", "a call of just over two minutes") == (114, 179)
     assert duration_range("more than two minutes", "a call of more than two minutes") == (
         121,
         86400,
     )
+
+
+_NEAR = ["just", "only just", "a little", "little", "a bit", "slightly", "barely", "marginally",
+         "a touch", "a hair"]  # fmt: skip
+_FAR = ["well", "far", "much", "way", "considerably", "significantly", "substantially"]
+_ABOVE = ["over", "more than", "longer than", "above"]
+_BELOW = ["under", "less than", "shorter than", "below"]
+
+
+def _near(lead_is_above: bool, n: int, minutes: bool) -> tuple[int, int]:
+    """The range a word near the number gives, worked out apart from the code: 25% on its own
+    side (above a length in minutes, at least the minute stated) and 5%, at least 5 seconds, on
+    the other side of the number."""
+    slack = max(5, round(n * 0.05))
+    if lead_is_above:
+        far = max(round(n * 1.25), n + 59 if minutes else 0, n + 1)
+        return max(1, n - slack), far
+    return min(round(n * 0.75), n - 1), n + slack
+
+
+@pytest.mark.parametrize("model", ["whole", "bound", "length"])
+def test_a_lead_near_the_number_has_a_far_end_on_its_own_side(model):
+    """ "Spoke for just over a minute" was read as 61 seconds to a day, so a call of 30 minutes
+    passed; "just under ten minutes" was passed by a call of one second."""
+    from core.audit.assumption_filler import duration_range
+
+    def read(near: str, side: str, length: str) -> tuple[int, int]:
+        lead = f"{near} {side}"
+        words = {"whole": f"{lead} {length}", "bound": f"{side} {length}", "length": length}
+        return duration_range(words[model], f"PETROV called REYES and spoke for {lead} {length}.")
+
+    lengths = [("one minute", 60, True), ("two minutes", 120, True), ("ten minutes", 600, True),
+               ("30 seconds", 30, False), ("one hour", 3600, True)]  # fmt: skip
+    for near in _NEAR:
+        for length, n, minutes in lengths:
+            for side in _ABOVE:
+                assert read(near, side, length) == _near(True, n, minutes), (near, side, length)
+            for side in _BELOW:
+                assert read(near, side, length) == _near(False, n, minutes), (near, side, length)
+    assert _near(True, 60, True) == (55, 119) and _near(True, 600, True) == (570, 750)
+    assert _near(False, 120, True) == (90, 126) and _near(False, 600, True) == (450, 630)
+
+
+@pytest.mark.parametrize("lead", ["nearly", "almost", "just shy of", "just short of"])
+def test_nearly_and_almost_are_below_the_number(lead):
+    from core.audit.assumption_filler import duration_range
+
+    # read as "about" before: a call of 2 minutes 30 seconds passed "almost two minutes"
+    assert duration_range(f"{lead} two minutes") == (90, 126)
+    assert duration_range("two minutes", f"a call of {lead} two minutes") == (90, 126)
+
+
+def test_a_lead_far_from_the_number_stays_open():
+    from core.audit.assumption_filler import duration_range
+
+    for far in _FAR:
+        for side in _ABOVE:
+            assert duration_range(f"{far} {side} two minutes") == (121, 86400), (far, side)
+        for side in _BELOW:
+            assert duration_range(f"{far} {side} two minutes") == (1, 119), (far, side)
+
+
+def test_the_shortest_near_lengths_are_real_ranges():
+    from core.audit.assumption_filler import duration_range
+
+    for n in range(1, 200):
+        lo, hi = duration_range(f"just over {n} seconds")
+        assert 1 <= lo <= n < hi
+        if n > 1:
+            lo, hi = duration_range(f"just under {n} seconds")
+            assert 1 <= lo < n < hi
+    with pytest.raises(Reject):
+        duration_range("just under one second")
+    assert duration_range("just under 24 hours")[1] == 86400
+    with pytest.raises(Reject):  # no call this check reads is longer than a day
+        duration_range("just over 24 hours")
 
 
 @pytest.mark.parametrize(
@@ -5718,3 +5795,31 @@ def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, tex
 def test_a_direction_free_call_claim_reads_whole_on_a_call_row(conn, text):
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     assert filler.unread_words(text, (), {"call"}) == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["at least just over", "at least a little over", "no more than just over", "up to just under",
+     "at least about", "almost exactly", "about exactly", "barely", "within", "between one and",
+     "just over two to", "one or", "1 -"],
+)  # fmt: skip
+def test_a_length_with_words_no_list_reads_whole_is_refused(words):
+    """Read from the nearest word alone, "at least just over two minutes" failed a call of 400 s."""
+    from core.audit.assumption_filler import duration_range
+
+    with pytest.raises(Reject):
+        duration_range("three minutes", f"The call lasted {words} three minutes.")
+
+
+@pytest.mark.parametrize(
+    ("words", "same"),
+    [("upwards of", "over"), ("in excess of", "over"), ("close to", "about"),
+     ("shy of", "just under"), ("not quite", "nearly"), ("exactly", ""), ("a full", "")],
+)  # fmt: skip
+def test_more_words_for_a_bound_read_as_the_plain_one(words, same):
+    from core.audit.assumption_filler import duration_range
+
+    got, want = (
+        duration_range("two minutes", f"The call lasted {w} two minutes.") for w in (words, same)
+    )
+    assert got == want
