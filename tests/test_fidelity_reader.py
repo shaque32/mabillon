@@ -102,6 +102,21 @@ def test_an_error_planted_anywhere_is_a_new_fault(case, reader, kind):
         assert tried
 
 
+@pytest.mark.parametrize("name", ["claim_C05.html", "report.html"])
+def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
+    """In the report too, where no other page is read yet to hold the lead against."""
+
+    def said(*rows: str) -> bool:
+        listed = "".join(f"<li>{x}</li>" for x in rows)
+        lead = f"<div class='alt' data-kind='clock'><ul>{listed}</ul></div>"
+        return any(
+            should == "each record of a lead once" for _, _, should in _faults(reader, name, lead)
+        )
+
+    assert said("item1 Call[1]", "item1 Call[2]", "item1 Call[1]")
+    assert not said("item1 Call[1]", "item1 Call[2]")
+
+
 @pytest.mark.parametrize("name", [f"{x}.html" for x in tc.SCREENS])
 def test_an_empty_page_is_missing_what_it_must_say(reader, name):
     for page in ("", "<!doctype html><html><body></body></html>"):

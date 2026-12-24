@@ -401,6 +401,9 @@ def _lead_block(r: PageReader, n: Node) -> object:
     for x in LEADS.get(kind, ()):
         if x not in said:
             r.fault("missing text", n, "", x)
+    rows = [r.said(x) for x in n.find("li")]
+    if again := next((x for x in rows if rows.count(x) > 1), None):
+        r.fault("wrong text", n, again, "each record of a lead once")
     c = r.claim_at(n)
     if c is not None:  # a report has no links
         r.leads[r.kind].setdefault(c.id, []).append(said.replace(LINK, ""))
