@@ -1,4 +1,3 @@
-import random
 from pathlib import Path
 
 import pytest
@@ -8,8 +7,6 @@ from core.claims.extract import (
     CLAIMS_SCHEMA,
     LocalClaimExtractor,
     names_not_in,
-    quotes_in,
-    settle_quote_ends,
 )
 from core.contracts import ClaimExtractor, ClaimStatus, ClaimType, GovDocParagraph
 from tests.fake_model import FakeModel
@@ -508,137 +505,63 @@ def test_a_footnote_mark_after_a_name_does_not_hide_the_name():
     assert names_not_in(kept, para.text) == []
 
 
-QUOTED = NAMED.model_copy(
-    update={
-        "text": '7. PETROV wrote as "lena.ost," then "not home rn" and "are you home?" and "ok..."'
-        " and \"it's 1,000. bring it\" to REYES. He wrote 'pay me by friday,' too."
-    }
+QUOTED = (
+    'wrote as "lena.ost," then "not home rn" and "are you home?" and "ok..." and "it\'s 1,000. '
+    "bring it\" to REYES. He wrote 'pay me by friday,' too"
 )
 
 
 @pytest.mark.parametrize(
-    ("said", "stored"),
+    ("wrote", "said"),
     [
-        ('PETROV used "lena.ost."', 'PETROV used "lena.ost".'),
-        ('PETROV wrote "not home rn," to REYES.', 'PETROV wrote "not home rn", to REYES.'),
-        ('PETROV wrote "not home rn." to REYES.', 'PETROV wrote "not home rn" to REYES.'),
-        ('PETROV wrote "not home rn.".', 'PETROV wrote "not home rn".'),
-        ("PETROV wrote “not home rn.”", "PETROV wrote “not home rn”."),
-        ("PETROV wrote 'pay me by friday.'", "PETROV wrote 'pay me by friday'."),
+        # a mark inside the quote that the document does not have there
+        (QUOTED, 'PETROV used "lena.ost."'),
+        (QUOTED, 'PETROV wrote "not home rn."'),
+        (QUOTED, 'PETROV wrote "not home rn?"'),
+        (QUOTED, 'PETROV wrote "are you home."'),
+        (QUOTED, 'PETROV wrote "ok,"'),
+        (QUOTED, 'PETROV wrote "not home, rn."'),
+        (QUOTED, 'PETROV wrote "it\'s 1."'),
+        (QUOTED, "PETROV wrote 'pay me by friday.'"),
+        # a quote cut short, which can lose the message's "not" (Claude duet reviews of #379)
+        (QUOTED, 'PETROV wrote "not home."'),
+        (QUOTED, 'PETROV wrote "are you."'),
+        (QUOTED, 'PETROV wrote "not."'),
+        ('wrote "I did not take it" to REYES', 'PETROV wrote "I did."'),
+        ('wrote "I did, not that it matters" to REYES', 'PETROV wrote "I did."'),
+        # cut inside a quotation of its own
+        (
+            "wrote \"she said 'I took it' but that was a lie\" to REYES",
+            'PETROV wrote "she said \'I took it."',
+        ),
+        (
+            'wrote "she said ‘I took it’ but that was a lie" to REYES',
+            'PETROV wrote "she said ‘I took it."',
+        ),
+        ("wrote \"I said 'yes' never\" to REYES", 'PETROV wrote "I said \'yes."'),
+        # the first part of an interrupted message
+        ('wrote "I will," he added, "never pay you"', 'PETROV wrote "I will."'),
+        ('wrote "I did," he added, "not take it"', 'PETROV wrote "I did."'),
+        ('wrote "I have it," he told REYES, "no longer"', 'PETROV wrote "I have it."'),
+        ('wrote "I have it," he told REYES, "but not for long"', 'PETROV wrote "I have it."'),
+        ("wrote “I will,” he added, “never pay you”", "PETROV wrote “I will.”"),
+        ("wrote 'I took it all,' he said, 'not really'", "PETROV wrote 'I took it all.'"),
+        # the same words, written by someone else
+        (
+            'wrote "I took it" to REYES. MORA wrote "I took it not" to REYES',
+            'MORA wrote "I took it."',
+        ),
     ],
 )
-def test_a_closing_stop_or_comma_moves_outside_the_quote(said, stored):
-    """The re-test dropped seven true claims a pass whose quote ended in the claim's own full
-    stop where the paragraph has a comma, or none. The stored quote is the document's words."""
-    ex, _ = extractor(_claims(said, span="PETROV wrote as"))
-    assert [c.text for c in ex.extract([QUOTED])] == [stored]
-    assert quotes_in(stored, QUOTED.text)
-
-
-@pytest.mark.parametrize(
-    "said",
-    [
-        'PETROV wrote "are you home."',  # the document asked
-        'PETROV wrote "not home rn?"',  # and here it did not
-        'PETROV wrote "not home rn!"',
-        'PETROV wrote "ok,"',  # the document trails off
-        'PETROV wrote "not home, rn."',  # a mark inside the quote
-        'PETROV wrote "not at home."',
-        'PETROV wrote "it\'s 1."',  # cut from 1,000
-        'PETROV wrote "not home rn.."',
-        'PETROV wrote "not home."',  # the document's quote goes on
-        'PETROV wrote "are you."',
-        'PETROV wrote "not."',
-        "PETROV wrote 'pay me by.'",
-        'PETROV wrote "it\'s 1,000,"',  # and past a mark of its own
-    ],
-)
-def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
-    ex, _ = extractor(_claims(said, span="PETROV wrote as"))
-    assert ex.extract([QUOTED]) == []
-    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
-    assert settle_quote_ends(said, QUOTED.text) == said
-
-
-@pytest.mark.parametrize(
-    ("wrote", "cut"),
-    [
-        ('"I did not take it"', "I did."),
-        ('"I did, not that it matters"', "I did."),
-        # an inner quote's closing mark is not the outer quote's end
-        ("\"she said 'I took it' but that was a lie\"", "she said 'I took it."),
-        ('"she said ‘I took it’ but that was a lie"', "she said ‘I took it."),
-        ("“she said ‘I took it,’ but that was a lie”", "she said ‘I took it."),
-        ("\"I said 'yes' never\"", "I said 'yes."),
-        ('“she said "I took it," but that was a lie”', 'she said "I took it.'),
-        # an apostrophe that could be a closing mark
-        ("'the boys' car is gone'", "the boys."),
-        ("'bout doin' it never", "bout doin."),
-        # the end of a quotation, not the whole of it
-        ('"never said I took it"', "I took it."),
-        # marks that do not pair up
-        ('"I took "it," never" he said', "I took."),
-        # the affidavit's own words, no quotation
-        ("that I did, not me", "I did."),
-    ],
-)
-def test_a_quote_cut_short_never_loses_the_documents_not(wrote, cut):
-    para = NAMED.model_copy(update={"text": f"7. PETROV wrote {wrote} to REYES."})
-    said = f'PETROV wrote "{cut}"'
-    assert settle_quote_ends(said, para.text) == said
+def test_a_quote_that_ends_in_a_mark_of_the_claims_own_drops_the_claim(wrote, said):
+    para = NAMED.model_copy(update={"text": f"7. PETROV {wrote}."})
     ex, _ = extractor(_claims(said, span="PETROV wrote"))
     assert ex.extract([para]) == []
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
 
 
-MARKS = "\"“”'‘’«».,;"
-
-
-def _bare(words: str) -> str:
-    return "".join(ch for ch in words if ch not in MARKS)
-
-
-def test_no_part_of_a_quotation_is_ever_settled():
-    """Whatever marks a message holds, only the whole of a quotation has its closing full stop
-    moved: cuts of 4,000 made messages with nested, unbalanced and apostrophe marks."""
-    rng = random.Random(379)  # noqa: S311
-    words = (
-        "I did not take it never said yes boys' doin' don't 'em 'bout ok, no. well; Ivan".split()
-    )
-    pairs = [('"', '"'), ("“", "”"), ("'", "'"), ("‘", "’"), ("«", "»")]
-    settled = 0
-    for _ in range(4_000):
-        said = [rng.choice(words) for _ in range(rng.randint(3, 8))]
-        quoted, spans = [], []
-        for _ in range(rng.randint(0, 2)):  # an inner quotation, some of them left open
-            opened, closed = rng.choice(pairs)
-            i = rng.randrange(len(said))
-            j = rng.randrange(i, len(said))
-            if any(i <= y and x <= j and not (i < x and y < j) for x, y in spans):
-                continue  # two that cross read as two others
-            spans.append((i, j))
-            said[i] = opened + said[i]
-            said[j] += rng.choice(["", ","]) + rng.choice([closed, closed, ""])
-            quoted.append(" ".join(said[i : j + 1]))
-        if not spans and rng.random() < 0.3:
-            said[rng.randrange(len(said))] = '5"'  # inches
-        opened, closed = rng.choice(pairs[:2])
-        end = rng.choice(["", ",", "."])
-        para = f"7. PETROV wrote {opened}{' '.join(said)}{end}{closed} to REYES."
-        quoted = {_bare(q) for q in [*quoted, " ".join(said)]}
-        for _ in range(10):
-            i = rng.randrange(len(said))
-            j = rng.randrange(i, len(said))
-            cut = " ".join(said[i : j + 1]).strip(MARKS)
-            if set(cut) & set('"“”'):
-                continue  # the claim would hold two quotations, each judged on its own
-            claim = f'PETROV wrote "{cut}."'
-            if settle_quote_ends(claim, para) != claim:
-                settled += 1
-                assert _bare(cut) in quoted, (para, claim)
-    assert settled > 300  # whole messages still are
-
-
-def test_a_quote_the_document_ends_the_same_way_is_left_alone():
+def test_a_quote_the_document_ends_the_same_way_is_kept():
+    para = NAMED.model_copy(update={"text": f"7. PETROV {QUOTED}."})
     said = 'PETROV wrote as "lena.ost," to REYES.'
-    assert settle_quote_ends(said, QUOTED.text) == said
+    ex, _ = extractor(_claims(said, span="PETROV wrote"))
+    assert [c.text for c in ex.extract([para])] == [said]
