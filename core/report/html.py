@@ -80,7 +80,7 @@ import html
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
@@ -89,7 +89,6 @@ from pathlib import Path
 from core import build, pipeline
 from core.audit import case_events, challenge, invariants, rules, testability
 from core.audit.assumption_filler import WIDER_APPS
-from core.audit.record_words import RecordWords
 from core.contracts import (
     AssumptionKind,
     EvidenceItem,
@@ -112,8 +111,8 @@ from core.report import restore as restore_html
 from core.report import selection as selection_html
 from core.report import timeline as timeline_html
 from core.report import why
-from core.report.fmt import e, q, said
-from core.report.own_names import OwnNames
+from core.report.fmt import e, q, said, typed
+from core.report.record_names import Labels, RecordNames
 from core.review import account_names, activity, audit_log, device_names
 from core.review.status import (
     AWAITING_EXPERT,
@@ -268,9 +267,9 @@ from core.zones import given_zones
 #   exchange by the words and the time, not the words alone.
 # 0.46.0: a claim whose section would hold one of the four words Mabillon never prints, in
 #   Mabillon's own words, is named as not shown and the rest of the report is written; before,
-#   it stopped the whole report. A record's own words never count (core/audit/record_words.py),
-#   and an account, a contact or another name that holds one of them ("Deleted Account", as
-#   Telegram names a closed one) is printed in quotation marks (core/report/own_names.py).
+#   it stopped the whole report. A record's name that holds one of them ("Deleted Account", as
+#   Telegram names a closed one) stands only in cited spans, cells and rows; a sentence says
+#   "[account name 1]", and the name is listed under the claim (core/report/record_names.py).
 REPORT_VERSION = "0.46.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -292,11 +291,13 @@ class BundleScope:
     """What a scoped reproducibility bundle (core/bundle/export.py) left out, so the report
     rendered from its rows says so. `included`: the opt-in parts it holds (export.PARTS);
     `left_out`: rows left out, by table; `withheld_log`: the audit-log entries left out, by
-    seq, each with its time, actor, action, prev_hash and hash (their payloads stay out)."""
+    seq, each with its time, actor, action, prev_hash and hash (their payloads stay out);
+    `names`: the names of left-out records that the report has to list (record_names.missing)."""
 
     included: tuple[str, ...]
     left_out: dict[str, int]
     withheld_log: dict[int, dict[str, str]]
+    names: tuple[dict[str, str], ...] = ()
 
     @property
     def whole_phone(self) -> bool:
@@ -534,7 +535,7 @@ def ai_reason(reason: str) -> str:
     """The AI reviewer's reason, as HTML. It is a model's text, so, like a stance rationale, it is
     checked by itself: one with a word Mabillon never prints is not shown, also when a record holds
     that word or the model put it in quotation marks."""
-    word = forbidden_word(reason)
+    word = forbidden_word(reason or "")
     if word is None:
         return e(reason)
     return (
@@ -1158,44 +1159,39 @@ def claim_appendix(
 
 
 class _Printed:
-    """What the report prints of one claim, and the claims left out: one line of Mabillon's own
-    that holds a word Mabillon never prints must not cost the examiner the report. The case's names
-    and words are read once, and only for a report that holds one of the four words."""
+    """What the report prints of each claim: its section with the names that hold a word Mabillon
+    never prints listed under it (core/report/record_names.py), and the claims left out: a line of
+    Mabillon's own with such a word must not cost the examiner the report."""
 
-    def __init__(self, conn: sqlite3.Connection, whole: bool) -> None:
-        """whole: whether the rows are the whole case's. A scoped bundle leaves records out, so
-        whose words a line holds cannot be read from them: there every section stays as it is, for
-        the export's check of the report against the whole case."""
-        self._conn = conn
-        self._whole = whole
+    def __init__(self, records: Callable[[], RecordNames]) -> None:
+        self._records = records
         self.left_out: dict[str, str] = {}  # the claim's name and why, in the report's order
 
     @cached_property
-    def names(self) -> OwnNames:
-        return OwnNames(self._conn, records=self._records)
+    def labels(self) -> Labels:  # read once, and only for a report that holds one of the words
+        return Labels(self._records())
 
-    @cached_property
-    def _records(self) -> RecordWords:
-        return RecordWords(self._conn, invariants.WORDS)
-
-    def quoted(self, page: str) -> str:
-        return self.names.quote(page) if invariants.FORBIDDEN_WORDS.search(page) else page
-
-    def check(self, page: str) -> None:
-        """Raise on a word of Mabillon's own."""
-        if invariants.FORBIDDEN_WORDS.search(page):
-            invariants.check_report_text(page, records=self._records)
-
-    def section(self, st: ClaimState, section: str, instead: str) -> str:
-        """One claim's part of the report, or `instead`, which names it as not shown."""
-        if not self._whole or not invariants.FORBIDDEN_WORDS.search(section):
+    def section(
+        self, st: ClaimState, section: str, instead: str, listed: list[str] | None = None
+    ) -> str:
+        """One claim's part of the report, or `instead`, which names it as not shown. The names it
+        lists go to `listed` when another part prints the list."""
+        if not invariants.FORBIDDEN_WORDS.search(section):
             return section
-        try:  # as it stands: no name has its quotation marks yet
-            self.check(section)
+        new, names = self.labels.write(section)
+        try:
+            invariants.check_report_text(new)
         except invariants.InvariantViolation as err:
             self.left_out.setdefault(st.name, str(err))
             return instead
-        return section
+        if listed is not None:
+            listed += names
+            return new
+        head, close, tail = new.rpartition("</div>")
+        return head + self.labels.listing(names) + close + tail
+
+    def page(self, page: str) -> str:
+        return self.labels.page(page) if invariants.FORBIDDEN_WORDS.search(page) else page
 
 
 def left_out_line(names: Collection[str]) -> str:
@@ -1386,6 +1382,7 @@ def searches_section(
     shown = names.html if names else e
     fidelity = {s[0]: (s[4], s[2]) for s in srcs}
     rows: list[str] = []
+    listed: list[str] = []  # names the rows give by label
     for st in states:
         kinds = {a.id: a for a in st.assumptions}
         for c in st.checks:
@@ -1405,7 +1402,7 @@ def searches_section(
                 f"<td>{shown(c.searched)}</td><td>{e(searched_sources)}</td></tr>"
             )
             left_out = f"<tr><td>{e(st.name)}</td><td colspan='5'>Not shown.</td></tr>"
-            rows.append(printed.section(st, row, left_out) if printed else row)
+            rows.append(printed.section(st, row, left_out, listed) if printed else row)
     out = [
         "<h2>Searches and coverage</h2><p>Absence and count findings rest on searches. A search "
         "that finds nothing shows only that the searched records do not contain it; records a "
@@ -1419,6 +1416,8 @@ def searches_section(
             + "".join(rows)
             + "</table>"
         )
+        if printed and listed:
+            out.append(printed.labels.listing(listed))
     else:
         out.append("<p class='muted'>No absence or count check ran in this audit.</p>")
     return "".join(out)
@@ -1572,15 +1571,13 @@ def render_report(
     scope: BundleScope | None = None,
     header: Header | None = None,
     left_out: dict[str, str] | None = None,
-    whole_case: sqlite3.Connection | None = None,
+    names_of: RecordNames | None = None,
 ) -> str:
     """timeline: the case's timeline settings (core/timeline/settings.py); defaults if None.
     scope: set when rendering a scoped reproducibility bundle's rows (core/bundle/export.py).
     header: the case, examiner and time, for a report made on the screen.
     left_out: takes each claim that could not be shown, by name, and why (`left_out_line`).
-    whole_case: for a scoped bundle, whose own rows cannot tell whose words the report holds.
-    Without it that report's words are not checked: verify-bundle renders the report again from the
-    bundle alone, to compare it with the one the export checked.
+    names_of: the names to keep out of its sentences, if not this case's own (a scoped export).
 
     Raises InvariantViolation when a part outside the claims says a word Mabillon never prints."""
     srcs = sources(conn)
@@ -1688,7 +1685,9 @@ def render_report(
     challenged = challenge.found_items(conn, run)
     marks = repair_marks(testability.used_repairs(conn, run))
     names = case_names.Names(conn)
-    printed = _Printed(conn, whole=scope is None)
+    printed = _Printed(
+        lambda: names_of or RecordNames(conn, left_out=() if scope is None else scope.names)
+    )
     for st in states:
         named = len(set((manifest.get(st.claim.id) or {}).get("evidence", [])))
         left = max(named - len(st.evidence), 0) if scope is not None and st.decision else 0
@@ -1819,12 +1818,9 @@ def render_report(
         )
         if left_out is not None:
             left_out |= printed.left_out
-    page = "".join(parts)
-    if whole_case is not None:  # as it stands: no name has its quotation marks yet
-        invariants.check_report_text(page, whole_case)
-    elif scope is None:
-        printed.check(page)
-    return printed.quoted(page)
+    page = printed.page("".join(parts))
+    invariants.check_report_text(page)
+    return page
 
 
 def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None) -> str:
@@ -1857,7 +1853,7 @@ def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None)
         return "".join(out)
     out.append(
         f"<p>{total['views']} page views in {total['sessions']} screen session"
-        f"{'s' if total['sessions'] != 1 else ''} by {said(', '.join(total['examiners']))}, from "
+        f"{'s' if total['sessions'] != 1 else ''} by {typed(', '.join(total['examiners']))}, from "
         f"{e(total['first_at'])} to {e(total['last_at'])}, recorded in the audit log above. "
         "Time on page runs from opening a page to the next page opened on the same screen; the "
         "screen runs no scripts, so it does not show what was read. Stretches over "
@@ -1980,7 +1976,6 @@ def write_report(
             why = next(iter(missing.values()))
             raise invariants.InvariantViolation(f"{left_out_line(missing)} First: {why}")
         left_out |= missing
-    invariants.check_report_text(text, conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path

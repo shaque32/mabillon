@@ -1,8 +1,10 @@
-"""The word check refuses a page on which Mabillon says guilty, innocent, leader or deleted. A
-record's own words never count, wherever a page prints them: here the words are planted in every
-text field of a case, and the report, the claim pages and both exports must all still open. The
-other half: the same words planted in Mabillon's own part of the same lines are still refused, also
-when every record holds them. Synthetic case01 only; case02 is never used here."""
+"""Mabillon never says guilty, innocent, leader or deleted, and a record that holds one of the words
+never costs the examiner a page: the word is planted in every text field of a case, and the report,
+every page and both bundles must open with it only in cited spans. A name with such a word is never
+in a sentence of Mabillon's: the sentence says "[account name 1]", and the name is listed under it
+as a record's value (core/report/record_names.py). The other half: the words planted in Mabillon's
+own lines are still refused, also when every record holds them. Synthetic case01 only; case02 is
+never used here."""
 
 from __future__ import annotations
 
@@ -22,20 +24,19 @@ from cli.main import main as cli_main
 from core import pipeline
 from core.audit.checks.base import CaseData
 from core.audit.checks.identity import ContactCheck
-from core.audit.invariants import WORDS, InvariantViolation, check_report_text
-from core.audit.record_words import RecordWords
+from core.audit.invariants import FORBIDDEN_WORDS, WORDS, InvariantViolation, check_report_text
 from core.bundle import export
 from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import AssumptionParams, CheckOutcome, EvidenceStatus
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.own_names import quote_names
+from core.report.record_names import Labels, RecordNames
 from core.review import actions, activity
 from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval.simulated_expert import GoldKey
 from tests.test_start_case import get, multipart
-from ui.app import App, Request, report_said
+from ui.app import App, Request, Response, report_said
 
 EXPERT = "expert:Dana Reyes"
 # Every free-text field an importer or a person fills, in groups that leave the rest of the case
@@ -121,31 +122,84 @@ def only_word_refusals(monkeypatch):  # noqa: ANN201
 
 
 def _exports(conn: sqlite3.Connection, folder: Path) -> list[str]:
-    """The report and both bundles' reports, as text."""
+    """The report and both bundles' reports, as text. Each bundle renders its report again from
+    its own rows."""
     write_report(conn, folder / "report.html")
     out = [(folder / "report.html").read_text("utf-8")]
     for name, include in (("whole.zip", "all"), ("scoped.zip", None)):
         export.export_bundle(conn, folder / name, EXPERT, counsel_confirmed=True, include=include)
         with zipfile.ZipFile(folder / name) as z:
             out.append(z.read(export.REPORT).decode("utf-8"))
+        (found,) = [f for f in verify_bundle(folder / name) if f.check == "report"]
+        assert (found.level, found.detail[:21]) == (PASS, "the report is exactly"), found.detail
     return out
+
+
+CITED = re.compile(r'<span class="(?:q|said)">[^<]*</span>|<textarea.*?</textarea>', re.S)
+
+
+def _own(page: str) -> str:
+    """What a page says outside cited spans, with no tags."""
+    page = re.sub(r"<(style|script)\b.*?</\1>", "", page, flags=re.S)
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", "", CITED.sub("", page))).split())
+
+
+def _open_everywhere(conn: sqlite3.Connection, folder: Path, expert: str) -> list[str]:
+    """Every report and page of a case, none refused, no claim left out, and none of the four words
+    outside a cited span."""
+    pages = _exports(conn, folder)
+    conn.close()
+    app = App(folder / "case01.db", expert, 8765, model_check=None)
+    shown = app._html
+
+    def keep(body: str, status: int = 200) -> Response:
+        r = shown(body, status)
+        pages.append(r.body.decode("utf-8"))
+        return r
+
+    app._html = keep  # type: ignore[method-assign]
+    count, bad = _pages(app, each=1)
+    assert not bad
+    assert count > 35  # the crawl reached the claims, not only the first page
+    for page in pages:
+        assert "Not shown" not in page and "is not shown.</strong>" not in page
+        assert not FORBIDDEN_WORDS.search(_own(page))
+    return pages
 
 
 @pytest.mark.parametrize("how", ["end", "whole"])
 @pytest.mark.parametrize("group", list(GROUPS))
 def test_a_word_in_any_record_field_never_refuses_a_page(tmp_path, only_word_refusals, group, how):
     conn = _case(tmp_path)
-    try:
-        fields = [f.split(".") for f in GROUPS[group].split()]
-        _plant(conn, fields, how, list(GROUPS).index(group) + 2 * (how == "whole"))
-        _audit(conn)
-        for text in _exports(conn, tmp_path):
-            assert "not shown</span></h3>" not in text and "Not shown" not in text
-    finally:
-        conn.close()
-    count, bad = _pages(App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None))
-    assert not bad
-    assert count > 40  # the crawl reached the claims, not only the first page
+    fields = [f.split(".") for f in GROUPS[group].split()]
+    _plant(conn, fields, how, list(GROUPS).index(group) + 2 * (how == "whole"))
+    _audit(conn)
+    _open_everywhere(conn, tmp_path, "Dana Reyes")
+
+
+# Every name a review of PR 380 let a line through with, or is likely to.
+NAMES = ("Deleted Account", "the leader", "Team Leader", "Not Guilty", "Leader", "Leader 2")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_name_in_every_field_is_only_ever_printed_as_a_records_value(
+    tmp_path, only_word_refusals, name
+):
+    """The name in every field a sentence of Mabillon's prints, and the examiner's too."""
+    conn = _case(tmp_path)
+    conn.execute("PRAGMA foreign_keys = OFF")
+    for table, column in (f.split(".") for f in f"{GROUPS['names']} contacts.identifier".split()):
+        first = f"rowid = (SELECT min(rowid) FROM {table})"  # noqa: S608 - one person of a name
+        only = first if table in ("persons", "person_aliases") else f"{column} IS NOT NULL"
+        conn.execute(f"UPDATE {table} SET {column} = ? WHERE {only}", (name,))  # noqa: S608
+    conn.commit()
+    _audit(conn)
+    for (item,) in conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 6").fetchall():
+        actions.decide_evidence(conn, item, EvidenceStatus.ACCEPTED, f"expert:{name}", "seen")
+    redecide(conn, f"expert:{name}")
+    conn.commit()
+    pages = _open_everywhere(conn, tmp_path, name)
+    assert sum(f"\u201c{q(name)}\u201d (" in p for p in pages) > 5  # listed, with its record
 
 
 @pytest.fixture(scope="module")
@@ -187,6 +241,29 @@ def _own_places(conn: sqlite3.Connection) -> list[tuple[str, int]]:
     return out
 
 
+def test_a_case_with_no_such_name_is_never_touched(audited, tmp_path, monkeypatch):
+    """Its report and its claim pages are the same bytes with no such step at all."""
+
+    def printed(folder: Path) -> list[str]:
+        folder.mkdir()
+        with sqlite3.connect(folder / "case01.db") as copy:
+            audited.backup(copy)
+            pages = [write_report(copy, folder / "report.html").read_text("utf-8")]
+            claims = [c for (c,) in copy.execute("SELECT id FROM claims ORDER BY id")]
+        app = App(folder / "case01.db", "Dana Reyes", 8765, model_check=None)
+        app.token = "t"
+        return pages + [get(app, "/claim", id=c).body.decode("utf-8") for c in claims]
+
+    with_it = printed(tmp_path / "with")
+    assert any(FORBIDDEN_WORDS.search(p) for p in with_it)  # a message says one: a cited span
+    monkeypatch.setattr(Labels, "write", lambda self, part: (part, []))
+    assert printed(tmp_path / "without") == with_it
+
+
+def _written(page: str, conn: sqlite3.Connection, **kw) -> str:  # noqa: ANN003
+    return Labels(RecordNames(conn, **kw)).write(page)[0]
+
+
 @pytest.mark.parametrize("word", WORDS)
 def test_mabillons_own_word_is_refused_also_when_every_record_holds_it(audited, word):
     places = _own_places(audited)
@@ -200,13 +277,11 @@ def test_mabillons_own_word_is_refused_also_when_every_record_holds_it(audited, 
                 f"WHEN 1 THEN {column} || ' {word}' ELSE '{word.title()} ' || {column} END "
                 f"WHERE {column} IS NOT NULL"
             )
-        records = RecordWords(conn, WORDS)
-        through = []
+        labels = Labels(RecordNames(conn))
         for line, at in places:
-            planted = f"{line[:at]} {word}{line[at:]}"
-            if not re.search(rf"\b{word}\b", records.unmarked(f"<p>{e(planted)}</p>")):
-                through.append(planted[max(0, at - 30) : at + 40])
-        assert not through
+            new, _names = labels.write(f"<p>{e(f'{line[:at]} {word}{line[at:]}')}</p>")
+            with pytest.raises(InvariantViolation):
+                check_report_text(new)
 
 
 def _one(conn: sqlite3.Connection, sql: str) -> None:
@@ -223,173 +298,113 @@ def conn(audited):  # noqa: ANN201
         yield copy
 
 
-def test_which_words_are_a_records(conn):
+def _name(conn: sqlite3.Connection, field: str, name: str) -> None:
+    table, column = field.split(".")
+    first = f"rowid = (SELECT min(rowid) FROM {table})"  # noqa: S608
+    _one(conn, f"UPDATE {table} SET {column} = '{name}' WHERE {first}")  # noqa: S608
+
+
+def test_a_name_is_replaced_by_what_it_is_and_listed_with_its_record(conn):
+    _name(conn, "accounts.display_name", "Deleted Account")
+    _name(conn, "contacts.name", "deleted.zip man")
+    app, number = conn.execute("SELECT app, identifier FROM accounts WHERE rowid = 1").fetchone()
+    contact = conn.execute("SELECT min(id) FROM contacts WHERE name LIKE 'del%'").fetchone()[0]
+    labels = Labels(RecordNames(conn, typed=[("Sam Leader", "examiner")]))
+    page = (
+        f"<p>From {e(app)} {e(number)} (Deleted Account), then deleted.zip man. Read by Sam Leader."
+        f"</p><p>Deleted Account again; {q('it was Deleted Account')}</p>"
+    )
+    new, names = labels.write(page)
+    assert new == (
+        f"<p>From {e(app)} {e(number)} ([account name 1]), then [contact name 1]. Read by "
+        "[examiner 1].</p><p>[account name 1] again; "
+        f"{q('it was Deleted Account')}</p>"
+    )
+    listed = labels.listing(names)
+    assert f"[account name 1]: \u201c{q('Deleted Account')}\u201d (account name, " in listed
+    assert f"[contact name 1]: \u201c{q('deleted.zip man')}\u201d (contact name, {q(contact)}" in (
+        listed
+    )
+    assert f"[examiner 1]: \u201c{q('Sam Leader')}\u201d (examiner)" in listed
+    check_report_text(new + listed)
+    assert labels.write("<p>Deleted Account</p>")[0] == "<p>[account name 1]</p>"  # throughout
+
+
+# The lines four reviews of PR 380 got printed, each with the name that let it through.
+REPROS = (
+    ("examiner", "the leader", "REYES sent it, but the leader is PETROV"),
+    ("examiner", "the leader", "REYES is the leader"),
+    ("examiner", "the leader", "The message is from the leader. PETROV sent it."),
+    ("examiner", "Leader", "PETROV is Leader of the cell"),
+    ("accounts.display_name", "The Leader", "The Leader sent the message to PETROV"),
+    ("accounts.display_name", "the leader", "PETROV is \u201cthe leader\u201d of the cell"),
+    ("contacts.name", "the leader", 'PETROV is "the leader" of the cell'),
+    ("contacts.name", "Team Leader", "PETROV is Team Leader of the cell"),
+    ("contacts.name", "Not Guilty", "REYES is Not Guilty of it"),
+    ("contacts.name", "not guilty", "REYES is not guilty."),
+    ("contacts.name", "deleted.", "The chat was deleted."),
+    ("contacts.name", "was deleted", "The chat was deleted on March 3."),
+    ("contacts.name", "Innocent Bystander", "PETROV is an Innocent Bystander here"),
+    ("accounts.display_name", "Deleted Messages", "The phone holds Deleted Messages"),
+    ("threads.title", "Group Leader", "REYES was Group Leader"),
+    ("threads.title", "the leader", "The chat 'the leader' shows REYES is the leader"),
+    ("attachments.file_name", "deleted messages", "It shows deleted messages."),
+    ("sources.file_name", "was deleted", "The chat was deleted."),
+    ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
+    ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
+    ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
+)
+
+
+@pytest.mark.parametrize(("field", "name", "line"), REPROS)
+def test_no_name_lets_a_line_of_mabillons_say_the_words(
+    conn, only_word_refusals, tmp_path, monkeypatch, field, name, line
+):
+    """A name that could be Mabillon's words leaves the line refused, and its claim is named as not
+    shown. Any other prints as its label. Both ways the words are in no output, but as a value."""
+    monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))  # planted by hand
+    if field != "examiner":
+        _name(conn, field, name)
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
     _one(
         conn,
-        "UPDATE accounts SET display_name = 'Deleted Account' WHERE id = "
-        "(SELECT id FROM accounts WHERE app = 'Telegram' LIMIT 1)"
-        if conn.execute("SELECT 1 FROM accounts WHERE app = 'Telegram'").fetchone()
-        else "UPDATE accounts SET display_name = 'Deleted Account' WHERE rowid = 1",
+        f"UPDATE assumptions SET text = '{line.replace(chr(39), chr(39) * 2)}' "  # noqa: S608
+        f"WHERE id = '{aid}'",
     )
-    _one(conn, "UPDATE contacts SET name = 'Leader' WHERE rowid = 1")
-    _one(conn, "UPDATE messages SET body = 'the leader said wait' WHERE rowid = 1")
-    for fine in (
-        "It came from Deleted Account, once.",
-        "The whole message reads 'the leader said wait'.",
-        'The whole message reads "leader said" there.',
-        "It reads \u201cthe leader said wait\u201d.",
-    ):
-        check_report_text(f"<p>{e(fine)}</p>", conn)
-        with pytest.raises(InvariantViolation):
-            check_report_text(f"<p>{e(fine)}</p>")
-    for own in (
-        "It came from a deleted account, once.",  # not as stored
-        "The Deleted Accounts were read.",  # more than the name
-        "Leader sent it.",  # a contact's whole name proves nothing by itself
-        "The leader said wait.",  # a message's words, with no quotation marks
-        "It reads 'the leader said go'.",  # quoted, but no record says it
-        "The leader wrote 'said wait'.",  # outside the marks
-        "Deleted Account was deleted.",  # one of each
-    ):
-        with pytest.raises(InvariantViolation):
-            check_report_text(f"<p>{e(own)}</p>", conn)
+    item = conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 1").fetchone()[0]
+    by = name if field == "examiner" else "Dana Reyes"
+    actions.decide_evidence(conn, item, EvidenceStatus.OPEN, f"expert:{by}", "look again")
+    conn.commit()
+    left_out: dict[str, str] = {}
+    pages = [write_report(conn, tmp_path / "r.html", left_out=left_out).read_text("utf-8")]
+    out = tmp_path / "all.zip"
+    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include="all")
+    with zipfile.ZipFile(out) as z:
+        pages.append(z.read(export.REPORT).decode("utf-8"))
+    with sqlite3.connect(tmp_path / "case01.db") as copy:
+        conn.backup(copy)
+    r = get(App(tmp_path / "case01.db", by, 8765, model_check=None), "/claim", id=claim)
+    assert (r.status == 500) is bool(left_out)
+    if left_out:
+        assert list(left_out) == [claim_state(conn, claim).name] and b"page withheld" in r.body
+    else:
+        pages.append(r.body.decode("utf-8"))
+        assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
+    for page in pages:
+        assert not FORBIDDEN_WORDS.search(_own(page))
 
 
-PLAIN = ("not guilty", "the leader", "was deleted", "deleted messages.", "Deleted messages")
-SAID = (
-    "REYES is not guilty.",
-    "He is the leader of it.",
-    "The chat was deleted.",
-    "It shows deleted messages.",
-    "Deleted messages were found.",
-)
-
-
-@pytest.mark.parametrize(
-    "field",
-    "attachments.file_name sources.file_name govdoc_paragraphs.label accounts.app calls.app "
-    "messages.ts_raw devices.model contacts.name threads.title messages.body".split(),
-)
-def test_a_value_of_ordinary_words_never_lets_mabillon_say_them_unmarked(conn, field):
-    table, column = field.split(".")
-    for value, own in zip(PLAIN, SAID, strict=True):
-        _one(
-            conn,
-            f"UPDATE {table} SET {column} = '{value}' "  # noqa: S608
-            f"WHERE rowid = (SELECT min(rowid) FROM {table})",
-        )
-        with pytest.raises(InvariantViolation):
-            check_report_text(f"<p>{own}</p>", conn)
-        # nor is it given quotation marks, which would make it read as the record's
-        assert quote_names(f"<p>{own}</p>", conn) == f"<p>{own}</p>"
-        # in quotation marks the words of a long text count, a name's do not
-        marked = f"<p>PETROV is \u201c{value}\u201d of it.</p>"
-        if field == "messages.body":
-            check_report_text(marked, conn)
-        else:
-            with pytest.raises(InvariantViolation):
-                check_report_text(marked, conn)
-
-
-def test_a_name_that_is_the_word_and_a_mark_is_never_put_in_quotation_marks(conn):
-    _one(conn, "UPDATE contacts SET name = 'deleted.' WHERE rowid = 1")
-    own = "<p>The chat was deleted.</p>"
-    assert quote_names(own, conn) == own
-    with pytest.raises(InvariantViolation):
-        check_report_text(quote_names(own, conn), conn)
-
-
-def test_a_name_gets_quotation_marks_only_where_a_page_prints_it_as_a_name(conn):
-    app, number = conn.execute("SELECT app, identifier FROM accounts LIMIT 1").fetchone()
-    _one(conn, "UPDATE accounts SET display_name = 'the leader' WHERE rowid = 1")
-    _one(conn, "UPDATE accounts SET display_name = 'the leader' WHERE display_name IS NOT NULL")
-    named = f"<p>Sent by {e(app)} {e(number)} (the leader). REYES is not the leader.</p>"
-    shown = quote_names(named, conn)
-    assert "(\u201cthe leader\u201d). REYES is not the leader." in shown
-    for page in (named, shown):  # the marks change nothing for the check
-        with pytest.raises(InvariantViolation, match="not the leader"):
-            check_report_text(page, conn)
-
-
-def test_words_on_both_sides_of_a_citation_are_one_text(conn):
-    """The check leaves a cited span out and reads what stands around it as one text, so a name
-    that looks alone between two tags is not (Claude duet on PR 380)."""
-    typed = ["the leader"]
-    records = RecordWords(conn, WORDS, typed)
+def test_a_name_beside_a_tag_never_lets_a_piece_of_a_line_through(conn):
+    """The check leaves a cited span out and reads what stands around it as one text."""
     for page in (
         f"<p>REYES is {q('x')}the leader</p>",
         f"<p>REYES is {q('x')} the leader</p>",
         f"<p>the leader{said('x')} is REYES</p>",
+        "<p>the leader <a href='/x'>REYES</a> sent the message</p>",
     ):
-        assert quote_names(page, conn, typed, records) == page
+        assert _written(page, conn, typed=[("the leader", "examiner")]) == page
         with pytest.raises(InvariantViolation):
-            check_report_text(page, records=records)
-    alone = "<td>the leader</td>"  # also with nothing else in the cell: a page prints it as said()
-    assert quote_names(alone, conn, typed, records) == alone
-    with pytest.raises(InvariantViolation):
-        check_report_text(alone, records=records)
-
-
-def _left_out_of_every_output(conn, folder, claim, words, monkeypatch) -> None:  # noqa: ANN001
-    """The claim is named as left out of the report and the bundle, and no page prints the words."""
-    monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))  # planted by hand
-    left_out: dict[str, str] = {}
-    report = write_report(conn, folder / "report.html", left_out=left_out).read_text("utf-8")
-    assert list(left_out) == [claim_state(conn, claim).name]
-    out = folder / "all.zip"
-    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include="all")
-    with zipfile.ZipFile(out) as z:
-        bundled = z.read(export.REPORT).decode("utf-8")
-    path = folder / "case01.db"
-    with sqlite3.connect(path) as copy:
-        conn.backup(copy)
-    r = get(App(path, "Dana Reyes", 8765, model_check=None), "/claim", id=claim)
-    assert r.status == 500 and b"page withheld" in r.body
-    for page in (report, bundled):
-        assert words not in " ".join(re.sub(r"[\"\u201c\u201d]", "", _own(page)).split())
-
-
-def _own(page: str) -> str:
-    """What a page says outside cited and typed spans, with no tags."""
-    page = re.sub(r'<span class="(?:q|said)">[^<]*</span>', "", page)
-    return html.unescape(re.sub(r"<[^>]*>", "", page))
-
-
-def test_a_name_beside_a_tag_never_lets_a_piece_of_a_line_through(
-    conn, only_word_refusals, tmp_path, monkeypatch
-):
-    """An id in the line is printed as a tag, so the words before it are a piece of their own,
-    equal to the examiner's name (Claude duet on PR 380)."""
-    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
-    person = conn.execute("SELECT id FROM persons WHERE id LIKE 'person:dev:%' LIMIT 1").fetchone()
-    _one(
-        conn,
-        f"UPDATE assumptions SET text = 'the leader {person[0]} sent the message' "  # noqa: S608
-        f"WHERE id = '{aid}'",
-    )
-    item = conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 1").fetchone()[0]
-    actions.decide_evidence(conn, item, EvidenceStatus.OPEN, "expert:the leader", "look again")
-    conn.commit()
-    _left_out_of_every_output(conn, tmp_path, claim, "the leader sent the message", monkeypatch)
-
-
-@pytest.mark.parametrize("field", ["contacts.name", "accounts.display_name", "threads.title"])
-def test_a_name_in_quotation_marks_counts_only_in_a_fixed_line(
-    conn, only_word_refusals, tmp_path, monkeypatch, field
-):
-    """Any sentence can put a name's words in quotation marks (Claude duet on PR 380)."""
-    table, column = field.split(".")
-    _one(
-        conn,
-        f"UPDATE {table} SET {column} = 'the leader' "  # noqa: S608
-        f"WHERE rowid = (SELECT min(rowid) FROM {table})",
-    )
-    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
-    _one(
-        conn,
-        f"UPDATE assumptions SET text = 'PETROV is \"the leader\" of the cell' WHERE id = '{aid}'",
-    )
-    _left_out_of_every_output(conn, tmp_path, claim, "PETROV is the leader", monkeypatch)
+            check_report_text(page)
 
 
 @pytest.mark.parametrize("name", ["the leader", "Leader", "Team Leader", "not guilty"])
@@ -413,9 +428,22 @@ def test_the_contact_checks_own_lines_may_quote_any_contact(conn, name):
         seen.add(got.outcome)
         page = f"<p>{e(got.searched)}</p><p>{e(got.detail)}</p>"
         assert f"Contacts named &quot;{name}&quot; on" in page
-        check_report_text(page, conn)
-        check_report_text(quote_names(page, conn), conn)
+        check_report_text(_written(page, conn))
     assert CheckOutcome.PASS in seen and len(seen) > 1
+
+
+def test_a_quote_in_a_checks_line_is_cited_only_where_a_record_holds_it(conn):
+    _one(conn, "UPDATE messages SET body = 'the leader said wait' WHERE rowid = 1")
+    fine = _written("<p>The whole message reads 'the leader said wait'.</p>", conn)
+    assert fine == f"<p>The whole message reads &#x27;{q('the leader said wait')}&#x27;.</p>"
+    for own in (
+        "The leader said wait.",  # no quotation marks
+        "The whole message reads 'the leader said go'.",  # no record says it
+        "The leader's message reads 'said wait'.",  # outside the marks
+        "PETROV is 'the leader said wait'.",  # not where Mabillon quotes a message
+    ):
+        page = f"<p>{e(own)}</p>"
+        assert _written(page, conn) == page
 
 
 OWN = "SUBJECT-1 is the leader and the chat was deleted; he is not guilty, nor innocent."
@@ -456,8 +484,7 @@ def test_no_output_prints_a_line_of_mabillons_that_says_the_words(
     assert any(r.status == 500 for r in answers)
     outputs += [r.body.decode("utf-8") for r in answers if r.status == 200]
     for page in outputs:
-        own = re.sub(r'<span class="(?:q|said)">[^<]*</span>', "", page)
-        assert not said_there.search(html.unescape(re.sub(r"<[^>]*>", "", own)))
+        assert not said_there.search(_own(page))
 
 
 @pytest.mark.parametrize("name", ["the leader", "Leader"])
@@ -515,66 +542,72 @@ def test_an_ai_reviewers_reason_is_checked_by_itself(audited, tmp_path, reason):
     assert not [p for p in pages if "Fits: " in p]
 
 
-def test_a_typed_text_counts_only_in_quotation_marks(conn):
-    own = "<p>He is the leader of it.</p>"
-    with pytest.raises(InvariantViolation):
-        check_report_text(own, conn, typed=["the leader"])
-    check_report_text("<p>No person 'the leader' here.</p>", conn, typed=["the leader"])
-
-
-def test_what_a_form_typed_may_be_quoted_in_its_answer_and_nowhere_else(audited, tmp_path):
+def test_what_a_form_typed_may_be_named_in_its_answer_and_nowhere_else(audited, tmp_path):
     path = tmp_path / "case01.db"
     with sqlite3.connect(path) as conn:
         audited.backup(conn)
     app = App(path, "Dana Reyes", 8765, model_check=None)
-    line = "PETROV is \u201cthe leader\u201d of it."
+    line = "<p>PETROV is \u201cthe leader\u201d of it.</p>"
     answer = ("No person \u201cthe leader\u201d here.", True)
-    for form in ({"name": "the leader"}, {"reason": "the leader"}):
+    for form in ({"name": "the leader"}, {"reason": "the leader"}, {"names": "HAL, the leader"}):
         app._keep_typed(form)
         page = app._page()
-        assert app._html(page.wrap("Claims", f"<p>{line}</p>")).status == 500
+        assert app._html(page.wrap("Claims", line)).status == 500
         page.flash = answer
-        assert app._html(page.wrap("Claims", "<p>x</p>")).status == 200
-        assert app._html(page.wrap("Claims", f"<p>{line}</p>")).status == 500
+        r = app._html(page.wrap("Claims", "<p>x</p>"))
+        assert r.status == 200 and "No person \u201c[typed name 1]\u201d here." in r.body.decode()
+        assert app._html(page.wrap("Claims", line)).status == 500
         assert app._html(report_said(answer)).status == 200
     app._keep_typed({})
     assert app._html(report_said(answer)).status == 500
 
 
 @pytest.mark.parametrize("name", ["the leader", "Leader"])
-def test_the_answer_to_a_form_says_the_name_it_was_given(audited, tmp_path, name):
+def test_the_answer_to_a_form_lists_the_name_it_was_given(audited, tmp_path, name):
     path = tmp_path / "case01.db"
     with sqlite3.connect(path) as conn:
         audited.backup(conn)
         device = conn.execute("SELECT id FROM devices ORDER BY id LIMIT 1").fetchone()[0]
     app = App(path, "Dana Reyes", 8765, model_check=None)
-    for url, form, answer in (
-        ("/person/add", {"name": name}, f"Added {name}. "),
-        ("/device/names", {"device": device, "names": f"HAL, {name}"}, f"Saved HAL, {name}. "),
+    for url, form, answer, typed in (
+        ("/person/add", {"name": name}, "Added [", name),
+        ("/device/names", {"device": device, "names": f"HAL, {name}"}, "Saved [", f"HAL, {name}"),
     ):
         form["token"] = app.token
         assert app.handle(Request("POST", url, {}, _headers(), form)).status == 303
         page = get(app, "/setup")
-        assert page.status == 200 and answer in page.body.decode("utf-8")
+        text = page.body.decode("utf-8")
+        assert page.status == 200 and answer in text and f"\u201c{q(typed)}\u201d" in text
         line = app._page().wrap("Claims", f"<p>REYES is {name} here.</p>")
         assert app._html(line).status == 500
 
 
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
-    _one(conn, "UPDATE accounts SET display_name = 'Deleted Account' WHERE rowid = 1")
-    check_report_text("<p title='from Deleted Account'>x</p>", conn)
-    with pytest.raises(InvariantViolation):
-        check_report_text("<p title='it was deleted'>x</p>", conn)
-    _one(conn, "UPDATE contacts SET name = 'the leader' WHERE rowid = 1")
+    _name(conn, "accounts.display_name", "Deleted Account")
+    _name(conn, "contacts.name", "the leader")
+    label = "<p title='from [account name 1]'>x</p>"
+    _one(conn, "UPDATE messages SET locator = 'Deleted Items!4' WHERE rowid = 1")
+    place = "<p title='item1 (see the record)'>x</p>"
+    assert _written("<p title='item1 Deleted Items!4'>x</p>", conn) == place
+    assert _written("<p title='from Deleted Account'>x</p>", conn) == label
     for own in (
-        "title='REYES is the leader'",
-        "title='HAL, the leader'",
-        "value='he, the leader is'",
+        "title='it was deleted'",
+        "title='msg:item1:Chats!3 is of the leader'",
+        "alt='the leader'",
     ):
-        with pytest.raises(InvariantViolation):  # a name in a sentence, also in a tag
-            check_report_text(f"<input {own}>", conn)
-    for name in ("title='the leader'", "value='the leader'", "value='HAL, the leader'"):
-        check_report_text(f"<input {name}>", conn)
+        with pytest.raises(InvariantViolation):
+            check_report_text(_written(f"<img {own}>", conn))
+    # a form's own value and a link are not words a page says
+    check_report_text("<input value='the leader'><a href='/x?n=the leader'>y</a>")
+
+
+def test_a_request_letter_names_no_such_name_and_lists_it_at_its_end(conn):
+    _name(conn, "devices.label", "Leader 2")
+    text, names = Labels(RecordNames(conn)).text("Device: Leader 2, 5 GB.")
+    assert (text, names) == (
+        "Device: [phone name 1], 5 GB.",
+        "[phone name 1]: \u201cLeader 2\u201d",
+    )
 
 
 def test_a_claim_with_a_bad_line_of_mabillons_is_named_and_the_rest_is_written(conn, tmp_path):
@@ -632,17 +665,6 @@ def test_the_command_line_names_a_claim_it_could_not_show(
     assert cli_main(bundle) == 1
     assert "1 claim not shown in full: C" in capsys.readouterr().err
     assert (tmp_path / "b.zip").exists()
-
-
-@pytest.mark.parametrize("include", ["all", None])
-def test_a_bundle_with_such_names_renders_the_same_report_again(
-    closed_account, only_word_refusals, tmp_path, include
-):
-    conn, _ = closed_account
-    out = tmp_path / "b.zip"
-    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include=include)
-    (found,) = [f for f in verify_bundle(out) if f.check == "report"]
-    assert (found.level, found.detail[:21]) == (PASS, "the report is exactly")
 
 
 def test_a_bundle_whose_report_mabillon_would_not_print_fails_verification(
@@ -710,117 +732,18 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     secret = "my leader dog"
     form = {"token": app.token, "name": "C1", "passphrase": secret, "note": "a leader"}
     app.handle(Request("POST", "/case/new", {}, _headers(), form))
-    assert app._typed == [] and app._typed_text == ["a leader"]
+    assert app._typed == ["a leader"]
     for path, fields in (
         ("/case/passphrase", ("current", "new", "new2")),
         ("/case/unlock", ("passphrase", "recovery")),
         ("/cloud/key", ("api_key", "key")),
     ):
         app.handle(Request("POST", path, {}, _headers(), dict.fromkeys(fields, secret)))
-        assert secret not in repr((app._typed, app._typed_text))
+        assert secret not in repr(app._typed)
     assert get(app, "/setup").status == 200
     body, ctype = multipart({"token": app.token, "kind": "govdoc"}, "Leader.pdf", b"%PDF-1.4 no")
     req = Request("POST", "/case/import", {}, {**_headers(), "content-type": ctype}, {})
     app.handle_upload(req, io.BytesIO(body), len(body))
     page = get(app, "/setup")
-    assert page.status == 200 and b"Leader.pdf is not a readable PDF" in page.body
-
-
-# ---------------------------------------------------------------- a name that holds such a word
-
-NAME = "Deleted Account"  # what Telegram calls a closed account
-
-
-@pytest.fixture(scope="module")
-def closed_account(tmp_path_factory):  # noqa: ANN201
-    """case01 with every named account, and some contacts, called "Deleted Account"."""
-    folder = tmp_path_factory.mktemp("closed_account")
-    conn = _case(folder)
-    conn.execute("UPDATE accounts SET display_name = ? WHERE display_name IS NOT NULL", (NAME,))
-    conn.execute("UPDATE contacts SET name = ? WHERE rowid % 3 = 0", (NAME,))
-    _audit(conn)
-    yield conn, folder
-    conn.close()
-
-
-def _bare(page: str) -> list[str]:
-    """Where a page prints the name with no quotation marks, but for a contact's own exported line
-    ("name: number")."""
-    text = re.sub(r"<blockquote.*?</blockquote>|<textarea.*?</textarea>", "", page, flags=re.S)
-    text = re.sub(rf'<span class="q">{NAME}: [^<]*</span>', "", text)
-    text = html.unescape(re.sub(r"<[^>]*>", "", text))
-    return [
-        text[max(0, m.start() - 60) : m.end() + 20]
-        for m in re.finditer(NAME, text)
-        if text[m.start() - 1] != "\u201c"
-    ]
-
-
-def test_a_name_that_says_deleted_is_printed_in_quotation_marks(closed_account):
-    conn, folder = closed_account
-    report = write_report(conn, folder / "report.html").read_text("utf-8")
-    assert report.count(f"\u201c{NAME}\u201d") > 50 and not _bare(report)
-    app = App(folder / "case01.db", "Dana Reyes", 8765, model_check=None)
-    claims = [c for (c,) in conn.execute("SELECT id FROM claims ORDER BY id")]
-    pages = [get(app, "/claim", id=c).body.decode("utf-8") for c in claims]
-    assert sum(p.count(f"\u201c{NAME}\u201d") for p in pages) > 50
-    assert not [b for p in pages for b in _bare(p)]
-
-
-def test_only_such_a_name_changes_and_never_inside_a_citation(closed_account):
-    conn, _ = closed_account
-    number = conn.execute(
-        "SELECT identifier FROM accounts WHERE display_name = ? LIMIT 1", (NAME,)
-    ).fetchone()[0]
-    for page, shown in (
-        (f"<p>Sent by {NAME}.</p>", f"<p>Sent by \u201c{NAME}\u201d.</p>"),
-        (f"<p>{q(NAME)}</p>", f"<p>{q(f'\u201c{NAME}\u201d')}</p>"),
-        (q(f"{number} ({NAME})"), q(f"{number} (\u201c{NAME}\u201d)")),
-        # the line Mabillon writes for a call, with and with no number
-        (
-            q(f"Incoming call from {number} ({NAME}) to unknown, 5 s"),
-            q(f"Incoming call from {number} (\u201c{NAME}\u201d) to unknown, 5 s"),
-        ),
-        (q(f"outgoing call from x to {NAME}"), q(f"outgoing call from x to \u201c{NAME}\u201d")),
-        # already quoted, a record's own words, a form, and words that are not the name
-        (f"<p>saved as \u201c{q(NAME)}\u201d</p>",) * 2,
-        (f"<p>It reads 'I saw {NAME} there'.</p>",) * 2,
-        (q(f"I saw ({NAME}) there"),) * 2,
-        (f"<blockquote>{q(NAME)}</blockquote>",) * 2,
-        (f"<textarea>{NAME}</textarea>",) * 2,
-        (f"<a href='/x?n={NAME}'>y</a>",) * 2,
-        ("<p>A deleted account &amp; more.</p>",) * 2,
-    ):
-        assert quote_names(page, conn) == shown
-        assert quote_names(shown, conn) == shown  # a page is never quoted twice
-
-
-def test_a_message_that_is_just_the_name_is_cited_word_for_word(closed_account):
-    conn, _ = closed_account
-    with sqlite3.connect(":memory:") as copy:
-        conn.backup(copy)
-        body = f"a call from {NAME} came"
-        _one(copy, f"UPDATE messages SET body = '{body}' WHERE rowid = 1")  # noqa: S608
-        for cited in (q(NAME), q(body)):
-            assert quote_names(f"<p>{cited}</p>", copy) == f"<p>{cited}</p>"
-        # no text holds the line Mabillon writes for a call, so it is still marked
-        line = f"Incoming call from 5551234 ({NAME}) to unknown, 5 s"
-        assert quote_names(q(line), copy) == q(line.replace(NAME, f"\u201c{NAME}\u201d"))
-        # in Mabillon's own sentence it is still a name
-        assert quote_names(f"<p>By {NAME}.</p>", copy) == f"<p>By \u201c{NAME}\u201d.</p>"
-
-
-def test_a_sentence_of_the_document_is_cited_word_for_word_across_a_line_break(closed_account):
-    conn, _ = closed_account
-    number = conn.execute(
-        "SELECT identifier FROM accounts WHERE display_name = ? LIMIT 1", (NAME,)
-    ).fetchone()[0]
-    said = f"On May 3 the phone took a call from {NAME} at 3 p.m. to say so, see {number} ({NAME})"
-    # a sentence is never a call's line, also where no stored text holds it
-    assert quote_names(q(said), conn) == q(said)
-    with sqlite3.connect(":memory:") as copy:
-        conn.backup(copy)
-        text = said.replace("Deleted Account", "Deleted\nAccount")
-        _one(copy, f"UPDATE govdoc_paragraphs SET text = '{text}' WHERE rowid = 1")  # noqa: S608
-        for cited in (NAME, said, f"{number} ({NAME})"):
-            assert quote_names(q(cited), copy) == q(cited)
+    assert page.status == 200 and b"[typed name 1] is not a readable PDF" in page.body
+    assert '\u201c<span class="q">Leader.pdf</span>\u201d' in page.body.decode("utf-8")

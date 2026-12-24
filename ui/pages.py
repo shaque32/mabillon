@@ -43,7 +43,7 @@ from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
 from core.report import why
-from core.report.fmt import e, q
+from core.report.fmt import e, q, typed, value
 from core.report.html import (
     COVERAGE,
     EXTRACTION,
@@ -184,7 +184,7 @@ class Page:
     ) -> str:
         who = (
             "<span class='who' title='Your name goes with every decision'>"
-            f"{icon('user')}{said(self.expert)}</span>"
+            f"{icon('user')}{typed(self.expert)}</span>"
             if self.expert
             else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
@@ -3625,6 +3625,13 @@ def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
 # ---------------------------------------------------------------- one evidence item
 
 
+def _reason(kind: str, reason: str | None) -> str:
+    """Why an item was accepted or dismissed, by who said so."""
+    if kind == "ai":
+        return ai_reason(reason)
+    return said(reason) if kind == "expert" else typed(reason)
+
+
 def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str | None:
     items = pipeline.load_evidence(conn, [evidence_id])
     if not items:
@@ -3705,8 +3712,8 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
             "<table><thead><tr><th>#</th><th>Reviewer</th><th>Status</th><th>Reason</th>"
             "<th>When (UTC)</th></tr></thead>"
             + "".join(
-                f"<tr><td>{s}</td><td>{e(who)}</td><td>{e(status)}</td>"
-                f"<td>{ai_reason(reason) if kind == 'ai' else said(reason)}</td>"
+                f"<tr><td>{s}</td><td>{typed(who)}</td><td>{e(status)}</td>"
+                f"<td>{_reason(kind, reason)}</td>"
                 f"<td class='when'>{e(at)}</td></tr>"
                 for s, kind, who, status, reason, at in history
             )
@@ -3763,7 +3770,7 @@ def new_claim_page(
             + f"</span><span class='text'>{q(text)}</span></label>"
         )
     opts = "".join(
-        f"<fieldset class='paras'><legend>{q(title) if title else 'The document'}</legend>"
+        f"<fieldset class='paras'><legend>{value(title or 'The document')}</legend>"
         f"{''.join(items)}</fieldset>"
         for title, items in groups.items()
     )
@@ -3890,16 +3897,16 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
-        who = f"<span class='kind'>{e(kind + sep)}</span>{said(name)}" if sep else e(actor)
+        who = f"<span class='kind'>{e(kind + sep)}</span>{typed(name)}" if sep else e(actor)
         # the sentence; where this screen has none for the action, its id and the start of
         # the stored payload, as the page showed every entry before
-        what = log_words.say(action, payload) or (
+        said = log_words.say(action, payload) or (
             f"<span class='mono'>{e(action)}</span> "
             f"<span class='mono short'>{q(_short(payload, 120))}</span>"
         )
         out.append(
             f"<tr><td>{seq}</td><td class='when'>{screen_records.stamp(at)}</td><td>{who}</td>"
-            f"<td>{what}</td>"
+            f"<td>{said}</td>"
             "<td class='payload'><details><summary>Full entry</summary>"
             f"<div class='mono'>{e(action)} · {e(at)}</div>"
             f"<div class='mono'>{q(payload)}</div></details></td></tr>"
@@ -3980,7 +3987,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     if total["views"]:
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
-            f"{'s' if total['sessions'] != 1 else ''}, by {said(', '.join(total['examiners']))}, "
+            f"{'s' if total['sessions'] != 1 else ''}, by {typed(', '.join(total['examiners']))}, "
             f"from {screen_records.stamp(total['first_at'])} to "
             f"{screen_records.stamp(total['last_at'])}."
         )
@@ -4056,15 +4063,15 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
         when = activity.duration(s.seconds, s.away) if s.is_view else ""
         # a page by its name; an action as the Audit log says it, without the reason given
         # (the log has it), or its id where it has no sentence
-        line = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
-        what = line or e(s.where)
+        said = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
+        what = said or e(s.where)
         # only a page view has a time on the page: an action's item takes that cell's room too
         last = f"<td>{_step_item(s)}</td><td class='dur'>{e(when)}</td>"
         if not s.is_view:
             last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
             f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
-            f"<td>{said(s.examiner)}</td><td>{what}</td>{last}</tr>"
+            f"<td>{typed(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -4191,7 +4198,7 @@ def cases_page(
                 f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
-                f"<tr><td class='name'>{q(name)}<span class='mono'>{said(slug)}</span></td>"
+                f"<tr><td class='name'>{q(name)}<span class='mono'>{typed(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
                 f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
                 f"{e(LOCK_LABEL.get(lock, lock))}</td>"
@@ -4620,7 +4627,7 @@ def setup_page(
     has_run = conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is not None
     if srcs and not has_run:
         options = "".join(
-            f"<option value='{e(s[0])}'>{q(s[4])}</option>" for s in srcs
+            f"<option value='{e(s[0])}'>{value(s[4])}</option>" for s in srcs
         )  # s = (id, kind, fidelity, extraction, file name, ...)
         out.append(
             "<details class='fold' id='remove-file'><summary>Remove a wrongly imported file"

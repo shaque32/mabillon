@@ -43,9 +43,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
 
-from core.audit.record_words import RecordWords
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -430,25 +428,24 @@ def check_decision(
         )
 
 
-def check_report_text(
-    html: str,
-    conn: sqlite3.Connection | None = None,
-    names: Iterable[str] = (),
-    typed: Iterable[str] = (),
-    records: RecordWords | None = None,
-) -> None:
+# What a person reads in a tag; every other attribute is for the browser.
+READ = re.compile(r"""(\b(?:title|aria-label|alt|placeholder)\s*=\s*)("[^"]*"|'[^']*')""")
+_TAG = re.compile(r"<[^>]*>")
+
+
+def _read_in(tag: re.Match[str]) -> str:
+    return f"<{' | '.join(m[2][1:-1] for m in READ.finditer(tag[0]))}>"
+
+
+def check_report_text(html: str) -> None:
     """Tool-authored report text never uses the forbidden words. Cited spans, the expert's own
     reasons and notes, and the word a withheld rationale used are exempt. A model's rationale is
     checked item by item before it is shown (core/review/withheld.py), so one that reaches the
-    page anyway, or a model's reason, is checked like Mabillon's. With the case (`conn`), words
-    that a sentence of Mabillon's prints from a record, unmarked, count as the record's, and so do
-    the examiner's and the cases' `names`, and in quotation marks what a form `typed`
-    (core/audit/record_words.py). `records`: the case's words, when the caller has read them."""
+    page anyway, or a model's reason, is checked like Mabillon's. No name is exempt: one that holds
+    a word never stands in a sentence of Mabillon's (core/report/record_names.py)."""
     own_text = WITHHELD_WORD.sub("", EXPERT_SPAN.sub("", QUOTED_SPAN.sub("", html)))
+    own_text = _TAG.sub(_read_in, own_text)
     m = FORBIDDEN_WORDS.search(own_text)
-    if m and (conn is not None or names or typed or records is not None):
-        own_text = (records or RecordWords(conn, WORDS, names, typed)).unmarked(own_text)
-        m = FORBIDDEN_WORDS.search(own_text)
     if m:
         start = max(0, m.start() - 60)
         raise InvariantViolation(

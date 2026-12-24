@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import sqlite3
 
+from core.report.fmt import value
 from core.report.letter import needs_request, request_letter
 from core.report.restore import context_table, exhibit_section, match_notes
 from core.restore.store import (
@@ -224,8 +225,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
         )
     )
     options = "<option value=''>(none)</option>" + "".join(
-        f"<option value='{e(pid)}'>Page {pg}, paragraph {q(lbl)}: "
-        f"{q(_option_text(txt, str(lbl)))}</option>"
+        f"<option value='{e(pid)}'>Page {pg}, paragraph {value(lbl)}: "
+        f"{value(_option_text(txt, str(lbl)))}</option>"
         for pid, pg, lbl, txt in paragraphs
     )
     out.append(

@@ -82,7 +82,7 @@ does not verify is refused, as for a report.
 | `METHOD.md` | Plain-English method note: what Mabillon did, who labelled the evidence, how to check the bundle, its limits |
 | `report.html` | The claims report, rendered from exactly the rows in `tables/` |
 | `tables/<table>.jsonl` | Every table `core/schema.sql` defines, one JSON object per row the scope holds, in the database's own order |
-| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out record rows by their row hashes per source and table (only when the scope leaves records out), log entries by time, actor, action and hashes (empty in a full bundle) |
+| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out record rows by their row hashes per source and table (only when the scope leaves records out), log entries by time, actor, action and hashes, and each name of a left-out record that holds a word Mabillon never prints and that the report lists (empty in a full bundle) |
 
 Model identity, per model run (`bundle.json` `models`, and `tables/model_runs.jsonl`):
 - Local model: the model file's SHA-256, the seed, the generation settings and the prompt's
@@ -242,6 +242,9 @@ the tests until a check binds it or this list names it (`verify.NOT_BOUND`):
 - `withheld.jsonl why`: which left-out part an evidence item belongs to (dismissed, irrelevant,
   history) is checked only to name a part the bundle left out; the item itself is not in the
   bundle.
+- `withheld.jsonl of, before, name, after`: a name or quote of a record a scoped bundle left out,
+  which holds a word Mabillon never prints ("Deleted Account"). The report lists it under the
+  check's line that names it; the record is not in the bundle to compare it with.
 - `a government document read before documents were logged`: a source that holds only a
   document and its paragraphs, with no import in the log, comes from a case made before the
   reader logged its import. Its paragraphs are bound only where a claim cites them, and verify

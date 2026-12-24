@@ -51,13 +51,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit.invariants import (
-    FORBIDDEN_WORDS,
-    WORDS,
-    InvariantViolation,
-    check_report_text,
-)
-from core.audit.record_words import RecordWords
+from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
@@ -77,7 +71,7 @@ from core.llm import cloud as cloud_llm
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.letter import request_letter
-from core.report.own_names import quote_names
+from core.report.record_names import Labels, RecordNames
 from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
@@ -128,16 +122,14 @@ def report_said(flash: tuple[str, bool] | None) -> str:
 
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
-# The answer to the last form, drawn by `pages.Page.wrap` and `report_said`: plain text, escaped.
+# What opens the answer to the last form (`pages.Page.wrap`, `report_said`).
 ANSWER = re.compile(
-    r"""(<div class="flash toast(?: err)?" role="status">|"""
-    r"""<p class='screen-said(?: err)?' role='[a-z]+'>)([^<]*)"""
+    r"""<div class="flash toast(?: err)?" role="status">"""
+    r"""|<p class='screen-said(?: err)?' role='[a-z]+'>"""
 )
-# The form fields whose words an answer may repeat (`App._keep_typed`): names, which stand in a
-# sentence as they are, and texts, which it repeats only in quotation marks. Only the answer itself
-# may quote either: nowhere else on a page do quoted words count because somebody typed them.
-TYPED_NAMES = ("name", "alias", "label", "file")
-TYPED_TEXTS = ("aliases", "names", "text", "reason", "note", "defined_as")
+# The form fields the answer to a form may repeat (`App._keep_typed`), so never a passphrase, a key
+# or the token.
+TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note")
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
@@ -295,8 +287,6 @@ class App:
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
         self._typed: list[str] = []  # see `_keep_typed`
-        self._given: list[str] = []
-        self._typed_text: list[str] = []
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
@@ -468,7 +458,7 @@ class App:
             return self._redirect("/cases")
         except db.Error as err:
             return self._plain(500, f"cannot open the case database: {err}")
-        self._open_conn = conn  # the word check reads whose words a page holds (`_html`)
+        self._open_conn = conn  # whose names a page may hold (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
         except audit_log.ChainBroken as err:
@@ -1934,10 +1924,13 @@ class App:
         text = request_letter(conn)
         if text is None:
             return self._not_found(page, "no request is needed for this case")
+        text, names = Labels(RecordNames(conn)).text(text)
         try:
-            check_report_text(text, conn)
+            check_report_text(html.escape(text))
         except InvariantViolation as err:
             return self._plain(500, f"letter withheld: {err}")
+        if names:
+            text += f"\n\n{names}"
         return Response(
             200,
             text.encode("utf-8"),
@@ -2082,43 +2075,33 @@ class App:
         ]
 
     def _keep_typed(self, form: dict[str, str]) -> None:
-        """What this form typed that holds one of the four words, until the next form: the fields
-        listed here and no other, so never a passphrase, a key or the token."""
-        self._typed, self._typed_text = (
-            [form[k] for k in fields if FORBIDDEN_WORDS.search(form.get(k, ""))]
-            for fields in (TYPED_NAMES, TYPED_TEXTS)
-        )
-        listed = [n.strip() for k in ("aliases", "names") for n in form.get(k, "").split(",")]
-        self._given = [*self._typed, *(n for n in listed if FORBIDDEN_WORDS.search(n))]
+        """What this form typed that holds one of the four words, until the next form: whole, and
+        each name of a list."""
+        held = [form[k] for k in TYPED if FORBIDDEN_WORDS.search(form.get(k, ""))]
+        self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
 
-    def _typed_names(self) -> list[str]:
-        """The names a person chose that a page may print and the case may not hold: the
-        examiner's, each case's with its place on this computer, and a name the last form held (its
-        answer may repeat it)."""
-        names = [self.expert or "", str(self.home or ""), *self._typed]
+    def _named(self) -> list[tuple[str, str]]:
+        """The names a person chose that a page may print and the case may not hold, each with what
+        it is: the examiner's, and each case's with its place on this computer."""
+        names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
         listed = cases.list_cases(self.home) if self.home is not None else []
         for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
-            names += [c.name, c.folder.name, str(c.folder), str(c.db)]
-        return [n for n in names if n]
+            names += [(c.name, "case name"), (c.folder.name, "folder")]
+            names += [(str(c.folder), "folder"), (str(c.db), "file name")]
+        return names
 
     def _html(self, body: str, status: int = 200) -> Response:
-        # nothing to look up on a page with none of the four words
-        found = FORBIDDEN_WORDS.search(body)
-        names = self._typed_names() if found else []
-        records = RecordWords(self._open_conn, WORDS, names) if found else None
+        if FORBIDDEN_WORDS.search(body):  # a page with none of the four words is as it was
+            names, answer = self._named(), None
+            if self._typed and ANSWER.search(body):
+                answer = (ANSWER, RecordNames(self._open_conn, names, self._typed))
+            body = Labels(RecordNames(self._open_conn, names), answer).page(body)
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
-            own = TEXTAREA.sub("<textarea></textarea>", body)
-            check_report_text(ANSWER.sub(r"\1", own), records=records)
-            for answer in ANSWER.findall(own) if found else ():
-                typed = [*self._typed, *self._typed_text]
-                said = RecordWords(self._open_conn, WORDS, names, typed, self._given)
-                check_report_text(answer[1], records=said)
+            check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
         except InvariantViolation as err:
             return self._plain(500, f"page withheld: {err}")
-        if found:  # checked as it stands: only then do names get their quotation marks
-            body = quote_names(body, self._open_conn, names, records)
         return Response(
             status,
             body.encode("utf-8"),

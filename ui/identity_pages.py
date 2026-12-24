@@ -17,6 +17,7 @@ import sqlite3
 from core import pipeline
 from core.identity import aliases
 from core.identity import links as L
+from core.report.fmt import value
 from ui import records as screen_records
 from ui.icons import icon
 from ui.pages import Page, _folded, _select, e, link, q
@@ -279,7 +280,7 @@ def _unplaced(page: Page, names: list[L.UnplacedName], persons: list[L.Person]) 
         if u.matches == 0 and persons:
             # starts on "Choose…": a name joins a person only by the expert's own pick
             opts = CHOOSE + "".join(
-                f"<option value='{e(p.id)}'>{q(p.name)}</option>" for p in persons
+                f"<option value='{e(p.id)}'>{value(p.name)}</option>" for p in persons
             )
             add += page.form(
                 "/person/alias/add",
@@ -428,12 +429,12 @@ def identities_page(conn: sqlite3.Connection, page: Page) -> str:
     if case.persons and case.groups:
         accounts = sorted(case.groups.values(), key=lambda g: g.label.casefold())
         acc_opts = CHOOSE + "".join(
-            f"<option value='{e(g.account_ids[0])}'>{q(g.label)}"
-            f"{' · ' + q(g.names[0].text) if g.names else ''}</option>"
+            f"<option value='{e(g.account_ids[0])}'>{value(g.label)}"
+            f"{' · ' + value(g.names[0].text) if g.names else ''}</option>"
             for g in accounts
         )
         per_opts = CHOOSE + "".join(
-            f"<option value='{e(p.id)}'>{q(p.name)}</option>" for p in case.persons
+            f"<option value='{e(p.id)}'>{value(p.name)}</option>" for p in case.persons
         )
         out.append(
             "<h2 id='link-yourself'>Link an account yourself</h2>"

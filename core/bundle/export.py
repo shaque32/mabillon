@@ -13,7 +13,9 @@ nothing until the examiner confirms counsel reviewed it. The bundle holds the ca
     withheld.jsonl     what the scope left out that a digest in the audit log names: each
                        evidence item and model call by its hash, an import's left-out rows by
                        their row hashes (per source and table: import.rows), each audit-log
-                       entry by its time, actor, action and hashes (empty in a full bundle)
+                       entry by its time, actor, action and hashes (empty in a full bundle);
+                       and each name of a left-out record that holds a word Mabillon never prints
+                       and that the report lists (core/report/record_names.py)
 
 Scope. By default a bundle holds only what the verdicts rest on: the latest audit's
 assumptions, check results and evidence items, the records they cite (with the thread and
@@ -74,6 +76,7 @@ from core.enrich.records import kind_of
 from core.ingest import rows_digest
 from core.llm import cloud
 from core.report import html as report_html
+from core.report.record_names import RecordNames
 from core.review import activity, audit_log, withheld
 from core.review.actions import ReviewError, _expert
 from core.timeline.settings import Settings
@@ -188,7 +191,9 @@ class Plan:
         return (
             None
             if self.full
-            else report_html.BundleScope(self.included, dict(self.left_out), dict(self.log))
+            else report_html.BundleScope(
+                self.included, dict(self.left_out), dict(self.log), withheld_names(self.withheld)
+            )
         )
 
     def describe_scope(self) -> str | dict[str, Any]:
@@ -606,6 +611,15 @@ def withheld_log(withheld: list[dict[str, Any]]) -> dict[int, dict[str, str]]:
     }
 
 
+def withheld_names(withheld: list[dict[str, Any]]) -> tuple[dict[str, str], ...]:
+    """The names of left-out records withheld.jsonl lists, for the report to list."""
+    return tuple(
+        {k: str(w[k]) for k in ("of", "before", "name", "after")}
+        for w in withheld
+        if w.get("kind") == "name"
+    )
+
+
 def withheld_known(withheld: list[dict[str, Any]]) -> dict[str, str]:
     """Evidence item and model call id -> the hash withheld.jsonl lists for it."""
     return {
@@ -775,19 +789,15 @@ def _build(
     files: dict[str, bytes] = {}
     for table, cols in schema_tables():
         files[f"{TABLES}{table}.jsonl"] = _dump(conn, table, cols, scope.keep[table])
-    files[WITHHELD] = _jsonl(scope.withheld)
     # Everything below is read from the bundle's own rows, as core/bundle/verify.py reads them.
     mem = load(files)
     try:
         facts = derived(mem, run, scope.withheld)
-        # its words are checked against the whole case, before any name gets quotation marks: the
-        # report may name a record this bundle's scope leaves out
-        report = report_html.render_report(
-            mem, logged, scope.scope(), left_out=left_out, whole_case=conn
-        )
+        report = _report(conn, mem, logged, scope, left_out)
     finally:
         mem.close()
-    invariants.check_report_text(report, conn)  # and once more as it is written
+    files[WITHHELD] = _jsonl(scope.withheld)
+    invariants.check_report_text(report)
     files[REPORT] = report.encode("utf-8")
     if inputs_dir is not None:
         _case_copies(facts["inputs"], inputs_dir)
@@ -831,6 +841,34 @@ def _build(
         assert passphrase is not None  # noqa: S101 - checked by export_bundle
         data = sealed.seal(data, passphrase)
     return data, run, facts["audit_log"], facts["contents"], scope, now
+
+
+def _report(
+    conn: sqlite3.Connection,
+    mem: sqlite3.Connection,
+    logged: Settings,
+    scope: Plan,
+    left_out: dict[str, str] | None,
+) -> str:
+    """The report, rendered from the bundle's own rows (`mem`). A check's line may name a record a
+    scope leaves out, with a word Mabillon never prints. Then the report has to list that name, so
+    withheld.jsonl carries it (`scope.withheld`): without it the claim could not be shown."""
+    unshown: dict[str, str] = {}
+    try:
+        report = report_html.render_report(mem, logged, scope.scope(), left_out=unshown)
+    except invariants.InvariantViolation:
+        if scope.full:
+            raise
+        report = ""
+    if not scope.full and (unshown or not report):
+        whole = RecordNames(conn)
+        report_html.render_report(mem, logged, scope.scope(), names_of=whole)
+        scope.withheld += [{"kind": "name", **w} for w in whole.missing(RecordNames(mem))]
+        unshown.clear()
+        report = report_html.render_report(mem, logged, scope.scope(), left_out=unshown)
+    if left_out is not None:
+        left_out |= unshown
+    return report
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> bytes:
