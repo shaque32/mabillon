@@ -113,6 +113,36 @@ def test_span_across_a_pdf_line_break_is_kept():
     assert not span_in("   ", para)
 
 
+def test_a_word_the_page_parts_at_a_line_end_is_still_the_documents_word():
+    """Affidavit pages break words: "counter-" / "feit". A model writes "counterfeit", and the
+    claim was thrown away. A hyphen the word has anyway ("well-" / "known") may be kept too."""
+    from core.claims.extract import quotes_in, settle_quote_ends, span_in
+
+    para = (
+        '9. The tickets are counter-\nfeit tablets. REYES wrote, "bring the well-\nknown counter-\n'
+        'feits to 555-\n0142." He is self-\nemployed.'
+    )
+    assert span_in("The tickets are counterfeit tablets.", para)
+    assert span_in("The tickets are counter-feit tablets.", para)
+    assert span_in("The tickets are counter-\nfeit tablets.", para)
+    assert span_in("He is self-employed.", para)
+    assert not span_in("The tickets are counter feit tablets.", para)
+    assert not span_in("The tickets are encounterfeit tablets.", para)
+    assert quotes_in('REYES wrote "bring the well-known counterfeits to 555-0142."', para)
+    assert quotes_in('REYES wrote "counterfeits".', para)
+    assert not quotes_in('REYES wrote "feits to".', para)  # never part of a word
+    assert not quotes_in('REYES wrote "bring the known counterfeits".', para)
+    assert not quotes_in('REYES wrote "to 5550142".', para)  # digits are never run together
+    assert settle_quote_ends('REYES wrote "the well-known counterfeits."', para) == (
+        'REYES wrote "the well-known counterfeits".'
+    )
+    # reader versions up to govdoc-pdf/5 stored that hyphen as a control character
+    assert span_in("refers to counterfeit", "refers to counter\x02\nfeit oxycodone")
+    # a hyphen inside a line, and a dash that closes a line, part nothing
+    assert not span_in("a reentry", "a re-entry")
+    assert not span_in("he leftthen", "he left -\nthen")
+
+
 def test_claim_quoting_words_the_paragraph_did_not_write_is_dropped():
     """Claude review on #305: v1.1 keeps a message's quoted words in its claim, so the quote is
     checked like the span: a tidied quote is dropped, never stored."""

@@ -164,7 +164,7 @@ def _used(
         said = set(_WORD.findall(claim.casefold()))
         places = [
             [i for i, (s, e) in enumerate(parts) if s < m.end() and m.start() < e]
-            for m in re.finditer(r"\s+".join(map(re.escape, span.split())) or r"(?!)", text)
+            for m in re.finditer(extract.span_pattern(span, text), text)
         ]
         places = [p for p in places if p]
         its: set[int] = set()
