@@ -150,12 +150,13 @@ _PLACE = re.compile(
 )
 # Where something was, in any words: "at the bar", "from the parking lot", "near Dollar Saver".
 _AT = re.compile(
-    r"\b(?:(?P<near>near|inside|outside|behind|beside|across\s+from)|(?P<at>at)|from|in)\s+"
+    r"\b(?:(?P<near>near|inside|outside|behind|beside|across\s+from)|(?P<at>at)|from|in)\s+(?!(?:the\s+)?address\s+book\b)"
     r"(?P<the>(?:the|an?|his|her|their)\s+)?(?P<what>[A-Za-z][\w'\u2019-]*(?:\s+[\w'\u2019-]+){0,2})",
 )
 _TO = re.compile(r"\bto\s+(?:his|her|their|an?|the)\s+([a-z]+(?:\s+[a-z]+){0,2})")
 _NOT_A_PLACE = _w(
-    "extraction extractions report reports evidence affidavit document sentence paragraph table "
+    "group inbox outbox folder album gallery library log direction order extraction extractions "
+    "report reports evidence affidavit document sentence paragraph table "
     "row data database backup roll list phone phones device devices number numbers account "
     "accounts app application case bail paperwork custody contacts total least most once first "
     "last end start same middle question response rate all each other"
@@ -205,7 +206,7 @@ _RETOLD_THEN_QUOTE = re.compile(
     r"[^\"\u201c\u201d]*?\bto\s+(?!the\b|an?\b|his\b|her\b)[a-z]+\b[^\"\u201c\u201d]*[\"\u201c]"
 )
 _WHO = re.compile(
-    r"\b(?:who\s+(?:is|was|are|were)(?!\s+(?:also\s+)?[\w-]+(?:ed|ing)\b)|(?:is|was|are|were)\s+(?:also\s+)?saved\s+(?:[\w'\u2019]+\s+){0,5}?(?:as|under|with\s+the\s+name)|(?:is|was|are|were)\s+(?:the\s+)?(?:\w+\s+)?users?\s+of|used\s+by|belong(?:s|ed)?\s+to"
+    r"\b(?:who\s+(?:is|was|are|were)(?!\s+(?:also\s+)?[\w-]+(?:ed|ing)\b)|(?<!\bcontacts\s)(?:is|was|are|were)\s+(?:also\s+)?saved\s+(?:[\w'\u2019]+\s+){0,5}?(?:as|under|with\s+the\s+name)|(?:is|was|are|were)\s+(?:the\s+)?(?:\w+\s+)?users?\s+of|used\s+by|belong(?:s|ed)?\s+to(?!\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
     r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|known\s+as"
     r"|the\s+(?:two\s+)?(?:man|men|woman|women)"
     r"|brothers?|sisters?|mother|father|sons?|daughters?|wife|husband|girlfriend|boyfriend|fianc[eé]e?"
@@ -222,7 +223,7 @@ _ROLE = re.compile(
 # Acts off the phone, what someone knew or saw, and what an officer did.
 _ACT = re.compile(
     r"\bkept\s+watch\b|\bwatch(?:ed|ing)?\s+on\b|\b(?:knew|knows|believe[sd]?|aware|intend(?:s|ed)|wanted|read\s+(?:the|his|her|their|it)|saw"
-    r"|heard)\b|"
+    r"|heard(?!\s+back\b))\b|"
     r"\b(?:paid|payments?|purchas(?:e|es|ed)|bought|sale|sold|delivery|delivered(?!\s*(?:$|[,.;]|(?:at|on|but|and|or)\b))|stolen|stole|seized"
     r"|seizure|arrest(?:ed)?|met|deleted\s+(?:the|his|her|their|all|any|every)\b)\b"
     r"|\b(?:officers?|affiant|agents?|detectives?|deput(?:y|ies)|examiners?|investigators?|police)"
@@ -350,6 +351,15 @@ _RECORD_TALK = _w(
 )
 # a report about the phone's records, and what an extraction tool did with them
 _MORE_RECORD_TALK = _w(
+    "alarm alarms reminder reminders appointment appointments keyword keywords term terms query "
+    "queries bookmark bookmarks tab tabs web page thumbs-up thumbs-down lowercase uppercase "
+    "capitals percent percentage minimum maximum highest lowest greatest largest smallest busiest "
+    "difference sum outnumber outnumbers outnumbered yield yields yielded reveals revealed "
+    "identifies denotes denoted assigned queued sit sits front rear type types kind kinds format "
+    "instance instances occasion occasions successful successfully unsuccessful correspondent "
+    "counterpart weekday weekdays moment moments instant exact precise rounded stamped epoch unix "
+    "onward onwards mid halfway respective members profile avatar powered restarted rebooted "
+    "locked modification modifications "
     "read reads reading gives arrive arrives arrived "
     "arriving arrival display displays displayed displaying tally tallies "
     "tallied registers registered note notes coincide coincides coincided overlap overlaps "
@@ -365,6 +375,45 @@ _MORE_RECORD_TALK = _w(
     "thumbnail thumbnails size sizes bytes kilobytes megabytes kb mb gb serial imei imsi digits "
     "digit prefix mailbox channel channels server servers session sessions feature mode wi-fi "
     "wifi bluetooth mobile wireless landline landlines url urls ids"
+)
+# the things a phone, an app or an extraction report has in it
+_THINGS = _w(
+    "recents favorites metadata header headers body bodies bubble bubbles field fields column "
+    "columns value values flag flags tag tags entry entries item items element elements artifact "
+    "artifacts file files directory path category categories code codes passcode link links "
+    "address addresses book camera lens image images clip clips roll battery storage memory card "
+    "sim network carrier keyboard notification notifications alert alerts banner badge ringtone "
+    "invitation invitations invite invites follower followers story stories reel reels comment "
+    "comments like likes feed hashtag hashtags cache cookie cookies calendar transcript "
+    "transcripts transcription trash junk spam archive hit hits result results match matches "
+    "chat chats channel channels window windows app's log's phone's device's "
+    "group's thread's message's chat's text's call's contact's account's user's sender's "
+    "downloading chatted chatting volume oldest newest "
+    "smartphone smartphones tablet multimedia attachment attachments connection connections log "
+    "logs portion slot menu button tone beep greeting"
+)
+# everyday words for what records do, how many there are and how they stand to each other
+_ORDINARY = _w(
+    "author authors authored authoring capture captures captured capturing retain retains "
+    "retained invites tagged greeted transferred relayed dispatched paired restored renamed "
+    "launched launches launching close closes closed closing resume resumes resumed resuming "
+    "trail trails trailed lag lags lagged predate predates predated postdate postdates postdated "
+    "precedes straddle straddles straddled bracket brackets constitute constitutes constituted "
+    "represent represents represented rank ranks ranked schedule scheduled schedules apply applied "
+    "pulled present inactive idle dormant silent addressed depict depicts depicted "
+    "disclose discloses disclosed document's expressed measured measures extracting extracted "
+    "archiving unlocking installing uninstalling finish finished finishes finishing completes "
+    "complete completing return returns returned returning failed fail fails failing succeeded "
+    "wrapped scrolled monthly yearly annual annually weekly combined collectively jointly "
+    "separately individually apiece versus against amongst beyond ahead behind mutual unique "
+    "encrypted standard regular animated scanned sized numeric alphanumeric anonymous restricted "
+    "private withheld frequent whole nonzero zero-second ephemeral temporary permanent "
+    "secondary primary main alternate alternating alternated alternately interspersed "
+    "interrupted uninterrupted attempt's sender's reached reaching greatest whether how "
+    "namely specifically accordingly likewise similarly conversely instead "
+    "rather next-to-last penultimate opposite back-and-forth screenshot screenshots swipe "
+    "swiped tapped tap toggled toggle pressed press playback recipient's caller's reflects "
+    "ascending descending sorted sort filtered filter"
 )
 _REPORT_TALK = _w(
     "report reports reported affidavit paragraph paragraphs footnote footnotes section sections "
@@ -383,11 +432,12 @@ _RECORD_NOUN = (
     r"|conversations?|exchanges?|e-?mails?|posts?|sms|mms)\b"
 )
 _PHRASES = re.compile(
-    rf"\b(?:left\s+(?:[\w@.'\u2019+-]+\s+){{0,5}}?(?:voicemails?|messages?)"
+    rf"\b(?:left(?=\s+(?:[\w@.'\u2019+-]+\s+){{0,5}}?(?:voicemails?|messages?)\b)"
     r"|(?:went|go|goes|gone|going)\s+(?:unanswered|unread|unreturned|(?:straight\s+|directly\s+)?to\s+"
     r"voicemail)"
     rf"|{_RECORD_NOUN}\s+(?:that\s+|which\s+)?(?:came|comes|went|ran|runs?|got)"
-    r"|(?:ran|runs?|running)\s+(?:for\s+|from\s+|to\s+)?(?=(?:about\s+|over\s+|nearly\s+|just\s+)*\d)"
+    r"|(?:ran|runs?|running)\s+(?:for\s+|from\s+|to\s+)?(?=(?:about\s+|over\s+|nearly\s+|just\s+)*(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b"
+    r"|eight\b|nine\b|ten\b|an?\s+(?:second|minute|hour)))"
     r"|(?:took|takes?|taken|taking)\s+place"
     rf"|{_RECORD_NOUN}\s+(?:(?:was|were|is|are)\s+)?taken"
     r"|(?:got|gets?)\s+no\s+(?:reply|response|answer)"
@@ -399,6 +449,8 @@ _PHRASES = re.compile(
     r"|(?:carries|carried|bears|bore)\s+(?=(?:the|a|an)\s+(?:[\w'\u2019]+\s+){0,2}(?:,\s+)?(?:status|time|date|timestamp"
     r"|caption|label|mark|tag)\b)|(?<=,\s)tag\b"
     r"|(?:dropped|rose|fell|grew|increased|decreased)\s+(?:to\s+|from\s+)(?=\d)|tried\s+(?=[\d(+@])"
+    rf"|(?<!\bhis\s)(?<!\bher\s)new\s+(?=(?:[\w-]+\s+)?{_RECORD_NOUN}|contacts?\b|group\s+chat)"
+    r"|location\s+pins?|the\s+letter\s+(?=[A-Z]\b)|capture\s+(?:date|time)s?"
     r"|lies\s+between|in\s+a\s+row|hung\s+up|picked\s+up(?=\s*(?:[,.]|at\b|after\b|on\b|$))"
     r"|airplane\s+mode|area\s+codes?|contact\s+cards?|voicemail\s+box"
     r"|(?:heart|like|laugh|haha|thumbs[- ](?:up|down))\s+(?=reactions?|emojis?)|[\w-]+\s+emojis?"
@@ -409,8 +461,41 @@ _PHRASES = re.compile(
     rf"{_RECORD_NOUN}|group\b)|(?:group|chat)\s+members?|members?\s+of\s+the\s+(?=group|chat)"
     r"|(?:accounts?|numbers?|usernames?|handles?)\s+associated\s+with"
     r"|(?:was|were|is|are)\s+found\s+(?=(?:on|in)\b)"
+    r"|groups?(?!\s+(?:called|dialed|phoned|used|contacted|spoke|texted|messaged|exchanged|placed))"
+    r"|in\s+(?:chronological|sequential|date|time|reverse|ascending|descending|that)\s+order"
+    rf"|traded(?=\s+(?:[\w-]+\s+){{0,3}}?{_RECORD_NOUN})|missing(?=\s+(?:an?|the|his|her)\s+call)"
+    r"|tried\s+to(?=\s+(?:call|reach|text|message|phone|dial|contact|ring)\b)|stood\s+at(?=\s+\d)"
+    r"|took(?=\s+(?:\d+|\w+)\s+(?:seconds|minutes|hours|days)\s+to\s+(?:answer|reply|respond))"
+    r"|invited(?=[^,;.]*\b(?:group|chat|channel)\b)"
+    rf"|(?:carrying|carries)\s+(?=(?:an?|the|no|one|two|three)\s+(?:\w+\s+){{0,2}}?"
+    rf"(?:attachments?\b|files?\b|captions?\b|{_RECORD_NOUN}))"
+    r"|belong(?:s|ed)\s+to(?=\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
+    r"|live\s+photos?|short\s+codes?|heard\s+back(?=\s+from\b)|picks?\s+up\s+again|goes\s+back\s+to|cut\s+off"
+    r"|on\s+the\s+line(?=\s+with\b)|went\s+out(?=\s+to\b)|changed\s+hands"
+    rf"|(?:got|gets?)\s+(?=(?:an?|the|one|two|three|four|five|\d+)\s+(?:[\w-]+\s+){{0,3}}?"
+    rf"{_RECORD_NOUN})|(?:came|come|comes)\s+(?:in|through|back)"
+    r"|(?:run|runs|ran|come|comes|came)\s+to(?=\s+[\d,]+\b)|stops?\s+at(?=\s+(?:message|\d))"
+    r"|(?:keypad|lock|home|splash)\s+screen|do\s+not\s+disturb|most\s+frequently"
+    r"|(?:[\w-]+\s+){1,2}emojis?"
     r"|pen[- ]registers?|(?:sim|memory|sd)\s+card"
     r"|toll[- ]free|question\s+mark|could\s+not\s+be|returned\s+the)\b",
+    re.I,
+)
+# The examiner's or the writer's own finding adds nothing to the record it introduces: "Agents
+# identified a WhatsApp call", "A review of the phone showed that", "the seized phone".
+_FINDER = (
+    r"(?:(?:your|the|this|an?)\s+(?:affiant|examiner|analyst|undersigned)|affiant|examiners|I|we"
+    r"|investigators|agents|detectives|analysts)"
+)
+_FINDING = re.compile(
+    rf"\b{_FINDER}\s+(?:also\s+|then\s+|later\s+)?(?:found|locat(?:ed|es)|identif(?:ied|ies)"
+    r"|not(?:ed|es)|count(?:ed|s)|tall(?:ied|ies)|recovered|(?<=\b[Ii]\s)(?:saw|observed|reviewed)"
+    r"|(?<=\b[Ww]e\s)(?:saw|observed|reviewed)|scrolled\s+through|documented|recorded)\s+"
+    rf"(?=that\b|(?:[\w.'\u2019-]+\s+){{0,5}}?(?:{_RECORD_NOUN}|contacts\b))"
+    r"|\b(?:(?:an?|the|my|our|your|this)\s+)?(?:(?:affiant's|examiner's|agent's|detective's"
+    r"|detective|forensic|further|later|subsequent|manual|full|closer|physical)\s+){0,3}"
+    r"(?:review|analysis|examination|inspection|processing)\s+of\b"
+    r"|(?<=\bthe\s)seized\s+(?=(?:phone|cellphone|handset|device|smartphone|telephone)s?\b)",
     re.I,
 )
 _PLAIN = (
@@ -419,6 +504,8 @@ _PLAIN = (
     | _ORDER_AND_TIME
     | _RECORD_TALK
     | _MORE_RECORD_TALK
+    | _THINGS
+    | _ORDINARY
     | _REPORT_TALK
     | _RECORDS
     | _CALENDAR
@@ -426,13 +513,30 @@ _PLAIN = (
     | _ENDS
     | _RECORD_ACTS
 ) - _w("may march work missing")  # the months have a capital; "at work", "went missing"
+# what a time or a role may be told by without naming anything off the phone
+_RECORDS_OWN = _CALENDAR | _w(
+    "calendar caller callee sender recipient recipients participant participants creation receipt "
+    "transmission start end beginning middle midpoint close first second third last final log's "
+    "app's alarm reminder timestamp timestamps backup reboot installation deletion archiving "
+    "sending dialing missing of the a its"
+)
 # beside a quote these only introduce it ('warned REYES, "stay off the phone"')
 _INTRODUCES = _w(
     "ask asks asked asking tell tells told telling warn warns warned warning add adds added "
     "remark remarked comment commented note noted explain explained announce announced continue "
-    "exclaim exclaimed inquire inquired offer offered"
+    "advise advises advised inform informs informed greet greets greeted joke joked question "
+    "questions exclaim exclaimed inquire inquired offer offered"
+)
+# listed words that are also places or people off the phone: "at the store", "to his party"
+_ALSO_A_PLACE = _w(
+    "store stores front back side sides post posts station address addresses service services "
+    "party parties window windows line lines button book channel court screen body bodies store's "
+    "store"
 )
 _LOWER_WORD = re.compile(r"(?<![\w@.+/#$_'\u2019-])[a-z][a-z'\u2019-]*(?![\w@_/]|\.\w)")
+_FIRST_CLAUSE = re.compile(  # "Desperate to reach her, REYES ..."
+    r"^\W*([A-Z][a-z]+)(?=\s+(?:to|with|by|about|of|over|and|from|for)\s[^,]*,)"
+)
 _FIRST_WORD = re.compile(r"^\W*([A-Z][a-z]+(?:ly|ing|ed))\b(?!\s+[a-z])")
 
 
@@ -443,8 +547,9 @@ def _unlisted(bare: str, quoted: bool, labels: Set[str]) -> str | None:
         bare = re.sub(rf"\b{re.escape(label)}(?=\W)(?:{_LABEL_NOUN.pattern})?", " , ", bare)
     plain = guard._CLOCK.sub(" ", guard._DATE.sub(" ", bare))
     plain = _PHRASES.sub(" , ", plain)
-    if (m := _FIRST_WORD.match(plain)) and m.group(1).casefold() not in _PLAIN:
-        return m.group(1)
+    for first in (_FIRST_WORD, _FIRST_CLAUSE):
+        if (m := first.match(plain)) and m.group(1).casefold() not in _PLAIN:
+            return m.group(1)
     for m in _LOWER_WORD.finditer(plain):
         word = m.group(0).strip("'\u2019-")
         if _is_plain(word) or quoted and word in _INTRODUCES:
@@ -534,6 +639,8 @@ def _outside_event(bare: str, labels: Set[str] | None = None, timing: bool = Fal
         content = [n for n in named if n.casefold() not in _BEFORE_NOUN]
         if content and content[0] in _PLAIN and re.search(r"(?:ing|ed)$", content[0]):
             continue  # "after receiving", "when converted from UTC": a record's own verb
+        if content and all(n.casefold() in _RECORDS_OWN for n in content):
+            continue  # "as the caller", "after its creation", "during calendar year 2020"
         if not content or re.search(r"\d", content[0]):
             continue
         if content[0].casefold() in _CALENDAR and not (  # "the November burglary"
@@ -548,7 +655,7 @@ def _outside_event(bare: str, labels: Set[str] | None = None, timing: bool = Fal
 
 def is_paper(source: str) -> bool:
     """The source named is a record or a part of the document, not a person."""
-    return _names_a_record(_words(source), _RECORDS | _PAPERS)
+    return _names_a_record(_words(source), _RECORDS | _PAPERS | _w("receipt log logs system"))
 
 
 def _person_says(bare: str) -> str | None:
@@ -564,6 +671,8 @@ def _somewhere(bare: str) -> str | None:
     for m in _AT.finditer(bare):
         what = m.group("what").split()
         first = what[0]
+        if first.islower() and _is_plain(first) and first not in _ALSO_A_PLACE:
+            continue  # any word off the lists moves the claim by itself
         if any(
             w.casefold() in among for w in what for among in (_RECORDS, _NOT_A_PLACE, _CALENDAR)
         ):
@@ -586,7 +695,7 @@ def _to_someone(bare: str) -> str | None:
     """A party named only by who they are ("to his parole officer"): no record says that."""
     for m in _TO.finditer(bare):
         who = m.group(1).split()
-        if who[0] in _GRAMMAR:  # "to her that says", "to his and"
+        if who[0] in _PLAIN - _ALSO_A_PLACE:  # "to her that says", "to the start of"
             continue
         if not any(w in among for w in who for among in (_RECORDS, _NOT_A_PLACE)):
             return " ".join(m.group(0).split())
@@ -631,7 +740,7 @@ def rests_outside(
     kind = ClaimType(claim_type)
     if kind not in CODE_SUPPORT_TYPES:
         return None
-    bare = _bare(text)
+    bare = _FINDING.sub(" ", _bare(text))
     quoted = guard._quote(text) or any(
         not guard._labels_only(m.group(1)) for m in _SINGLE_QUOTED.finditer(text)
     )
@@ -664,12 +773,11 @@ def rests_outside(
         return ClaimType.EVENT, words
     if kind is ClaimType.COUNT and (words := _counts_something_else(bare)):
         return ClaimType.EVENT, words
+    phone_things = _RECORDS | _EXTRACTION | _PHONES | _THINGS
     known = guard._FILE.sub(" file ", bare)
     for label in labels:  # "the SEARCH" is the document's event, never a search on the phone
         known = re.sub(rf"\b{re.escape(label)}\b", " , ", known)
-    if not (
-        quoted or _names_a_record(_words(known), _RECORDS | _EXTRACTION) or _SPOKEN.search(known)
-    ):
+    if not (quoted or _names_a_record(_words(known), phone_things) or _SPOKEN.search(known)):
         return ClaimType.EVENT, " ".join(text.split()[:6])
     if words := _unlisted(bare, quoted, labels):
         return ClaimType.EVENT, words
