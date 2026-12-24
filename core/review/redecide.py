@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import invariants, rules, testability
+from core.audit import invariants, near_miss, rules, testability
 from core.contracts import (
     CONTRACTS_VERSION,
     PipelineRunStatus,
@@ -280,6 +280,7 @@ def redecide(
                     stipulations,
                     result.run_id,
                     **testability.verdict_inputs(conn, accepted, claim.id, checks),
+                    confirmed_near=near_miss.confirmed(conn, claim.id, assumptions, checks),
                 ).model_copy(update={"decided_at_utc": now})  # the run's clock, not rules.py's
                 invariants.check_decision(
                     conn,

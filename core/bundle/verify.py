@@ -67,7 +67,16 @@ from pathlib import Path
 from typing import Any
 
 from core import db, encryption, pipeline
-from core.audit import case_events, challenge, invariants, quotes, rules, stance, testability
+from core.audit import (
+    case_events,
+    challenge,
+    invariants,
+    near_miss,
+    quotes,
+    rules,
+    stance,
+    testability,
+)
 from core.audit import review as review_mod
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
@@ -2251,6 +2260,15 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             actions[p.get("verdict_id")].append((actor, act, {**p, "_seq": seq}))
     decided_at = _decided_at(log, run)
     accepted = testability.accepted_in(conn, run)  # rules 0.4.0: the step's proposals it used
+    for _s, _a, actor, act, p in log:
+        if act in (near_miss.CONFIRM_ACTION, near_miss.OPEN_ACTION) and not str(actor).startswith(
+            "expert:"
+        ):
+            out.add(
+                FAIL,
+                "verdicts",
+                f"{p.get('claim_id')}: a near miss was answered by {actor}, not by an expert",
+            )
     n = overridden = untimed = 0
     for claim_id, items in sorted(run["manifest"].items()):
         claim = claims.get(claim_id)
@@ -2263,9 +2281,18 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             for e in pipeline.load_evidence(conn, items["evidence"])
         ]
         checks = pipeline.load_checks(conn, items["checks"])
+        assumptions = pipeline.load_assumptions(conn, items["assumptions"])
+        near = near_miss.confirmed(  # rules 0.9.0, rule 1c: as the run read the claim and the log
+            conn,
+            claim_id,
+            assumptions,
+            checks,
+            claim_sha=testability.row_sha256(_claim_as_tried(claim, log, positions[claim_id])),
+            before=positions[claim_id],
+        )
         decision = rules.decide_verdict(
             claim,
-            pipeline.load_assumptions(conn, items["assumptions"]),
+            assumptions,
             evidence,
             checks,
             stipulations,
@@ -2273,6 +2300,7 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             **testability.verdict_inputs(
                 conn, accepted, claim_id, checks, before=positions[claim_id]
             ),
+            confirmed_near=near,
         )
         stored = pipeline.load_verdict(conn, claim_id, run["run_id"])
         if stored is None:

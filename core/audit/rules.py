@@ -11,7 +11,20 @@ record and never says whether it was reviewed.
 
 Rule 1. Contradiction. The claim is CONTRADICTED if any core assumption has
     (a) a deterministic check that failed, or
-    (b) a contradicting evidence item that an expert or counsel accepted.
+    (b) a contradicting evidence item that an expert or counsel accepted, or
+    (c) a named near miss that an expert confirmed (rules 0.9.0, Arsh, 2026-12-24).
+    A named near miss is an inconclusive result of a check in _NEAR_MISS:
+        - nearest_record: no other check on the core assumption passed or failed, and one record
+          says nearly what the claim says. The result names it and how the two differ. When they
+          differ in time, it is given only if the extraction itself records the phone's time zone,
+          and it states the zone used, where the zone came from and the time as stored.
+        - claim_weekday: the claim writes a weekday and a full date, and that date was another
+          day of the week. This is calendar arithmetic and names no record.
+    It counts only once an expert confirms that exact result: the claim is about this record, or
+    this date, and is wrong about it (confirmed_near). Counsel's or the AI reviewer's word is
+    not enough. Until then it contradicts nothing. An unconfirmed nearest_record blocks nothing;
+    an unconfirmed claim_weekday blocks SUPPORTED (rule 3d), because the claim as written is
+    wrong about its own date. The caller passes the ids an expert confirmed exactly as shown.
     A failed check on an assumption an agent proposed (agent_proposed: the testability step's,
     core/audit/testability.py, in the claim only because an examiner accepted the proposal)
     counts under (a) only once an expert confirms that failure (confirmed_fails) (rules 0.4.0,
@@ -151,6 +164,10 @@ where 0.7.0 made it SUPPORTED (checked).
 0.8.1 (Arsh, 2026-12-19) changes no verdict. When rule 3c'' is what keeps the checks from
 supporting a claim, its reasons no longer add the rule 3c' sentence "code checks alone do not
 cover every core assumption, or an exact count needs an expert", which was untrue there.
+0.9.0 (Arsh, 2026-12-24) adds rule 1c. A call that passes no confirmed_near decides exactly as 0.8.1
+did. With one, a claim that 0.8.1 left UNPROVEN, or SUPPORTED on an accepted item, is
+CONTRADICTED once an expert confirms the named near miss on one of its core assumptions. A
+claim whose date is not the weekday it writes is never SUPPORTED while that is unconfirmed.
 """
 
 from __future__ import annotations
@@ -181,7 +198,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.8.1"
+RULE_VERSION = "0.9.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -203,6 +220,10 @@ _CODE_MAY_SUPPORT = frozenset({ClaimType.COMMUNICATION, ClaimType.TIMING, ClaimT
 # recorded probe run that qualified it (its results file). EMPTY in 0.3.0: every model
 # contradiction waits for an expert. An entry needs Arsh's sign-off and a RULE_VERSION bump.
 _AUTO_CONTRADICT: MappingProxyType[ClaimType, str] = MappingProxyType({})
+# rule 1(c), 0.9.0: the checks whose inconclusive result an expert may confirm as a contradiction.
+# Each names what it found and how that differs from the claim. A change to this set bumps
+# RULE_VERSION and needs Arsh's sign-off.
+_NEAR_MISS = frozenset({"nearest_record", "claim_weekday"})
 # rule 3(e): the assumption kind each claim type turns on
 _REQUIRED_KIND = {
     ClaimType.COMMUNICATION: AssumptionKind.IDENTITY,
@@ -234,6 +255,9 @@ class _Finding:
     failed_checks: list[CheckResult] = field(default_factory=list)
     # rule 1a, 0.4.0: failed checks on an agent's assumption that no expert confirmed yet
     awaiting_checks: list[CheckResult] = field(default_factory=list)
+    # rule 1c, 0.9.0: named near misses, and those of them an expert confirmed
+    near_checks: list[CheckResult] = field(default_factory=list)
+    confirmed_near: list[CheckResult] = field(default_factory=list)
     contradicting: list[EvidenceItem] = field(default_factory=list)  # counts under rule 1
     unconfirmed: list[EvidenceItem] = field(default_factory=list)  # rule 1b: awaits an expert
     complicating: list[EvidenceItem] = field(default_factory=list)  # blocks rule 3(d)
@@ -371,6 +395,7 @@ def decide_verdict(
     *,
     agent_proposed: frozenset[str] = frozenset(),
     confirmed_fails: frozenset[str] = frozenset(),
+    confirmed_near: frozenset[str] = frozenset(),
 ) -> VerdictDecision:
     mine = {a.id: a for a in assumptions if a.claim_id == claim.id}
     ev_by: dict[str, list[EvidenceItem]] = defaultdict(list)
@@ -396,6 +421,15 @@ def decide_verdict(
         )
         if aid in agent_proposed:  # rule 1a, 0.4.0
             f.awaiting_checks = [c for c in f.failed_checks if c.id not in confirmed_fails]
+        f.near_checks = sorted(  # rule 1c, 0.9.0
+            (
+                c
+                for c in ck_by[aid]
+                if c.check_name in _NEAR_MISS and c.outcome is CheckOutcome.INCONCLUSIVE
+            ),
+            key=lambda c: c.id,
+        )
+        f.confirmed_near = [c for c in f.near_checks if c.id in confirmed_near]
         checks_passed = bool(ck_by[aid]) and all(c.outcome is CheckOutcome.PASS for c in ck_by[aid])
         for e in sorted(ev_by[aid], key=lambda e: e.id):
             if e.status is EvidenceStatus.DISMISSED:
@@ -437,8 +471,9 @@ def decide_verdict(
 
     # Rule 1: a contradiction on a core assumption.
     failed = [(f, c) for f in core for c in f.failed_checks if c not in f.awaiting_checks]
+    near = [(f, c) for f in core for c in f.confirmed_near]
     against = [(f, e) for f in core for e in f.contradicting]
-    if failed or against:
+    if failed or near or against:
         for f, c in failed:
             reasons.append(
                 f"Rule 1a: check {c.check_name} failed on '{f.assumption.text}': {c.detail}"
@@ -448,12 +483,20 @@ def decide_verdict(
                     else ""
                 )
             )
+        for f, c in near:
+            reasons.append(
+                f"Rule 1c: contradicted on its date. {c.detail} An expert confirmed that the "
+                "date is wrong as written. This does not say that the event did not happen."
+                if c.check_name == "claim_weekday"
+                else f"Rule 1c: an expert confirmed that '{f.assumption.text}' is about what the "
+                f"{c.check_name} check names, and differs from it: {c.detail}"
+            )
         for f, e in against:
             reasons.append(f"Rule 1b: {e.record_id} contradicts '{f.assumption.text}' ({_how(e)}).")
         return decide(
             Verdict.CONTRADICTED,
             cited_evidence_ids=tuple(sorted(e.id for _, e in against)),
-            cited_check_ids=tuple(sorted(c.id for _, c in failed)),
+            cited_check_ids=tuple(sorted(c.id for _, c in [*failed, *near])),
         )
 
     # Rule 3: SUPPORTED, condition by condition. Any miss falls through to rule 4.
@@ -527,6 +570,14 @@ def decide_verdict(
                 )
             )
     notes: list[str] = []
+    # rule 1c: an unconfirmed near miss is listed for the expert; a wrong weekday blocks
+    for f in core:
+        for c in f.near_checks:
+            line = (
+                f"Rule 1c: '{f.assumption.text}': {c.detail} It contradicts the claim only once an "
+                "expert confirms that the claim is about it."
+            )
+            (blockers if c.check_name == "claim_weekday" else notes).append(line)
     for f in findings:
         if not f.assumption.is_core:
             blockers += [

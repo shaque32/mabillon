@@ -16,7 +16,7 @@ import ast
 import copy
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from core import db
@@ -95,12 +95,13 @@ class Names:
         # the case's account ids, read once and shared with for_claim's copies (_accounts)
         self._account_ids: dict[str, Any] = {}
 
-    def for_claim(self, claim_text: str) -> Names:
-        """These names, citing quoted words only from this one claim: for the lines that
-        belong to it (its assumptions, checks and verdict reasons). The key of names shown
-        stays shared with the report."""
+    def for_claim(self, claim_text: str, record_texts: Iterable[str] = ()) -> Names:
+        """These names, citing quoted words only from this one claim, and from the messages its
+        near misses quote (near_miss.record_texts): for the lines that belong to it (its
+        assumptions, checks and verdict reasons). The key of names shown stays shared with the
+        report."""
         scoped = copy.copy(self)
-        scoped._claims = [_fold(claim_text)]
+        scoped._claims = [_fold(claim_text), *(_fold(t) for t in record_texts)]
         return scoped
 
     def _cited(self, words: str) -> bool:

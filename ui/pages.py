@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, testability
+from core.audit import challenge, near_miss, testability
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
 from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
@@ -366,8 +366,9 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
         "SELECT COUNT(*) FROM stipulations WHERE decided_at_utc > ?", (run["started_at_utc"],)
     ).fetchone()[0]
     # a confirmed failed check, or a rejection that undoes one, the claim page marks stale
-    agent = len(_agent(conn, run).confirmed_after)
-    if (later or stips or agent) and not run.get("partial") and not page.busy:
+    answered = _agent(conn, run)
+    agent, near = len(answered.confirmed_after), len(answered.near_after)
+    if (later or stips or agent or near) and not run.get("partial") and not page.busy:
         what = []
         if later:
             what.append(f"{later} evidence decision{'' if later == 1 else 's'}")
@@ -375,6 +376,8 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
             what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
         if agent:
             what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
+        if near:
+            what.append(f"an answer on a near miss on {near} claim{'' if near == 1 else 's'}")
         primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
@@ -1034,6 +1037,8 @@ def _basis(st: ClaimState) -> list[str]:
     if d is not None and d.verdict == Verdict.CONTRADICTED and d.override_note is None:
         if any(c.outcome is CheckOutcome.FAIL for c in st.checks):
             out.append("records check failed")
+        if any(n.check.id in d.cited_check_ids for n in st.near):
+            out.append("near miss confirmed by an expert")
         if any(
             x.stance == Stance.CONTRADICTS
             and x.status == EvidenceStatus.ACCEPTED
@@ -1117,6 +1122,9 @@ def _need_chips(st: ClaimState) -> str:
     if st.contradiction_found:
         waiting = st.open_contradicts + len(st.agent_fails)
         todo.append(f"{waiting} to confirm")
+    if st.near_waiting:
+        waiting = len(near_miss.groups(st.near_waiting))
+        todo.append(_n(waiting, "near miss to answer", "near misses to answer"))
     open_items = st.open_support + st.open_against
     if not st.contradiction_found:
         open_items += st.open_contradicts
@@ -2708,6 +2716,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     if st.agent_fails:
         proposed = testability.proposals(conn, pipeline.view_run(conn)).get(c.id)
         ev.append(_agent_fail_card(page, conn, st, proposed, back))
+    if st.near:
+        ev.append(_near_miss_card(page, conn, st, back))
     if st.unlabeled and d is not None and d.verdict is Verdict.CONTRADICTED and not st.stale:
         # The run's own note (pipeline.unlabeled_reason) stays in the report; here, plainly,
         # and only while the verdict the rules gave is the contradiction that note leads to.
@@ -2824,7 +2834,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         # an untested claim's proposal and an agent's failed check wait on the expert in
         # the blocks below: the line would read as if nothing did
         viewer = (
-            ("" if st.untested or st.agent_fails else empty)
+            ("" if st.untested or st.agent_fails or st.near else empty)
             + (f"<div class='v-blocks'>{blocks}</div>" if blocks else "")
             + (
                 f"<h2 class='v-h'>Accepted by an expert <span>({len(accepted)})</span></h2>"
@@ -2901,7 +2911,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         _irrelevant_list(conn, hidden, flagged, {w.evidence_id for w in st.withheld}, sources, of)
         if hidden
         else "",
-        _working(st, Names(conn).for_claim(st.claim.text)),
+        _working(st, _case_names(conn, st)),
         # a flag is about an audited claim
         _fold(
             "flag",
@@ -2971,7 +2981,7 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     if sep:
         out.append(
             "<details class='why-tech'><summary>Why code could not set it up</summary>"
-            f"<p class='muted'>Refused: {Names(conn).for_claim(st.claim.text).html(refused)}</p>"
+            f"<p class='muted'>Refused: {_case_names(conn, st).html(refused)}</p>"
             "</details>"
         )
     para = st.claim.paragraph_id
@@ -3182,7 +3192,7 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
             return link("/evidence", id=items[0].id)
         return link("/selection/context", id=rid) if rid.startswith("msg:") else None
 
-    names = Names(conn).for_claim(st.claim.text)
+    names = _case_names(conn, st)
     plain = why.lines(
         conn, d.reasons, st.assumptions, st.checks, st.evidence, names=names, href=href
     )
@@ -3229,7 +3239,7 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
 def _why_tech(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
     """The reasons exactly as the rules stored them, with the rule version and the run: the
     claim page's Technical details fold."""
-    names = Names(conn).for_claim(st.claim.text)
+    names = _case_names(conn, st)
     return (
         "<ul>"
         + "".join(f"<li>{names.cite(r)}</li>" for r in d.reasons)
@@ -3325,6 +3335,71 @@ def _agent_card(
         "</p><p>What the claim and its paragraph name in the case, by code's lookups (the "
         "agent was shown these; only those in the claim's own words count):</p>"
         f"<ul>{found or '<li>nothing</li>'}</ul></details>{state}{form}</section>"
+    )
+
+
+def _case_names(conn: sqlite3.Connection, st: ClaimState) -> Names:
+    """The case's names for one claim's lines, citing the claim's words and those of the
+    messages its near misses quote."""
+    return Names(conn).for_claim(st.claim.text, near_miss.record_texts(conn, st.checks))
+
+
+NEAR_ASKS = {
+    True: (
+        "Is the claim's date wrong as written?",
+        "Yes, the claim's date is wrong as written",
+        "Leave open",
+    ),
+    False: ("Is the claim about this {kind}?", "Yes, and the claim is wrong about it", "No"),
+}
+
+
+def _near_miss_card(page: Page, conn: sqlite3.Connection, st: ClaimState, back: str) -> str:
+    """Rules 0.9.0, rule 1c: what the checks almost matched, with what was searched and how it
+    differs. An expert says whether the claim is about it and wrong about it; a yes contradicts
+    the claim (the verdicts re-run at once), and a later no takes it back."""
+    names = _case_names(conn, st)
+    rows = []
+    for group in near_miss.groups(st.near):
+        n = group[0]
+        c = n.check
+        searched = "".join(
+            f"<div class='muted'>Searched: {names.html(s)}</div>"
+            for s in dict.fromkeys(x.check.searched for x in group)
+        )
+        ask, yes, no = NEAR_ASKS[n.is_date]
+        link_, kind = "", "record"
+        for rid in c.record_ids:
+            kind = "message" if rid.startswith("msg:") else "call"
+            if kind == "message":
+                link_ = f" <a href='{e(link('/selection/context', id=rid))}'>Open it</a>"
+        said_ = ""
+        if n.answer is not None:
+            who = n.answer.by.removeprefix("expert:")
+            word = yes if n.answer.confirmed else no
+            said_ = f"<p><strong>{e(who)} answered: {e(word)}.</strong> {said(n.answer.reason)}</p>"
+        fields = (
+            f"<input type='hidden' name='claim' value='{e(st.claim.id)}'>"
+            f"<input type='hidden' name='check' value='{e(c.id)}'>"
+            f"<input type='hidden' name='seen' value='{e(near_miss.group_seen(group))}'>"
+            "<input type='text' class='wide' name='reason' required maxlength='500' "
+            "placeholder='Reason' aria-label='Reason'><br>"
+            f"<button type='submit' name='answer' value='yes'>{e(yes)}</button> "
+            f"<button type='submit' name='answer' value='no'>{e(no)}</button>"
+        )
+        form = page.form("/near-miss/answer", fields, back=back, anchor="near-miss")
+        if n.answer is not None:
+            form = f"<details><summary>Change the answer</summary>{form}</details>"
+        title = "The claim's date" if n.is_date else "Nearest record"
+        rows.append(
+            f"<li><div><strong>{e(title)}</strong></div>"
+            + ("" if n.is_date else searched)
+            + f"<div>{names.html(c.detail)}{link_}</div>"
+            f"<p>{e(ask.format(kind=kind))}</p>{said_}{form}</li>"
+        )
+    return (
+        "<section class='agent' id='near-miss'><h2>Close, but not the same</h2>"
+        f"<ul class='proposed'>{''.join(rows)}</ul></section>"
     )
 
 
@@ -3451,6 +3526,8 @@ def _must_be_true(
     failed = {
         r.assumption_id for r in st.checks if r.outcome is CheckOutcome.FAIL and r.id in cited
     }
+    # rules 0.9.0, rule 1c: a near miss counts only once an expert confirms it
+    near = {n.assumption.id for n in st.near if n.check.id in cited}
     # rules 0.4.0: a failed check on an agent's assumption counts only once an expert confirms it
     awaiting = {c.assumption_id for c in st.agent_fails}
     opposed = _opposed(st)
@@ -3476,6 +3553,8 @@ def _must_be_true(
                     mark_icon = "check-ring"
         elif a.id in failed:
             mark, said_ = "con", "Contradicted by the records"
+        elif a.id in near:
+            mark, said_ = "con", "Wrong, as an expert confirmed"
         elif a.id in awaiting:
             mark, said_ = "no", "A check failed: waiting for you to confirm"
         else:

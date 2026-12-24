@@ -79,6 +79,18 @@ _NEEDS = {
 }
 
 
+_DATE_REASON = "Rule 1c: contradicted on its date. "
+
+
+def date_reason(reason: str) -> str | None:
+    """The rule's own sentence for a claim an expert said is wrong about its date (rules 0.9.0),
+    without the rule number: it says what the verdict does not mean, so it is printed right
+    under it. None for any other reason."""
+    if not reason.startswith(_DATE_REASON):
+        return None
+    return "C" + reason.removeprefix("Rule 1c: c")
+
+
 # A record's link on the page: (record id, the assumption the line is about, the stance the line
 # reads it with) -> URL, or None for no link. The assumption and stance pick the evidence item
 # when one record backs several assumptions of a claim.
@@ -293,6 +305,33 @@ class _Writer:
         found = [a for a in self.assumptions if f"'{a.text}'" in reason]
         return max(found, key=lambda a: len(a.text)) if found else None
 
+    def near_line(self, reason: str) -> str | None:
+        """Rule 1c's line (rules 0.9.0): what the near miss says, and whether an expert said the
+        claim is about it."""
+        c = next((c for c in self.checks if c.detail and c.detail in reason), None)
+        a = next((a for a in self.assumptions if c is not None and a.id == c.assumption_id), None)
+        if c is None or a is None:
+            return None
+        told = self.names.html(c.detail)
+        rec = f" Record: {self.cited(c)}." if c.record_ids else ""
+        waiting = "only once an expert confirms" in reason
+        if c.check_name == "claim_weekday":
+            if waiting:
+                return told + e(
+                    " It contradicts the claim only once an expert confirms that the date is "
+                    "wrong as written; until then the claim cannot be supported."
+                )
+            return self.names.html(date_reason(reason) or reason)
+        if waiting:
+            return (
+                f"{e('Nearest record, which decides nothing until an expert says the claim is')} "
+                f"{e('about it:')} {told}{rec}"
+            )
+        return (
+            f"{e('An expert confirmed that the claim is about this record and is wrong about')} "
+            f"{e('it.')} {told}{rec}"
+        )
+
     def check_in(self, reason: str, a: Assumption, detail: bool = True) -> CheckResult | None:
         """The failed check a reason names on its assumption; `detail`: the reason quotes the
         check's detail (rule 1a), so two checks of one name on one assumption stay apart."""
@@ -416,6 +455,11 @@ class _Writer:
                 if AGENT_CONFIRMED in reason:
                     line += " An expert confirmed this failure."
                 return None, line + tail
+
+        if rule == "1c":
+            told = self.near_line(reason)
+            if told is not None:
+                return None, told
 
         rec = _RECORD.match(reason)
         if rec and a is not None:
@@ -568,6 +612,10 @@ def lines(
     groups: dict[tuple[str, ...], tuple[Line, list[str]]] = {}
     for reason in reasons:
         key, text = w.line(reason)
+        same = next((ln for ln in out if ln.html == text), None) if key is None else None
+        if same is not None and reason.startswith("Rule 1c: "):
+            same.reasons.append(reason)  # one record named on two assumptions is one line
+            continue
         if key is None:
             out.append(Line(text, [reason]))
             continue

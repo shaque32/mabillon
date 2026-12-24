@@ -289,6 +289,10 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "testability.repair": _testability_repair,
     "testability.accept": lambda p: f"Accepted the proposed check{_for(p)}{_reason(p)}",
     "testability.reject": lambda p: f"Rejected the proposed check{_for(p)}{_reason(p)}",
+    "near_miss.confirm": lambda p: (
+        f"Confirmed that the claim is wrong about a near miss{_for(p)}{_reason(p)}"
+    ),
+    "near_miss.leave_open": lambda p: f"Left a near miss open{_for(p)}{_reason(p)}",
     "evidence.decide": _evidence_decide,
     "verdict.confirm": lambda p: f"Confirmed the verdict{_on(p)}{_reason(p, 'note')}",
     "verdict.override": _verdict_override,

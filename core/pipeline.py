@@ -85,9 +85,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, invariants, quotes, rules, stance
+from core.audit import challenge, invariants, near_miss, quotes, rules, stance
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
+from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, asks_the_records
 from core.contracts import (
     CONTRACTS_VERSION,
     Assumption,
@@ -1281,14 +1282,16 @@ class _Run:
         self.progress.started(claim.id)
         self.pending = []  # nothing is written until this claim's model work is done
         assumptions = list(c.assumptions.build(claim))
-        if not any(a.is_core for a in assumptions):
+        if not asks_the_records(assumptions):
             refused = getattr(c.assumptions, "refused", None)
             why = refused(claim.id) if callable(refused) else []
             if c.testability is not None:  # only an examiner's acceptance puts its repair here
                 repair = c.testability.repair(claim, why)
                 self.result.testability[claim.id] = repair
-                assumptions = repair.assumptions or assumptions
-            if not any(a.is_core for a in assumptions):
+                if repair.assumptions:
+                    dates = [a for a in assumptions if a.template_id in CLAIM_ONLY_TEMPLATES]
+                    assumptions = [*repair.assumptions, *dates]
+            if not asks_the_records(assumptions):
                 self.result.not_tested[claim.id] = not_tested_reason(why)
         for a in assumptions:
             if a.claim_id != claim.id:
@@ -1311,6 +1314,26 @@ class _Run:
 
         checks: list[CheckResult] = []
         evidence_ids: list[str] = []
+
+        def keep(r: CheckResult) -> None:
+            self._write(
+                "INSERT OR REPLACE INTO check_results (id, assumption_id, check_name,"
+                " check_version, outcome, searched, record_ids_json, source_ids_json, detail)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    r.id,
+                    r.assumption_id,
+                    r.check_name,
+                    r.check_version,
+                    r.outcome.value,
+                    r.searched,
+                    canonical_json(list(r.record_ids)),
+                    canonical_json(list(r.source_ids)),
+                    r.detail,
+                ),
+            )
+            checks.append(r)
+
         for a in assumptions:
             for chk in c.checks:
                 applies = getattr(chk, "applies_to", None)
@@ -1319,23 +1342,16 @@ class _Run:
                 r = chk.run(a, conn)
                 if r.assumption_id != a.id:
                     raise invariants.InvariantViolation(f"check {r.id} answered {r.assumption_id}")
-                self._write(
-                    "INSERT OR REPLACE INTO check_results (id, assumption_id, check_name,"
-                    " check_version, outcome, searched, record_ids_json, source_ids_json, detail)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        r.id,
-                        r.assumption_id,
-                        r.check_name,
-                        r.check_version,
-                        r.outcome.value,
-                        r.searched,
-                        canonical_json(list(r.record_ids)),
-                        canonical_json(list(r.source_ids)),
-                        r.detail,
-                    ),
-                )
-                checks.append(r)
+                keep(r)
+        # Rules 0.9.0, rule 1c: the nearest record is read once the claim's own checks have run,
+        # since it is given only where every one of them stayed open.
+        own = {a.id for a in assumptions}
+        for chk in c.checks:
+            after = getattr(chk, "after", None)
+            for r in after(assumptions, tuple(checks), conn) if after is not None else ():
+                if r.assumption_id not in own or r.outcome is not CheckOutcome.INCONCLUSIVE:
+                    raise invariants.InvariantViolation(f"check {r.id} is not a near miss")
+                keep(r)
 
         # Rules 0.4.0: a failed check on an assumption the testability step proposed waits
         # for the expert's confirm, so it neither decides the verdict nor settles the claim.
@@ -1361,6 +1377,8 @@ class _Run:
         # Retrieval first (no model), so the screen knows how many candidates there are.
         todo: list[tuple[Assumption, object]] = []
         for a in assumptions if settled is None else ():
+            if a.template_id in CLAIM_ONLY_TEMPLATES:
+                continue
             seen: set[str] = set()
             for cand in c.retriever.retrieve(a, conn, c.k):
                 if cand.record_id not in seen:
@@ -1398,8 +1416,11 @@ class _Run:
                 decided_at_utc=self.now,
             )
         else:
+            # rule 1c: the near misses an expert confirmed; a rule given none decides without it
+            confirmed = near_miss.confirmed(conn, claim.id, assumptions, checks)
+            near = {"confirmed_near": confirmed} if confirmed else {}
             decision = c.rule(  # type: ignore[call-arg]
-                claim, assumptions, evidence, checks, stipulations, self.run_id, **agent
+                claim, assumptions, evidence, checks, stipulations, self.run_id, **agent, **near
             )
             # rules.py stamps the wall clock; the run's clock decides, so a run is repeatable.
             decision = decision.model_copy(update={"decided_at_utc": _now(self.clock)})
