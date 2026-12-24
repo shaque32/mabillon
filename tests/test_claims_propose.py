@@ -105,6 +105,62 @@ def test_unknown_paragraph_is_refused(tmp_path):
     assert [p.id for p in load_paragraphs(conn, ["para:gd1:2"])] == ["para:gd1:2"]
 
 
+HALVES = (
+    "1. The phone holds 212 messages. I reviewed each of them with Det. Ruiz.\nNotably, none of",
+    "the 212 messages was sent at 11:35 p.m. by Mr. Diaz. The unit found two calls.",
+    "None of the calls was answered by",
+    "2. Two calls were placed.",
+)
+
+
+def _halves(tmp_path):
+    """A sentence cut in two by a layout the reader misread, as in the re-test of 2026-12-24."""
+    conn = _db(tmp_path)
+    conn.execute("DELETE FROM govdoc_paragraphs")
+    for i, text in enumerate(HALVES, start=1):
+        conn.execute(
+            "INSERT INTO govdoc_paragraphs (id, govdoc_id, page, para_no, label, char_start,"
+            " char_end, text, ocr) VALUES (?, 'gd1', 1, ?, ?, 0, ?, ?, 0)",
+            (f"para:gd1:{i}", i, text[0] if text[0].isdigit() else None, len(text), text),
+        )
+    conn.commit()
+    return conn
+
+
+def test_half_a_sentence_never_goes_to_the_model(tmp_path):
+    conn = _halves(tmp_path)
+    model = FakeModel(respond=lambda _: json.dumps({"claims": []}))
+    r = propose_claims(conn, extract.create(conn, model=model), load_paragraphs(conn))
+    sent = [c.split("Paragraph:\n", 1)[1].split("\n\nAn atomic claim")[0] for c in model.calls]
+    assert sent == [
+        "1. The phone holds 212 messages. I reviewed each of them with Det. Ruiz.",
+        "The unit found two calls.",
+        "2. Two calls were placed.",
+    ]
+    text = {p.id: p.text for p in load_paragraphs(conn)}  # whole, for the screens
+    cut = [text[c.paragraph_id][c.start : c.end] for c in r.cut]
+    assert cut == [
+        "Notably, none of",
+        "the 212 messages was sent at 11:35 p.m. by Mr. Diaz.",
+        "None of the calls was answered by",
+    ]
+    (payload,) = conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = ?", (PROPOSE_ACTION,)
+    ).fetchone()
+    assert [
+        text[c["paragraph_id"]][c["start"] : c["end"]] for c in json.loads(payload)["cut_sentences"]
+    ] == cut
+    assert audit_log.verify_chain(conn)
+
+
+def test_a_paragraph_with_no_cut_sentence_is_sent_as_stored(tmp_path):
+    conn = _db(tmp_path)
+    model = FakeModel(respond=respond)
+    r = propose_claims(conn, extract.create(conn, model=model), load_paragraphs(conn))
+    assert r.cut == []
+    assert all(any(p in c for c in model.calls) for p in (P1, P2))
+
+
 def test_cli_propose_without_a_model_config_says_so(tmp_path, monkeypatch, capsys):
     _db(tmp_path).close()
     monkeypatch.setenv(MODEL_CONFIG_ENV, str(tmp_path / "missing.json"))

@@ -312,7 +312,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 support_errors.note("propose", e)
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
-            proposed = dropped = 0
+            proposed = dropped = cut = 0
             with keep_awake() as how:
                 job.awake = how
                 for p in todo:
@@ -326,6 +326,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     r = propose_claims(conn, extractor, [p])  # type: ignore[arg-type]
                     proposed += len(r.claims)
                     dropped += len(r.drops)
+                    cut += len(r.cut)
                     job.done += 1
             job.end(
                 "done",
@@ -335,7 +336,13 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     if dropped
                     else ""
                 )
-                + ". Accept, edit or remove each one.",
+                + ". Accept, edit or remove each one."
+                + (
+                    f" The document reader found {cut} cut sentence{'' if cut == 1 else 's'}, which"
+                    " the model was not given: read those paragraphs in the document."
+                    if cut
+                    else ""
+                ),
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)

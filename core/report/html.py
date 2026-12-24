@@ -262,7 +262,9 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-REPORT_VERSION = "0.45.2"
+# 0.45.3 (reader govdoc-pdf/6): a paragraph that opens mid-sentence, or that may be the rest of the
+# numbered paragraph on the page before, says so beside its place (govdoc.page_break_note).
+REPORT_VERSION = "0.45.3"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
