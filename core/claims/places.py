@@ -9,13 +9,17 @@ nothing else (core/claims/extract.py checks each claim).
 A wrong date can become a wrong "Contradicted", so no place is better than a doubtful one. With
 two that could be meant, none is picked, and core/claims/pointers.py still shows the examiner
 where to look. A day is picked only when
-- the paragraph just before is about one day, and this one's times go on from it within an hour,
-  or it opens with "later that evening" and later times;
-- it names a record of one earlier paragraph by its quoted words or exact times; or
-- it is "on the day of the SEARCH", and one sentence defines the SEARCH and opens with its date.
-Never when the paragraph has its own date, or any other word for a day ("the next morning", "two
-days later", "that Friday", "on the 5th", "the day of the robbery"); never for the night of an
-event, which has two dates.
+- the paragraph just before is about one day and one of the same people or things, and this one's
+  times go on from it within an hour, or it opens with "later that evening" and later times;
+- it names a record of one earlier paragraph by its quoted words or exact times;
+- it is "on the day of the SEARCH", and one sentence defines the SEARCH and opens with its date;
+- it is timed by something told of ("twenty minutes before the deposit", "the night the boxes were
+  emptied"), and the paragraphs that tell most of it are about one day; or
+- it says "that evening" or "the same day", and only one day stands in the paragraphs just before.
+Never when the paragraph has its own date or a word for another day ("the next morning", "two days
+later", "that Friday", "on the 5th"), nor when its times may be past midnight or also stand in
+another dated paragraph. Times that merely follow a dated paragraph are not enough: they are often
+those of a photograph, a call or another person on a day nobody gave.
 
 This module only reads text. It never changes a claim, its type or a verdict.
 """
@@ -28,11 +32,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from core.claims import guard, pointers, written
-from core.claims.limits import _statements
 from core.contracts import GovDocParagraph
 from core.timeline import stated
 
-PLACE_RULES_VERSION = "1.0.0"
+PLACE_RULES_VERSION = "1.1.0"
 
 Span = tuple[int, int]
 DayKey = tuple[object, ...]
@@ -167,7 +170,14 @@ def _days(text: str) -> list[_Day]:
         for n in (d.day, d.day2) if d.day2 else (d.day,):
             key = (text[d.s : d.e],) if d.problem else (d.month, n, d.year)
             out.append(_Day(key, d.s, d.e))
-    return out
+    taken = [(d.s, d.e) for d in out] + quoted
+    for m in written._DAY_FIRST.finditer(text):  # "11 November 2025"
+        if not any(s < m.end() and m.start() < e for s, e in taken):
+            month = written._MONTHS_AT[m.group("mon")[:3].casefold()]
+            year = int(m.group("year")) if m.group("year") else None
+            for n in re.findall(r"\d+", m.group("days")):
+                out.append(_Day((month, int(n), year), m.start(), m.end()))
+    return sorted(out, key=lambda d: d.s)
 
 
 def _same(a: DayKey, b: DayKey) -> bool:
@@ -205,6 +215,8 @@ _AFTER_QUOTE = re.compile(
 
 
 def _parts(text: str) -> list[Span]:
+    from core.claims.limits import _statements  # noqa: PLC0415 - limits reads extract, which reads this
+
     out = []
     for s, e in _statements(text):
         for m in _AFTER_QUOTE.finditer(text, s, e):
@@ -423,6 +435,226 @@ def _by_event(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place 
     return _date_place(p, (s, e), day)
 
 
+# ---------------------------------------------------------------- the day the account is on
+
+# Words that put this paragraph on another day than the one just told of, on no known day, or on
+# many. The model never works out a date, so with one of them no day is sent.
+_OTHER_DAY = re.compile(
+    r"\b(?:next|following|previous|prior|earlier|later|another|other|one|some|any|each|every|most"
+    r"|both|all|first|last|two|three|several|few|\d+)\s+(?:days?|nights?|mornings?|evenings?"
+    r"|afternoons?|dates?|weeks?|weekends?|months?|years?)\b(?!\s+of\s+the\s+same)"
+    r"|\b(?:days?|nights?|evenings?|mornings?|afternoons?|weeks?|months?|years?)\s+"
+    r"(?:later|earlier|before|after|ago|prior)\b"
+    r"|\b(?:one|another|other|each|every|some)\s+(?:trip|occasion|instance|visit|time|call)s?\b"
+    r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:tomorrow|yesterday|today|overnight)\b"
+    r"|\b(?:past|after)\s+midnight\b|\b(?:undated|normally|routine|habit|usually|typically|generally"
+    r"|regularly|routinely"
+    r"|often|always|daily|nightly|weekly|whenever)\b|\b(?:the|no|its|their|which)\s+dates?\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)\b(?!\s+(?:street|avenue|ave|st|floor)\b)"
+    r"|(?<![\w/])\d{1,2}/\d{1,2}(?![\w/])",
+    re.IGNORECASE,
+)
+_RANGE = re.compile(
+    rf"\s*(?:,\s*)?(?:{_JOIN})\s+(?:(?:on|about|approximately|late|early)\s+)*$", re.IGNORECASE
+)
+# What a paragraph is timed by: "twenty minutes before the deposit", "the night the boxes were
+# emptied", "while the owners were out", "after bidding closed". Names tell no event apart.
+_BESIDE_EVENT = re.compile(
+    r"\b(?:before|after|during|until|since|following|while|when|within\s+minutes\s+of"
+    r"|(?:night|day|morning|evening|afternoon|hours?|minutes?|start|end|most)\s+(?:of|that|the))\s+"
+    r"(?P<words>[^,;:.()\"\u201c]{3,90})",
+    re.IGNORECASE,
+)
+_MOVES_ON = re.compile(  # after the day it writes, the paragraph goes on to a later one
+    r"\b(?:next|following)\s+(?:day|night|morning|evening|afternoon|week|month|year)s?\b"
+    r"|\b(?:days?|weeks?|months?|years?)\s+(?:later|after)\b|\b(?:tomorrow|overnight)\b"
+    r"|\band\s+later\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:past|after)\s+midnight\b",
+    re.IGNORECASE,
+)
+_SAME_DAY = re.compile(
+    r"\b(?:that|(?:that|this|the)\s+same)\s+(?:day|night|morning|evening|afternoon)\b",
+    re.IGNORECASE,
+)
+_THE_DAY = re.compile(
+    r"\b(?:the|that|this)\s+(?:same\s+)?(?:day|night|morning|evening|afternoon)\b", re.IGNORECASE
+)
+_NAME = re.compile(r"\b(?:[A-Z][A-Za-z'\u2019-]{2,}|[A-Z]{1,3}-?\d{1,4}|\d+[A-Z])\b")
+# capitals that name no one thing
+_NO_NAME = frozenset(
+    "the this that these those there then they when while after before during both one two "
+    "three all his her its she and but for from item exhibit phone device target street avenue road "
+    "drive lane court county city officer officers detective agent agents special investigator "
+    "sergeant deputy inspector police department united states paragraph table records".split()
+)
+# words that tell no event apart from another
+_NO_EVENT = frozenset(
+    "last first next same end start rest call calls text texts message messages time times day "
+    "night morning evening afternoon phone phones telephone report search extraction account "
+    "exchange period hour hours minutes records record data number photograph photo was were is "
+    "are had has been that which who with from into and but the her his their its other two three "
+    "left right went came made took gave said told sent used held found began ended placed seen "
+    "shows showed about after before while when then there they them this these those what where "
+    "whom "
+    "just only also more most less than same over under near between within being because still "
+    "well very much many such each every upon back down here front name names number numbers user "
+    "users line item items evidence house home street car vehicle money person people police "
+    "officer officers detective agents affiant victim suspect defendant contact contacts saved "
+    "device devices conversation conversations thread chat paragraph paragraphs table item "
+    "exhibit exhibits interview examination opened locked unlocked searched examined "
+    "extracted extraction reviewed called texted wrote replied answered".split()
+)
+_EVENT_FORMS = {
+    "robbery": "rob", "robbed": "rob", "burglary": "burgl", "theft": "stole", "shooting": "shot",
+    "purchase": "purchas", "sale": "sold", "meeting": "met", "homicide": "kill", "murder": "kill",
+    "collision": "collid", "delivery": "deliver", "arrest": "arrest", "buy": "bought",
+}  # fmt: skip
+_FAR = 3  # numbered paragraphs an account may run on without writing its day again
+
+
+def _single_days(text: str) -> list[_Day]:
+    """The days the text writes, the two ends of a stretch of days and the days of the
+    investigation itself aside."""
+    days = _days(text)
+    ends = set()
+    for a, b in zip(days, days[1:], strict=False):
+        if a.s == b.s or _RANGE.fullmatch(text[a.e : b.s]):
+            ends |= {a.s, b.s}
+    out = []
+    for d in days:
+        s, e = _statement(text, d.s)
+        if d.s not in ends and not _hedged(text, d) and not _CASEWORK.search(text[s:e]):
+            out.append(d)
+    return out
+
+
+def _stem(word: str) -> str:
+    word = word.casefold()
+    return _EVENT_FORMS.get(word, re.sub(r"(?:ing|ed|es|s)$", "", word) if len(word) > 5 else word)
+
+
+def _event_words(clause: str) -> set[str]:
+    """The words of a clause that tell its event apart, cut to their stems."""
+    words = re.findall(r"(?<![\w'\u2019])[a-z][a-z-]{3,}", " ".join(clause.split()[:8]))
+    return {s for w in words if w not in _NO_EVENT and len(s := _stem(w)) >= 3}
+
+
+def _tells(stem: str, plain: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(stem)}", plain, re.IGNORECASE))
+
+
+def _by_happening(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | None | bool:
+    """The day of what this paragraph is timed by ("before the deposit"), when the paragraphs that
+    tell most of it are about one day. False when they are about several, or two such things are."""
+    found: list[tuple[_Day, GovDocParagraph]] = []
+    for m in _BESIDE_EVENT.finditer(pointers._unquoted(own.text)):
+        stems = _event_words(m.group("words"))
+        tells = [(sum(_tells(w, pointers._unquoted(p.text)) for w in stems), p) for p in before]
+        tells = [(n, p) for n, p in tells if n and _days(p.text)]
+        best = max((n for n, _ in tells), default=0)
+        for p in (p for n, p in tells if n == best):
+            day = _one(_single_days(p.text))
+            if day is None or _MOVES_ON.search(_undated(p.text)[day.e :]):
+                return False
+            s, e = _statement(p.text, day.s)
+            opens = _OPENS_DATED.match(p.text[s : day.s]) or any(
+                _tells(w, _undated(p.text)[s:e]) for w in stems
+            )
+            if not opens:
+                return False
+            found.append((day, p))
+    if not found:
+        return None
+    day, p = found[0]
+    if not all(_same(day.key, d.key) for d, _ in found):
+        return False
+    return _date_place(p, _statement(p.text, day.s), day)
+
+
+def _held_elsewhere(own: GovDocParagraph, source: str, before: Sequence[GovDocParagraph]) -> bool:
+    """True when a time this paragraph gives also stands in another paragraph or table that
+    writes dates: the record may be that one."""
+    mine = {c.at for c in _clocks(own.text) or []}
+    return any(
+        p.id != source
+        and (_days(p.text) or _MONTH.search(pointers._unquoted(p.text)))
+        and mine & {c.at for c in _clocks(p.text) or []}
+        for p in before
+    )
+
+
+def _names(text: str) -> set[str]:
+    """The names the paragraph writes, sentence starts and general words aside."""
+    plain = _undated(text)
+    word = re.compile(r"\w")
+    starts = {m.start() for s, _ in _parts(plain) if (m := word.search(plain, s))}
+    return {
+        w
+        for m in _NAME.finditer(plain)
+        if (w := re.sub(r"['\u2019]s$", "", m.group(0)).casefold()) not in _NO_NAME
+        and (m.start() not in starts or w[-1:].isdigit())
+    }
+
+
+def _shares_a_name(own: GovDocParagraph, *told: GovDocParagraph) -> bool:
+    """True when this paragraph is about someone or something the account names, or names no one."""
+    mine = _names(own.text)
+    plain = {w.casefold() for p in told for w in re.findall(r"[\w'\u2019-]+", p.text)}
+    plain |= {re.sub(r"['\u2019]s$", "", w) for w in plain}
+    return not mine or bool(mine & plain)
+
+
+def _late_then_early(own: GovDocParagraph, p: GovDocParagraph) -> bool:
+    """A time after midnight in an account that began in the evening: it may be the next day."""
+    mine, theirs = _clocks(own.text), _clocks(p.text)
+    evening = re.search(r"\b(?:night|evening)\b", pointers._unquoted(p.text), re.IGNORECASE)
+    evening = evening or any(c.at >= 18 * 60 for c in theirs or [])
+    here = any(c.at >= 18 * 60 for c in mine or [])
+    return any(c.at < 6 * 60 for c in mine or []) and bool(evening or here)
+
+
+def _on_the_day(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | None:
+    """The one day the account is on when this paragraph writes none. Code sends it only when a
+    single day can be meant; the prompt lets the model use it only where the paragraph plainly
+    goes on from it."""
+    plain = pointers._unquoted(own.text)
+    if _days(own.text) or _OTHER_DAY.search(plain) or _MONTH.search(plain) or _ZONE.search(plain):
+        return None
+    told = _by_happening(own, before)
+    if told is False:
+        return None
+    if isinstance(told, Place):
+        p = next(p for p in before if p.id == told.paragraph_id)
+        got = None if _late_then_early(own, p) else told
+    else:
+        got = _runs_from(own, [p for p in before if p.label]) if own.label else None
+    return None if got is None or _held_elsewhere(own, got.paragraph_id, before) else got
+
+
+def _runs_from(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | None:
+    """The day of the last numbered paragraph that writes one, at most `_FAR` back, for a
+    paragraph that says "that evening" or "the same day": when no other day stands near, no word
+    between leaves that day, and no time may be past its midnight."""
+    if not _SAME_DAY.search(pointers._unquoted(own.text)):
+        return None
+    near = before[-_FAR:]
+    at = next((i for i in range(len(near) - 1, -1, -1) if _days(near[i].text)), None)
+    if at is None:
+        return None
+    last, between = near[at], near[at + 1 :]
+    day = _one(_single_days(last.text))
+    if day is None or any(
+        not _same(day.key, d.key) for p in before[-_FAR - 1 :] for d in _single_days(p.text)
+    ):
+        return None
+    if _MOVES_ON.search(_undated(last.text)[day.e :]) or _late_then_early(own, last):
+        return None  # the account moved on after that date
+    if any(
+        _OTHER_DAY.search(pointers._unquoted(p.text)) or _late_then_early(own, p) for p in between
+    ):
+        return None
+    return _date_place(last, _statement(last.text, day.s), day)
+
+
 def _date(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | None:
     """The day of a paragraph that gives none itself."""
     own_day = pointers._dated(own.text)
@@ -430,16 +662,23 @@ def _date(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | No
         return None
     if not own_day and (got := _by_event(own, before)):
         return got
-    if _moves(own.text) or _ZONE.search(pointers._unquoted(own.text)):
-        return None
-    last = before[-1]
-    # a heading, a footnote or a table breaks the account off
-    follows = (last.label and own.label) or not any(p.label for p in (*before, own))
-    found = {
-        _runs_on(own, last) if follows else None,
-        None if own_day else _by_record(own, before),
-    } - {None}
-    return found.pop() if len(found) == 1 else None
+    sure = None
+    if not (_moves(own.text) or _ZONE.search(pointers._unquoted(own.text))):
+        last = before[-1]
+        # a heading, a footnote or a table breaks the account off
+        follows = (last.label and own.label) or not any(p.label for p in (*before, own))
+        found = {
+            _runs_on(own, last) if follows and _shares_a_name(own, last) else None,
+            None if own_day else _by_record(own, before),
+        } - {None}
+        if len(found) > 1:
+            return None
+        sure = found.pop() if found else None
+    if sure or own_day:
+        return sure
+    if not (_clocks(own.text) != [] or _THE_DAY.search(pointers._unquoted(own.text))):
+        return None  # it tells no time and no day, so it needs no date
+    return _on_the_day(own, before)
 
 
 # ---------------------------------------------------------------- table rows

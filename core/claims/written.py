@@ -153,10 +153,17 @@ _MONTH = (
     r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
 )
+_MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
     rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    re.IGNORECASE,
+)
+# "11 November 2025", "3 and 4 May"
+_DAY_FIRST = re.compile(
+    rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)"
+    rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
 # words that name a day, an hour or a part, whatever their case; "may" and "march" are also plain
@@ -169,7 +176,7 @@ _DAY_WORDS = re.compile(
 
 
 def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
-    for m in _DATE.finditer(text):
+    for m in (*_DATE.finditer(text), *_DAY_FIRST.finditer(text)):
         for d in re.findall(r"\d+", m.group("days")):
             yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
 
