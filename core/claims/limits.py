@@ -294,7 +294,8 @@ def _quote_cut(text: str, paragraph: str) -> list[Limit]:
     second quote are not left out, nor is anything where the claim's quote is a whole message."""
 
     def words(q: str) -> str:
-        return f" {' '.join(w.strip('.,;:!?()') for w in extract._plain(q).casefold().split())} "
+        bare = (w.strip(".,;:!?()'\"“”«»") for w in extract._plain(q).casefold().split())
+        return f" {' '.join(bare)} "
 
     mine = {words(q) for q in _quotes(text)} - {"  "}
     if not mine:
