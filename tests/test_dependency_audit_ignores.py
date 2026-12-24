@@ -7,6 +7,7 @@ ignores one that is not listed here."""
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 from pathlib import Path
 
@@ -17,13 +18,21 @@ WORKFLOW = ROOT / ".github" / "workflows" / "dependency-audit.yml"
 IGNORED = {
     "CVE-2026-137940": "Pillow's ImageMath, on a pixel from an opened image file; neither is used",
 }
-# The one file that takes a Pillow image, and from where: pdfium's own drawing of a PDF page.
-PILLOW_USED_IN = {"core/ingest/govdoc.py": "to_pil"}
+# The files that take a Pillow image, and from where: pdfium's own drawing of a PDF page. The one
+# in eval/ draws synthetic pages only.
+PILLOW_USED_IN = {"core/ingest/govdoc.py": "to_pil", "eval/synthetic/govdocs.py": "to_pil"}
+# Every directory of Python that the installer ships.
+SCANNED = ("account", "cli", "core", "eval", "ui")
 
 
 def _shipped() -> list[Path]:
-    files = [p for d in ("core", "ui") for p in sorted((ROOT / d).rglob("*.py"))]
-    assert files
+    """The Python files in those directories. Files of case02, the held-out case, are never
+    opened (CLAUDE.md)."""
+    files = []
+    for d in SCANNED:
+        here = [p for p in sorted((ROOT / d).rglob("*.py")) if "case02" not in p.as_posix()]
+        assert here, d
+        files += here
     return files
 
 
@@ -54,6 +63,18 @@ def test_the_workflow_ignores_only_the_listed_advisories() -> None:
     assert sorted(found) == sorted(IGNORED)
     assert "\n".join(steps).count("--ignore") == len(IGNORED)
     assert "continue-on-error" not in "\n".join(steps)
+    assert "||" not in "\n".join(steps) and "set +e" not in "\n".join(steps)
+
+
+def test_every_directory_of_python_the_installer_ships_is_scanned() -> None:
+    path = ROOT / "packaging" / "windows" / "stage.py"
+    spec = importlib.util.spec_from_file_location("windows_stage_for_audit", path)
+    assert spec and spec.loader
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    top = {s.rstrip("/") for s in stage.SHIP}
+    assert not {s for s in top if s.endswith(".py")}
+    assert {d for d in top if any((ROOT / d).rglob("*.py"))} == set(SCANNED)
 
 
 def test_pillow_is_reached_only_through_pdfiums_page_image() -> None:

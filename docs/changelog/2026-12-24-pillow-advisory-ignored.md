@@ -4,8 +4,11 @@
   (`docs/MERGING.md`, section 5). The workflow now ignores that one advisory. The fault is a crash
   in Pillow's ImageMath on a pixel from a crafted image file. Mabillon never uses ImageMath and
   never opens an image file with Pillow: its one use saves a page drawn by pdfium as a PNG for
-  Tesseract (`core/ingest/govdoc.py`). A new test fails if any file in `core/` or `ui/` reaches
-  Pillow another way, or if the workflow ignores an advisory the test does not list.
+  Tesseract (`core/ingest/govdoc.py`); `eval/synthetic/govdocs.py` does the same with a synthetic
+  page. A new test fails if any file in `account/`, `cli/`, `core/`, `eval/` or `ui/` (all the
+  Python the installer ships; the held-out case's files are not opened) reaches Pillow another way,
+  if the installer ships a directory of Python the test does not scan, or if the workflow ignores
+  an advisory the test does not list.
 - Where: PR #382
 - Verified: pip-audit on pillow 13.0.0 names the advisory without the ignore and passes with it;
   the new tests pass; the workflow runs on this PR, since it changes the workflow file.
