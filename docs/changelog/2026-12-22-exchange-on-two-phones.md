@@ -7,7 +7,7 @@
   sources), in time order, which leaves the fewest over (`not_copied`, `core/selection/audit.py`).
   A message with no usable time is never called a copy. No verdict, quote or time reads these two
   counts. Found by the citation tracer's new count checks.
-- Where: PR #370
+- Where: main (#370, merged 2026-12-24)
 - Verified: a new test compares the counts with every pairing tried, on 1,500 random exchanges with
   blank and repeated texts, a clock that is off, missing rows and untimed rows; another sets two
   blank messages 40 minutes apart. Both fail without the change. On the public Android 13, iOS 15
@@ -17,6 +17,4 @@
 - Open: two different messages with the same words within two minutes, one on each phone, still
   read as one, as they do everywhere in the audit.
 - Affects: capabilities (two counts on the Selection page and in the report)
-- Status doc: pending: section "Report version": 0.45.0 becomes 0.45.2 on main, and add "0.45.2
-  (#370): what two phones each hold of one exchange is counted by pairing the messages one to one,
-  by words and time". In the version list on line 13, report 0.45.0 becomes 0.45.2.
+- Status doc: applied 2026-12-24

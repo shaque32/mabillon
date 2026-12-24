@@ -13,7 +13,7 @@
   Also written down, not fixed: in a bundle without a run's model calls, the start time of the
   run that filled the assumptions can be edited and verify passes. `docs/bundle.md` and
   `verify.NOT_BOUND` now list it, and verify's line about that run says so. No verdict reads it.
-- Where: PR #370
+- Where: main (#370, merged 2026-12-24)
 - Verified: 19 new tests on a synthetic iLEAPP phone (`tests/test_bundle_side_rows.py`): it
   exports and verifies under all 128 combinations of parts, with the left-out rows counted and
   hashed; every digested table a scope can trim must be one it lists by hash, so a later side
@@ -30,6 +30,4 @@
   ("leaves out rows this scope ships whole"); bundle.json names the commit that wrote it. The
   format stays 1.3.0: no older version could write one.
 - Affects: capabilities
-- Status doc: pending: section "Reproducibility bundle (#104)", after "Bundle format 1.3.0 (#299)
-  ... lists what it does not bind": add "A scoped bundle lists the message services and call kinds
-  it leaves out by hash too (#370); before that, the default export refused most LEAPP cases."
+- Status doc: applied 2026-12-24

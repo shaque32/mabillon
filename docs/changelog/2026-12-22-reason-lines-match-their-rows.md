@@ -24,7 +24,7 @@
   pairs are named; a claim on two accounts is not told of "the account"); (11) the notes on what an
   import did not read agree with their counts ("so they have no direction", not "so them have"; "1
   record is a group call", not "is group calls").
-- Where: PR #372
+- Where: main (#372, merged 2026-12-24)
 - Verified: tests/checks/test_reason_lines.py reads each of these lines back and checks every
   number, count and quoted name in it against the rows it cites, on random logs (6 seeds in the
   suite; 200 more seeds run once, 0 wrong lines) and on names in mixed case, with accents and curly
@@ -49,6 +49,4 @@
   on a call on another phone are written alike when the look-alike is a party's other number, which
   is not on that call.
 - Affects: capabilities (explanation text)
-- Status doc: pending: in the check versions, count 1.6.1, absence 1.3.1, sender 1.4.1, time 1.6.1,
-  weekday 1.2.1 and caller 1.1.1 (wording only); alternatives 1.2.1 (wording only); report 0.45.1
-  (wording only)
+- Status doc: applied 2026-12-24
