@@ -1,6 +1,13 @@
 ## 2026-12-24: Claim proposal can send the day an earlier paragraph gives; "Not covered" lists words that point back
-- Changed, once claims prompt v1.2 and the days prompt are signed (they are not in this PR, so
-  nothing below in this item runs yet):
+- Changed: some of this works now, some waits for signed prompts. Now:
+  - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
+    said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
+    claim back.
+  - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
+    claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
+    (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
+  Once claims prompt v1.2 and the days prompt are signed (they are not in this PR, so none of
+  this runs yet):
   - Many paragraphs give a time and no date. `core/claims/days.py` sends the case's cloud model the
     whole document once and asks which earlier paragraph writes the day. Code keeps an answer only
     when the date stands there word for word as one calendar day, the paragraph writes none, and the
@@ -10,20 +17,13 @@
     beside the paragraph. A claim may take from it only what stands there. Set up shows it under
     the claim with its paragraph, and "Accept all" leaves the claim to the examiner.
   - A failed days call does not stop the proposal: it goes on without days, and its end says so.
-- Changed now:
-  - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
-    said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
-    claim back.
-  - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
-    claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
-    (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
-- Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed
-  its bar, so the app never creates it and has no setting for it. Only the eval may run it.
-- Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records
-  each prompt's sha256, and can run a second arm with links (`--links-from`), for information only.
-  The next re-measure's eight PDFs are allowed by hash.
+  - Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed
+    its bar, so the app never creates it and has no setting for it. Only the eval may run it.
+  - Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records
+    each prompt's sha256, and can run a second arm with links (`--links-from`), for information only.
+    The next re-measure's eight PDFs are allowed by hash.
 - Where: branch claude/project-thread-hpp3hd-prompt
-- Verified, with Claude Code stand-ins and not the product's model, two blind graders:
+- Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
     given, 65 of 70 found. An earlier set failed (1 wrong of 102, and 16 of 27 years from a code step
     that is now deleted). Both sets: 1 wrong of 193 given, upper 95% limit 2.4%.
