@@ -263,7 +263,7 @@ def test_the_app_never_runs_the_links(tmp_path, monkeypatch):
         "claim_days.md": "{document}",
         "claim_links.md": "{document}",
     }.items():
-        (tmp_path / name).write_text(f"<!-- prompt starts -->\n{text}")
+        (tmp_path / name).write_text(f"<!-- prompt starts -->\n{text}", encoding="utf-8")
     signed = lambda name, d=tmp_path: load_prompt(name, d)  # noqa: E731
     monkeypatch.setattr(extract, "load_prompt", signed)
     monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
@@ -271,10 +271,10 @@ def test_the_app_never_runs_the_links(tmp_path, monkeypatch):
     made = extract.create(conn, cloud_model=FakeCloud([]))
     assert made.day_finder is not None and made.link_finder is None
     root = Path(extract.__file__).parents[2]
-    users = [
+    users = sorted(
         p.relative_to(root).as_posix()
         for top in ("core", "ui", "cli")
         for p in (root / top).rglob("*.py")
-        if re.search(r"claims import .*\blinks\b|claims\.links\b", p.read_text())
-    ]
+        if re.search(r"claims import .*\blinks\b|claims\.links\b", p.read_text(encoding="utf-8"))
+    )
     assert users == ["core/claims/extract.py", "core/claims/propose.py"]  # a type, a version

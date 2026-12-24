@@ -45,4 +45,5 @@
   name a phone or person once and refer back later will still get claims with a gap.
 - Affects: capabilities now; privacy once signed (a request then holds the whole document's text)
 - Status doc: pending: in the claim proposal entry add "'Not covered' also lists paragraphs whose
-  claims point back to something said earlier without naming it (code only)."
+  claims point back to something said earlier without naming it (code only)." In "Failure handling", after "Timeout 120 s", add "(600 s for the
+  document's days call, once its prompt is signed)".
