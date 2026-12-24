@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from difflib import SequenceMatcher
+from heapq import nsmallest
+from itertools import accumulate
 from math import log
 from zoneinfo import ZoneInfo
 
@@ -40,7 +43,10 @@ from core.review import account_names, device_names
 from core.timeline import stated
 from core.timeline.records import parse_utc
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICRO = timedelta(microseconds=1)
+_LAST = 1 << 62  # sorts a row with no time after every other
 SHOWN = 5  # records in view per claim
 LEAST_NAME = 4  # a shorter account or contact name, not in quotation marks, may be a word
 _QUOTE_MARKS = frozenset('"“”')
@@ -187,6 +193,18 @@ class _Item:
     words: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _Side:
+    """What many rows share: one conversation's rows from one sender on one app."""
+
+    kind: str
+    source_id: str
+    app: str
+    direction: str
+    named: frozenset[str]  # the accounts the row itself names
+    thread: str | None  # its conversation, whose other members count too
+
+
 # (start, end, zone, as written): wall clock, end exclusive, an open end None
 _Span = tuple[datetime | None, datetime | None, str | None, str]
 
@@ -288,10 +306,130 @@ def _quote_fit(quote: list[str], words: list[str]) -> float:
     return best
 
 
-class Finder:
-    """The case's records, read once, for any number of claims. Read-only."""
+class Rows:
+    """Every message and call of a case, in the shape the finder goes through. It holds only
+    what the messages, calls, conversations, recipients and attachments tables say: names,
+    links, ownership and time zones are read again for every claim."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
+        self.stamp = _stamp(conn)
+        self.ids: list[str] = []
+        self.side: list[int] = []  # index into sides
+        self.times: list[datetime | None] = []
+        self.micros: list[int | None] = []  # the same time, as whole microseconds
+        self.bodies: list[str] = []
+        self.sides: list[_Side] = []
+        self.members: dict[str, set[str]] = defaultdict(set)  # conversation -> its accounts
+        self.files: dict[int, tuple[tuple[str, str], ...]] = {}
+        sides: dict[tuple, int] = {}
+        sent_to: dict[str, tuple[str, ...]] = {}
+        for mid, aid in conn.execute("SELECT message_id, account_id FROM message_recipients"):
+            sent_to[mid] = (*sent_to[mid], aid) if mid in sent_to else (aid,)
+
+        def add(rid: str, key: tuple, ts: str | None, body: str) -> bool:
+            n = sides.get(key)
+            if new := n is None:
+                kind, source_id, app, direction, sender, to, tid = key
+                n = sides[key] = len(self.sides)
+                named = frozenset(x for x in (sender, *to) if x)
+                self.sides.append(_Side(kind, source_id, app, direction, named, tid))
+            at = parse_utc(ts)
+            self.ids.append(rid)
+            self.side.append(n)
+            self.times.append(at)
+            self.micros.append(None if at is None else (at - _EPOCH) // _MICRO)
+            self.bodies.append(body)
+            return new
+
+        for mid, sid, app, tid, sender, direction, ts, body in conn.execute(
+            "SELECT m.id, m.source_id, t.app, m.thread_id, m.sender_account_id, m.direction,"
+            " m.ts_utc, m.body FROM messages m JOIN threads t ON t.id = m.thread_id"
+        ):
+            to = sent_to.get(mid, ())
+            if add(mid, ("message", sid, app, direction, sender, to, tid), ts, body or ""):
+                self.members[tid].update(to if sender is None else (sender, *to))
+        self.messages = len(self.ids)
+        for cid, sid, app, a, b, direction, ts in conn.execute(
+            "SELECT id, source_id, app, from_account_id, to_account_id, direction, ts_utc"
+            " FROM calls"
+        ):
+            add(cid, ("call", sid, app, direction, a, (b,), None), ts, "")
+        self.blank = {n for n in range(self.messages) if not self.bodies[n].strip()}
+        # the text of every message in one string: a word is looked for once, not per message
+        folded = [_fold(x) for x in self.bodies[: self.messages]]
+        self.text = "\n".join(folded)
+        self.starts = [0, *accumulate(len(x) + 1 for x in folded)]
+        named: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for mid, name, mime in conn.execute(
+            "SELECT message_id, file_name, mime_type FROM attachments"
+            " WHERE message_id IS NOT NULL ORDER BY id"
+        ):
+            named[mid].append(((mime or "").lower(), name or ""))
+        if named:
+            self.files = {
+                n: tuple(named[mid])
+                for n, mid in enumerate(self.ids[: self.messages])
+                if mid in named
+            }
+
+    def holding(self, part: str) -> set[int]:
+        """The messages whose text holds these characters, in any case."""
+        part, found, at = _fold(part), set(), 0
+        while part and (at := self.text.find(part, at)) >= 0:
+            n = bisect_right(self.starts, at) - 1
+            found.add(n)
+            at = self.starts[n + 1]
+        return found
+
+
+def _fold(text: str) -> str:
+    """As _words writes a word, and with the one letter whose small form turns on its place."""
+    return text.replace("’", "'").lower().replace("ς", "σ")
+
+
+def _stamp(conn: sqlite3.Connection) -> tuple:
+    """Changes when a file is added or removed or any row Rows holds is written again."""
+    return (
+        *conn.execute("SELECT id, sha256, imported_at_utc FROM sources ORDER BY id"),
+        *(
+            conn.execute(f"SELECT count(*), max(rowid), {sums} FROM {table}").fetchone()  # noqa: S608
+            for table, sums in (
+                ("messages", "total(length(body)), total(julianday(ts_utc))"),
+                ("calls", "total(julianday(ts_utc)), total(length(direction))"),
+                ("threads", "total(length(app))"),
+                ("message_recipients", "total(length(account_id))"),
+                ("attachments", "total(length(file_name))"),
+            )
+        ),
+    )
+
+
+class Kept:
+    """The rows of the one open case, kept between pages so a large phone is read once. Read
+    again when the case or any of its rows changes; dropped when the case is closed or locked."""
+
+    def __init__(self) -> None:
+        self._held: tuple[str, Rows] | None = None
+
+    def rows(self, conn: sqlite3.Connection) -> Rows:
+        path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+        held = self._held
+        if held and path and held[0] == path and held[1].stamp == _stamp(conn):
+            return held[1]
+        self._held = None
+        rows = Rows(conn)
+        if path:
+            self._held = (path, rows)
+        return rows
+
+    def forget(self) -> None:
+        self._held = None
+
+
+class Finder:
+    """The case's records, for any number of claims. Read-only."""
+
+    def __init__(self, conn: sqlite3.Connection, rows: Rows | None = None) -> None:
         self.conn = conn
         self.data = CaseData(conn)
         self.owner_of = {
@@ -311,69 +449,40 @@ class Finder:
         self.contacts = list(
             conn.execute("SELECT id, source_id, name, identifier FROM contacts ORDER BY id")
         )
-        self.items = self._read_items()
-        self.apps = sorted({i.app for i in self.items})
-        self.common = Counter(w for i in self.items for w in set(i.words))
+        self.rows = rows if rows is not None else Rows(conn)
+        self.apps = sorted({side.app for side in self.rows.sides})
+        # each side's accounts: a row that names no recipient still sits in a conversation, so
+        # its other members count. Worked out here, since whose account it is can change
+        accounts = self.data.accounts
+        others = {
+            tid: frozenset(a for a in ids if a in accounts and not accounts[a].is_owner)
+            for tid, ids in self.rows.members.items()
+        }
+        self.protos = [
+            _Item(
+                "",
+                x.source_id,
+                x.kind,
+                x.app,
+                None,
+                x.direction,
+                "",
+                x.named | others.get(x.thread or "", frozenset()),
+            )
+            for x in self.rows.sides
+        ]
 
-    def _read_items(self) -> list[_Item]:
-        files: dict[str, list[tuple[str, str]]] = defaultdict(list)
-        for mid, name, mime in self.conn.execute(
-            "SELECT message_id, file_name, mime_type FROM attachments"
-            " WHERE message_id IS NOT NULL ORDER BY id"
-        ):
-            files[mid].append(((mime or "").lower(), name or ""))
-        sent_to: dict[str, set[str]] = defaultdict(set)
-        for mid, aid in self.conn.execute("SELECT message_id, account_id FROM message_recipients"):
-            sent_to[mid].add(aid)
-        rows = list(
-            self.conn.execute(
-                "SELECT m.id, m.source_id, t.app, m.thread_id, m.sender_account_id, m.direction,"
-                " m.ts_utc, m.body FROM messages m JOIN threads t ON t.id = m.thread_id"
-                " ORDER BY m.id"
-            )
+    def _item(self, n: int) -> _Item:
+        """Row n, whole."""
+        body = self.rows.bodies[n]
+        return replace(
+            self.protos[self.rows.side[n]],
+            id=self.rows.ids[n],
+            ts=self.rows.times[n],
+            text=body,
+            files=self.rows.files.get(n, ()),
+            words=_words(body),
         )
-        in_thread: dict[str, set[str]] = defaultdict(set)
-        for mid, _, _, tid, sender, *_ in rows:
-            in_thread[tid] |= sent_to[mid] | ({sender} if sender else set())
-        out = []
-        for mid, sid, app, tid, sender, direction, ts, body in rows:
-            # a row that names no recipient still sits in a conversation: its other members
-            others = {
-                a
-                for a in in_thread[tid]
-                if a in self.data.accounts and not self.data.accounts[a].is_owner
-            }
-            out.append(
-                _Item(
-                    mid,
-                    sid,
-                    "message",
-                    app,
-                    parse_utc(ts),
-                    direction,
-                    body or "",
-                    frozenset(({sender} if sender else set()) | sent_to[mid] | others),
-                    tuple(files[mid]) if mid in files else (),
-                    _words(body or ""),
-                )
-            )
-        for cid, sid, app, a, b, direction, ts in self.conn.execute(
-            "SELECT id, source_id, app, from_account_id, to_account_id, direction, ts_utc"
-            " FROM calls ORDER BY id"
-        ):
-            out.append(
-                _Item(
-                    cid,
-                    sid,
-                    "call",
-                    app,
-                    parse_utc(ts),
-                    direction,
-                    "",
-                    frozenset(x for x in (a, b) if x),
-                )
-            )
-        return out
 
     # -- reading the claim
 
@@ -697,7 +806,6 @@ class Finder:
     def find(self, claim: Claim) -> Shown:
         r = self.read(claim)
         sources = self._sources(r)
-        items = [i for i in self.items if i.source_id in sources]
         contacts = self._contacts(r, sources)
         lex = {
             w
@@ -706,27 +814,29 @@ class Finder:
             if len(w) > 2 and w not in _PLAIN and w not in _WHEN and not w.isdigit()
         }
         quotes = [_words(x) for x in r.quotes]
-        fits = [(self._fit(r, quotes, lex, i), i) for i in items] if self._specific(r) else []
-        close = [x for x in fits if x[0] >= LEAST_FIT]
+        fit = self._fits(r, quotes, lex, sources) if self._specific(r) else {}
+        micros, ids = self.rows.micros, self.rows.ids
+
+        def best(found: Iterable[int]) -> list[_Item]:
+            def key(n: int) -> tuple:
+                at = micros[n]
+                return (-round(fit[n], 3), _LAST if at is None else at, ids[n])
+
+            return [self._item(n) for n in nsmallest(SHOWN * 8, found, key=key)]
+
         # nothing close: whatever still holds to the claim's people, kind and app, or its day
         # and on an app where the claim's person has no account tied to them, that app's records
-        ranked = [
-            i
-            for _, i in sorted(
-                close
-                or [x for x in fits if self._anchored(r, x[1])]
-                or [x for x in fits if x[1].app in r.apps and self._kind(r, x[1])],
-                key=lambda x: (
-                    -round(x[0], 3),
-                    x[1].ts or datetime.max.replace(tzinfo=UTC),
-                    x[1].id,
-                ),
-            )
-        ]
-        kept = self._kept_places(r, items)
+        side = self.rows.side
+        ranked = best(n for n, f in fit.items() if f >= LEAST_FIT)
+        if not ranked:
+            ranked = best(self._anchored(r, fit))
+        if not ranked and r.apps:
+            fine = {x for x, i in enumerate(self.protos) if i.app in r.apps and self._kind(r, i)}
+            ranked = best(n for n in fit if side[n] in fine)
+        kept = self._kept_places(r, sources)
         if r.no_number and not (r.quotes or r.moments or r.spans or r.ranges or r.files):
             ranked = kept = []  # the claim's other names alone would only bring up other people
-        shown, copies = _once(ranked[: SHOWN * 8], SHOWN - len(contacts))
+        shown, copies = _once(ranked, SHOWN - len(contacts))
         extra = [i for i in kept if all(not _same_item(i, s) for s in shown)]
         room = SHOWN - len(contacts)
         shown = [*shown[: max(room - len(extra), 0)], *extra][:room]
@@ -773,7 +883,7 @@ class Finder:
             tuple(
                 x
                 for x, words in zip(r.quotes, quotes, strict=True)
-                if len(words) > 1 and all(_quote_fit(words, i.words) < 1 for i in items)
+                if len(words) > 1 and 1.0 not in self._quoted(words, sources).values()
             ),
         )
 
@@ -821,17 +931,28 @@ class Finder:
         known = [phones for _, ids, phones in r.parties if ids or phones]
         return len(known) > 1 or any(not phones for phones in known)
 
-    def _anchored(self, r: _Reading, item: _Item) -> bool:
-        if not self._kind(r, item) or (r.apps and item.app not in r.apps):
-            return False
-        if self._others(r, item) or (self._whole_phone(r) and self._on(r, item)):
-            return bool(r.kinds or r.apps or self._others(r, item))
-        # nothing names a person or phone: the same day, or the claim's own span
-        return not r.parties and (
-            any(o < 86400 for o in self._off(r, item))
-            or bool(r.spans or r.ranges)
-            and self._within(r.spans or r.ranges, item)
-        )
+    def _anchored(self, r: _Reading, among: Iterable[int]) -> list[int]:
+        def held(item: _Item) -> bool | None:
+            """Whether every row of a side counts; None when its time decides."""
+            if not self._kind(r, item) or (r.apps and item.app not in r.apps):
+                return False
+            if self._others(r, item) or (self._whole_phone(r) and self._on(r, item)):
+                return bool(r.kinds or r.apps or self._others(r, item))
+            return None if not r.parties else False
+
+        sides = [held(i) for i in self.protos]
+        near = self._near(r)
+        away = self._away(r.spans or r.ranges)
+        side, micros = self.rows.side, self.rows.micros
+
+        def timed(n: int) -> bool:
+            # nothing names a person or phone: the same day, or the claim's own span
+            at, source_id = micros[n], self.protos[side[n]].source_id
+            if at is None:
+                return False
+            return any(o < 86400 for o in near(source_id, at)) or away(source_id, at) == 0
+
+        return [n for n in among if (h := sides[side[n]]) or (h is None and timed(n))]
 
     def _on(self, r: _Reading, item: _Item) -> bool:
         info = self.data.sources.get(item.source_id)
@@ -873,128 +994,245 @@ class Finder:
         tz = ZoneInfo(zone) if zone else self.data.tz_for(source_id) or UTC
         return wall.replace(tzinfo=tz).astimezone(UTC)
 
-    def _off(self, r: _Reading, item: _Item) -> list[float]:
-        if item.ts is None:
-            return []
-        return [
-            abs((item.ts - self._at(m, z, item.source_id)).total_seconds()) for m, z, _ in r.moments
-        ]
+    def _near(self, r: _Reading) -> Callable[[str, int], list[float]]:
+        """Seconds between a time on one source and each moment the claim states."""
+        at = {
+            sid: [(self._at(m, z, sid) - _EPOCH) // _MICRO for m, z, _ in r.moments]
+            for sid in {x.source_id for x in self.rows.sides}
+        }
+        return lambda source_id, us: [abs(us - m) / 10**6 for m in at[source_id]]
 
-    def _away(self, spans: list[_Span], item: _Item) -> float:
-        """Days between a record and the closest of the claim's spans; 0 inside one."""
-        out = []
-        for start, end, zone, _ in spans:
-            if item.ts is None:
-                continue
-            a = self._at(start, zone, item.source_id) if start else None
-            b = self._at(end, zone, item.source_id) if end else None
-            before = (a - item.ts).total_seconds() if a else 0.0
-            after = (item.ts - b).total_seconds() + 1 if b else 0.0
-            out.append(max(before, after, 0.0) / 86400)
-        return min(out, default=float("inf"))
+    def _reach(self, r: _Reading) -> dict[str, tuple[int, int]]:
+        """On each source, the times that can count as near a moment the claim states: up to
+        the longest step _step reads. A row outside them is only "far"."""
+        most = (31 * 86400 + A_STEP) * 10**6
+        out = {}
+        for sid in {x.source_id for x in self.rows.sides}:
+            at = [(self._at(m, z, sid) - _EPOCH) // _MICRO for m, z, _ in r.moments]
+            out[sid] = (min(at) - most, max(at) + most) if at else (0, 0)
+        return out
 
-    def _within(self, spans: list[_Span], item: _Item) -> bool:
-        return self._away(spans, item) == 0
+    def _away(self, spans: list[_Span]) -> Callable[[str, int], float]:
+        """Days between a time on one source and the closest of the claim's spans; 0 inside."""
+        ends = {
+            sid: [
+                (
+                    (self._at(start, zone, sid) - _EPOCH) // _MICRO if start else None,
+                    (self._at(end, zone, sid) - _EPOCH) // _MICRO if end else None,
+                )
+                for start, end, zone, _ in spans
+            ]
+            for sid in {x.source_id for x in self.rows.sides}
+        }
+
+        def away(source_id: str, us: int) -> float:
+            least = float("inf")
+            for a, b in ends[source_id]:
+                if a is not None and us < a:
+                    days = (a - us) / 10**6 / 86400
+                elif b is not None and us > b - 10**6:
+                    days = ((us - b) / 10**6 + 1) / 86400
+                else:
+                    return 0.0
+                if days < least:
+                    least = days
+            return least
+
+        return away
 
     def _kind(self, r: _Reading, item: _Item) -> bool:
         kinds = r.kinds & {"call", "message"}
         return not kinds or item.kind in kinds
 
-    def _fit(self, r: _Reading, quotes: list[list[str]], lex: set[str], item: _Item) -> float:
-        fit = 0.0 if self._kind(r, item) else -4.5
-        for quote in quotes:
-            f = _quote_fit(quote, item.words)
-            if f == 1.0 or (f >= QUOTE_FIT and len(quote) >= 2):
-                fit += 6 * f if len(quote) >= 2 else 4
-                break
-        if any(f.lower() == name.lower() for f in r.files for _, name in item.files):
-            fit += 5
-        if off := self._off(r, item):
-            d = min(off)
-            near = ((A_STEP, 5.0), (600, 4.0), (3600, 2.5), (86400, 1.0))
-            fit += next((v for limit, v in near if d < limit), 0.0) - min(d, 86400) / 86400
-            if d >= 600 and _step(off) is not None and self._others(r, item):
-                fit += 2.0
-            if not r.parties and d < 86400:
-                fit += 2.5  # a claim that names nobody: what is closest in time
-        elif r.ranges and self._within(r.ranges, item):
-            fit += 5
-        elif (r.spans or r.ranges) and item.ts:
-            away = self._away(r.spans or r.ranges, item)
-            fit += 3 if not away else 1 - min(away, 60.0) / 30  # days
-        named = sum(1 for _, ids, phones in r.parties if ids or phones)
-        if others := self._others(r, item):
-            fit += 2.5 + 0.25 * (others - 1)
-            if named > 1:  # both sides of "SKIP called the HAULER" before one of them
-                fit += 0.75 if self._hits(r, item) > 1 else -0.75
-        elif self._whole_phone(r) and self._on(r, item):
-            fit += 2.4  # "HAL reported ...": any record of HAL's phone
-        elif self._hits(r, item):
-            fit += 0.5
-        if not others and fit < 4 and self._with_someone(r):
-            fit -= 1.5  # someone else's record, on a claim that says who it was with
-        if r.apps:
-            fit += 1.5 if item.app in r.apps else -1.5
-        if r.direction:
-            same = {r.direction, "missed"} if r.direction == "incoming" else {r.direction}
-            fit += 1 if item.direction in same else -1
-        if item.kind == "message" and not item.text.strip() and not item.files:
-            fit -= 0.5  # an app's own notice, stored as a message with no text
-        fit += 1.2 * sum(_holds(item, c) for c in r.contents)
-        if lex and (item.words or item.files):
-            same = lex & {*item.words, *(w for _, name in item.files for w in _words(name))}
-            fit += min(2.5, sum(1 / (1 + log(1 + self.common[w])) for w in same))
-        return fit
+    def _quoted(self, quote: list[str], sources: set[str]) -> dict[int, float]:
+        """How well each message holds the quoted words, for those that hold enough of them."""
+        # a message may miss a share of the words, so it holds one of any few more than that
+        least = int(len(quote) - QUOTE_FIT * len(quote) + 1e-9) + 1
+        may = set().union(
+            *(self.rows.holding(w) for w in sorted(quote, key=len, reverse=True)[:least])
+        )
+        fits = {
+            n: _quote_fit(quote, _words(self.rows.bodies[n]))
+            for n in may
+            if self.protos[self.rows.side[n]].source_id in sources
+        }
+        return {n: f for n, f in fits.items() if f}
 
-    def _kept_places(self, r: _Reading, items: list[_Item]) -> list[_Item]:
+    def _common(self, word: str) -> tuple[set[int], int]:
+        """The messages that hold a word, and how many do."""
+        held = {n for n in self.rows.holding(word) if word in _words(self.rows.bodies[n])}
+        return held, len(held)
+
+    def _fits(
+        self, r: _Reading, quotes: list[list[str]], lex: set[str], sources: set[str]
+    ) -> dict[int, float]:
+        """How close each row of these sources is to what the claim names, by row number.
+
+        What a side fixes (kind, people, app, direction) is worked out once per side, what the
+        words and files fix only for the rows that hold them, and the time for every row."""
+        rows = self.rows
+        words: dict[int, float] = {}  # from the quotes: the first one that fits
+        for quote in quotes:
+            for n, f in self._quoted(quote, sources).items():
+                if n not in words and (f == 1.0 or (f >= QUOTE_FIT and len(quote) >= 2)):
+                    words[n] = 6 * f if len(quote) >= 2 else 4
+        wanted = {f.lower() for f in r.files}
+        filed = {n for n, fs in rows.files.items() if any(x.lower() in wanted for _, x in fs)}
+        last: dict[int, float] = defaultdict(float)  # contents and the claim's other words
+        links = rows.holding("http") if "link" in r.contents else set()
+        for n in links:
+            last[n] += 1
+        for n, fs in rows.files.items():
+            last[n] += sum(_holds(fs, c) for c in r.contents if c != "link")
+        shared: dict[int, list[float]] = defaultdict(list)
+        in_files = {n: {w for _, x in fs for w in _words(x)} for n, fs in rows.files.items()}
+        for w in lex:
+            held, count = self._common(w)
+            for n in held | {n for n, ws in in_files.items() if w in ws}:
+                shared[n].append(1 / (1 + log(1 + count)))
+        named = sum(1 for _, ids, phones in r.parties if ids or phones)
+        with_someone, whole = self._with_someone(r), self._whole_phone(r)
+
+        def side(i: _Item) -> tuple[float, bool, float, bool, float]:
+            others, hits = self._others(r, i), self._hits(r, i)
+            who = 0.0
+            if others:
+                who = 2.5 + 0.25 * (others - 1)
+                if named > 1:  # both sides of "SKIP called the HAULER" before one of them
+                    who += 0.75 if hits > 1 else -0.75
+            elif whole and self._on(r, i):
+                who = 2.4  # "HAL reported ...": any record of HAL's phone
+            elif hits:
+                who = 0.5
+            rest = 0.0
+            if r.apps:
+                rest += 1.5 if i.app in r.apps else -1.5
+            if r.direction:
+                same = {r.direction, "missed"} if r.direction == "incoming" else {r.direction}
+                rest += 1 if i.direction in same else -1
+            kind = 0.0 if self._kind(r, i) else -4.5
+            # someone else's record, on a claim that says who it was with
+            return kind, bool(others), who, not others and with_someone, rest
+
+        sides = [side(i) if i.source_id in sources else None for i in self.protos]
+        sourced = [i.source_id for i in self.protos]
+        near, away = self._near(r), self._away(r.spans or r.ranges)
+        within, reach = self._away(r.ranges), self._reach(r)
+        unnamed = not r.parties
+        out: dict[int, float] = {}
+        for n, (s, at) in enumerate(zip(rows.side, rows.micros, strict=True)):
+            if (fixed := sides[s]) is None:
+                continue
+            kind, others, who, stranger, rest = fixed
+            source_id = sourced[s]
+            fit = kind
+            if n in words:
+                fit += words[n]
+            if n in filed:
+                fit += 5
+            if at is None:
+                pass
+            elif r.moments and not reach[source_id][0] <= at <= reach[source_id][1]:
+                fit -= 1.0
+            elif r.moments:
+                off = near(source_id, at)
+                d = min(off)
+                if d < 86400:
+                    fit += 5.0 if d < A_STEP else 4.0 if d < 600 else 2.5 if d < 3600 else 1.0
+                    fit -= d / 86400
+                    if unnamed:
+                        fit += 2.5  # a claim that names nobody: what is closest in time
+                else:
+                    fit -= 1.0
+                if others and d >= 600 and _step(off) is not None:
+                    fit += 2.0
+            elif r.ranges and within(source_id, at) == 0:
+                fit += 5
+            elif r.spans or r.ranges:
+                days = away(source_id, at)
+                fit += 3 if not days else 1 - min(days, 60.0) / 30
+            fit += who
+            if stranger and fit < 4:
+                fit -= 1.5
+            fit += rest
+            if n in rows.blank and n not in rows.files:
+                fit -= 0.5  # an app's own notice, stored as a message with no text
+            if n in last:
+                fit += 1.2 * last[n]
+            if n in shared:
+                fit += min(2.5, sum(shared[n]))
+            out[n] = fit
+        return out
+
+    def _kept_places(self, r: _Reading, sources: set[str]) -> list[_Item]:
         """The records an examiner looks for when a claim is wrong, each given one place whatever
         else fits: the one at the stated time whoever it is with, the same party's off by whole
         hours or days, and, for a claim about the first or last, the ends of what is in range."""
         out: list[_Item] = []
+        if not (r.moments or (r.only and r.apps) or r.ordinal):
+            return out
+        rows, protos = self.rows, self.protos
 
-        def one(found: Iterable[_Item], rank: Callable[[_Item], tuple]) -> None:
-            best = min(found, key=lambda i: (*rank(i), i.id), default=None)
-            if best is not None and all(not _same_item(best, o) for o in out):
-                out.append(best)
+        def one(found: Iterable[tuple[int, tuple]]) -> None:
+            best = min(found, key=lambda x: (*x[1], rows.ids[x[0]]), default=None)
+            if best is None:
+                return
+            item = self._item(best[0])
+            if all(not _same_item(item, o) for o in out):
+                out.append(item)
 
-        right = [i for i in items if i.ts is not None and self._kind(r, i)]
+        def content(n: int) -> int:
+            files = rows.files.get(n, ())
+            return -sum(
+                "http" in rows.bodies[n].lower() if c == "link" else _holds(files, c)
+                for c in r.contents
+            )
 
-        def content(i: _Item) -> int:
-            return -sum(_holds(i, c) for c in r.contents)
+        right = {s for s, i in enumerate(protos) if i.source_id in sources and self._kind(r, i)}
+        with_them = {s for s in right if self._others(r, protos[s])}
+        timed = [
+            (n, s, at)
+            for n, (s, at) in enumerate(zip(rows.side, rows.micros, strict=True))
+            if at is not None and s in right
+        ]
+        spanned = self._away(r.spans)
+
+        def inside(s: int, at: int) -> bool:
+            return not r.spans or spanned(protos[s].source_id, at) == 0
 
         if r.moments:
-            timed = [(i, self._off(r, i)) for i in right]
-            offs = {i.id: off for i, off in timed}
+            near, reach = self._near(r), self._reach(r)
+            ends = [reach[i.source_id] for i in protos]
+            offs = [
+                (n, s, near(protos[s].source_id, at))
+                for n, s, at in timed
+                if ends[s][0] <= at <= ends[s][1]
+            ]
+            one((n, (content(n), min(off))) for n, _, off in offs if min(off) < AT_THE_TIME)
             one(
-                (i for i, off in timed if min(off) < AT_THE_TIME),
-                lambda i: (content(i), min(offs[i.id])),
-            )
-            one(
-                (i for i, off in timed if _step(off) is not None and self._others(r, i)),
-                lambda i: (content(i), _step(offs[i.id]) or 0),
+                (n, (content(n), step))
+                for n, s, off in offs
+                if s in with_them and (step := _step(off)) is not None
             )
         if r.only and r.apps:  # "communicated only through WhatsApp": the same people elsewhere
             one(
-                (
-                    i
-                    for i in right
-                    if i.app not in r.apps
-                    and self._others(r, i)
-                    and (i.text.strip() or i.files or i.kind == "call")
-                    and (not r.spans or self._within(r.spans, i))
-                ),
-                lambda i: (i.ts,),
+                (n, (at,))
+                for n, s, at in timed
+                if s in with_them
+                and protos[s].app not in r.apps
+                and (protos[s].kind == "call" or n in rows.files or n not in rows.blank)
+                and inside(s, at)
             )
         if r.ordinal:
-            scope = [
-                i
-                for i in right
-                if (self._others(r, i) or not any(ids for _, ids, _ in r.parties))
-                and (not r.apps or i.app in r.apps)
-                and (not r.spans or self._within(r.spans, i))
-            ]
-            one(scope, lambda i: (i.ts,))
-            one(scope, lambda i: (-(i.ts or datetime.min.replace(tzinfo=UTC)).timestamp(),))
+            anyone = not any(ids for _, ids, _ in r.parties)
+            fine = {
+                s
+                for s in right
+                if (s in with_them or anyone) and (not r.apps or protos[s].app in r.apps)
+            }
+            scope = [(n, at) for n, s, at in timed if s in fine and inside(s, at)]
+            one((n, (at,)) for n, at in scope)
+            one((n, (-at,)) for n, at in scope)
         return out
 
     def _contacts(self, r: _Reading, sources: set[str], any_kind: bool = False) -> list[str]:
@@ -1023,14 +1261,11 @@ def _step(off: list[float]) -> float | None:
     return min(steps, default=None)
 
 
-def _holds(item: _Item, content: str) -> bool:
-    if content == "link":
-        return "http" in item.text.lower()
+def _holds(files: tuple[tuple[str, str], ...], content: str) -> bool:
     if content == "file":
-        return bool(item.files)
+        return bool(files)
     return any(
-        mime.startswith(f"{content}/") or _FILE_NAMES[content].search(name)
-        for mime, name in item.files
+        mime.startswith(f"{content}/") or _FILE_NAMES[content].search(name) for mime, name in files
     )
 
 
@@ -1077,11 +1312,11 @@ def file_names(conn: sqlite3.Connection, record_ids: Iterable[str]) -> dict[str,
     return out
 
 
-def find(conn: sqlite3.Connection, claim: Claim) -> Shown | None:
+def find(conn: sqlite3.Connection, claim: Claim, kept: Kept | None = None) -> Shown | None:
     """The records near one claim; None when the case holds no extraction, or an older case
-    file lacks a table this reads."""
+    file lacks a table this reads. With `kept`, the case's rows are read once and kept."""
     try:
-        finder = Finder(conn)
+        finder = Finder(conn, kept.rows(conn) if kept else None)
     except db.OperationalError:
         return None
     return finder.find(claim) if finder.data.sources else None

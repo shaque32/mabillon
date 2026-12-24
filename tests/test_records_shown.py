@@ -4,21 +4,27 @@ Runs on the scripted demo (synthetic case01)."""
 
 from __future__ import annotations
 
+import contextlib
 import html
 import re
 import sqlite3
+import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from core.bundle.export import export_bundle
 from core.casework import cases
 from core.contracts import Claim, ClaimStatus, ClaimType
+from core.db import connect
 from core.report import records_shown
 from core.report.html import REPORT_VERSION
 from core.timeline import stated
 from eval import demo
-from tests.test_read_more import app, get  # noqa: F401
+from tests.test_read_more import HOST, PORT, app, get  # noqa: F401
 from ui import pages
+from ui.app import App, Request
 
 
 @pytest.fixture(scope="module")
@@ -171,7 +177,9 @@ def test_a_saved_name_shared_with_the_claims_person_is_pointed_out_and_never_joi
     r = f.read(_claim(copy, "PETROV texted REYES."))
     written, forms, _ = r.people[0]
     other = next(
-        i for i in f.items if i.kind == "message" and not f._others(r, i) and len(i.accounts) > 1
+        i
+        for i in map(f._item, range(len(f.rows.ids)))
+        if i.kind == "message" and not f._others(r, i) and len(i.accounts) > 1
     )
     theirs = {a for _, ids, _ in r.parties for a in ids}
     account = next(a for a in sorted(other.accounts - theirs) if not f.data.accounts[a].is_owner)
@@ -187,7 +195,7 @@ def test_at_most_five_records_in_time_order_and_the_same_each_time(finder):
     text = "PETROV texted REYES in March 2026."
     a, b = _find(finder, text)[0], _find(finder, text)[0]
     assert a == b and 0 < len(a.record_ids) <= records_shown.SHOWN
-    when = {i.id: i.ts for i in finder.items}
+    when = dict(zip(finder.rows.ids, finder.rows.times, strict=True))
     times = [when[i] for i in a.record_ids if i in when]
     assert times == sorted(times)
 
@@ -216,3 +224,128 @@ def test_a_tested_claim_has_no_such_panel_and_the_report_does_not_change(app):  
     assert "Records near this claim" not in get(app, "/claim", id="C01")
     assert "Records near this claim" not in get(app, "/report")
     assert REPORT_VERSION == "0.45.2"
+
+
+# ---------------------------------------------------------------- rows kept between pages
+
+
+@pytest.fixture
+def own_case(tmp_path):
+    """A demo case of the test's own, to change."""
+    demo.reset(tmp_path)
+    (case,) = cases.list_cases(demo.cases_dir(tmp_path))
+    c = sqlite3.connect(case.db)
+    yield case, c
+    c.close()
+
+
+CALL = "On March 14, 2026, at 10:05 p.m., PETROV called +1 (212) 555-0122."
+
+
+def _add_call(c: sqlite3.Connection, rid: str, when: str) -> None:
+    c.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id,"
+        " to_account_id, direction, ts_utc) SELECT ?, source_id, ?, device_id, app,"
+        " from_account_id, to_account_id, direction, ? FROM calls ORDER BY id LIMIT 1",
+        (rid, rid, when),
+    )
+    c.commit()
+
+
+def test_kept_rows_are_read_once_and_again_after_any_change(own_case):
+    _, c = own_case
+    kept = records_shown.Kept()
+    first = kept.rows(c)
+    assert kept.rows(c) is first  # nothing changed: not read again
+
+    changes = (
+        lambda: _add_call(c, "call:new", "2026-03-15T02:05:00Z"),
+        lambda: c.execute("UPDATE calls SET ts_utc = '2026-03-16T02:05:00Z' WHERE id = 'call:new'"),
+        lambda: c.execute("UPDATE messages SET body = body || ' more' WHERE rowid = 1"),
+        lambda: c.execute("DELETE FROM calls WHERE id = 'call:new'"),
+        lambda: c.execute("UPDATE sources SET sha256 = 'ff' WHERE rowid = 1"),
+    )
+    for change in changes:
+        before = kept.rows(c)
+        change()
+        assert kept.rows(c) is not before
+
+
+def test_a_panel_from_kept_rows_is_never_older_than_the_case(own_case):
+    """Whatever changes, the panel with kept rows is the panel read afresh."""
+    _, c = own_case
+    kept = records_shown.Kept()
+
+    def panel() -> records_shown.Shown | None:
+        shown = records_shown.find(c, _claim(c, CALL), kept)
+        assert shown == records_shown.find(c, _claim(c, CALL))
+        return shown
+
+    before = panel()
+    _add_call(c, "call:new", "2026-03-15T02:05:00Z")  # as an added file would
+    added = panel()
+    assert "call:new" in added.record_ids and "call:new" not in before.record_ids
+
+    # names, links, owners and zones are never kept
+    c.execute("UPDATE devices SET timezone = 'Asia/Tokyo'")
+    assert panel() != added
+    c.execute("UPDATE stipulations SET status = 'proposed', decided_by = NULL")
+    unowned = panel()
+    c.execute("DELETE FROM identity_links")
+    c.execute("UPDATE persons SET name = 'IVANOV'")
+    assert panel() != unowned
+
+
+def test_closing_or_locking_a_case_drops_its_rows(own_case, tmp_path):
+    case, _ = own_case
+    a = App(home=case.db.parent.parent, port=PORT, model_check=None)
+    a.open_case(case)
+    get(a, "/claim", id="D03")
+    assert a._near_rows._held is not None
+    a.case = None  # how every way of closing or replacing the open case ends
+    assert a._near_rows._held is None
+
+    a = App(home=tmp_path / "sealed", port=PORT, model_check=None)
+
+    def post(path: str, **form: str) -> None:
+        a.handle(Request("POST", path, {}, dict(HOST), {"token": a.token, **form}))
+
+    secret = "correct horse battery staple"
+    post("/expert", name="Dana Whitfield")
+    post("/case/new", name="Sealed", encrypt="1", passphrase=secret, passphrase2=secret)
+    a.recovery = None  # the key was written down
+    with contextlib.closing(connect(a.case.db)) as c:
+        a._near_rows.rows(c)
+    assert a._near_rows._held is not None
+    post("/case/lock")
+    assert a.case is None and a._near_rows._held is None
+
+
+def test_the_panel_reaches_no_log_no_prompt_and_no_bundle(own_case, tmp_path, caplog, capfd):
+    case, c = own_case
+    a = App(home=case.db.parent.parent, port=PORT, model_check=None)
+    a.open_case(case)
+    asked = c.execute("SELECT count(*) FROM model_calls").fetchone()
+    with caplog.at_level("DEBUG"):
+        page = get(a, "/claim", id="D03")
+    said = ("Records near this claim", "What it looked for", "A separate, looser search")
+    assert all(x in page for x in said)
+    printed = capfd.readouterr()  # what the apps keep in Mabillon.log
+    out = tmp_path / "bundle.zip"
+    export_bundle(c, out, "expert:Dana Whitfield", counsel_confirmed=True, include="all")
+    with zipfile.ZipFile(out) as z:
+        bundled = [z.read(n).decode("utf-8", "replace") for n in z.namelist()]
+    assert len(bundled) > 1
+    # the stored rows include the activity log and every prompt and answer of a model
+    for text in (caplog.text, printed.out, printed.err, *c.iterdump(), *bundled):
+        assert not any(x in text for x in said)
+    assert c.execute("SELECT count(*) FROM model_calls").fetchone() == asked
+    # and no code that writes a prompt, a log, a report or a bundle can reach it
+    root = Path(records_shown.__file__).parents[2]
+    users = {
+        f.relative_to(root).as_posix()
+        for d in ("core", "ui", "cli")
+        for f in (root / d).rglob("*.py")
+        if "records_shown" in f.read_text(encoding="utf-8")
+    }
+    assert users == {"ui/app.py", "ui/pages.py"}

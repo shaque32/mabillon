@@ -2582,7 +2582,13 @@ def _decided_rows(
     )
 
 
-def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = "") -> str | None:
+def claim_page(
+    conn: sqlite3.Connection,
+    page: Page,
+    claim_id: str,
+    item: str = "",
+    kept: records_shown.Kept | None = None,
+) -> str | None:
     """One claim, as an argument beside its evidence. Left: where the claim is in the document,
     the claim as the headline, the verdict with its reason and limits, then "What has to be
     true", one row per assumption. Right: the evidence viewer, one open item at a time, with
@@ -2716,7 +2722,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     elif st.unlabeled:
         ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
     if st.untested:
-        ev.append(_near_records(conn, st))
+        ev.append(_near_records(conn, st, kept))
         ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
             ev.append(
@@ -2968,11 +2974,13 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     return "".join(out)
 
 
-def _near_records(conn: sqlite3.Connection, st: ClaimState) -> str:
+def _near_records(
+    conn: sqlite3.Connection, st: ClaimState, kept: records_shown.Kept | None = None
+) -> str:
     """For an untested claim: the records closest to what the claim names, what was looked for,
     and every word of the claim that was not used (core/report/records_shown.py). Display only:
     worked out on each view, stored nowhere, and no part of any check or verdict."""
-    near = records_shown.find(conn, st.claim)
+    near = records_shown.find(conn, st.claim, kept)
     if near is None:
         return ""
 

@@ -68,6 +68,7 @@ from core.db import CaseLocked, connect
 from core.encryption import EncryptionError
 from core.identity.links import propose_links
 from core.llm import cloud as cloud_llm
+from core.report import records_shown
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.letter import request_letter
@@ -272,7 +273,8 @@ class App:
             # Mabillon's own ~/Mabillon/cases and ~/Mabillon/backups only.
             cases.tighten_home(self.home)
             backup.tighten_backups(cases.paths.user_folder(backup.BACKUPS_FOLDER))
-        self.case: cases.Case | None = None
+        self._near_rows = records_shown.Kept()  # the open case's, for "Records near this claim"
+        self.case = None
         self.recovery: tuple[Path, str] | None = None  # a recovery key to show once
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
@@ -392,6 +394,16 @@ class App:
         return site in (None, "same-origin", "none")
 
     # -- entry point
+
+    @property
+    def case(self) -> cases.Case | None:
+        return self._case
+
+    @case.setter
+    def case(self, case: cases.Case | None) -> None:
+        """Opening, closing or locking a case drops what was read from the last one."""
+        self._near_rows.forget()
+        self._case = case
 
     def handle(self, req: Request) -> Response:
         self.path = req.path
@@ -655,7 +667,10 @@ class App:
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
             )
         if p == "/claim":
-            body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
+            q = req.query
+            body = pages.claim_page(
+                conn, page, q.get("id", ""), q.get("item", ""), kept=self._near_rows
+            )
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
             # a refused add refills the form once; with no name yet it is kept, since saving
