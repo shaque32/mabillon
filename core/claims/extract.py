@@ -9,9 +9,10 @@ in its text appears in the paragraph as written (anchors_not_in). A full stop or
 put just inside a closing quote mark is moved outside it first, so the stored quote is the
 document's words (settle_quote_ends). Any other word in capitals the paragraph never writes, and
 any number, date or time it does not write whole (names_not_in), does not drop the claim: the Set
-up page marks it and Accept all leaves it to the expert. A paragraph whose whole output is
-unusable yields no claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs
-claims by hand.
+up page marks it and Accept all leaves it to the expert. The model's type is only a proposal: a
+claim that rests on something off the phone never keeps a type code checks alone may settle
+(core/claims/safe_type.py). A paragraph whose whole output is unusable yields no claims and a
+ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from core.audit._llm_json import (
     run_json_call,
 )
 from core.audit._local_model import LocalModel, open_job_run
-from core.claims import guard, written
+from core.claims import guard, safe_type, written
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
 
 PROMPT_FILE = "claims.md"
@@ -500,6 +501,16 @@ class ClaimDrop:
     model_call_id: str | None  # the recorded call holding the raw output
 
 
+@dataclass(frozen=True)
+class Retype:
+    """A claim whose type code changed, away from the types checks alone may settle."""
+
+    claim_id: str
+    was: ClaimType  # the model's
+    now: ClaimType
+    words: str  # the claim's own words that no phone record settles
+
+
 class LocalClaimExtractor:
     """Implements core.contracts.ClaimExtractor on a local JsonModel."""
 
@@ -518,6 +529,7 @@ class LocalClaimExtractor:
             raise ValueError(f"claims prompt lacks placeholders: {sorted(missing)}")
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
+        self.retypes: list[Retype] = []
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
@@ -589,12 +601,16 @@ class LocalClaimExtractor:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))
                 continue
             seen.add(text)
+            claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
+            if (moved := safe_type.rests_outside(text, kind)) is not None:
+                self.retypes.append(Retype(claim_id, kind, *moved))
+                kind = moved[0]
             out.append(
                 Claim(
-                    id=f"claim:{paragraph.id}:{len(out) + 1}",
+                    id=claim_id,
                     paragraph_id=paragraph.id,
                     text=text,
-                    claim_type=ClaimType(c.claim_type),
+                    claim_type=kind,
                     status=ClaimStatus.PROPOSED,
                     model_run_id=run_id,
                 )

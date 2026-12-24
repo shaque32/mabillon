@@ -262,7 +262,7 @@ def test_an_underscore_account_the_paragraph_never_wrote_is_dropped():
     while the Accept all guard counted it as the claim's own anchor (Grok round 2 on #305)."""
     from core.claims import guard
 
-    invented = "PETROV sent REYES a message from Item 1 using northstar_ops."
+    invented = "PETROV sent REYES a message from Item 1 on March 5 using northstar_ops."
     assert guard.names_no_record(invented, ClaimType.COMMUNICATION) is False  # an anchor
     ex, _ = extractor(_claims(invented, "PETROV sent REYES a message using the account dave_92."))
     assert ex.extract([NAMED]) == []

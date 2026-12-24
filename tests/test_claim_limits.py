@@ -1,0 +1,143 @@
+"""core/claims/limits.py: the hedges and limits a proposed claim lost."""
+
+import pytest
+
+from core.claims.limits import lost_limits
+from core.contracts import ClaimType
+
+
+def said(text: str, paragraph: str, kind: str = "communication", span: str = "") -> list:
+    return [(x.kind, x.words) for x in lost_limits(text, paragraph, ClaimType(kind), span)]
+
+
+SMS = (
+    "7. Item 1 recorded no outgoing calls, SMS messages or other user-generated messages after "
+    "19:41 on September 27, 2026."
+)
+CALLS = (
+    "Between March 1 and March 15, 2026, Item 1 exchanged 47 calls with Item 2, none of which "
+    "lasted longer than two minutes, and 63 text messages with Item 3."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "words"),
+    [
+        ("REYES replied to PETROV after March 3.", "REYES did not reply to PETROV after March 3.",
+         "not"),
+        ("The 47 calls lasted longer than two minutes.", CALLS, "none of"),
+        ("The 212 messages were sent between 11 PM and 7 AM.",
+         "Notably, none of the 212 messages was sent between 11 PM and 7 AM.", "none of"),
+        ("PETROV called REYES after the raid.", "PETROV never called REYES after the raid.",
+         "never"),
+        ("PETROV messaged REYES on Signal in May.",
+         "PETROV stopped messaging REYES on Signal in May.", "stopped messaging"),
+        ("Messages were deleted from Item 1.",
+         "The lab found no indication that messages were deleted from Item 1.", "no"),
+        ("REYES answered the 9:05 p.m. call.",
+         "PETROV called at 9:05 p.m. REYES didn't answer. REYES never answered the 9:05 p.m. "
+         "call.", "never"),
+    ],
+)  # fmt: skip
+def test_a_claim_that_says_the_opposite_is_always_named(text, paragraph, words) -> None:
+    assert ("lost", words) in said(text, paragraph)
+
+
+def test_a_not_the_paragraph_never_says_is_named() -> None:
+    assert said("REYES did not call PETROV.", "REYES called PETROV at 9:05 p.m.") == [
+        ("added", "not")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("Item 1 exchanged 47 calls with Item 2.", CALLS),
+        ("Item 1 exchanged 63 text messages with Item 3.", CALLS),
+        ("The 9:05 p.m. call was unanswered.", "The 9:05 p.m. call was not answered."),
+        ('PETROV wrote "dont call me, not now".', 'PETROV wrote "dont call me, not now".'),
+        ("REYES called PETROV.", "REYES called PETROV. PASHA did not call anyone."),
+        ("The phone placed a call at 9:16 p.m.",
+         "The phone placed a call at 9:16 p.m. The phone did not reply to REYES."),
+        ("The number ends in 5.", "The number ends in 5 (Exhibit No. 5)."),
+    ],
+)  # fmt: skip
+def test_a_not_about_something_else_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "words"),
+    [
+        ("The call lasted 40 seconds.", "The call lasted approximately 40 seconds.",
+         "approximately 40"),
+        ("They exchanged six messages.", "They exchanged at least six messages.", "at least six"),
+        ("The call lasted four minutes.", "The call lasted up to four minutes.", "up to four"),
+        ("It was sent on May 4, 2026.", "It was sent on or about May 4, 2026.",
+         "on or about May 4"),
+        ("REYES used Signal.", "REYES used only Signal.", "only Signal"),
+        ('"plates" refers to cash.', 'I believe that "plates" refers to cash.', "I believe"),
+        ("PETROV was the caller.", "PETROV appears to be the caller.", "appears to"),
+        ("PETROV called REYES in May.", "According to CS-1, PETROV called REYES in May.",
+         "According to CS-1"),
+        ("Item 2 was near the ramp.", "Item 2 was within approximately 40 meters of the ramp.",
+         "within approximately 40 meters"),
+    ],
+)  # fmt: skip
+def test_a_lost_hedge_or_bound_is_named_in_the_paragraphs_words(text, paragraph, words) -> None:
+    assert ("lost", words) in said(text, paragraph)
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("The call lasted roughly 40 seconds.", "The call lasted approximately 40 seconds."),
+        ("The affiant believes PETROV is the caller.", "I believe that PETROV is the caller."),
+        ("The call was at 9 p.m. and lasted about four minutes.",
+         "The call was at 9 p.m. and lasted about four minutes."),
+        ("On May 4, 2026, REYES called.", "On May 4, 2026, I believe in error, REYES called."),
+        ("The extraction shows REYES called PETROV.",
+         "According to the extraction report, REYES called PETROV."),
+    ],
+)  # fmt: skip
+def test_a_hedge_kept_in_other_words_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph) == []
+
+
+def test_an_absence_keeps_the_kind_of_record_the_app_and_the_period() -> None:
+    text = "Item 1 recorded no SMS messages after 19:41 on September 27, 2026."
+    assert said(text, SMS, "absence") == [("lost", "outgoing")]
+    para = "From March 3 through March 7, 2026, there were no Signal messages between them."
+    assert said("There were no messages between them.", para, "absence") == [
+        ("lost", "From March 3 through March 7"),
+        ("lost", "Signal"),
+    ]
+
+
+def test_an_absence_keeps_what_the_data_covers_from_the_sentence_beside_it() -> None:
+    para = (
+        "I did not locate any messages between them dated before Feb. 25, 2026. The Instagram data "
+        "recovered from Item 1 covers only Feb. 18, 2026 through Feb. 27, 2026."
+    )
+    text = "The affiant did not locate any messages between them dated before Feb. 25, 2026."
+    ((kind, words),) = said(text, para, "absence")
+    assert kind == "lost" and "covers only Feb. 18, 2026 through Feb. 27" in words
+
+
+def test_a_count_keeps_its_period_and_its_phone() -> None:
+    para = (
+        "In the five days before the BURGLARY, REYES sent PETROV five text messages, all recorded "
+        "on the ONEPLUS."
+    )
+    assert said("REYES sent PETROV five text messages.", para, "count") == [
+        ("lost", "before the BURGLARY"),
+        ("lost", "recorded on the ONEPLUS"),
+    ]
+
+
+def test_a_claim_read_from_half_a_sentence_is_named() -> None:
+    para = "the 212 messages was sent between 11 PM and 7 AM. REYES called at 8 AM."
+    assert said("The 212 messages were sent between 11 PM and 7 AM.", para) == [
+        ("cut", "the 212 messages was sent between")
+    ]
+    assert said("REYES called at 8 AM.", para) == []
