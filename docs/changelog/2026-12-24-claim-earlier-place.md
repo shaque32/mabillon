@@ -20,7 +20,7 @@
     beside the paragraph. A claim may take from it only what stands there. Set up shows it under
     the claim with its paragraph, and "Accept all" leaves the claim to the examiner.
   - A failed days call does not stop the proposal: it goes on without days, and its end says so.
-    A document too long for the call (over 600,000 characters, or over 250 paragraphs without a
+    A document too long for the call (over 600,000 characters, or over 600 paragraphs without a
     date) is not sent for days, and "prompt is too long" from the API counts as failed. A key,
     credit, rate or network failure still pauses. The call may take 10 minutes, not 2.
   - Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed

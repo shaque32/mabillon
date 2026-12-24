@@ -60,9 +60,11 @@ MAX_DAYS = 400
 MAX_PROMPT_CHARS = 600_000
 # The most paragraphs without a date asked about at once. An answer may hold 16,000 tokens, the
 # model's thinking included. A day takes up to 170 characters, about 150 tokens at the 0.88 tokens
-# a character billed on 2026-12-24 (claim proposal, medium effort), so about 107 days fit.
-# On 11 development documents the model named a day for 17% of these paragraphs, at most 40%.
-MAX_UNDATED = 250
+# a character billed on 2026-12-24 (claim proposal, medium effort), so about 107 days fit. On 11
+# development documents the model named a day for 17% of these paragraphs (headings, footnotes and
+# table rows count too), so at 600 the answer is about full. An answer cut off before that ends the
+# same way: no days, and the proposal says so.
+MAX_UNDATED = 600
 MAX_ANSWER_CHARS = 80_000
 # 16,000 tokens took about 160 seconds at that run's speed; every other call gives up after 120.
 TIMEOUT_SECONDS = 600.0

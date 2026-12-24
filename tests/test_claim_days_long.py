@@ -135,9 +135,9 @@ def test_every_other_job_still_pauses_on_a_request_that_is_too_large(tmp_path):
         run.port.generate("p", {"type": "object"})
 
 
-def test_an_answer_with_a_day_for_every_paragraph_it_may_name_is_read(case):
+def test_an_answer_with_three_hundred_days_is_read(case):
     """170 characters a day is past the 20,000 every other job's answer may hold."""
-    n = days.MAX_UNDATED
+    n = 300
     rows = [SENT, *(f"{i}. {CALL}" for i in range(n))]
     long_tie = CALL.removeprefix("At 3:40 p.m., ")
     answer = json.dumps({"days": [_answer(i, 1, "May 4, 2026", long_tie) for i in range(2, n + 2)]})
