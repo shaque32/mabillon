@@ -21,7 +21,7 @@ CSS = """
 .pg-ids .idbar form.look .muted { font-size: var(--t1); line-height: var(--l1); }
 .pg-ids .stpill svg.i { width: 14px; height: 14px; }
 .pg-ids .stpill.st-proposed svg.i { stroke-dasharray: 3.2 3.4; }
-.pg-ids .idtags { align-items: center; gap: var(--s1); }
+.pg-ids .idtags { align-items: center; gap: var(--s1) var(--s4); }
 .pg-ids .idtags .badge + .stpill { margin-left: 0; }
 .pg-ids > .banner { margin: var(--s4) 0 0; }
 .pg-ids > p.idnext { margin: var(--s3) 0 0; }

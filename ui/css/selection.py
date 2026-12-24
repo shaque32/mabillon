@@ -110,7 +110,7 @@ ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .bub .who2 { font-size: var(--t1); line-height: var(--l1); font-weight: 500; }
 .bub .att { font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 .bub .t { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
-  gap: var(--s1) var(--s2); font-size: var(--t1); line-height: var(--l1); color: var(--muted);
+  gap: var(--s1) var(--s4); font-size: var(--t1); line-height: var(--l1); color: var(--muted);
   font-variant-numeric: tabular-nums; }
 .bub:not(.out) .t { justify-content: flex-start; }
 .divider { align-self: center; padding: var(--s1) 0; font-size: var(--t1);

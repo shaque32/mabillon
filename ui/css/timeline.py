@@ -68,7 +68,8 @@ CSS = """
 .tl .st { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); }
 /* the status: its drawing before its words, ink (Matches takes the support green,
    ui/theme.py). A difference is this page's finding, so it alone is a pill, in the signal. */
-.tl .st .chip { gap: var(--s1); color: var(--ink); }
+.tl .st .chip { gap: var(--s1); }
+.tl .st .chip:not(.ok) { color: var(--ink); }
 .tl .st .chip svg.i { order: -1; width: 16px; height: 16px; }
 .tl .st .chip.flag { min-height: 26px; padding: 0 var(--s3) 0 var(--s2); color: var(--signal);
   background: var(--signal-wash); border: 1px solid var(--signal-line);

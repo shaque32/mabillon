@@ -466,7 +466,7 @@ blockquote.claimtext { font: 600 var(--t4)/var(--l4) var(--sans); border: 0; pad
 /* one piece of evidence, a card (ui/theme.py .item): how it bears and where it comes from,
    the record, then the decision. Its conversation runs to the card's edges, so the record
    under review sits on a band the width of the card. */
-.ev-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1);
+.ev-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4);
   margin: 0 0 var(--s2); }
 .ev-tags .badge + .badge { margin-left: 0; }
 .ev-tags .badge:first-child { font-weight: 600; color: var(--ink); }
@@ -551,7 +551,6 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
   .item .thread { margin: var(--s3) calc(-1 * var(--s4)); }
   .item .thread .msg { padding-left: var(--s3); padding-right: var(--s3); }
   .ev-foot .ev-around { margin-left: 0; }
-  .pg-claim .vcard { padding: var(--s4); }
   .pg-claim .checklist > li { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
   .pg-claim .v-head { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
   .pg-claim .v-lab { order: 2; flex: 1 1 100%; }
