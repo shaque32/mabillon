@@ -8,7 +8,9 @@
   and the files searched. When nothing is close it says so and that this does not mean it did not
   happen. The search is code only (`core/report/records_shown.py`, 0.2.0), with no model call. It
   runs when the page is opened and stores nothing. It never says a record matches or differs, gives
-  no count and no score. `core/timeline/stated.py` gains `clock_times`, used only here.
+  no count and no score. The page's "Not tested" line now says "no check was run" in place of "no
+  record was searched", which the panel above it would contradict; the stored row and the report
+  keep the old words. `core/timeline/stated.py` gains `clock_times`, used only here.
 - Where: PR #377
 - Verified: tests/test_records_shown.py. Every check line of the 663 stored claims
   (validation/coverage-recount) byte-identical to main eca12685. On the untested, answerable claims

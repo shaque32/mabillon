@@ -202,6 +202,8 @@ def test_the_untested_claims_page_shows_records_and_stores_nothing(app):  # noqa
     assert "<h3>Records near this claim</h3>" in page
     near = page.split("<h3>Records near this claim</h3>", 1)[1].split("Not tested:", 1)[0]
     assert "They decide nothing by themselves" in near
+    # the line below says no check ran; "no record was searched" would deny the search above it
+    assert "so no check was run" in page and "no record was searched" not in page
     assert "+12125550122" in near  # the call the claim is about
     assert "Tier: observed." in near
     # it never says a record fits or fails the claim, and gives no count of either

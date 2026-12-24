@@ -2940,6 +2940,9 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     and the other claims read from the same paragraph, which may have been tested."""
     text = st.not_tested or ""
     head, sep, refused = text.partition(" Refused: ")
+    # the stored sentence is about the checks; under the records of a separate search it would read
+    # as if nothing had been searched at all (the stored row and the report keep it as written)
+    head = head.replace("no record was searched", "no check was run")
     out = [f"<p class='warn'><strong>{e(head)}</strong></p>"]
     if sep:
         out.append(
