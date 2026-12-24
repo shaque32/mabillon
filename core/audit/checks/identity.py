@@ -3,16 +3,30 @@
 from __future__ import annotations
 
 import re
+
 from core.audit.checks._common import (
     SERVICE_CHANNELS,
     CaseData,
     fmt_key,
+    fold_text,
     key,
     resolve_handle,
     sentences,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
+
+
+def _part_of(handles: list[str]) -> tuple[str, str] | None:
+    """The first handle whose words stand whole inside another one ("Bee Two" in a group title
+    that lists "Bee Two" and "Ay"), with that other one; None when there is none."""
+    names = [(h, fold_text(h).strip().casefold()) for h in handles]
+    ends = ",;/&\"'()"  # what a title puts between names; a dot or an underscore joins one
+    for short, a in names:
+        for long, b in names:
+            if a and a != b and re.search(rf"(?<![^\s{ends}]){re.escape(a)}(?![^\s{ends}])", b):
+                return short, long
+    return None
 
 
 def _ten_digits(number: str) -> str | None:
@@ -28,7 +42,9 @@ class SameAccountCheck(TemplateCheck):
     """Resolve each handle from the data (account names, thread titles, the sender text a
     report printed, saved phone contacts). Pass if every handle resolves to exactly one
     account id, the same one for all. Fail if each resolves to exactly one id and the ids
-    differ. Anything else is inconclusive. This is about accounts, never about people."""
+    differ, unless one handle is part of the other: the records then use the same words for
+    both, as one account stored under two ids does when the name is missing on one row.
+    Anything else is inconclusive. This is about accounts, never about people."""
 
     name = "same_account"
     # 1.0.2: a phone message service ('imessage') finds its accounts on an app named for a
@@ -36,7 +52,9 @@ class SameAccountCheck(TemplateCheck):
     # contracts 0.10.0, and keys on two such apps are never told apart as different accounts
     # (Grok review on #289)
     # 1.0.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
-    version = "1.0.3"
+    # 1.0.4: a handle that is part of the other never tells two accounts apart (missing-record
+    # check, 2026-12-24)
+    version = "1.0.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels
@@ -74,6 +92,21 @@ class SameAccountCheck(TemplateCheck):
                     f"The handles resolve to accounts on different apps that may hold {app}, "
                     "which this check cannot compare: "
                     + ", ".join(fmt_key(k) for k in sorted(keys)),
+                    notes,
+                ),
+                ids,
+                sources,
+            )
+        within = _part_of(list(p.handles)) if len(keys) > 1 else None
+        if within is not None:
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
+                    f'"{within[0]}" is part of "{within[1]}", so the records may use one name for '
+                    "both, and an account's name may be missing from the extraction",
                     notes,
                 ),
                 ids,

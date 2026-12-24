@@ -326,6 +326,37 @@ def test_checks_never_write_to_the_database() -> None:
     assert conn.total_changes == before
 
 
+@pytest.mark.parametrize(
+    ("other", "handles", "outcome"),
+    [
+        # one name stands whole inside the other: a group's title that lists its members
+        ("Bee Two\n15550000004 Ay", ["Bee Two", "Bee Two\n15550000004 Ay"], "inconclusive"),
+        ("The Bee Two", ["bee two", "The Bee Two"], "inconclusive"),
+        ("Ay, Bee Two, Cee", ["Bee Two", "Ay, Bee Two, Cee"], "inconclusive"),
+        ("Ay;Bee Two", ["Bee Two", "Ay;Bee Two"], "inconclusive"),
+        ("Ay/Bee Two (work)", ["Bee Two", "Ay/Bee Two (work)"], "inconclusive"),
+        # apart from it: a dot or a digit makes another username, never the same words
+        ("bee.two", ["Bee", "bee.two"], "fail"),
+        ("Bees", ["Bee", "Bees"], "fail"),
+        ("Dee", ["Bee", "Dee"], "fail"),
+    ],
+)
+def test_a_name_that_holds_the_other_name_whole_never_tells_two_accounts_apart(
+    other: str, handles: list[str], outcome: str
+) -> None:
+    """Each name found one account, and the two accounts differ. When one name is part of the
+    other, the records use the same words for both, and one account stored under two ids, with
+    the name lost on one row, reads just so."""
+    conn = build()
+    first = handles[0]
+    conn.execute("UPDATE accounts SET display_name = ? WHERE id = 'a:p1:b'", (first,))
+    conn.execute("UPDATE accounts SET display_name = ? WHERE id = 'a:p1:c'", (other,))
+    r = check(conn, "same_account", channels=["SMS"], handles=handles)
+    assert r.outcome.value == outcome, r.detail
+    if outcome == "inconclusive":
+        assert "is part of" in r.detail and "missing" in r.detail
+
+
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
@@ -534,7 +565,8 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     assert r.id.endswith("|sender@1.4.3")
     # The last bump of each: a Skype id is one id with and without its "8:" (2026-12-22).
     # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
-    assert CHECKS["same_account"].version == "1.0.3"
+    # 1.0.4: a name that is part of the other never tells two accounts apart
+    assert CHECKS["same_account"].version == "1.0.4"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
     # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
     # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that
