@@ -30,6 +30,7 @@ from eval.fidelity.case_facts import Facts
 from eval.fidelity.claim_state import R0, R1, links
 from eval.fidelity.page_tree import fold, parse, pattern, text_of
 from eval.fidelity.read_leads import _dated
+from eval.fidelity.read_report import _made
 from eval.fidelity.read_words import PageReader
 from eval.pipeline_fakes import fake_components
 from ui.app import App, Request
@@ -117,6 +118,19 @@ def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
 
     assert said("item1 Call[1]", "item1 Call[2]", "item1 Call[1]")
     assert not said("item1 Call[1]", "item1 Call[2]")
+
+
+def test_a_report_made_just_before_its_log_entry_is_not_a_wrong_time(reader):
+    """Drawn at 08:13:59 and logged at 08:14:00."""
+
+    def made(shown: str) -> str:
+        reader.root = parse(f"<p class='made'>Case x · made 2026-12-24 {shown} UTC</p>")
+        times = ("2026-12-24T08:13:58.1Z", "2026-12-24T08:14:00.8Z")
+        return _made(reader, [(1, t, "", "", "", "") for t in times])
+
+    assert made("08:13") == "2026-12-24 08:13"
+    for other in ("08:14", "08:12", "08:15", "09:14"):
+        assert made(other) == "2026-12-24 08:14"
 
 
 STRAY = "The defendant deleted the messages at 3:02 AM."

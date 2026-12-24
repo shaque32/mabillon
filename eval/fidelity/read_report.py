@@ -12,7 +12,6 @@ import hashlib
 import json
 import re
 from collections import Counter
-from datetime import datetime
 
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
@@ -156,11 +155,20 @@ def _build(run: dict) -> str:
     return f"{b['release']}, commit {b['commit'][:12]}"
 
 
+def _made(r: PageReader, logged: list[tuple[int, str, str, str, str, str]]) -> str:
+    """The minute the report was made: drawn after the log's entry before it and before its own,
+    a second or two apart, which may be in two minutes."""
+    first, last = (f"{x[1][:10]} {x[1][11:16]}" for x in (logged[0], logged[-1]))
+    line = r.root.find("p", "made")
+    m = re.search(r" · made ([\d-]{10} [\d:]{5}) UTC", r.said(line[0]) if line else "")
+    return m[1] if m and first <= m[1] <= last else last
+
+
 def _opening(r: PageReader) -> list[Part]:
     log, run = r.words.log, _run(r)
     made = log[r.log_length] if r.log_length < len(log) else None
     who = made[2].removeprefix("expert:") if made else ""
-    at = f"{datetime.fromisoformat(made[1].replace('Z', '+00:00')):%Y-%m-%d %H:%M}" if made else ""
+    at = _made(r, log[max(r.log_length - 1, 0) : r.log_length + 1]) if made else ""
     line = " · ".join(r.words.docs.values()) + f" · report {r.report_version}"
     if run:
         line += (
