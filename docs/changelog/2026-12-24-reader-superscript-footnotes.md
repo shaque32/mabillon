@@ -1,4 +1,4 @@
-## 2026-12-24: The affidavit reader reads footnote marks written as ², and half a sentence never reaches the model (govdoc-pdf/6) (#PR)
+## 2026-12-24: The affidavit reader reads footnote marks written as ², and half a sentence never reaches the model (govdoc-pdf/6) (#384)
 - Changed: in the claim extraction re-test a sentence that ran past a footnote was cut in two
   ("Notably, none of" / "the 212 messages was sent ..."), and the model proposed the opposite of the
   document. The footnote opened with the character ², which the reader did not know as a mark. (1)
@@ -38,7 +38,7 @@
   (14) A claim that joins a word the page parts at a line's end ("counter-" / "feit") was thrown
   away as not in the paragraph. `core/claims/extract.py` now reads such a word either way in a
   claim's quotes and in the words it says it came from; digits are never run together.
-- Where: local only
+- Where: PR #384
 - Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
   attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
   the "Not covered" list. The comparison below is by that agent, not by the author. It then fixed
@@ -54,8 +54,9 @@
   gets its cut sentence back; d6 gets back two sentences and its caption is cut at a blank line; the
   v5 public-image affidavit gets back paragraph 37; the three image-creation logs lose 1,772 letters
   that were read twice. No sentence of the 18 affidavits and reports among them is held back. Cloud
-  container, 2026-12-24. The full suite and make eval were not run on this branch (unverified), and
-  no model was run.
+  container, 2026-12-24. The parted-word fix changes none of the 1,842 stored proposals. Full tests:
+  17,731 passed; `make eval` identical to main at 67dca15; both before the last merge of #383, which
+  changed only the claim type rule. No model was run.
 - Open: a paragraph with no number, indent or space before it, whose line before is nearly full, is
   read into the one above, with no note. A table with no space around it is read into the text beside
   it. In a document without indents a page break between two sentences of one paragraph is noted, not
@@ -69,17 +70,17 @@
 - Affects: capabilities (claims proposed from an affidavit, what the claim page and the report say
   beside a paragraph, the "Not covered" list)
 - Status doc: pending: (1) in the header's version line, change "affidavit reader govdoc-pdf/5 since
-  #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #PR", and after "0.45.2 since
-  #370, re-read at `906655e`" add "; 0.45.4 since #PR". (2) In "Report version", change "0.45.3 on
+  #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #384", and after "0.45.2 since
+  #370, re-read at `906655e`" add "; 0.45.4 since #384". (2) In "Report version", change "0.45.3 on
   main" to "0.45.4 on main" and add "0.45.4 a paragraph that opens mid-sentence, or may be the rest
-  of the one on the page before, says so (#PR)". (3) In the component versions, change
+  of the one on the page before, says so (#384)". (3) In the component versions, change
   "`govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365)" to "`govdoc-pdf/6`
-  (`core/ingest/govdoc.py`, #300, #365, #PR)". (4) In the limits, after "The affidavit reader keeps
+  (`core/ingest/govdoc.py`, #300, #365, #384)". (4) In the limits, after "The affidavit reader keeps
   a paragraph whole across page breaks, footnote marks, footnote blocks and pleading line numbers
-  (govdoc-pdf/5, #300;" change govdoc-pdf/5 to govdoc-pdf/6 and add "#PR reads marks written as
+  (govdoc-pdf/5, #300;" change govdoc-pdf/5 to govdoc-pdf/6 and add "#384 reads marks written as
   superscript characters, and keeps a sentence it finds cut from the claim model, with a note on the
   claim page and the sentence in the 'Not covered' list; a page break between two sentences of one
   paragraph is joined only where paragraphs open with an indent, else noted, and a paragraph that no
   number, indent, space or short line sets apart is read into the one above;". (5) In the list
   of merged changes, add "affidavit reader govdoc-pdf/6, footnote marks written as superscript
-  characters and cut sentences (#PR)".
+  characters and cut sentences (#384)".
