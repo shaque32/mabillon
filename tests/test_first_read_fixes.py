@@ -209,3 +209,32 @@ def test_a_zoneless_phone_label_prints_as_cited_text(app):
     out = timeline_html.timeline_rows([row], views.data)
     assert "does not state its time zone" in out
     check_report_text(out)
+
+
+def test_a_phone_that_changed_zone_is_not_said_to_state_none(app):
+    # Fidelity thread on #336: a phone that recorded two zones has none to read its times in,
+    # but it does state zones; the timeline says it changed zone, never that it states none.
+    # On the page and in the report alike, its label cited.
+    import dataclasses
+
+    from core.audit.invariants import check_report_text
+    from core.report import timeline as timeline_html
+    from core.timeline.check import timeline
+    from core.timeline.stated import read_document
+    from ui import records as screen_records
+    from ui.timeline_rows import timeline_rows as screen_rows
+
+    conn = connect(app.case_db)  # type: ignore[attr-defined]
+    views = timeline_html.compute(conn, timeline_html.Settings())
+    data = views.data
+    sid, phone = next(iter(data.phones.items()))
+    data.phones[sid] = dataclasses.replace(phone, tz=None, changed_zone=True)
+    rows = timeline(data, read_document(conn), timeline_html.Settings())
+    unzoned = [r for r in rows if r.stated.zone is None and r.status != "not_compared"]
+    assert unzoned and all(r.zone_changed == (phone.label,) for r in unzoned)
+    assert all(phone.label not in r.zoneless for r in rows)
+    report = timeline_html.timeline_rows(unzoned[:1], data)
+    said = "recorded more than one time zone, so its times are not placed in one zone"
+    assert said in report and "not state its time zone" not in report
+    check_report_text(report)
+    assert said in screen_rows(unzoned[:1], data, screen_records.Sources(conn))

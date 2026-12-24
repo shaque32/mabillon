@@ -24,6 +24,7 @@ from core.timeline.check import (
     Compared,
     Link,
     TimelineRow,
+    changed_zone_note,
     fmt_delta,
     joined,
     timeline,
@@ -238,6 +239,8 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
         notes = notes_html(row)
         if row.zoneless:  # each phone label is source text: cited, never the tool's own words
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
+        if row.zone_changed:  # cited, as above
+            notes += f"<li>{changed_zone_note(row.zone_changed, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
         out.append(
             f"<li{flag} id='{e(st.id)}'><div><div class='meta'>{e(st.location)} · document"

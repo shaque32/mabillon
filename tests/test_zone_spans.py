@@ -488,3 +488,16 @@ def test_a_claim_that_names_no_phone_is_asked_to_name_one(tmp_path: Path) -> Non
         filler._phone_zone([moved])
     assert str(named.value) == ZONE_CHANGED
     assert filler._phone_zone([kept]) == NY
+
+
+def test_the_timeline_knows_a_phone_that_changed_zone(tmp_path: Path) -> None:
+    # Fidelity thread on #336: such a phone states zones, so the timeline must not say it
+    # states none (core.timeline.check.changed_zone_note).
+    from core.timeline.records import CaseRecords
+
+    conn, _ = _import(tmp_path / "moved", _crossing_phone((NY, LA)))
+    (phone,) = CaseRecords(conn).phones.values()
+    assert (phone.tz, phone.changed_zone) == (None, True)
+    conn, _ = _import(tmp_path / "none", Lava(leapp="ALEAPP"))
+    (phone,) = CaseRecords(conn).phones.values()
+    assert (phone.tz, phone.changed_zone) == (None, False)

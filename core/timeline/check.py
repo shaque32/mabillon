@@ -114,6 +114,9 @@ class TimelineRow:
     # the summary as segments: the tied record it names (`label_parts`) is source text, so the
     # renderer cites it rather than printing a message's words as the tool's own
     summary_parts: Parts = ()
+    # phones that recorded more than one zone or a change, by label (cited, as `zoneless`):
+    # they state zones, so `zoneless_note` would not be true of them (fidelity thread on #336)
+    zone_changed: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # The segments are the text the renderer prints: any drift from `summary` or `notes`
@@ -122,6 +125,17 @@ class TimelineRow:
             raise ValueError("TimelineRow: summary_parts do not spell the summary")
         if self.note_parts and tuple(joined(p) for p in self.note_parts) != self.notes:
             raise ValueError("TimelineRow: note_parts do not spell the notes")
+
+
+def changed_zone_note(labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
+    """The note for phones that recorded more than one time zone or a change of zone (core.zones
+    recorded_spans), each label passed through `cite`."""
+    one = len(labels) == 1
+    their = "its" if one else "their"
+    return (
+        f"{', '.join(cite(x) for x in labels)} recorded more than one time zone, so {their} "
+        f"times are not placed in one zone and {their} records are not compared here."
+    )
 
 
 def zoneless_note(labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
@@ -414,9 +428,11 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
         notes.append("One end of this range is open; only the stated end is compared.")
     # a phone whose own zone is missing or unusable: name it (comparing the number of distinct
     # zones with the number of phones said this of two phones that share one zone)
-    zoneless = tuple(p.label for p in data.phones.values() if not p.tz or zone(p.tz) is None)
+    unplaced = [p for p in data.phones.values() if not p.tz or zone(p.tz) is None]
+    zoneless = tuple(p.label for p in unplaced if not p.changed_zone)
+    zone_changed = tuple(p.label for p in unplaced if p.changed_zone)
     if st.zone is not None:  # the stated zone is used; the phones' own zones do not matter
-        zoneless = ()
+        zoneless = zone_changed = ()
 
     key = _sort_key(st, data)
     tol = f"{s.tolerance_min} min"
@@ -495,7 +511,7 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
                 note_parts.append(c.printed_parts)
     return TimelineRow(
         st, status, summary, zone_label, key, tuple(links), tuple(nearby), nearby_total,
-        tuple(counts), tuple(notes), tuple(note_parts), zoneless, parts,
+        tuple(counts), tuple(notes), tuple(note_parts), zoneless, parts, zone_changed,
     )  # fmt: skip
 
 

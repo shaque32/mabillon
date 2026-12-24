@@ -18,7 +18,10 @@
   case screen offers none and says why, `set_device_zone` refuses it, a zone given before is not
   read (`core.zones.given_zones`) but named: the case screen says "The zone <zone> that <who>
   gave on <when> is set aside and not read" and the report's Limitations lists it with who gave
-  it, when and why (`core.zones.set_aside_zones`, report 0.45.3; Claude duet on #336). A claim
+  it, when and why (`core.zones.set_aside_zones`, report 0.45.3; Claude duet on #336). The
+  timeline, on the screen and in the report, says such a phone "recorded more than one time
+  zone, so its times are not placed in one zone and its records are not compared here" instead
+  of the untrue "does not state its time zone" (fidelity thread on #336). A claim
   timed on that phone stays untested with the reason "the phone recorded more than one time zone
   or a change of zone ..." (filler `_phone_zone`); a claim that names no phone, in a case of
   several phones, is asked to name the phone instead. Before, one given zone was read at every instant: on a synthetic phone that
@@ -43,8 +46,9 @@
   unusable dated and undated values, undated names, one clock under two names, fractional
   seconds, a travelling synthetic Android, the reader with and without an expert's zone, a claim on a phone
   that crossed zones on its day, the case screen offering no zone, a zone given before the
-  phone showed a change named as set aside on the case screen and in the report, and a claim
-  that names no phone among several); test_zone_same_clock.py unchanged
+  phone showed a change named as set aside on the case screen and in the report, a claim
+  that names no phone among several, and the timeline's phone flag); tests/test_first_read_fixes.py
+  (the timeline note on the screen and in the report); test_zone_same_clock.py unchanged
   and passing; tests/test_leapp.py (#337's log tests, updated to the gated log) and
   test_validation_run.py (driver cases for logged changes and report-only zones) changed and
   passing. Not run on any real LEAPP output: the new tables'
@@ -70,7 +74,7 @@
   zone change or an unreadable zone table gets none, which a phone that got one before may now);
   the examiner's workflow (no zone can be given for a phone the import found to have changed
   zone, and one given before is shown as set aside, not read); the report (0.45.3: one new
-  Limitations item)
+  Limitations item; a truer timeline note)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.4.3 to 0.4.4
   (add "0.4.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
   usage v4 and v9" add "; since 0.4.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
