@@ -172,6 +172,13 @@ def test_a_planted_fake_is_flagged_beside_a_quote_a_bracket_or_a_real_account(te
     assert flagged(text, PARA + " He used north_lot.")
 
 
+def test_an_account_cut_short_is_flagged():
+    para = "Records show the account lena.ost on the phone."
+    assert flagged("PETROV used the account lena.", para)
+    assert names_not_in("Records show the user lena.", para) == ["lena"]
+    assert names_not_in("Records show the account lena.ost.", para) == []
+
+
 def test_a_count_is_not_written_by_a_numeric_date():
     assert names_not_in("PETROV made eight calls.", "PETROV made calls on 2026-08-10.") == ["eight"]
 
