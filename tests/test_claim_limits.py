@@ -207,6 +207,18 @@ def test_a_claim_read_from_half_a_sentence_is_named() -> None:
         ("PETROV wrote \"she said ‘I took it\".",
          "PETROV wrote “she said ‘I took it’ but that was a lie” to REYES.",
          "she said ‘I took it’ but that was a lie"),
+        # the first part of an interrupted message
+        ('PETROV wrote "I will".', '"I will," PETROV wrote, "never pay you."',
+         "I will, ... never pay you."),
+        ('PETROV wrote "I have it".', '"I have it," PETROV told REYES, "but not for long."',
+         "I have it, ... but not for long."),
+        ("PETROV wrote 'I took it all'.", "'I took it all,' PETROV said, 'not really at all.'",
+         "I took it all, ... not really at all."),
+        # the same words are a whole message elsewhere, maybe another person's
+        ('MORA wrote "I took it".', 'PETROV wrote "I took it" and MORA wrote "I took it not".',
+         "I took it not"),
+        ('REYES wrote "take it".', 'REYES wrote, "dont take it," then "take it."',
+         "dont take it,"),
         # a bare number is a message's words, not a label
         ('REYES wrote "1200".', 'REYES wrote, "1400 each, dont go under 1200"',
          "1400 each, dont go under 1200"),
@@ -225,8 +237,11 @@ def test_a_quote_cut_from_a_message_that_says_not_or_if_is_named(text, paragraph
         ('REYES wrote "take it".', 'REYES wrote, "ok take it tmrw."'),
         # the left-out words are quoted too
         ('REYES wrote "i did not" and "take it".', 'REYES wrote, "i did not take it."'),
-        # the same words are a whole message of their own elsewhere in the paragraph
-        ('REYES wrote "take it".', 'REYES wrote, "dont take it," then "take it."'),
+        # the message was only interrupted, and nothing in its other part limits it
+        ('REYES wrote "bring it".', 'REYES wrote, "bring it," and then, "to the lot."'),
+        # a new sentence is not the rest of the message
+        ('REYES wrote "bring it".', 'REYES wrote, "bring it." PETROV wrote, "not now."'),
+        ('REYES wrote "i will" and "never pay you".', '"i will," REYES wrote, "never pay you."'),
         # a "not" outside the quotation marks is the paragraph's (named by its own rule)
         ('REYES wrote "take it".', 'REYES wrote, "take it." She is not PETROV.'),
         # a label, not a record's words
