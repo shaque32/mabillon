@@ -123,8 +123,17 @@ _BESIDE = (
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.
+# What Mabillon says somebody did, before "by" and the name. Of a leader it would say "by the
+# leader", and "he was told by Leader" is none of its lines.
+_ACTS = (
+    *("accepted", "acknowledged", "added", "attested", "confirmed", "decided", "dismissed"),
+    *("linked", "overridden", "pasted", "proposed", "rejected", "reopened", "requested"),
+    *("shown", "stipulated", "stopped", "withdrawn"),
+)
+_BY = tuple(f"{verb} by {{}}" for act in _ACTS for verb in (act, act.capitalize()))
 _TYPED = (
-    "by {}",  # "Accepted by Leader": of a leader, Mabillon would say "by the leader"
+    "Already acknowledged, by {}.",
+    "by {} (audit log entry",
     "by an expert: {}",
     "Verdict confirmed by {}",
     "Verdict overridden by {}",
@@ -146,8 +155,8 @@ _TYPED = (
     "Backed up {} to",
     "/{}-backup-",  # the backup's folder
     "Locked {}.",
-    "was for the case {}, but",
-    ", but {} is",
+    "Nothing was saved: that page was for the case {}, but",
+    ", but {} is open now (it was opened in another tab or window).",
 )
 # What stands right before a quote in a line of Mabillon's, or right after it.
 _LEADS = re.compile(
@@ -307,7 +316,7 @@ class RecordNames:
         if telling(name):
             self._put("", name, "", kind)
         ordinary = " " in name.strip() and not telling(name)
-        self._places(_TYPED[1:] if ordinary else _TYPED, name, kind)
+        self._places(_TYPED if ordinary else (*_BY, *_TYPED), name, kind)
 
     def _accounts(self, conn: sqlite3.Connection) -> None:
         """An account as Mabillon prints it: its app, its number or handle, and its name."""

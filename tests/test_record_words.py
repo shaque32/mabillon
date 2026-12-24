@@ -8,11 +8,13 @@ never used here."""
 
 from __future__ import annotations
 
+import ast
 import html
 import io
 import re
 import sqlite3
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -408,12 +410,14 @@ def test_the_list_counts_the_records_of_every_field_of_one_kind(conn):
     )
 
 
-# The lines four reviews of PR 380 got printed, each with the name that let it through.
+# The lines five reviews of PR 380 got printed, each with the name that let it through.
 REPROS = (
     ("examiner", "the leader", "REYES sent it, but the leader is PETROV"),
     ("examiner", "the leader", "REYES is the leader"),
     ("examiner", "the leader", "The message is from the leader. PETROV sent it."),
     ("examiner", "Leader", "PETROV is Leader of the cell"),
+    ("examiner", "Leader", "REYES was told by Leader to go."),
+    ("contacts.name", "Not Guilty", "REYES was told by Not Guilty to go"),
     ("accounts.display_name", "The Leader", "The Leader sent the message to PETROV"),
     ("accounts.display_name", "the leader", "PETROV is \u201cthe leader\u201d of the cell"),
     ("contacts.name", "the leader", 'PETROV is "the leader" of the cell'),
@@ -470,6 +474,61 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
     for page in pages:
         assert not FORBIDDEN_WORDS.search(_own(page))
+
+
+# What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
+COLUMN_NAMES = {"deleted", "deleted state", "deleted - chat", "deleted - instant message"}
+COLUMN_NAMES |= {"deleted - message", "deleted - call", "deleted - contact", "Deleted"}
+STATES = "deleted_state Intact or Deleted/Trash"  # a field of UFED's, named by check-ufdr's list
+WRITTEN = {
+    "core/audit/invariants.py": set(WORDS),  # the check's own list
+    "core/ingest/axiom.py": COLUMN_NAMES,  # columns of an export
+    "core/ingest/cellebrite_common.py": COLUMN_NAMES,
+    "core/ingest/leapp.py": COLUMN_NAMES,
+    "core/ingest/ufdr.py": COLUMN_NAMES,
+    # and the word list its parser takes apart
+    "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
+}
+
+
+def _strings(tree: ast.AST) -> Iterator[tuple[ast.Constant, list[ast.AST]]]:
+    """Every string of a file but its docstrings, with what it stands in, innermost last."""
+    todo: list[tuple[ast.AST, list[ast.AST]]] = [(tree, [])]
+    while todo:
+        node, around = todo.pop()
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if not isinstance(around[-1], ast.Expr):  # a docstring stands on its own
+                yield node, around
+        todo += [(child, [*around, node]) for child in ast.iter_child_nodes(node)]
+
+
+def test_no_string_in_the_code_says_one_of_the_words():
+    """So no sentence of Mabillon's holds one but through a name or a quote it prints. Allowed: the
+    patterns that read a claim's words, and the closed list above, never as part of a sentence."""
+    root, found = Path(__file__).parents[1], []
+    files = [p for d in ("core", "ui", "cli", "account") for p in (root / d).rglob("*.py")]
+    files = [p for p in files if "case02" not in p.name]
+    assert len(files) > 100
+    for path in files:
+        name = path.relative_to(root).as_posix()
+        for node, around in _strings(ast.parse(path.read_text("utf-8"))):
+            if not FORBIDDEN_WORDS.search(node.value):
+                continue
+            joined = any(
+                isinstance(n, ast.JoinedStr)
+                or (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add | ast.Mod))
+                for n in around
+            )
+            pattern = name == "core/audit/assumption_filler.py" and any(
+                isinstance(n, ast.Call) and ast.unparse(n.func) == "re.compile" for n in around
+            )
+            split = (
+                ast.unparse(around[-1]) == f"{ast.unparse(node)}.split"
+            )  # taken apart, unprinted
+            if pattern or (not joined and (split or node.value in WRITTEN.get(name, ()))):
+                continue
+            found.append(f"{name}:{node.lineno}: {node.value[:80]!r}")
+    assert not found
 
 
 def test_a_name_beside_a_tag_never_lets_a_piece_of_a_line_through(conn):
@@ -658,6 +717,19 @@ def test_the_answer_to_a_form_lists_the_name_it_was_given(audited, tmp_path, nam
         assert page.status == 200 and answer in text and f"\u201c{q(typed)}\u201d" in text
         line = app._page().wrap("Claims", f"<p>REYES is {name} here.</p>")
         assert app._html(line).status == 500
+
+
+@pytest.mark.parametrize("name", ["Leader", "the leader", "Team Leader"])
+def test_the_line_about_another_tab_names_two_cases_by_label(name):
+    line = (
+        "<p>Nothing was saved: that page was for the case {}, but {} is open now (it was opened in "
+        "another tab or window).</p>"
+    )
+    labels = Labels(RecordNames(None, typed=[(name, "case name"), ("Leader 2", "case name")]))
+    assert labels.write(line.format(name, "Leader 2"))[0] == (
+        line.format("[case name 1]", "[case name 2]")
+    )
+    assert "[case name" in labels.write(line.format("Leader 2", name))[0].split(", but ")[1]
 
 
 def test_a_word_in_a_tag_is_read_the_same_way(conn):

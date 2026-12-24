@@ -13,9 +13,12 @@
     the examiner's line at the top of the report.
   - This happens before the word check, and the check knows no names: only cited and typed spans
     are left out of it, as before. So a name can take one of the words out of a sentence, and none
-    can let one through. A name of ordinary words or of the word alone ("the leader", "Leader") is
-    replaced only where Mabillon prints a name (beside its app or number, or in one fixed line).
-    Anywhere else the sentence is refused, whatever a record or an examiner is called.
+    can let the word through. A name of ordinary words or of the word alone ("the leader",
+    "Leader") is replaced only next to the words Mabillon prints beside a name: an app or a number,
+    "Accepted by", or one fixed line. A name that could not be ordinary words ("Team Leader",
+    "Deleted Account") is replaced wherever it stands.
+  - A test reads every string in `core`, `ui`, `cli` and `account`: none that Mabillon prints in a
+    sentence holds one of the words, so a sentence can hold one only through a name or a quote.
   - A quote in a check's line ("the whole message reads '...'") becomes a cited span when a message,
     a translation, a paragraph or a claim holds it word for word, and a record's id likewise.
   - The check now reads a tooltip, a label and a placeholder in a tag, and nothing else there.
@@ -30,7 +33,7 @@
 - Where: PR #380
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
-  out, and none of the words outside a cited or typed span. The 21 lines that four reviews of the PR
+  out, and none of the words outside a cited or typed span. The 23 lines that five reviews of the PR
   got printed or named: each is refused, or says the label. A name of every field can be listed
   with its records, and every page that prints an event's name opens. One of the words planted between two of
   Mabillon's own in every stored check line, search line and link note, while every one of those
@@ -39,9 +42,13 @@
   overseer's probe), none refused after the last fix. For case01 and case05, whose names hold none of
   the words, the report, both bundles and every page crawled are the same bytes as main's but for
   the version, times and hashes.
-- Open: a word of Mabillon's own inside quotation marks counts as the record's if Mabillon wrote it
-  where it quotes a record and a message, a translation, a paragraph or a claim holds those same
-  words. A name listed for a record the bundle leaves out cannot be compared with that record.
+- Open: names and quotes are found by the words around them, not marked where a line is written. So
+  two kinds of sentence would print if a line of Mabillon's ever said them, and none does today.
+  First, one of the words in quotation marks beside words Mabillon uses with a quote (`reads "..."`,
+  `"..." (UTC)`), when any message, translation, paragraph or claim of the case holds the quoted
+  words: it prints as a cited value. Second, a sentence that holds a name such as "Team Leader" by
+  chance: it prints with "[contact name 1]" there, which can change what it says. Marking both where
+  each line is written is planned for later, with labels a stored text cannot imitate. A name listed for a record the bundle leaves out cannot be compared with that record.
 - Affects: capabilities (the report, the pages and the bundles open for cases they refused) and the
   bundle's `withheld.jsonl`. No verdict, check, quote or time changes.
 - Status doc: pending: in the report's description, add "a name that holds a word Mabillon never
