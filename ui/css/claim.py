@@ -452,12 +452,10 @@ blockquote.claimtext { font: 600 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .alt .fam, .alt .meta, .alt .searched { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); overflow-wrap: anywhere; }
 .alt ul { margin: var(--s1) 0; }
-/* the records near an untested claim: what was looked for, one line each, over the table */
-.pg-claim .near { margin: var(--s3) 0; }
-.pg-claim .near p { display: grid; grid-template-columns: 14ch 1fr; margin: 0; max-width: none; }
-.pg-claim .near p b { font-weight: 600; }
-.pg-claim .near p span { min-width: 0; overflow-wrap: anywhere; }
 /* the records a failed check cites, and an untested claim's sources */
+/* an untested claim's own words, sorted into two lists */
+.pg-claim .claim-words { margin: var(--s3) 0; }
+.pg-claim .claim-words p { overflow-wrap: anywhere; }
 .pg-claim h3.ev-group { margin: var(--s4) 0 var(--s1); }
 .pg-claim h3.ev-group span { font-weight: 400; color: var(--muted); }
 .pg-claim p.warn strong { font-weight: 600; }

@@ -422,9 +422,7 @@ def test_audit_runs_in_the_background_in_the_experts_order(app, inputs):
     assert c21.not_tested.startswith(pipeline.NOT_TESTED)
     assert status.NOT_TESTED in queue_page and "Not tested: Mabillon could not" in queue_page
     claim_page = get(app, "/claim", id="C21").text
-    # the page's line speaks of the checks: a separate search shows records above it
-    on_page = pipeline.NOT_TESTED.replace("no record was searched", "no check was run")
-    assert on_page != pipeline.NOT_TESTED and on_page in claim_page
+    assert pipeline.NOT_TESTED in claim_page
     # ...next to what the case holds, so a claim about the case's own material can be checked.
     held = status.case_holdings(conn)
     assert len(held) == 2 and any("Apple iPhone 13" in h for h in held), held

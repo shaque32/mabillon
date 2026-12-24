@@ -18,12 +18,10 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import replace
 from urllib.parse import quote as urlquote
 
 from core import pipeline
 from core.audit import challenge, testability
-from core.audit.assumption_filler import NATIVE_CALL_APP
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
 from core.contracts import (
@@ -44,7 +42,7 @@ from core.enrich.records import KIND_BY_PREFIX
 from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
-from core.report import records_shown, why
+from core.report import claim_words, why
 from core.report.fmt import e, q
 from core.report.html import (
     COVERAGE,
@@ -2582,13 +2580,7 @@ def _decided_rows(
     )
 
 
-def claim_page(
-    conn: sqlite3.Connection,
-    page: Page,
-    claim_id: str,
-    item: str = "",
-    kept: records_shown.Kept | None = None,
-) -> str | None:
+def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = "") -> str | None:
     """One claim, as an argument beside its evidence. Left: where the claim is in the document,
     the claim as the headline, the verdict with its reason and limits, then "What has to be
     true", one row per assumption. Right: the evidence viewer, one open item at a time, with
@@ -2722,8 +2714,8 @@ def claim_page(
     elif st.unlabeled:
         ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
     if st.untested:
-        ev.append(_near_records(conn, st, kept))
         ev.append(_not_tested_block(conn, st))
+        ev.append(_claim_words(conn, st))
         if "matches no person" in (st.not_tested or ""):
             ev.append(
                 "<p><a href='/identities'>Add the name on Identities</a>; the next audit can then "
@@ -2941,14 +2933,45 @@ def _coverage_lines(conn: sqlite3.Connection, st: ClaimState) -> str:
     return "".join(out)
 
 
+def _claim_words(conn: sqlite3.Connection, st: ClaimState) -> str:
+    """For an untested claim: the parts Mabillon picks out of its words, and the rest
+    (core/report/claim_words.py). Display only: no record is searched and nothing is stored."""
+    words = claim_words.read(conn, st.claim)
+
+    def parts(of: tuple[str, ...]) -> str:
+        return "; ".join(
+            f'"{q(x[1:-1])}"' if len(x) > 2 and x[0] == x[-1] == '"' else q(x) for x in of
+        )
+
+    out = [
+        "<h3>What Mabillon picked out of this claim</h3>",
+        "<p>No record was searched for this claim, so none is shown here.</p>",
+    ]
+    if words.picked:
+        out.append(
+            f"<p><b>Names, phone numbers, dates, times, apps and quoted words:</b> "
+            f"{parts(words.picked)}</p>"
+            "<p>These come from the claim's own text. Mabillon did not check whether any of them "
+            "is right or is in the files.</p>"
+        )
+    else:
+        out.append(
+            "<p>Mabillon could not pick out any name, phone number, date, time, app or quoted "
+            "words in this claim. It may still name some.</p>"
+        )
+    if words.rest:
+        out.append(
+            f"<p><b>Other words in the claim, which it did not pick out:</b> {parts(words.rest)}"
+            "</p><p>A name or number among these may still be in the files.</p>"
+        )
+    return f"<div class='claim-words'>{''.join(out)}</div>"
+
+
 def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     """An untested claim: the plain sentence first, code's refusals folded under it as written,
     and the other claims read from the same paragraph, which may have been tested."""
     text = st.not_tested or ""
     head, sep, refused = text.partition(" Refused: ")
-    # the stored sentence is about the checks; under the records of a separate search it would read
-    # as if nothing had been searched at all (the stored row and the report keep it as written)
-    head = head.replace("no record was searched", "no check was run")
     out = [f"<p class='warn'><strong>{e(head)}</strong></p>"]
     if sep:
         out.append(
@@ -2970,174 +2993,6 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
                 for o in same
             )
             + ". Their records may answer this one.</p>"
-        )
-    return "".join(out)
-
-
-def _ends_in_stop(t: records_shown.Term) -> bool:
-    return not t.own and bool(t.cited) and t.cited[-1].endswith(".")
-
-
-def _near_records(
-    conn: sqlite3.Connection, st: ClaimState, kept: records_shown.Kept | None = None
-) -> str:
-    """For an untested claim: the records closest to what the claim names, what was looked for,
-    and every word of the claim that was not used (core/report/records_shown.py). Display only:
-    worked out on each view, stored nowhere, and no part of any check or verdict."""
-    near = records_shown.find(conn, st.claim, kept)
-    if near is None:
-        return ""
-
-    def app_of(app: str) -> str:
-        return q(app) if app != NATIVE_CALL_APP else "an app the file does not name"
-
-    sources = screen_records.Sources(conn)
-    rows = screen_records.record_rows(conn, near.record_ids, strip=True, sources=sources)
-    # one app is said once above the table only when every row is a message from it: over a call
-    # or a contact it would say where that came from, and the row's own text does
-    one_app = len({r.app for r in rows}) == 1
-    files = records_shown.file_names(conn, [r.record_id for r in rows])
-    blank = q("")
-    why = dict(zip(near.record_ids, near.why, strict=True))
-
-    def term(t: records_shown.Term) -> str:
-        """The claim's or the evidence's own words as quoted, and Mabillon's plainly beside them."""
-        cited = " / ".join(q(x) for x in t.cited)
-        return f"{cited} ({e(t.own)})" if cited and t.own else cited or e(t.own)
-
-    def reason(record_id: str) -> str:
-        """Who else is on the record, why the search brought it up and what it lacks."""
-        w = why[record_id]
-        parts = []
-        if w.other_side:
-            sides = (
-                q(ident) + (f" ({', '.join(q(n) for n in names)})" if names else "")
-                for ident, names in w.other_side
-            )
-            parts.append(f"With {'; '.join(sides)}.")
-        for what, terms in (
-            ("Found by", w.found),
-            ("Words also in the claim", tuple(records_shown.Term((x,)) for x in w.words)),
-            ("No account on it is tied to", w.not_with),
-            ("Not on", w.not_on),
-            ("Not filed under", w.not_under),
-            ("Not stored as", w.not_a),
-            ("Does not hold", w.not_held),
-        ):
-            if terms:
-                said = "; ".join(term(t) for t in terms)
-                parts.append(f"{what}: {said}" + ("" if _ends_in_stop(terms[-1]) else "."))
-        return f"<br><span class='muted'>{' '.join(parts)}</span>" if parts else ""
-
-    def seen(r: screen_records.Row) -> screen_records.Row:
-        """A row that says its app where the rows differ, and what a message with no words is."""
-        named = "".join(
-            f"<br><span class='muted'>file</span> {q(n)}" for n in files.get(r.record_id, ())
-        )
-        if r.what == blank:
-            what = named.removeprefix("<br>") or "<span class='muted'>no text in the file</span>"
-        else:
-            what = r.what + named
-        app = "" if one_app or not r.app else f"<br><span class='muted'>on {app_of(r.app)}</span>"
-        return replace(r, who=r.who + app, what=what + reason(r.record_id))
-
-    rows = [seen(r) for r in rows]
-    looked = "".join(
-        f"<p><b>{e(what)}</b> <span>{'; '.join(term(x) for x in words)}</span></p>"
-        for what, words in near.looked_for
-    )
-    unread = "; ".join(q(w) for w in near.not_used)
-    held = ", ".join(q(sources.get(s)[0]) for s in near.source_ids)
-    where = f"messages, calls and saved contacts in {held}"
-    out = ["<h3>Records near this claim</h3>"]
-    if rows:
-        out.append(
-            "<p>Mabillon has not tested this claim. A separate, looser search found these records "
-            "by the names, times, apps and words listed below. They decide nothing by "
-            "themselves, and the search does not check who sent or called whom. Read them against "
-            "the claim.</p>"
-        )
-    if looked:
-        out.append(f"<p>What it looked for:</p><div class='near'>{looked}</div>")
-    if unread:
-        out.append(f"<p><b>Words in the claim this search did not check:</b> {unread}</p>")
-    if near.quotes_missed:
-        words = "; ".join(q(x) for x in near.quotes_missed)
-        out.append(
-            f"<p><b>Quoted words not found word for word in the messages searched:</b> {words}<br>"
-            "That does not mean they were never sent.</p>"
-        )
-    if rows and near.apps_not_held:
-        apps = ", ".join(q(a) for a in near.apps_not_held)
-        out.append(f"<p>The files searched hold no records under {apps}.</p>")
-    if rows:
-        same = screen_records.shared(rows, sources)
-        said = " ".join(
-            x
-            for x in (
-                f"From {same.words}." if same.words else "",
-                f"App: {app_of(same.app)}." if same.app and one_app else "",
-                f"Tier: {e(same.tier.value)}." if same.tier else "",
-                screen_records.note(rows, sources),
-            )
-            if x
-        )
-        out.append(f"<p class='muted'>{said}</p>")
-        out.append(
-            screen_records.table(
-                rows,
-                sources,
-                href=lambda r: (
-                    link("/selection/context", id=r.record_id)
-                    if r.record_id.startswith("msg:")
-                    else None
-                ),
-                same=same,
-                href_title="Open in its conversation",
-            )
-        )
-        out += [
-            f"<p>A record above is with {q(name)} ({q(ident)}), an account not tied to "
-            f"{q(written)} in this case. It may be someone else.</p>"
-            for written, name, ident in near.namesakes
-        ]
-        out += [
-            f"<p>More than one number or id in this case has a name that starts with {q(written)}: "
-            f"{'; '.join(f'{q(n)}, {q(i)}' for n, i in held_by[:5])}"
-            f"{f' and {len(held_by) - 5} more' if len(held_by) > 5 else ''}. "
-            "The claim may mean only one of them.</p>"
-            for written, held_by in near.shared_names
-        ]
-        if near.unmet:
-            end = "" if _ends_in_stop(near.unmet[-1]) else "."
-            out.append(
-                f"<p>None of the records shown fits: {'; '.join(term(t) for t in near.unmet)}{end} "
-                "One that does may still be in the files.</p>"
-            )
-        rows_at = {r.record_id: r for r in rows}
-        out += [
-            f"<p>The calls at {screen_records.when(rows_at[a].local)} and "
-            f"{screen_records.when(rows_at[b].local)} may be one call stored "
-            "twice: the same app and direction, and their times run into each other.</p>"
-            for a, b in near.doubles
-        ]
-        full = len(rows) >= records_shown.SHOWN
-        most = f"At most {records_shown.SHOWN} records are shown, and o" if full else "O"
-        copies = " Second stored copies of a message are left out." if near.copies else ""
-        out.append(
-            f"<p class='muted'>Searched {where}. {most}thers may bear on the claim.{copies}</p>"
-        )
-    elif near.searched:
-        out.append(
-            f"<p>Searched {where}. No record there fits enough of what this search looked for to "
-            "be shown. One with someone else, or on another day or app, may still be there. This "
-            "does not mean it did not happen: the search is a loose one, and a file holds only "
-            "what was extracted.</p>"
-        )
-    else:
-        out.append(
-            "<p>This search could not pick out records for this claim, so none is shown. That "
-            "says nothing about whether the claim is right.</p>"
         )
     return "".join(out)
 
