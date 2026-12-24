@@ -14,7 +14,7 @@ or is only reported in a changelog entry or project record, it says so.
   alternatives 1.1.0 (1.2.0 since #323, re-read at `418c014`) and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; 1.5.0 since #304, re-read at `8d25ce0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
   re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and
-  weekday 1.2.0 since #323, re-read at `418c014`), and affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`. The 2026-12-17
+  weekday 1.2.0 since #323, re-read at `418c014`), affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`, and validation scorer 1.8.0 since #367, re-read at `8380143`. The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
@@ -775,7 +775,7 @@ read in part, eval only, no status change (#363); status refresh (#366); a party
 holds a check open and is never read as one, absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0,
 weekday 1.2.0, alternatives 1.2.0 (#323); affidavit reader govdoc-pdf/5, a one-word last line in capitals after an
 abbreviation can stay in its paragraph (#365); status refresh (#368).
-Merged 2026-12-24: the v6 validation driver takes a number abroad and prints any claim's text, eval only,
+Merged 2026-12-24: the v6 validation driver takes a number abroad and prints claims in more scripts, eval only,
 no status change (#371); validation scorer 1.8.0, v6's verdicts after an examiner review under plan
 amendment 2, eval only (#367).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
