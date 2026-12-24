@@ -530,10 +530,13 @@ class LocalClaimExtractor:
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
         self.retypes: list[Retype] = []
+        # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
+        self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
     def extract(self, paragraphs: list[GovDocParagraph]) -> list[Claim]:
+        self.labels = safe_type.defined_labels(p.text for p in paragraphs)
         claims: list[Claim] = []
         for p in paragraphs:
             claims.extend(self.extract_paragraph(p))
@@ -602,7 +605,7 @@ class LocalClaimExtractor:
                 continue
             seen.add(text)
             claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
-            if (moved := safe_type.rests_outside(text, kind)) is not None:
+            if (moved := safe_type.rests_outside(text, kind, self.labels)) is not None:
                 self.retypes.append(Retype(claim_id, kind, *moved))
                 kind = moved[0]
             out.append(

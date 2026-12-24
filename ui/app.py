@@ -126,6 +126,7 @@ MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 # What each action needs: an open case, and no background job of these kinds running.
 NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/claim/edit": ("audit",),
+    "/claim/type": ("audit", "propose"),
     "/claim/add": ("audit", "propose"),
     "/claims/move": ("audit",),
     "/claims/accept_all": ("audit", "propose"),
@@ -783,6 +784,7 @@ class App:
             "/verdict": lambda: self._verdict(conn, f),  # type: ignore[arg-type]
             "/rationale/acknowledge": lambda: self._acknowledge(conn, f),  # type: ignore[arg-type]
             "/claim/edit": lambda: self._edit_claim(conn, f),  # type: ignore[arg-type]
+            "/claim/type": lambda: self._set_type_back(conn, f),  # type: ignore[arg-type]
             "/claims/accept_all": lambda: self._accept_all(conn, f),  # type: ignore[arg-type]
             "/claim/add": lambda: self._add_claim(conn, f),  # type: ignore[arg-type]
             "/claims/move": lambda: self._move_claim(conn, f),  # type: ignore[arg-type]
@@ -1051,12 +1053,17 @@ class App:
         actions.set_claim_status(conn, f.get("claim", ""), status, self.actor, text)
         return f"Claim {_named(conn, f.get('claim', ''))} is {status.value}."
 
+    def _set_type_back(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        cid = f.get("claim", "")
+        back = actions.set_type_back(conn, cid, self.actor).value.replace("_", " ")
+        return f"{_named(conn, cid)} is listed as {back} again. Its words are unchanged."
+
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
         proposed after the page was drawn was not read, so it waits), except each claim that
-        does not say which record it means, leaves out a limit its paragraph gives, or writes a
-        name or number its paragraph does not (core/claims/left_out.py), which wait to be decided
-        one by one."""
+        does not say which record it means, leaves out or changes a limit its paragraph gives, or
+        writes a name or number its paragraph does not (core/claims/left_out.py), which wait to
+        be decided one by one."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
@@ -1096,8 +1103,8 @@ class App:
                 ),
                 (
                     limited,
-                    "leaves out a limit its paragraph gives",
-                    "leave out a limit their paragraph gives",
+                    "leaves out or changes a limit its paragraph gives",
+                    "leave out or change a limit their paragraph gives",
                 ),
                 (
                     unwritten,

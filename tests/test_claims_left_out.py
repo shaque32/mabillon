@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 
 from core.claims import extract
-from core.claims.left_out import left_out, retyped, unwritten_names, waits_alone, why_alone
+from core.claims.left_out import Retyped, left_out, retyped, unwritten_names, waits_alone, why_alone
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import ClaimStatus, ClaimType
 from core.llm.runtime import FakeModel
@@ -272,5 +272,5 @@ def test_a_claim_whose_type_code_changed_still_names_its_record(tmp_path):
     conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV at 9:05 p.m.")], [])
     (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
     assert c.claim_type is ClaimType.EVENT
-    assert retyped(conn) == {c.id: ("communication", "before the raid")}
+    assert retyped(conn) == {c.id: Retyped("communication", "event", "before the raid")}
     assert why_alone(conn, c.paragraph_id, c.text, c.claim_type).unclear

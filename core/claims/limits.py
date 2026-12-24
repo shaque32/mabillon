@@ -39,7 +39,8 @@ _NUM = (
 _BOUNDS = {
     "least": r"at\s+least|no\s+(?:fewer|less)\s+than|more\s+than|over|upwards\s+of"
     r"|a\s+minimum\s+of",
-    "most": r"at\s+most|no\s+more\s+than|(?:less|fewer)\s+than|under|up\s+to|as\s+many\s+as",
+    "most": r"at\s+most|no\s+(?:more|longer)\s+than|(?:less|fewer)\s+than|under|up\s+to"
+    r"|as\s+many\s+as|a\s+maximum\s+of",
     "about": r"on\s+or\s+about|about|approximately|approx\.?|around|roughly|nearly|almost"
     r"|(?:a\s+little|just|slightly|shortly)\s+(?:under|over|before|after)|close\s+to",
 }
@@ -49,22 +50,42 @@ _BOUND = re.compile(
     + rf")\s+(?:(?:an?|the|another)\s+)?(?P<n>{_NUM})(?![\w])",
     re.I,
 )
+# what a claim can add to a number: the bounds above, and "exactly"
+_SET_NUMBER = re.compile(
+    r"(?<![\w-])(?:(?P<exactly>exactly|precisely)|"
+    + "|".join(f"(?P<{k}>{v})" for k, v in _BOUNDS.items())
+    + rf")\s+(?:(?:an?|the|another)\s+)?(?P<n>{_NUM})(?![\w])",
+    re.I,
+)
+_DIGITS_OF = {
+    w: str(i)
+    for i, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve".split()
+    )
+}
 _ONLY = re.compile(r"\b(?:only|solely|exclusively)\b", re.I)
 _ONLY_KEPT = re.compile(
     r"\b(?:only|solely|exclusively|sole|single|just|one|alone|no\s+other|none|nothing)\b", re.I
 )
+_ONLY_SAID = re.compile(
+    r"\b(?:only|solely|exclusively|sole|single|just|alone|no\s+other|nothing\s+(?:but|else))\b",
+    re.I,
+)
 # "no" is not "No. 5"; a contraction counts ("didn't", "didnt" is left to the reader)
 _NOT = re.compile(
-    r"\b(?:no(?!\.\s*\d)|not|never|none|neither|nor|nothing|nobody|without|cannot|unable|fail(?:s|ed)?"
+    r"\b(?:no(?!\.\s*\d|\s+(?:more|longer|fewer|less)\s+than)|not|never|none|neither|nor|nothing|nobody|without|cannot|unable|fail(?:s|ed)?"
     r"\s+to)\b|\w+n['\u2019]t\b",
     re.I,
 )
 # other ways to say that something is not there: a claim or a paragraph with one denies too
 _ABSENT = re.compile(
-    r"\b(?:un\w+ed|missed|absen(?:t|ce)|lack(?:s|ed|ing)?|stopp(?:ed|ing)\s+\w+ing|ceased|cut\s+off|missing|only|last"
+    r"\b(?:un(?!related\b|ited\b)\w+ed|missed|absen(?:t|ce)|lack(?:s|ed|ing)?|stopp(?:ed|ing)\s+\w+ing|ceased|cut\s+off|missing|only|last"
     r"|instead|rather|den(?:y|ies|ied)|refus\w+|exclud\w+|no\s*-\s*\w+|zero|0\s+seconds?)\b",
     re.I,
 )
+# of those, the ones that deny only beside other words: they never explain a "not" of the claim's
+_WEAK = frozenset({"only", "last", "instead", "rather"})
+_LATER = re.compile(r"\b(?:after|later|since|subsequent\w*|further)\b", re.I)
 # where one statement of a sentence ends and the next begins, so that a "not" is read with the
 # words it denies ("47 calls, none of which lasted longer than two minutes, and 63 messages")
 # words that deny as "not" does; read in the paragraph only
@@ -265,11 +286,50 @@ def _kind(m: re.Match[str]) -> str:
     return next(k for k in _BOUNDS if m.group(k))
 
 
-def _negation(claim: str, source: str, paragraph: str, others: Iterable[str]) -> list[Limit]:
-    """A "not" the claim's own part of the sentence has and the claim does not, or the reverse."""
+def _set_numbers(text: str) -> dict[tuple[str, str], str]:
+    """Every bound and "exactly" before a number: (its kind, the number) -> the words."""
+    out = {}
+    for m in _SET_NUMBER.finditer(text):
+        n = " ".join(m.group("n").casefold().split())
+        kind = next(k for k in ("exactly", *_BOUNDS) if m.group(k))
+        out.setdefault((kind, _DIGITS_OF.get(n, n)), _said(m))
+    return out
+
+
+def _added(claim: str, source: str, paragraph: str) -> list[Limit]:
+    """An "only" its sentence does not say, and a bound or an "exactly" before a number that the
+    paragraph gives without it: "recorded at least 9 calls" where it says nine."""
+    out = []
+    if (m := _ONLY.search(claim)) and not _ONLY_SAID.search(source):
+        out.append(Limit("added", _said(m)))
+    given = _set_numbers(paragraph)
+    out += [Limit("added", said) for k, said in _set_numbers(claim).items() if k not in given]
+    return out
+
+
+def _negation(
+    claim: str, source: str, paragraph: str, others: Iterable[str], cited: bool
+) -> list[Limit]:
+    """A "not" the claim's own part of the sentence has and the claim does not, or the reverse.
+    With `cited` (the model named the claim's sentence) a "not" of the claim must stand there, or
+    in another sentence that shares at least as many of the claim's words."""
     if m := _NOT.search(claim):
+        # "the last text messages" also says that none came after them
+        weak = _WEAK - {"last"} if _LATER.search(claim) else _WEAK
+        here = [
+            *_NOT.finditer(source),
+            *(x for x in _ABSENT.finditer(source) if x.group(0).casefold() not in weak),
+        ]
+        if here:
+            more = len(_NOT.findall(claim)) > len({x.start() for x in here})
+            return [Limit("added", _said(m))] if more else []
         if _NOT.search(paragraph) or _ABSENT.search(paragraph):
-            return []
+            said = _content(claim)
+            own = len(said & _content(source))
+            if not cited or any(
+                _DENIES.search(o) and len(said & _content(o)) >= own for o in others
+            ):
+                return []
         return [Limit("added", _said(m))]
     # the claim denies in other words ("unanswered"), and not in ones the sentence has besides
     has = source.casefold()
@@ -420,7 +480,8 @@ def lost_limits(
     out: list[Limit] = []
     out += _cut(claim, paragraph, from_[0])
     others = [paragraph[s:e] for s, e in _statements(paragraph) if paragraph[s:e] not in from_]
-    out += _negation(claim, source, para, map(_bare, others))
+    out += _negation(claim, source, para, [_bare(o) for o in others], bool(span.split()))
+    out += _added(claim, source, para)
     out += _bounds(claim, source)
     out += _only(claim, source)
     out += _framed(claim, source)

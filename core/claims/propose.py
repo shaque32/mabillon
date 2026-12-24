@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
-from core.claims.safe_type import TYPE_RULES_VERSION
+from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
 from core.ingest.govdoc import whole_paragraphs
 from core.pipeline import claim_digest
@@ -90,6 +90,8 @@ def propose_claims(
         else:
             todo.append(p)
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
+    # from every paragraph, not only the ones read now: a label is defined once, for them all
+    extractor.labels = defined_labels(p.text for p in load_paragraphs(conn))
     for p in todo:
         result.claims.extend(extractor.extract_paragraph(p))
     result.drops = extractor.drops[before:]

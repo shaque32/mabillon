@@ -203,6 +203,12 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             "Reworded claim C02.",
         ),
         (
+            "claim.type",
+            {"claim_id": "C02", "claim_type": "timing", "was": "content_meaning", "words": "met"},
+            "Set the type of claim C02 from content meaning back to timing, the type the model "
+            "gave it.",
+        ),
+        (
             "claim.move",
             {"claim_id": "C02", "from": 3, "to": 2},
             "Moved claim C02 from place 3 to place 2 in the list.",

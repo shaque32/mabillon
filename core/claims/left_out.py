@@ -23,11 +23,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.claims import extract, guard, limits
 from core.claims.propose import PROPOSE_ACTION, has_claims
+from core.claims.safe_type import TYPE_BACK_ACTION
 from core.contracts import ClaimType, canonical_json
 from core.ingest.govdoc import whole_paragraphs, whole_text
 from core.timeline.stated import sentences
@@ -170,16 +171,34 @@ def _proposed_as(
     return "", None
 
 
-def retyped(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
-    """Each claim whose type code changed when it was proposed: the model's type, and the
-    claim's words that no phone record settles (core/claims/safe_type.py)."""
-    return {
-        r["claim_id"]: (r["from"], r["words"])
-        for (payload,) in conn.execute(
-            "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
-        )
-        for r in json.loads(payload).get("retyped", ())
-    }
+@dataclass(frozen=True)
+class Retyped:
+    """A claim whose type code changed when it was proposed (core/claims/safe_type.py)."""
+
+    model: str  # the type the model gave
+    code: str  # the type code gave instead
+    words: str  # the claim's words that no phone record settles
+    back_by: str = ""  # the expert who set it back to the model's type, or ""
+
+
+def retyped(conn: sqlite3.Connection) -> dict[str, Retyped]:
+    """Each claim whose type code changed, from the latest proposal that stored the claim (a file
+    removed and added again gives the same ids), and who set the type back since."""
+    out: dict[str, Retyped] = {}
+    for actor, action, payload in conn.execute(
+        "SELECT actor, action, payload_json FROM audit_log WHERE action IN (?, ?) ORDER BY seq",
+        (PROPOSE_ACTION, TYPE_BACK_ACTION),
+    ):
+        p = json.loads(payload)
+        if action == TYPE_BACK_ACTION:
+            if (was := out.get(p["claim_id"])) is not None:
+                out[p["claim_id"]] = replace(was, back_by=actor)
+            continue
+        for cid in p.get("claims", ()):
+            out.pop(cid, None)
+        for r in p.get("retyped", ()):
+            out[r["claim_id"]] = Retyped(r["from"], r["to"], r["words"])
+    return out
 
 
 def repeats_a_kept_claim(reason: str) -> bool:

@@ -23,7 +23,7 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, testability
 from core.audit.context import ContextLine, build_context
-from core.claims.left_out import Alone, LeftOut, left_out, retyped, why_alone
+from core.claims.left_out import Alone, LeftOut, Retyped, left_out, retyped, why_alone
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
@@ -1074,7 +1074,8 @@ def _need_chips(st: ClaimState) -> str:
     todo: list[str] = []
     note = ""
     if st.edited_after_run:
-        todo.append("Claim text changed: run the full audit again")
+        what = "type" if st.type_changed else "text"
+        todo.append(f"Claim {what} changed: run the full audit again")
     if st.css == "v-supai":
         todo.append("Rests on AI review, not an expert's acceptance")
     if st.untested and st.agent_waiting:
@@ -3536,9 +3537,10 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     if st.incomplete or not st.assumptions:
         return ""
     if st.edited_after_run:
+        what = "type" if st.type_changed else "text"
         return (
             "<p class='muted'>Other explanations are worked out from the audited claim. The claim "
-            "text changed after this audit, so they show again after a re-run.</p>"
+            f"{what} changed after this audit, so they show again after a re-run.</p>"
         )
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:
@@ -4717,7 +4719,7 @@ def setup_page(
             cid: why_alone(conn, claims[cid].paragraph_id, claims[cid].text, claims[cid].claim_type)
             for cid in waiting
         }
-        moved = retyped(conn) if waiting else {}
+        moved = retyped(conn)
         out.append(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
@@ -4733,7 +4735,8 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}{_claim_marks(c, why.get(cid), moved.get(cid))}"
+                f"<td>{q(c.text)}{_claim_marks(why.get(cid))}"
+                f"{_claim_type_note(page, c, moved.get(cid), audit_busy, cback)}"
                 f"{_claim_paragraph(conn, c, bool(why.get(cid)))}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
@@ -4757,8 +4760,8 @@ def setup_page(
                     ),
                     (
                         limited,
-                        "leaves out a limit its paragraph gives",
-                        "leave out a limit their paragraph gives",
+                        "leaves out or changes a limit its paragraph gives",
+                        "leave out or change a limit their paragraph gives",
                     ),
                     (
                         len(alone) - unclear - limited,
@@ -5532,10 +5535,40 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
     return "".join(out) + "</details>"
 
 
-def _claim_marks(c: Claim, why: Alone | None, moved: tuple[str, str] | None) -> str:
+def _claim_type_note(
+    page: Page, c: Claim, moved: Retyped | None, locked: bool, back: str = "/setup"
+) -> str:
+    """Under a claim whose type code changed (core/claims/safe_type.py): both types, the words
+    behind the change, and one button that gives the claim the model's type again."""
+    if moved is None:
+        return ""
+    was, now = (t.replace("_", " ") for t in (moved.model, moved.code))
+    if moved.back_by:
+        return (
+            f"<p class='muted'>Listed as {e(was)}, the type the model gave it."
+            f" {e(moved.back_by.removeprefix('expert:'))} set it back from {e(now)}.</p>"
+        )
+    note = (
+        f"<p class='muted'>Listed as {e(now)}, not {e(was)} as the model had it: it says"
+        f" \u201c{q(moved.words)}\u201d, which the phone's records alone cannot settle. As"
+        f" {e(now)}, it needs a person to accept its evidence before it can be supported.</p>"
+    )
+    if locked:
+        return note
+    return note + page.form(
+        "/claim/type",
+        f"<input type='hidden' name='claim' value='{e(c.id)}'>"
+        f"<button type='submit'>List it as {e(was)} again</button>",
+        "inline",
+        back,
+        f"claim-{c.id}",
+    )
+
+
+def _claim_marks(why: Alone | None) -> str:
     """Under a proposed claim, each thing code found that the examiner should see before
-    deciding (core/claims/left_out.py, why_alone), and the type the model gave it when code
-    changed it (core/claims/safe_type.py). A mark is not a finding: the claim may be right."""
+    deciding (core/claims/left_out.py, why_alone). A mark is not a finding: the claim may be
+    right."""
     if why is None:
         return ""
 
@@ -5562,15 +5595,18 @@ def _claim_marks(c: Claim, why: Alone | None, moved: tuple[str, str] | None) -> 
             f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph"
             " as written."
         )
-    out = "".join(f"<p class='unwritten'>{m}</p>" for m in marks)
-    if moved is not None:
-        was, words = moved
-        out += (
-            f"<p class='muted'>The model called this a {e(was)} claim. It says {said([words])},"
-            " which the phone's records cannot settle, so it is listed as"
-            f" {e(c.claim_type.value.replace('_', ' '))} and checks alone can never support it.</p>"
+    if why.unclear and not why.points:
+        marks.append(
+            "It does not say which message, call or other record it means. Find it in the"
+            " paragraph, or edit the claim to give the date with the time, number, account or"
+            " exact words."
         )
-    return out
+    if len(marks) < 2:
+        return "".join(f"<p class='unwritten'>{m}</p>" for m in marks)
+    return (
+        f"<p class='unwritten'>Check {len(marks)} things against the paragraph:</p>"
+        f"<ul class='unwritten'>{''.join(f'<li>{m}</li>' for m in marks)}</ul>"
+    )
 
 
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:

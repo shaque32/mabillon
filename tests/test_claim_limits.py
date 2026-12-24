@@ -50,6 +50,49 @@ def test_a_not_the_paragraph_never_says_is_named() -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "paragraph", "words"),
+    [
+        ("Item 1 recorded only 9 calls.", "Item 1 recorded 9 calls. It is the only phone.", "only"),
+        ("REYES only called PETROV.", "REYES called PETROV at 9:05 p.m.", "only"),
+        ("Item 1 recorded only 9 calls.", "Item 1 recorded 9 calls, none of them long.", "only"),
+        ("Item 1 recorded at least 9 calls.", "Item 1 recorded 9 calls.", "at least 9"),
+        ("Item 1 recorded exactly 9 calls.", "Item 1 recorded nine calls.", "exactly 9"),
+        ("Item 1 recorded exactly 9 calls.", "Item 1 recorded about 9 calls.", "exactly 9"),
+        ("Item 1 recorded at most 9 calls.", "Item 1 recorded at least 9 calls.", "at most 9"),
+    ],
+)
+def test_a_limit_the_paragraph_never_gives_is_named(text, paragraph, words) -> None:
+    assert ("added", words) in said(text, paragraph, "count", paragraph.split(".")[0])
+
+
+def test_a_not_is_read_against_the_sentence_the_claim_came_from() -> None:
+    para = "On May 4, 2026, REYES called PETROV. PASHA did not reply to PETROV's text."
+    span = "REYES called PETROV"
+    assert said("REYES did not call PETROV on May 4, 2026.", para, span=span) == [("added", "not")]
+    # the paragraph's own "not", though the model cited the sentence before it
+    assert said("PASHA did not reply to PETROV's text.", para, span=span) == []
+    twice = "Item 1 did not record a call from REYES on May 4, 2026."
+    assert ("added", "not") in said(
+        "Item 1 did not record a call that was not from REYES on May 4, 2026.", twice, span=twice
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("Item 1 recorded only one call.", "Item 1 recorded a single call."),
+        ("The call lasted more than 40 seconds.", "The call lasted over 40 seconds."),
+        ("The call lasted less than two minutes.", "The call was no longer than two minutes."),
+        ("They sent at least 9 messages.", "They sent a minimum of nine messages."),
+        ("They sent exactly 9 messages.", "They sent precisely 9 messages."),
+        ("No calls came after these.", "These are the last calls between them."),
+    ],
+)
+def test_an_added_limit_the_paragraph_gives_in_other_words_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph, "count", paragraph) == []
+
+
+@pytest.mark.parametrize(
     ("text", "paragraph"),
     [
         ("Item 1 exchanged 47 calls with Item 2.", CALLS),

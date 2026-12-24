@@ -1179,7 +1179,8 @@ def _claim_block(
         )
     out += [f"<p>{e(step)}</p>" for step in st.confirm_steps()]
     if st.edited_after_run:
-        out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
+        what = "type" if st.type_changed else "text"
+        out.append(f"<p><strong>The claim {what} changed after this audit.</strong> Re-run it.</p>")
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away
