@@ -84,7 +84,10 @@ unencrypted-backup warning stay on the closed rows.
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
    up or down: the audit runs them in that order. A proposal that writes a name its paragraph
-   does not is marked with the name, and "Accept all" leaves it to be decided on its own. "Not
+   does not is marked with the name, and "Accept all" leaves it to be decided on its own. A claim
+   that gives a time but no date, or cites a table row, another paragraph or a defined event,
+   says under it where the document has that detail, until the wording is edited; Mabillon never
+   says which date is meant. "Not
    covered", folded under the claims, names each paragraph where the checks left a proposal out,
    each paragraph that was not read, and each sentence no proposed claim came from. The audit
    cannot start while a proposal is undecided. After a finished audit with nothing left to decide, the claims table folds under

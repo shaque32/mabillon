@@ -818,6 +818,44 @@ def test_a_claim_with_a_name_its_paragraph_never_writes_is_marked_and_waits(app,
     assert "is not in this paragraph" not in get(app, "/setup").text  # the examiner decided
 
 
+def test_a_claim_with_no_date_says_where_the_document_has_one(app, inputs):
+    """The model reads one paragraph at a time and never works out a date (claims prompt v1.2
+    draft): the claim keeps the document's words, and Set up says where to look
+    (core/claims/pointers.py) until the examiner has reworded the claim."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    _propose_one_more(conn, "PETROV wrote at 9:05 p.m.", "claim:when")
+    _propose_one_more(conn, "PETROV wrote what paragraph 8 describes.", "claim:cites")
+
+    def row(cid: str) -> str:
+        page = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+        return re.search(rf"<tr id='claim-{cid}'>.*?</tr>", page, re.S).group(0)
+
+    when = row("claim:when")
+    assert "This claim has no date." in when
+    # the paragraph writes two: both are shown, and none is chosen
+    assert "\u201cFebruary 20\u201d, \u201cMarch 28, 2026\u201d, \u201cMarch 10, 2026\u201d" in when
+    cites = row("claim:cites")
+    assert "<summary>paragraph 8 (p. 2, para 8)</summary>" in cites
+    assert 'PETROV texted REYES "its done".' in cites
+    other = next(
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM claims WHERE id NOT IN (?, ?)", ("claim:when", "claim:cites")
+        )  # fmt: skip
+    )
+    assert "class='points'" not in row(other) and "class='claim-para points'" not in row(other)
+
+    # accepting does not hide it; giving the date does
+    post(app, "/claim/edit", claim="claim:when", status="accepted", next="/setup")
+    assert "This claim has no date." in row("claim:when")
+    post(app, "/claim/edit", claim="claim:when", status="edited",
+         text="PETROV wrote at 9:05 p.m. on March 12, 2026.", next="/setup")  # fmt: skip
+    assert "This claim has no date." not in row("claim:when")
+
+
 def test_set_up_names_what_the_proposal_left_out(app, inputs):
     """One total and "the audit log says why" let true claims go missing in silence."""
     case = _make_case(app, inputs)

@@ -21,10 +21,12 @@ from collections.abc import Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, testability
+from core.audit import case_events, challenge, testability
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
 from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
+from core.claims.pointers import Pointer, pointers
+from core.claims.propose import load_paragraphs
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
@@ -4717,9 +4719,12 @@ def setup_page(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
         )
+        doc = load_paragraphs(conn)
+        entered = [ev.name for ev in case_events.stored(conn)]
         for n, cid in enumerate(order, 1):
             c = claims[cid]
             place = _where_short(conn, c.paragraph_id)
+            points = _points(conn, pointers(c.text, c.paragraph_id, doc, entered))
             out.append(
                 f"<tr id='claim-{e(cid)}'><td class='brief'>{n}</td><td class='brief'>"
                 f"<a href='{e(link('/claim', id=cid))}'>"
@@ -4728,7 +4733,8 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}{_not_in_paragraph(conn, c)}{_claim_paragraph(conn, c)}</td>"
+                f"<td>{q(c.text)}{_not_in_paragraph(conn, c)}{points}"
+                f"{_claim_paragraph(conn, c)}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
                 "</td></tr>"
@@ -5456,8 +5462,6 @@ def encryption_section(
 def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = "/setup") -> str:
     """The events the document defines and claims are dated by ("the SEARCH"), as the expert
     entered them, with a form to add one (core/review/actions.add_event)."""
-    from core.audit import case_events
-
     events = case_events.stored(conn)
     out = [
         # folded, as the page's other optional steps are: most cases need no events
@@ -5534,6 +5538,57 @@ def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
         f"<p class='unwritten'>{said} {'is' if len(names) == 1 else 'are'} not in this"
         " paragraph.</p>"
     )
+
+
+def _points(conn: sqlite3.Connection, found: tuple[Pointer, ...]) -> str:
+    """Where the document gives what a claim leaves open (core/claims/pointers.py), under the
+    claim until it is reworded. A date is shown only as the document's words, never as the
+    claim's date: the examiner reads the place and decides."""
+    reword = "then edit the wording."
+    out = []
+    for p in found:
+        said = f"\u201c{q(p.said)}\u201d"
+        place = e(_where_short(conn, p.paragraph_id)) if p.paragraph_id else ""
+        line, fold, words = "", "", p.words
+        if p.kind == "date_here":
+            dates = ", ".join(f"\u201c{q(w)}\u201d" for w in p.words)
+            line = f"This claim has no date. Its paragraph writes {dates}. Check the day, {reword}"
+        elif p.kind == "date_before":
+            line = (
+                "This claim has no date, and neither has its paragraph. The last date before it "
+                f"may be another day. Check, {reword}"
+            )
+            fold = f"Last date before it ({place})"
+        elif p.kind == "event":
+            line = (
+                f"This claim has no date. Its paragraph gives the day only as {said}. Find that "
+                f"day in the document, {reword}"
+            )
+        elif p.kind == "no_date":
+            line = "This claim has no date, and the document writes none before it."
+        elif p.kind == "defined":
+            line = (
+                f"This claim is dated only by {said}. Add it under \u201cEvents the document "
+                "defines\u201d, or edit the wording."
+            )
+            fold = f"Where the document defines it ({place})"
+        elif p.kind == "table":
+            fold = f"{q(p.said)} ({place})"
+            if not p.words:
+                line = f"{said} was not found in the table at {place}."
+                fold = ""
+        else:  # a cited paragraph, or "the same records"
+            fold = f"{q(p.said)} ({place})"
+            words = (_where(conn, p.paragraph_id or "")[1],)
+        if line:
+            out.append(f"<p class='points'>{line}</p>")
+        if fold:
+            out.append(
+                f"<details class='claim-para points'><summary>{fold}</summary><blockquote>"
+                + "<br>".join(q(w) for w in words)
+                + "</blockquote></details>"
+            )
+    return "".join(out)
 
 
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
