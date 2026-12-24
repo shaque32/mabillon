@@ -60,7 +60,7 @@ NAME_FIELDS = (
     ("accounts", "display_name", "account name"),
     ("accounts", "app", "app name"),
     ("persons", "name", "person"),
-    ("person_aliases", "alias", "person's other name"),
+    ("person_aliases", "alias", "alias"),
     ("case_events", "name", "event"),
     ("contacts", "name", "contact name"),
     ("contacts", "identifier", "contact number"),
@@ -70,7 +70,7 @@ NAME_FIELDS = (
     ("threads", "title", "conversation title"),
     ("threads", "app", "app name"),
     ("messages", "sender_raw", "sender as printed"),
-    ("messages", "forwarded_from_raw", "sender as printed"),
+    ("messages", "forwarded_from_raw", "original author as printed"),
     ("messages", "ts_raw", "time as printed"),
     ("message_recipients", "raw", "recipient as printed"),
     ("message_services", "raw", "service as printed"),
@@ -89,6 +89,7 @@ NAME_FIELDS = (
 # How the list says which record a name stands in; the record's id for every other table.
 _RECORD = {
     "accounts": "app || ' ' || identifier",
+    "case_events": "paragraph_id",
     "person_aliases": "person_id",
     "message_recipients": "message_id",
     "message_services": "message_id",
@@ -154,7 +155,7 @@ _LEADS = re.compile(
     r"|\bhas (?:the|a) contact|\bagainst|\bnames, counted forward from)\s*\Z"
 )
 _FOLLOWS = re.compile(
-    r"\s*(?:->|=|matched no account|does not resolve to"
+    r"\s*(?:->|=|\([A-Z]\w+/[\w/]+\)|\(UTC\)|matched no account|does not resolve to"
     r"|is (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)"
 )
 _TOKEN = re.compile(r"(<[^>]*>)")
@@ -225,12 +226,13 @@ class RecordNames:
         self._forms: dict[str, set[tuple[str, str, int, str]]] = {}
         self._longest = 0
         self._ids: set[str] = set()
-        # each name's kinds, with the table, column and stored value where the case holds it
-        self._kinds: dict[str, dict[str, tuple[str, str, str] | None]] = {}
+        # each name's kinds, with each table, column and stored value where the case holds it
+        self._kinds: dict[str, dict[str, list[tuple[str, str, str]]]] = {}
         for value, kind in typed:
             self._person(value, kind)
-        for value in given:
-            self._put("", value, "", "typed name")
+        self._given = {value.strip() for value in given}
+        for value in self._given:
+            self._put("", value, "")
         for w in left_out:
             if w["of"] == QUOTE:
                 self._texts.append(_fold(w["name"]))
@@ -258,7 +260,8 @@ class RecordNames:
         for table, column, kind in NAME_FIELDS:
             if column in have[table]:
                 for value in held(conn, table, column):
-                    self._kinds.setdefault(value.strip(), {})[kind] = (table, column, value)
+                    kinds = self._kinds.setdefault(value.strip(), {})
+                    kinds.setdefault(kind, []).append((table, column, value))
                     if telling(value):
                         self._put("", value, "")
         for table, column, places in _BESIDE:
@@ -290,7 +293,7 @@ class RecordNames:
         )
         self._longest = max(self._longest, len(left))
         if kind:
-            self._kinds.setdefault(value, {}).setdefault(kind)
+            self._kinds.setdefault(value, {}).setdefault(kind, [])
 
     def _places(self, places: Iterable[str], value: str, kind: str = "") -> None:
         for place in places:
@@ -316,13 +319,13 @@ class RecordNames:
             # a check prints the app, and an email or Instagram handle, in small letters
             for on in {app, app.strip().lower()}:
                 for one in {ident, ident.lower()}:
-                    self._put("", on, f" {one}")
-                    self._put(f"{on} ", one, "")
+                    self._put("", on, f" {one}", "app name")
+                    self._put(f"{on} ", one, "", "account")
                     self._put(f"{on} {one} (", name, ")")
                 if name:
                     self._put("", on, f" {name}")
                     self._put(f"{on} ", name, "")
-            self._put("tel ", number, "")
+            self._put("tel ", number, "", "account")
             self._put(f"tel {number} (", name, ")")
 
     def _pairs(self, conn: sqlite3.Connection) -> None:
@@ -453,23 +456,22 @@ class RecordNames:
         return "".join(out) + esc(text[done:]), names
 
     def kind(self, name: str) -> str:
-        """What a name is, for its label; "name" when more than one field of the case holds it."""
-        kinds = self._kinds.get(name, {})
+        """What a name is, for its label; "name" when it is more than one thing in the case."""
+        kinds = self._kinds.get(name) or (["typed name"] if name in self._given else [])
         return next(iter(kinds)) if len(kinds) == 1 else "name"
 
     def records(self, name: str) -> list[str]:
         """What the list says of a name: each kind of value it is, with its records."""
         out = []
-        for kind, field in self._kinds.get(name, {}).items():
-            if field is None or self._conn is None:
-                out.append(kind)
-                continue
-            table, column, value = field
-            sql = f"SELECT {_RECORD.get(table, 'id')} FROM {table} WHERE {column} = ? ORDER BY 1"  # noqa: S608
-            rows = [r for (r,) in self._conn.execute(sql, (value,))]
+        for kind, fields in self._kinds.get(name, {}).items():
+            rows: list[str] = []
+            for table, column, value in fields if self._conn is not None else ():
+                sql = f"SELECT {_RECORD.get(table, 'id')} FROM {table} WHERE {column} = ?"  # noqa: S608
+                rows += [r for (r,) in self._conn.execute(sql, (value,))]
+            rows = sorted(set(rows))
             more = f" and {len(rows) - _NAMED} more" if len(rows) > _NAMED else ""
             out.append(", ".join([kind, *(q(r) for r in rows[:_NAMED])]) + more)
-        return out
+        return out or [self.kind(name)]
 
 
 class Labels:

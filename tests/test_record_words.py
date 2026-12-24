@@ -30,7 +30,7 @@ from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import AssumptionParams, CheckOutcome, EvidenceStatus
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.record_names import Labels, RecordNames
+from core.report.record_names import NAME_FIELDS, Labels, RecordNames
 from core.review import actions, activity
 from core.review.redecide import redecide
 from core.review.status import claim_state
@@ -66,7 +66,13 @@ HOW = {"end": "{0} || ' {1}'", "start": "'{2} ' || {0}", "whole": "'{2}'"}
 
 
 def _case(folder: Path) -> sqlite3.Connection:
-    return rp.build_case("case01", folder / "case01.db")
+    """case01, with an event an expert defined, so that every name field holds a name."""
+    conn = rp.build_case("case01", folder / "case01.db")
+    paragraph = conn.execute("SELECT min(id) FROM govdoc_paragraphs").fetchone()[0]
+    row = ("the meeting", "2026-03-14", "2026-03-14", paragraph, "x", EXPERT, "2026-12-24")
+    conn.execute("INSERT INTO case_events VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+    conn.commit()
+    return conn
 
 
 def _audit(conn: sqlite3.Connection) -> None:
@@ -328,6 +334,78 @@ def test_a_name_is_replaced_by_what_it_is_and_listed_with_its_record(conn):
     assert f"[examiner 1]: \u201c{q('Sam Leader')}\u201d (examiner)" in listed
     check_report_text(new + listed)
     assert labels.write("<p>Deleted Account</p>")[0] == "<p>[account name 1]</p>"  # throughout
+
+
+@pytest.mark.parametrize(("table", "column", "kind"), NAME_FIELDS)
+def test_a_name_of_any_field_can_be_listed(conn, table, column, kind):
+    if conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0:  # noqa: S608
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("PRAGMA ignore_check_constraints = ON")
+        needs = [c[1] for c in conn.execute(f"PRAGMA table_info({table})") if c[3] or c[5]]
+        marks = ", ".join("?" for _ in needs)
+        conn.execute(f"INSERT INTO {table} ({', '.join(needs)}) VALUES ({marks})", needs)  # noqa: S608
+    _name(conn, f"{table}.{column}", "Deleted Files Day")
+    labels = Labels(RecordNames(conn))
+    new, names = labels.write("<p>Saved Deleted Files Day.</p>")
+    assert new == f"<p>Saved [{kind} 1].</p>"
+    assert f"1]: \u201c{q('Deleted Files Day')}\u201d ({kind}, <span" in labels.listing(names)
+
+
+@pytest.mark.parametrize("name", ["Deleted Files Day", "the leader", "LEADER"])
+def test_every_page_that_prints_an_events_name_opens(tmp_path, only_word_refusals, name):
+    """Saved on Set up, refused a second time, said in the report and in both bundles' reports, in
+    the log, and in a claim the audit dated by it."""
+    conn = _case(tmp_path)
+    _audit(conn)
+    paragraph, words = conn.execute(
+        "SELECT id, text FROM govdoc_paragraphs ORDER BY id LIMIT 1"
+    ).fetchone()
+    app = App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None)
+    form = {"token": app.token, "name": name, "first_day": "2026-03-14", "paragraph": paragraph}
+    form["defined_as"] = " ".join(words.split()[:6])
+    for answer in ("Saved the event [event 1].", "would also match the event ["):
+        r = app.handle(Request("POST", "/event/add", {}, _headers(), dict(form)))
+        assert r.status == 303
+        page = get(app, "/setup")
+        text = page.body.decode("utf-8")
+        assert page.status == 200 and answer in text and f"\u201c{q(name)}\u201d (" in text
+        assert not FORBIDDEN_WORDS.search(_own(text))
+    _open_everywhere(conn, tmp_path, "Dana Reyes")
+    with sqlite3.connect(tmp_path / "case01.db") as conn:
+        claim, aid = conn.execute(
+            "SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1"
+        ).fetchone()
+        _one(
+            conn, f"UPDATE claims SET text = 'They met the day after {name}.' WHERE id = '{claim}'"
+        )  # noqa: S608
+        dated = f'A call happened "the day after {name}" (America/New_York)'
+        _one(conn, f"UPDATE assumptions SET text = '{dated}' WHERE id = '{aid}'")  # noqa: S608
+        report = write_report(conn, tmp_path / "dated.html").read_text("utf-8")
+    page = get(app, "/claim", id=claim)
+    assert page.status == 200
+    for text in (report, page.body.decode("utf-8")):
+        assert f"&quot;{q(f'the day after {name}')}&quot; (America" in text
+        assert not FORBIDDEN_WORDS.search(_own(text))
+
+
+def test_the_list_counts_the_records_of_every_field_of_one_kind(conn):
+    """A page may say "(file name, ...)" of a name that two tables hold (the citation tracer)."""
+    _name(conn, "attachments.file_name", "deleted.zip")
+    _name(conn, "sources.file_name", "deleted.zip")
+    ids = [
+        conn.execute(f"SELECT id FROM {t} WHERE file_name = 'deleted.zip'").fetchone()[0]  # noqa: S608
+        for t in ("attachments", "sources")
+    ]
+    labels = Labels(RecordNames(conn))
+    listed = labels.listing(labels.write("<p>It is in deleted.zip.</p>")[1])
+    assert f"(file name, {q(ids[0])}, {q(ids[1])})" in listed
+    _one(conn, "UPDATE messages SET sender_raw = 'Deleted Account' WHERE rowid <= 5")
+    _one(conn, "UPDATE messages SET forwarded_from_raw = 'Deleted Account' WHERE rowid = 9")
+    labels = Labels(RecordNames(conn))
+    listed = labels.listing(labels.write("<p>From Deleted Account.</p>")[1])
+    assert (
+        "(sender as printed, " in listed and " and 2 more; original author as printed, " in listed
+    )
 
 
 # The lines four reviews of PR 380 got printed, each with the name that let it through.

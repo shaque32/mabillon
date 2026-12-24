@@ -31,7 +31,8 @@
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
   out, and none of the words outside a cited or typed span. The 21 lines that four reviews of the PR
-  got printed or named: each is refused, or says the label. One of the words planted between two of
+  got printed or named: each is refused, or says the label. A name of every field can be listed
+  with its records, and every page that prints an event's name opens. One of the words planted between two of
   Mabillon's own in every stored check line, search line and link note, while every one of those
   fields holds it too: all refused. Outside the suite: 145 runs with a name in one field at a time
   (case01 and case05) and 80 cases of random awkward names (case01, case03, case05, case06; the
