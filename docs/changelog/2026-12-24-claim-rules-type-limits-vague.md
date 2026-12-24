@@ -1,4 +1,4 @@
-## 2026-12-24: Code rules for a proposed claim's type, dropped limits and vague wording
+## 2026-12-24: Code rules for a proposed claim's type, dropped limits and vague wording (#383)
 - Changed: three checks by code on what the model proposes, after the claim extraction checks of
   2026-12-15 and 2026-12-24 failed bars B3, B4 and G1. None changes a claim's words.
   (1) `core/claims/safe_type.py` (1.1.0): a communication, timing or count claim that rests on
@@ -24,7 +24,7 @@
   anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions, as it does
   an unwritten name. Several marks on one claim show as a list, and a claim that names no record
   now says so in its own row.
-- Where: branch claude/project-thread-hpp3hd-guard
+- Where: PR #383
 - Verified: tests/test_claim_safe_type.py, test_claim_type_events.py, test_claim_type_back.py,
   test_claim_limits.py, test_claim_guard.py, test_claims_left_out.py, test_start_case.py,
   test_screen_log_words.py. Counted on the stored, graded proposals (no model call).
