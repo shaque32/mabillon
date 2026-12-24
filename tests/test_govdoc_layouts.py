@@ -807,7 +807,7 @@ def test_the_report_heading_names_the_pages_and_the_page_break_note(tmp_path, co
     html = render_report(conn)
     assert "pages 1 to 2, paragraph 2 (" in html
     assert "running on from page 1 to page 2" in html
-    assert REPORT_VERSION == "0.45.2"  # a clash with main or #289 fails here until renumbered
+    assert REPORT_VERSION == "0.50.0"  # a clash with main or #289 fails here until renumbered
 
 
 def test_the_filler_reads_the_whole_paragraph_not_its_first_page_part(tmp_path, conn):

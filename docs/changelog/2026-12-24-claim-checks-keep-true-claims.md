@@ -14,22 +14,29 @@
   - "Not covered", under the claims on Set up, names each paragraph where a proposal was left out
     and why, each paragraph the model did not read, and each sentence, or part of one, that no
     proposed claim came from. Before, the app gave one total and pointed to the audit log.
-  - Sentence splitting (also used by the timeline) no longer ends a sentence at "Feb. 20" or
-    "Det. Smith".
+  - Sentence splitting no longer ends a sentence at "Feb. 20" or "Det. Smith". The report's
+    Timeline prints that sentence, so it is report 0.50.0 (#369, #380 and #336 take the numbers
+    before it): a bundle made by an older build is told apart by its version.
 - Where: PR #379
 - Verified: replay of stored model answers, no new model calls. In the re-test's two passes the old
   checks dropped 37 of 816 proposals; all 37 come through, and none of the 1,842 stored proposals
   (these two passes, the 2026-12-15 runs, x4a, x4b) is dropped; 4 are marked. 415,248 planted fakes
   in 1,362 shapes (names, handles, files, labels, numbers, dates, quotes): 0 come through
   unmarked. The rules were written against these same documents and shapes, so this shows no
-  regression, not a pass rate on new documents. Full tests; eval unchanged from main.
-- Open: not caught: a made-up name or word in lower case, an invented message without quote marks,
+  regression, not a pass rate on new documents. Full tests (17,372 passed); eval unchanged from
+  main 67dca15.
+- Open: not caught: a made-up name or word in lower case, a name that opens a sentence and stands
+  in the paragraph only as a common word ("Signal was used" beside "the cell signal"), an invented message without quote marks,
   two real names swapped, a real number moved to another fact. The re-test's other failures (dates
   left in an earlier paragraph, claim types, lost limits, vague claims) are separate changes. The
   extraction bars have not been re-measured on new documents.
-- Affects: capabilities (Set up page, claim proposal); no verdict path, no network use, no
+- Affects: capabilities (Set up page, claim proposal, the sentence shown in the report's Timeline;
+  report 0.50.0); no verdict path, no network use, no
   customer-facing claim
-- Status doc: pending: in the claim proposal row, replace what it says about names with "a claim
+- Status doc: pending: in the Report version line, add "0.50.0 a Timeline sentence no longer ends
+  at a short month before its day or at a rank (#379)"; in row 4 (Claims), add that Accept all
+  also leaves out claims that write a name or number their paragraph does not; in the Claim
+  proposal paragraph, replace what it says about names with "a claim
   with a name, number, date or time its paragraph does not write is marked and left out of Accept
   all; handles, accounts, files, labels and quotes that do not match still drop it", add "Set up
   lists each paragraph where a proposal was left out and each sentence with no proposed claim", and
