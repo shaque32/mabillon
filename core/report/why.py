@@ -27,7 +27,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core.contracts import Assumption, AssumptionKind, CheckResult, EvidenceItem, Stance
+from core.contracts import (
+    Assumption,
+    AssumptionKind,
+    CheckOutcome,
+    CheckResult,
+    EvidenceItem,
+    Stance,
+)
 from core.enrich.local_time import epoch_note
 from core.report.fmt import e, q
 from core.report.names import Names
@@ -77,6 +84,21 @@ _NEEDS = {
         "Only a passing check or an expert can establish what the records leave out."
     ),
 }
+
+
+def open_checks(assumption: Assumption, checks: list[CheckResult]) -> list[str]:
+    """The names of the checks on a part that has to be true that settled nothing. An accepted
+    record covers the part all the same (rule 2b), so no line may then call every part backed. A
+    near miss (rule 1c) is named by its own line: it counts here only when it stands alone."""
+    if not assumption.is_core:
+        return []
+    names = {
+        c.check_name
+        for c in checks
+        if c.assumption_id == assumption.id and c.outcome is CheckOutcome.INCONCLUSIVE
+    }
+    names = (names - {"nearest_record"}) or names
+    return sorted(_CHECK_LABEL.get(n, n.replace("_", " ")) for n in names)
 
 
 _DATE_REASON = "Rule 1c: contradicted on its date. "
@@ -341,6 +363,15 @@ class _Writer:
                     return c
         return None
 
+    def still_open(self) -> str:
+        """The sentence that takes the place of "every part is backed" while a check on a part
+        that has to be true is open; "" when none is. The part's own line, below, names it."""
+        n = sum(len(open_checks(a, self.checks)) for a in self.assumptions)
+        if not n:
+            return ""
+        it = "One check on it is" if n == 1 else f"{n} checks on it are"
+        return f"{it} still open, see below."
+
     # ---- one line per rule
 
     def failed_check(self, c: CheckResult, a: Assumption) -> str:
@@ -494,9 +525,16 @@ class _Writer:
             cov = _COVERED_AT.match(reason, at + len(head)) if at >= 0 else None
             if cov:
                 by = _TIERS.get(cov[1], cov[1].replace("_", " "))
+                left = open_checks(a, self.checks)
+                if left:
+                    its = " and ".join(left) + (" check is" if len(left) == 1 else " checks are")
+                    return None, f"Rests on {e(by)}; its {e(its)} still open: {self.said(a)}."
                 return None, f"Shown by {e(by)}: {self.said(a)}."
 
+        still = self.still_open() if rule == "3" else ""
         if rule == "3" and "expert-confirmed" in reason:
+            if still:
+                return None, e(f"An expert accepted evidence for this claim. {still}")
             return None, e(
                 "Every part of the claim that has to be true is backed, and an expert accepted "
                 "the supporting evidence."
@@ -521,12 +559,22 @@ class _Writer:
                 + e(f"Whose phone it is does not say who used it, {then}")
             )
         if rule == "3" and "reviewed by counsel" in reason:
+            if still:
+                return None, e(
+                    "Counsel, not an expert, accepted some of the evidence for this claim. "
+                    f"{still} This is work product; an expert can confirm or override it."
+                )
             return None, e(
                 "Every part of the claim that has to be true is backed, and some of the support "
                 "was accepted by counsel, not an expert. This is work product; an expert can "
                 "confirm or override it."
             )
         if rule == "3" and "AI-reviewed" in reason:
+            if still:
+                return None, e(
+                    "The support for this claim rests on the AI reviewer, not an expert. "
+                    f"{still} You can confirm or override it."
+                )
             return None, e(
                 "Every part of the claim that has to be true is backed, but the support rests on "
                 "the AI reviewer, not an expert. You can confirm or override it."

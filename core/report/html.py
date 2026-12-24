@@ -284,7 +284,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.49.0 (rules 0.9.0, rule 1c; after 0.46.0 to 0.48.0, which land first): a near miss is listed
 #   for the expert with what differs, and a claim an expert said is wrong about its own date
 #   says so, and what that does not mean, right under its verdict.
-REPORT_VERSION = "0.49.0"
+# 0.50.0 (rules 0.10.0, rule 3e'): a supported claim that two sides exchanged messages says so when
+#   its count of a message from each side is still open.
+REPORT_VERSION = "0.50.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1296,7 +1298,9 @@ def _claim_block(
             f"local AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
             "or disagree. Until an expert accepts the key evidence, the claim stays unproven.</p>"
         )
-    out += [f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps())]
+    out += [
+        f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps(), *st.open_steps())
+    ]
     if st.edited_after_run:
         out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
     if decision is not None:

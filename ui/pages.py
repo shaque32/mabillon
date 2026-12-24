@@ -2664,6 +2664,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         verdict.append("<ul class='needs'>" + "".join(f"<li>{e(t)}</li>" for t in needs) + "</ul>")
     gaps = _gap_lines(st)  # the same lines as the report
     verdict.append(gaps)
+    verdict += [f"<div class='gap'>{e(step)}</div>" for step in st.open_steps()]
     verdict.append(_coverage_lines(conn, st))  # an absence claim: what was searched, in view
     verdict.append(notices)
     verdict.append(forwarded_warning(conn, st))
@@ -3210,6 +3211,8 @@ def _why(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> str:
         if len(mine) != 1:  # none, or two assumptions whose texts both fit: keep it in view
             return False
         cv = coverage.get(mine[0].id)
+        if why.open_checks(mine[0], st.checks):  # the lines above it send the reader to this one
+            return False
         return bool(cv and cv.covered and cv.tier and cv.tier.value in BACKED_TIERS)
 
     def backed(ln: why.Line) -> bool:

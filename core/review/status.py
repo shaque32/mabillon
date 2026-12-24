@@ -46,12 +46,14 @@ from dataclasses import dataclass, field
 from core import pipeline, zones
 from core.audit import near_miss
 from core.audit.assumptions import asks_the_records
+from core.audit.checks.count import ONE_SIDE_SILENT
 from core.contracts import (
     Assumption,
     AssumptionKind,
     CheckOutcome,
     CheckResult,
     Claim,
+    ClaimType,
     EvidenceItem,
     EvidenceStatus,
     Stance,
@@ -108,6 +110,16 @@ NEAR_DATE_STEP = (
     "the claim cannot be supported while it stands. Say on the claim page whether the claim's "
     "date is wrong as written."
 )
+# what a supported "exchanged messages" claim leaves open (rules 0.10.0, rule 3e')
+TWO_WAY_OPEN = (
+    "Still open: the count of a message from each side. {why} This verdict rests on the evidence "
+    "{who} accepted, not on this count."
+)
+ONE_SIDE_ONLY = (
+    "The records searched do not show a message from each side, which does not mean one was never "
+    "sent."
+)
+NOT_SETTLED = "Its check did not settle it from the records."
 AGENT_STEP = (
     "Proposed by agent: the testability agent proposed assumptions that would make this claim "
     "testable. Accept or reject them on the claim page; nothing is used until you accept."
@@ -249,6 +261,30 @@ class ClaimState:
         if self.agent_fails:
             out.append(agent_fail_step(len(self.agent_fails)))
         return out
+
+    def open_steps(self) -> list[str]:
+        """What a supported verdict leaves open, worded the same on the screen and in the report.
+        Rule 3e' (rules 0.10.0) puts a count of a message from each side in place of a sender on
+        a claim that two sides exchanged messages. A reviewer's accepted item covers that count
+        when its check did not pass, as for every count, so the claim can read Supported while
+        the phone shows one side only."""
+        d = self.decision
+        if (
+            d is None
+            or d.verdict != Verdict.SUPPORTED
+            or d.override_note is not None
+            or self.claim.claim_type != ClaimType.COMMUNICATION
+            or any(a.is_core and a.kind is AssumptionKind.IDENTITY for a in self.assumptions)
+        ):
+            return []
+        two_way = {a.id for a in self.assumptions if a.is_core and a.params.each_way}
+        counts = [c for c in self.checks if c.assumption_id in two_way and c.check_name == "count"]
+        settled = {c.assumption_id for c in counts if c.outcome is CheckOutcome.PASS}
+        if not two_way - settled:
+            return []
+        silent = any(ONE_SIDE_SILENT in c.detail for c in counts)
+        who = "counsel" if d.supported_basis is SupportedBasis.COUNSEL_REVIEWED else "an expert"
+        return [TWO_WAY_OPEN.format(why=ONE_SIDE_ONLY if silent else NOT_SETTLED, who=who)]
 
     @property
     def near_waiting(self) -> list[near_miss.NearMiss]:

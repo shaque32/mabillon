@@ -111,7 +111,12 @@ Rule 3. SUPPORTED needs all of:
         communication claim (who sent it: C16's shared account) or an identity claim, a
         meaning assumption for a content-meaning claim, completeness for an absence or count
         claim, time for a timing claim. A claim whose hard part was never made an assumption
-        is not tested, whatever else is covered;
+        is not tested, whatever else is covered. Rule 3e' (0.10.0, Arsh, 2026-12-24): a
+        communication claim that two sides "exchanged messages" singles out no sender, so a core
+        completeness assumption that needs at least one message each way (each_way) is its central
+        point in place of an identity one: its check passes only on a message from each side. When
+        a core assumption of such a claim names a person, rule 3c' does not carry it: who used an
+        account is for an expert (or counsel), who must accept its support;
     (f) for identity, role and content-meaning claims, no core assumption is covered by AI
         review alone (a role template may be an event assumption, but who directed whom is
         interpretation). Rules 2c, 3e and 3f: Arsh, 2026-10-07, decision 5.
@@ -168,6 +173,9 @@ cover every core assumption, or an exact count needs an expert", which was untru
 did. With one, a claim that 0.8.1 left UNPROVEN, or SUPPORTED on an accepted item, is
 CONTRADICTED once an expert confirms the named near miss on one of its core assumptions. A
 claim whose date is not the weekday it writes is never SUPPORTED while that is unconfirmed.
+0.10.0 (Arsh, 2026-12-24) adds rule 3e'. A claim decides as under 0.9.0, except that a COMMUNICATION
+claim with no core identity assumption, and a core completeness assumption that needs a message
+each way, is no longer UNPROVEN under rule 3e alone.
 """
 
 from __future__ import annotations
@@ -198,7 +206,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.9.0"
+RULE_VERSION = "0.10.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -505,7 +513,21 @@ def decide_verdict(
         blockers.append("Rule 3a: the claim has no core assumption, so nothing was tested.")
     blockers += [_uncovered_reason(f) for f in core if f.covered_tier is None]
     need = _REQUIRED_KIND.get(claim.claim_type)
-    if core and need is not None and not any(f.assumption.kind is need for f in core):
+    # rule 3e' (0.10.0): "exchanged messages" singles out no sender; a message each way is its point
+    exchange = (
+        claim.claim_type is ClaimType.COMMUNICATION
+        and not any(f.assumption.kind is AssumptionKind.IDENTITY for f in core)
+        and any(
+            f.assumption.kind is AssumptionKind.COMPLETENESS and f.assumption.params.each_way
+            for f in core
+        )
+    )
+    if (
+        core
+        and need is not None
+        and not exchange
+        and not any(f.assumption.kind is need for f in core)
+    ):
         blockers.append(
             f"Rule 3e: a {claim.claim_type.value} claim needs a core {need.value} assumption, "
             "and this claim has none, so its central point was never tested."
@@ -530,6 +552,8 @@ def decide_verdict(
         and any(c.record_ids for c in code_checks)
         # an "exactly N" count can pass on a curated report that leaves records out
         and not any(f.assumption.params.count_op == "eq" for f in core)
+        # rule 3e': an exchange that names a person needs an expert or counsel
+        and not (exchange and any(f.assumption.params.person_ids for f in core))
     )
     # rule 3c'' (0.8.0): a phone-owner stipulation says whose phone it is, not who used it
     owner_only = [f for f in core if f.covering_stipulations]
