@@ -1018,7 +1018,12 @@ class Tracer:
         claims: Path | None,
         document: Path | None,
         definitions: Path | None,
+        *,
+        word_for_word: bool = True,
     ) -> None:
+        """word_for_word: read every word of each page against the case's audit; only a unit test
+        of one check, on a database that holds no audit, leaves it out."""
+        self.word_for_word = word_for_word
         # each phone's LAVA database is copied out of its zip (gigabytes): close() removes it
         self.work = Path(tempfile.mkdtemp(prefix="trace-"))
         try:
@@ -1211,7 +1216,10 @@ class Tracer:
     def every_word(self, page: str, text: str, rep: Report) -> None:
         """Every visible word is a field of its record, a sentence of Mabillon's with its slots
         checked, the document's words or stored words (read_words.py)."""
-        if self.reader is None:  # a case database that holds no audit (the unit tests')
+        if not self.word_for_word:
+            return
+        if self.reader is None:
+            rep.add(UNREAD_TEXT, page, page, "the case holds no verdict to read its pages against")
             return
         kind, _, claim = page.removesuffix(".html").partition("_")
         if kind not in (*SCREENS, "claim", "evidence"):

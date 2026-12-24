@@ -111,7 +111,8 @@ def _part(r: PageReader, n: Node) -> object:
         r.fault("wrong text", n, f"drawn as {' '.join(sorted(n.classes))}", colour)
     waits = sum(1 for x in c.items if x.assumption == a.id and x.stance != "irrelevant")
     role = "core" if a.core else "context, not needed for the verdict"
-    r.done.add(id(head))
+    if head is not None:
+        r.whole(head)
     r.hold(
         n,
         [
@@ -132,6 +133,7 @@ def _pick(r: PageReader, n: Node) -> object:
     a = r.assumption_of(n.up("li"))
     cards = r.root.find("article", "v-item")
     m = re.fullmatch(r"Item (\d+)", r.said(n))
+    r.whole(n)
     if m is None or not 0 < int(m[1]) <= len(cards):
         r.fault("wrong text", n, r.said(n), "an item of this claim")
         return None
@@ -168,6 +170,7 @@ def _viewer(r: PageReader, n: Node) -> object:
 def _why(r: PageReader, n: Node) -> object:
     if r.claim is None or r.said(n) not in [bare(x) for x in r.states.why(r.claim)]:
         r.fault("unread text", n, r.said(n))
+    r.whole(n)
     return None
 
 
@@ -201,6 +204,8 @@ def _working(r: PageReader, n: Node) -> object:
         want = [[f"{k.name} {k.version}", k.outcome, k.searched, k.detail] for k in c.checks]
     else:
         return GO
+    for x in n.find("th"):
+        r.whole(x)
     r.cells(n, rows, want)
     return None
 
@@ -391,12 +396,13 @@ def _verdict_card(r: PageReader, n: Node) -> object:
     assert r.claim is not None  # noqa: S101
     # what the page's other parts say already: the empty search, the verdict's own buttons
     needs = [t for _, t in r.states.needs(r.claim) if not t.startswith(ELSEWHERE)]
-    lists = n.find("ul", "needs")
-    r.listed(n, [r.said(x) for ul in lists for x in ul.find("li")], needs, "a next step")
+    steps_ = [x for ul in n.find("ul", "needs") for x in ul.find("li")]
+    r.listed(n, [r.said(x) for x in steps_], needs, "a next step")
     gaps = n.find("div", "gap")
     want = [f"{k} {t}" for k, t in r.states.gap_lines(r.claim)]
     r.listed(n, [r.said(x) for x in gaps], want, "what is not established")
-    r.done.update(id(x) for x in [*lists, *gaps])
+    for x in (*steps_, *gaps):
+        r.whole(x)
     return GO
 
 
@@ -410,6 +416,7 @@ def _search(r: PageReader, n: Node) -> object:
         for k in r.claim.checks
     ):
         r.fault("wrong text", n, said, "a check's own words")
+    r.whole(n)
     return None
 
 

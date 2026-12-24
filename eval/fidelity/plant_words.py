@@ -4,7 +4,8 @@ The other planter (plant_faults.py) plants in places the tracer is known to read
 nothing of how a page is built: it takes any time, date, zone, direction, party, name, app, length,
 number, place, "not", or plain word a page shows (hover titles and labels included), any row or
 list line, and any link to a record, picked at random, and changes that one thing. What it plants
-is written so that the page still looks like a page. Imports nothing from core/ or ui/.
+is written so that the page still looks like a page. It also adds: a sentence or a label the page
+never had, inside any element. Imports nothing from core/ or ui/.
 """
 
 from __future__ import annotations
@@ -286,7 +287,60 @@ def piece_gone(page: str, seen: str, w: Words, rng: random.Random) -> Edit | Non
     return Edit(m.start(), m.end(), "", f"left out: {html.unescape(m[0])[:70]!r}")
 
 
+_ADDED = (
+    "The sender removed it at 3:02 AM.",
+    "Sent from another phone.",
+    "An expert confirmed this.",
+    "2 more records were left out.",
+)
+# an element a browser draws: words stand right inside its start or its end, a label on it
+_DRAWN = re.compile(
+    r"<(?P<end>/?)(?!(?:html|body|script|style|br|hr|img|input|link|meta|wbr|svg|path|circle|line"
+    r"|rect)\b)[a-z][a-z0-9]*\b[^>]*>"
+)
+
+
+@lru_cache(maxsize=64)
+def _drawn(page: str) -> list[tuple[int, int, bool]]:
+    """The tags of a page's body, start and end, and whether each one closes."""
+    hidden = [
+        m.span() for m in re.finditer(r"<(script|style|svg)\b.*?</\1>|<!--.*?-->", page, re.S)
+    ]
+    return [
+        (*m.span(), bool(m["end"]))
+        for m in _DRAWN.finditer(page, max(page.find("<body"), 0))
+        if not any(a < m.start() < b for a, b in hidden)
+    ]
+
+
+def words_added(page: str, seen: str, w: Words, rng: random.Random) -> Edit | None:
+    """A sentence the page never had, first or last inside any element: a cell, but also a row, a
+    table or a list, between the parts a reader looks for."""
+    found = _drawn(page)
+    if not found:
+        return None
+    a, b, closes = rng.choice(found)
+    new, at = rng.choice(_ADDED), a if closes else b
+    return Edit(
+        at,
+        at,
+        f" {new} ",
+        f"added {new!r} {'at the end' if closes else 'inside'} of {page[a:b][:60]!r}",
+    )
+
+
+def label_added(page: str, seen: str, w: Words, rng: random.Random) -> Edit | None:
+    """The same, as a label a person hovers over or hears, on any element that has none."""
+    found = [b for a, b, closes in _drawn(page) if not closes and "aria-label" not in page[a:b]]
+    if not found:
+        return None
+    at, new = rng.choice(found) - 1, rng.choice(_ADDED)
+    return Edit(at, at, f' aria-label="{new}"', f"a label {new!r} added")
+
+
 PLANTS: dict[str, Plant] = {
+    "words added": words_added,
+    "label added": label_added,
     "time's minute": _change(_CLOCK, lambda m, r: _step(m, "m", 59, 0, r)),
     "time's hour": _change(_CLOCK, lambda m, r: _step(m, "h", 12, 1, r)),
     "AM and PM": _change(

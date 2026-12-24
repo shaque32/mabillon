@@ -102,13 +102,13 @@ def _fill(r: PageReader, box: Node, kids: list[Node], parts: list[Part]) -> None
         if isinstance(part, str):
             r.same(k, part)
         elif isinstance(part, list):
-            r.done.add(id(k))
             r.each(k, [x for x in k.kids if isinstance(x, Node)], part)
+            r.rest(k)
         else:
             heads, rows = part
-            r.done.add(id(k))
             r.each(k, k.find("th"), heads)
             r.cells(k, [x for x in k.find("tr") if x.one("td")], rows)
+            r.rest(k)
     r.each(box, kids[len(parts) :], [])
     for part in parts[len(kids) :]:
         r.fault("missing text", box, "", part if isinstance(part, str) else str(part)[:300])

@@ -148,12 +148,13 @@ def parse(page: str) -> Node:
     return p.root
 
 
-def said_by(n: Node) -> str:
-    """The words an element's own attributes say, marked as a title."""
+def said_by(n: Node, but: str = "") -> str:
+    """The words an element's own attributes say, marked as a title. but: a title's words, when
+    something else stands for them."""
     if n.tag == "input" and n.attrs.get("type") == "hidden":
         return ""
     # a title beside an identical label is one text, said to two readers
-    words = dict.fromkeys(n.attrs[a] for a in SAID if n.attrs.get(a))
+    words = dict.fromkeys(n.attrs[a] for a in SAID if n.attrs.get(a) and n.attrs[a] != but)
     return "".join(f"{T0}{w}{T1}" for w in words)
 
 
@@ -167,14 +168,14 @@ def inline_text(n: Node, named: Named | None = None, gap: str = "") -> str:
     if n.tag in _NOT_TEXT:
         return ""
     if n.tag == "br":
-        return " "
+        return f" {said_by(n)}"
     inner = "".join(k if isinstance(k, str) else inline_text(k, named, gap) for k in n.kids)
     if n.tag == "span" and "q" in n.classes:
         inner = f"{Q0}{inner}{Q1}"
     if named is not None and n.attrs.get("title"):
         stands = named(n.attrs["title"], inner)
         if stands is not None:
-            return stands
+            return stands + said_by(n, n.attrs["title"])
     apart = "" if n.tag == "span" and "q" in n.classes else gap
     return apart + said_by(n) + inner + apart
 

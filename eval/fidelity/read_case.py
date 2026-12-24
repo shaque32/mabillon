@@ -357,6 +357,7 @@ def _link(r: PageReader, name: str, x: dict) -> str:
 @rule("identities", "option")
 def _option(r: PageReader, n: Node) -> object:
     """An account or a person to link: the name beside the id is that id's."""
+    r.whole(n)
     if r.said(n) == "Choose…":
         return None
     value = n.attrs.get("value", "")

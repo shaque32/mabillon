@@ -99,7 +99,7 @@ def tracer(tmp_path: Path):
     case = _case(tmp_path / "case.db")
     claims = tmp_path / "claims.jsonl"
     claims.write_text(json.dumps({"text": "She wrote back at 2:14 p.m."}) + "\n")
-    with tc.Tracer(case, {"p1": pkg}, {"p1": ZONE}, claims, None, None) as t:
+    with tc.Tracer(case, {"p1": pkg}, {"p1": ZONE}, claims, None, None, word_for_word=False) as t:
         t._pages = {}
         yield t
     assert not t.work.exists()  # the LEAPP database copied out of the zip is removed

@@ -64,7 +64,7 @@ def _jump(r: PageReader, n: Node) -> object:
     if found and found[-1] == "Curated report against a larger source":
         if not any(x.attrs.get("id") == "paired-audit" for x in r.root.all()):
             r.fault("wrong text", rows[-1], found[-1], "a check that is not on this page")
-        r.done.add(id(rows[-1]))
+        r.whole(rows[-1])
         rows.pop()
     for li, text in zip(rows, want, strict=False):
         k = re.search(r"([\d,]+) not quoted$", r.said(li))  # check_counts.py counts it again
@@ -123,7 +123,7 @@ def _notes(r: PageReader, box: Node, found: list[Node], want: list[tuple[Quote, 
         if not text.startswith(head):
             r.same(n, head)
             continue
-        r.done.add(id(n))
+        r.whole(n)
         note = text[len(head) :]
         placed = note.startswith("Found in 1 message.") or "copies of one message" in note
         none = note.startswith("Not found in the messages searched.")
@@ -253,7 +253,6 @@ def context_table(r: PageReader, box: Node, rows: list[Fact], target: Fact | Non
         "UTC (observed)|Phone's local time (derived)|As printed|Sender|Direction|Message|Tier"
         "|Source"
     ).split("|")
-    r.done.update(id(t) for t in box.find("table", "ctx"))
     r.each(box, box.find("th"), heads)
     want = []
     for f in rows:
@@ -271,6 +270,8 @@ def context_table(r: PageReader, box: Node, rows: list[Fact], target: Fact | Non
         )
     lines = [x for x in box.find("tr") if x.one("td")]
     r.cells(box, lines, want)
+    for t in box.find("table", "ctx"):
+        r.rest(t)
     for line, f in zip(lines, rows, strict=False):
         if ("target" in line.classes) != (f is target):
             r.fault("wrong text", line, "marked as the record", f.id)
@@ -317,7 +318,7 @@ def _conversation(r: PageReader, box: Node, x: Exchange) -> None:
     for n, (kind, what) in zip(kids, want, strict=False):
         if kind not in n.classes:
             r.fault("wrong text", n, r.said(n), "a message" if kind == "bub" else str(what))
-            r.done.add(id(n))
+            r.whole(n)
         elif isinstance(what, str):
             r.same(n, what)
             if "not shown" in what:

@@ -11,6 +11,8 @@ from __future__ import annotations
 import html
 import random
 import re
+import shutil
+import sqlite3
 import urllib.parse
 from collections import Counter
 from datetime import UTC, datetime
@@ -115,6 +117,59 @@ def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
 
     assert said("item1 Call[1]", "item1 Call[2]", "item1 Call[1]")
     assert not said("item1 Call[1]", "item1 Call[2]")
+
+
+STRAY = "The defendant deleted the messages at 3:02 AM."
+
+
+@pytest.mark.parametrize(
+    ("name", "box"),
+    [
+        ("home.html", "<dl class='record'>"),
+        ("home.html", "<ul class='setuplist'>"),
+        ("claim_C05.html", "<ul class='needs'>"),
+        ("report.html", "<table class='summary'>"),
+    ],
+)
+def test_a_word_beside_the_parts_a_rule_compares_is_read_too(case, reader, name, box):
+    """A rule that reads a table's cells or a list's lines leaves no other word there unread."""
+    page = case[1][name]
+    at = page.index(box) + len(box)
+    before = _faults(reader, name, page)
+    for new in (f"<caption>{STRAY}</caption>", f"<b>{STRAY}</b>", STRAY):
+        said = _faults(reader, name, page[:at] + new + page[at:]) - before
+        assert any(STRAY in shown for _, shown, _ in said), new
+    labelled = f'{page[: at - 1]} aria-label="{STRAY}"{page[at - 1 :]}'
+    assert any(STRAY in shown for _, shown, _ in _faults(reader, name, labelled) - before)
+
+
+def test_no_element_of_a_page_takes_a_word_unread(case, reader):
+    """One word more, first or last in an element: a sample of every kind of page's elements."""
+    rng = random.Random("stray")  # noqa: S311 - a seeded sample
+    words = pw.Words(case[0])
+    for name, page in case[1].items():
+        before = _faults(reader, name, page)
+        for kind in ("words added", "label added"):
+            for _ in range(12):
+                got = pw.planted(kind, page, "", words, rng)
+                assert got is not None
+                assert _faults(reader, name, got[0]) != before, f"{name}: {got[1]}"
+
+
+def test_a_case_with_no_verdict_fails_every_page(case, tmp_path):
+    """An audit that stopped before its verdicts leaves nothing to read a page against."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM verdicts")
+    c.commit()
+    c.close()
+    with tc.Tracer(db, {}, ZONES, None, None, None) as t:
+        for name, page in case[1].items():
+            rep = tc.Report()
+            t.check_page(name, page, rep)
+            assert any(f.kind == tc.UNREAD_TEXT and "no verdict" in f.detail for f in rep.findings)
+            assert not rep.ok()
 
 
 @pytest.mark.parametrize("name", [f"{x}.html" for x in tc.SCREENS])

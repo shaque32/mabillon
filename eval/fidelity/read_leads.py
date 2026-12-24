@@ -92,6 +92,7 @@ def _inside(w: dict, t: datetime, in_utc: bool) -> bool:
 @rule("claim report", "div.alt li")
 def _lead(r: PageReader, n: Node) -> object:
     """One record of a lead, whole."""
+    r.whole(n)
     said = r.said(n)
     c = r.claim_at(n)
     tails = _tails(said)
@@ -360,6 +361,7 @@ _SPAN = re.compile(r"(?P<source>\S+) from (?P<a>[\d-]+ [\d:]+) to (?P<b>[\d-]+ [
 def _searched(r: PageReader, n: Node) -> object:
     """Which accounts and which days a lead searched: the claim's own accounts, and the two
     days either side of a record the claim is about."""
+    r.whole(n)
     said, c = r.said(n), r.claim_at(n)
     if not said.startswith("Searched messages sent by ") or c is None:
         return r.account(n, said)

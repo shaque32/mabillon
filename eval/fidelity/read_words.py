@@ -306,7 +306,7 @@ class PageReader:
     def same(self, n: Node, should: str) -> None:
         """The element says exactly this; only between two blocks, or beside a title, may a
         space be there or not."""
-        self.done.add(id(n))
+        self.whole(n)
         got, want = bare(text_of(n, self.named, GAP)), _NEAR.sub(r"\1", bare(should))
         parts = [p.strip() for p in _NEAR.sub(r"\1", got).split(GAP)]
         if not _fits(want, [p for p in parts if p]):
@@ -333,10 +333,23 @@ class PageReader:
 
     # ---- the walk
 
+    def whole(self, n: Node) -> None:
+        """All an element says is read: the caller compared the whole of it."""
+        self.done.add(id(n))
+
+    def rest(self, n: Node) -> None:
+        """What an element says beside the parts already compared whole: a rule reads the cells of
+        a table or the lines of a list, and any other word there is still a word of the page."""
+        if id(n) not in self.done:
+            self.walk(n, ruled=False)
+            self.whole(n)
+
     def rule_for(self, n: Node) -> Rule | None:
         return next((f for way, f in self.rules if fits(n, way)), None)
 
-    def walk(self, n: Node) -> None:
+    def walk(self, n: Node, ruled: bool = True) -> None:
+        """Every word of an element: by the rule for it, else as a sentence of Mabillon's. ruled:
+        whether rules read what is inside, or did already."""
         run: list[str] = []
 
         def flush() -> None:
@@ -355,12 +368,12 @@ class PageReader:
             if id(k) in self.done:
                 flush()
                 continue
-            f = self.rule_for(k)
+            f = self.rule_for(k) if ruled else None
             if f is not None:
                 flush()
                 self.fired[f.__name__] += 1
                 if f(self, k) is not GO:
-                    self.done.add(id(k))
+                    self.rest(k)
                     continue
                 if id(k) in self.done:
                     continue
@@ -368,7 +381,7 @@ class PageReader:
             elif k.tag in INLINE and not k.holds_block:
                 if any(id(x) in self.done for x in k.all()):
                     flush()
-                    self.walk(k)
+                    self.walk(k, ruled)
                 else:
                     run.append(inline_text(k, self.named))
             elif k.tag in VOID:
@@ -377,7 +390,7 @@ class PageReader:
                     self.account(k, bare(said_by(k)))
             else:
                 flush()
-                self.walk(k)
+                self.walk(k, ruled)
         flush()
 
     def account(self, n: Node, text: str) -> None:

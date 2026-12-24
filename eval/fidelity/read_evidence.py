@@ -110,4 +110,5 @@ def _rationale(r: PageReader, n: Node) -> object:
         return GO
     if not bare(held).startswith(r.said(n)):
         r.fault("wrong text", n, r.said(n), bare(held))
+    r.whole(n)
     return None
