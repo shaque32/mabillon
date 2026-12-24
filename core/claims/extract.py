@@ -723,6 +723,9 @@ class LocalClaimExtractor:
                 reason = f"numbers not in paragraph: {sorted(invented)}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
+            if written.only_a_title(text):
+                self.drops.append(ClaimDrop(paragraph.id, i, "only a table's title", call.id))
+                continue
             if text in seen:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))
                 continue

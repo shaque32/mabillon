@@ -56,6 +56,9 @@ def test_the_types_read_are_the_ones_the_verdict_rules_let_code_settle() -> None
         ('The number (555) 555-0193 is saved in Item 1 as "Shay Work."', C, "identity"),
         ('REYES\'s sister wrote to REYES "he dropped it off".', C, "identity"),
         ("Item 1 shows the DRIVER's Telegram account under two names.", N, "identity"),
+        ("Item 1 called REYES's number, (555) 555-0193, at 9:05 p.m.", C, "identity"),
+        ("Item 1 made 14 calls to REYES's cell number (555) 555-0193.", N, "identity"),
+        ('PETROV, under the name "pet_77", sent Item 1 "fri."', C, "identity"),
         ('PETROV sent HAL to "the unit on pulaski".', C, "role"),
         # said in words no list names: an act, a place or an event beside the record's own words
         ("PETROV texted REYES at 9:05 p.m. and picked up the bag.", C, "event"),

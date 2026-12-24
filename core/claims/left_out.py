@@ -44,6 +44,7 @@ _WHY = (
     ("quote not verbatim", "it quotes words the paragraph does not have"),
     ("name not in paragraph", "it names something the paragraph does not write"),
     ("numbers not in paragraph", "it gives a number the paragraph does not write"),
+    ("only a table's title", "it only says what a table lists"),
 )
 _UNUSABLE = "it was not in a form that could be used"
 _WHOLE = "the model's whole answer could not be used"

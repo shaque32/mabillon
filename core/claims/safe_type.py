@@ -47,7 +47,8 @@ from core.contracts import ClaimType
 # record, time and grammar words; a list of bad words never held on wording it had not seen.
 # 1.1.0: a time counted from an event the document defines, a phone's label, single quote marks and
 # the extraction itself no longer move a claim; an end of contact is an absence.
-TYPE_RULES_VERSION = "1.2.0"
+# 1.3.0: a number given with whose it is ("ROSS's number, (555) 555-0118") says who a person is.
+TYPE_RULES_VERSION = "1.3.0"
 # the audit-log entry of an expert who set a changed type back to the model's
 # (core/review/actions.set_type_back)
 TYPE_BACK_ACTION = "claim.type"
@@ -232,7 +233,9 @@ _WHO = re.compile(
     r"|the\s+(?:two\s+)?(?:man|men|woman|women)"
     r"|brothers?|sisters?|mother|father|sons?|daughters?|wife|husband|girlfriend|boyfriend|fianc[eé]e?"
     r"|cousins?|uncle|aunt|nephew|niece|roommate)\b"
-    r"|['’]s?\s+(?:[A-Za-z]+\s+){0,2}accounts?\b",
+    r"|['’]s?\s+(?:[A-Za-z]+\s+){0,2}accounts?\b"
+    # "ROSS's number, (555) 555-0118" and "Cody, under the name": whose it is
+    r"|['’]s?\s+(?:[A-Za-z]+\s+){0,2}numbers?,?\s+\(?\+?\d|,\s+under\s+the\s+name\b",
     re.I,
 )
 _SENT_SOMEONE = re.compile(r"\bsent\s+(?:the\s+)?[A-Z][\w-]+\s+to\b")

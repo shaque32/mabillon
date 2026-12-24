@@ -4,7 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
-from core.claims.written import without_row_numbers
+from core.claims.written import only_a_title, without_row_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -228,3 +228,12 @@ def test_a_claim_may_count_the_row_it_tells_of():
         "Row 2 of the table shows that pp wrote.",  # nothing to check the count by
     ):
         assert without_row_numbers(wrong, table) == wrong
+
+
+def test_a_claim_that_only_gives_a_tables_title_is_no_claim():
+    assert only_a_title("Table 1 lists selected Telegram messages from Target Phone 1.")
+    assert only_a_title("The table lists the calls and texts of Phone A with (555) 555-0118.")
+    assert not only_a_title("Table 1 lists every call between TN1 and TN2 on July 7, 2026.")
+    assert not only_a_title("The table lists an outgoing call at 1304 on April 11, 2026.")
+    assert not only_a_title('The table lists an incoming text with the words "how heavy".')
+    assert not only_a_title("Table 1 shows that TN1 and TN2 were in contact eight times.")

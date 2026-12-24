@@ -97,6 +97,19 @@ def without_row_numbers(text: str, paragraph: str) -> str:
     return _ROW.sub(right, text)
 
 
+_TITLE = re.compile(r"\s*(?:The\s+table|Table\s+\w+)\s+(?:lists|sets\s+out)\b", re.IGNORECASE)
+_SAYS_MORE = re.compile(
+    r"\b(?:every|all|each|only|no|not|none|any|noon|midnight|at\s+\d+)\b|\d:\d\d|\b\d{4}\s+h|[\"“]",
+    re.IGNORECASE,
+)
+
+
+def only_a_title(text: str) -> bool:
+    """True when the claim only says what a table lists ("Table 1 lists selected Telegram
+    messages"): no record can settle that. "Lists every call" is a claim."""
+    return bool(_TITLE.match(text)) and not _SAYS_MORE.search(text)
+
+
 # ---------------------------------------------------------------- apps
 
 _APP = re.compile(
