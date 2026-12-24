@@ -183,7 +183,7 @@ _DOING = re.compile(
 # What a message agreed to, asked for or was about is a reading of its words.
 _READING = re.compile(
     r"\b(?:agree[ds]?|agreement|arrang(?:e|ed|es|ing|ement)|refus(?:ed|al)|meeting|meant|means"
-    r"|meaning|refer(?:s|red|ring)\s+to|coded|discuss(?:ed|ing)?(?!\s+(?:in|above|below)\b)"
+    r"|meaning|refer(?:s|red|ring)\s+to|coded|in\s+code\b|discuss(?:ed|ing)?(?!\s+(?:in|above|below)\b)"
     r"|about\s+(?:the|his|her|their)\s+(?!(?:same|time|date|day|hour|end|start|beginning|middle)\b)"
     r"|(?:messages?|texts?|calls?|conversations?|spoke|communicated)\s+(?:about|regarding|concerning))\b",
     re.I,
@@ -207,7 +207,7 @@ _RETOLD_THEN_QUOTE = re.compile(
 )
 _WHO = re.compile(
     r"\b(?:who\s+(?:is|was|are|were)(?!\s+(?:also\s+)?[\w-]+(?:ed|ing)\b)|(?<!\bcontacts\s)(?:is|was|are|were)\s+(?:also\s+)?saved\s+(?:[\w'\u2019]+\s+){0,5}?(?:as|under|with\s+the\s+name)|(?:is|was|are|were)\s+(?:the\s+)?(?:\w+\s+)?users?\s+of|used\s+by|belong(?:s|ed)?\s+to(?!\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
-    r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|known\s+as"
+    r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|(?:voice|name)\s+of|known\s+as"
     r"|the\s+(?:two\s+)?(?:man|men|woman|women)"
     r"|brothers?|sisters?|mother|father|sons?|daughters?|wife|husband|girlfriend|boyfriend|fianc[eé]e?"
     r"|cousins?|uncle|aunt|nephew|niece|roommate)\b"
@@ -224,7 +224,7 @@ _ROLE = re.compile(
 _ACT = re.compile(
     r"\bkept\s+watch\b|\bwatch(?:ed|ing)?\s+on\b|\b(?:knew|knows|believe[sd]?|aware|intend(?:s|ed)|wanted|read\s+(?:the|his|her|their|it)|saw"
     r"|heard(?!\s+back\b))\b|"
-    r"\b(?:paid|payments?|purchas(?:e|es|ed)|bought|sale|sold|delivery|delivered(?!\s*(?:$|[,.;]|(?:at|on|but|and|or)\b))|stolen|stole|seized"
+    r"\b(?:paid|payments?|purchas(?:e|es|ed)|bought|sale|sold|delivery|(?<!\bwas\s)(?<!\bwere\s)delivered(?!\s*(?:$|[,.;]|(?:at|on|but|and|or)\b))|stolen|stole|seized"
     r"|seizure|arrest(?:ed)?|met|deleted\s+(?:the|his|her|their|all|any|every)\b)\b"
     r"|\b(?:officers?|affiant|agents?|detectives?|deput(?:y|ies)|examiners?|investigators?|police)"
     r"\s+(?:(?!that\b)\w+\s+)?(?:reviewed|viewed|watched|examined|opened|stopped|searched|extracted"
@@ -388,7 +388,8 @@ _THINGS = _w(
     "transcripts transcription trash junk spam archive hit hits result results match matches "
     "chat chats channel channels window windows app's log's phone's device's "
     "group's thread's message's chat's text's call's contact's account's user's sender's "
-    "downloading chatted chatting volume oldest newest "
+    "accompanied accompanies accompanying timestamped cancelled canceled snap snaps subscriber's "
+    "subscribers statistics downloading chatted chatting volume oldest newest "
     "smartphone smartphones tablet multimedia attachment attachments connection connections log "
     "logs portion slot menu button tone beep greeting"
 )
@@ -470,7 +471,14 @@ _PHRASES = re.compile(
     rf"|(?:carrying|carries)\s+(?=(?:an?|the|no|one|two|three)\s+(?:\w+\s+){{0,2}}?"
     rf"(?:attachments?\b|files?\b|captions?\b|{_RECORD_NOUN}))"
     r"|belong(?:s|ed)\s+to(?=\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
-    r"|live\s+photos?|short\s+codes?|heard\s+back(?=\s+from\b)|picks?\s+up\s+again|goes\s+back\s+to|cut\s+off"
+    r"|back(?:ed|s)?\s+up(?=\s+(?:to|on|at)\b)|(?:log|book|list|folder|inbox|thread)\s+held"
+    rf"|{_RECORD_NOUN}\s+(?:from|to)\s+(?:[^\s,;]+\s+){{1,3}}?came(?=\s+(?:at|on|in)\b)"
+    r"|voicemails?\b[^.;]{0,40}?\bleft(?=\s+(?:at|on|\d))|(?:hours?|minutes?|days?)\s+lie"
+    rf"|found(?=\s+(?:that\b|(?:an?|no|one|two|three|\d+)\s+(?:[\w-]+\s+){{0,3}}?{_RECORD_NOUN}))"
+    r"|(?:photo|photograph|picture|image|video|screenshot)s?\b[^.;,]{0,60}?\b(?:was|were)\s+taken"
+    r"(?=\s+(?:at|on|between|with|from)\b)|(?:are|is|were|was)\s+given\s+(?=(?:in|as)\b)"
+    r"|moved\s+to(?=\s+(?:the\s+)?(?:\w+\s+)?(?:folder|album|trash|archive|recently\s+deleted)\b)"
+    r"|fall\s+(?=(?:within|between|inside|on)\b)|drew(?=\s+(?:an?|no)\s+(?:reply|response|answer)\b)|live\s+photos?|short\s+codes?|heard\s+back(?=\s+from\b)|picks?\s+up\s+again|goes\s+back\s+to|cut\s+off"
     r"|on\s+the\s+line(?=\s+with\b)|went\s+out(?=\s+to\b)|changed\s+hands"
     rf"|(?:got|gets?)\s+(?=(?:an?|the|one|two|three|four|five|\d+)\s+(?:[\w-]+\s+){{0,3}}?"
     rf"{_RECORD_NOUN})|(?:came|come|comes)\s+(?:in|through|back)"
@@ -518,7 +526,7 @@ _RECORDS_OWN = _CALENDAR | _w(
     "calendar caller callee sender recipient recipients participant participants creation receipt "
     "transmission start end beginning middle midpoint close first second third last final log's "
     "app's alarm reminder timestamp timestamps backup reboot installation deletion archiving "
-    "sending dialing missing of the a its"
+    "sending dialing missing of the a its they it"
 )
 # beside a quote these only introduce it ('warned REYES, "stay off the phone"')
 _INTRODUCES = _w(
@@ -527,6 +535,28 @@ _INTRODUCES = _w(
     "advise advises advised inform informs informed greet greets greeted joke joked question "
     "questions exclaim exclaimed inquire inquired offer offered"
 )
+# "sent the text, but she had not": what follows a contrast is about the world unless it names a
+# record, an act on the phone, a number or a time.
+_CONTRAST = re.compile(r"\b(?:but|though|although|yet|whereas|while)\s+([^,;:\"\u201c]+)", re.I)
+_ON_THE_PHONE = (
+    (_RECORDS | _THINGS | _RECORD_ACTS | _CALENDAR | _AMOUNT)
+    - _w(
+        "it then now had was were did went nothing anything something everything set about over "
+        "under around"
+    )
+) | _w("connect connected unread unopened unanswered completed later earlier until before after")
+
+
+def _aside(bare: str) -> str | None:
+    """What a claim adds after "but" or "though" in words that name nothing on the phone ("but
+    she was late", "though nothing had been delivered")."""
+    for m in _CONTRAST.finditer(bare):
+        said = _words(m.group(1))
+        if not any(w.casefold() in _ON_THE_PHONE or re.search(r"\d", w) for w in said):
+            return " ".join(m.group(0).split()[:7]).rstrip(".")
+    return None
+
+
 # listed words that are also places or people off the phone: "at the store", "to his party"
 _ALSO_A_PLACE = _w(
     "store stores front back side sides post posts station address addresses service services "
@@ -769,6 +799,7 @@ def rests_outside(
         or _person_says(bare)
         or _somewhere(bare)
         or _done(bare)
+        or _aside(bare)
     ):
         return ClaimType.EVENT, words
     if kind is ClaimType.COUNT and (words := _counts_something_else(bare)):
