@@ -11,7 +11,7 @@
     long address (`eval/validation/claim_print.py`). Before, the affidavit the driver prints had
     boxes in their place, and the run stopped. A last line in capitals ("EDT.") no longer reads as a
     heading. No claim's text is changed and the check that stops the run is the same.
-- Where: PR #371
+- Where: main (#371, merged 2026-12-24)
 - Verified: `tests/test_validation_run.py` and `tests/test_validation_claim_print.py` (synthetic data;
   one test runs two unusual phones from the header to the score). Local free replay of v5's two phones
   (development data, stored answers, Linux cloud container, 2026-12-22): the same accounts linked and
