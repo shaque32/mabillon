@@ -5,7 +5,12 @@ Account)" could be read as Mabillon saying that something was deleted, so such a
 a contact, a person, a thread or a phone is put in quotation marks wherever a page or the report
 prints it, also in the line Mabillon writes for a cited call. Any other stored value made of
 ordinary words, such as a file called "not guilty", is marked too: with no marks nobody could tell
-it from Mabillon's own words, and the word check (core/audit/record_words.py) would refuse it.
+it from Mabillon's own words.
+
+The marks never make a page pass the word check (core/audit/record_words.py): a name gets them only
+where that check already takes its words for the record's, beside its app or number or in another
+place where Mabillon prints a name. A sentence that says "the leader" of its own is left as it is,
+also when a contact has that name, and is refused (Claude duet on PR 380).
 
 No other name changes, and nothing inside a quoted message does: when a message, a translation, a
 claim or the document holds a name's words, a cited span that is just those words may be a quote, so
@@ -19,7 +24,7 @@ import sqlite3
 from collections.abc import Iterable
 
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS
-from core.audit.record_words import NAME_FIELDS, TEXT_FIELDS, ordinary
+from core.audit.record_words import NAME_FIELDS, TEXT_FIELDS, RecordWords, ordinary
 
 _NAMES = (
     ("accounts", "display_name"),
@@ -103,7 +108,15 @@ class OwnNames:
     """The names of one case that hold one of the words, read once. `typed`: names a person gave
     that the case may not hold (the examiner's, the cases')."""
 
-    def __init__(self, conn: sqlite3.Connection | None, typed: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection | None,
+        typed: Iterable[str] = (),
+        records: RecordWords | None = None,
+    ) -> None:
+        """`records`: the case's words, when the caller has read them, with the same `typed`."""
+        typed = list(typed)
+        self._records = records or RecordWords(conn, WORDS, typed)
         plain = {n for n in typed if FORBIDDEN_WORDS.search(n)}
         names: set[str] = set()
         self._parties: set[str] = set()  # "number (name)", as a page prints a party
@@ -124,9 +137,9 @@ class OwnNames:
         self._own = _any_of(names | {v for v in plain if ordinary(v) and not _only_the_word(v)})
         self._called = _any_of(names)
 
-    @staticmethod
-    def _marked(text: str, names: re.Pattern[str] | None) -> str:
-        """Each whole name in the text, outside quotation marks."""
+    def _marked(self, text: str, names: re.Pattern[str] | None, cited: bool = False) -> str:
+        """Each whole name in the text, outside quotation marks. In Mabillon's own text (not
+        `cited`) only where the word check takes it for the record's as it stands."""
         if names is None or not FORBIDDEN_WORDS.search(text):
             return text
         plain = html.unescape(text)
@@ -134,6 +147,8 @@ class OwnNames:
 
         def mark(m: re.Match[str]) -> str:
             if any(a <= m.start() and m.end() <= b for a, b in quoted):
+                return m[0]
+            if not cited and not self._records.stands(plain, m.start(), m.end()):
                 return m[0]
             return f"\u201c{m[0]}\u201d"
 
@@ -149,7 +164,7 @@ class OwnNames:
         if (plain in self._parties or _CALL.match(plain)) and not any(
             _folded(plain) in t for t in self._texts
         ):
-            return self._marked(text, self._called)
+            return self._marked(text, self._called, cited=True)
         return text
 
     def quote(self, page: str) -> str:
@@ -179,6 +194,11 @@ class OwnNames:
         return "".join(out)
 
 
-def quote_names(page: str, conn: sqlite3.Connection | None, typed: Iterable[str] = ()) -> str:
+def quote_names(
+    page: str,
+    conn: sqlite3.Connection | None,
+    typed: Iterable[str] = (),
+    records: RecordWords | None = None,
+) -> str:
     """The page with such names in quotation marks (`OwnNames`)."""
-    return OwnNames(conn, typed).quote(page) if FORBIDDEN_WORDS.search(page) else page
+    return OwnNames(conn, typed, records).quote(page) if FORBIDDEN_WORDS.search(page) else page

@@ -60,7 +60,7 @@ import tempfile
 import zipfile
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -114,6 +114,7 @@ class ExportResult:
     last_hash: str
     encrypted: bool = False
     scope: str | dict[str, Any] = FULL
+    left_out: dict[str, str] = field(default_factory=dict)  # claims its report could not show
 
 
 def schema_tables() -> list[tuple[str, list[str]]]:
@@ -729,9 +730,11 @@ def _build(
     inputs_dir: Path | None,
     clock: Clock | None,
     include: tuple[str, ...],
+    left_out: dict[str, str],
 ) -> tuple[bytes, dict[str, Any], dict[str, Any], dict[str, int], Plan, datetime]:
     """(the bundle's bytes, run, audit-log head, contents, scope, export time), read from the
-    case inside export_bundle's transaction. Refuses what cannot be exported."""
+    case inside export_bundle's transaction. Refuses what cannot be exported. `left_out` takes
+    the claims the report could not show (core/report/html.render_report)."""
     run, last = pipeline.view_run(conn), pipeline.last_run(conn)
     if last is None:
         raise ReviewError("no completed audit to export; run the audit first")
@@ -777,7 +780,7 @@ def _build(
     mem = load(files)
     try:
         facts = derived(mem, run, scope.withheld)
-        report = report_html.render_report(mem, logged, scope.scope())
+        report = report_html.render_report(mem, logged, scope.scope(), left_out=left_out)
     finally:
         mem.close()
     # against the whole case: the report may name a record this bundle's scope leaves out
@@ -955,9 +958,10 @@ def export_bundle(
             f"the case is busy saving something else ({e}); try the export again in a moment"
         ) from e
     published = False
+    left_out: dict[str, str] = {}
     try:
         data, run, head, counts, scope, now = _build(
-            conn, actor, encrypted_case, passphrase, timeline, inputs_dir, clock, chosen
+            conn, actor, encrypted_case, passphrase, timeline, inputs_dir, clock, chosen, left_out
         )
         bundle_sha = sha256(data)
         _publish(out, data)
@@ -994,6 +998,7 @@ def export_bundle(
         last_hash=head["last_hash"],
         encrypted=encrypted_case,
         scope=scope.describe_scope(),
+        left_out=left_out,
     )
 
 

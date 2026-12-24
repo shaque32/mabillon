@@ -22,6 +22,7 @@ from core import pipeline
 from core.audit.invariants import WORDS, InvariantViolation, check_report_text
 from core.audit.record_words import RecordWords
 from core.bundle import export
+from core.bundle.verify import PASS, verify_bundle
 from core.contracts import EvidenceStatus
 from core.report.fmt import e, q
 from core.report.html import write_report
@@ -276,8 +277,8 @@ def test_a_value_of_ordinary_words_never_lets_mabillon_say_them_unmarked(conn, f
         )
         with pytest.raises(InvariantViolation):
             check_report_text(f"<p>{own}</p>", conn)
-        quoted = quote_names(f"<p>{own}</p>", conn)
-        assert quoted in (f"<p>{own}</p>", f"<p>{own.replace(value, f'\u201c{value}\u201d')}</p>")
+        # nor is it given quotation marks, which would make it read as the record's
+        assert quote_names(f"<p>{own}</p>", conn) == f"<p>{own}</p>"
         check_report_text(f"<p>The file \u201c{value}\u201d was read.</p>", conn)
 
 
@@ -287,6 +288,56 @@ def test_a_name_that_is_the_word_and_a_mark_is_never_put_in_quotation_marks(conn
     assert quote_names(own, conn) == own
     with pytest.raises(InvariantViolation):
         check_report_text(quote_names(own, conn), conn)
+
+
+def test_a_name_gets_quotation_marks_only_where_a_page_prints_it_as_a_name(conn):
+    app, number = conn.execute("SELECT app, identifier FROM accounts LIMIT 1").fetchone()
+    _one(conn, "UPDATE accounts SET display_name = 'the leader' WHERE rowid = 1")
+    _one(conn, "UPDATE accounts SET display_name = 'the leader' WHERE display_name IS NOT NULL")
+    named = f"<p>Sent by {e(app)} {e(number)} (the leader). REYES is not the leader.</p>"
+    shown = quote_names(named, conn)
+    assert "(\u201cthe leader\u201d). REYES is not the leader." in shown
+    for page in (named, shown):  # the marks change nothing for the check
+        with pytest.raises(InvariantViolation, match="not the leader"):
+            check_report_text(page, conn)
+
+
+REASONS = (
+    'Fits: the owner "deleted" the thread first, so the sender is the "leader".',  # a record's
+    "Fits: PETROV is the leader of the group.",  # a contact's name, with no quotation marks
+    "Fits: it was sent by Team Leader.",  # a stored name, capitals and all
+)
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_an_ai_reviewers_reason_is_checked_by_itself(audited, tmp_path, reason):
+    """A model's text never counts as a record's words (Claude duet on PR 380)."""
+    with sqlite3.connect(tmp_path / "case01.db") as conn:
+        audited.backup(conn)
+        body = "ok I deleted it, you are the leader"
+        _one(conn, f"UPDATE messages SET body = '{body}' WHERE rowid = 1")  # noqa: S608
+        _one(conn, "UPDATE contacts SET name = 'the leader' WHERE rowid = 1")
+        _one(conn, "UPDATE contacts SET name = 'Team Leader' WHERE rowid = 2")
+        ev, claim, run = conn.execute(
+            "SELECT i.id, a.claim_id, i.model_run_id FROM evidence_items i"
+            " JOIN assumptions a ON a.id = i.assumption_id"
+            " WHERE i.stance = 'supports' ORDER BY i.id LIMIT 1"
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO evidence_reviews VALUES"
+            " ('rv:1', ?, 1, 'ai', 'ai:m', 'ai_accepted', ?, ?, NULL, '2026-12-24T00:00:00Z')",
+            (ev, reason, run),
+        )
+        conn.commit()
+        report = write_report(conn, tmp_path / "report.html").read_text("utf-8")
+    app = App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None)
+    answers = [get(app, "/claim", id=claim), get(app, "/evidence", id=ev)]
+    assert [a.status for a in answers] == [200, 200]
+    word = "deleted" if "deleted" in reason else "leader"
+    notice = f'reason not shown, since it uses the word <span class="withheld-word">{word}</span>'
+    pages = [report, *(a.body.decode("utf-8") for a in answers)]
+    assert notice in report and notice in pages[2]
+    assert not [p for p in pages if "Fits: " in p]
 
 
 def test_a_typed_text_counts_only_in_quotation_marks(conn):
@@ -338,7 +389,9 @@ def test_a_claim_with_a_bad_line_of_mabillons_is_named_and_the_rest_is_written(c
             assert part + here in text
 
 
-def test_the_command_line_names_a_claim_it_could_not_show(audited, tmp_path, capsys):
+def test_the_command_line_names_a_claim_it_could_not_show(
+    audited, only_word_refusals, tmp_path, capsys, monkeypatch
+):
     path = tmp_path / "case.db"
     with sqlite3.connect(path) as copy:
         audited.backup(copy)
@@ -349,6 +402,24 @@ def test_the_command_line_names_a_claim_it_could_not_show(audited, tmp_path, cap
     out = tmp_path / "report.html"
     assert cli_main(["report", "--db", str(path), "--out", str(out)]) == 1
     assert "1 claim not shown in full: C" in capsys.readouterr().err and out.exists()
+    # the bad line is planted after the audit, which an export refuses first
+    monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))
+    bundle = ["export-bundle", "--db", str(path), "--out", str(tmp_path / "b.zip")]
+    bundle += ["--by", EXPERT, "--include", "all", "--confirm-counsel-reviewed"]
+    assert cli_main(bundle) == 1
+    assert "1 claim not shown in full: C" in capsys.readouterr().err
+    assert (tmp_path / "b.zip").exists()
+
+
+@pytest.mark.parametrize("include", ["all", None])
+def test_a_bundle_with_such_names_renders_the_same_report_again(
+    closed_account, only_word_refusals, tmp_path, include
+):
+    conn, _ = closed_account
+    out = tmp_path / "b.zip"
+    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include=include)
+    (found,) = [f for f in verify_bundle(out) if f.check == "report"]
+    assert (found.level, found.detail[:21]) == (PASS, "the report is exactly")
 
 
 def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):

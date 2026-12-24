@@ -91,7 +91,7 @@ NAME_FIELDS = (
 # that is nothing but the word (a contact named "Leader"): the words around it are the proof.
 _BESIDE = (
     ("accounts", "identifier", ("for the number {}", "tel {}")),
-    ("calls", "app", ("(call on {})",)),
+    ("calls", "app", ("(call on {})", "A call on {}")),
     ("calls", "ts_raw", ("(printed {})", "as printed {}")),
     ("messages", "ts_raw", ("(printed {})", "as printed {}")),
     ("threads", "app", ("{} message from", "(message on {})")),
@@ -104,6 +104,14 @@ _BESIDE = (
 _TYPED = (
     "by {}",  # "Accepted by Leader": of a leader, Mabillon would say "by the leader"
     "by an expert: {}",
+    "Verdict confirmed by {}",
+    "Verdict overridden by {}",
+    "Accepted by {}:",
+    "Dismissed by {}:",
+    "Reopened by {}:",
+    "Accepted by {}.",
+    "Rejected by {}.",
+    "Stipulated by {}",
     "examiner ({})",
     "Reviewing as {}.",
     "Reviewing as {} (was",
@@ -282,6 +290,15 @@ class RecordWords:
             at = tag.end()
         out.append(self._blank(page[at:]))
         return "".join(out)
+
+    def stands(self, text: str, start: int, stop: int) -> bool:
+        """Whether each of the words in this part of the text is a record's own as it stands there,
+        with no quotation marks: only such a name may be given them (core/report/own_names.py), so
+        the marks never turn Mabillon's word into a record's."""
+        if _spaced(text) in self._alone:
+            return True
+        found = [m for m in self._word.finditer(text) if start <= m.start() and m.end() <= stop]
+        return all(self._named(text, m, self._whole) for m in found)
 
     def _blank(self, escaped: str, whole: set[str] | None = None) -> str:
         text = html.unescape(escaped)

@@ -446,11 +446,16 @@ def cmd_report(a: argparse.Namespace) -> int:
     tl = from_case(Case(Path(a.db)).settings)  # the case's own timeline settings
     left_out: dict[str, str] = {}
     print(f"wrote {write_report(conn, a.out, tl, left_out)}")
-    if left_out:
-        why = next(iter(left_out.values()))
-        print(f"{left_out_line(left_out)} First: {why}", file=sys.stderr)
-        return 1
-    return 0
+    return _say_left_out(left_out)
+
+
+def _say_left_out(left_out: dict[str, str]) -> int:
+    """Name the claims a written report could not show; the command's exit code."""
+    if not left_out:
+        return 0
+    why = next(iter(left_out.values()))
+    print(f"{left_out_line(left_out)} First: {why}", file=sys.stderr)
+    return 1
 
 
 def cmd_export_bundle(a: argparse.Namespace) -> int:
@@ -518,7 +523,7 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     print(f"wrote {r.path}{' (encrypted)' if r.encrypted else ''}")
     print(f"bundle SHA-256 {r.sha256}")
     print(f"audit run {r.run_id}; audit log {r.audit_entries} entries, last hash {r.last_hash}")
-    return 0
+    return _say_left_out(r.left_out)
 
 
 def cmd_verify_bundle(a: argparse.Namespace) -> int:

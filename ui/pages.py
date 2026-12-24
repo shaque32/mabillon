@@ -49,6 +49,7 @@ from core.report.html import (
     EXTRACTION,
     SOURCE_KIND,
     STANCE_LABEL,
+    ai_reason,
     audit_log_summary,
     build_label,
     claim_format_notices,
@@ -3705,7 +3706,7 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
             "<th>When (UTC)</th></tr></thead>"
             + "".join(
                 f"<tr><td>{s}</td><td>{e(who)}</td><td>{e(status)}</td>"
-                f"<td>{said(reason) if kind == 'expert' else e(reason)}</td>"
+                f"<td>{ai_reason(reason) if kind == 'ai' else said(reason)}</td>"
                 f"<td class='when'>{e(at)}</td></tr>"
                 for s, kind, who, status, reason, at in history
             )

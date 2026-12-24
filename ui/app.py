@@ -51,7 +51,13 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
+from core.audit.invariants import (
+    FORBIDDEN_WORDS,
+    WORDS,
+    InvariantViolation,
+    check_report_text,
+)
+from core.audit.record_words import RecordWords
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
@@ -2085,15 +2091,21 @@ class App:
 
     def _html(self, body: str, status: int = 200) -> Response:
         # nothing to look up on a page with none of the four words
-        names = self._typed_names() if FORBIDDEN_WORDS.search(body) else []
-        body = quote_names(body, self._open_conn, names)
+        found = FORBIDDEN_WORDS.search(body)
+        records = (
+            RecordWords(self._open_conn, WORDS, self._typed_names(), self._typed_text)
+            if found
+            else None
+        )
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
             own = TEXTAREA.sub("<textarea></textarea>", body)
-            check_report_text(own, self._open_conn, names, self._typed_text)
+            check_report_text(own, records=records)
         except InvariantViolation as err:
             return self._plain(500, f"page withheld: {err}")
+        if found:  # checked as it stands: only then do names get their quotation marks
+            body = quote_names(body, self._open_conn, self._typed_names(), records)
         return Response(
             status,
             body.encode("utf-8"),

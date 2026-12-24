@@ -1,4 +1,4 @@
-## 2026-12-24: A record's own words never block the report or a page
+## 2026-12-24: A record's own words never block the report or a page (#380)
 - Changed: Mabillon refuses to print a page on which it says guilty, innocent, leader or deleted
   itself. The check also counted those words when a line of Mabillon's named a record without
   marking it as quoted, so a real case could lose its report or a claim page: a partly quoted
@@ -17,12 +17,18 @@
     printed in quotation marks (`core/report/own_names.py`): sent by telegram 5551234 ("Deleted
     Account"). So nobody reads it as Mabillon saying that something was deleted. The same in the line
     Mabillon writes for a cited call, and for any stored value of ordinary words. The words of a
-    message are never changed.
+    message are never changed. The marks go only where the check already takes the words for the
+    record's (beside an app or a number, or another place where a page prints a name), so they
+    never let a word through: with a contact named "the leader", a line of Mabillon's that says
+    "he is the leader of it" is still refused.
+  - The AI reviewer's reason is a model's text, so it is checked by itself, as a stance rationale
+    is. One that uses such a word is not shown, also when a record holds the word or the model put
+    it in quotation marks: a notice names the word.
   - If one claim's section still held such a word, the report names that claim at its top and in its
     place as not shown, says it is a fault in Mabillon, and is written with everything else. Before,
-    there was no report at all. The command line says so and ends with an error; `make eval` and the
-    validation run still stop on it. Report 0.46.0.
-- Where: branch, not merged
+    there was no report at all. The command line says so and ends with an error, also for a bundle
+    it exported; `make eval` and the validation run still stop on it. Report 0.46.0.
+- Where: PR #380
 - Verified: `tests/test_record_words.py` plants the four words in 36 text fields of synthetic case01,
   audits it, and opens the report, both bundles' reports and every claim page: none refused. One field
   at a time, outside the suite, on case01 in three ways and on case03 to case06 in one: none refused.
@@ -32,9 +38,7 @@
   contact's own line. The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06,
   two seeds each): no claim left out, no page refused. `make eval` is unchanged.
 - Open: a word of Mabillon's own inside quotation marks counts as the record's if a record holds those
-  quoted words, and a sentence of Mabillon's that holds a stored value of ordinary words ("not
-  guilty") word for word is printed with those words in quotation marks, not refused. A contact's own
-  line ("name: number") prints the name as the record's text has it. One message that holds
+  quoted words. A contact's own line ("name: number") prints the name as the record's text has it. One message that holds
   the words of such a name (a chat app's own notice is enough) turns the marks off wherever a cited
   span is only the name, since that may be a quote; a call's line keeps them. A bundle that leaves
   records out is still refused as a whole, not claim by claim. A file name that is only the word and

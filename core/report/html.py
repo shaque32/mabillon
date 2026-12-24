@@ -129,7 +129,7 @@ from core.review.status import (
     signoff,
 )
 from core.review.status import verdict_label as _verdict_label
-from core.review.withheld import Withheld
+from core.review.withheld import Withheld, forbidden_word
 from core.review.withheld import summary as withheld_summary
 from core.zones import given_zones
 
@@ -527,7 +527,20 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"Reopened by {e(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
-    return f"{what} by the local AI reviewer: {e(reason)}{tail}"
+    return f"{what} by the local AI reviewer: {ai_reason(reason)}{tail}"
+
+
+def ai_reason(reason: str) -> str:
+    """The AI reviewer's reason, as HTML. It is a model's text, so, like a stance rationale, it is
+    checked by itself: one with a word Mabillon never prints is not shown, also when a record holds
+    that word or the model put it in quotation marks."""
+    word = forbidden_word(reason)
+    if word is None:
+        return e(reason)
+    return (
+        f"reason not shown, since it uses the word {withheld_word(word)}, which Mabillon does "
+        "not print."
+    )
 
 
 def _latest_review(conn: sqlite3.Connection, evidence_id: str) -> tuple | None:
@@ -1159,7 +1172,7 @@ class _Printed:
 
     @cached_property
     def names(self) -> OwnNames:
-        return OwnNames(self._conn)
+        return OwnNames(self._conn, records=self._records)
 
     @cached_property
     def _records(self) -> RecordWords:
@@ -1172,8 +1185,7 @@ class _Printed:
         """One claim's part of the report, or `instead`, which names it as not shown."""
         if not self._whole or not invariants.FORBIDDEN_WORDS.search(section):
             return section
-        section = self.quoted(section)
-        try:
+        try:  # as it stands: no name has its quotation marks yet
             invariants.check_report_text(section, records=self._records)
         except invariants.InvariantViolation as err:
             self.left_out.setdefault(st.name, str(err))
