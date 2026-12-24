@@ -151,7 +151,27 @@ _PLACE = re.compile(
 # Where something was, in any words: "at the bar", "from the parking lot", "near Dollar Saver".
 _AT = re.compile(
     r"\b(?:(?P<near>near|inside|outside|behind|beside|across\s+from)|(?P<at>at)|from|in)\s+(?!(?:the\s+)?address\s+book\b)"
-    r"(?P<the>(?:the|an?|his|her|their)\s+)?(?P<what>[A-Za-z][\w'\u2019-]*(?:\s+[\w'\u2019-]+){0,2})",
+    r"(?P<the>(?:the|an?|his|her|their)\s+)?(?P<what>[A-Za-z][\w'\u2019-]*(?:\s+(?!(?:in|at|from|near)\b)[\w'\u2019-]+){0,2})",
+)
+# A claim that already says who reached whom ("REYES called DIAZ", "REYES's call to DIAZ", "the
+# message from REYES to DIAZ"): a name in capitals after "from" or "in" is then no party.
+_NAME_START = r"(?:[A-Z@+(\d]|,|the\s+[A-Z])"
+_BOTH_SIDES = re.compile(
+    rf"(?:^|\s){_NAME_START}[^\s]*\s+(?:(?:then|also|later|next|first|again)\s+)?"
+    r"(?:called|phoned|telephoned|dialed|rang|texted|messaged|emailed|contacted|reached|answered"
+    rf"|told|asked|wrote\s+to|spoke\s+(?:to|with)|replied\s+to|sent)\s+{_NAME_START}"
+    rf"|(?:['\u2019]s?|\bfrom\s+{_NAME_START}\S*|\s{_NAME_START}\S*\s+(?:sent|placed|made|left|wrote))"
+    rf"\s(?:[\w:.-]+\s+){{0,8}}?(?:to|with|for)\s+{_NAME_START}"
+)
+# apps, makes of phone, languages and parts of a report: capitals that are no place
+_NO_PLACE = _w(
+    "whatsapp signal telegram discord instagram facebook messenger kik wickr viber skype snapchat "
+    "imessage threema wechat line facetime sms mms textnow tiktok twitter reddit slack teams zoom "
+    "gmail outlook google duo meet meta bumble tinder hinge cash venmo safari chrome notes photos "
+    "contacts messages mail recents iphone ipad pixel galaxy samsung android motorola apple lg "
+    "english spanish russian french german portuguese italian arabic chinese mandarin cantonese "
+    "japanese korean vietnamese hindi urdu polish ukrainian tagalog creole hebrew greek turkish "
+    "cellebrite axiom graykey ufed exhibit item table paragraph appendix figure section row"
 )
 _TO = re.compile(r"\bto\s+(?:his|her|their|an?|the)\s+([a-z]+(?:\s+[a-z]+){0,2})")
 _NOT_A_PLACE = _w(
@@ -173,7 +193,7 @@ _RECORD_ACTS = _w(
     "lasted ended started began remained contained covered listed showed indicated included "
     "called texted messaged emailed phoned dialed replied responded answered wrote sent received "
     "read said posted forwarded uploaded recorded logged stored saved used exchanged contacted "
-    "placed made spoke created deleted unsent sent edited reacted opened unlocked displayed "
+    "placed made spoke created sent edited reacted opened unlocked displayed "
     "named dated timed totaled had was were did went connected"
 )
 _DOING = re.compile(
@@ -230,6 +250,14 @@ _ACT = re.compile(
     r"|\b(?:officers?|affiant|agents?|detectives?|deput(?:y|ies)|examiners?|investigators?|police)"
     r"\s+(?:(?!that\b)\w+\s+)?(?:reviewed|viewed|watched|examined|opened|stopped|searched|extracted"
     r"|interviewed|observed|compared|verified)\b",
+    re.I,
+)
+# That someone deleted, or took back, a message is an act. A count of the messages, or the time of
+# one, never proves it. Only the album named "Recently Deleted" is a place in the records.
+_DELETED = re.compile(
+    r"(?<!-)\b(?!(?<=\bRecently\s)Deleted\b)(?:\w+-)?(?:un)?"
+    r"(?:delet(?:e[sd]?|ing|ions?)|eras(?:e[sd]?|ing|ures?)|remov(?:e[sd]?|ing|als?)"
+    r"|wip(?:e[sd]?|ing)|unsen(?:ds?|t|ding))\b",
     re.I,
 )
 # An end of contact: that nothing more was sent is an absence. Lower case only: "the STOP" is a
@@ -317,7 +345,7 @@ _RECORD_TALK = _w(
     # kinds
     "outgoing incoming inbound outbound missed answered unanswered unreturned returned rejected "
     "declined accepted completed connected disconnected blocked unread read delivered "
-    "undelivered pending direct one-to-one individual plain native deleted "
+    "undelivered pending direct one-to-one individual plain native "
     "blank empty identical unsaved saved unknown unlisted international toll video cellular "
     "original attached unedited edited forwarded quoted full complete entire whole partial active "
     "automatic automatically two-way one-way one-sided "
@@ -347,7 +375,7 @@ _RECORD_TALK = _w(
     "attempted attempting correspond corresponds "
     "corresponding match matches matched matching reference according "
     "account accounts accounted involving between add adds added adding "
-    "remove removed removing join joined joining receive join delete unsend unsent unlock "
+    "join joined joining receive join unlock "
     "view viewed views viewing mark marked marks marking "
     "recovered recover separated separate separates separating"
 )
@@ -425,7 +453,7 @@ _REPORT_TALK = _w(
     "forensic forensically software logical physical filesystem raw hash "
     "historical toll billing carrier's detail details detailed browser website internet produced "
     "performed preserved converted generated parsed exported dated setting settings timer "
-    "disappearing auto automatic delete installed uninstalled install communication recent "
+    "disappearing auto automatic installed uninstalled install communication recent "
     "recently otherwise unless marked based "
     "provider provider's"
 )
@@ -457,7 +485,8 @@ _PHRASES = re.compile(
     r"|location\s+pins?|the\s+letter\s+(?=[A-Z]\b)|capture\s+(?:date|time)s?"
     r"|lies\s+between|in\s+a\s+row|hung\s+up|picked\s+up(?=\s*(?:[,.]|at\b|after\b|on\b|$))"
     r"|airplane\s+mode|area\s+codes?|contact\s+cards?|voicemail\s+box"
-    r"|(?:heart|like|laugh|haha|thumbs[- ](?:up|down))\s+(?=reactions?|emojis?)|[\w-]+\s+emojis?"
+    r"|(?:heart|like|laugh|haha|thumbs?[- ](?:up|down))\s+(?=reactions?|emojis?)"
+    r"|thumbs?\s+(?:up|down)|[\w-]+\s+emojis?"
     r"|(?:whatsapp|signal|telegram|imessage|facebook|instagram|mms|sms)\s+group|group(?=\s+,)"
     r"|(?:court\s+orders?|(?:search\s+)?warrants?|subpoenas?)(?!\s+for\b)"
     r"|(?:extraction|forensic)\s+tools?|raw\s+values?|camera\s+roll|(?:photo|media)\s+library"
@@ -530,7 +559,7 @@ _PLAIN = (
 _RECORDS_OWN = _CALENDAR | _w(
     "calendar caller callee sender recipient recipients participant participants creation receipt "
     "transmission start end beginning middle midpoint close first second third last final log's "
-    "app's alarm reminder timestamp timestamps backup reboot installation deletion archiving "
+    "app's alarm reminder timestamp timestamps backup reboot installation archiving "
     "sending dialing missing of the a its they it"
 )
 # beside a quote these only introduce it ('warned REYES, "stay off the phone"')
@@ -713,10 +742,19 @@ def _somewhere(bare: str) -> str | None:
         ):
             continue
         if any(ch.isupper() for ch in first) and not (m.group("near") or m.group("at")):
-            # "from REYES", "in Signal": who, or which app; "in Cleveland" is a place
-            if not m.group(0).lower().startswith("in ") or guard._labels_only(first):
+            # "from REYES", "in Signal": who, or which app; "in Cleveland" is a place, and so is
+            # "from Newark" once the claim says who called whom
+            into = m.group(0).lower().startswith("in ")
+            if not into and (m.group("the") or not _BOTH_SIDES.search(bare[: m.start()])):
                 continue
-            if any(_is_plain(w.casefold()) or w.endswith(("'s", "\u2019s")) for w in what):
+            capital = [w for w in what if w[0].isupper()]
+            if guard._labels_only(first) or any(
+                w.casefold() in _NO_PLACE
+                or _is_plain(w.casefold())
+                or re.search(r"\d", w)
+                or w.endswith(("'s", "\u2019s"))
+                for w in capital
+            ):
                 continue
         if first.islower() and not (m.group("the") or m.group("near")):
             continue
@@ -795,7 +833,7 @@ def rests_outside(
         return ClaimType.IDENTITY, said(m)
     if words := _to_someone(bare):
         return ClaimType.IDENTITY, words
-    if m := _PLACE.search(bare) or _ACT.search(bare):
+    if m := _DELETED.search(bare) or _PLACE.search(bare) or _ACT.search(bare):
         return ClaimType.EVENT, said(m)
     if m := _ENDED.search(bare):
         return ClaimType.ABSENCE, said(m)
