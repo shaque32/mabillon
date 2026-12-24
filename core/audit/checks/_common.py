@@ -554,6 +554,13 @@ def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]])
     return set().union(*(other_forms(data, x.keys) for x in found)) - every if found else set()
 
 
+def side_forms(
+    data: CaseData, sides: tuple[set[Key], set[Key]], side_ids: tuple[set[str], set[str]]
+) -> tuple[set[str], set[str]]:
+    """The accounts `other_forms` finds for each of two sides, less that side's own."""
+    return (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+
+
 def other_form_rows(
     data: CaseData,
     sides: tuple[set[Key], set[Key]],
@@ -573,7 +580,7 @@ def other_form_rows(
     as the parties' own rows are: `channel_ok`, or `channel_maybe` (a message that may be on the
     service named), since such a row holds them open too. Returns them and the line that says
     so ("" when none). Rows in `skip` are left out."""
-    forms = (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+    forms = side_forms(data, sides, side_ids)
     every = forms[0] | forms[1]
     if not every:
         return [], ""
@@ -598,15 +605,179 @@ def other_form_rows(
             for i in (0, 1)
         )
     ]
-    if not found:
-        return [], ""
-    named = sorted(fmt_key(data.accounts[x].key) for x in every if x in data.accounts)
-    return found, (
-        f"{len(found)} rows name {', '.join(named)}, which may write a party's phone number in "
-        "a form the checks do not read as the same number (seven digits, another country's "
-        "prefix, or a chat app), so they may be contact between the two: "
-        + ", ".join(r.id for r in found)
+    return found, ". ".join(
+        form_lines(data, found, every, side_ids, "rows", "they may be contact between the two")
     )
+
+
+def form_lines(
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    side_ids: tuple[set[str], set[str]],
+    what: str,
+    so: str,
+) -> list[str]:
+    """What to say of rows held because they are on an account of `forms`. A party's own number
+    is never named as another spelling the checks cannot read: two parties whose numbers end in
+    the same digits are in each other's forms. A row held on that alone, whoever else is on it,
+    gets its own line, which says only that (Claude review on #372)."""
+    own = side_ids[0] | side_ids[1]
+    others = confirmed_others(data, forms, own)
+    unsure = forms - own - others
+    spelled = [r for r in rows if (r.accounts | set(r.same_line)) & unsure]
+    seen = {r.id for r in spelled}
+    known = [r for r in rows if r.id not in seen and (r.accounts | set(r.same_line)) & others]
+    seen |= {r.id for r in known}
+    alike = [r for r in rows if r.id not in seen]
+    out = []
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
+            "party's phone number in a form the checks do not read as the same number (seven "
+            f"digits, another country's prefix, or a chat app), so {so}: "
+            + ", ".join(r.id for r in spelled)
+        )
+    out += _others_line(data, known, others, what)
+    if alike:
+        out.append(
+            f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
+            "and the two parties' numbers are written so like each other that the checks do not "
+            f"rule them out: {', '.join(r.id for r in alike)}"
+        )
+    return out
+
+
+def confirmed_others(data: CaseData, forms: set[str], own: set[str]) -> set[str]:
+    """The accounts of `forms` a confirmed fact ties to people none of the parties' accounts
+    (`own`) is tied to: someone else's numbers. They are held with the rest, but no line says
+    they may be a party's. Empty when a party's account has no confirmed person: whose number
+    the claim means is then not known (`may_be_same_line` reads ties the same way)."""
+    ties = _ties(data)
+    mine = [ties.get(data.accounts[x].key) for x in own if x in data.accounts]
+    if not mine or not all(mine):
+        return set()
+    people = set().union(*(m for m in mine if m))
+    return {x for x in forms - own if (t := ties.get(data.accounts[x].key)) and not t & people}
+
+
+def only_on_others(data: CaseData, row: Row, own: set[str]) -> bool:
+    """True for a row whose every stored account is someone else's by a confirmed fact: with
+    both sides of the claim named, no line says it may be between them."""
+    return bool(row.accounts) and row.accounts <= confirmed_others(data, row.accounts, own)
+
+
+def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
+    """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
+    if not rows:
+        return []
+    return [
+        f"{len(rows)} {what} are on a number confirmed as someone else's "
+        f"({names_on(data, rows, others)}), written so like a party's number that the checks do "
+        f"not rule them out: {', '.join(r.id for r in rows)}"
+    ]
+
+
+def names_on(data: CaseData, rows: Iterable[Row], among: set[str]) -> str:
+    """The accounts of `among` that are on these rows, named as the case stores them. A line
+    about rows names only what is on them: a big phone holds many look-alike numbers that no
+    row in the window is on (fidelity check, 2026-12-22)."""
+    on = set().union(*(r.accounts | set(r.same_line) for r in rows)) & among
+    return ", ".join(sorted({fmt_key(data.accounts[x].key) for x in on if x in data.accounts}))
+
+
+def names_line_twice(row: Row) -> bool:
+    """True for a row read with no side because both its accounts may be one phone line in two
+    spellings (`_sides`): the source did store both, so no line says it names no sender."""
+    return row.sender is None and bool(row.same_line)
+
+
+def may_be_on(row: Row | None, channels: Iterable[str]) -> str:
+    """The services of the claim's channels a `channel_maybe` message may have gone by, to print:
+    SMS or MMS for one stored as either, any service named for one with none stored."""
+    near = set(_NEAR_SERVICES) if row is not None and row.service else SERVICE_CHANNELS
+    return " or ".join(c for c in channels if c.strip().lower() in near)
+
+
+def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
+    """What to say of messages that may be on a service named but are not certain to be
+    (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
+    do state one, and can only be the other of the two (Claude review on #372)."""
+    unsaid = [r for r in rows if r.service is None]
+    stated = [r for r in rows if r.service is not None]
+    out = []
+    if unsaid:
+        out.append(
+            f"{len(unsaid)} {what} have no message service stored, so they may have gone by "
+            f"{may_be_on(None, channels)}: " + ", ".join(r.id for r in unsaid)
+        )
+    if stated:
+        out.append(
+            f"{len(stated)} {what} are stored as "
+            f"{' or '.join(sorted({(r.service or '').upper() for r in stated}))}, and SMS and MMS"
+            f" can be written for each other, so they may have gone by "
+            f"{may_be_on(stated[0], channels)}: " + ", ".join(r.id for r in stated)
+        )
+    return out
+
+
+def why_unplaced(
+    data: CaseData,
+    rows: list[Row],
+    forms: set[str],
+    party_ids: list[set[str]],
+    what: str,
+    so: str,
+    lacks: str,
+) -> list[str]:
+    """Why rows that may be the claim's could not be tied to its sides, one line for each reason
+    that is so, each naming its rows: `lacks` says a row stores no account on a side, for rows
+    that do not; a row may name one line twice; a row is on an account of `forms`, which may
+    write a party's number in another spelling, or is confirmed as someone else's; a row that
+    names every party (`party_ids`, the accounts of each) is on such an account beside them. A
+    row that lacks a side and is on such an account is in both lines (Claude review on #372)."""
+    own = set().union(*party_ids)
+    others = confirmed_others(data, forms, own)
+    twice = [r for r in rows if names_line_twice(r)]
+    lacking = [
+        r
+        for r in rows
+        if incomplete(r)
+        and not names_line_twice(r)
+        # with one party named, a message from anyone may be to that party
+        and not (len(party_ids) > 1 and r.accounts & forms and only_on_others(data, r, own))
+    ]
+    # a group message between the parties that a look-alike number is on too
+    beside = [r for r in rows if party_ids and not incomplete(r) and involves_all(r, party_ids)]
+    seen = {r.id for r in beside}
+    on_forms = [r for r in rows if r.id not in seen and (not incomplete(r) or (r.accounts & forms))]
+    unsure = forms - others
+    known = [r for r in on_forms if r.accounts & others and not r.accounts & unsure]
+    seen = {r.id for r in known}
+    spelled = [r for r in on_forms if r.id not in seen]
+    ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
+    out = []
+    if lacking:
+        out.append(f"{len(lacking)} {what} {lacks}, so {so}: {ids['l']}")
+    if twice:
+        out.append(
+            f"{len(twice)} {what} may name one phone line twice, in two spellings, so who was on "
+            f"them is not known and {so}: {ids['t']}"
+        )
+    if spelled:
+        out.append(
+            f"{len(spelled)} {what} name {names_on(data, spelled, unsure)}, which may write a "
+            "party's phone number in a spelling the checks do not read as the same number, so "
+            f"{so}: {', '.join(r.id for r in spelled)}"
+        )
+    if beside:
+        every = "the party" if len(party_ids) == 1 else "every party"
+        out.append(
+            f"{len(beside)} {what} name {every} the claim names, and also "
+            f"{names_on(data, beside, forms)}, written so like a party's number that the checks "
+            f"hold them open: {', '.join(r.id for r in beside)}"
+        )
+    return out + _others_line(data, known, others, what)
 
 
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:

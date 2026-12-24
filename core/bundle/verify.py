@@ -125,6 +125,11 @@ NOT_BOUND: dict[str, str] = {
         "comes from a case made before the reader logged its import; its paragraphs are bound "
         "only where a claim cites them (verify notes the source)"
     ),
+    "the start time of a model run no audited row names": (
+        "for example the run that filled the assumptions, in a bundle that leaves out its model "
+        "calls (the default does); with the calls in the bundle, their log entries bind it. No "
+        "verdict reads it (verify names the run)"
+    ),
 }
 
 
@@ -1069,8 +1074,8 @@ def _rows(conn: sqlite3.Connection, run: dict[str, Any], out: _Out, known: dict[
             NOTE,
             "rows",
             f"{len(other)} model runs bundle.json lists are named by no audited row (e.g. an "
-            f"earlier audit's, or one whose answers were all reused), so their model, prompt "
-            f"and settings are not bound to the log: {', '.join(other[:5])}"
+            f"earlier audit's, or one whose answers were all reused), so their model, prompt, "
+            f"settings and start time are not bound to the log: {', '.join(other[:5])}"
             + (" ..." if len(other) > 5 else ""),
         )
 

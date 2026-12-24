@@ -115,7 +115,7 @@ def test_a_message_with_no_stored_service_holds_an_exact_count_open_but_not_a_fl
     conn = unset(build(), "message_services", "msg:p1:3")
     r = count(conn, 1, window=MARCH, **msgs(channels=["imessage"]))
     assert r.outcome is CheckOutcome.INCONCLUSIVE, text(r)
-    assert "msg:p1:3" in r.record_ids and "do not say they went by" in text(r)
+    assert "msg:p1:3" in r.record_ids and "no message service stored" in text(r)
     conn = unset(build(), "message_services", "msg:p1:3")
     assert count(conn, 1, "ge", window=MARCH, **msgs(channels=["imessage"])).outcome is (
         CheckOutcome.PASS

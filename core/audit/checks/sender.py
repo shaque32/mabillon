@@ -11,7 +11,9 @@ from core.audit.checks._common import (
     channel_ok,
     fmt_key,
     form_accounts,
+    may_be_on,
     messages_with_text,
+    names_line_twice,
     parties,
     person_party,
     sentence_aligned,
@@ -88,7 +90,10 @@ class SenderCheck(TemplateCheck):
     # 1.4.0: a copy from an account that may write the party's number in another spelling or
     # form is unknown unless a confirmed fact ties it to someone else (`form_accounts`); no two
     # spellings are read as one party's.
-    version = "1.4.0"
+    # 1.4.1: wording only: a copy that may name one phone line twice is said to, not to have
+    # no recorded sender
+    # (fidelity check, 2026-12-22).
+    version = "1.4.1"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -137,8 +142,14 @@ class SenderCheck(TemplateCheck):
                 # it may be the message the claim names, on its service, or another one
                 unknown.append(row.id)
                 lines.append(
-                    f"{row.id} on {row.app} does not say it went by "
-                    f"{' or '.join(p.channels)}, and may have"
+                    f"{row.id} on {row.app} "
+                    + (
+                        "has no message service stored"
+                        if row.service is None
+                        else f"is stored as {row.service.upper()}, and SMS and MMS can be written"
+                        " for each other"
+                    )
+                    + f", so it may have gone by {may_be_on(row, p.channels)}"
                 )
                 continue
             if row.id in data.forwarded:
@@ -159,7 +170,15 @@ class SenderCheck(TemplateCheck):
                 continue
             if acc is None:
                 unknown.append(row.id)
-                lines.append(f"{row.id} on {row.app} has no recorded sender")
+                lines.append(
+                    f"{row.id} on {row.app} "
+                    + (
+                        "may name one phone line twice, in two spellings, so who sent it is not"
+                        " known"
+                        if names_line_twice(row)
+                        else "has no recorded sender"
+                    )
+                )
                 continue
             lines.append(
                 f"{row.id} on {row.app} was sent by {fmt_key(acc.key)} "
