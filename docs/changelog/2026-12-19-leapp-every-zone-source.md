@@ -48,7 +48,9 @@
   hour of the row, for rows logged at a daylight-time change. A malformed zone table is listed
   and the phone then gets no zone; its records still import. Unverified on real iOS logs:
   whether logd writes "Time zone changed" only on a real change; if it also writes it when the
-  same zone is set again, a one-zone iPhone loses its zone (claims stay untested, none misread).
+  same zone is set again, or at a daylight-time change of the same zone, a one-zone iPhone loses
+  its zone (claims stay untested, none misread). To check on a real iOS log before the next
+  validation run.
   The validation driver (eval/validation/hickman_run.py) now refuses to give one zone to a phone
   that logged a change, as it does for two names.
 - Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
