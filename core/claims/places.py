@@ -4,9 +4,10 @@ Claim proposal reads one paragraph at a time, so a claim could not give the day 
 nor a row of a table, when it stands in an earlier paragraph. Before the call at most one place
 there is chosen: the cited rows of a table or the sentences of a cited paragraph that the citing
 words name, both picked here by code, or the dated sentence that gives the paragraph's day
-(core/claims/days.py: a model names it and code checks it) or, for a day written without its year,
-the sentence that writes the same day with it. The claim model may copy from the
-place and nothing else (core/claims/extract.py checks each claim).
+(core/claims/days.py: a model names it and code checks it). The claim model may copy from the
+place and nothing else (core/claims/extract.py checks each claim). A day written without its year
+gets none: the same day elsewhere can be a birth date or a lease of another year, and 16 of 27 such
+passages fooled the code that tried (unseen test of 2026-12-24).
 
 A wrong place can become a wrong "Contradicted", so none is better than a doubtful one. With two
 that could be meant, none is picked, and core/claims/pointers.py still shows the examiner where to
@@ -20,14 +21,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Literal
 
 from core.claims import guard, pointers, written
 from core.contracts import GovDocParagraph
 from core.timeline import stated
 
-PLACE_RULES_VERSION = "2.1.0"
+PLACE_RULES_VERSION = "2.2.0"
 
 Span = tuple[int, int]
 DayKey = tuple[object, ...]
@@ -359,55 +359,6 @@ def _no_values(text: str) -> str:
     return out
 
 
-# ---------------------------------------------------------------- the year of a day
-
-_WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
-_WEEKDAY_BY = re.compile(
-    rf"(?P<w>{'|'.join(_WEEKDAYS)})\W*$|^\W*(?P<w2>{'|'.join(_WEEKDAYS)})\b", re.I
-)
-
-
-def _fits(text: str, day: _Day, year: int) -> bool:
-    """The weekday written beside the day, if any, is the one it was in that year."""
-    beside = [
-        *re.findall("|".join(_WEEKDAYS), text[day.s : day.e].casefold()),
-        *(
-            (m.group("w") or m.group("w2")).casefold()
-            for part in (text[max(0, day.s - 15) : day.s], text[day.e : day.e + 15])
-            for m in _WEEKDAY_BY.finditer(part)
-        ),
-    ]
-    month, n = int(str(day.key[0])), int(str(day.key[1]))
-    try:
-        there = date(year, month, n).weekday()
-    except ValueError:  # Feb. 29
-        return False
-    return all(_WEEKDAYS[there] == w for w in beside)
-
-
-def _year(own: GovDocParagraph, doc: Sequence[GovDocParagraph], at: int) -> Place | None:
-    """For a paragraph whose one day has no year: the latest earlier sentence that writes that same
-    day with its year. None unless every mention of the day in the whole document that has a year
-    has that one, and a weekday beside the paragraph's day fits it. No year is worked out."""
-    mine = _days(own.text)
-    keys = {d.key for d in mine}
-    if len(keys) != 1 or len(key := keys.pop()) != 3 or key[2] is not None:
-        return None
-    hits = [
-        (i, p, d)
-        for i, p in enumerate(doc)
-        for d in _days(p.text)
-        if len(d.key) == 3 and d.key[:2] == key[:2] and d.key[2] is not None
-    ]
-    years = {int(str(d.key[2])) for _, _, d in hits}
-    if len(years) != 1 or not all(_fits(own.text, d, min(years)) for d in mine):
-        return None
-    for i, p, d in reversed(hits):
-        if i < at and sum(other.s == d.s for other in _days(p.text)) == 1:  # not "Feb. 18-20"
-            return _date_place(p, _statement(p.text, d.s), d)
-    return None
-
-
 # ---------------------------------------------------------------- the one place
 
 
@@ -426,7 +377,7 @@ def pick(
     rows = _rows(own, before)
     found = cited + ([rows] if rows else [])
     if not found:  # the words that cite a place come first
-        found = [p for p in (day or _year(own, doc, at),) if p is not None]
+        found = [day] if day else []
     return found[0] if len(found) == 1 else None
 
 
