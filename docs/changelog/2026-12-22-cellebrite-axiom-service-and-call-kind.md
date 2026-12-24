@@ -16,13 +16,13 @@
   was stored as, it may be either" (report 0.47.1). Versions: `ufdr` 0.5.0, Cellebrite Excel and
   PDF 0.5.0, AXIOM 0.4.0.
 - Where: PR #364
-- Verified: tests/test_service_and_kind_import.py (49: each format, batches, copies, planted
-  faults both checkers must catch). The three public UFDRs (Android 12, Android 13, iOS 15)
-  imported on main 18aea6c and on this change, 2026-12-22, cloud container: every message, call,
-  recipient, thread and account row the same; 388 of 2,818 messages gained a service and 205 of
-  454 calls a kind; `ufdr-check` 0 differences on all three. Full tests pass (14,860) and make eval
-  prints what it prints on main (case01 gated 1.00, case02 0.90, case01 report-only 0.55, 0 false
-  supported).
+- Verified: tests/test_service_and_kind_import.py (49: each format, batches, copies, planted faults
+  both checkers must catch). The three public UFDRs (Android 12, Android 13, iOS 15) imported on
+  main 18aea6c and on this change, 2026-12-22, cloud container: every message, call, recipient,
+  thread and account row the same; 388 of 2,818 messages gained a service and 205 of 454 calls a
+  kind; `ufdr-check` 0 differences on all three. Full tests pass (17,312, with main 67dca15d, #369
+  and the checks change below) and make eval prints what it prints on main (case01 gated 1.00,
+  case02 0.90, case01 report-only 0.55, 0 false supported).
 - Open: Three gaps in core/audit/checks/_common.py (Claude review on #364) must close on main before
   this merges, because a check could pass where it should hold open: a message with no stored
   service on an app such as Textra is ruled out of a service once its source stores any service
