@@ -65,8 +65,7 @@
   v5 public-image affidavit gets back paragraph 37; the three image-creation logs lose 1,772 letters
   that were read twice. No sentence of the 18 affidavits and reports among them is held back. Cloud
   container, 2026-12-24. The parted-word fix changes none of the 1,842 stored proposals. Full tests:
-  17,731 passed; `make eval` identical to main at 67dca15; both before the last merge of #383, which
-  changed only the claim type rule, and before (15). No model was run. For (15): 6 tests. On the
+  17,811 passed; `make eval` identical to main at 67dca15; both with (15) in. No model was run. For (15): 6 tests. On the
   overseer's 80 documents set by LibreOffice Writer and Typst (7,053 body sentences; Typst with
   scaled marks, as Word sets them), before and after (15): sentences cut or with foreign words 12 /
   9, of these with no note 3 / 0, footnotes not whole 1 / 1. On 400 documents from the same
