@@ -218,7 +218,7 @@ def _proposed_as(
     except BadModelOutput:
         return "", None
     for item in items:
-        if extract.settle_quote_ends(str(item.get("text", "")).strip(), paragraph) == text:
+        if str(item.get("text", "")).strip() == text:
             kind = item.get("claim_type")
             return str(item.get("span", "")), kind if kind in set(ClaimType) else None
     return "", None

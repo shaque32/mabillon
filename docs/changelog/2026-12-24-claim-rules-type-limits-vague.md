@@ -21,7 +21,9 @@
   at least, only, not, none of, according to, the period or app of an absence), or adds a "not",
   "only", "at least", "exactly" or "at most" that its paragraph does not have, is marked on Set up
   with the words. So is a claim that quotes part of a message when the rest holds a "not", "never",
-  "only", "if" or the like (the paragraph quotes "i did not take it", the claim "take it"), with the
+  "only", "if" or the like (the paragraph quotes "i did not take it", the claim "take it"), also when the
+  message is only interrupted ("I will," he wrote, "never pay you") or the same words are another whole
+  message there, with the
   whole message. (3) `core/claims/guard.py` 1.2.0: every claim type; words that point outside the
   claim ("row 5 of Table 1", "that number", "later that night"); a clock time, telephone number or
   account is an anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions,
@@ -49,7 +51,8 @@
   few words were added. The overseer then ran a set of its own (40 unsafe, 30 safe): 37 and 1 moved.
   Its three misses are fixed, no unseen set has been run since, and with 88 matching messages in the
   file a claim that someone deleted 88 messages stays Unproven, as an event and as a count. Quotes
-  cut from a longer message: none of the 1,842 stored proposals; of 414 made from the stored
+  cut from a longer message: 2 of the 1,842 stored proposals, both one message ("not home rn," and then
+  "im outside.") read as the end of another; of 414 made from the stored
   paragraphs' messages by leaving out the listed word, 413 are marked (the other quotes "K.", read
   as a label). The counts on the graded sets show no regression, not a rate for new documents. Full
   tests: 17,695 passed. `make eval`: identical to main at 67dca15. Cloud container, 2026-12-24.
