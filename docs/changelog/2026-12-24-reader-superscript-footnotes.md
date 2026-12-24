@@ -19,7 +19,7 @@
   faults of the PDF text layer: a real number next to a raised mark could be dropped ("lasted 3
   minutes" read as "lasted minutes"), and a mark could be read as a number in the sentence ("called
   from 4 an iPhone"). (6) What the reader still cannot join says so on the claim page and in the
-  report (report 0.45.3): a paragraph that opens mid-sentence, and an unnumbered paragraph at the
+  report (report 0.45.4): a paragraph that opens mid-sentence, and an unnumbered paragraph at the
   top of a page that may be the rest of the numbered one before it. (7) `core/claims/propose.py`
   keeps a sentence found cut (`govdoc.cut_ends`) from the model and sends the rest of its paragraph.
   The end of the proposal, the CLI and the audit-log entry (`cut_sentences`) say how many and where,
@@ -35,6 +35,9 @@
   a word printed in pieces is one word, a hyphen at a line's end is a hyphen and no control
   character, and a header that the file prints among the lines of the text stays out of the
   paragraph. (13) The last words of a sentence that two pages both open with are not a header.
+  (14) A claim that joins a word the page parts at a line's end ("counter-" / "feit") was thrown
+  away as not in the paragraph. `core/claims/extract.py` now reads such a word either way in a
+  claim's quotes and in the words it says it came from; digits are never run together.
 - Where: local only
 - Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
   attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
@@ -67,8 +70,8 @@
   beside a paragraph, the "Not covered" list)
 - Status doc: pending: (1) in the header's version line, change "affidavit reader govdoc-pdf/5 since
   #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #PR", and after "0.45.2 since
-  #370, re-read at `906655e`" add "; 0.45.3 since #PR". (2) In "Report version", change "0.45.2 on
-  main" to "0.45.3 on main" and add "0.45.3 a paragraph that opens mid-sentence, or may be the rest
+  #370, re-read at `906655e`" add "; 0.45.4 since #PR". (2) In "Report version", change "0.45.3 on
+  main" to "0.45.4 on main" and add "0.45.4 a paragraph that opens mid-sentence, or may be the rest
   of the one on the page before, says so (#PR)". (3) In the component versions, change
   "`govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365)" to "`govdoc-pdf/6`
   (`core/ingest/govdoc.py`, #300, #365, #PR)". (4) In the limits, after "The affidavit reader keeps

@@ -1,4 +1,4 @@
-## 2026-12-24: Code rules for a proposed claim's type, dropped limits and vague wording
+## 2026-12-24: Code rules for a proposed claim's type, dropped limits and vague wording (#383)
 - Changed: three checks by code on what the model proposes, after the claim extraction checks of
   2026-12-15 and 2026-12-24 failed bars B3, B4 and G1. None changes a claim's words.
   (1) `core/claims/safe_type.py` (1.1.0): a communication, timing or count claim that rests on
@@ -12,7 +12,8 @@
   `type_rules_version`. Set up says what changed and why, and one button sets the model's type
   back: logged as `claim.type` under the expert's name, only for a claim code retyped, once,
   refused while an audit runs; after an audit the case asks for a new one. `verify-bundle`
-  accepts that logged change and no other. (2) `core/claims/limits.py`: a proposed claim that
+  accepts that logged change and no other, and the report says "The claim type changed after this
+  audit" (report 0.45.3). (2) `core/claims/limits.py`: a proposed claim that
   drops a limit of the sentence it came from (about, at least, only, not, none of, according to,
   the period or app of an absence), or adds a "not", "only", "at least", "exactly" or "at most"
   that its paragraph does not have, is marked on Set up with the words. So is a claim that quotes
@@ -23,7 +24,7 @@
   anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions, as it does
   an unwritten name. Several marks on one claim show as a list, and a claim that names no record
   now says so in its own row.
-- Where: local only (branch local/stack, not pushed)
+- Where: PR #383
 - Verified: tests/test_claim_safe_type.py, test_claim_type_events.py, test_claim_type_back.py,
   test_claim_limits.py, test_claim_guard.py, test_claims_left_out.py, test_start_case.py,
   test_screen_log_words.py. Counted on the stored, graded proposals (no model call).
@@ -47,7 +48,8 @@
   proposals; of 414 made from the stored paragraphs' messages by leaving out the listed word, 413
   are marked (the other quotes "K.", read as a label). The rules were written against the graded
   sets, so these counts show no regression, not
-  a rate for new documents. `make eval` was not run.
+  a rate for new documents. Full
+  tests: 17,621 passed. `make eval`: identical to main at 67dca15. Cloud container, 2026-12-24.
 - Open: a moved claim has no count check and no checks-alone support until the examiner sets it
   back. Not caught by the type rule: who used a phone when the claim only names it ("texted the
   COURIER from the BURNER"), and a place, purpose or act in words outside its patterns ("via
@@ -57,7 +59,9 @@
   change it without one of the listed words. The share of vague proposals itself is
   unchanged; that is the prompt's job.
 - Affects: capabilities
-- Status doc: pending: in "Other versions (main)", change "claim proposal guard 1.1.0
+- Status doc: pending: in "Report version", change "0.45.2 on main" to "0.45.3 on main" and add
+  "0.45.3 a claim whose type the examiner set back after the audit says so"; in "Other versions
+  (main)", change "claim proposal guard 1.1.0
   (`core/claims/guard.py`, #301)" to "claim proposal guard 1.2.0 (`core/claims/guard.py`), claim
   type rules 1.1.0 (`core/claims/safe_type.py`)"; in the "4. Claims" row, replace the sentence
   starting "\"Accept all\" leaves" with "Code moves a communication, timing or count proposal that
