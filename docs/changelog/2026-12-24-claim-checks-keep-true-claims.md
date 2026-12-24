@@ -1,4 +1,4 @@
-## 2026-12-24: Claim checks keep true claims, and Set up names what a proposal left out (#PR)
+## 2026-12-24: Claim checks keep true claims, and Set up names what a proposal left out (#379)
 - Changed: the claim-extraction re-test of 2026-12-24 failed, and 19 of the 20 gold claims missing
   in its first pass were true claims our own checks had dropped ("According" and "Among" read as
   names, "iMessage" against "iMessages", a full stop inside a closing quote mark where the
@@ -16,7 +16,7 @@
     proposed claim came from. Before, the app gave one total and pointed to the audit log.
   - Sentence splitting (also used by the timeline) no longer ends a sentence at "Feb. 20" or
     "Det. Smith".
-- Where: branch claude/project-thread-hpp3hd
+- Where: PR #379
 - Verified: replay of stored model answers, no new model calls. In the re-test's two passes the old
   checks dropped 37 of 816 proposals; all 37 come through, and none of the 1,842 stored proposals
   (these two passes, the 2026-12-15 runs, x4a, x4b) is dropped; 4 are marked. 415,248 planted fakes
