@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from difflib import SequenceMatcher
+from functools import cached_property
 from heapq import nsmallest
 from itertools import accumulate
 from math import log
@@ -43,7 +44,12 @@ from core.review import account_names, device_names
 from core.timeline import stated
 from core.timeline.records import parse_utc
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+NEAR_IT = 600  # seconds from a stated clock time a record may be and still be "found by" it
+RARE = 3  # a quoted word this few messages hold picks a message out by itself
+HOUR = 3600 * 10**6  # microseconds, as Rows keeps its times
+HALF_DAY = 12 * HOUR
+OFF_DAY = 31 * 24 * HOUR  # how far off the stated day a row may be and still be shown
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICRO = timedelta(microseconds=1)
 _LAST = 1 << 62  # sorts a row with no time after every other
@@ -56,17 +62,22 @@ SAME_ITEM = timedelta(seconds=2)  # one message stored by two of a phone's datab
 AT_THE_TIME = 90  # seconds from the stated time that still count as at it
 A_STEP = 150  # seconds: off by whole hours or days, and no more than this besides
 
+_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+)
 CONTENT = "content"
+ANOTHER_TIME = "that day, at another time"
+BY_OWNER = "by the phone's owner, not by this number"
 # what the claim says the record is; the words are the ones a claim uses for it
 _KINDS: tuple[tuple[str, str, str], ...] = (
     (
         "call",
         "call",
-        r"call\s+logs?|(?:tele)?phone\s+calls?|"
+        r"call\s+(?:logs?|data|records?|history)|(?:tele)?phone\s+calls?|"
         # "asking for a call back", "would call later": a call spoken of, not one on record
-        r"(?<!would )(?<!will )(?<!could )(?<!can )(?<!should )(?<!might )calls?"
-        r"(?!\s+(?:back|later)\b)|called|by\s+(?:tele)?phone|"
-        r"calling|phoned|voicemails?|dial(?:l?ed)?",
+        r"(?<!not )(?<!would )(?<!will )(?<!could )(?<!can )(?<!should )(?<!might )calls?"
+        r"(?!\s+(?:back|later|it|him|her|them|off|out|for|sign|cent(?:er|re)|\w+self|\w+selves)\b)|"
+        r"by\s+(?:tele)?phone|phoned|voicemails?|dial(?:l?ed)?",
     ),
     (
         "message",
@@ -75,16 +86,62 @@ _KINDS: tuple[tuple[str, str, str], ...] = (
         r"(?!\s+(?:of|file))|wrote|replied|reply|chats?",
     ),
     (CONTENT, "image", r"pictures?|photos?|photographs?|images?|screenshots?"),
-    (CONTENT, "link", r"links?|urls?|web\s+address(?:es)?"),
-    (CONTENT, "file", r"files?|documents?|attachments?|pdfs?"),
-    (CONTENT, "video", r"videos?(?!\s+calls?)"),
+    (CONTENT, "link", r"links?(?!\s+(?:the|this|him|her|them)\b)|urls?|web\s+address(?:es)?"),
+    (
+        CONTENT,
+        "file",
+        r"files?|attachments?|pdfs?|documents?(?!\s+(?:that|the|a|an|how|his|her|their|this|these|"
+        r"several|multiple|calls?|messages?|contacts?|communications?)\b)",
+    ),
+    (CONTENT, "video", r"videos?(?!\s+(?:calls?|cards?|games?|chats?|stores?|conferenc\w+)\b)"),
     (
         "contact",
         "contact",
-        r"contacts|(?:a|the|saved|phone)\s+contact|contact(?=\s*[\"“]|\s+(?:name|card|list|entry))|"
-        r"address\s+book|saved?|stored|listed",
+        r"contacts|(?:saved|phone|as\s+a)\s+contact|contact(?=\s+(?:name|card|list|entry))|"
+        r"address\s+book|(?:saved|stored)(?!\s+(?:his|her|their|the|it|a|an)\b)|listed",
     ),
 )
+_APP_LIST = r"(?:[A-Z][\w ]{1,20}(?:,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+))*"
+_APP_RECORD = re.compile(
+    r"\s+(?:direct\s+|group\s+|voice\s+|video\s+|audio\s+)?(?:messages?|chats?|calls?|texts?|threads?|"
+    r"conversations?|exchanges?|accounts?|activity|traffic|app\b|groups?|channels?|users?|DMs?)\b"
+)
+_APP_ACTS = re.compile(
+    r"(?:['’]s)?\s+(?:alert|notif|transfer|payment|code|verification|charge|deposit|purchase|"
+    r"notice|reported|informed|sent|told|confirmed|declined|warned)\w*"
+)
+_ABOUT_APP = re.compile(
+    r"(?:\b(?:codes?\s+for|install\w*|download\w*|link(?:ed)?\s+to|connected\s+to|care\s+of|"
+    r"handl\w+|about|signed\s+up\s+for|person['’]s|joined|join)\s+(?:the\s+|an?\s+)?)"
+    + _APP_LIST
+    + "$"
+)
+_ONLY = re.compile(  # a claim that limits itself to an app
+    r"\b(?:only|exclusively|solely|entirely)\s+(?:through|on|over|by|via|using|in|with)\b|"
+    r"\bno\s+other\s+(?:messaging\s+)?(?:app|platform|service)s?\b",
+    re.IGNORECASE,
+)
+_CALLED = re.compile(r"(?<![\w.])(?:called|calling)\b", re.IGNORECASE)
+_CALLED_THEN = re.compile(
+    r"\s+(?:again|back\s+at|once|twice|\w+\s+times|each\s+other|one\s+another|at\s+\W?\d|"
+    r"on\s+(?:\d|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|" + _MONTH + r"))",
+)
+_NAMING = re.compile(  # "a contact called Rocco": a name, not a call
+    r"\b(?:contacts?|accounts?|users?|groups?|chats?|apps?|numbers?|person|people|someone|man|"
+    r"woman|is|are|was|were|be|been|also|so|commonly)\s+$",
+    re.IGNORECASE,
+)
+_COULD = re.compile(
+    r"\b(?:options?|abilit(?:y|ies)|able|unable|ways?|feature|button|how|asked|wants?|wanted)\b"
+    r"[^.,;]{0,20}\bto\s+(?:\w+\s+){0,4}$",
+    re.IGNORECASE,
+)
+_CALLS = re.compile(  # calls on record, beside quoted words
+    r"\b(?:an?|the|missed|incoming|outgoing|unanswered|phone|voice|\w+)(?<!\bto)(?<!\bwould)"
+    r"(?<!\bwill)(?<!\bshould)\s+calls?\b(?!\s+(?:back|later|it|him|her|them|off|out|for)\b)",
+    re.IGNORECASE,
+)
+_ROW_KINDS = ("call", "message")
 _KIND_RES = [
     (kind, what, re.compile(rf"(?<![\w.])(?:{rx})\b", re.IGNORECASE)) for kind, what, rx in _KINDS
 ]
@@ -134,8 +191,46 @@ _NUMBER = re.compile(
 )
 _DIRECTION = re.compile(r"\b(?:incoming|outgoing|missed)\b", re.IGNORECASE)
 _ORDINAL = re.compile(r"\b(?:first|last|latest|earliest|began|ended)\b", re.IGNORECASE)
-_MONTH = (
-    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+_PART_OF_DAY = re.compile(r"\s+(?:in\s+the\s+|that\s+)(morning|afternoon|evening)\b", re.IGNORECASE)
+
+
+def _either_half(text: str, s: int, e: int, at: datetime) -> tuple[list[datetime], int]:
+    """A clock time with no "a.m." or "p.m." is looked for in both halves of the day, or in the
+    one the words after it give ("in the afternoon"): the times, and how much more was read."""
+    clock = re.search(r"(?<!\d)(\d{1,2}):\d\d(?!.*\d:\d\d)", text[s:e], re.DOTALL)
+    if not clock or clock.group(1).startswith("0") or not 1 <= int(clock.group(1)) <= 12:
+        return [at], 0
+    if re.search(r"[ap]\.?\s?m\b|\bhours\b", text[s:e], re.IGNORECASE):
+        return [at], 0
+    early = at.replace(hour=at.hour % 12)
+    part = _PART_OF_DAY.match(text[e:])
+    if part is None:
+        return [early, early + timedelta(hours=12)], 0
+    late = part.group(1).lower() != "morning"
+    return [early + timedelta(hours=12 if late else 0)], part.end()
+
+
+_EVENT_AFTER = re.compile(  # "a 1:00 PM pickup": the event's time, not a record's
+    r"\s*(?:pick[\s\-]?up|meeting|meet|appointment|reservation|flight|departure|arrival|deadline|"
+    r"delivery|check[\s\-]?in|start|show|game|court|hearing)\b",
+    re.IGNORECASE,
+)
+_EVENT_BEFORE = re.compile(  # "was set for 6 p.m. on", "supplied the date of June 15th"
+    r"\b(?:date\s+(?:of|was|is)|(?:set|scheduled|planned|slated|arranged|booked|due)(?:\s+(?:for|on|at))?|"
+    r"releas\w+(?:\s+(?:on|for))?|for\s+an?)\s+$",
+    re.IGNORECASE,
+)
+_OTHER_EVENT = re.compile(  # between a date and a clock time: the time is another day's or event's
+    r"\b(?:following|next|previous|prior|later\s+that\s+(?:week|month)|days?\s+(?:later|before|after)|"
+    r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|meet(?:ing)?|pick(?:ed)?[\s\-]?up|scheduled|planned|"
+    r"appointment|would|will|until|to\s+(?!the\b|an?\b|his\b|her\b|their\b)[a-z]{2,})\b"
+)
+_WEEK_OF = re.compile(r"\bweek\s+(?:of|beginning|starting)\s+(?:the\s+)?$", re.IGNORECASE)
+_DAY_FIRST = re.compile(  # "27 July 2024", "the 1st of May"
+    r"(?<![\d:/.\-])(?P<day>[0-3]?\d)(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<month>"
+    + "|".join(sorted((x.title() for x in stated.MONTHS), key=len, reverse=True))
+    + r")\b\.?"
+    r"(?:,?\s+(?P<year>20\d\d))?"
 )
 _MONTH_RUN = re.compile(  # "October and November 2022", "between August and November 2022"
     rf"(?:\b(?:between|from)\s+)?\b{_MONTH}(?:\s+20\d\d)?(?:(?:,\s*(?:and\s+)?|\s+(?:and|to|through|"
@@ -157,19 +252,52 @@ _OFFSET = re.compile(  # what may stand right before "after March 5"
     r"mornings?|evenings?|nights?|weeks?|months?|years?|shortly|soon|long|just|right))\s+$",
     re.IGNORECASE,
 )
+_ALSO_KNOWN = re.compile(
+    r"[\"”]?\s*[,(]?\s*(?:a/k/a|aka|a\.k\.a\.|also\s+known\s+as)\s*[\"“]?", re.IGNORECASE
+)
+_BESIDE = re.compile(  # what may stand between a name and its own number
+    r"[\"”]?(?:['’]s?\s+(?:[\w\-]+\s+){0,3}(?:number|account|phone|cell|line|handle|username|id))?"
+    r"\s*[,:(]*\s*(?:(?:at|on|using|number|whose\s+number\s+is|is)\s*)?[\"“(]?",
+    re.IGNORECASE,
+)
 _NAME_TAIL = re.compile(r"[\"”]?\s*\(?\s*(?:user\s+id|username|id\s+\d)", re.IGNORECASE)
 _NAME_LEAD = re.compile(
     r"\b(?:contacts?|users?|accounts?|usernames?|handles?|names?|named|displayed\s+as|"
-    r"saved\s+as|under|called|with|as|number|code)\s*[\"“]?$",
+    r"saved\s+as|under|called|with|(?:known|listed|stored|labell?ed|identified|entered|named)\s+as|"
+    r"number|code)\s*[\"“]?$",
     re.IGNORECASE,
 )
+
+
+@dataclass(frozen=True)
+class Term:
+    """One thing the panel names: words quoted from the claim or the evidence, each cited on its
+    own, and Mabillon's own words about them. A page marks only the first as quoted."""
+
+    cited: tuple[str, ...] = ()
+    own: str = ""
+
+
+@dataclass(frozen=True)
+class Why:
+    """Why the search brought up one record and what the record lacks of what was looked for.
+    About the search, never about the claim."""
+
+    found: tuple[Term, ...] = ()
+    words: tuple[str, ...] = ()  # other words of the claim that the record also holds
+    not_with: tuple[Term, ...] = ()  # parties no account on the record is tied to
+    not_on: tuple[Term, ...] = ()  # days and times
+    not_under: tuple[Term, ...] = ()  # apps
+    not_a: tuple[Term, ...] = ()  # a kind of record, or a direction
+    not_held: tuple[Term, ...] = ()  # the quoted words
+    other_side: tuple[tuple[str, tuple[str, ...]], ...] = ()  # each id, and its names here
 
 
 @dataclass(frozen=True)
 class Shown:
     """What the finder looked for and what it found, for one claim. Never a verdict."""
 
-    looked_for: tuple[tuple[str, tuple[str, ...]], ...]  # ("Time", ("July 26, 2024 at 4:45 p.m.",))
+    looked_for: tuple[tuple[str, tuple[Term, ...]], ...]  # ("Time", (Term(("May 1",)),))
     not_used: tuple[str, ...]  # the claim's other words, in its order
     record_ids: tuple[str, ...]
     copies: int  # rows left out as another stored copy of one shown
@@ -177,6 +305,12 @@ class Shown:
     searched: bool = True  # False when the claim gave nothing that could pick a record
     namesakes: tuple[tuple[str, str, str], ...] = ()  # (in the claim, account name, account id)
     quotes_missed: tuple[str, ...] = ()  # quoted words no message searched holds word for word
+    # a name in the claim that more than one number or id carries: (as written, each name and id)
+    shared_names: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
+    apps_not_held: tuple[str, ...] = ()  # apps the claim names and no record is under
+    why: tuple[Why, ...] = ()  # one for each of record_ids, in the same order
+    unmet: tuple[Term, ...] = ()  # what was looked for that no record shown has
+    doubles: tuple[tuple[str, str], ...] = ()  # two calls shown that may be one stored twice
 
 
 @dataclass
@@ -219,7 +353,7 @@ class _Reading:
     people: list[tuple[str, set[str], str]] = field(default_factory=list)
     # (as written, every name of that person in lower case, person id)
     names: set[str] = field(default_factory=set)  # contact names and ids the claim writes
-    apps: dict[str, str] = field(default_factory=dict)  # app -> as written
+    apps: dict[str, list[str]] = field(default_factory=dict)  # app -> each way it is written
     kinds: set[str] = field(default_factory=set)
     contents: set[str] = field(default_factory=set)
     kind_words: list[str] = field(default_factory=list)
@@ -231,13 +365,45 @@ class _Reading:
     no_apps: list[str] = field(default_factory=list)  # apps no record of the case is under
     files: list[str] = field(default_factory=list)  # file names, as written
     direction: str = ""  # "incoming", "outgoing" or "missed", when the claim writes one of them
-    only: bool = False
+    # each place a party is written: (start, end, as written, account ids, device ids, whether
+    # only a name ties those accounts to it)
+    mentions: list[tuple[int, int, str, set[str], set[str], bool]] = field(default_factory=list)
+    no_year: set[str] = field(default_factory=set)  # times the claim gives no year for
     ordinal: bool = False
+    only: bool = False  # the claim limits itself to an app: "only through WhatsApp"
     no_number: bool = False  # a number no account or contact of the case writes
     not_used: list[str] = field(default_factory=list)
 
+    def timed(self) -> bool:
+        return bool(self.moments or self.spans or self.ranges)
+
     def free(self, s: int, e: int) -> bool:
         return not any(a < e and s < b for a, b in self.used)
+
+    def sides(self) -> list[tuple[tuple[str, ...], set[str], set[str]]]:
+        """The parties as the panel lists them: (each way it is written, account ids, device ids).
+        Two names stand together only where the claim writes one beside the other as one party
+        ("Dez, at 773-555-0164"); that the case ties them to one person is never enough. A name
+        with its number beside it is that number's accounts, not every account of that name."""
+        out: list[tuple[list[str], list[tuple[set[str], set[str], bool]]]] = []
+        last = -1
+        for s, e, words, ids, phones, by_name in sorted(self.mentions, key=lambda m: m[:2]):
+            same = next((x for x in out if words in x[0]), None)
+            if same is None and out and _one_party(out[-1][0][-1], self.text[last:s], words):
+                same = out[-1]
+            if same is None:
+                same = ([], [])
+                out.append(same)
+            if words not in same[0]:
+                same[0].append(words)
+            same[1].append((ids, phones, by_name))
+            last = e
+        sides = []
+        for written, held in out:
+            sure = [x for x in held if not x[2] and (x[0] or x[1])] or held
+            ids = set().union(*(x[0] for x in sure))
+            sides.append((tuple(written), ids, set().union(*(x[1] for x in sure))))
+        return sides
 
     def bare(self) -> str:
         """The claim with every part already read blanked out, positions kept."""
@@ -245,6 +411,23 @@ class _Reading:
         for a, b in self.used:
             out = out[:a] + " " * (b - a) + out[b:]
         return out
+
+
+def _where(text: str, s: int, e: int) -> bool:
+    """Whether an app the claim names is where its record would be, and not what the record is
+    about: "codes for LINE and Signal", "a Cash App alert", "take care of Instagram"."""
+    if _APP_RECORD.match(text[e:]):
+        return True
+    return not (_APP_ACTS.match(text[e:]) or _ABOUT_APP.search(text[:s]))
+
+
+def _one_party(before: str, between: str, after: str) -> bool:
+    """Whether a claim writes two names side by side as one party: a name with its number or id
+    ("Dez, at 773-555-0164", "SUBJECT-1's number, (919) ..."), or "HAL, also known as OWEN"."""
+    if _ALSO_KNOWN.fullmatch(between):
+        return True
+    ids = [bool(re.search(r"@|\d{5}|\d{3}\W+\d{4}", x)) for x in (before, after)]
+    return ids[0] != ids[1] and bool(_BESIDE.fullmatch(between))
 
 
 def _words(text: str) -> list[str]:
@@ -372,6 +555,13 @@ class Rows:
                 if mid in named
             }
 
+    @cached_property
+    def years(self) -> list[int]:
+        """The years its records fall in, for a claim that writes a day with no year. More than a
+        few (a clock never set gives 1970) and such a day is left unread."""
+        found = sorted({t.year for t in self.times if t is not None})
+        return found if len(found) <= 5 else []
+
     def holding(self, part: str) -> set[int]:
         """The messages whose text holds these characters, in any case."""
         part, found, at = _fold(part), set(), 0
@@ -435,6 +625,7 @@ class Finder:
         }
         self.by_number: dict[str, set[str]] = defaultdict(set)
         self.by_name: dict[str, set[str]] = defaultdict(set)
+        self.by_folded: dict[str, set[str]] = defaultdict(set)  # name or id, in any letter case
         self.by_key: dict[Key, set[str]] = defaultdict(set)
         for a in self.data.accounts.values():
             self.by_key[a.key].add(a.id)
@@ -442,11 +633,15 @@ class Finder:
                 self.by_number[number].add(a.id)
             local = (a.identifier or "").removesuffix("@talk.kik.com")
             for name in dict.fromkeys((a.identifier, a.display_name, local)):
-                if name and _long_enough(name):
+                if name and (_long_enough(name) or name.strip().isalpha()):
                     self.by_name[name.strip()].add(a.id)
-        self.contacts = list(
-            conn.execute("SELECT id, source_id, name, identifier FROM contacts ORDER BY id")
-        )
+                    self.by_folded[name.strip().lower()].add(a.id)
+        every = conn.execute(
+            "SELECT id, source_id, name, identifier, locator FROM contacts ORDER BY id"
+        ).fetchall()
+        self.contacts = [row[:4] for row in every]
+        # the saved entry each belongs to: one contact may hold several numbers and ids
+        self.entry = {cid: (source_id, locator) for cid, source_id, _, _, locator in every}
         self.rows = rows if rows is not None else Rows(conn)
         self.apps = sorted({side.app for side in self.rows.sides})
         # each side's accounts: a row that names no recipient still sits in a conversation, so
@@ -519,24 +714,35 @@ class Finder:
         self._names(r, names)
         self._times(r, claim)
         self._apps(r)
+        for m in _CALLED.finditer(r.bare()):
+            # "called Rocco", "called at 9:41" is a call; "called it off", "called himself Kirill",
+            # "an app called Signal" and "what they called a bad message" are not
+            by = re.match(r"\s+by\s+", r.text[m.end() :])
+            at = m.end() + (by.end() if by else 1)
+            whom = any(a - 4 <= at <= a for a, *_ in r.mentions)
+            when = _CALLED_THEN.match(r.text[m.end() :])
+            if (whom and (by or not _NAMING.search(r.text[: m.start()]))) or when:
+                r.kinds.add("call")
+                r.kind_words.append("call")
+                r.used.append(m.span())
         for kind, what, rx in _KIND_RES:
             for m in rx.finditer(r.bare()):
-                if what == "video" and re.match(r"\s+calls?\b", r.text[m.end() :], re.IGNORECASE):
-                    continue  # "a video call": no call record says video, so the word is named
+                if not rx.match(r.text, m.start()):
+                    continue  # "video" of "video calls", whose second word is read already
+                if what == "call" and _COULD.search(r.text[: m.start()]):
+                    continue  # "an option there to place an audio call": no call was made
                 (r.contents if kind == CONTENT else r.kinds).add(what)
                 r.kind_words.append(what)
                 r.used.append(m.span())
         if r.contents or r.quotes:
             r.kinds.add("message")
-            if r.quotes:
+            if r.quotes and not _CALLS.search(r.text):
                 r.kinds.discard("call")  # "asked to call": a quoted message is the record
         ways = list(_DIRECTION.finditer(r.bare()))
         if len({w.group().lower() for w in ways}) == 1:
             r.direction = ways[0].group().lower()
             r.used += [w.span() for w in ways]
-        r.only = bool(
-            re.search(r"\bonly\s+(?:through|on|over|by|via|using|in)\b", r.bare(), re.IGNORECASE)
-        )
+        r.only = bool(_ONLY.search(r.bare()))
         r.ordinal = bool(_ORDINAL.search(r.bare()))
         r.not_used = self._left(r)
         return r
@@ -549,7 +755,7 @@ class Finder:
             x.strip()
             for _, _, name, ident in self.contacts
             for x in (name, ident)
-            if x and _long_enough(x)
+            if x and (_long_enough(x) or x.strip().isalpha())
         }
         found = [
             (s, e, n)
@@ -579,8 +785,9 @@ class Finder:
         text = r.bare()
         named = device_names.logged_names(self.conn)
         found = []
-        for did, label in self.conn.execute("SELECT id, label FROM devices ORDER BY id"):
-            for form in [*named.get(did, []), *([label] if label else [])]:
+        every = "SELECT id, label, model FROM devices ORDER BY id"
+        for did, label, model in self.conn.execute(every):
+            for form in [*named.get(did, []), *([label] if label else []), *_model_names(model)]:
                 bare = re.sub(r"^the\s+", "", form, flags=re.IGNORECASE)
                 found += [(s, e, did) for s, e in _spans_of(bare, text) if len(bare) > 2]
         for s, e, did in found:
@@ -631,10 +838,28 @@ class Finder:
             if not r.free(s, e):
                 continue
             r.names.add(name)
-            self._party(r, s, e, set(self.by_name.get(name, ())))
+            # an account under this name, or under another number or id of a contact saved with it
+            low = name.lower()
+            entries = {
+                self.entry[c]
+                for c, _, n, i in self.contacts
+                if low in ((n or "").strip().lower(), (i or "").strip().lower())
+            }
+            theirs = set(self.by_name.get(name, ())) | self.by_folded.get(low, set())
+            for c, _, _, i in self.contacts:
+                if i and self.entry[c] in entries:
+                    theirs |= self.by_folded.get(i.strip().lower(), set())
+                    theirs |= self.by_number.get(_ten(i) or "", set())
+            self._party(r, s, e, theirs, by_name=True)
 
     def _party(
-        self, r: _Reading, s: int, e: int, ids: set[str], phones: set[str] | None = None
+        self,
+        r: _Reading,
+        s: int,
+        e: int,
+        ids: set[str],
+        phones: set[str] | None = None,
+        by_name: bool = False,
     ) -> None:
         """One party as the claim writes it. A number the claim gives beside a person who holds
         it ("SUBJECT-2's number, (919) ...") is that party written twice, not two."""
@@ -645,6 +870,7 @@ class Finder:
         phones = (phones or set()) | {
             d for a in ids if (d := self.data.accounts[a].device_id) is not None
         }
+        r.mentions.append((s, e, r.text[s:e], set(ids), set(phones), by_name))
         for n, (written, theirs, owned) in enumerate(r.parties):
             if (ids & theirs) or (phones and phones & owned) or written == r.text[s:e]:
                 words = written if r.text[s:e] in written else f"{written} / {r.text[s:e]}"
@@ -656,33 +882,18 @@ class Finder:
         text = r.text
         para = whole_text(self.conn, claim.paragraph_id) or text
         years = {int(y) for y in re.findall(r"\b(20\d\d)\b", para)}
-        for st in stated.read_paragraph(claim.paragraph_id, 0, 0, None, text, years):
-            if not st.compared or not r.free(st.start_i, st.end_i):
-                continue
-            if st.kind == "open" and (beside := _OFFSET.search(text[: st.start_i])):
-                if (span := _days_beside(beside, st)) is not None:
-                    at = beside.start()
-                    r.spans.append((*span, st.zone, " ".join(text[at : st.end_i].split())))
-                    r.used.append((at, st.end_i))
-                continue  # "an hour after X", "weeks before X": not read, so it is named
-            lead = _CLOCK_LEAD.search(text[: st.start_i]) if st.kind == "moment" else None
-            r.used.append((lead.start() if lead else st.start_i, st.end_i))
-            words = " ".join(text[slice(*r.used[-1])].split())
-            most = timedelta(minutes=2 * stated.ABOUT_MINUTES if st.approx else 0)
-            if (
-                st.kind == "moment"
-                and st.start
-                and st.end
-                and st.end - st.start > most + timedelta(minutes=1)
-            ):
-                r.ranges.append((st.start, st.end, st.zone, words))
-            elif st.kind == "moment" and st.start is not None:
-                mid = st.start + (st.end - st.start) / 2 if st.end else st.start
-                r.moments.append((mid, st.zone, words))
-            else:
-                r.spans.append((st.start, st.end, st.zone, st.text))
+        if years:
+            self._stated(r, claim, years)
+        else:  # no year anywhere: that day in each year the records cover, and the panel says so
+            before, after = list(r.used), []
+            for year in self.rows.years:
+                r.used = list(before)
+                self._stated(r, claim, {year})
+                after += r.used[len(before) :]
+            r.used = [*before, *dict.fromkeys(after)]
+            r.no_year = {x[-1] for x in (*r.spans, *r.moments, *r.ranges)}
         self._clocks(r)
-        if r.moments or r.spans or r.ranges:
+        if r.timed():
             return
         for run in _MONTH_RUN.finditer(r.bare()):  # "October and November 2022"
             months = re.findall(rf"({_MONTH})(?:\s+(20\d\d))?", run.group())
@@ -722,6 +933,75 @@ class Finder:
         r.spans.append((*span, None, " ".join(text[at : m.end()].split())))
         r.used.append((at, m.end()))
 
+    def _stated(self, r: _Reading, claim: Claim, years: set[int]) -> None:
+        """The dates and times core/timeline/stated.py reads in the claim, and days written day
+        first ("27 July 2024"), which it does not."""
+        text = r.text
+        last = None  # the date read just before, and where it is among r.spans
+        for st in stated.read_paragraph(claim.paragraph_id, 0, 0, None, text, years):
+            if not st.compared or not r.free(st.start_i, st.end_i):
+                continue
+            if _EVENT_BEFORE.search(text[: st.start_i]) or _EVENT_AFTER.match(text[st.end_i :]):
+                continue  # when something was to happen, not when a record was made
+            before, last = last, None
+            if (
+                before and st.kind == "day" and st.end
+            ):  # "from March 17, 2025, through March 19, 2025"
+                first, at = before
+                lead = re.search(r"\bbetween\s+$", text[: first.start_i], re.IGNORECASE)
+                join = r",?\s+and\s+" if lead else r",?\s+(?:through|to|until|till|thru)\s+"
+                if (lead or first.kind == "open") and re.fullmatch(
+                    join, text[first.end_i : st.start_i], re.IGNORECASE
+                ):
+                    s = lead.start() if lead else first.start_i
+                    words = " ".join(text[s : st.end_i].split())
+                    r.spans[at] = (first.start, st.end, st.zone, words)
+                    r.used.append((s, st.end_i))
+                    continue
+            if st.kind == "open" and (beside := _OFFSET.search(text[: st.start_i])):
+                if (span := _days_beside(beside, st)) is not None:
+                    at = beside.start()
+                    r.spans.append((*span, st.zone, " ".join(text[at : st.end_i].split())))
+                    r.used.append((at, st.end_i))
+                continue  # "an hour after X", "weeks before X": not read, so it is named
+            lead = _CLOCK_LEAD.search(text[: st.start_i]) if st.kind == "moment" else None
+            week = _WEEK_OF.search(text[: st.start_i]) if st.kind != "open" else None
+            if week and st.start:  # "during the week of November 14"
+                day = datetime.combine(st.start.date(), time(0, 0))
+                words = " ".join(text[week.start() : st.end_i].split())
+                r.spans.append((day, day + timedelta(days=7), None, words))
+                r.used.append((week.start(), st.end_i))
+                continue
+            r.used.append((lead.start() if lead else st.start_i, st.end_i))
+            words = " ".join(text[slice(*r.used[-1])].split())
+            most = timedelta(minutes=2 * stated.ABOUT_MINUTES if st.approx else 0)
+            if (
+                st.kind == "moment"
+                and st.start
+                and st.end
+                and st.end - st.start > most + timedelta(minutes=1)
+            ):
+                r.ranges.append((st.start, st.end, st.zone, words))
+            elif st.kind == "moment" and st.start is not None:
+                mid = st.start + (st.end - st.start) / 2 if st.end else st.start
+                moments, more = _either_half(text, st.start_i, st.end_i, mid)
+                if more:  # "around 2:31 in the afternoon"
+                    r.used[-1] = (r.used[-1][0], st.end_i + more)
+                    words = " ".join(text[slice(*r.used[-1])].split())
+                r.moments += [(at, st.zone, words) for at in moments]
+            else:
+                r.spans.append((st.start, st.end, st.zone, st.text))
+                last = (st, len(r.spans) - 1)
+        for m in _DAY_FIRST.finditer(r.bare()):
+            year = int(m["year"]) if m["year"] else next(iter(years)) if len(years) == 1 else None
+            try:
+                day = datetime(year or 0, stated.MONTHS[m["month"].lower()], int(m["day"]))
+            except ValueError:
+                continue
+            words = " ".join(text[m.start() : m.end()].split())
+            r.spans.append((day, day + timedelta(days=1), None, words))
+            r.used.append(m.span())
+
     def _clocks(self, r: _Reading) -> None:
         """Times of day written apart from the claim's one date ("On April 30, 2023, between
         4:06 and 4:57 p.m."), read on that date. With two dates, or none, they are left."""
@@ -733,15 +1013,26 @@ class Finder:
         day = days.pop()
         zones = {z for _, z, _ in r.moments if z}
         for s, e, at, end_at, zone in stated.clock_times(r.text):
-            if not r.free(s, e):
-                continue
+            before = [
+                x for _, x in r.used if x <= s and re.search(r"\d", r.text[max(0, x - 9) : x])
+            ]
+            if (
+                not r.free(s, e)
+                or _OTHER_EVENT.search(r.text[max(before, default=0) : s])
+                or _EVENT_BEFORE.search(r.text[:s])
+                or _EVENT_AFTER.match(r.text[e:])
+            ):
+                continue  # "the following night, at", "to meet him Thursday at 8 p.m."
             lead = _CLOCK_LEAD.search(r.text[:s])
             s = lead.start() if lead else s
             zone = zone or (next(iter(zones)) if len(zones) == 1 else None)
             start = datetime.combine(day, at)
             words = " ".join(r.text[s:e].split())
             if end_at is None:
-                r.moments.append((start + timedelta(seconds=30), zone, words))
+                moments, more = _either_half(r.text, s, e, start + timedelta(seconds=30))
+                e += more
+                words = " ".join(r.text[s:e].split())
+                r.moments += [(at, zone, words) for at in moments]
             else:
                 end = datetime.combine(day, end_at) + timedelta(minutes=1)
                 end += timedelta(days=1) if end <= start else timedelta(0)
@@ -761,16 +1052,20 @@ class Finder:
                     rf"(?<![\w.\-@])(?:{forms})(?![\w\-@]|\.\w)", 0 if plain else re.IGNORECASE
                 )
                 for m in rx.finditer(r.bare()):
-                    r.apps.setdefault(app, r.text[m.start() : m.end()])
+                    if not _where(r.text, m.start(), m.end()):
+                        continue
+                    r.apps.setdefault(app, []).append(r.text[m.start() : m.end()])
                     if re.search(r"message|sms|mms", m.group(), re.IGNORECASE):
                         r.kinds.add("message")
                         r.kind_words.append("message")
                     r.used.append(m.span())
         for m in _APP_WORD.finditer(r.bare()):
+            if not _where(r.text, m.start(), m.end()):
+                continue
             word = r.text[m.start() : m.end()]
             wider = [a for a in self.apps if word.lower() in a.lower() or a.lower() in word.lower()]
             for app in wider:  # "Facebook" where the case holds "Facebook Messenger"
-                r.apps.setdefault(app, word)
+                r.apps.setdefault(app, []).append(word)
             if not wider:
                 r.no_apps.append(word)
             r.used.append(m.span())
@@ -812,7 +1107,8 @@ class Finder:
             if len(w) > 2 and w not in _PLAIN and w not in _WHEN and not w.isdigit()
         }
         quotes = [_words(x) for x in r.quotes]
-        fit = self._fits(r, quotes, lex, sources) if self._specific(r) else {}
+        may = self._allowed(r, quotes, sources)
+        fit = self._fits(r, quotes, lex, sources, may) if self._specific(r) else {}
         micros, ids = self.rows.micros, self.rows.ids
 
         def best(found: Iterable[int]) -> list[_Item]:
@@ -831,47 +1127,53 @@ class Finder:
         if not ranked and r.apps:
             fine = {x for x, i in enumerate(self.protos) if i.app in r.apps and self._kind(r, i)}
             ranked = best(n for n in fit if side[n] in fine)
-        kept = self._kept_places(r, sources)
+        kept = self._kept_places(r, sources, may)
         if r.no_number and not (r.quotes or r.moments or r.spans or r.ranges or r.files):
             ranked = kept = []  # the claim's other names alone would only bring up other people
         shown, copies = _once(ranked, SHOWN - len(contacts))
-        extra = [i for i in kept if all(not _same_item(i, s) for s in shown)]
+        sides = r.sides()
+        if ranked:
+            kept = [*self._uncovered(r, sides, shown, fit), *kept]
+        extra = [i for i in _once(kept, SHOWN)[0] if all(not _same_item(i, s) for s in shown)]
         room = SHOWN - len(contacts)
         shown = [*shown[: max(room - len(extra), 0)], *extra][:room]
-        if not shown and not contacts:
+        if not (shown or contacts or r.kinds or r.apps or r.no_apps or r.timed()):
             contacts = self._contacts(r, sources, any_kind=True)
         shown.sort(key=lambda i: (i.ts is None, i.ts, i.id))
+        times = dict.fromkeys(t[-1] for t in (*r.spans, *r.moments, *r.ranges))
+        years = " or ".join(str(y) for y in self.rows.years)
         looked = [
-            ("Phone", tuple(dict.fromkeys(r.devices.values()))),
-            (
-                "Party",
-                tuple(
-                    f"{p}{self._no_app_account(r, p, ids)}"
-                    if ids or phones
-                    else f"{p} (a saved contact; no account in this case)"
-                    if any(n in p.split(" / ") for n in r.names)
-                    else f"{p} (tied to no account in this case)"
-                    for p, ids, phones in r.parties
-                ),
-            ),
+            ("Phone", [Term((w,)) for w in dict.fromkeys(r.devices.values())]),
+            ("Party", [Term(p, self._tied(r, p, ids, phones)) for p, ids, phones in sides]),
             (
                 "App",
-                (
-                    *dict.fromkeys(r.apps.values()),
+                [
+                    *(Term((w,)) for ws in r.apps.values() for w in ws),
                     *(
-                        f"{a} (no message or call in this case is filed under this app)"
-                        for a in dict.fromkeys(r.no_apps)
+                        Term((a,), "no message or call in this case is filed under this app")
+                        for a in r.no_apps
                     ),
-                ),
+                ],
             ),
-            ("Time", tuple(dict.fromkeys(t[-1] for t in (*r.spans, *r.moments, *r.ranges)))),
-            ("Words", tuple(r.quotes)),
-            ("File", tuple(dict.fromkeys(r.files))),
-            ("Direction", (r.direction,) if r.direction else ()),
-            ("Kind of record", tuple(dict.fromkeys(r.kind_words))),
+            (
+                "Time",
+                [
+                    Term((w,), f"no year in the claim; looked in {years}" if w in r.no_year else "")
+                    for w in times
+                ],
+            ),
+            ("Words", [Term((w,)) for w in r.quotes]),
+            ("File", [Term((w,)) for w in r.files]),
+            ("Direction", [Term((r.direction,))] if r.direction else []),
+            ("Kind of record", [Term(own=w) for w in r.kind_words]),
         ]
+        on_record = any(1.0 in self._quoted(x, sources).values() for x in quotes)
+        why = (
+            *(self._why_contact(r, c) for c in contacts),
+            *(self._why(r, sides, quotes, lex, i) for i in shown),
+        )
         return Shown(
-            tuple((k, v) for k, v in looked if v),
+            tuple((k, tuple(dict.fromkeys(v))) for k, v in looked if v),
             tuple(r.not_used),
             (*contacts, *(i.id for i in shown)),
             copies,
@@ -883,12 +1185,386 @@ class Finder:
                 for x, words in zip(r.quotes, quotes, strict=True)
                 if len(words) > 1 and 1.0 not in self._quoted(words, sources).values()
             ),
+            self._shared_names(r, shown, contacts),
+            tuple(dict.fromkeys(r.no_apps)),
+            why,
+            self._unmet(r, sides, why, on_record) if shown else (),
+            self._doubles(shown),
         )
 
+    def _uncovered(
+        self,
+        r: _Reading,
+        sides: list[tuple[tuple[str, ...], set[str], set[str]]],
+        shown: list[_Item],
+        fit: dict[int, float],
+    ) -> list[_Item]:
+        """The best record for each day, party or direction the claim names that none of the
+        records chosen has, where one that may be shown does: "missed on March 3 ... until March
+        16" needs both. Two at most, so that the best fits keep their places."""
+        side, micros, protos = self.rows.side, self.rows.micros, self.protos
+        days = self._days(r) or {}
+        out: list[_Item] = []
+
+        def best(has: Callable[[_Item, int | None], bool]) -> None:
+            if len(out) == 2 or any(
+                has(i, None if i.ts is None else (i.ts - _EPOCH) // _MICRO) for i in [*shown, *out]
+            ):
+                return
+            found = (n for n in fit if has(protos[side[n]], micros[n]))
+            if (
+                n := max(found, key=lambda n: (fit[n], self.rows.ids[n]), default=None)
+            ) is not None:
+                out.append(self._item(n))
+
+        for words in dict.fromkeys(x[-1] for x in (*r.spans, *r.moments, *r.ranges)):
+            best(
+                lambda i, at, words=words: (
+                    at is not None
+                    and any(a <= at < b for a, b, w in days.get(i.source_id, ()) if w == words)
+                )
+            )
+        if r.direction:
+            best(lambda i, _: i.direction == r.direction)
+        for _, ids, phones in sides:
+            if ids and not phones:
+                best(lambda i, _, ids=ids: bool(ids & i.accounts))
+        return out
+
+    def _unmet(
+        self,
+        r: _Reading,
+        sides: list[tuple[tuple[str, ...], set[str], set[str]]],
+        why: tuple[Why, ...],
+        quoted: bool,
+    ) -> tuple[Term, ...]:
+        """What was looked for that no record shown has: a day, a time, a party with an account,
+        an app the case holds, a direction, a kind, or quoted words some message holds."""
+        met = {t for w in why for t in w.found}
+        met |= {Term(t.cited) for t in met if t.own and t.own != ANOTHER_TIME}
+        asked = [
+            *(Term((w,)) for w in r.devices.values()),
+            *(Term(p) for p, ids, phones in sides if ids or phones),
+            *(Term((ws[0],)) for ws in r.apps.values()),
+            *(Term((x[-1],)) for x in (*r.spans, *r.moments, *r.ranges)),
+            *([Term((r.direction,))] if r.direction else []),
+            *(Term(own=k) for k in dict.fromkeys(r.kind_words) if k in _ROW_KINDS),
+            *([Term(own="the quoted words")] if quoted else []),
+        ]
+        return tuple(t for t in dict.fromkeys(asked) if t not in met)
+
+    def _doubles(self, shown: list[_Item]) -> tuple[tuple[str, str], ...]:
+        """Pairs of calls shown that may be one call its phone stored twice: the same app and
+        direction, and one starting before the other ended, or as it ended with the same length."""
+        ids = [i.id for i in shown if i.kind == "call"]
+        lengths = {
+            c: d
+            for c in ids
+            for (d,) in self.conn.execute("SELECT duration_s FROM calls WHERE id = ?", (c,))
+        }
+        calls = sorted((i for i in shown if lengths.get(i.id) and i.ts), key=lambda i: (i.ts, i.id))
+        return tuple(
+            (a.id, b.id)
+            for n, a in enumerate(calls)
+            for b in calls[n + 1 :]
+            if a.source_id == b.source_id
+            and a.app == b.app
+            and a.direction == b.direction
+            and (gap := (b.ts - a.ts).total_seconds()) <= lengths[a.id] + 2
+            and (abs(lengths[a.id] - lengths[b.id]) <= 2 or gap < lengths[a.id] - 5)
+        )
+
+    def _allowed(self, r: _Reading, quotes: list[list[str]], sources: set[str]) -> set[int]:
+        """The rows that may be shown at all, before how close they are is worked out.
+
+        A row that holds the quoted words word for word always may. Any other must be with
+        everyone the claim names that an account is tied to, and may lack one thing at most: the
+        stated day, the claim's app, or its kind of record. Rows off the stated day come in only
+        when none on it has everything else, and only within a month of it. Where the case holds
+        the claim's app, other apps come in only when the claim limits itself to that app ("only
+        through WhatsApp"), as what would answer it."""
+        rows = self.rows
+        whole: set[int] = set()
+        for quote in quotes:
+            held = {n for n, f in self._quoted(quote, sources).items() if f == 1.0}
+            if len(quote) > 1 or (len(quote[0]) > 5 and len(held) <= RARE if quote else False):
+                whole |= held
+        known = [(ids, phones) for _, ids, phones in r.sides() if ids or phones]
+        used: dict[str, set[str]] = defaultdict(set)  # app -> accounts with a record there
+        for i in self.protos:
+            if i.source_id in sources:
+                used[i.app] |= i.accounts
+
+        def with_(i: _Item) -> tuple[int, int]:
+            """How many of the claim's people a side is with, and how many it could be with: one
+            with no record on the claim's app cannot be asked of that app's own records."""
+            here = self._here(i.source_id)
+            ask = [
+                (ids, phones)
+                for ids, phones in known
+                if i.app not in r.apps or phones & here or ids & used[i.app]
+            ]
+            return sum(1 for ids, phones in ask if ids & i.accounts or phones & here), len(ask)
+
+        sides = [with_(i) if i.source_id in sources else None for i in self.protos]
+        # three names or more ("calls from NADIA, and to ROCCO and HAL"), or two that a named phone
+        # wrote to apart: no record has them all, so one with any but the phone's own owner will do
+        together = any(x and x[0] == len(known) for x in sides)
+        apart = len(known) > 2 or (len(known) == 2 and bool(r.devices) and not together)
+        near, reach = self._near(r), self._reach(r)
+        lacks: list[int | None] = []  # for each side: how many it lacks, None when it may not show
+        for i, x in zip(self.protos, sides, strict=True):
+            other_app = bool(r.apps) and i.app not in r.apps
+            need = 0 if x is None else x[1]
+            if x is not None and apart and self._others(r, i):
+                need = 1
+            if x is None or x[0] < need or (other_app and not r.only):
+                lacks.append(None)
+                continue
+            n = int(other_app or (bool(r.no_apps) and not r.apps)) + int(not self._kind(r, i))
+            lacks.append(n if n < 2 else None)
+        days = self._days(r)
+        ends = [days.get(i.source_id, []) if days else [] for i in self.protos]
+        beside: dict[str, list[int]] = defaultdict(list)  # where the quoted words are, by source
+        for n in whole:
+            if (at := rows.micros[n]) is not None:
+                beside[self.protos[rows.side[n]].source_id].append(at)
+        close = [beside.get(i.source_id, []) for i in self.protos]
+        # at the very time the claim states, with one of its people and someone it does not name:
+        # what an examiner needs when the claim has the wrong person
+        partly = {
+            n
+            for n, (i, x) in enumerate(zip(self.protos, sides, strict=True))
+            if r.moments and x and x[0] and self._kind(r, i) and (not r.apps or i.app in r.apps)
+        }
+        at_time: set[int] = set()
+        right: set[int] = set()
+        off: set[int] = set()
+        on_day = False  # whether a row on the stated day lacks nothing else
+        for n, (s, at) in enumerate(zip(rows.side, rows.micros, strict=True)):
+            if (lack := lacks[s]) is None:
+                if s in partly and at is not None:
+                    source_id = self.protos[s].source_id
+                    if reach[source_id][0] <= at <= reach[source_id][1]:
+                        if min(near(source_id, at)) < A_STEP:
+                            at_time.add(n)
+                continue
+            if days is None and not whole:
+                right.add(n)
+            elif at is None:
+                continue
+            elif any(a <= at < b for a, b, _ in ends[s]):
+                right.add(n)
+                on_day = on_day or not lack
+            elif lack:
+                continue
+            elif whole:  # the quoted words are on record: only what was said around them
+                if any(abs(at - x) < HALF_DAY for x in close[s]):
+                    right.add(n)
+            elif any(a - OFF_DAY <= at < b + OFF_DAY for a, b, _ in ends[s]):
+                off.add(n)
+        return whole | at_time | right | (set() if on_day else off)
+
+    def _here(self, source_id: str) -> set[str]:
+        info = self.data.sources.get(source_id)
+        return set(info.device_ids) if info else set()
+
+    def _days(self, r: _Reading) -> dict[str, list[tuple[int, int, str]]] | None:
+        """The times the claim states, on each source: the day of a stated moment (and an hour
+        either side of the moment, past midnight), or a stated span, each with its words. None
+        when the claim states no time."""
+        if not r.timed():
+            return None
+        ends: dict[str, list[tuple[int, int, str]]] = {}
+        for sid in {x.source_id for x in self.rows.sides}:
+
+            def at(wall: datetime, zone: str | None, sid: str = sid) -> int:
+                return (self._at(wall, zone, sid) - _EPOCH) // _MICRO
+
+            ends[sid] = [
+                (at(a, z) if a else -_LAST, at(b, z) if b else _LAST, words)
+                for a, b, z, words in (*r.spans, *r.ranges)
+            ]
+            for m, z, words in r.moments:
+                day = datetime.combine(m.date(), time(0, 0))
+                a, b = at(day, z), at(day + timedelta(days=1), z)
+                ends[sid].append((min(a, at(m, z) - HOUR), max(b, at(m, z) + HOUR), words))
+        return ends
+
+    def _why_contact(self, r: _Reading, contact_id: str) -> Why:
+        source_id, name, ident = next(row[1:] for row in self.contacts if row[0] == contact_id)
+        number = _ten(ident)
+        its = self.by_folded.get((ident or "").strip().lower(), set())
+        its = its | (self.by_number[number] if number else set())
+        here = self._here(source_id)
+        same, owner = [], []
+        for w, ids, phones in r.sides():
+            if {name, ident} & set(w) or (number and number in map(_ten, w)) or its & ids:
+                same.append(Term(w))
+            elif phones & here:
+                owner.append(Term(w, "this phone's owner"))
+        return Why(
+            (
+                *(Term((w,)) for d, w in r.devices.items() if d in here),
+                *(same or [Term((name or ident,))]),
+                *owner,
+                *([Term(own="contact")] if "contact" in r.kinds else []),
+            ),
+            not_under=tuple(
+                dict.fromkeys(
+                    Term((w,), "a contact is shown whatever app it is from")
+                    for ws in r.apps.values()
+                    for w in ws
+                )
+            ),
+        )
+
+    def _why(
+        self,
+        r: _Reading,
+        sides: list[tuple[tuple[str, ...], set[str], set[str]]],
+        quotes: list[list[str]],
+        lex: set[str],
+        item: _Item,
+    ) -> Why:
+        here = self._here(item.source_id)
+        found = [Term((w,)) for d, w in r.devices.items() if d in here]
+        not_with, not_under, not_a = [], [], []
+        for words, ids, phones in sides:
+            if ids & item.accounts:
+                found.append(Term(words))
+            elif phones & here:  # the phone is theirs; which of their numbers it used is not said
+                number = any(_ten(w) for w in words)
+                found.append(Term(words, BY_OWNER if number else "this phone's owner"))
+            elif ids or phones:
+                called = {
+                    tuple(_words(n)[: len(_words(w))])
+                    for w in words
+                    for a in item.accounts
+                    if a in self.data.accounts
+                    for n in self._called(a, item.source_id)[1]
+                }
+                by_name = any(_words(w) and tuple(_words(w)) in called for w in words)
+                (found if by_name else not_with).append(
+                    Term(words, "by name only" if by_name else "")
+                )
+        on, not_on = self._when(r, item)
+        found += on
+        if item.app in r.apps:
+            found += [Term((w,)) for w in r.apps[item.app]]
+        else:
+            named = [*(w for ws in r.apps.values() for w in ws), *r.no_apps]
+            not_under += [Term((w,)) for w in named]
+        fits = [_quote_fit(quote, item.words) for quote in quotes]
+        not_held = []
+        if 1.0 in fits:
+            found.append(Term(own="the quoted words"))
+        elif quotes:
+            not_held.append(Term(own="the quoted words"))
+            if any(f >= QUOTE_FIT and len(x) >= 2 for f, x in zip(fits, quotes, strict=True)):
+                found.append(Term(own="some of the quoted words"))
+        lacks = [
+            c
+            for c in sorted(r.contents)
+            if not ("http" in item.text.lower() if c == "link" else _holds(item.files, c))
+        ]
+        not_held += [Term(own=c) for c in lacks]
+        names = {name.lower() for _, name in item.files}
+        found += [Term((f,)) for f in r.files if f.lower() in names]
+        found += [
+            Term(own=c)
+            for c in sorted(r.contents)
+            if ("http" in item.text.lower() if c == "link" else _holds(item.files, c))
+        ]
+        kinds = {k for k in r.kind_words if k in _ROW_KINDS}
+        if item.kind in kinds:
+            found.append(Term(own=item.kind))
+        elif kinds:
+            not_a += [Term(own=k) for k in sorted(kinds)]
+        if r.direction:
+            same = {r.direction, "missed"} if r.direction == "incoming" else {r.direction}
+            (found if item.direction in same else not_a).append(Term((r.direction,)))
+        held = {*item.words, *(w for _, name in item.files for w in _words(name))}
+        written = {w: y for x in r.not_used for y in x.split() for w in _words(y)}
+        words = [written.get(w, w).strip(".,;:()") for w in sorted(lex & held)]
+        others = [
+            self._called(a, item.source_id)
+            for a in sorted(item.accounts)
+            if a in self.data.accounts and self.data.accounts[a].device_id not in here
+        ]
+        return Why(
+            *(
+                tuple(dict.fromkeys(x))
+                for x in (found, words, not_with, not_on, not_under, not_a, not_held, others)
+            )
+        )
+
+    def _when(self, r: _Reading, item: _Item) -> tuple[list[Term], list[Term]]:
+        """The stated days and times one record is on, and else all of them. A record on the day
+        of a stated clock time but away from it says so: the day fits, the time does not."""
+        spans, clocks = [*r.spans, *r.ranges], r.moments
+        every = [Term((w,)) for w in dict.fromkeys(x[-1] for x in (*r.spans, *clocks, *r.ranges))]
+        if item.ts is None:
+            return [], every
+        us = (item.ts - _EPOCH) // _MICRO
+        days = [w for a, b, w in (self._days(r) or {}).get(item.source_id, ()) if a <= us < b]
+        near = {
+            w
+            for m, z, w in clocks
+            if any(
+                abs((self._at(m.replace(fold=f), z, item.source_id) - item.ts).total_seconds())
+                <= NEAR_IT
+                for f in (0, 1)  # an hour the clocks go back over happens twice
+            )
+        }
+        on = [w for w in days if w in near or any(w == x[-1] for x in spans)]
+        if on:
+            return [Term((w,)) for w in dict.fromkeys(on)], []
+        if days:
+            return [Term((days[0],), ANOTHER_TIME)], []
+        return [], every
+
+    def _called(self, account_id: str, source_id: str) -> tuple[str, tuple[str, ...]]:
+        """An account as its file names it, with the names its number is saved under there."""
+        acc = self.data.accounts[account_id]
+        ident, number = acc.identifier or "", _ten(acc.identifier)
+        saved = [
+            n
+            for _, sid, n, i in self.contacts
+            if n and sid == source_id and (i == ident or (number and _ten(i) == number))
+        ]
+        names = dict.fromkeys(x.strip() for x in (acc.display_name or "", *saved) if x.strip())
+        names.pop(ident, None)
+        return ident, tuple(names)
+
+    def _shared_names(
+        self, r: _Reading, shown: list[_Item], contacts: list[str]
+    ) -> tuple[tuple[str, tuple[tuple[str, str], ...]], ...]:
+        """Each name the claim writes that the case holds under more than one number or id, where
+        a record shown is with one of them. The claim may mean only one."""
+        accounts = self.data.accounts
+        seen = {_same_id(accounts[a].identifier) for i in shown for a in i.accounts}
+        seen |= {_same_id(i) for c, _, _, i in self.contacts if c in contacts}
+        every = [(a.display_name, a.identifier) for a in accounts.values()]
+        every += [(n, i) for _, _, n, i in self.contacts]
+        out = []
+        for written, *_ in r.sides():
+            if any(_ten(x) for x in written):
+                continue  # the claim gives the number: which one it means is settled
+            for part in written:
+                words, same = _words(part), {}
+                for name, ident in every:
+                    if words and name and ident and _words(name)[: len(words)] == words:
+                        same.setdefault(_same_id(ident), (name.strip(), ident))
+                if len(same) > 1 and seen & set(same):
+                    out.append((part, tuple(sorted(same.values()))))
+        return tuple(dict.fromkeys(out))
+
     def _namesakes(self, r: _Reading, shown: list[_Item]) -> tuple[tuple[str, str, str], ...]:
-        """Accounts in the records shown that carry a name of one of the claim's people and are
-        not tied to that person: (as the claim writes them, the account's name, its id). Two
-        contacts may both be "Dez"; the panel says so and never picks."""
+        """Accounts in the records shown whose name begins as a name of one of the claim's
+        people does ("Owen upstairs" for Owen Halloran) and which are not tied to that person:
+        (as the claim writes them, the account's name, its id). Two contacts may both be "Dez";
+        the panel says so and never picks."""
         out = []
         for written, forms, pid in r.people:
             theirs = self.data.account_ids(person_party(self.data, pid).keys)
@@ -897,22 +1573,25 @@ class Finder:
             for aid in sorted({a for i in shown for a in i.accounts} - theirs):
                 acc = self.data.accounts.get(aid)
                 name = (acc.display_name or "").strip() if acc else ""
-                if acc and name.lower() in forms and _ten(acc.identifier) not in numbers:
+                first = (_words(name) or [""])[0]
+                if acc and {first, name.lower()} & forms and _ten(acc.identifier) not in numbers:
                     out.append((written, name, acc.identifier or ""))
         return tuple(dict.fromkeys(out))
 
-    def _no_app_account(self, r: _Reading, written: str, ids: set[str]) -> str:
-        """Said beside a person who has accounts, but none on an app the claim names."""
-        if not any(p in written.split(" / ") for p, _, _ in r.people):
+    def _tied(self, r: _Reading, written: tuple[str, ...], ids: set[str], phones: set[str]) -> str:
+        """Said beside a party no account is tied to, or none on an app the claim names."""
+        if not (ids or phones):
+            if any(n in written for n in r.names):
+                return "a saved contact or group name; tied to no account in this case"
+            return "tied to no account in this case"
+        if not any(p in written for p, _, _ in r.people):
             return ""
         without = [
             word
-            for app, word in r.apps.items()
+            for app, (word, *_) in r.apps.items()
             if not any(self.data.accounts[a].app == app for a in ids)
         ]
-        return (
-            f" (no {' or '.join(without)} account is tied to them in this case)" if without else ""
-        )
+        return f"no {' or '.join(without)} account is tied to them in this case" if without else ""
 
     def _owner(self, account_id: str) -> str | None:
         return self.owner_of.get(self.data.accounts[account_id].device_id or "")
@@ -953,8 +1632,7 @@ class Finder:
         return [n for n in among if (h := sides[side[n]]) or (h is None and timed(n))]
 
     def _on(self, r: _Reading, item: _Item) -> bool:
-        info = self.data.sources.get(item.source_id)
-        here = set(info.device_ids) if info else set()
+        here = self._here(item.source_id)
         return bool(here & (set(r.devices) | {d for _, _, phones in r.parties for d in phones}))
 
     def _specific(self, r: _Reading) -> bool:
@@ -978,14 +1656,12 @@ class Finder:
     def _hits(self, r: _Reading, item: _Item) -> int:
         """How many of the claim's parties a record names. The owner of the phone it is on is on
         every record of that phone."""
-        info = self.data.sources.get(item.source_id)
-        here = set(info.device_ids) if info else set()
+        here = self._here(item.source_id)
         return sum(1 for _, ids, phones in r.parties if ids & item.accounts or phones & here)
 
     def _others(self, r: _Reading, item: _Item) -> int:
         """The same, leaving out the owner of the phone the record is on."""
-        info = self.data.sources.get(item.source_id)
-        here = set(info.device_ids) if info else set()
+        here = self._here(item.source_id)
         return sum(1 for _, ids, phones in r.parties if not phones & here and ids & item.accounts)
 
     def _at(self, wall: datetime, zone: str | None, source_id: str) -> datetime:
@@ -995,7 +1671,11 @@ class Finder:
     def _near(self, r: _Reading) -> Callable[[str, int], list[float]]:
         """Seconds between a time on one source and each moment the claim states."""
         at = {
-            sid: [(self._at(m, z, sid) - _EPOCH) // _MICRO for m, z, _ in r.moments]
+            sid: [
+                (self._at(m.replace(fold=f), z, sid) - _EPOCH) // _MICRO
+                for m, z, _ in r.moments
+                for f in (0, 1)  # an hour the clocks go back over happens twice
+            ]
             for sid in {x.source_id for x in self.rows.sides}
         }
         return lambda source_id, us: [abs(us - m) / 10**6 for m in at[source_id]]
@@ -1062,7 +1742,7 @@ class Finder:
         return held, len(held)
 
     def _fits(
-        self, r: _Reading, quotes: list[list[str]], lex: set[str], sources: set[str]
+        self, r: _Reading, quotes: list[list[str]], lex: set[str], sources: set[str], may: set[int]
     ) -> dict[int, float]:
         """How close each row of these sources is to what the claim names, by row number.
 
@@ -1119,7 +1799,7 @@ class Finder:
         unnamed = not r.parties
         out: dict[int, float] = {}
         for n, (s, at) in enumerate(zip(rows.side, rows.micros, strict=True)):
-            if (fixed := sides[s]) is None:
+            if n not in may or (fixed := sides[s]) is None:
                 continue
             kind, others, who, stranger, rest = fixed
             source_id = sourced[s]
@@ -1131,7 +1811,7 @@ class Finder:
             if at is None:
                 pass
             elif r.moments and not reach[source_id][0] <= at <= reach[source_id][1]:
-                fit -= 1.0
+                fit += 2.0 if r.spans and not away(source_id, at) else -1.0
             elif r.moments:
                 off = near(source_id, at)
                 d = min(off)
@@ -1144,6 +1824,8 @@ class Finder:
                     fit -= 1.0
                 if others and d >= 600 and _step(off) is not None:
                     fit += 2.0
+                if d >= 3600 and r.spans and not away(source_id, at):
+                    fit += 2.0  # on another of the days the claim states
             elif r.ranges and within(source_id, at) == 0:
                 fit += 5
             elif r.spans or r.ranges:
@@ -1154,7 +1836,7 @@ class Finder:
                 fit -= 1.5
             fit += rest
             if n in rows.blank and n not in rows.files:
-                fit -= 0.5  # an app's own notice, stored as a message with no text
+                fit -= 2.0  # an app's own notice, stored as a message with no text
             if n in last:
                 fit += 1.2 * last[n]
             if n in shared:
@@ -1162,7 +1844,7 @@ class Finder:
             out[n] = fit
         return out
 
-    def _kept_places(self, r: _Reading, sources: set[str]) -> list[_Item]:
+    def _kept_places(self, r: _Reading, sources: set[str], may: set[int]) -> list[_Item]:
         """The records an examiner looks for when a claim is wrong, each given one place whatever
         else fits: the one at the stated time whoever it is with, the same party's off by whole
         hours or days, and, for a claim about the first or last, the ends of what is in range."""
@@ -1191,7 +1873,7 @@ class Finder:
         timed = [
             (n, s, at)
             for n, (s, at) in enumerate(zip(rows.side, rows.micros, strict=True))
-            if at is not None and s in right
+            if at is not None and s in right and n in may
         ]
         spanned = self._away(r.spans)
 
@@ -1236,14 +1918,20 @@ class Finder:
     def _contacts(self, r: _Reading, sources: set[str], any_kind: bool = False) -> list[str]:
         if not (any_kind or "contact" in r.kinds) or not r.names:
             return []
+        held: dict[tuple[str, str], set[str]] = defaultdict(set)  # entry -> the claim's names on it
+        numbers = {n for x in r.names if (n := _ten(x))}
+        for cid, sid, name, ident in self.contacts:
+            if sid in sources:
+                held[self.entry[cid]] |= {x for x in (name, ident) if x in r.names}
+                held[self.entry[cid]] |= {n for n in (_ten(ident),) if n in numbers}
         fits = []
         for cid, sid, name, ident in self.contacts:
             if sid in sources:
-                n = (ident in r.names) * 2 + (name in r.names)
-                if n:
-                    fits.append((-n, cid))
+                n = (ident in r.names or _ten(ident) in numbers) * 2 + (name in r.names)
+                if n:  # the entry that holds most of what the claim names, then its own rows
+                    fits.append((-len(held[self.entry[cid]]), -n, cid))
         most = SHOWN if r.kinds == {"contact"} else SHOWN - 2
-        return [cid for _, cid in sorted(fits)[:most]]
+        return [cid for *_, cid in sorted(fits)[:most]]
 
 
 def _step(off: list[float]) -> float | None:
@@ -1257,6 +1945,19 @@ def _step(off: list[float]) -> float | None:
         if abs(o - k * unit) < A_STEP
     ]
     return min(steps, default=None)
+
+
+def _model_names(model: str | None) -> list[str]:
+    """How a claim may write a phone's model: "iPhone 12 mini" for "Apple iPhone 12 mini (A2176)".
+    One with no number in it ("Motorola") could be any of several phones, so it is left out."""
+    whole = re.sub(r"\s*\([^)]*\)", "", model or "").strip()
+    forms = [whole, whole.partition(" ")[2]]
+    return [f for f in forms if len(f) > 4 and re.search(r"[A-Za-z].*\d", f)]
+
+
+def _same_id(ident: str | None) -> str:
+    """An id to compare by: its ten digits when it is a phone number."""
+    return _ten(ident) or (ident or "").strip().lower()
 
 
 def _holds(files: tuple[tuple[str, str], ...], content: str) -> bool:

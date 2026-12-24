@@ -53,7 +53,18 @@ def _claim(conn: sqlite3.Connection, text: str) -> Claim:
 
 def _find(finder: records_shown.Finder, text: str) -> tuple[records_shown.Shown, dict]:
     shown = finder.find(_claim(finder.conn, text))
-    return shown, dict(shown.looked_for)
+    return shown, {k: tuple(_said(t) for t in terms) for k, terms in shown.looked_for}
+
+
+def _said(t: records_shown.Term) -> str:
+    cited = " / ".join(t.cited)
+    return f"{cited} ({t.own})" if cited and t.own else cited or t.own
+
+
+def _why(shown: records_shown.Shown, record_id: str) -> dict[str, tuple[str, ...]]:
+    why = shown.why[shown.record_ids.index(record_id)]
+    terms = ("found", "not_with", "not_on", "not_under", "not_a", "not_held")
+    return {k: tuple(_said(t) for t in getattr(why, k)) for k in terms}
 
 
 def _bodies(conn: sqlite3.Connection, ids: tuple[str, ...]) -> list[str]:
@@ -155,7 +166,9 @@ def test_nobody_to_look_for_shows_no_record_and_says_why(conn, finder):
     text = "The affidavit relies on reports for two devices."
     shown, _ = _find(finder, text)
     assert not shown.record_ids and not shown.searched
-    assert "so no record is shown" in _page(conn, text)
+    page = _page(conn, text)
+    assert "could not pick out records for this claim, so none is shown" in page
+    assert "says nothing about whether the claim is right" in page
 
 
 def test_nothing_near_says_what_was_searched_and_never_that_it_did_not_happen(conn, finder):
@@ -164,7 +177,7 @@ def test_nothing_near_says_what_was_searched_and_never_that_it_did_not_happen(co
     assert not shown.record_ids
     assert looked["Party"][-1] == "(303) 555-0199 (tied to no account in this case)"
     page = _page(conn, text)
-    assert "found nothing close enough to show" in page
+    assert "No record there fits enough of what this search looked for to be shown" in page
     assert "This does not mean it did not happen" in page
     assert "item1.xlsx" in page
 
@@ -189,6 +202,210 @@ def test_a_saved_name_shared_with_the_claims_person_is_pointed_out_and_never_joi
     assert account not in {a for _, ids, _ in r.parties for a in ids}
     ((who, name, _),) = {n for n in f._namesakes(r, [other]) if n[0] == written}
     assert (who, name) == (written, sorted(forms)[0])
+
+
+# ---------------------------------------------------------------- which records, and why
+
+
+def _whys(shown: records_shown.Shown) -> list[dict[str, tuple[str, ...]]]:
+    return [_why(shown, i) for i in shown.record_ids]
+
+
+def test_two_names_a_claim_tells_apart_are_two_parties(finder):
+    text = '"Dan P" is 212-555-0111, whereas "Marcus R" is 212-555-0122, REYES\'s number.'
+    _, looked = _find(finder, text)
+    assert looked["Party"] == ("Dan P / 212-555-0111", "Marcus R / 212-555-0122 / REYES")
+    # a confirmed link ties PETROV to that number, and still the claim's two parties stay two
+    _, looked = _find(finder, "PETROV is not the person who used 212-555-0111.")
+    assert looked["Party"] == ("PETROV", "212-555-0111")
+
+
+def test_every_record_says_why_it_is_there_and_who_is_on_it(conn, finder):
+    text = 'PETROV sent REYES a WhatsApp message on March 20, 2026: "dont text me about it".'
+    shown, _ = _find(finder, text)
+    assert len(shown.why) == len(shown.record_ids) > 0
+    quoted = [w for w in _whys(shown) if "the quoted words" in w["found"]]
+    # the words were sent the day before, by text: the record is shown, with both said beside it
+    assert quoted and all(w["not_on"] == ("March 20, 2026",) for w in quoted)
+    assert all(w["not_under"] == ("WhatsApp",) for w in quoted)
+    page = re.sub(r"\s+", " ", _page(conn, text))
+    assert "Found by:" in page and "Not on: March 20, 2026" in page
+    assert re.search(r"With \+12125550122 \( ?Marc Garage", page)
+
+
+def test_another_day_is_shown_only_when_the_stated_day_has_nothing_that_fits(finder):
+    on, _ = _find(finder, "PETROV called REYES on March 9, 2026.")
+    assert on.record_ids and not any(w["not_on"] for w in _whys(on))
+    off, _ = _find(finder, "PETROV called REYES on March 14, 2026.")
+    calls = [w for w in _whys(off) if "call" in w["found"]]
+    assert calls and all(w["not_on"] == ("March 14, 2026",) for w in calls)
+    far, _ = _find(finder, "PETROV called REYES on March 14, 2025.")
+    assert not far.record_ids  # a year away is no help
+
+
+def test_a_record_with_only_one_of_two_people_is_not_shown(finder):
+    shown, _ = _find(finder, "PETROV texted REYES on March 21, 2026.")
+    assert shown.record_ids and not any(w["not_with"] for w in _whys(shown))
+
+
+def test_at_the_very_time_stated_someone_else_is_shown_and_named(finder):
+    # PETROV called Ilya at that minute, not REYES
+    shown, _ = _find(finder, "At 7:17 p.m. on March 8, 2026, PETROV called REYES.")
+    why = _why(shown, "call:item1:Call Log!8")
+    assert why["not_with"] == ("REYES",) and why["found"][-1] == "call"
+
+
+def test_only_the_claims_app_unless_the_claim_says_only(finder):
+    apps = {n: finder.protos[finder.rows.side[k]].app for k, n in enumerate(finder.rows.ids)}
+    some, _ = _find(finder, "PETROV and REYES talked on Telegram in March 2026.")
+    assert {apps[i] for i in some.record_ids} == {"Telegram"}
+    only, _ = _find(finder, "PETROV and REYES communicated only through Telegram in March 2026.")
+    assert {apps[i] for i in only.record_ids} > {"Telegram"}
+
+
+def test_an_app_a_record_is_about_is_not_where_it_is(finder):
+    _, looked = _find(finder, "PETROV was sent verification codes for Telegram and Signal.")
+    assert "App" not in looked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PETROV called it off on March 9, 2026.",
+        "On March 9, 2026, someone calling himself Dan wrote to REYES.",
+        "PETROV bought a video card on March 9, 2026.",
+        "The records document that PETROV knew REYES.",
+        "PETROV found no option to place a call on March 9, 2026.",
+        "PETROV said REYES should not call his number.",
+    ],
+)
+def test_an_everyday_word_is_not_a_kind_of_record(finder, text):
+    shown, looked = _find(finder, text)
+    kinds = set(looked.get("Kind of record", ()))
+    assert not kinds & {"call", "video", "file"}, kinds
+    assert shown.not_used
+
+
+def test_a_clock_time_the_record_is_not_near_is_never_what_found_it(finder):
+    shown, _ = _find(finder, "PETROV called REYES at 9:00 a.m. on March 9, 2026.")
+    said = "at 9:00 a.m. on March 9, 2026 (that day, at another time)"
+    assert shown.record_ids and all(said in w["found"] for w in _whys(shown))
+    assert [_said(t) for t in shown.unmet] == ["at 9:00 a.m. on March 9, 2026"]
+
+
+def test_a_time_that_belongs_to_something_else_is_left_and_named(finder):
+    text = "On March 9, 2026 PETROV told REYES to meet him that Thursday at 8 p.m."
+    shown, looked = _find(finder, text)
+    assert looked["Time"] == ("March 9, 2026",)
+    assert any("8 p.m" in run for run in shown.not_used)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PETROV texted REYES about a 6:00 PM pickup.",
+        "The meeting PETROV and REYES arranged was set for 6 p.m. on March 20, 2026.",
+        "PETROV gave REYES a release date of June 15th.",
+    ],
+)
+def test_when_something_was_to_happen_is_not_when_a_record_was_made(finder, text):
+    shown, looked = _find(finder, text)
+    assert "Time" not in looked
+    assert any(re.search(r"6:00|6 p\.m|June", run) for run in shown.not_used), shown.not_used
+
+
+def test_a_clock_time_with_no_am_or_pm_is_looked_for_in_both_halves(finder):
+    for said in ("7:17", "7:17 in the evening"):
+        shown, _ = _find(finder, f"On March 8, 2026, around {said}, PETROV called Ilya.")
+        why = _why(shown, "call:item1:Call Log!8")
+        assert not shown.unmet and any(said in t and "another" not in t for t in why["found"])
+    shown, _ = _find(finder, "On March 8, 2026, around 7:17 in the morning, PETROV called Ilya.")
+    assert any("7:17 in the morning" in _said(t) for t in shown.unmet)
+
+
+def test_a_contact_says_whose_phone_it_is_on_and_that_its_app_was_not_checked(finder):
+    text = 'In his WhatsApp contacts PETROV saved 212-555-0122 as "Marc Garage".'
+    shown, _ = _find(finder, text)
+    contacts = [w for w in _whys(shown) if "contact" in w["found"]]
+    assert contacts
+    for why in contacts:
+        assert "PETROV (this phone's owner)" in why["found"]
+        assert why["not_under"] == ("WhatsApp (a contact is shown whatever app it is from)",)
+
+
+def test_a_day_with_no_year_says_which_year_was_searched(finder):
+    claim = _claim(finder.conn, "PETROV called REYES on March 9.")
+    shown = finder.find(claim.model_copy(update={"paragraph_id": "none"}))
+    (time,) = dict(shown.looked_for)["Time"]
+    assert (time.cited, time.own) == (("March 9",), "no year in the claim; looked in 2026")
+    assert shown.record_ids
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "from Monday, March 9, 2026, through Wednesday, March 11, 2026",
+        "between March 9, 2026, and March 11, 2026",
+        "week of March 9, 2026",
+        "9 Mar 2026",
+    ],
+)
+def test_a_range_is_one_time_and_a_day_may_come_first(finder, words):
+    _, looked = _find(finder, f"PETROV texted REYES {words}.")
+    assert looked["Time"] == (words,)
+
+
+def test_each_word_the_claim_uses_for_an_app_is_shown(finder):
+    r = finder.read(_claim(finder.conn, "PETROV sent REYES text messages (SMS) by SMS/MMS."))
+    r.apps = {"Native Messages": ["SMS", "MMS"]}
+    assert [w for ws in r.apps.values() for w in ws] == ["SMS", "MMS"]
+
+
+def test_a_name_two_numbers_share_is_said(conn):
+    copy = sqlite3.connect(":memory:")
+    conn.backup(copy)
+    copy.execute("UPDATE contacts SET name = 'Ilya work' WHERE name = 'Jake gym'")
+    text = 'On March 8, 2026 PETROV called "Ilya".'
+    shown, _ = _find(records_shown.Finder(copy), text)
+    ((name, held),) = shown.shared_names
+    assert name == "Ilya" and {n for n, _ in held} == {"Ilya", "Ilya work"}
+    assert "has a name that starts with Ilya" in re.sub(r"\s+", " ", _page(copy, text))
+
+
+def test_one_call_stored_twice_is_pointed_out(own_case):
+    _, c = own_case
+    text = "PETROV called REYES on March 9, 2026."
+    assert not records_shown.find(c, _claim(c, text)).doubles
+    c.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+        " direction, ts_utc, duration_s) SELECT 'call:twin', source_id, 'twin', device_id, app,"
+        " from_account_id, to_account_id, direction, '2026-03-09T23:58:05Z', duration_s"
+        " FROM calls WHERE id = 'call:item1:Call Log!9'"
+    )
+    ((a, b),) = records_shown.find(c, _claim(c, text)).doubles
+    assert {a, b} == {"call:item1:Call Log!9", "call:twin"}
+    assert "may be one call stored twice" in re.sub(r"\s+", " ", _page(c, text))
+
+
+def test_only_the_claims_and_the_evidences_words_are_marked_as_quoted(conn):
+    """fmt.q marks words as someone else's: none of Mabillon's own may stand inside it."""
+    for text in (
+        "PETROV called (303) 555-0199 on Zoom at 9:00 a.m. on March 9, 2026.",
+        "PETROV called REYES at 9:00 a.m. on March 9, 2026.",
+        'PETROV sent REYES a WhatsApp message on March 20, 2026: "dont text me about it".',
+    ):
+        raw = pages._near_records(conn, SimpleNamespace(claim=_claim(conn, text)))
+        cited = [html.unescape(x) for x in re.findall(r"class=['\"]q['\"]>(.*?)</span>", raw)]
+        assert cited
+        for own in (
+            "in this case",
+            "another time",
+            "phone's owner",
+            "the quoted words",
+            "filed under",
+        ):
+            assert not any(own in x for x in cited), (own, cited)
+        assert not any(x in ("call", "message") for x in cited)
 
 
 def test_at_most_five_records_in_time_order_and_the_same_each_time(finder):
@@ -307,7 +524,7 @@ def test_a_panel_from_kept_rows_is_never_older_than_the_case(own_case):
 
     before = panel()
     _add_call(c, "call:new", "2026-03-15T02:05:00Z")  # as an added file would
-    added = panel()
+    added = panel()  # PETROV's call at the minute stated, though not with that number
     assert "call:new" in added.record_ids and "call:new" not in before.record_ids
 
     # names, links, owners and zones are never kept

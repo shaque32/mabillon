@@ -2974,6 +2974,10 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     return "".join(out)
 
 
+def _ends_in_stop(t: records_shown.Term) -> bool:
+    return not t.own and bool(t.cited) and t.cited[-1].endswith(".")
+
+
 def _near_records(
     conn: sqlite3.Connection, st: ClaimState, kept: records_shown.Kept | None = None
 ) -> str:
@@ -2994,6 +2998,36 @@ def _near_records(
     one_app = len({r.app for r in rows}) == 1
     files = records_shown.file_names(conn, [r.record_id for r in rows])
     blank = q("")
+    why = dict(zip(near.record_ids, near.why, strict=True))
+
+    def term(t: records_shown.Term) -> str:
+        """The claim's or the evidence's own words as quoted, and Mabillon's plainly beside them."""
+        cited = " / ".join(q(x) for x in t.cited)
+        return f"{cited} ({e(t.own)})" if cited and t.own else cited or e(t.own)
+
+    def reason(record_id: str) -> str:
+        """Who else is on the record, why the search brought it up and what it lacks."""
+        w = why[record_id]
+        parts = []
+        if w.other_side:
+            sides = (
+                q(ident) + (f" ({', '.join(q(n) for n in names)})" if names else "")
+                for ident, names in w.other_side
+            )
+            parts.append(f"With {'; '.join(sides)}.")
+        for what, terms in (
+            ("Found by", w.found),
+            ("Words also in the claim", tuple(records_shown.Term((x,)) for x in w.words)),
+            ("No account on it is tied to", w.not_with),
+            ("Not on", w.not_on),
+            ("Not filed under", w.not_under),
+            ("Not stored as", w.not_a),
+            ("Does not hold", w.not_held),
+        ):
+            if terms:
+                said = "; ".join(term(t) for t in terms)
+                parts.append(f"{what}: {said}" + ("" if _ends_in_stop(terms[-1]) else "."))
+        return f"<br><span class='muted'>{' '.join(parts)}</span>" if parts else ""
 
     def seen(r: screen_records.Row) -> screen_records.Row:
         """A row that says its app where the rows differ, and what a message with no words is."""
@@ -3005,11 +3039,11 @@ def _near_records(
         else:
             what = r.what + named
         app = "" if one_app or not r.app else f"<br><span class='muted'>on {app_of(r.app)}</span>"
-        return replace(r, who=r.who + app, what=what)
+        return replace(r, who=r.who + app, what=what + reason(r.record_id))
 
     rows = [seen(r) for r in rows]
     looked = "".join(
-        f"<p><b>{e(what)}</b> <span>{'; '.join(q(x) for x in words)}</span></p>"
+        f"<p><b>{e(what)}</b> <span>{'; '.join(term(x) for x in words)}</span></p>"
         for what, words in near.looked_for
     )
     unread = "; ".join(q(w) for w in near.not_used)
@@ -3018,20 +3052,24 @@ def _near_records(
     out = ["<h3>Records near this claim</h3>"]
     if rows:
         out.append(
-            "<p>Mabillon has not tested this claim. A separate, looser search found these records, "
-            "the closest to what the claim names. They decide nothing by themselves, and the "
-            "search does not check who sent or called whom. Read them against the claim.</p>"
+            "<p>Mabillon has not tested this claim. A separate, looser search found these records "
+            "by the names, times, apps and words listed below. They decide nothing by "
+            "themselves, and the search does not check who sent or called whom. Read them against "
+            "the claim.</p>"
         )
     if looked:
         out.append(f"<p>What it looked for:</p><div class='near'>{looked}</div>")
     if unread:
-        out.append(f"<p><b>Words in the claim this search did not use:</b> {unread}</p>")
+        out.append(f"<p><b>Words in the claim this search did not check:</b> {unread}</p>")
     if near.quotes_missed:
         words = "; ".join(q(x) for x in near.quotes_missed)
         out.append(
             f"<p><b>Quoted words not found word for word in the messages searched:</b> {words}<br>"
             "That does not mean they were never sent.</p>"
         )
+    if rows and near.apps_not_held:
+        apps = ", ".join(q(a) for a in near.apps_not_held)
+        out.append(f"<p>The files searched hold no records under {apps}.</p>")
     if rows:
         same = screen_records.shared(rows, sources)
         said = " ".join(
@@ -3063,21 +3101,43 @@ def _near_records(
             f"{q(written)} in this case. It may be someone else.</p>"
             for written, name, ident in near.namesakes
         ]
+        out += [
+            f"<p>More than one number or id in this case has a name that starts with {q(written)}: "
+            f"{'; '.join(f'{q(n)}, {q(i)}' for n, i in held_by[:5])}"
+            f"{f' and {len(held_by) - 5} more' if len(held_by) > 5 else ''}. "
+            "The claim may mean only one of them.</p>"
+            for written, held_by in near.shared_names
+        ]
+        if near.unmet:
+            end = "" if _ends_in_stop(near.unmet[-1]) else "."
+            out.append(
+                f"<p>None of the records shown fits: {'; '.join(term(t) for t in near.unmet)}{end} "
+                "One that does may still be in the files.</p>"
+            )
+        rows_at = {r.record_id: r for r in rows}
+        out += [
+            f"<p>The calls at {screen_records.when(rows_at[a].local)} and "
+            f"{screen_records.when(rows_at[b].local)} may be one call stored "
+            "twice: the same app and direction, and their times run into each other.</p>"
+            for a, b in near.doubles
+        ]
+        full = len(rows) >= records_shown.SHOWN
+        most = f"At most {records_shown.SHOWN} records are shown, and o" if full else "O"
         copies = " Second stored copies of a message are left out." if near.copies else ""
         out.append(
-            f"<p class='muted'>Searched {where}. At most {records_shown.SHOWN} records are shown, "
-            f"and others may bear on the claim.{copies}</p>"
+            f"<p class='muted'>Searched {where}. {most}thers may bear on the claim.{copies}</p>"
         )
     elif near.searched:
         out.append(
-            f"<p>Searched {where}, and found nothing close enough to show. This does not mean it "
-            "did not happen: the search is a loose one, and a file holds only what was "
-            "extracted.</p>"
+            f"<p>Searched {where}. No record there fits enough of what this search looked for to "
+            "be shown. One with someone else, or on another day or app, may still be there. This "
+            "does not mean it did not happen: the search is a loose one, and a file holds only "
+            "what was extracted.</p>"
         )
     else:
         out.append(
-            "<p>The claim gives no person with an account, number, time or quoted words that "
-            "could pick out a record, so no record is shown.</p>"
+            "<p>This search could not pick out records for this claim, so none is shown. That "
+            "says nothing about whether the claim is right.</p>"
         )
     return "".join(out)
 
