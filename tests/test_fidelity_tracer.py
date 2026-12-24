@@ -50,24 +50,26 @@ def _lava(path: Path, duration: int = 96) -> Path:
 def _case(path: Path) -> Path:
     c = sqlite3.connect(path)
     c.executescript(
-        "CREATE TABLE accounts (id TEXT, identifier TEXT);"
+        "CREATE TABLE accounts (id TEXT, identifier TEXT, display_name TEXT);"
         "CREATE TABLE message_recipients (message_id TEXT, account_id TEXT);"
         "CREATE TABLE messages (id TEXT, source_id TEXT, locator TEXT, body TEXT, ts_utc TEXT,"
-        " ts_raw TEXT, sender_account_id TEXT);"
+        " ts_raw TEXT, sender_account_id TEXT, direction TEXT);"
         "CREATE TABLE calls (id TEXT, source_id TEXT, locator TEXT, ts_utc TEXT, ts_raw TEXT,"
-        " duration_s INTEGER, from_account_id TEXT, to_account_id TEXT, app TEXT);"
+        " duration_s INTEGER, from_account_id TEXT, to_account_id TEXT, app TEXT,"
+        " direction TEXT);"
         "CREATE TABLE contacts (id TEXT, source_id TEXT, locator TEXT, name TEXT,"
         " identifier TEXT);"
         "CREATE TABLE evidence_items (record_id TEXT);"
         "CREATE TABLE check_results (record_ids_json TEXT);"
         "CREATE TABLE threads (app TEXT);"
         "CREATE TABLE devices (label TEXT);"
-        "INSERT INTO accounts VALUES ('acct:p1:Native Messages:+15550001111', '+15550001111');"
+        "INSERT INTO accounts VALUES ('acct:p1:Native Messages:+15550001111', '+15550001111',"
+        " NULL);"
         "INSERT INTO threads VALUES ('Native Messages');"
         "INSERT INTO devices VALUES ('Device in p1.zip');"
         "INSERT INTO messages VALUES ('msg:p1:sms/message_row_id=7', 'p1',"
         " 'sms/message_row_id=7', 'Hello there.', '2024-01-15T19:14:03Z',"
-        " '1705346043 (LEAPP UTC epoch)', 'acct:p1:Native Messages:+15550001111');"
+        " '1705346043 (LEAPP UTC epoch)', 'acct:p1:Native Messages:+15550001111', 'incoming');"
         "INSERT INTO evidence_items VALUES ('msg:p1:sms/message_row_id=7');"
     )
     c.commit()
@@ -77,10 +79,13 @@ def _case(path: Path) -> Path:
 
 BUBBLE = (
     "<div class='item' id='ev:x|msg:p1:sms/message_row_id=7|h'>"
-    "<div class='msg'><div class='who2' title='incoming'><span class=\"q\">Native Messages "
+    "<div class='msg target'><div class='who2' title='incoming'><span class=\"q\">Native Messages "
     "+15550001111</span></div><div class='body'><span class=\"q\">Hello there.</span></div>"
     "<div class='t'><span class='lt' title='2024-01-15 14:14:03 EST (UTC-05:00)'>Jan 15, 2024, "
-    "2:14:03 PM EST</span></div></div></div>"
+    "2:14:03 PM EST</span></div></div>"
+    "<p><span class='ev-asx'>As exported:</span> UTC 2024-01-15T19:14:03Z, as printed "
+    "<span class=\"q\">1705346043 (LEAPP UTC epoch)</span></p><p><span class='mono'>p1 "
+    "sms/message_row_id=7 · msg:p1:sms/message_row_id=7</span></p></div>"
 )
 PAGE = (
     '<html><body><p>The claim: <span class="q">She wrote back at 2:14 p.m.</span></p>'
@@ -119,7 +124,8 @@ def test_a_page_that_shows_the_source_as_it_is_traces_clean(tracer):
     assert rep.counts["spans from file name"] == 1
     # the app name beside the number is Mabillon's, and said so
     assert [f.shown for f in rep.findings if f.kind == tc.COMPOSED] == [
-        "Native Messages +15550001111"
+        "Native Messages +15550001111",
+        "1705346043 (LEAPP UTC epoch)",
     ]
 
 
@@ -711,3 +717,184 @@ def test_a_bubble_time_fault_is_never_planted_on_a_tool_stored_time():
 
     page = _timeline(STAMP.format(t=STORED, w="Dec 19, 2026, 7:35:50 AM UTC"))
     assert plant_faults.bubble_minute(page, random.Random(0)) is None  # noqa: S311
+
+
+# ---- what must be there: a page that shows nothing must not pass (after the 2026-12-20 redesign)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "says"),
+    [
+        # the message, in markup no pattern reads (the redesigned claim page, before 0.4.0)
+        ("<div class='msg target'>", "<div class='bubble target'>", "0 messages read"),
+        ("As exported:", "Exported:", "whose exported time was not read"),
+        ("<p>Searched", "<p>Seen 2024-01-15 14:20:00. Searched", "a time no check read"),
+    ],
+)
+def test_what_no_check_reads_fails(tracer, before, after, says):
+    assert before in PAGE
+    rep = _check(tracer, PAGE.replace(before, after))
+    assert any(says in f.detail for f in rep.findings if f.kind in tc.MISMATCH), rep.findings
+
+
+def test_two_pieces_found_anywhere_do_not_make_a_party(tracer):
+    # "On" -> "Oo" passed as a name "Oo" (inside "Good") beside the document's own words
+    tracer.u.add("source", "Good.")
+    tracer.u.add("document", "On November 11, 2022, at about 9:35 p.m.")
+    tracer.u.add("source", "groupme 9107")
+    tracer.u.add("source", "DFIR Two")
+    tracer.u.freeze()
+    for shown, ok in (
+        ("On November 11, 2022, at about 9:35 p.m.", True),
+        ("Oo November 11, 2022, at about 9:35 p.m.", False),
+        ("groupme 9107 DFIR Two", True),
+        ("groupme 9107 dfir two", False),
+        ("dfir two", False),
+    ):
+        page = PAGE.replace("<p>Searched", f'<p><span class="q">{shown}</span> Searched')
+        bad = [f.shown for f in _check(tracer, page).findings if f.kind == tc.UNTRACED]
+        assert (bad == []) is ok, (shown, bad)
+
+
+def test_a_text_is_read_with_the_line_ends_its_page_has(tmp_path):
+    p = tmp_path / "p.html"
+    p.write_bytes(b"Hi Cheryl,\r\nCall me")
+    assert tc.page_text(p) == "Hi Cheryl,\r\nCall me"
+
+
+def test_a_full_trace_needs_every_claim_and_item_page_and_one_timeline(tracer):
+    rid = "msg:p1:sms/message_row_id=7"
+    item = f"ev:asm:C1:x|{rid}|h"
+    tracer.claim_texts = {"C1": "She wrote back."}
+    tracer.items = {"C1": {item: "supports"}}
+    line = "<li>2024-01-15 14:14:03 EST (stored as 2024-01-15 19:14:03 UTC) <span class='mono'>"
+    screen = f"{line}p1 sms/message_row_id=7 · {rid}</span></li>"
+    report = f"<li>2024-01-15 14:14:03 EST, printed 1705346043: Hello · {rid}</span></li>"
+    pages = {
+        "claim_C1.html": "",
+        "evidence_0001.html": f"<div class='item' id='{item}'>",
+        **{f"{x}.html": "" for x in ("claims", "gaps", "home", "identities", "selection")},
+        "report.html": report,
+        "timeline.html": screen,
+    }
+    rep = tc.Report()
+    tc.floor(tracer, pages, rep)
+    assert rep.ok(), rep.findings
+    for name in pages:
+        rep = tc.Report()
+        tc.floor(tracer, {k: v for k, v in pages.items() if k != name}, rep)
+        assert not rep.ok(), name
+        rep = tc.Report()
+        tc.floor(tracer, {**pages, "report.html": "", "timeline.html": ""}, rep)
+        assert any("shows none" in f.detail for f in rep.findings)
+
+
+def test_a_ufdr_message_with_no_owner_mark_takes_its_side_from_its_chat(tmp_path):
+    def party(name: str, owner: str = "", ident: str = "") -> str:
+        cells = {"Identifier": ident, "Name": name, "IsPhoneOwner": owner}
+        return (
+            '<model type="Party">'
+            + "".join(
+                f'<field name="{k}"><value>{v}</value></field>' for k, v in cells.items() if v
+            )
+            + "</model>"
+        )
+
+    def message(sender: str) -> str:
+        return f'<model type="InstantMessage"><modelField name="From">{sender}</modelField></model>'
+
+    def ways(owner_marked: bool) -> list[str | None]:
+        members = party("Me", "True" if owner_marked else "") + party("Bo") + party("", "", "77")
+        sent = [
+            party("Me"),
+            party("Bo"),
+            party("", "", "77"),
+            party("Cy", "False"),
+            party("System"),
+        ]
+        pkg = tmp_path / f"{owner_marked}.ufdr"
+        with zipfile.ZipFile(pkg, "w") as z:
+            z.writestr(
+                "report.xml",
+                '<project xmlns="http://pa.cellebrite.com/report/2.0"><decodedData>'
+                '<modelType type="Chat"><model type="Chat"><multiModelField name="Participants">'
+                f'{members}</multiModelField><multiModelField name="Messages">'
+                f"{''.join(message(x) for x in sent)}</multiModelField></model></modelType>"
+                "</decodedData></project>",
+            )
+        rows = tc.Ufdr(pkg, tmp_path).all_rows("Chat")[1:]
+        return [tc._direction(r) for r in rows]
+
+    # an app's own notice ("System") is nobody's message, so no side is read for it
+    assert ways(True) == ["outgoing", "incoming", "incoming", "incoming", None]
+    assert ways(False) == [None] * 5
+
+
+@pytest.mark.parametrize(
+    ("cells", "way"),
+    [
+        ({"state": "Outgoing"}, "outgoing"),
+        ({"viewer_id_equals_sender_pk": "0"}, "incoming"),
+        ({"type": 'Incoming <i data-feather="phone-incoming"></i>'}, "incoming"),
+        ({"Folder": "Sent"}, "outgoing"),
+        ({"state": "Outgoing", "from_me": "0"}, None),
+        ({"message": "Outgoing"}, None),
+    ],
+)
+def test_each_way_a_row_states_its_direction_is_read(cells, way):
+    assert tc._direction(tc.Row("t rowid 1", cells)) == way
+
+
+def test_a_message_shown_with_no_words_must_be_one_the_case_holds_with_none(tracer):
+    page = PAGE.replace(
+        '<span class="q">Hello there.</span></div>', '<span class="q"></span></div>'
+    )
+    assert page != PAGE
+    rep = _check(tracer, page)
+    assert tc.WRONG_VALUE in _kinds(rep)
+    # another message of that second has no words: in another conversation it does not excuse
+    # this one, and in this conversation the card's record still is not it
+    tracer.recs["msg:p1:sms/message_row_id=7"].thread = "t1"
+    for thread, says in (("t2", "no original row"), ("t1", "marked as the card's")):
+        rid, at = "msg:p1:x", "2024-01-15T19:14:03Z"
+        tracer.recs[rid] = tc.Rec(
+            rid, "p1", "sms/x=9", "message", None, at, None, None, [""], thread=thread
+        )
+        tracer._no_words = None
+        rep = _check(tracer, page)
+        assert any(says in f.detail for f in rep.findings if f.kind == tc.WRONG_VALUE), thread
+
+
+SEARCHED = "Messages between person:p1:x (signal 100) and acct:p1:bo; 3 searched"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "says"),
+    [
+        ("(signal 100)", "(signal 101)", "checks say this"),  # what a check searched
+        ("Searched</b> Messages", "Searched</b> Calls", "no check says this"),
+        ("<td>Found none.</td>", "", "the page has it 1 times"),  # two checks found none
+        ("<td>Found none.</td>", "<td>Found 2.</td>", "no check says this"),  # the checks table
+    ],
+)
+def test_what_each_check_searched_and_found_stands_on_the_page(tracer, before, after, says):
+    tracer.claim_texts = {"C1": "She never wrote."}
+    tracer.paragraphs = {"C1": "She never wrote."}
+    tracer.details = {"C1": [SEARCHED, "Found none.", "Found none."]}
+    searched = SEARCHED.replace(
+        "person:p1:x", "<span title='person:p1:x'><span class=\"q\">Ann</span></span>"
+    )
+    page = (
+        '<p><span class="q">She never wrote.</span></p>'
+        f"<p class='gap-detail'><b>Searched</b> {searched}</p><p>Found none.</p>"
+        "<table><tr><th>Check</th><th>Outcome</th><th>What was searched</th><th>Detail</th></tr>"
+        "<tr><td>count</td><td>pass</td><td></td><td>Found none.</td></tr></table>"
+    )
+
+    def wrong(text: str) -> list[str]:
+        rep = tc.Report()
+        tracer.claim_page("claim_C1.html", text, rep)
+        return [f.detail for f in rep.findings]
+
+    assert not wrong(page)
+    assert any(says in d for d in wrong(page.replace(before, after)))

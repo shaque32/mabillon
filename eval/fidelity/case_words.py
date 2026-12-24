@@ -1,0 +1,265 @@
+"""The words the case stores and a page repeats: the document's paragraphs and claims, the
+assumptions, the checks, the model's labels, the verdicts' reasons and what an examiner entered.
+
+Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from eval.fidelity.page_tree import fold
+
+# what a page says for the count operators a stored text holds ("holds ge 3 messages")
+_OPERATOR = re.compile(r"(?<=\bholds )(eq|ge|le|gt|lt) (?=\d)")
+_IN_WORDS = {
+    "eq": "exactly",
+    "ge": "at least",
+    "le": "at most",
+    "gt": "more than",
+    "lt": "fewer than",
+}
+AGAINST = ("contradicts", "complicates")
+
+
+def shown(text: str) -> str:
+    """A stored text as a page words it, its ids left as ids."""
+    return fold(_OPERATOR.sub(lambda m: _IN_WORDS[m[1]] + " ", text))
+
+
+@dataclass(eq=False)
+class Assumption:
+    id: str
+    kind: str
+    text: str
+    core: bool
+    tier: str
+    params: dict
+
+
+@dataclass(eq=False)
+class Check:
+    id: str
+    assumption: str
+    name: str
+    version: str
+    outcome: str
+    searched: str
+    records: list[str]
+    sources: list[str]
+    detail: str
+
+
+@dataclass(eq=False)
+class Item:
+    id: str
+    assumption: str
+    source: str
+    locator: str
+    record: str
+    stance: str
+    quote: str
+    rationale: str
+    tier: str
+    run: str | None
+    reviews: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+
+
+@dataclass
+class Verdict:
+    verdict: str
+    basis: str | None
+    rules: str
+    reasons: list[str]
+    coverage: dict[str, tuple[bool, str | None]]
+    cited: dict[str, list[str]]
+    confirmed_by: str | None
+    note: str | None
+    at: str = ""
+    cites: dict[str, list[str]] = field(default_factory=dict)  # what each part's cover rests on
+
+
+@dataclass(eq=False)
+class Claim:
+    id: str
+    paragraph: str
+    text: str
+    kind: str
+    status: str
+    proposed: bool  # a model proposed it
+    assumptions: list[Assumption] = field(default_factory=list)
+    checks: list[Check] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
+    verdict: Verdict | None = None
+
+
+@dataclass
+class Paragraph:
+    id: str
+    doc: str
+    page: int
+    number: int
+    label: str | None
+    text: str  # this part, as stored
+    whole: str = ""  # with its parts on the next pages
+    pages: tuple[int, ...] = ()
+
+
+def by_name(claim_id: str) -> tuple[object, ...]:
+    """Claims in reading order: "V9" before "V10"."""
+    return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", claim_id))
+
+
+def _rows(c: sqlite3.Connection, table: str) -> list[dict]:
+    q = c.execute(f"SELECT * FROM {table} ORDER BY id")  # noqa: S608 - a name of ours
+    names = [d[0] for d in q.description]
+    return [dict(zip(names, r, strict=True)) for r in q]
+
+
+class CaseWords:
+    def __init__(self, c: sqlite3.Connection) -> None:
+        self.docs = dict(c.execute("SELECT id, title FROM govdocs"))
+        self.titles = {r[0]: r[1:] for r in c.execute("SELECT id, title, doc_kind FROM govdocs")}
+        self.stipulations = _rows(c, "stipulations")
+        self.links = _rows(c, "identity_links")
+        self.added_by = dict(c.execute("SELECT id, created_by FROM persons"))
+        self.imported = dict(c.execute("SELECT id, imported_at_utc FROM sources"))
+        # how long the log was whenever the Case page was opened: opening it is an entry too
+        self.entries = {
+            s - 1
+            for s, p in c.execute("SELECT seq, payload_json FROM audit_log WHERE action = 'view'")
+            if json.loads(p).get("page") == "/"
+        } | {c.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]}
+        self.read_people: dict[str, set[str]] = {}
+        for subject, raw in c.execute(
+            "SELECT k.subject_json, k.raw_output FROM model_calls k JOIN model_runs r"
+            " ON r.id = k.model_run_id WHERE r.purpose = 'assumptions' AND k.outcome = 'ok'"
+        ):
+            try:
+                said = {str(p) for a in json.loads(raw)["assumptions"] for p in a["people"]}
+            except (ValueError, KeyError, TypeError):
+                continue
+            for i in json.loads(subject)[:1]:
+                self.read_people.setdefault(i, set()).update(said)
+        # every entry of the log, and how long the log was whenever the report was made
+        self.log: list[tuple[int, str, str, str, str, str]] = c.execute(
+            "SELECT seq, at_utc, actor, action, payload_json, hash FROM audit_log ORDER BY seq"
+        ).fetchall()
+        self.reported = {
+            k
+            for k, x in enumerate(self.log)
+            if x[3] == "view" and json.loads(x[4]).get("page") == "/report"
+        } | {len(self.log)}
+        self.run_logs: dict[str, dict] = {}
+        for x in self.log:
+            if x[3] == "pipeline.run":
+                d = json.loads(x[4])
+                self.run_logs[d.get("run_id", "")] = d
+        self.coverage: dict[str, dict] = {
+            s: json.loads(p)
+            for s, p in c.execute("SELECT source_id, payload_json FROM source_coverage")
+        }
+        self.settings = {"tolerance_min": 5, "gap_hours": 72}  # until the expert changes them
+        for (p,) in c.execute(
+            "SELECT payload_json FROM audit_log WHERE action = 'timeline.settings' ORDER BY seq"
+        ):
+            self.settings.update({k: v[-1] for k, v in json.loads(p).items()})
+        self.flags = 0  # a flag is an entry of the log
+        for (p,) in c.execute("SELECT payload_json FROM audit_log WHERE action LIKE 'flag.%'"):
+            self.flags += 1 if p else 0
+        self.paragraphs: dict[str, Paragraph] = {}
+        parts: dict[tuple[str, int], list[Paragraph]] = defaultdict(list)
+        for r in c.execute(
+            "SELECT id, govdoc_id, page, para_no, label, text FROM govdoc_paragraphs"
+            " ORDER BY page, char_start, id"
+        ):
+            p = Paragraph(*r)
+            self.paragraphs[p.id] = p
+            parts[p.doc, p.number].append(p)
+        for group in parts.values():
+            for p in group:
+                p.whole = "\n".join(x.text for x in group)
+                p.pages = tuple(x.page for x in group)
+        self.runs = {
+            r[0]: r
+            for r in c.execute(
+                "SELECT id, purpose, model_name, model_sha256, prompt_version, params_json, seed"
+                " FROM model_runs"
+            )
+        }
+        self.claims: dict[str, Claim] = {}
+        for i, p, text, kind, status, run in c.execute(
+            "SELECT id, paragraph_id, text, claim_type, status, model_run_id FROM claims"
+        ):
+            self.claims[i] = Claim(i, p, text, kind, status, run is not None)
+        self.order = sorted(
+            (i for i, x in self.claims.items() if x.status != "removed"), key=by_name
+        )
+        self.run = c.execute(
+            "SELECT id, started_at_utc, baker_version, contracts_version, rule_version,"
+            " config_json, note FROM pipeline_runs WHERE status = 'completed'"
+            " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
+        ).fetchone()
+        self.notices = [
+            json.loads(p)
+            for (p,) in c.execute(
+                "SELECT payload_json FROM audit_log WHERE action = 'import.format'"
+            )
+        ]
+        self._read_run(c)
+
+    def _read_run(self, c: sqlite3.Connection) -> None:
+        cited: dict[str, dict] = {}
+        self.assumptions: dict[str, Assumption] = {}
+        self.items: dict[str, Item] = {}
+        if self.run is None:
+            return
+        for p in c.execute("SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim'"):
+            d = json.loads(p[0])
+            if d.get("run_id", self.run[0]) == self.run[0] and "claim_id" in d:
+                cited[d["claim_id"]] = d
+        of: dict[str, Claim] = {}
+        for i, cid, kind, text, core, tier, params in c.execute(
+            "SELECT id, claim_id, kind, text, is_core, tier, params_json FROM assumptions"
+            " ORDER BY rowid"
+        ):
+            a = Assumption(i, kind, text, bool(core), tier, json.loads(params))
+            self.assumptions[i] = a
+            self.claims[cid].assumptions.append(a)
+            of[i] = self.claims[cid]
+        for r in c.execute(
+            "SELECT id, assumption_id, check_name, check_version, outcome, searched,"
+            " record_ids_json, source_ids_json, detail FROM check_results ORDER BY rowid"
+        ):
+            x = Check(*r[:6], json.loads(r[6]), json.loads(r[7]), r[8])
+            of[x.assumption].checks.append(x)
+        for r in c.execute(
+            "SELECT id, assumption_id, source_id, locator, record_id, stance, quote, rationale,"
+            " tier, model_run_id FROM evidence_items ORDER BY rowid"
+        ):
+            it = Item(*r)
+            self.items[it.id] = it
+            of[it.assumption].items.append(it)
+        for r in c.execute(
+            "SELECT evidence_id, reviewer_kind, reviewer, status, reason, decided_at_utc"
+            " FROM evidence_reviews ORDER BY evidence_id, seq"
+        ):
+            self.items[r[0]].reviews.append(tuple(r[1:]))  # type: ignore[arg-type]
+        for r in c.execute(
+            "SELECT claim_id, verdict, supported_basis, rule_version, reasons_json, coverage_json,"
+            " cited_json, confirmed_by, override_note, decided_at_utc FROM verdicts WHERE"
+            " pipeline_run_id = ?",
+            (self.run[0],),
+        ):
+            covered = {
+                x["assumption_id"]: (bool(x["covered"]), x.get("tier")) for x in json.loads(r[5])
+            }
+            cites = {x["assumption_id"]: x.get("cited_ids") or [] for x in json.loads(r[5])}
+            self.claims[r[0]].verdict = Verdict(
+                *r[1:4], json.loads(r[4]), covered, json.loads(r[6]), *r[7:10], cites
+            )
+        self.logged = cited
