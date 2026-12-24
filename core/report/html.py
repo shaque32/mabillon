@@ -258,7 +258,9 @@ from core.zones import given_zones
 # 0.45.0 (#289, after 0.44.0 of #300): a cited message or call shows the service or call kind
 #   the case stores for it, with the source's own word ("stored service sms, source wrote
 #   'SMS'"; schema 0.10.0).
-REPORT_VERSION = "0.45.0"
+# 0.45.1 (#372): wording only: the lines on what an import did not read agree with their counts, and
+#   "Other explanations" counts the records it lists.
+REPORT_VERSION = "0.45.1"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
