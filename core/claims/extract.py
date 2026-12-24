@@ -7,10 +7,12 @@ span of the paragraph verbatim (line breaks aside, see span_in), every double-qu
 text is in the paragraph as written (quotes_in), and every handle, account, file, label and number
 in its text appears in the paragraph as written (anchors_not_in). A full stop or comma the model
 put just inside a closing quote mark is moved outside it first, so the stored quote is the
-document's words (settle_quote_ends). Any other word in capitals the paragraph never writes
-(names_not_in) does not drop the claim: the Set up page marks it and Accept all leaves it to the
-expert. A paragraph whose whole output is unusable yields no
-claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
+document's words (settle_quote_ends). Any other word in capitals the paragraph never writes, and
+any number, date or time it does not write whole (names_not_in), does not drop the claim: the Set
+up page marks it and Accept all leaves it to the expert. The model's type is only a proposal: a
+claim that rests on something off the phone never keeps a type code checks alone may settle
+(core/claims/safe_type.py). A paragraph whose whole output is unusable yields no claims and a
+ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from core.audit._llm_json import (
     run_json_call,
 )
 from core.audit._local_model import LocalModel, open_job_run
-from core.claims import guard
+from core.claims import guard, safe_type, written
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
 
 PROMPT_FILE = "claims.md"
@@ -52,11 +54,25 @@ _TYPES = [t.value for t in ClaimType]
 _CLAIM_QUOTE = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
 _APOSTROPHES = str.maketrans(
     {"’": "'", "‘": "'", "ʼ": "'", "′": "'", "\u2010": "-", "\u2011": "-", "\u00ad": "-"}
+    # marks with no width: they show nothing and would hide where a word goes on
+    | dict.fromkeys("\u200b\u200c\u200d\u200e\u200f\u2060\ufeff", "")
 )
 
 
 def _plain(s: str) -> str:
     return " ".join(s.translate(_APOSTROPHES).split())
+
+
+# other marks that open and close quoted words, read as double quotes so that words in them are
+# checked like any others: «...», „...“, 「...」, ＂...＂, ``...''. A lone double prime after a
+# digit is seconds of arc or inches, not a quote.
+_ODD_MARKS = str.maketrans(dict.fromkeys("«»„‟‹›「」『』＂", '"'))
+_TWO_SINGLES = re.compile(r"(?<!\w)(?:``|''|‘‘)([^'`‘’]+)(?:''|’’)")
+
+
+def _quote_marks(s: str) -> str:
+    s = _TWO_SINGLES.sub(r'"\1"', s.translate(_ODD_MARKS))
+    return re.sub(r"(?<!\d)″", '"', s).replace("`", "'")
 
 
 # a single-quoted span of three or more words; an apostrophe inside a word ("REYES's") is
@@ -66,6 +82,7 @@ _IN_QUOTE = r"(?:[^'‘’\n]|(?<=\w)['’](?=\w))"
 _SINGLE_QUOTE = re.compile(
     rf"(?<![\w])['‘]({_IN_QUOTE}*?\s{_IN_QUOTE}*?\s{_IN_QUOTE}*?)['’](?![\w])"
 )
+_SHORT_SINGLE = re.compile(rf"(?<![\w])['‘]({_IN_QUOTE}+?)['’](?![\w])")
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
 
 
@@ -150,8 +167,9 @@ def quotes_in(text: str, paragraph: str) -> bool:
     apostrophe style aside, and the case of its first letter, which a claim opening on the
     quote capitalizes): a claim never quotes words the document did not write. Double quotes
     must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
-    checked too."""
-    para = _plain(paragraph)
+    checked too (a shorter one may be no quote at all: names_not_in marks it)."""
+    para = _plain(_quote_marks(paragraph))
+    text = " ".join(_quote_marks(text).split())
     if len(_DOUBLE_MARKS.findall(text)) % 2:
         return False
     spans = [m.group(1) for m in _CLAIM_QUOTE.finditer(text)]
@@ -159,10 +177,26 @@ def quotes_in(text: str, paragraph: str) -> bool:
     return all(_quote_ends(_plain(q), para) for q in spans)
 
 
-_HANDLE = re.compile(r"@[\w.]*\w|\b[\w.+-]+@[\w-]+(?:\.\w+)+")
-# any word in any script, with inner hyphens, apostrophes and dots ("O'Neil", "St.Clair");
-# it is a name when it has an upper-case letter anywhere ("Émile", "Иван", "iMessage")
-_WORD = re.compile(r"(?<![\w])[^\W\d_][\w-]*(?:[.'’][^\W\d_][\w-]*)*")
+# "@lena.ost", "@north-star", an email address, "$GRaff77", "#general", "u/lena"
+_HANDLE = re.compile(
+    r"[\w.+-]*\w@[\w-]+(?:\.[\w-]+)*\w|@[\w.-]*\w|(?<!\w)[$#][^\W\d]\w*|(?<![\w/])[ur]/\w[\w-]*"
+)
+# the guard's, and "north_", "north_lot-ops"
+_UNDERSCORED = re.compile(r"(?<!\w)(?=[\w.-]*?_)(?=[_.-]*[^\W_])[\w.-]*[\w]")
+# a word with dots inside: a web address, an account or a file of any kind ("t.me/lena", "chat.db")
+_DOTTED = re.compile(r"(?<![\w@.])[\w-]+(?:\.[\w-]+)+(?:/[\w./~%?=&-]*\w)?")
+# any word in any script, with inner hyphens, apostrophes and dots ("O'Neil", "St.Clair",
+# "2Pac"); it is a name when it has an upper-case letter anywhere ("Émile", "Иван", "iMessage")
+# or a letter of another alphabet than ours, which may have no upper case ("李雷", "иван")
+_WORD = re.compile(r"(?<!\w)(?=\d*[^\W\d_])\w[\w-]*(?:[.'’][^\W\d_][\w-]*)*")
+_CLOCK_WORD = re.compile(r"\d*[AP]M")  # "9PM" is a time (core/claims/written.py), not a name
+# an account or user name written without "@": "the account zorbax". The word after it is checked
+# like a name, unless the claim goes on with a word of its own ("the account that", "belongs")
+_ACCOUNT_NAMED = re.compile(
+    r"\b(?:account|username|user name|handle|screen name|display name|nickname|alias)"
+    r"(?: (?:named|called|name|is|was))? ([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)"
+)
+_OPENS = re.compile(r"(?:^|[.!?:;]\s+)$")
 _SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|\(\s*)$")
 # words a claim may open a sentence with in capitals though its paragraph never writes them;
 # any other word opening a sentence is checked like a name ("REYES sent ...")
@@ -185,23 +219,29 @@ _OPENERS = frozenset(
 _RECORD_WORDS = (("imessage", "imessages"), ("sms", "smses"), ("text", "texts"))
 # a footnote mark set as a superscript character: it is not part of the word before it
 _SUPERSCRIPTS = dict.fromkeys(map(ord, "⁰¹²³⁴⁵⁶⁷⁸⁹"), " ")
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), "")
 
 
-# a device or item label with a short number ("Item 2", "Phone 1", "Exhibit 12"): the
-# number is checked with its label, so "Item 2" is not matched by a paragraph's "Item 1 ... 2"
-_LABELED_NUMBER = re.compile(
-    r"(?<![\w-])((?i:phone|item|device|exhibit|handset|tablet|laptop|computer|sim|line|"
-    r"target|subject|cell|mobile|telephone)s?)[\s-]*(\d{1,2})(?![\w]|[-.:/,]\d)"
-)
-
-
-def _label_written(label: str, mark: str, para: str) -> bool:
-    """True if the casefolded paragraph writes the label and its letter or number together
-    ("Phone C", "phone-C", "Item 2"), as whole words."""
-    lab = re.escape(_plain(label).casefold())
+def _label_written(label: str, letter: str, plain: str) -> bool:
+    """True if the paragraph writes the word and the letter together ("Vehicle C", "vehicle-C"),
+    also in a list ("Vehicles B and C"), as whole words. The letter's case counts: "a" is a word."""
+    lab = re.escape(_plain(label))
     return (
-        re.search(rf"(?<![\w-]){lab}[\s-]*{re.escape(mark.casefold())}(?![\w]|-\w)", para)
+        re.search(
+            rf"(?<![\w-])(?i:{lab}s?)(?:[\s,&-]|\band\b|\bor\b|\b[A-Z]\b)*(?<!\w){letter}(?![\w]|-\w)",
+            plain,
+        )
         is not None
+    )
+
+
+def _unquoted(text: str) -> str:
+    """The claim outside its double quotes, normalized as `_name_texts` says."""
+    text = _quote_marks(text).translate(_SUPERSCRIPTS | _ZERO_WIDTH)
+    text = " ".join(unicodedata.normalize("NFKC", text).split())
+    # a quote's own closing mark still ends the claim's sentence ('wrote "ok?" Later ...')
+    return _CLAIM_QUOTE.sub(
+        lambda m: " _" + (m.group(1)[-1] if m.group(1)[-1] in ".?!" else "") + " ", text
     )
 
 
@@ -209,8 +249,7 @@ def _name_texts(text: str, paragraph: str) -> tuple[str, str, str]:
     """Both texts NFKC-normalized with footnote marks set aside: the claim outside its quotes
     (quoted words are left to quotes_in), the paragraph with spacing folded, and that casefolded."""
     plain = _plain(unicodedata.normalize("NFKC", paragraph.translate(_SUPERSCRIPTS)))
-    text = unicodedata.normalize("NFKC", text.translate(_SUPERSCRIPTS))
-    return _SINGLE_QUOTE.sub(" ", _CLAIM_QUOTE.sub(" ", text)), plain, plain.casefold()
+    return _SINGLE_QUOTE.sub(" ", _unquoted(text)), plain, plain.casefold()
 
 
 def _written(word: str, para: str) -> bool:
@@ -219,79 +258,173 @@ def _written(word: str, para: str) -> bool:
     return any(re.search(rf"(?<![\w@]){re.escape(f)}(?![\w])", para) for f in forms)
 
 
+def _name_written(word: str, plain: str, para: str, opens: bool) -> bool:
+    """True if the paragraph writes the name: whole, or, for words the claim joined with a hyphen
+    ("REYES-owned"), each part that has a capital. A name that opens no sentence is not written by
+    a common word in lower case ("Signal" by "the cell signal"), record words aside."""
+    parts = [word]
+    if "-" in word and not _written(word, para) and not any(ch.isdigit() for ch in word):
+        parts = [p for p in word.split("-") if _name_like(p)]
+    if not all(_written(p, para) for p in parts):
+        return False
+    if opens or any(word.casefold() in f for f in _RECORD_WORDS):
+        return True
+    return all(
+        any(
+            _name_like(m.group(0))
+            for m in re.finditer(rf"(?<![\w@])(?i:{re.escape(p)})(?!\w)", plain)
+        )
+        for p in map(_plain, parts)
+    )
+
+
+def _account_written(token: str, para: str) -> bool:
+    """True if the casefolded paragraph writes the account, address or file whole: "@lena" is not
+    written by "@lena.ost", nor "jo@x.com" by "mary.jo@x.com"."""
+    t = re.escape(_plain(token).casefold())
+    return re.search(rf"(?<![\w@+$#])(?<!\w[.-]){t}(?![\w@]|[.-]\w)", para) is not None
+
+
+def _dotted_name(s: str) -> bool:
+    """A dotted word in lower case that is not an abbreviation ("a.m.", "e.g.") or a number; one
+    with a capital is checked as a name."""
+    parts = [p.strip("-") for p in s.split("/")[0].split(".")]
+    return (
+        s == s.lower()
+        and all(any(ch.isalpha() for ch in p) for p in parts)
+        and any(len(p) > 1 for p in parts)
+    )
+
+
 def _anchors_and_rest(text: str, para: str) -> tuple[list[str], str]:
     """Every token the Accept all guard counts as an account or file anchor that the paragraph
     does not write, and the claim with those tokens blanked."""
     out: list[str] = []
     rest = text
+
     # the guard's own patterns, so the two cannot drift apart ("northstar_ops", "dave_92"), plus
     # dotted handles; a document label with no lower-case letter ("TARGET_PHONE") is checked as a
     # name (each checked token is blanked before the next pattern runs, so a file name's stem is
     # not read again as an account)
-    for pat in (_HANDLE, guard._FILE, guard._ACCOUNT):
+    def no_label(s: str) -> bool:
+        return not guard._labels_only(s)
+
+    for pat, is_name in (
+        (_HANDLE, lambda _: True),
+        (guard._FILE, no_label),
+        (_UNDERSCORED, lambda s: any("_" in p and no_label(p) for p in re.split("[.-]", s))),
+        (guard._ACCOUNT, no_label),
+        (_DOTTED, _dotted_name),
+    ):
         for m in pat.finditer(rest):
-            if not guard._labels_only(m.group(0)) and not _written(m.group(0), para):
+            if is_name(m.group(0)) and not _account_written(m.group(0), para):
                 out.append(m.group(0))
-        rest = pat.sub(lambda m: m.group(0) if guard._labels_only(m.group(0)) else " ", rest)
+        rest = pat.sub(lambda m: " " if is_name(m.group(0)) else m.group(0), rest)  # noqa: B023
     return out, rest
 
 
+def _name_like(word: str) -> bool:
+    return any(
+        ch.isupper() or (ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN"))
+        for ch in word
+    )
+
+
 def _capital_words(rest: str) -> list[tuple[str, int]]:
-    """Each word with an upper-case letter in any script, without a possessive, and where."""
+    """Each word that may be a name (_WORD), without a possessive, and where."""
     words = (
         (re.sub(r"['’]s$", "", m.group(0)).rstrip("."), m.start()) for m in _WORD.finditer(rest)
     )
-    return [(w, at) for w, at in words if any(ch.isupper() for ch in w)]
+    return [(w, at) for w, at in words if _name_like(w) and not _CLOCK_WORD.fullmatch(w)]
+
+
+def _labels(rest: str, plain: str) -> tuple[list[str], list[str], str]:
+    """The labels the claim writes and the paragraph does not ("Phone C", "Item 2", "Vehicle B"):
+    those that drop the claim, those that only mark it because they may be no label at all ("the
+    phone 3 times", "Phone I", "via X" where the paragraph has "on X"), and the claim with the
+    labels blanked."""
+    drop: list[str] = []
+    mark: list[str] = []
+    have = {key for *_, key in written.labels(plain)}
+    for noun, k, key in written.labels(rest):
+        if key in have:
+            continue
+        a_count = noun.islower() and re.search(rf"{noun}s?[\s-]+{k}\s+[a-z]", rest)
+        (mark if k == "I" or a_count or k.islower() else drop).append(f"{noun} {k}")
+    rest = written.LABEL.sub(" _ ", rest)
+    judged = rest
+    for word, at in _capital_words(rest):
+        if len(word) != 1 or not word.isascii():
+            continue
+        # a one-letter label is checked with the word before it, so a wrong letter is never matched
+        # by the article "a" or another phone's letter (Claude duet review on 1c36772); "I" and a
+        # sentence-opening "A" are words
+        if word == "I" or (word == "A" and _SENTENCE_START.search(rest[:at])):
+            continue
+        before = re.search(
+            r"([^\W\d_][\w'’-]*?)(?:s\s+(?:[A-Z]\b(?:\s|,|&|\band\b|\bor\b)+)+|[\s-]+)$", rest[:at]
+        )
+        alone = re.search(rf"(?<!\w){word}(?!\w)", plain) is not None
+        if before is None:
+            if not alone:
+                drop.append(word)
+        elif not _label_written(before.group(1), word, plain):
+            weak = alone and before.group(1).casefold() in _OPENERS
+            (mark if weak else drop).append(f"{before.group(1)} {word}")
+        else:  # "Vehicle B" is written by "Vehicles A and B": Vehicle is no name of its own
+            judged = judged[: before.start(1)] + "_" * (at - before.start(1)) + judged[at:]
+    return drop, mark, judged
 
 
 def anchors_not_in(text: str, paragraph: str) -> list[str]:
     """What a claim names a record, account or phone by that its paragraph never writes:
-    handles, email addresses, underscore accounts and file names (every account or file anchor
-    the Accept all guard counts), and a phone or item label with its letter or number ("Phone
-    C", "Item 2"). Compared case-insensitively with spacing folded; quoted words are left to
-    quotes_in. A claim with one is dropped (Grok review of #305, rounds 1 and 2: an invented
-    one passed extraction and the Accept all guard)."""
+    handles, email and web addresses, underscore accounts and file names (every account or file
+    anchor the Accept all guard counts), whole, and a phone or item label with its letter or
+    number ("Phone C", "Item 2"). Compared case-insensitively with spacing folded; quoted
+    words are left to quotes_in. A claim with one is dropped (Grok review of #305, rounds 1 and 2:
+    an invented one passed extraction and the Accept all guard)."""
     text, plain, para = _name_texts(text, paragraph)
     out, rest = _anchors_and_rest(text, para)
-    for m in _LABELED_NUMBER.finditer(rest):
-        if not _label_written(m.group(1), m.group(2), para):
-            out.append(f"{m.group(1)} {m.group(2)}")
-    for word, at in _capital_words(rest):
-        if len(word) != 1:
-            continue
-        # a one-letter label ("Phone C", "Item B") is checked with the word before it, so
-        # a wrong letter is never matched by the article "a" or another phone's letter
-        # (Claude duet review on 1c36772); "I" and a sentence-opening "A" are words
-        if word == "I" or (word == "A" and _SENTENCE_START.search(rest[:at])):
-            continue
-        before = re.search(r"([^\W\d_][\w'’-]*)[\s-]+$", rest[:at])
-        if before is None:
-            if not re.search(rf"(?<!\w){word}(?!\w)", plain):
-                out.append(word)
-        elif not _label_written(before.group(1), word, para):
-            out.append(f"{before.group(1)} {word}")
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys([*out, *_labels(rest, plain)[0]]))
 
 
 def names_not_in(text: str, paragraph: str) -> list[str]:
-    """The words with an upper-case letter, in any script, that a claim writes and its paragraph
-    does not (people, apps, phones, months: "REYES", "Émile", "Иван", "iMessage"), also at the
-    start of a sentence unless the word is a common opener ("On", "According", "After"); quoted
-    words and what `anchors_not_in` checks aside.
+    """What else a claim writes and its paragraph does not, for the expert to look at:
 
-    A capital is a weak sign of a name, so such a claim is not dropped. In the 2026-12-15 runs and
-    the re-test of 2026-12-24 this check never caught an invented name and lost true claims.
-    The Set up page marks the claim with the words, and Accept all leaves it to the expert
-    (core/claims/left_out.py)."""
-    text, _, para = _name_texts(text, paragraph)
-    _, rest = _anchors_and_rest(text, para)
+    - words with an upper-case letter, or in a script that has none (people, apps, phones, months:
+      "REYES", "Émile", "Иван", "李雷", "iMessage"), also at the start of a sentence unless the
+      word is a common opener ("On", "According", "After");
+    - numbers, dates, times, telephone numbers and labels whose digits all stand somewhere in the
+      paragraph but not together, and numbers in words (core/claims/written.py);
+    - one or two words in single quotes.
+
+    Quoted words and what `anchors_not_in` checks aside. A capital is a weak sign of a name, so
+    such a claim is not dropped: in the 2026-12-15 runs and the re-test of 2026-12-24 that never
+    caught an invented name and lost true claims. The Set up page marks the claim with the words,
+    and Accept all leaves it to the expert (core/claims/left_out.py)."""
+    text_out, plain, para = _name_texts(text, paragraph)
+    _, rest = _anchors_and_rest(text_out, para)
+    _, weak, rest = _labels(rest, plain)
+    whole = _plain(_quote_marks(paragraph))
+    names = [
+        word
+        for word, at in _capital_words(rest)
+        if (len(word) > 1 or not word.isascii())
+        and not (word.casefold() in _OPENERS and _SENTENCE_START.search(rest[:at]))
+        and not _name_written(word, plain, para, _OPENS.search(rest[:at]) is not None)
+    ]
+    quoted = [m.group(1) for m in _SHORT_SINGLE.finditer(_unquoted(text))]
+    raised = [ch for ch in text if ord(ch) in _SUPERSCRIPTS and ch not in paragraph]
     return list(
         dict.fromkeys(
-            word
-            for word, at in _capital_words(rest)
-            if len(word) > 1
-            and not (word.casefold() in _OPENERS and _SENTENCE_START.search(rest[:at]))
-            and not _written(word, para)
+            [
+                *names,
+                *weak,
+                *(m.group(1) for m in _ACCOUNT_NAMED.finditer(rest) if not _written(m[1], para)),
+                *written.unwritten_values(rest, plain),
+                *(q for q in quoted if not _quote_ends(_plain(q), whole)),
+                *raised,
+            ]
         )
     )
 
@@ -368,6 +501,16 @@ class ClaimDrop:
     model_call_id: str | None  # the recorded call holding the raw output
 
 
+@dataclass(frozen=True)
+class Retype:
+    """A claim whose type code changed, away from the types checks alone may settle."""
+
+    claim_id: str
+    was: ClaimType  # the model's
+    now: ClaimType
+    words: str  # the claim's own words that no phone record settles
+
+
 class LocalClaimExtractor:
     """Implements core.contracts.ClaimExtractor on a local JsonModel."""
 
@@ -386,6 +529,7 @@ class LocalClaimExtractor:
             raise ValueError(f"claims prompt lacks placeholders: {sorted(missing)}")
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
+        self.retypes: list[Retype] = []
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
@@ -457,12 +601,16 @@ class LocalClaimExtractor:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))
                 continue
             seen.add(text)
+            claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
+            if (moved := safe_type.rests_outside(text, kind)) is not None:
+                self.retypes.append(Retype(claim_id, kind, *moved))
+                kind = moved[0]
             out.append(
                 Claim(
-                    id=f"claim:{paragraph.id}:{len(out) + 1}",
+                    id=claim_id,
                     paragraph_id=paragraph.id,
                     text=text,
-                    claim_type=ClaimType(c.claim_type),
+                    claim_type=kind,
                     status=ClaimStatus.PROPOSED,
                     model_run_id=run_id,
                 )

@@ -23,8 +23,7 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import case_events, challenge, testability
 from core.audit.context import ContextLine, build_context
-from core.claims import guard as claim_guard
-from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
+from core.claims.left_out import Alone, LeftOut, left_out, retyped, why_alone
 from core.claims.pointers import Pointer, pointers
 from core.claims.propose import load_paragraphs
 from core.contracts import (
@@ -4715,6 +4714,12 @@ def setup_page(
                 f"<details class='fold' id='claims-table'{' open' if open_claims else ''}>"
                 f"<summary>{said}: reword, reorder or remove one</summary>"
             )
+        # why each proposed claim waits for the examiner on its own, worked out once for the page
+        why = {
+            cid: why_alone(conn, claims[cid].paragraph_id, claims[cid].text, claims[cid].claim_type)
+            for cid in waiting
+        }
+        moved = retyped(conn) if waiting else {}
         out.append(
             "<table class='tidy claim-order'><thead><tr><th>#</th><th>Claim</th>"
             "<th>Status</th><th>Text</th><th>Decide</th></tr></thead>"
@@ -4733,36 +4738,41 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}{_not_in_paragraph(conn, c)}{points}"
-                f"{_claim_paragraph(conn, c)}</td>"
+                f"<td>{q(c.text)}{_claim_marks(c, why.get(cid), moved.get(cid))}{points}"
+                f"{_claim_paragraph(conn, c, bool(why.get(cid)))}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
                 "</td></tr>"
             )
         out.append("</table>")
         if waiting and not audit_busy:
-            alone = [
-                c
-                for c in map(claims.__getitem__, waiting)
-                if waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
-            ]
-            n_held = sum(claim_guard.names_no_record(c.text, c.claim_type) for c in alone)
+            alone = [a for cid in waiting if (a := why[cid])]
             n_w = len(waiting) - len(alone)
-            one = n_held == 1
-            held_note = (
-                f" {n_held} name{'s' if one else ''} no record of {'its' if one else 'their'} own"
-                f" and wait{'s' if one else ''} for you one by one, with"
-                f" {'its' if one else 'their'} paragraph open."
-                if n_held
-                else ""
-            )
-            # a claim can wait for both reasons; it is counted once, under the first
-            if n_named := len(alone) - n_held:
-                one = n_named == 1
-                held_note += (
-                    f" {n_named} write{'s' if one else ''} a name {'its' if one else 'their'}"
-                    f" paragraph does not and wait{'s' if one else ''} for you one by one."
+            # a claim can wait for several reasons; it is counted once, under the first
+            unclear = sum(a.unclear for a in alone)
+            limited = sum(bool(a.limits) and not a.unclear for a in alone)
+            held_note = "".join(
+                f" {n} {(one if n == 1 else many)} and wait{'s' if n == 1 else ''} for you one by"
+                " one."
+                for n, one, many in (
+                    (
+                        unclear,
+                        "does not say which record it means",
+                        "do not say which record they mean",
+                    ),
+                    (
+                        limited,
+                        "leaves out a limit its paragraph gives",
+                        "leave out a limit their paragraph gives",
+                    ),
+                    (
+                        len(alone) - unclear - limited,
+                        "writes a name or number its paragraph does not",
+                        "write a name or number their paragraph does not",
+                    ),
                 )
+                if n
+            )
             out.append(
                 page.form(
                     "/claims/accept_all",
@@ -5525,19 +5535,45 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
     return "".join(out) + "</details>"
 
 
-def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
-    """The words in capitals a proposed claim writes and its paragraph does not, under the claim:
-    a name the model may have added, or only a word it chose. The examiner decides."""
-    if c.status.value != "proposed":
+def _claim_marks(c: Claim, why: Alone | None, moved: tuple[str, str] | None) -> str:
+    """Under a proposed claim, each thing code found that the examiner should see before
+    deciding (core/claims/left_out.py, why_alone), and the type the model gave it when code
+    changed it (core/claims/safe_type.py). A mark is not a finding: the claim may be right."""
+    if why is None:
         return ""
-    names = unwritten_names(conn, c.paragraph_id, c.text)
-    if not names:
-        return ""
-    said = ", ".join(f"\u201c{q(n)}\u201d" for n in names)
-    return (
-        f"<p class='unwritten'>{said} {'is' if len(names) == 1 else 'are'} not in this"
-        " paragraph.</p>"
-    )
+
+    def said(words: Iterable[str]) -> str:
+        return ", ".join(f"\u201c{q(w)}\u201d" for w in words)
+
+    marks = []
+    if lost := [x.words for x in why.limits if x.kind == "lost"]:
+        marks.append(f"Its paragraph says {said(lost)}, and this claim does not.")
+    if added := [x.words for x in why.limits if x.kind == "added"]:
+        marks.append(f"This claim says {said(added)}, and its paragraph does not.")
+    if cut := [x.words for x in why.limits if x.kind == "cut"]:
+        marks.append(
+            f"Its paragraph starts in the middle of a sentence ({said(cut)} \u2026). Read the"
+            " printed page: the missing words can change what it says."
+        )
+    if why.points:
+        marks.append(
+            f"{said(why.points)} point{'s' if len(why.points) == 1 else ''} to something this"
+            " claim does not say."
+        )
+    if why.names:
+        marks.append(
+            f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph"
+            " as written."
+        )
+    out = "".join(f"<p class='unwritten'>{m}</p>" for m in marks)
+    if moved is not None:
+        was, words = moved
+        out += (
+            f"<p class='muted'>The model called this a {e(was)} claim. It says {said([words])},"
+            " which the phone's records cannot settle, so it is listed as"
+            f" {e(c.claim_type.value.replace('_', ' '))} and checks alone can never support it.</p>"
+        )
+    return out
 
 
 def _points(conn: sqlite3.Connection, found: tuple[Pointer, ...]) -> str:
@@ -5593,17 +5629,19 @@ def _points(conn: sqlite3.Connection, found: tuple[Pointer, ...]) -> str:
 
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py), folded under the claims: the
-    paragraphs where a proposal was dropped, the paragraphs never read, and each sentence no
-    proposed claim came from. The dropped proposals' own words are not shown: they failed
-    their check against the document."""
-    if not (left.dropped or left.unclaimed or left.unread):
+    paragraphs where a proposal was dropped, the paragraphs never read, each sentence no proposed
+    claim came from, and each sentence whose claims leave part of it out. The dropped proposals'
+    own words are not shown: they failed their check against the document."""
+    if not (left.dropped or left.unclaimed or left.partly or left.unread):
         return ""
     n_drop = sum(len(d.why) for d in left.dropped)
     n_said = sum(len(u.sentences) for u in left.unclaimed)
+    n_part = sum(len(p.sentences) for p in left.partly)
     counts = [
         *([f"{_n(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{_n(len(left.unread), 'paragraph')} not read"] if left.unread else []),
         *([f"{_n(n_said, 'sentence')} with no proposed claim"] if n_said else []),
+        *([f"{_n(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
     out = [
         f"<details class='fold' id='left-out'><summary>Not covered: {e(', '.join(counts))}"
@@ -5639,8 +5677,7 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     if left.unclaimed:
         out.append(
             "<h3>Sentences with no proposed claim</h3><p class='muted'>Many of these make no "
-            "claim about the phones. If one does, add it yourself. A sentence that gave one "
-            "claim is not listed, though it may hold a second.</p><ul>"
+            "claim about the phones. If one does, add it yourself.</p><ul>"
             + "".join(
                 f"<li>{e(_where_short(conn, u.paragraph_id))}"
                 + "".join(f"<blockquote>{q(s)}</blockquote>" for s in u.sentences)
@@ -5649,10 +5686,28 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
             )
             + "</ul>"
         )
+    if left.partly:
+        out.append(
+            "<h3>Sentences claimed in part</h3><p class='muted'>These gave a proposed claim, but "
+            "no claim from them says the words below each one. The comparison is of words, so a "
+            "claim that says them wrongly is not listed.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, p.paragraph_id))}"
+                + "".join(
+                    f"<blockquote>{q(s)}</blockquote><p class='unsaid'>Not in a proposed claim: "
+                    + "; ".join(f"\u201c{q(part)}\u201d" for part in parts)
+                    + "</p>"
+                    for s, parts in p.sentences
+                )
+                + "</li>"
+                for p in left.partly
+            )
+            + "</ul>"
+        )
     return "".join(out) + "</details>"
 
 
-def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
+def _claim_paragraph(conn: sqlite3.Connection, c: Claim, held: bool) -> str:
     """The paragraph a proposed claim was read from, folded under the claim's text, so the
     examiner can see what the claim left out before accepting it (claim extraction check X6:
     a claim right for its own words can be narrower than its paragraph). The text and place
@@ -5663,7 +5718,6 @@ def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
     where, text = _where(conn, c.paragraph_id)
     if not text:
         return ""
-    held = waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
     return (
         f"<details class='claim-para'{' open' if held else ''}>"
         f"<summary>Paragraph as printed ({e(where)})</summary>"

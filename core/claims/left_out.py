@@ -2,16 +2,20 @@
 
 The re-test of 2026-12-24 lost true claims to this package's own checks, and the app said only how
 many proposals were dropped. This module says where: each paragraph where a proposal was dropped,
-each sentence no proposed claim came from (which also covers what the model itself missed), and
-each paragraph the model never read. It also names the words in capitals that a proposed claim
-writes and its paragraph does not.
+each sentence no proposed claim came from (which also covers what the model itself missed), each
+part of a sentence that the claims from it do not say, and each paragraph the model never read.
+It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
+number its paragraph does not write, a limit of its paragraph it leaves out (core/claims/limits.py),
+or no way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
 model's answers (model_calls) and the drops in its audit-log entry (core/claims/propose.py). A
 dropped proposal's own words are never shown: they failed their check.
 
-The sentence list is a reading aid with one known limit: a sentence counts as used when any
-proposed claim came from it, so a second statement in the same sentence can still be missed.
+The sentence lists are a reading aid. They compare words, so a part is found only when at least
+half of its words, or a number, a "not" or a limit such as "last" or "only", are in no claim from
+its sentence. A claim that says the words and gets them wrong is not found here, and neither is
+one that leaves out a single plain word ("outgoing").
 """
 
 from __future__ import annotations
@@ -22,10 +26,10 @@ import sqlite3
 from dataclasses import dataclass
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
-from core.claims import extract, guard
-from core.claims.propose import PROPOSE_ACTION, has_claims, load_paragraphs
-from core.contracts import ClaimType
-from core.ingest.govdoc import whole_text
+from core.claims import extract, guard, limits
+from core.claims.propose import PROPOSE_ACTION, has_claims
+from core.contracts import ClaimType, canonical_json
+from core.ingest.govdoc import whole_paragraphs, whole_text
 from core.timeline.stated import sentences
 
 # the reasons LocalClaimExtractor gives, by how each one starts, in words for the examiner. A
@@ -42,6 +46,26 @@ _WHOLE = "the model's whole answer could not be used"
 
 _WORD = re.compile(r"[^\W\d_]{2,}")
 
+# the parts of a sentence that can each make a statement: cut after a comma, colon or semicolon,
+# after a sentence end the splitter could not be sure of ("at 9:05 p.m. The call"), and before a
+# word that opens a clause ("..., none of which lasted")
+_PART = re.compile(
+    r"(?<=[,;:])\s+|(?<=[.?!])[\"”]?\s+(?=[\"“(]?[A-Z])"
+    r"|\s+(?=(?:and|but|although|because|which|who|where|that|none|while|when)\s)"
+)
+_TOKEN = re.compile(r"[$@]?\w(?:[\w.:/@'’-]*\w)?")
+_NEGATIONS = frozenset("no not none never neither nor without cannot only".split())
+_LIMITS = frozenset("first last earliest latest recent final least most".split())
+# words that carry no statement of their own, and how an affiant speaks of himself
+_PLAIN_WORDS = frozenset(
+    "a an the and or but of to in on at by for from with as is are was were be been being it its "
+    "this that these those which who whom whose he she they his her their i my me we our you your "
+    "said also then than there here between through during into over under about after before so "
+    "such both each all any some own same other another more very just where while when would "
+    "could should may might did do does has have had will can if because although though however "
+    "based training experience believe believes know knows".split()
+)
+
 
 @dataclass(frozen=True)
 class DroppedIn:
@@ -56,6 +80,13 @@ class Unclaimed:
 
 
 @dataclass(frozen=True)
+class PartlyClaimed:
+    paragraph_id: str
+    # each sentence as printed, and the parts of it no claim from it says
+    sentences: tuple[tuple[str, tuple[str, ...]], ...]
+
+
+@dataclass(frozen=True)
 class Unread:
     paragraph_id: str
     has_claim: bool  # the expert had given it a claim, so the proposal passed over it
@@ -65,24 +96,95 @@ class Unread:
 class LeftOut:
     dropped: tuple[DroppedIn, ...] = ()
     unclaimed: tuple[Unclaimed, ...] = ()
+    partly: tuple[PartlyClaimed, ...] = ()
     unread: tuple[Unread, ...] = ()
 
 
 def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> list[str]:
-    """The words in capitals the claim writes and its whole paragraph does not
+    """The words in capitals and numbers the claim writes and its whole paragraph does not
     (extract.names_not_in); empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
     return extract.names_not_in(text, paragraph) if paragraph is not None else []
 
 
+@dataclass(frozen=True)
+class Alone:
+    """Why "Accept all" leaves a proposed claim for the expert to decide on its own. False when
+    it does not."""
+
+    unclear: bool = False  # it does not say which record it means (core/claims/guard.py)
+    points: tuple[str, ...] = ()  # its words that point to something it does not hold
+    limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
+    names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
+
+    def __bool__(self) -> bool:
+        return self.unclear or bool(self.limits or self.names)
+
+
+def why_alone(
+    conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
+) -> Alone:
+    """The reasons one proposed claim waits, read from its words and its whole paragraph."""
+    paragraph = whole_text(conn, paragraph_id)
+    found: list[limits.Limit] = []
+    kind = claim_type  # the model's own type when code changed it: the safe type asks for less
+    if paragraph is not None:
+        span, model_type = _proposed_as(conn, paragraph_id, paragraph, text)
+        kind = model_type or claim_type
+        found = limits.lost_limits(text, paragraph, kind, span)
+    return Alone(
+        unclear=guard.waits(text, kind),
+        points=tuple(guard.points_elsewhere(text)),
+        limits=tuple(found),
+        names=tuple(unwritten_names(conn, paragraph_id, text)),
+    )
+
+
 def waits_alone(
     conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
 ) -> bool:
-    """True for a proposed claim "Accept all" leaves for the expert to decide on its own: it names
-    no record (core/claims/guard.py), or it writes a word in capitals its paragraph does not."""
-    return guard.names_no_record(text, claim_type) or bool(
-        unwritten_names(conn, paragraph_id, text)
-    )
+    """True for a proposed claim "Accept all" leaves for the expert to decide on its own."""
+    return bool(why_alone(conn, paragraph_id, text, claim_type))
+
+
+def _proposed_as(
+    conn: sqlite3.Connection, paragraph_id: str, paragraph: str, text: str
+) -> tuple[str, str | None]:
+    """The paragraph's words the model said a claim came from, and the type it gave it, from its
+    latest answer for the paragraph; nothing when the claim is not in it."""
+    row = conn.execute(
+        "SELECT c.raw_output FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
+        " WHERE r.purpose = 'claims' AND c.subject_json = ? ORDER BY c.rowid DESC LIMIT 1",
+        (canonical_json([paragraph_id]),),
+    ).fetchone()
+    if row is None:
+        return "", None
+    try:
+        items = extract._validate_list(parse_json_object(row[0]))
+    except BadModelOutput:
+        return "", None
+    for item in items:
+        if extract.settle_quote_ends(str(item.get("text", "")).strip(), paragraph) == text:
+            kind = item.get("claim_type")
+            return str(item.get("span", "")), kind if kind in set(ClaimType) else None
+    return "", None
+
+
+def retyped(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Each claim whose type code changed when it was proposed: the model's type, and the
+    claim's words that no phone record settles (core/claims/safe_type.py)."""
+    return {
+        r["claim_id"]: (r["from"], r["words"])
+        for (payload,) in conn.execute(
+            "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
+        )
+        for r in json.loads(payload).get("retyped", ())
+    }
+
+
+def repeats_a_kept_claim(reason: str) -> bool:
+    """True for a proposal dropped only because the same claim was kept: nothing was left out."""
+    return reason == _REPEAT
 
 
 def _why(reason: str, whole: bool) -> str:
@@ -104,14 +206,16 @@ def _kept(raw: str, dropped: set[int]) -> list[tuple[str, str]]:
     ]
 
 
-def _used(text: str, parts: list[tuple[int, int]], kept: list[tuple[str, str]]) -> set[int]:
-    """Which of the paragraph's sentences a kept proposal came from: every sentence its span
-    touches, and the one sentence that holds a quote of its text. Words that stand in several
-    places count only where the sentences share most of the claim's words, so a short span
-    never hides a sentence it did not come from."""
+def _used(
+    text: str, parts: list[tuple[int, int]], kept: list[tuple[str, str]]
+) -> dict[int, list[str]]:
+    """Which of the paragraph's sentences a kept proposal came from, with those proposals' texts:
+    every sentence its span touches, and the one sentence that holds a quote of its text. Words
+    that stand in several places count only where the sentences share most of the claim's words,
+    so a short span never hides a sentence it did not come from."""
     folded = [extract._plain(text[s:e]) for s, e in parts]
     words = [set(_WORD.findall(f.casefold())) for f in folded]
-    used: set[int] = set()
+    used: dict[int, list[str]] = {}
     for span, claim in kept:
         said = set(_WORD.findall(claim.casefold()))
         places = [
@@ -119,29 +223,75 @@ def _used(text: str, parts: list[tuple[int, int]], kept: list[tuple[str, str]]) 
             for m in re.finditer(r"\s+".join(map(re.escape, span.split())) or r"(?!)", text)
         ]
         places = [p for p in places if p]
+        its: set[int] = set()
         if places:
-            used.update(max(places, key=lambda p: len(said & set().union(*(words[i] for i in p)))))
+            its.update(max(places, key=lambda p: len(said & set().union(*(words[i] for i in p)))))
         for m in extract._CLAIM_QUOTE.finditer(claim):
             quote = extract._plain(m.group(1))
             held = [i for i, f in enumerate(folded) if quote in f]
             if len(held) == 1:
-                used.add(held[0])
+                its.add(held[0])
+        for i in its:
+            used.setdefault(i, []).append(claim)
     return used
+
+
+def _stem(word: str) -> str:
+    """The word without its ending, so "lasted" is said by "lasting"."""
+    w = re.sub(r"'s?$", "", word)
+    for end in ("ing", "ed", "es", "s", "e"):
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            return w[: -len(end)]
+    return w
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN.findall(extract._plain(text.translate(extract._SUPERSCRIPTS)).casefold())
+
+
+def _unsaid(sentence: str, claims: list[str]) -> tuple[tuple[str, ...], bool]:
+    """The parts of the sentence its claims do not say, and whether they say any part of it."""
+    said: set[str] = set()
+    for t in (t for c in claims for t in _tokens(c)):
+        said.update(_stem(w) for w in (t, *re.split(r"[-/]", t)))
+    out: list[str] = []
+    some = False
+    before = False  # the part before was unsaid too: they are one ("none of", "which lasted ...")
+    for part in filter(None, _PART.split(sentence)):
+        words = _tokens(part)
+        telling = [w for w in words if w not in _PLAIN_WORDS]
+        missing = [w for w in telling if _stem(w) not in said]
+        some |= len(missing) * 2 < len(telling)
+        if (
+            (len(missing) >= 2 and len(missing) * 2 >= len(telling))
+            or any(ch.isdigit() for w in missing for ch in w)
+            or any(w in _NEGATIONS or w in _LIMITS for w in missing)
+        ):
+            out[-1:] = [f"{out[-1]} {part}"] if before else [*out[-1:], part]
+            before = True
+        else:
+            before = False
+    return tuple(out), some
+
+
+def _latest(conn: sqlite3.Connection) -> dict[str, tuple[int, list[tuple[int | None, str]]]]:
+    """By paragraph row: the latest proposal that read it (its place in the log) and its drops."""
+    out: dict[str, tuple[int, list[tuple[int | None, str]]]] = {}
+    for seq, payload in conn.execute(
+        "SELECT seq, payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
+    ):
+        entry = json.loads(payload)
+        drops = entry.get("drops", ())
+        for pid in (*entry.get("paragraphs", ()), *(d["paragraph_id"] for d in drops)):
+            out[pid] = (seq, [(d["index"], d["reason"]) for d in drops if d["paragraph_id"] == pid])
+    return out
 
 
 def left_out(conn: sqlite3.Connection) -> LeftOut:
     """What the latest proposal of each paragraph left out, in document order; all empty when no
     claims were ever proposed."""
-    dropped: dict[str, list[tuple[int | None, str]]] = {}  # by paragraph: latest proposal wins
-    for (payload,) in conn.execute(
-        "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
-    ):
-        entry = json.loads(payload)
-        for pid in entry.get("paragraphs", ()):
-            dropped[pid] = []
-        for d in entry.get("drops", ()):
-            dropped.setdefault(d["paragraph_id"], []).append((d["index"], d["reason"]))
-    if not dropped:
+    latest = _latest(conn)
+    if not latest:
         return LeftOut()
     answers: dict[str, str] = {}
     for subject, raw in conn.execute(
@@ -153,23 +303,42 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
 
     drops: list[DroppedIn] = []
     unclaimed: list[Unclaimed] = []
+    partly: list[PartlyClaimed] = []
     unread: list[Unread] = []
-    for p in load_paragraphs(conn):
-        if p.id not in dropped:
-            if p.text.strip():
-                unread.append(Unread(p.id, has_claims(conn, p.id)))
+    for whole in whole_paragraphs(conn):
+        pid, text = whole.first.id, whole.text
+        read = [i for i in whole.part_ids if i in latest]
+        if not read:
+            if text.strip():
+                unread.append(Unread(pid, has_claims(conn, pid)))
             continue
-        gone = [(i, r) for i, r in dropped[p.id] if r != _REPEAT]
-        if gone:
-            drops.append(DroppedIn(p.id, tuple(_why(r, i is None) for i, r in gone)))
-        parts = sentences(p.text)
-        kept = _kept(answers.get(p.id, ""), {i for i, _ in gone if i is not None})
-        used = _used(p.text, parts, kept)
-        rest = tuple(
-            said
-            for n, (s, e) in enumerate(parts)
-            if n not in used and _WORD.search(said := " ".join(p.text[s:e].split()))
-        )
+        # a case from before paragraphs were read whole logged each part on its own; a later
+        # reading of the whole stands under the first part's id and replaces them
+        read = [i for i in read if latest[i][0] >= latest[read[0]][0]]
+        why: list[str] = []
+        kept: list[tuple[str, str]] = []
+        for i in read:
+            gone = [(n, r) for n, r in latest[i][1] if not repeats_a_kept_claim(r)]
+            why += [_why(r, n is None) for n, r in gone]
+            if all(n is not None for n, _ in gone):
+                kept += _kept(answers.get(i, ""), {n for n, _ in gone if n is not None})
+        if why:
+            drops.append(DroppedIn(pid, tuple(why)))
+        parts = sentences(text)
+        used = _used(text, parts, kept)
+        rest: list[str] = []
+        some: list[tuple[str, tuple[str, ...]]] = []
+        for n, (s, e) in enumerate(parts):
+            said = " ".join(text[s:e].split())
+            if not _WORD.search(said):
+                continue
+            pieces, any_said = _unsaid(said, used[n]) if n in used else ((), False)
+            if n not in used or (pieces and not any_said):
+                rest.append(said)
+            elif pieces:
+                some.append((said, pieces))
         if rest:
-            unclaimed.append(Unclaimed(p.id, rest))
-    return LeftOut(tuple(drops), tuple(unclaimed), tuple(unread))
+            unclaimed.append(Unclaimed(pid, tuple(rest)))
+        if some:
+            partly.append(PartlyClaimed(pid, tuple(some)))
+    return LeftOut(tuple(drops), tuple(unclaimed), tuple(partly), tuple(unread))

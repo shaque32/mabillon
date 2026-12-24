@@ -720,13 +720,13 @@ def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inpu
     setup = html.unescape(get(app, "/setup").text)
     n = len(proposed) - 1
     assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
-    assert "1 names no record of its own and waits for you one by one" in setup
+    assert "1 does not say which record it means and waits for you one by one" in setup
     # a claim listed twice (a resent form) is still one claim
     post(app, "/claims/accept_all", claims=",".join([*proposed, "claim:held"]), next="/setup")
     note = flash(app)
     assert "1 left for you to decide one by one: claim:held" in note
     assert f"Accepted {n} claim" in note and "more proposed" not in note
-    assert "no quote, clock time, telephone number, account or file name" in note
+    assert "Each does not say on its own which message, call or other record it means." in note
     left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
     assert left == ["claim:held"]
     post(app, "/claim/edit", claim="claim:held", status="accepted", next="/setup")
@@ -801,16 +801,16 @@ def test_a_claim_with_a_name_its_paragraph_never_writes_is_marked_and_waits(app,
     _propose_one_more(conn, 'Item 1 contains a Wickr contact named "Marc Garage".')
     setup = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
     row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
-    assert "\u201cWickr\u201d is not in this paragraph." in row
+    assert "\u201cWickr\u201d is not in this paragraph as written." in row
     assert "<details class='claim-para' open>" in row
-    assert setup.count("not in this paragraph.") == 1
-    assert "1 writes a name its paragraph does not and waits for you one by one." in setup
+    assert setup.count("not in this paragraph as written.") == 1
+    assert "1 writes a name or number its paragraph does not and waits for you one by one." in setup
     n = len(before)
     assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
     post(app, "/claims/accept_all", claims=",".join([*before, "claim:named"]), next="/setup")
     note = flash(app)
     assert "1 left for you to decide one by one: claim:named" in note
-    assert "Each has a name its paragraph does not write. Accept it as written" in note
+    assert "Each has a name or number its paragraph does not write. Accept it as written" in note
     assert "no quote" not in note
     left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
     assert left == ["claim:named"]
@@ -856,6 +856,67 @@ def test_a_claim_with_no_date_says_where_the_document_has_one(app, inputs):
     assert "This claim has no date." not in row("claim:when")
 
 
+def test_a_claim_that_drops_its_paragraphs_limit_is_marked_and_waits(app, inputs):
+    """Claim extraction re-test of 2026-12-24: a claim lost a limit, and one said the opposite
+    of its sentence. Set up names the missing words, and Accept all leaves it to the examiner."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    before = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ' None of the 12 calls on March 5, 2026"
+            " was answered.' WHERE id = (SELECT paragraph_id FROM claims WHERE id = ?)",
+            (before[0],),
+        )
+    _propose_one_more(conn, "The 12 calls on March 5, 2026 were answered.")
+    setup = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+    row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
+    assert "Its paragraph says \u201cNone of\u201d, and this claim does not." in row
+    assert "<details class='claim-para' open>" in row
+    assert "1 leaves out a limit its paragraph gives and waits for you one by one." in setup
+    n = len(before)
+    assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
+    post(app, "/claims/accept_all", claims=",".join([*before, "claim:named"]), next="/setup")
+    note = flash(app)
+    assert "1 left for you to decide one by one: claim:named" in note
+    assert "Each leaves out a limit its paragraph gives. Accept it as written" in note
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:named"]
+
+
+def test_set_up_says_what_a_vague_claim_points_to_and_why_a_type_changed(app, inputs):
+    """core/claims/guard.py and safe_type.py, in the examiner's words, under the claim."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    text = 'Item 1 has a contact saved as "Marc Garage" from an hour before the raid.'
+
+    def types(prompt: str) -> str:
+        if "Marc Garage" not in prompt:
+            return json.dumps({"claims": []})
+        good = json.loads(proposes(prompt))["claims"]
+        return json.dumps({"claims": [{**good[0], "text": text, "claim_type": "timing"}]})
+
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=types))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    _propose_one_more(conn, "Item 1 holds the contact described in paragraph 4.")
+
+    def rows() -> str:
+        return html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+
+    setup = rows()
+    assert (
+        "The model called this a timing claim. It says \u201cbefore the raid\u201d, which the"
+        " phone's records cannot settle, so it is listed as event and checks alone can never"
+        " support it."
+    ) in setup
+    row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
+    points = "\u201cdescribed in paragraph 4\u201d points to something this claim does not say."
+    assert points in row
+
+
 def test_set_up_names_what_the_proposal_left_out(app, inputs):
     """One total and "the audit log says why" let true claims go missing in silence."""
     case = _make_case(app, inputs)
@@ -867,13 +928,14 @@ def test_set_up_names_what_the_proposal_left_out(app, inputs):
             return json.dumps({"claims": []})
         good = json.loads(proposes(prompt))["claims"]
         bad = {**good[0], "text": 'Item 1 contains 977 contacts named "Marc Garage".'}
-        return json.dumps({"claims": [*good, bad]})
+        # a repeat of a kept claim loses nothing: neither the message nor the list counts it
+        return json.dumps({"claims": [*good, good[0], bad]})
 
     app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=wrong))
     post(app, "/claims/propose", next="/setup")
     wait(app.jobs.current)  # type: ignore[arg-type]
     n = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-    assert f"{n} left out by the claim checks (step 2 names each paragraph)" in (
+    assert f"; {n} left out by the claim checks (step 2 names each paragraph)" in (
         app.jobs.current.message  # type: ignore[union-attr]
     )
     setup = html.unescape(get(app, "/setup").text)
@@ -882,6 +944,39 @@ def test_set_up_names_what_the_proposal_left_out(app, inputs):
     assert "1 left out because it gives a number the paragraph does not write." in box
     assert "977" not in box  # the proposal's own words failed their check
     assert "Sentences with no proposed claim" in box and "<blockquote>" in box
+
+
+def test_set_up_names_the_part_of_a_sentence_no_claim_says_and_escapes_it(app, inputs):
+    """A sentence that gave one claim was never listed, whatever else it said."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    pid = conn.execute(
+        "SELECT id FROM govdoc_paragraphs WHERE text LIKE '%Marc Garage%' LIMIT 1"
+    ).fetchone()[0]
+    rest = "none of them longer than <b>five</b> minutes & 7 seconds"
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = ?",
+        (f"Item 1 holds a contact named Marc Garage, {rest}.", pid),
+    )
+    conn.commit()
+
+    def one(prompt: str) -> str:
+        if "Marc Garage" not in prompt:
+            return json.dumps({"claims": []})
+        text = "Item 1 holds a contact named Marc Garage."
+        return json.dumps(
+            {"claims": [{"text": text, "claim_type": "identity", "span": "Item 1 holds a contact"}]}
+        )
+
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=one))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    page = get(app, "/setup").text
+    raw = re.search(r"<details class='fold' id='left-out'>.*?</details>", page, re.S).group(0)
+    assert "<b>" not in raw
+    box = html.unescape(re.sub(r"</?(?:span|bdi)[^>]*>", "", raw))
+    assert "1 sentence claimed in part" in box
+    assert f"Not in a proposed claim: \u201c{rest}.\u201d" in box
 
 
 def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, inputs):

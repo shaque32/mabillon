@@ -4,8 +4,8 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-24 (status refresh after #370)
-- **main:** `906655e` (merge of #370, 2026-12-24). Everything merged through #374, #372 and #370 is covered.
+- **As of:** 2026-12-24 (status refresh after #373)
+- **main:** `eca1268` (merge of #373, 2026-12-24). Everything merged through #375 and #373 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
@@ -18,7 +18,7 @@ or is only reported in a changelog entry or project record, it says so.
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refreshes those of #367, #372 and #370 (#358, #359, #363 and #371 record no status change; #328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refreshes those of #367, #372 and #370 (#358, #359, #363, #371 and #373 record no status change; #328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -783,13 +783,14 @@ no status change (#371); validation scorer 1.8.0, v6's verdicts after an examine
 amendment 2, eval only (#367); status refresh (#374); explanation lines on a held claim say only what
 their rows show, wording only, absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1,
 weekday 1.2.1, alternatives 1.2.1, report 0.45.1 (#372); the default bundle of a LEAPP case exports
-again, and what two phones each hold of one exchange is counted by text and time, report 0.45.2 (#370).
+again, and what two phones each hold of one exchange is counted by text and time, report 0.45.2 (#370); status refresh (#375);
+app look: one font, one pill, flat cards, one column, no status change (#373).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-24:
-#336 (LEAPP zone sources); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3), #373 (app look: one font, flat cards); Dependabot #242. None
+#336 (LEAPP zone sources), #376 (citation tracer 0.5.0, eval only); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3), #377 (records nearest an untested claim); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
