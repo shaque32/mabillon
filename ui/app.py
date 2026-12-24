@@ -1056,8 +1056,8 @@ class App:
         """Accept, as written, the proposed claims the page listed (only those: a claim
         proposed after the page was drawn was not read, so it waits), except a communication
         or timing claim that names no record of its own (core/claims/guard.py) and a claim that
-        writes a name its paragraph does not (core/claims/left_out.py), which wait to be decided
-        one by one."""
+        writes a name or number its paragraph does not (core/claims/left_out.py), which wait to
+        be decided one by one."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
@@ -1095,7 +1095,9 @@ class App:
                     " record it means."
                 )
             if unwritten:
-                out += f" {_of(unwritten, len(held))} a name its paragraph does not write."
+                out += (
+                    f" {_of(unwritten, len(held))} a name or number its paragraph does not write."
+                )
             out += " Accept it as written, edit it, or remove it."
         if (newer := left - len(held)) > 0:
             out += f" {newer} more proposed since that page was drawn; decide on them below."

@@ -9,8 +9,9 @@ in its text appears in the paragraph as written (anchors_not_in). A full stop or
 put just inside a closing quote mark is moved outside it first, so the stored quote is the
 document's words (settle_quote_ends). Any other word in capitals the paragraph never writes, and
 any number, date or time it does not write whole (names_not_in), does not drop the claim: the Set
-up page marks it and Accept all leaves it to the expert. A paragraph whose whole output is unusable yields no
-claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
+up page marks it and Accept all leaves it to the expert. A paragraph whose whole output is
+unusable yields no claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs
+claims by hand.
 """
 
 from __future__ import annotations

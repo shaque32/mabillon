@@ -140,3 +140,104 @@ def test_unwritten_names_reads_the_whole_paragraph(tmp_path):
     assert unwritten_names(conn, "para:gd1:1", "PETROV wrote on Signal.") == ["Signal"]
     assert unwritten_names(conn, "para:gd1:1", CALL) == []
     assert unwritten_names(conn, "para:none", CALL) == []
+
+
+# ---------------------------------------------------------------- attack on the list, 2026-12-24
+
+
+def _one(tmp_path, text: str, claims: list[dict]):
+    conn, ex = _case(tmp_path, claims, [])
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (text,))
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    return conn, left_out(conn)
+
+
+CALLS = (
+    "The log shows 9 calls between PETROV and REYES in March, none of which lasted longer than"
+    " five minutes, and PETROV then sent REYES a photograph."
+)
+
+
+def test_the_part_of_a_sentence_no_claim_says_is_listed(tmp_path):
+    """One claim from a sentence hid the rest of it: the re-test lost "none of which lasted
+    longer than five minutes" this way."""
+    calls = _claim(
+        "The log shows 9 calls between PETROV and REYES in March.", "The log shows 9 calls", "count"
+    )
+    photo = _claim("PETROV sent REYES a photograph.", "PETROV then sent REYES a photograph")
+    _, got = _one(tmp_path, CALLS, [calls, photo])
+    (p,) = got.partly
+    assert p.paragraph_id == "para:gd1:1"
+    assert p.sentences == ((CALLS, ("none of which lasted longer than five minutes,",)),)
+
+
+def test_a_sentence_its_claims_say_whole_is_not_listed(tmp_path):
+    whole = [
+        _claim("The log shows 9 calls between PETROV and REYES in March.", "9 calls", "count"),
+        _claim("None of the 9 calls lasted longer than five minutes.", "none of which", "absence"),
+        _claim("PETROV sent REYES a photograph.", "PETROV then sent"),
+    ]
+    _, got = _one(tmp_path, CALLS, whole)
+    assert got.partly == ()
+    assert [u.paragraph_id for u in got.unclaimed] == ["para:gd1:2"]
+
+
+def test_a_dropped_not_is_listed(tmp_path):
+    text = "PETROV called REYES on March 5, and the phone holds no record of a reply."
+    _, got = _one(
+        tmp_path,
+        text,
+        [_claim("PETROV called REYES on March 5, and the phone holds a record of a reply.", text)],
+    )
+    assert "no record of a reply" in " ".join(got.partly[0].sentences[0][1])
+
+
+def test_a_long_span_does_not_hide_a_sentence_its_claim_does_not_say(tmp_path):
+    """A model may copy the whole paragraph as the span of one claim: every sentence then counted
+    as used, and the call and the absence went missing in silence."""
+    _, got = _one(tmp_path, P3, [_claim(QUOTE, P3)])
+    listed = [s for u in got.unclaimed for s in u.sentences] + [
+        s for p in got.partly for s, _ in p.sentences
+    ]
+    assert "REYES called PETROV at 9:05 p.m. that night." in listed
+    assert "Neither of them wrote again." in listed
+    assert not any(s.startswith("On March 12") for s in listed)
+
+
+def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_path):
+    """Before paragraphs were read across a page break, a proposal was logged under the id of
+    each part; only the first part's was read here, so a drop on the second was lost."""
+    from core.review import audit_log
+
+    conn, _ = _case(tmp_path)
+    g, n = conn.execute(
+        "SELECT govdoc_id, para_no FROM govdoc_paragraphs WHERE id = 'para:gd1:1'"
+    ).fetchone()
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET para_no = ?, page = 9, text = 'He left at noon.'"
+        " WHERE id = 'para:gd1:2' AND govdoc_id = ?",
+        (n, g),
+    )
+    drop = {"paragraph_id": "para:gd1:2", "index": None, "reason": "not valid JSON"}
+    with conn:
+        audit_log.append(
+            conn,
+            NOW,
+            "system:claim-extractor",
+            "claims.proposed",
+            {"paragraphs": ["para:gd1:1", "para:gd1:2"], "drops": [drop]},
+        )
+    got = left_out(conn)
+    assert [d.paragraph_id for d in got.dropped] == ["para:gd1:1"]
+    assert got.dropped[0].why == ("the model's whole answer could not be used",)
+    # proposed again since, whole: the old part's drop is no longer the latest
+    with conn:
+        audit_log.append(
+            conn,
+            NOW,
+            "system:claim-extractor",
+            "claims.proposed",
+            {"paragraphs": ["para:gd1:1"], "drops": []},
+        )
+    assert left_out(conn).dropped == ()

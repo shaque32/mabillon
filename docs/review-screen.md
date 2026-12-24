@@ -83,10 +83,11 @@ unencrypted-backup warning stay on the closed rows.
    of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
-   up or down: the audit runs them in that order. A proposal that writes a name its paragraph
-   does not is marked with the name, and "Accept all" leaves it to be decided on its own. "Not
+   up or down: the audit runs them in that order. A proposal that writes a name or number its
+   paragraph does not is marked with it, and "Accept all" leaves it to be decided on its own. "Not
    covered", folded under the claims, names each paragraph where the checks left a proposal out,
-   each paragraph that was not read, and each sentence no proposed claim came from. The audit
+   each paragraph that was not read, each sentence no proposed claim came from, and each sentence
+   whose claims leave part of it out, with that part. The audit
    cannot start while a proposal is undecided. After a finished audit with nothing left to decide, the claims table folds under
    one line ("23 claims: reword, reorder or remove one"); a change made inside it brings the
    page back with the table open (`/setup?claims=1`).

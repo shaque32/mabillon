@@ -4754,8 +4754,9 @@ def setup_page(
             if n_named := len(alone) - n_held:
                 one = n_named == 1
                 held_note += (
-                    f" {n_named} write{'s' if one else ''} a name {'its' if one else 'their'}"
-                    f" paragraph does not and wait{'s' if one else ''} for you one by one."
+                    f" {n_named} write{'s' if one else ''} a name or number"
+                    f" {'its' if one else 'their'} paragraph does not and"
+                    f" wait{'s' if one else ''} for you one by one."
                 )
             out.append(
                 page.form(
@@ -5522,8 +5523,9 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
 
 
 def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
-    """The words in capitals a proposed claim writes and its paragraph does not, under the claim:
-    a name the model may have added, or only a word it chose. The examiner decides."""
+    """The words in capitals and the numbers a proposed claim writes and its paragraph does not,
+    under the claim: a name the model may have added, or only a word it chose. "As written",
+    because a 5 may stand there inside 9:05. The examiner decides."""
     if c.status.value != "proposed":
         return ""
     names = unwritten_names(conn, c.paragraph_id, c.text)
@@ -5532,23 +5534,25 @@ def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
     said = ", ".join(f"\u201c{q(n)}\u201d" for n in names)
     return (
         f"<p class='unwritten'>{said} {'is' if len(names) == 1 else 'are'} not in this"
-        " paragraph.</p>"
+        " paragraph as written.</p>"
     )
 
 
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py), folded under the claims: the
-    paragraphs where a proposal was dropped, the paragraphs never read, and each sentence no
-    proposed claim came from. The dropped proposals' own words are not shown: they failed
-    their check against the document."""
-    if not (left.dropped or left.unclaimed or left.unread):
+    paragraphs where a proposal was dropped, the paragraphs never read, each sentence no proposed
+    claim came from, and each sentence whose claims leave part of it out. The dropped proposals'
+    own words are not shown: they failed their check against the document."""
+    if not (left.dropped or left.unclaimed or left.partly or left.unread):
         return ""
     n_drop = sum(len(d.why) for d in left.dropped)
     n_said = sum(len(u.sentences) for u in left.unclaimed)
+    n_part = sum(len(p.sentences) for p in left.partly)
     counts = [
         *([f"{_n(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{_n(len(left.unread), 'paragraph')} not read"] if left.unread else []),
         *([f"{_n(n_said, 'sentence')} with no proposed claim"] if n_said else []),
+        *([f"{_n(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
     out = [
         f"<details class='fold' id='left-out'><summary>Not covered: {e(', '.join(counts))}"
@@ -5584,13 +5588,30 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     if left.unclaimed:
         out.append(
             "<h3>Sentences with no proposed claim</h3><p class='muted'>Many of these make no "
-            "claim about the phones. If one does, add it yourself. A sentence that gave one "
-            "claim is not listed, though it may hold a second.</p><ul>"
+            "claim about the phones. If one does, add it yourself.</p><ul>"
             + "".join(
                 f"<li>{e(_where_short(conn, u.paragraph_id))}"
                 + "".join(f"<blockquote>{q(s)}</blockquote>" for s in u.sentences)
                 + "</li>"
                 for u in left.unclaimed
+            )
+            + "</ul>"
+        )
+    if left.partly:
+        out.append(
+            "<h3>Sentences claimed in part</h3><p class='muted'>These gave a proposed claim, but "
+            "no claim from them says the words below each one. The comparison is of words, so a "
+            "claim that says them wrongly is not listed.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, p.paragraph_id))}"
+                + "".join(
+                    f"<blockquote>{q(s)}</blockquote><p class='unsaid'>Not in a proposed claim: "
+                    + "; ".join(f"\u201c{q(part)}\u201d" for part in parts)
+                    + "</p>"
+                    for s, parts in p.sentences
+                )
+                + "</li>"
+                for p in left.partly
             )
             + "</ul>"
         )
