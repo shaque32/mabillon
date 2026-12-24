@@ -21,7 +21,7 @@ CSS = """
 .pg-activity form.reportswitch { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s2) var(--s5); margin: 0;
   padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border-radius: var(--radius); }
 .pg-activity form.reportswitch p { flex: 1 1 40ch; margin: 0; }
 .pg-activity form.reportswitch button { flex: none; }
 

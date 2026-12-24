@@ -12,8 +12,7 @@ CSS = """
 .nf { font-weight: 600; }
 pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   font: 400 var(--t1)/var(--l1) var(--mono); margin: var(--s3) 0 0; padding: var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 
 /* the group's shared bits: the quiet link back (ui/theme.py) again under a long conversation,
    so its end is not a dead end */

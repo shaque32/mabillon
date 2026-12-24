@@ -1078,7 +1078,7 @@ def _need_chips(st: ClaimState) -> str:
     if st.css == "v-supai":
         todo.append("Rests on AI review, not an expert's acceptance")
     if st.untested and st.agent_waiting:
-        todo.append(f"{icon('spark')}Assumptions proposed by agent")
+        todo.append("Assumptions proposed by agent")
         note = "<span class='note'>Nothing is used until you accept</span>"
     elif st.untested:
         todo.append("Check this claim yourself")
@@ -1362,9 +1362,7 @@ def claims_queue(
         lede = f"<p class='lede'>Next: {e(next_step)} <a href='/setup'>Set up and run</a>.</p>"
     out = [
         f"<div class='pg-claims{_support_mark(states)}'>"
-        "<header class='hero'><div>"
-        + (f"<p class='total'>{_n(total, 'claim', 'claims')}</p>" if total else "")
-        + f"<h1>{e(head)}</h1></div>"
+        f"<header class='hero'><h1>{e(head)}</h1>"
         "<span class='head-acts'>"
         + (_find_form(find) if total else "")
         + f"<a class='words' href='/help#words'>{icon('book')}What the words mean</a> "
@@ -5056,20 +5054,12 @@ def setup_page(
         headline = f"{needs} step{'s' if needs > 1 else ''} need{'' if needs > 1 else 's'} you"
     else:
         headline = "Every step is done"
-    marks = [
-        "you"
-        if name == now
-        else ""
-        if state.get(name) or (name == "run" and run_done and not todo)
-        else "o"
+    done = sum(
+        1
         for name, _ in STEPS
-    ]
-    pips = "".join(f"<i class='{m}'></i>" if m else "<i></i>" for m in marks)
-    hero = (
-        "<header class='hero'><p class='eyebrow'><span>Set up and run</span>"
-        f"<span class='pips' role='img' aria-label='{marks.count('')} of {len(STEPS)} steps done'>"
-        f"{pips}</span></p><h1>{e(headline)}</h1></header>"
+        if name != now and (state.get(name) or (name == "run" and run_done and not todo))
     )
+    hero = f"<header class='hero'><h1>{e(headline)}</h1></header>"
 
     # the case file: housekeeping that is not a step
     name_row = name_form(page, "/setup")
@@ -5086,11 +5076,10 @@ def setup_page(
     side = (
         "<aside class='side' aria-label='This case'><div class='sidecard'><h2>This case</h2>"
         "<dl class='kv'>"
-        f"<div><dt>{icon('doc')}Files</dt><dd>{len(srcs)}</dd></div>"
-        f"<div><dt>{icon('hash')}Hashes</dt><dd>{'SHA-256' if srcs else 'None yet'}</dd></div>"
-        f"<div><dt>{icon('list')}Claims</dt><dd>{len(order)}</dd></div>"
-        f"<div><dt>{icon('unlock' if protection == 'plain' else 'lock')}Encryption</dt>"
-        f"<dd>{locked}</dd></div></dl></div>"
+        f"<div><dt>Files</dt><dd>{len(srcs)}</dd></div>"
+        f"<div><dt>Hashes</dt><dd>{'SHA-256' if srcs else 'None yet'}</dd></div>"
+        f"<div><dt>Claims</dt><dd>{len(order)}</dd></div>"
+        f"<div><dt>Encryption</dt><dd>{locked}</dd></div></dl></div>"
         + (_audit_card(conn, audited) if audited else "")
         + "</aside>"
     )
@@ -5098,7 +5087,8 @@ def setup_page(
         "<div class='pg-setup'>"
         + hero
         + recovery_box(page, recovery_key, recovery_unconfirmed)
-        + f"<div class='cols'><div class='rail'><ol class='steps' aria-label='Steps'>"
+        + "<div class='cols'><div class='rail'>"
+        f"<ol class='steps' aria-label='Steps: {done} of {len(STEPS)} done'>"
         f"{''.join(steps)}</ol>"
         f"<h2 class='cf-head'>Case file</h2><div class='casefile'>{casefile}</div></div>"
         f"{side}</div></div>"

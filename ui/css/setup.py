@@ -33,7 +33,7 @@ table.claim-order .claim-actions form.inline { display: flex; gap: var(--s1); }
 table.claim-order .claim-actions button { margin: 0; }
 /* Quiet controls on every row: the arrows and Remove show a fill only on hover or focus */
 table.claim-order .claim-actions button:not([value=accepted]) { background: transparent;
-  border-color: transparent; box-shadow: none; font-weight: 400; color: var(--muted); }
+  border-color: transparent; font-weight: 400; color: var(--muted); }
 table.claim-order .claim-actions button:not([value=accepted]):hover,
 table.claim-order .claim-actions button:not([value=accepted]):focus-visible {
   background: var(--well); color: var(--ink); }
@@ -47,17 +47,10 @@ table.claim-order td.decide details > summary { white-space: nowrap; color: var(
   font-size: var(--t1); line-height: var(--l1); }
 table.claim-order td.decide textarea { width: 100%; min-width: 260px; margin: var(--s1) 0; }
 
-/* Set up and run: a rail of five steps. A small line with one pip per step, then the page's
-   headline: what waits on the examiner. */
+/* Set up and run: the page's headline (what waits on the examiner), then a rail of five
+   steps. The rail shows how far the case is, so nothing over the headline repeats it. */
 .pg-setup .hero { margin: 0 0 var(--s5); }
-.pg-setup .eyebrow { display: flex; align-items: center; gap: var(--s3); max-width: none;
-  margin: 0 0 var(--s1); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-setup .hero h1 { margin: 0; }
-.pg-setup .pips { display: inline-flex; align-items: center; gap: var(--s1); }
-.pg-setup .pips i { width: 18px; height: 5px; border-radius: var(--radius-s);
-  border: 1px solid var(--ink); background: var(--ink); }
-.pg-setup .pips i.o { background: transparent; border-color: var(--line-strong); }
-.pg-setup .pips i.you { background: var(--accent-wash); border-color: var(--accent); }
 .pg-setup .flash.recovery { max-width: none; }
 .pg-setup .cols { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: var(--s6);
   align-items: start; }
@@ -92,7 +85,7 @@ ol.steps > li.now::before, ol.steps > li.todo::before, ol.steps > li.idle::befor
 ol.steps > li.step:last-child::before { display: none; }
 
 .step .panel { display: block; margin: 0; background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .step details.panel { overflow: hidden; }
 ol.steps > li.row:has(+ li.row) .panel { border-bottom-left-radius: 0;
   border-bottom-right-radius: 0; }
@@ -112,7 +105,7 @@ details.srow > summary h2 { grid-column: 1; }
   color: var(--muted); }
 .srow summary .chips { grid-column: 2; grid-row: 1 / span 2; justify-content: flex-end; }
 .pg-setup .chips { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s1) var(--s2); }
+  gap: var(--s1) var(--s4); }
 .pg-setup .chev { grid-column: 3; grid-row: 1 / span 2; display: grid; color: var(--muted);
   transition: transform 0.2s var(--ease); }
 .pg-setup details[open] > summary .chev { transform: rotate(180deg); }
@@ -120,17 +113,16 @@ details.srow > summary h2 { grid-column: 1; }
 .srow > .body > :last-child, .step .panel > :last-child { margin-bottom: 0; }
 
 /* the step that needs you, and Run */
-.step.now .panel { padding: var(--s5); border-color: var(--accent-line);
-  border-radius: var(--radius-xl); box-shadow: var(--shadow-2); }
+.step.now .panel { padding: var(--s5); border-color: var(--accent-line); }
 /* a step that never shuts, outside its turn: an open card as quiet as a row (the model step,
    whose two consent boxes stay in view once the choice is saved) */
 .step.card .panel { padding: var(--s3) var(--s5) var(--s5); }
 .step.card .phead { min-height: 40px; }
 .step.later .panel { padding: var(--s4) var(--s5); background: transparent;
-  border: 1px dashed var(--line-strong); box-shadow: none; }
+  border: 1px dashed var(--line-strong); }
 .phead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s4);
   align-items: center; margin: 0 0 var(--s3); }
-.step.now .phead h2 { font: 400 var(--t4)/var(--l4) var(--serif); }
+.step.now .phead h2 { font: 600 var(--t3)/var(--l3) var(--sans); }
 .phead h2, .phead .fact { grid-column: 1; }
 .phead .fact { margin: 0; font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .phead .chips { grid-column: 2; grid-row: 1 / span 2; }
@@ -138,7 +130,7 @@ details.srow > summary h2 { grid-column: 1; }
 
 /* tables inside a step stack: each row is a short block, its cells one under another, and the
    header row stays for screen readers only. A step's column is too narrow for five columns. */
-.steps table { margin: var(--s2) 0 var(--s4); box-shadow: none; }
+.steps table { margin: var(--s2) 0 var(--s4); }
 .steps table:not(.tidy) { display: block; overflow-x: auto; }
 table.tidy, table.tidy tbody { display: block; overflow: visible; }
 table.tidy thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -180,7 +172,7 @@ table.tidy tr:target { border-radius: var(--radius); }
 
 /* the files of the case: one block per file, its limits in view, the rest in its Read more */
 ul.files { list-style: none; margin: 0 0 var(--s3); padding: 0; border: 1px solid var(--line);
-  border-radius: var(--radius-l); }
+  border-radius: var(--radius); }
 ul.files > li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto;
   gap: var(--s1) var(--s3); align-items: start; max-width: none; margin: 0;
   padding: var(--s3) var(--s4); }
@@ -207,7 +199,7 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
   align-items: start; margin: 0 0 var(--s3); }
 .pg-setup .opt { display: flex; flex-direction: column; min-width: 0;
   background: var(--surface); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-l); box-shadow: var(--shadow-1);
+  border-radius: var(--radius);
   transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
 .pg-setup .opt:has(> label input:checked) { background: var(--accent-wash);
   border-color: var(--accent); }
@@ -245,7 +237,7 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
 .pg-setup .consent { display: grid; gap: var(--s2); margin: 0 0 var(--s4); }
 .pg-setup label.tick { display: grid; grid-template-columns: 18px minmax(0, 1fr);
   gap: var(--s3); max-width: none; margin: 0; padding: var(--s3) var(--s4);
-  background: var(--well); border: 1px solid var(--well); border-radius: var(--radius-l);
+  background: var(--well); border: 1px solid var(--well); border-radius: var(--radius);
   cursor: pointer; text-wrap: pretty;
   transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
 .pg-setup label.tick:hover { border-color: var(--line-strong); }
@@ -254,21 +246,21 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
 .pg-setup form.choice { margin: 0; }
 .pg-setup .pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 
-/* beside the rail: the case's facts and its last audit, quiet */
+/* beside the rail: the case's facts and its last audit, as two plain lists with a hairline
+   between them */
 .pg-setup .side { position: sticky; top: calc(var(--top) + var(--s5)); display: grid;
   gap: var(--s4); }
-.pg-setup .sidecard { display: block; padding: var(--s4) var(--s5); background: var(--well);
-  border-radius: var(--radius-l); color: var(--ink); text-decoration: none; }
+.pg-setup .sidecard { display: block; color: var(--ink); text-decoration: none; }
+.pg-setup .sidecard + .sidecard { padding-top: var(--s4); border-top: 1px solid var(--line); }
 .pg-setup .side h2 { margin: 0; font: 600 var(--t2)/var(--l2) var(--sans); }
 .pg-setup dl.kv { margin: var(--s2) 0 0; }
 .pg-setup dl.kv > div { display: flex; align-items: center; gap: var(--s3);
   padding: var(--s2) 0; }
-.pg-setup dl.kv > div + div { border-top: 1px solid var(--line-strong); }
-.pg-setup dl.kv dt { flex: 1; display: flex; align-items: center; gap: var(--s2);
-  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-setup dl.kv > div + div { border-top: 1px solid var(--line); }
+.pg-setup dl.kv dt { flex: 1; font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-setup dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-.pg-setup a.audit { transition: background-color 0.15s var(--ease); }
-.pg-setup a.audit:hover { background: var(--sunk); }
+.pg-setup a.audit:hover .lbl { color: var(--ink); text-decoration: underline 1px var(--muted);
+  text-underline-offset: 0.2em; }
 .pg-setup .audit .hd { display: flex; align-items: baseline; justify-content: space-between;
   gap: var(--s2); font-variant-numeric: tabular-nums; }
 .pg-setup .audit .lbl { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
@@ -304,7 +296,7 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
 .pg-setup h2.cf-head { margin: var(--s7) 0 var(--s3) var(--s7);
   font: 600 var(--t2)/var(--l2) var(--sans); }
 .casefile { margin-left: var(--s7); background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-l); box-shadow: var(--shadow-1); overflow: hidden; }
+  border-radius: var(--radius); overflow: hidden; }
 .casefile > * + * { border-top: 1px solid var(--line); }
 .casefile details.cfold { margin: 0; }
 .casefile details.cfold > summary, .casefile .cfrow { display: grid;
@@ -336,8 +328,7 @@ fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
 .casefile .cfrow.open > .body form.box { margin: var(--s3) 0 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pg-setup .chev, .pg-setup .opt, .pg-setup label.tick, .pg-setup a.audit {
-    transition: none; }
+  .pg-setup .chev, .pg-setup .opt, .pg-setup label.tick { transition: none; }
 }
 @media (max-width: 1100px) {
   .pg-setup .cols { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
@@ -405,16 +396,15 @@ ul.ready li.todo::before { border-color: var(--accent); }
 .checks { display: grid; gap: var(--s2); margin: 0 0 var(--s3); }
 .checks label { display: flex; align-items: flex-start; gap: var(--s3); margin: 0;
   max-width: 88ch; padding: var(--s3) var(--s4); background: var(--well);
-  border-radius: var(--radius-l); cursor: pointer; }
+  border-radius: var(--radius); cursor: pointer; }
 details.options { margin: 0 0 var(--s3); }
 details.options > summary { color: var(--muted); }
 
 /* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
    the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
 /* the audit's progress (/run): the head and the claims table in one column */
-.pg-run, main:has(> .pg-run) > .banner { max-width: 880px; }
 .pg-run .inline-actions { margin: var(--s4) 0; }
-.pg-run .inline-actions a.button { min-height: 40px; padding: 0 var(--s5); }
+.pg-run .inline-actions a.button { padding: 0 var(--s5); }
 .pg-run table.runlist td:nth-child(2) { font-weight: 600; }
 .pg-run table.runlist td:nth-child(2) a { text-decoration: none; }
 .pg-run table.runlist td:first-child, .pg-run table.runlist td:nth-child(3) {
