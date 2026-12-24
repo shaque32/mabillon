@@ -110,6 +110,7 @@ from core.report import selection as selection_html
 from core.report import timeline as timeline_html
 from core.report import why
 from core.report.fmt import e, q, said
+from core.report.own_names import quote_names
 from core.review import account_names, activity, audit_log, device_names
 from core.review.status import (
     AWAITING_EXPERT,
@@ -262,7 +263,12 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-REPORT_VERSION = "0.45.2"
+# 0.46.0: a claim whose section would hold one of the four words Mabillon never prints, in
+#   Mabillon's own words, is named as not shown and the rest of the report is written; before,
+#   it stopped the whole report. A record's own words never count (core/audit/record_words.py),
+#   and an account, a contact or another name that holds one of them ("Deleted Account", as
+#   Telegram names a closed one) is printed in quotation marks (core/report/own_names.py).
+REPORT_VERSION = "0.46.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1135,6 +1141,41 @@ def claim_appendix(
     )
 
 
+def _or_not_shown(
+    conn: sqlite3.Connection | None, st: ClaimState, section: str, instead: str
+) -> str:
+    """One claim's part of the report, or what names it as not shown when Mabillon's own words in
+    it hold a word Mabillon never prints: one such line must not cost the examiner the report.
+    With no case to read the records from, the section stays as it is, for the check on the whole
+    report."""
+    if conn is None:
+        return section
+    try:
+        invariants.check_report_text(section, conn)
+    except invariants.InvariantViolation:
+        return instead
+    return section
+
+
+def not_shown_block(st: ClaimState) -> str:
+    """The claim's section when it cannot be printed: its name, its words and its verdict."""
+    return (
+        f'<div class="claim" id="{e(st.claim.id)}"><h3>{e(st.name)} <span class=\'muted\'>· not '
+        f"shown</span></h3><blockquote>{q(st.claim.text)}</blockquote>"
+        f"<p><strong>This claim's section is not shown.</strong> One of Mabillon's own lines in it "
+        "uses a word Mabillon never prints, so the section was left out. This is a fault in "
+        "Mabillon, not in the case: please report it. The rest of the report is complete.</p>"
+        f"<p>Verdict in this audit: {e(st.label)}</p></div>"
+    )
+
+
+def not_shown_appendix(st: ClaimState) -> str:
+    return (
+        f"<div class='claim-ids' id='{e(appendix_anchor(st.claim.id))}'><h3>{e(st.name)}</h3>"
+        "<p>Not shown: see the claim above.</p></div>"
+    )
+
+
 def _claim_block(
     conn: sqlite3.Connection,
     st: ClaimState,
@@ -1285,7 +1326,10 @@ def _claim_block(
 
 
 def searches_section(
-    states: list[ClaimState], srcs: list[tuple], names: case_names.Names | None = None
+    states: list[ClaimState],
+    srcs: list[tuple],
+    names: case_names.Names | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     """What each completeness (absence or count) check searched, and the sources' coverage."""
     shown = names.html if names else e
@@ -1304,11 +1348,13 @@ def searches_section(
                 )
                 or "none named"
             )
-            rows.append(
+            row = (
                 f"<tr><td>{e(st.name)}</td><td>{shown(a.text)}</td>"
                 f"<td>{e(c.check_name)} {e(c.check_version)}</td><td>{e(c.outcome.value)}</td>"
                 f"<td>{shown(c.searched)}</td><td>{e(searched_sources)}</td></tr>"
             )
+            left_out = f"<tr><td>{e(st.name)}</td><td colspan='5'>Not shown.</td></tr>"
+            rows.append(_or_not_shown(conn, st, row, left_out))
     out = [
         "<h2>Searches and coverage</h2><p>Absence and count findings rest on searches. A search "
         "that finds nothing shows only that the searched records do not contain it; records a "
@@ -1582,12 +1628,16 @@ def render_report(
     challenged = challenge.found_items(conn, run)
     marks = repair_marks(testability.used_repairs(conn, run))
     names = case_names.Names(conn)
+    # A scoped bundle leaves records out, so whose words a line holds cannot be read from its
+    # rows: there the export checks the whole report against the whole case instead.
+    known = conn if scope is None else None
     for st in states:
         named = len(set((manifest.get(st.claim.id) or {}).get("evidence", [])))
         left = max(named - len(st.evidence), 0) if scope is not None and st.decision else 0
-        parts.append(_claim_block(conn, st, case, left, challenged, marks, names))
+        block = _claim_block(conn, st, case, left, challenged, marks, names)
+        parts.append(_or_not_shown(known, st, block, not_shown_block(st)))
 
-    parts.append(searches_section(states, srcs, names))
+    parts.append(searches_section(states, srcs, names, known))
     timeline = timeline or timeline_html.Settings()
     if whole:
         parts.append(timeline_html.report_section(conn, timeline))
@@ -1693,7 +1743,10 @@ def render_report(
             )
         parts.append("</table>")
     parts.append(activity_section(conn, scope))
-    appendix = [claim_appendix(conn, st, marks, names) for st in states]
+    appendix = [
+        _or_not_shown(known, st, claim_appendix(conn, st, marks, names), not_shown_appendix(st))
+        for st in states
+    ]
     if any(appendix):
         parts.append(
             "<h2 id='appendix'>Appendix: each verdict's exact rule text and ids</h2><p>Each "
@@ -1702,7 +1755,7 @@ def render_report(
             "above give the same reasons in plain lines.</p>" + "".join(appendix)
         )
     parts.append("</body></html>")
-    return "".join(parts)
+    return quote_names("".join(parts), conn)
 
 
 def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None) -> str:
@@ -1847,7 +1900,7 @@ def write_report(
 ) -> Path:
     """Render, check the tool's own wording, then write. Raises InvariantViolation on a bad word."""
     text = render_report(conn, timeline)
-    invariants.check_report_text(text)
+    invariants.check_report_text(text, conn)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path

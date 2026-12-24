@@ -780,7 +780,8 @@ def _build(
         report = report_html.render_report(mem, logged, scope.scope())
     finally:
         mem.close()
-    invariants.check_report_text(report)
+    # against the whole case: the report may name a record this bundle's scope leaves out
+    invariants.check_report_text(report, conn)
     files[REPORT] = report.encode("utf-8")
     if inputs_dir is not None:
         _case_copies(facts["inputs"], inputs_dir)

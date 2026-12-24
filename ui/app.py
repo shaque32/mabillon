@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit.invariants import InvariantViolation, check_report_text
+from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
@@ -71,6 +71,7 @@ from core.llm import cloud as cloud_llm
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.letter import request_letter
+from core.report.own_names import quote_names
 from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
@@ -277,9 +278,11 @@ class App:
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
+        self._typed: list[str] = []  # see `_keep_typed`
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
+        self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
         self._added: str | None = None
         # the claims whose verdict the last re-run changed, for the next page only, so their
         # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
@@ -396,6 +399,7 @@ class App:
     def handle(self, req: Request) -> Response:
         self.path = req.path
         self._stand_in = ""
+        self._open_conn = None
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
         if req.method not in ("GET", "POST"):
@@ -408,6 +412,7 @@ class App:
             return self._stale_page()
         if req.method == "POST":
             self._last_view = None  # whatever the post did, the next page is a new view
+            self._keep_typed(req.form)
         if (req.method, req.path) in {("GET", p) for p in ACCOUNT_GET} | {
             ("POST", p) for p in ACCOUNT_POST
         }:
@@ -445,9 +450,11 @@ class App:
             return self._redirect("/cases")
         except db.Error as err:
             return self._plain(500, f"cannot open the case database: {err}")
+        self._open_conn = conn  # the word check reads whose words a page holds (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
         except audit_log.ChainBroken as err:
+            self._open_conn = None
             conn.close()
             self._close_broken(self.case)
             what = "No report" if req.path in ("/report", "/report.html") else "Case closed"
@@ -473,6 +480,7 @@ class App:
             back = pages.link(req.path, **req.query) if req.path in activity.PAGES else "/"
             return self._html(pages.stored_verdict_page(self._page(), str(err), back), 409)
         finally:
+            self._open_conn = None
             conn.close()
 
     def _setup_files(self) -> str:
@@ -1792,6 +1800,7 @@ class App:
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
+        self._typed = []
         case = self.case
         try:  # uploads skip handle(), so they check the log here, before a byte is written
             conn = connect(case.db)
@@ -1852,6 +1861,7 @@ class App:
             self.flash = (f"Not imported: {err}", True)
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
+        self._keep_typed({"file": up.file_name or ""})
         conn = connect(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
@@ -1904,7 +1914,7 @@ class App:
         if text is None:
             return self._not_found(page, "no request is needed for this case")
         try:
-            check_report_text(text)
+            check_report_text(text, conn)
         except InvariantViolation as err:
             return self._plain(500, f"letter withheld: {err}")
         return Response(
@@ -2050,11 +2060,35 @@ class App:
             ("Cache-Control", "no-store"),
         ]
 
+    def _keep_typed(self, form: dict[str, str]) -> None:
+        """What this form typed that holds one of the four words, until the next form. Never a
+        passphrase, a recovery key or the token."""
+        self._typed = [
+            v
+            for k, v in form.items()
+            if not any(secret in k for secret in ("pass", "key", "recovery", "token"))
+            and FORBIDDEN_WORDS.search(v)
+        ]
+
+    def _typed_names(self) -> list[str]:
+        """The names a person chose that a page may print and the case may not hold: the
+        examiner's, each case's with its place on this computer, and what the last form held (its
+        answer may repeat it)."""
+        names = [self.expert or "", str(self.home or ""), *self._typed]
+        listed = cases.list_cases(self.home) if self.home is not None else []
+        for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
+            names += [c.name, c.folder.name, str(c.folder), str(c.db)]
+        return [n for n in names if n]
+
     def _html(self, body: str, status: int = 200) -> Response:
+        if self._open_conn is not None:
+            body = quote_names(body, self._open_conn)
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
-            check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
+            own = TEXTAREA.sub("<textarea></textarea>", body)
+            if FORBIDDEN_WORDS.search(own):  # else there is nothing to look up
+                check_report_text(own, self._open_conn, self._typed_names())
         except InvariantViolation as err:
             return self._plain(500, f"page withheld: {err}")
         return Response(

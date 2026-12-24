@@ -3762,7 +3762,7 @@ def new_claim_page(
             + f"</span><span class='text'>{q(text)}</span></label>"
         )
     opts = "".join(
-        f"<fieldset class='paras'><legend>{e(title or 'The document')}</legend>"
+        f"<fieldset class='paras'><legend>{q(title) if title else 'The document'}</legend>"
         f"{''.join(items)}</fieldset>"
         for title, items in groups.items()
     )
@@ -3979,7 +3979,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     if total["views"]:
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
-            f"{'s' if total['sessions'] != 1 else ''}, by {e(', '.join(total['examiners']))}, "
+            f"{'s' if total['sessions'] != 1 else ''}, by {said(', '.join(total['examiners']))}, "
             f"from {screen_records.stamp(total['first_at'])} to "
             f"{screen_records.stamp(total['last_at'])}."
         )
@@ -4055,8 +4055,8 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
         when = activity.duration(s.seconds, s.away) if s.is_view else ""
         # a page by its name; an action as the Audit log says it, without the reason given
         # (the log has it), or its id where it has no sentence
-        said = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
-        what = said or e(s.where)
+        line = "" if s.is_view else log_words.sentence(s.action, s.payload, brief=True)
+        what = line or e(s.where)
         # only a page view has a time on the page: an action's item takes that cell's room too
         last = f"<td>{_step_item(s)}</td><td class='dur'>{e(when)}</td>"
         if not s.is_view:
@@ -4619,7 +4619,7 @@ def setup_page(
     has_run = conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is not None
     if srcs and not has_run:
         options = "".join(
-            f"<option value='{e(s[0])}'>{e(s[4])}</option>" for s in srcs
+            f"<option value='{e(s[0])}'>{q(s[4])}</option>" for s in srcs
         )  # s = (id, kind, fidelity, extraction, file name, ...)
         out.append(
             "<details class='fold' id='remove-file'><summary>Remove a wrongly imported file"

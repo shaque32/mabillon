@@ -775,7 +775,8 @@ def test_an_original_author_is_cited_never_written_as_bakers_words(conn, tmp_pat
     _one_message_case(conn, contradict_named=False)
     conn.commit()
     assert forwarded.affected(conn) == {named: "forwarded"}
-    cited = '<span class="q">Deleted Account</span>'
+    # in quotation marks, so nobody takes it as Mabillon saying something was deleted
+    cited = '<span class="q">\u201cDeleted Account\u201d</span>'
     html = render_report(conn)
     check_report_text(html)
     assert forwarded.AUTHOR_NOTE[0] in html and cited in html

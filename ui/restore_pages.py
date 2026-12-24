@@ -224,8 +224,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
         )
     )
     options = "<option value=''>(none)</option>" + "".join(
-        f"<option value='{e(pid)}'>Page {pg}, paragraph {e(lbl)}: "
-        f"{e(_option_text(txt, str(lbl)))}</option>"
+        f"<option value='{e(pid)}'>Page {pg}, paragraph {q(lbl)}: "
+        f"{q(_option_text(txt, str(lbl)))}</option>"
         for pid, pg, lbl, txt in paragraphs
     )
     out.append(

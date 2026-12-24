@@ -43,7 +43,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 
+from core.audit.record_words import RecordWords
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -428,13 +430,20 @@ def check_decision(
         )
 
 
-def check_report_text(html: str) -> None:
+def check_report_text(
+    html: str, conn: sqlite3.Connection | None = None, names: Iterable[str] = ()
+) -> None:
     """Tool-authored report text never uses the forbidden words. Cited spans, the expert's own
     reasons and notes, and the word a withheld rationale used are exempt. A model's rationale is
     checked item by item before it is shown (core/review/withheld.py), so one that reaches the
-    page anyway, or a model's reason, is checked like Mabillon's."""
+    page anyway, or a model's reason, is checked like Mabillon's. With the case (`conn`), words
+    that a sentence of Mabillon's prints from a record, unmarked, count as the record's, and so do
+    the examiner's and the cases' `names` (core/audit/record_words.py)."""
     own_text = WITHHELD_WORD.sub("", EXPERT_SPAN.sub("", QUOTED_SPAN.sub("", html)))
     m = FORBIDDEN_WORDS.search(own_text)
+    if m and (conn is not None or names):
+        own_text = RecordWords(conn, WORDS, names).unmarked(own_text)
+        m = FORBIDDEN_WORDS.search(own_text)
     if m:
         start = max(0, m.start() - 60)
         raise InvariantViolation(
