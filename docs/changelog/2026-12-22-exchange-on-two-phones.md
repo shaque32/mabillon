@@ -17,4 +17,6 @@
 - Open: two different messages with the same words within two minutes, one on each phone, still
   read as one, as they do everywhere in the audit.
 - Affects: capabilities (two counts on the Selection page and in the report)
-- Status doc: pending: report 0.45.2
+- Status doc: pending: section "Report version": 0.45.0 becomes 0.45.2 on main, and add "0.45.2
+  (#370): what two phones each hold of one exchange is counted by pairing the messages one to one,
+  by words and time". In the version list on line 13, report 0.45.0 becomes 0.45.2.
