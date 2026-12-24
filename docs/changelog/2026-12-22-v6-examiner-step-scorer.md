@@ -22,7 +22,7 @@
   - Both are reported, never a bar. No bar, no measure and no other plan's score changes.
   - For a claim printed across a page break, the score now says whether the filler read it whole or
     in part, from the driver's `cut_paragraphs` (#363). Before, it said "opening part only" for all.
-- Where: PR #367
+- Where: main (#367, merged 2026-12-24)
 - Verified: `tests/test_validation_examiner.py`, `tests/test_validation_score.py` and
   `tests/test_validation_run.py` (synthetic data). A local run on 2026-12-22 (Linux cloud
   container, 4 CPU cores, not in CI) replayed the v5 two-phone run on main 18aea6c for free
@@ -32,6 +32,4 @@
   calls did not change, and the returned case scored.
 - Open: who the examiner is, and their answer on whether they know the data set.
 - Affects: none (evaluation only; no `core/` change)
-- Status doc: pending: in the header's version list, change "validation scorer 1.7.0" to
-  "validation scorer 1.8.0" and add "1.8.0 #367" to its version history; under "Later plans and tooling", change
-  "scorer 1.7.0 (header)" to "scorer 1.8.0 (header)".
+- Status doc: applied 2026-12-24
