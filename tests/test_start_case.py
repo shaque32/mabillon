@@ -877,6 +877,11 @@ def test_a_claim_with_several_marks_lists_them_and_a_vague_one_says_so():
         "\u201cWickr\u201d is not in this paragraph as written.",
     ]
     assert vague not in several  # the words it points with say it
+    cut = plain(Alone(limits=(Limit("quote", "i did not take it"),)))
+    assert cut == (
+        "<p class='unwritten'>This claim quotes part of \u201ci did not take it\u201d. The words it"
+        " leaves out can change what the message says.</p>"
+    )
 
 
 def test_set_up_says_what_a_vague_claim_points_to_and_why_a_type_changed(app, inputs):

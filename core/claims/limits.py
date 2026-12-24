@@ -5,7 +5,8 @@ other user-generated messages" became "no SMS messages") and one that said the o
 sentence. The model only proposes; here code compares each claim with the sentence it came from
 and names the words the claim left out: a "not" or "none of", an "about" or "at least" before the
 same number, "only", whose belief or statement it is, and, for a count or an absence, the period,
-the app, the phone and what the data covers.
+the app, the phone and what the data covers. It also names a message the claim quotes only part of
+when the rest says "not", "only" or "if".
 
 Nothing is dropped and no text is changed. The Set up page marks the claim with the words, and
 Accept all leaves it to the expert (core/claims/left_out.py). It reads closed lists of words, so
@@ -19,15 +20,17 @@ from collections.abc import Iterable, Set
 from dataclasses import dataclass
 from typing import Literal
 
-from core.claims import guard, safe_type
+from core.claims import extract, guard, safe_type
 from core.contracts import ClaimType
 from core.timeline.stated import sentences
 
 
 @dataclass(frozen=True)
 class Limit:
-    kind: Literal["lost", "added", "cut"]
-    words: str  # lost: the paragraph's words; added: the claim's; cut: how the sentence starts
+    kind: Literal["lost", "added", "cut", "quote"]
+    # lost: the paragraph's words; added: the claim's; cut: how the sentence starts; quote: the
+    # whole message the claim quotes a part of
+    words: str
 
 
 _NUM = (
@@ -195,6 +198,14 @@ _SMALL = frozenset(
     "none neither nor any other also there between after before during affiant your states shows "
     "show records record paragraph believe believes number numbers period same date two".split()
 )
+# a word in the rest of a message that can turn the part quoted ("i did [not] take it"), as people
+# type it
+_TURNS = re.compile(
+    _NOT.pattern
+    + r"|\b(?:(?:did|do|does|ca|wo|is|are|was|were|ai|have|has|had|would|could|should)nt|nah|nope"
+    r"|only|just|if|unless|until|till?|except|but|maybe|might|jk|kidding)\b",
+    re.I,
+)
 _SCOPED = frozenset({ClaimType.ABSENCE, ClaimType.COUNT})
 
 
@@ -264,6 +275,40 @@ def _cut(claim: str, paragraph: str, source: str) -> list[Limit]:
     if body[s:e].strip() in source or 2 * len(first & _content(claim)) >= len(first) > 0:
         return [Limit("cut", " ".join(body.split()[:6]))]
     return []
+
+
+def _quotes(text: str) -> list[str]:
+    """What stands between quotation marks, double or single (a run of three or more words), in
+    one spelling of marks and spaces; a document's own label ("TARGET PHONE") is not a quote."""
+    text = " ".join(extract._quote_marks(text).split())
+    found = [m.group(1) for m in extract._CLAIM_QUOTE.finditer(text)]
+    found += [
+        m.group(1) for m in extract._SINGLE_QUOTE.finditer(extract._CLAIM_QUOTE.sub(" ", text))
+    ]
+    return [q for q in found if not guard._labels_only(q) or not re.search(r"[^\W\d_]", q)]
+
+
+def _quote_cut(text: str, paragraph: str) -> list[Limit]:
+    """The claim quotes part of a message, and a part it leaves out says "not", "only" or "if":
+    the paragraph quotes "i did not take it", the claim "take it". Words the claim quotes in a
+    second quote are not left out, nor is anything where the claim's quote is a whole message."""
+
+    def words(q: str) -> str:
+        return f" {' '.join(w.strip('.,;:!?()') for w in extract._plain(q).casefold().split())} "
+
+    mine = {words(q) for q in _quotes(text)} - {"  "}
+    if not mine:
+        return []
+    messages = [(q, words(q)) for q in _quotes(paragraph)]
+    cut = mine - {w for _, w in messages}
+    out = []
+    for q, whole in messages:
+        rest = whole
+        for part in cut:
+            rest = rest.replace(part, "  ")
+        if rest != whole and _TURNS.search(rest):
+            out.append(Limit("quote", q))
+    return out
 
 
 def _bounds(claim: str, source: str) -> list[Limit]:
@@ -479,6 +524,7 @@ def lost_limits(
     claim, source, para = _bare(text), _bare(" ".join(from_)), _bare(paragraph)
     out: list[Limit] = []
     out += _cut(claim, paragraph, from_[0])
+    out += _quote_cut(text, paragraph)
     others = [paragraph[s:e] for s, e in _statements(paragraph) if paragraph[s:e] not in from_]
     out += _negation(claim, source, para, [_bare(o) for o in others], bool(span.split()))
     out += _added(claim, source, para)

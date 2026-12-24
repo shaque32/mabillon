@@ -5585,6 +5585,11 @@ def _claim_marks(why: Alone | None) -> str:
             f"Its paragraph starts in the middle of a sentence ({said(cut)} \u2026). Read the"
             " printed page: the missing words can change what it says."
         )
+    if quote := [x.words for x in why.limits if x.kind == "quote"]:
+        marks.append(
+            f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
+            " message says."
+        )
     if why.points:
         marks.append(
             f"{said(why.points)} point{'s' if len(why.points) == 1 else ''} to something this"

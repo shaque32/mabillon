@@ -15,7 +15,9 @@
   accepts that logged change and no other. (2) `core/claims/limits.py`: a proposed claim that
   drops a limit of the sentence it came from (about, at least, only, not, none of, according to,
   the period or app of an absence), or adds a "not", "only", "at least", "exactly" or "at most"
-  that its paragraph does not have, is marked on Set up with the words. (3)
+  that its paragraph does not have, is marked on Set up with the words. So is a claim that quotes
+  part of a message when the rest holds a "not", "never", "only", "if" or the like (the paragraph
+  quotes "i did not take it", the claim "take it"), with the whole message. (3)
   `core/claims/guard.py` 1.2.0: every claim type; words that point outside the claim ("row 5 of
   Table 1", "that number", "later that night"); a clock time, telephone number or account is an
   anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions, as it does
@@ -41,14 +43,18 @@
   10,016 claims given an added event, place, person, act or meaning in words the rule was not
   written against, 2,689 kept their type; after widening it, 1,582. In all 1,582 the added words
   hold a word the audit's reader does not read, which it makes a core event assumption for a
-  person. The rules were written against the graded sets, so these counts show no regression, not
+  person. Quotes cut from a longer message: none of the 1,842 stored
+  proposals; of 414 made from the stored paragraphs' messages by leaving out the listed word, 413
+  are marked (the other quotes "K.", read as a label). The rules were written against the graded
+  sets, so these counts show no regression, not
   a rate for new documents. `make eval` was not run.
 - Open: a moved claim has no count check and no checks-alone support until the examiner sets it
   back. Not caught by the type rule: who used a phone when the claim only names it ("texted the
   COURIER from the BURNER"), and a place, purpose or act in words outside its patterns ("via
   antenna 12", "to coordinate the theft", "then went home"). Not marked: a dropped "first", "last",
   "missed" or "outgoing", a split claim that drops its sentence's period, and a vague name for a
-  thing in the world ("the second controlled purchase"). The share of vague proposals itself is
+  thing in the world ("the second controlled purchase"), and a cut quote whose missing words
+  change it without one of the listed words. The share of vague proposals itself is
   unchanged; that is the prompt's job.
 - Affects: capabilities
 - Status doc: pending: in "Other versions (main)", change "claim proposal guard 1.1.0

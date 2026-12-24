@@ -184,3 +184,48 @@ def test_a_claim_read_from_half_a_sentence_is_named() -> None:
         ("cut", "the 212 messages was sent between")
     ]
     assert said("REYES called at 8 AM.", para) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "whole"),
+    [
+        ('REYES wrote "take it."', 'At 9:05 p.m. REYES wrote, "i did not take it."',
+         "i did not take it."),
+        ("PETROV wrote \u201cbring the money\u201d to REYES.",
+         'PETROV wrote REYES, "dont bring the money"', "dont bring the money"),
+        ('REYES texted "ill be there".', 'REYES texted, "ill be there only if u pay."',
+         "ill be there only if u pay."),
+        ('REYES texted "i was there".', 'REYES texted, "i was there. never touched it"',
+         "i was there. never touched it"),
+        ("REYES wrote 'i took the bag' to PETROV.",
+         "REYES wrote PETROV, 'if i took the bag u would know'",
+         "if i took the bag u would know"),
+        # a bare number is a message's words, not a label
+        ('REYES wrote "1200".', 'REYES wrote, "1400 each, dont go under 1200"',
+         "1400 each, dont go under 1200"),
+    ],
+)  # fmt: skip
+def test_a_quote_cut_from_a_message_that_says_not_or_if_is_named(text, paragraph, whole) -> None:
+    assert ("quote", whole) in said(text, paragraph)
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        # the whole message, its edge punctuation aside
+        ('REYES wrote "i did not take it".', 'REYES wrote, "i did not take it."'),
+        # nothing in the part left out limits it
+        ('REYES wrote "take it".', 'REYES wrote, "ok take it tmrw."'),
+        # the left-out words are quoted too
+        ('REYES wrote "i did not" and "take it".', 'REYES wrote, "i did not take it."'),
+        # the same words are a whole message of their own elsewhere in the paragraph
+        ('REYES wrote "take it".', 'REYES wrote, "dont take it," then "take it."'),
+        # a "not" outside the quotation marks is the paragraph's (named by its own rule)
+        ('REYES wrote "take it".', 'REYES wrote, "take it." She is not PETROV.'),
+        # a label, not a record's words
+        ('REYES used the "PHONE".', 'REYES used the "PHONE NOT SEIZED".'),
+        ('REYES wrote "now".', 'REYES wrote, "knot now"'),
+    ],
+)  # fmt: skip
+def test_a_quote_that_leaves_no_limit_out_is_not_named(text, paragraph) -> None:
+    assert not [x for x in said(text, paragraph) if x[0] == "quote"]
