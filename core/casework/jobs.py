@@ -295,6 +295,10 @@ NO_DAYS = (
     " The model did not say which day the undated paragraphs are about, so claims from them give"
     " no date: add it where the document does."
 )
+LONG_DAYS = (
+    " The document is too long for the model to read at once, so it was not asked which day the"
+    " undated paragraphs are about. Claims from them give no date: add it where the document does."
+)
 NO_LINKS = (
     " The model did not say what words such as \u201cthe same number\u201d point back to, so"
     " claims that use them say no more than their own paragraph does."
@@ -308,7 +312,12 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
         from core.claims.left_out import repeats_a_kept_claim
-        from core.claims.propose import has_claims, load_paragraphs, propose_claims
+        from core.claims.propose import (
+            has_claims,
+            load_paragraphs,
+            propose_claims,
+            whole_document,
+        )
 
         conn = _open(job.db)
         try:
@@ -323,8 +332,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 support_errors.note("propose", e)
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
+            whole = whole_document(conn)
             proposed = dropped = cut = 0
-            no_days = no_links = False
+            no_days = long_days = no_links = False
             with keep_awake() as how:
                 job.awake = how
                 for p in todo:
@@ -335,11 +345,12 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                             "claims proposed. Propose again to continue.",
                         )
                         return
-                    r = propose_claims(conn, extractor, [p])  # type: ignore[arg-type]
+                    r = propose_claims(conn, extractor, [p], whole=whole)  # type: ignore[arg-type]
                     proposed += len(r.claims)
                     dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
                     cut += len(r.cut)
-                    no_days |= r.days_failed
+                    no_days |= r.days_failed and not r.days_too_long
+                    long_days |= r.days_too_long
                     no_links |= r.links_failed
                     job.done += 1
             job.end(
@@ -358,6 +369,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     else ""
                 )
                 + (NO_DAYS if no_days else "")
+                + (LONG_DAYS if long_days else "")
                 + (NO_LINKS if no_links else ""),
             )
         except ModelUnavailable as e:

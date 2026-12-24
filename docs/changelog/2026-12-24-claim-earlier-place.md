@@ -3,6 +3,9 @@
   - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
     said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
     claim back.
+  - Proposal reads the document once for a job, not again for each paragraph (`whole_document` in
+    `core/claims/propose.py`): a made document of 1,000 pages takes 15 seconds beside the model's
+    time (cloud container, 2026-12-24). Before, it was not through after six minutes.
   - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
     claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
     (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
@@ -17,6 +20,9 @@
     beside the paragraph. A claim may take from it only what stands there. Set up shows it under
     the claim with its paragraph, and "Accept all" leaves the claim to the examiner.
   - A failed days call does not stop the proposal: it goes on without days, and its end says so.
+    A document too long for the call (over 600,000 characters, or over 250 paragraphs without a
+    date) is not sent for days, and "prompt is too long" from the API counts as failed. A key,
+    credit, rate or network failure still pauses. The call may take 10 minutes, not 2.
   - Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed
     its bar, so the app never creates it and has no setting for it. Only the eval may run it.
   - Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records

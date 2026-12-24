@@ -62,6 +62,7 @@ class ProposeResult:
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
     cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
     days_failed: bool = False  # the call for these paragraphs' days failed (core/claims/days.py)
+    days_too_long: bool = False  # it failed because their document is too long for it
     links_failed: bool = False  # the call for what they point back to failed (core/claims/links.py)
 
 
@@ -140,11 +141,31 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+@dataclass(frozen=True)
+class WholeDocument:
+    """What every paragraph's proposal reads of all of them. Worked out once for a job: done again
+    for each paragraph, 1,000 pages were not through after six minutes, the model's time aside."""
+
+    labels: frozenset[str]
+    cuts: dict[str, CutEnds]
+    read: list[GovDocParagraph]
+
+
+def whole_document(conn: sqlite3.Connection) -> WholeDocument:
+    doc = load_paragraphs(conn)
+    cuts = _cut_ends_of(conn, doc)
+    # the earlier place is never looked for in half a sentence either
+    read = [_blanked(p, without_cut_sentences(p, cuts[p.id])[1]) for p in doc]
+    # from every paragraph, not only the ones read now: a label is defined once, for them all
+    return WholeDocument(defined_labels(p.text for p in doc), cuts, read)
+
+
 def propose_claims(
     conn: sqlite3.Connection,
     extractor: LocalClaimExtractor,
     paragraphs: Sequence[GovDocParagraph],
     clock: Clock | None = None,
+    whole: WholeDocument | None = None,
 ) -> ProposeResult:
     """Run the extractor on each paragraph that has no claims yet and store what it proposes."""
     now = (clock or (lambda: datetime.now(UTC)))()
@@ -162,20 +183,18 @@ def propose_claims(
     }
     not_kept = {k: len(j.drops) for k, j in jobs.items()}
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
-    doc = load_paragraphs(conn)
-    # from every paragraph, not only the ones read now: a label is defined once, for them all
-    extractor.labels = defined_labels(p.text for p in doc)
-    cuts = _cut_ends_of(conn, doc)
-    # the earlier place is never looked for in half a sentence either
-    read = [_blanked(p, without_cut_sentences(p, cuts[p.id])[1]) for p in doc]
+    whole = whole or whole_document(conn)
+    extractor.labels = whole.labels
     for p in todo:
-        readable, cut = without_cut_sentences(p, cuts[p.id])
+        readable, cut = without_cut_sentences(p, whole.cuts[p.id])
         result.cut.extend(cut)
         if readable.text.strip():
-            result.claims.extend(extractor.extract_paragraph(readable, read))
+            result.claims.extend(extractor.extract_paragraph(readable, whole.read))
     sent = [(p.id, x) for p in todo for x in extractor.places.get(p.id, ())]
     result.drops = extractor.drops[before:]
-    failed = {k for k, j in jobs.items() if j.failed & {p.govdoc_id for p in todo}}
+    docs = {p.govdoc_id for p in todo}
+    failed = {k for k, j in jobs.items() if j.failed & docs}
+    result.days_too_long = "day" in jobs and bool(jobs["day"].too_long & docs)
     result.days_failed, result.links_failed = "day" in failed, "link" in failed
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 

@@ -18,8 +18,9 @@ model as the paragraph's one earlier place (core/claims/places.py). That model m
 date out, and the claim page names the paragraph a date came from.
 
 The job runs only when its signed prompt is there, and only in a case on the cloud model: no local
-model has passed the test for it. When the call fails, the document goes on without days and the
-end of the proposal says so. It never proposes, changes or judges a claim.
+model has passed the test for it. When the call fails, or the document is too long for one call,
+it goes on without days and the end of the proposal says so. A key, credit, rate or network
+failure stops the proposal as in every other job. It never proposes, changes or judges a claim.
 """
 
 from __future__ import annotations
@@ -53,6 +54,18 @@ DAY_RULES_VERSION = "1.0.0"
 PROMPT_FILE = "claim_days.md"
 PURPOSE = "claim days"
 MAX_DAYS = 400
+# The longest prompt sent. Opus 5.5 reads 1,000,000 tokens, about 2.5 million characters, and the
+# API takes 32 MB (Anthropic's documentation, 2026-12-24). At one token for every character, far
+# worse than any text, this still fits.
+MAX_PROMPT_CHARS = 600_000
+# The most paragraphs without a date asked about at once. An answer may hold 16,000 tokens, the
+# model's thinking included. A day takes up to 170 characters, about 150 tokens at the 0.88 tokens
+# a character billed on 2026-12-24 (claim proposal, medium effort), so about 107 days fit.
+# On 11 development documents the model named a day for 17% of these paragraphs, at most 40%.
+MAX_UNDATED = 250
+MAX_ANSWER_CHARS = 80_000
+# 16,000 tokens took about 160 seconds at that run's speed; every other call gives up after 120.
+TIMEOUT_SECONDS = 600.0
 
 DAYS_SCHEMA: dict[str, object] = {
     "type": "object",
@@ -208,6 +221,7 @@ class DocumentJob[Answer: BaseModel]:
         self.model_runs: tuple[ModelRun, ...] = ()
         self.drops: list[NotKept] = []
         self.failed: set[str] = set()  # documents whose call failed or gave nothing usable
+        self.too_long: set[str] = set()  # those of them too long to read or answer for at once
         self._found: dict[str, dict[str, tuple[Place, ...]]] = {}
 
     def needed(self, doc: Sequence[GovDocParagraph]) -> bool:
@@ -222,6 +236,9 @@ class DocumentJob[Answer: BaseModel]:
         """By paragraph id: each place code keeps, or why it does not."""
         raise NotImplementedError
 
+    def answer_fits(self, doc: Sequence[GovDocParagraph]) -> bool:
+        return True
+
     def places(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> tuple[Place, ...]:
         doc = [p for p in doc if p.govdoc_id == own.govdoc_id and p.text.strip()]
         if own.govdoc_id not in self._found:
@@ -235,6 +252,11 @@ class DocumentJob[Answer: BaseModel]:
             self.drops.append(NotKept(None, "model has no run id", None))
             return {}
         prompt = fill_prompt(self.template, {"document": numbered(doc)})
+        if len(prompt) > MAX_PROMPT_CHARS or not self.answer_fits(doc):
+            self.failed.add(doc[0].govdoc_id)
+            self.too_long.add(doc[0].govdoc_id)
+            self.drops.append(NotKept(None, "document too long for one call; not sent", None))
+            return {}
         try:
             answers, call = run_json_call(
                 self.model,
@@ -244,9 +266,12 @@ class DocumentJob[Answer: BaseModel]:
                 prompt,
                 self.schema,
                 self.read,
+                MAX_ANSWER_CHARS,
             )
         except BadModelOutput as e:
             self.failed.add(doc[0].govdoc_id)
+            if getattr(e.__cause__, "too_large", False):
+                self.too_long.add(doc[0].govdoc_id)
             self.drops.append(NotKept(None, e.reason, e.call.id if e.call is not None else None))
             return {}
         found: dict[str, tuple[Place, ...]] = {}
@@ -261,10 +286,17 @@ class DocumentJob[Answer: BaseModel]:
 class DayFinder(DocumentJob[_DayOut]):
     schema = DAYS_SCHEMA
 
-    def needed(self, doc: Sequence[GovDocParagraph]) -> bool:
-        """False without a date, or when no paragraph after the first one lacks it."""
+    @staticmethod
+    def _undated(doc: Sequence[GovDocParagraph]) -> int:
+        """How many paragraphs after the first one with a date write none."""
         dated = [bool(places._days(p.text)) for p in doc]
-        return True in dated and not all(dated[dated.index(True) :])
+        return dated[dated.index(True) :].count(False) if True in dated else 0
+
+    def needed(self, doc: Sequence[GovDocParagraph]) -> bool:
+        return self._undated(doc) > 0
+
+    def answer_fits(self, doc: Sequence[GovDocParagraph]) -> bool:
+        return self._undated(doc) <= MAX_UNDATED
 
     def read(self, obj: dict[str, Any]) -> list[_DayOut]:
         return _validate(obj)
@@ -299,6 +331,8 @@ def opened(
         cloud_model=cloud_model,
         schema=job.schema,
         reuse=reuse,
+        timeout=TIMEOUT_SECONDS,
+        drop_too_large=True,
     )
     finder = job(run.port, template, run.recorder)
     finder.model_runs = (run.run,)
