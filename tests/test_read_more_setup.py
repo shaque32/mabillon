@@ -434,7 +434,7 @@ def test_a_done_step_is_one_closed_row_and_the_step_that_needs_you_is_the_open_c
     }
     assert page.count("<li class='step now'>") == 1
     assert "<h1>1 step needs you</h1>" in page
-    assert "aria-label='3 of 5 steps done'" in page
+    assert "<ol class='steps' aria-label='Steps: 3 of 5 done'>" in page
     for name in ("files", "claims", "owners"):
         assert step(page, name).startswith("<li class='step row done'><details class='panel srow'>")
     for name in ("model", "run"):  # never a fold: the choice, the consent boxes, the run button

@@ -8,25 +8,22 @@ each entry stacks into a few short lines instead of squeezing five columns.
 """
 
 CSS = """
-/* The audit log: the chain's state as one card (a pill for the state, then the counts and the
-   last hash), the entries as a ruled table, then the flags tool. */
+/* The audit log: the chain's state as one card (the state in bold behind its mark, then the
+   counts and the last hash), the entries as a ruled table, then the flags tool. */
 .pg-log .chaincard { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s2) var(--s4); max-width: 880px; margin: var(--s4) 0 0; padding: var(--s3) var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  gap: var(--s2) var(--s4); margin: var(--s4) 0 0; padding: var(--s3) var(--s4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-log p.chain.ok { flex: none; display: inline-flex; align-items: center; gap: var(--s1);
-  min-height: 26px; margin: 0; padding: 0 var(--s3) 0 var(--s2);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
-  font: 600 var(--t1)/var(--l1) var(--sans); }
+  margin: 0; font: 600 var(--t1)/var(--l1) var(--sans); }
 .pg-log .chaincard .flash.chain { flex-basis: 100%; margin: 0; }
 .pg-log p.chainmeta { flex: 1 1 320px; min-width: 0; margin: 0; max-width: none;
   font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
 /* The flags tool, under the entries: count and how to flag, then the download on one line
    with its note */
-.pg-log .logflags { max-width: 880px; margin-top: var(--s7); }
+.pg-log .logflags { margin-top: var(--s7); }
 .pg-log .logflags h2 { margin-top: 0; }
 .pg-log form.flagform { margin: 0; padding: var(--s4); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-log .logflags > p { margin: 0 0 var(--s3); color: var(--muted); }
 .pg-log .logflags > p strong { color: var(--ink); }
 .pg-log .logflags > p.short { margin-bottom: var(--s1); }
@@ -47,7 +44,7 @@ CSS = """
   padding: 0 var(--s3); border-radius: var(--radius-s); }
 .pg-log .seg a { color: var(--muted); text-decoration: none; }
 .pg-log .seg a:hover { color: var(--ink); background: var(--well); }
-.pg-log .seg .on { background: var(--surface); box-shadow: var(--shadow-1); font-weight: 600; }
+.pg-log .seg .on { background: var(--surface); font-weight: 600; }
 .pg-log .logbar > .muted { font-size: var(--t1); line-height: var(--l1); }
 /* Entries: number and time never wrap; what happened reads as a sentence; the stored entry
    (action id, full time, payload) is the only monospace, and it is folded */

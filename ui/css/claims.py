@@ -3,8 +3,8 @@
 This page's own CSS, scoped to its markup (see ui/css/__init__.py): `.pg-claims` wraps the claims
 list and `.pg-newclaim` wraps Add a claim.
 
-The list reads top down: how many claims wait on the expert (the serif headline), every claim
-as one segment of a verdict bar with its legend, the claims that wait as cards with one main
+The list reads top down: how many claims wait on the expert (the headline), every claim as
+one segment of a verdict bar with its legend, the claims that wait as cards with one main
 action each, then each verdict's claims as a card of rows.
 """
 
@@ -15,16 +15,13 @@ _FX = "".join(f".pg-claims .fx{n} {{ flex-grow: {n}; }}\n" for n in range(1, 61)
 
 CSS = (
     """
-/* The headline: how many claims there are, then how many need the expert, in the serif. Its
-   two quiet actions sit at the right, on the headline's last line. */
-.pg-claims .hero { display: flex; flex-wrap: wrap; align-items: flex-end;
+/* The headline: how many claims need the expert. The legend under the verdict bar gives the
+   case's counts, so no line over the headline repeats them. Its quiet actions sit at the
+   right, centered on the headline. */
+.pg-claims .hero { display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: var(--s3) var(--s5); margin-top: var(--s6); }
-.pg-claims .hero .total { margin: 0 0 var(--s2); font: 500 var(--t1)/var(--l1) var(--sans);
-  color: var(--muted); }
-.pg-claims .hero h1 { margin: 0; font-size: var(--t7); line-height: var(--l7);
-  letter-spacing: -0.012em; }
-.pg-claims .head-acts { display: inline-flex; align-items: center; gap: var(--s2);
-  padding-bottom: var(--s2); }
+.pg-claims .hero h1 { margin: 0; }
+.pg-claims .head-acts { display: inline-flex; align-items: center; gap: var(--s2); }
 .pg-claims .head-acts a.words { display: inline-flex; align-items: center; gap: var(--s2);
   height: var(--control); padding: 0 var(--s3); border-radius: var(--radius);
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); text-decoration: none; }
@@ -45,7 +42,7 @@ CSS = (
   background: none; border: 0; border-radius: 0; outline: 0;
   font: 400 var(--t1)/var(--l1) var(--sans); }
 .pg-claims form.find button { min-height: 0; margin: 0; padding: 0 var(--s3); background: none;
-  border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none;
+  border: 0; border-left: 1px solid var(--line); border-radius: 0;
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-claims form.find button:hover { background: var(--sunk); color: var(--ink); }
 .pg-claims form.find button:focus-visible { outline-offset: -2px; }
@@ -82,7 +79,8 @@ CSS = (
   align-content: start; align-items: baseline; gap: 0 var(--s3); flex-shrink: 1;
   flex-basis: 0; min-width: min-content; color: var(--ink); text-decoration: none; }
 .pg-claims .tile.empty { flex-basis: auto; }
-.pg-claims .tile .n { grid-row: 1 / span 2; font: 400 var(--t4)/var(--l4) var(--serif); }
+.pg-claims .tile .n { grid-row: 1 / span 2; font: 600 var(--t4)/var(--l4) var(--sans);
+  font-variant-numeric: tabular-nums; }
 .pg-claims .tile .name { display: flex; align-items: center; gap: var(--s2);
   font: 600 var(--t2)/var(--l2) var(--sans); color: var(--muted); white-space: nowrap; }
 .pg-claims .tile .name span { color: var(--ink); }
@@ -103,7 +101,7 @@ CSS = (
   text-underline-offset: 0.2em; }
 .pg-claims .tile.empty .n { color: var(--muted); }
 
-/* A section: a small heading behind its verdict's icon, its count in a pill, then what the
+/* A section: a small heading behind its verdict's icon, its count beside it, then what the
    heading has to say at the right (which of its claims are listed above; show or hide). */
 .pg-claims section.group { margin: var(--s8) 0 0; }
 .pg-claims .ghead { display: flex; flex-wrap: wrap; align-items: center;
@@ -113,20 +111,16 @@ CSS = (
 .pg-claims .ghead h2 span { color: var(--ink); }
 .pg-claims .ghead h2 svg.i { width: 18px; height: 18px; }
 .pg-claims section#con .ghead h2 { color: var(--signal); }
-.pg-claims .ghead .count { display: inline-grid; place-items: center; min-width: 22px;
-  height: 22px; padding: 0 var(--s2); border: 1px solid var(--sunk);
-  border-radius: var(--radius-pill); background: var(--sunk);
-  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
+.pg-claims .ghead .count { font: 500 var(--t2)/var(--l2) var(--sans); color: var(--muted);
   font-variant-numeric: tabular-nums; }
-.pg-claims .ghead .count.you { background: var(--accent-wash);
-  border-color: var(--accent-line); color: var(--ink); }
+.pg-claims .ghead .count.you { font-weight: 600; color: var(--accent); }
 .pg-claims .ghead .basis { margin-left: var(--s2); }
 .pg-claims .ghead .tail { margin-left: auto; font: 500 var(--t1)/var(--l1) var(--sans);
   color: var(--muted); }
 /* Supported is a fold: its heading (count and basis split) is the fold's title */
 .pg-claims details.grp { margin: 0; }
 .pg-claims details.grp > summary.ghead { width: auto; margin: 0 calc(-1 * var(--s3));
-  padding: var(--s2) var(--s3); border-radius: var(--radius-l); }
+  padding: var(--s2) var(--s3); border-radius: var(--radius); }
 .pg-claims details.grp > summary.ghead::before { content: none; }
 .pg-claims details.grp[open] > summary.ghead { margin-bottom: var(--s2); }
 .pg-claims details.grp .tail .above { margin-right: var(--s4); }
@@ -137,48 +131,41 @@ CSS = (
 .pg-claims details.grp[open] > summary > svg.i { transform: rotate(180deg); }
 
 /* The verdict pill here carries an icon in place of the dot (the shared icon pill,
-   ui/theme.py), a step taller than elsewhere. */
-.pg-claims .verdict { min-height: 26px; }
+   ui/theme.py), a step taller than elsewhere. In a list under its verdict's heading it is no
+   pill: the mark and the word (the shared rule for a verdict in a row, ui/theme.py). */
+.pg-claims .ncard .verdict { min-height: 26px; }
 /* the words beside a pill: what the verdict rests on, or what leaves it unproven */
 .pg-claims .basis { display: inline-flex; flex-wrap: wrap;
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-claims .basis span + span::before { content: "·"; margin: 0 var(--s2); }
 
-/* Needs you: a card per claim, two to a row. The claim in the serif, its verdict, then a
+/* Needs you: a card per claim, two to a row. The claim's words, its verdict, then a
    footer with what waits and the one main action. The cards of a row share their rows'
    heights, so the footers line up. */
 .pg-claims .needcards { list-style: none; display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--s5); margin: 0; padding: 0; }
 .pg-claims .ncard { position: relative; display: grid; grid-template-rows: subgrid;
   grid-row: span 4; max-width: none; margin: 0; padding: var(--s5) var(--s5) var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-2);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   transition: border-color 0.16s var(--ease); }
 .pg-claims .ncard:nth-child(n + 3) { margin-top: var(--s5); }
-.pg-claims .ncard:hover { border-color: var(--line-strong); box-shadow: var(--shadow-3); }
-.pg-claims .ncard .cover { position: absolute; inset: 0; border-radius: var(--radius-xl); }
+.pg-claims .ncard:hover { border-color: var(--line-strong); }
+.pg-claims .ncard .cover { position: absolute; inset: 0; border-radius: var(--radius); }
 .pg-claims .ncard .meta { display: flex; align-items: center; gap: var(--s3);
   font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.pg-claims .idtag { display: inline-flex; align-items: center; gap: var(--s2); min-height: 24px;
-  padding: 0 var(--s2); background: var(--accent-wash); border: 1px solid var(--accent-line);
-  border-radius: var(--radius); color: var(--ink); font-variant-numeric: tabular-nums; }
-.pg-claims .idtag::before { content: ""; flex: none; width: var(--dot); height: var(--dot);
-  border-radius: 50%; background: var(--accent); }
+.pg-claims .idtag { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .pg-claims .ncard .loc { display: inline-flex; align-items: center; gap: var(--s2);
   margin-left: auto; text-align: right; }
 .pg-claims .ncard .cq { margin: var(--s4) 0 0; max-width: none;
-  font: 400 var(--t4)/var(--l4) var(--serif); text-wrap: pretty; }
+  font: 500 var(--t3)/var(--l3) var(--sans); text-wrap: pretty; }
 .pg-claims .ncard .vrow { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2) var(--s3); margin-top: var(--s4); }
 .pg-claims .ncard .foot { display: grid; grid-template-columns: minmax(0, 1fr) auto;
   align-items: start; align-self: start; gap: var(--s3); margin: var(--s5) calc(-1 * var(--s5)) 0;
   padding: var(--s4) var(--s4) 0 var(--s5); border-top: 1px solid var(--line); }
 .pg-claims .ncard .chips { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s2); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.pg-claims .chip.todo { color: var(--ink); }
-.pg-claims .chip.todo svg.i { margin-right: var(--s1); color: var(--accent); }
+  gap: var(--s1) var(--s4); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-claims .ncard a.button, .pg-claims .ncard details { position: relative; }
-.pg-claims .ncard a.button { min-height: 40px; }
 .pg-claims .ncard details.readmore { margin: var(--s2) 0 0; }
 .pg-claims .ncard details.readmore p { margin: 0 0 var(--s1); color: var(--ink); }
 .pg-claims .ncard .gap { font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
@@ -216,9 +203,7 @@ CSS = (
 }
 @media (max-width: 820px) {
   .pg-claims .hero { display: block; margin-top: var(--s4); }
-  .pg-claims .hero h1 { font-size: var(--t6); line-height: var(--l6); }
-  .pg-claims .head-acts { display: flex; flex-wrap: wrap; margin-top: var(--s3);
-    padding-bottom: 0; }
+  .pg-claims .head-acts { display: flex; flex-wrap: wrap; margin-top: var(--s3); }
   .pg-claims form.find { flex: 1 0 100%; height: 44px; margin: 0 0 var(--s1); }
   .pg-claims form.find label { flex: 1; }
   .pg-claims form.find input[type=search] { flex: 1; width: auto;

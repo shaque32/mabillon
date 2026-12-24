@@ -232,11 +232,15 @@ def test_the_step_still_to_do_is_the_one_open_card(app: App):  # noqa: F811
     assert "<span class='chip todo'>Not chosen yet</span>" in step(page, "model")
     assert "<button type='submit' class='primary'>Save the choice</button>" in step(page, "model")
     assert page.count("class='primary'") == 1  # the page's one main action
-    # the raised card, and only it, takes the larger shadow and the accent edge
+    # the step that waits, and only it, takes the accent edge; no card on the page has a shadow
     assert (
-        ".step.now .panel { padding: var(--s5); border-color: var(--accent-line);\n"
-        "  border-radius: var(--radius-xl); box-shadow: var(--shadow-2); }" in setup_css.CSS
+        ".step.now .panel { padding: var(--s5); border-color: var(--accent-line); }"
+        in setup_css.CSS
     )
+    assert "shadow" not in setup_css.CSS
+    # no label or progress dashes over the headline: the rail under it shows how far the case is
+    assert "<div class='pg-setup'><header class='hero'><h1>1 step needs you</h1></header>" in page
+    assert "class='eyebrow'" not in page and "class='pips'" not in page
 
 
 def test_the_headline_says_what_the_page_waits_for(app: App, monkeypatch):  # noqa: F811
@@ -267,7 +271,7 @@ def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypat
     post(fresh, "/case/new", name="Fresh case")
     page = get(fresh, "/setup")
     assert "<h1>Start with the files</h1>" in page
-    assert "aria-label='0 of 5 steps done'" in page
+    assert "<ol class='steps' aria-label='Steps: 0 of 5 done'>" in page
     assert step_kind(page, "files") == "now"
     files = in_view(step(page, "files"))
     assert "Import the government document. Import at least one phone report." in files

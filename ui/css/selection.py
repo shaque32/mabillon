@@ -15,7 +15,7 @@ CSS = """
 .pg-selection details.terms > p { color: var(--muted); }
 .pg-selection > ul { list-style: none; padding: 0; margin: var(--s3) 0 var(--s2);
   max-width: 860px; background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border-radius: var(--radius); }
 .pg-selection > ul > li { margin: 0; max-width: none; padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--line); }
 .pg-selection > ul > li:last-child { border-bottom: 0; }
@@ -25,8 +25,7 @@ CSS = """
 .pg-selection nav.sel-jump > h3 { font: 600 var(--t3)/var(--l3) var(--sans);
   margin: 0 0 var(--s2); }
 .pg-selection nav.sel-jump ul { list-style: none; padding: 0; margin: 0;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow-1); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .pg-selection nav.sel-jump li { display: flex; flex-wrap: wrap; align-items: baseline;
   justify-content: space-between; gap: 0 var(--s4); margin: 0; max-width: none;
   padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
@@ -60,7 +59,7 @@ CSS = """
 
 /* one paragraph, exhibit or tag set: a card */
 .sel-unit { margin: var(--s5) 0 var(--s6); padding: var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1); }
+  border: 1px solid var(--line); border-radius: var(--radius); }
 .sel-unit > h3 { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s1) var(--s3); font: 600 var(--t3)/var(--l3) var(--sans); margin: 0 0 var(--s2); }
 .sel-unit > h3 .muted { font: 400 var(--t1)/var(--l1) var(--sans); }
@@ -96,11 +95,11 @@ ul.sel-quotes li { margin: 0 0 var(--s2); color: var(--muted); }
 .bub { display: grid; justify-items: start; gap: var(--s1); }
 .bub.out { justify-items: end; }
 .bub .body { max-width: min(76%, 560px); padding: var(--s2) var(--s4);
-  border: 1px solid var(--well); border-radius: var(--radius-xl);
+  border: 1px solid var(--well); border-radius: var(--radius-bubble);
   border-bottom-left-radius: var(--radius-s); background: var(--well);
   overflow-wrap: anywhere; }
 .bub.out .body { background: var(--ink); border-color: var(--ink); color: var(--surface);
-  font-weight: 500; border-bottom-left-radius: var(--radius-xl);
+  font-weight: 500; border-bottom-left-radius: var(--radius-bubble);
   border-bottom-right-radius: var(--radius-s); }
 .bub.out .body .muted { color: var(--surface); }
 .bub.dim .body, .bub.dim.out .body { background: var(--surface);
