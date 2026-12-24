@@ -29,6 +29,7 @@ _MONTH = (
     r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
 )
 _MONTH_YEAR = re.compile(rf"\b{_MONTH}\s+20\d\d\b")
+_MONTH_DAY = re.compile(rf"\b{_MONTH}\s+[0-3]?\d(?=\s*[:;)](?!\d))")  # "October 17: a call"
 _NUMERIC_DATE = re.compile(r"(?<![\w/.\-])\d{1,2}/\d{1,2}/(?:20)?\d\d(?![\w/])")
 _DAY_FIRST = re.compile(  # "27 July 2024", "the 1st of May"
     r"(?<![\w:/.\-])[0-3]?\d(?:st|nd|rd|th)?\s+(?:of\s+)?(?:"
@@ -36,8 +37,26 @@ _DAY_FIRST = re.compile(  # "27 July 2024", "the 1st of May"
     + r")\b(?:,?\s+20\d\d)?"
 )
 _HOURS = re.compile(r"(?<![\w:/.\-])[0-2]\d:?[0-5]\d\s*(?:hrs?|hours)\b", re.IGNORECASE)
+_HOUR = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|1[0-2]|[1-9])"
+_COUNT = (
+    r"(?:(?:a\s+)?(?:few|couple(?:\s+of)?)|some|several|an?|[1-5]?\d|"
+    r"(?:(?:twenty|thirty|forty|fifty)[\s\-])?(?:one|two|three|four|five|six|seven|eight|nine)|"
+    r"ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty)"
+)
+_PART = (  # "a quarter to", "half past", "ten minutes to", "five past"; not "ten to twelve calls"
+    r"(?:(?:an?\s+)?quarter\s+(?:to|past|before|after|till|of)|half\s+past|(?:five|ten|twenty)\s+past|"
+    rf"(?:half\s+an\s+hour|(?:an?\s+)?half[\s\-]hour|(?:(?:an?|three)\s+)?quarters?\s+of\s+an\s+hour|"
+    rf"{_COUNT}\s+(?:min(?:ute)?s?|hours?))\s+(?:to|past|before|after|till|until))"
+)
+_SPOKEN = re.compile(  # "a quarter to midnight", "half past nine", "ten o'clock"
+    rf"(?<!\w)(?:{_PART}\s+(?:midnight|noon|{_HOUR}(?:\s+o['’]clock)?(?![\w:/]))|"
+    rf"(?:{_HOUR}\s+(?:and|to|or)\s+)?{_HOUR}\s+o['’]clock)"
+    r"(?:\s+[ap]\.?m\b\.?)?",
+    re.IGNORECASE,
+)
 _LIMIT = (  # words that limit the date or time right after them
-    r"(?:(?:\w+\s+)?(?:minutes?|hours?|days?|weeks?|months?|evening|night|morning|afternoon)\s+"
+    rf"(?:{_PART}\s+|"
+    r"(?:\w+\s+)?(?:minutes?|hours?|days?|weeks?|months?|evening|night|morning|afternoon)\s+"
     r"(?=before|after|prior|following|until|from)|shortly\s+|just\s+|right\s+|soon\s+|"
     r"immediately\s+|(?:no|not)\s+(?:later|earlier)\s+than\s+|on\s+or\s+|"
     r"(?:before|after|by|between|from|until|till|since|through|prior\s+to|around|about|following|"
@@ -51,8 +70,20 @@ _TIME_LEAD = re.compile(
 _TIME_TAIL = re.compile(  # "May 18 and 19, 2023", "March 7-8"
     r"(?:\s+(?:and|to|through|or)\s+|\s*[-–]\s*)\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d\d)?(?![\w:/.]\d|\w)"
 )
+_FROM = re.compile(r"from\s+", re.IGNORECASE)
+_RUNS_ON = re.compile(  # "from May 8 to", "from 9 p.m. on,": a span, not "records from May 8"
+    r"\s*(?:[-–]|(?:to|until|till|through|onwards?|forward|on(?=\s*(?:[,.;]|$)))\b)", re.IGNORECASE
+)
+_DAY_PART = re.compile(  # "about 9:15 in the morning", "11 o'clock at night"
+    r"\s+(?:in\s+the\s+(?:early\s+|late\s+)?(?:morning|afternoon|evening)|at\s+night|that\s+"
+    r"(?:morning|afternoon|evening|night))\b",
+    re.IGNORECASE,
+)
 _NUMBER = re.compile(
     r"(?<![\w+])(?:\+?1[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]?\d{4}(?:@s\.whatsapp\.net)?(?!\w)"
+)
+_LAST_FOUR = re.compile(  # "the 0186 number", "a number ending in 0186"
+    r"(?<![\w:/.\-])\d{4}(?=\s+(?:number|line|phone)\b)|(?<=ending\sin\s)\d{4}(?![\w:/])"
 )
 _NAME_LEAD = re.compile(  # 'the contact "ma"', "saved as Lu": a short name is still a name here
     r"\b(?:contacts?|users?|accounts?|usernames?|handles?|names?|named|"
@@ -64,7 +95,7 @@ _APP_WORD = re.compile(
     r"Kik|Wickr|Threema|Discord|WeChat|TextNow|Hangouts|Google\s+(?:Voice|Chat|Duo|Meet)|TikTok|"
     r"GroupMe|Gmail|Twitter|Reddit|Tinder|Grindr|LinkedIn|KakaoTalk|ProtonMail|Voxer|Zello|"
     r"Venmo|Cash\s?App|PayPal|Signal|SIGNAL|Line|LINE|Wire|WIRE|(?:Microsoft\s+)?Teams|Session|"
-    r"Element|Messenger|Duo|Slack|Outlook|Hinge|Bumble|Imo|Briar|Twitch|Steam)\b"
+    r"Element|Messenger|Duo|Slack|Outlook|Hinge|Bumble|Imo|imo|Briar|Twitch|Steam)\b"
 )
 _NOT_AN_APP = frozenset({"text", "texts", "texted", "texting"})
 _PHONE_ITSELF = frozenset({NATIVE_CALL_APP, "phone", "calls", "call log", "accounts"})
@@ -162,14 +193,23 @@ def _times(claim: Claim) -> Iterator[tuple[int, int]]:
             if st.compared:
                 found.add((st.start_i, st.end_i))
     found |= {(s, e) for s, e, *_ in stated.clock_times(text)}
-    for rx in (_MONTH_YEAR, _NUMERIC_DATE, _DAY_FIRST, _HOURS):
+    for rx in (_MONTH_YEAR, _MONTH_DAY, _NUMERIC_DATE, _DAY_FIRST, _HOURS, _SPOKEN):
         found |= {m.span() for m in rx.finditer(text)}
     whole: list[tuple[int, int]] = []
     for s, e in sorted(found):
-        tail = _TIME_TAIL.match(text[e:])
+        tail = _TIME_TAIL.match(text[e:]) or _DAY_PART.match(text[e:])
         lead = _TIME_LEAD.search(text, max(0, s - LEAD), s)
         s, e = lead.start() if lead else s, e + (tail.end() if tail else 0)
-        if whole and s < whole[-1][1]:  # "ten minutes after midnight on March 9"
+        start = _FROM.match(text, s, e)
+        if (
+            start
+            and not _RUNS_ON.match(text[e:])
+            and not re.search(r"[-–]|\b(?:to|until|till|through)\b", text[s:e])
+        ):
+            s = start.end()
+        gap = text[whole[-1][1] : s] if whole else ""
+        # "ten minutes after midnight on March 9", "ten o'clock on the night of March 28"
+        if whole and (s < whole[-1][1] or gap.split() == ["on"]):
             s, e = min(s, whole[-1][0]), max(e, whole.pop()[1])
         whole.append((s, e))
     yield from whole
@@ -215,7 +255,7 @@ def read(conn: sqlite3.Connection, claim: Claim) -> Words:
     names = list(_names(conn, text, apps))
     other = [
         *names,
-        *(m.span() for m in _NUMBER.finditer(text)),
+        *(m.span() for rx in (_NUMBER, _LAST_FOUR) for m in rx.finditer(text)),
         *_times(claim),
         *_apps(text, apps),
     ]

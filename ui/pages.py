@@ -2943,16 +2943,11 @@ def _claim_words(conn: sqlite3.Connection, st: ClaimState) -> str:
             f'"{q(x[1:-1])}"' if len(x) > 2 and x[0] == x[-1] == '"' else q(x) for x in of
         )
 
-    out = [
-        "<h3>What Mabillon picked out of this claim</h3>",
-        "<p>No record was searched for this claim, so none is shown here.</p>",
-    ]
+    out = []
     if words.picked:
         out.append(
             f"<p><b>Names, phone numbers, dates, times, apps and quoted words:</b> "
             f"{parts(words.picked)}</p>"
-            "<p>These come from the claim's own text. Mabillon did not check whether any of them "
-            "is right or is in the files.</p>"
         )
     else:
         out.append(
@@ -2962,9 +2957,17 @@ def _claim_words(conn: sqlite3.Connection, st: ClaimState) -> str:
     if words.rest:
         out.append(
             f"<p><b>Other words in the claim, which it did not pick out:</b> {parts(words.rest)}"
-            "</p><p>A name or number among these may still be in the files.</p>"
+            "</p>"
         )
-    return f"<div class='claim-words'>{''.join(out)}</div>"
+    out.append(
+        "<p>All of these words are the claim's own, not findings. Mabillon did not check whether "
+        "any of them is right or is in the files.</p>"
+    )
+    return (
+        "<p>No record was searched for this claim, so none is shown here.</p>"
+        "<details class='why-tech claim-words'><summary>What Mabillon picked out of this claim"
+        f"</summary>{''.join(out)}</details>"
+    )
 
 
 def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:

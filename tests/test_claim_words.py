@@ -40,6 +40,32 @@ def _read(conn: sqlite3.Connection, text: str) -> tuple[tuple[str, ...], tuple[s
     return words.picked, words.rest
 
 
+def test_a_count_is_not_a_time(conn):
+    for text in ("REYES sent ten to twelve texts.", "He sent five of ten texts, half of 6."):
+        assert not any(ch in " ".join(_read(conn, text)[0]) for ch in ("ten", "half", "6"))
+
+
+def test_from_a_day_is_no_span_unless_it_runs_on(conn):
+    assert _read(conn, "Records from May 8, 2023 show it.")[0] == ("May 8, 2023",)
+    for span in ("from May 8 to May 10, 2023", "from May 8, 2023 onward"):
+        assert _read(conn, f"Calls {span} show it.")[0][0].startswith("from May 8")
+
+
+def test_a_day_before_a_colon_is_a_day(conn):
+    text = "PETROV called on the evening of October 17: a call at 9:31 p.m."
+    assert _read(conn, text)[0][1:] == ("the evening of October 17", "9:31 p.m.")
+
+
+def test_a_number_known_by_its_last_four_is_a_number(conn):
+    picked, _ = _read(conn, "The 0186 number wrote to a number ending in 0163 1234 times.")
+    assert picked == ("0186", "0163")
+
+
+def test_two_times_stay_two(conn):
+    text = "PETROV called a few minutes after 10 AM and one a few minutes after 2 PM."
+    assert _read(conn, text)[0][1:] == ("a few minutes after 10 AM", "a few minutes after 2 PM.")
+
+
 def test_a_phone_is_picked_by_its_item_number(conn):
     picked, rest = _read(conn, "Item 1 called Item 2, not Item 12.")
     assert picked == ("Item 1", "Item 2")
@@ -89,6 +115,23 @@ def test_a_day_named_by_another_event_keeps_the_words_around_it_in_the_rest(conn
         "after the night of March 9",
         "March 9 and 10, 2026",
         "shortly after 8 a.m.",
+        "about a quarter to midnight on March 9",
+        "a quarter past 9:00 p.m.",
+        "around half past nine",
+        "half past 9 p.m.",
+        "ten minutes to midnight",
+        "twenty-five minutes before 8:00 a.m.",
+        "about five past eleven",
+        "shortly after ten o'clock on March 9",
+        "a half hour before noon",
+        "half an hour after 9:14 p.m. on March 9",
+        "three quarters of an hour before midnight",
+        "about 20 minutes to 9 p.m.",
+        "a couple of minutes past ten",
+        "between nine and ten o'clock",
+        "about 9:15 in the morning",
+        "eleven o'clock at night on March 9",
+        "two hours before noon on March 9",
     ],
 )
 def test_the_words_that_limit_a_time_stay_with_it(conn, when):
@@ -171,9 +214,15 @@ def test_the_page_quotes_the_claims_words_and_says_no_record_was_searched(conn):
     cited = [html.unescape(x) for x in re.findall(r"class=['\"]q['\"]>(.*?)</span>", raw)]
     assert cited[:3] == ["PETROV", "REYES", "March 9, 2026"]
     page = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    seen, _, folded = raw.partition("<details")  # one line in view, both lists closed under it
+    assert "No record was searched" in seen and "PETROV" not in seen
+    assert "PETROV" in folded and " open" not in folded.partition(">")[0]
     assert "No record was searched for this claim, so none is shown here." in page
     assert "Other words in the claim, which it did not pick out:" in page
-    assert "A name or number among these may still be in the files." in page
+    assert (
+        "All of these words are the claim's own, not findings. Mabillon did not check whether"
+        in page
+    )
     none = pages._claim_words(conn, SimpleNamespace(claim=_claim("It rained.")))
     assert "could not pick out any name" in none
 
