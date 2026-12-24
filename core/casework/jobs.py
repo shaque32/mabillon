@@ -297,6 +297,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
 
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
+        from core.claims.left_out import repeats_a_kept_claim
         from core.claims.propose import has_claims, load_paragraphs, propose_claims
 
         conn = _open(job.db)
@@ -325,14 +326,14 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                         return
                     r = propose_claims(conn, extractor, [p])  # type: ignore[arg-type]
                     proposed += len(r.claims)
-                    dropped += len(r.drops)
+                    dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
                     cut += len(r.cut)
                     job.done += 1
             job.end(
                 "done",
                 f"{proposed} claims proposed from {job.total} paragraphs"
                 + (
-                    f"; {dropped} proposals dropped by the claim checks (the audit log says why)"
+                    f"; {dropped} left out by the claim checks (step 2 names each paragraph)"
                     if dropped
                     else ""
                 )

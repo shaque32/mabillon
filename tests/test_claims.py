@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 
 from core.audit._llm_json import prompt_body
-from core.claims.extract import CLAIMS_SCHEMA, LocalClaimExtractor
+from core.claims.extract import (
+    CLAIMS_SCHEMA,
+    LocalClaimExtractor,
+    names_not_in,
+    quotes_in,
+    settle_quote_ends,
+)
 from core.contracts import ClaimExtractor, ClaimStatus, ClaimType, GovDocParagraph
 from tests.fake_model import FakeModel
 
@@ -196,9 +202,9 @@ def _claims(*texts: str, span: str = "PETROV sent REYES a message") -> dict:
     return {"claims": [{"text": t, "claim_type": "communication", "span": span} for t in texts]}
 
 
-def test_a_claim_naming_a_handle_file_or_sender_the_paragraph_never_wrote_is_dropped():
-    """An invented handle, app, file or sender passed extraction and Accept all (Grok round 1
-    on #305); each is dropped as "name not in paragraph". A faithful claim is kept."""
+def test_a_claim_naming_a_handle_or_file_the_paragraph_never_wrote_is_dropped():
+    """An invented handle or file passed extraction and Accept all (Grok round 1 on #305); each
+    is dropped as "name not in paragraph". A faithful claim is kept."""
     faithful = "On March 5, 2026, PETROV sent REYES a message from the Item 1 phone."
     ex, _ = extractor(
         _claims(
@@ -210,14 +216,16 @@ def test_a_claim_naming_a_handle_file_or_sender_the_paragraph_never_wrote_is_dro
     )
     assert [c.text for c in ex.extract([NAMED])] == [faithful]
     assert [d.reason for d in ex.drops] == [
-        "name not in paragraph: ['@northstar_ops', 'Signal']",
+        "name not in paragraph: ['@northstar_ops']",
         "name not in paragraph: ['dropbox_map.jpg']",
     ]
 
 
-def test_an_invented_sender_with_a_real_quote_and_time_is_dropped():
+def test_an_invented_sender_with_a_real_quote_and_time_is_kept_and_flagged():
     """The paragraph says only "the subject": a claim that names a sender is not the
-    affidavit's claim, even with the quote and time it really printed."""
+    affidavit's claim, even with the quote and time it really printed. A word in capitals is a
+    weak sign of a name, and the re-test (2026-12-24) lost 15 true claims a pass to it, so the
+    claim is kept, marked with the word, and left out of Accept all."""
     para = NAMED.model_copy(
         update={
             "id": "para:gd1:8",
@@ -225,9 +233,12 @@ def test_an_invented_sender_with_a_real_quote_and_time_is_dropped():
         }
     )
     kept = 'At 9:05 p.m. the subject wrote "ok" to the other phone.'
-    ex, _ = extractor(_claims('REYES sent "ok" at 9:05 p.m.', kept, span="the subject wrote"))
-    assert [c.text for c in ex.extract([para])] == [kept]
-    assert [d.reason for d in ex.drops] == ["name not in paragraph: ['REYES']"]
+    invented = 'REYES sent "ok" at 9:05 p.m.'
+    ex, _ = extractor(_claims(invented, kept, span="the subject wrote"))
+    assert [c.text for c in ex.extract([para])] == [invented, kept]
+    assert ex.drops == []
+    assert names_not_in(invented, para.text) == ["REYES"]
+    assert names_not_in(kept, para.text) == []
 
 
 def test_an_unclosed_or_single_quoted_invented_quote_is_dropped():
@@ -277,21 +288,13 @@ def test_an_underscore_account_the_paragraph_wrote_is_kept():
 def test_names_in_any_script_and_inner_capitals_are_checked():
     """A name that does not open with an ASCII capital ("Émile", "Иван") or has an inner
     capital ("iMessage") was never checked (Grok round 2 on #305)."""
-    ex, _ = extractor(
-        _claims(
-            "Émile sent REYES a message from Item 1.",
-            "Иван sent REYES a message from Item 1.",
-            "PETROV sent REYES a message from Item 1 on iMessage.",
-            "Émile sent REYES a message at 9:05 p.m.",
-        )
-    )
-    assert ex.extract([NAMED]) == []
-    assert [d.reason for d in ex.drops] == [
-        "name not in paragraph: ['Émile']",
-        "name not in paragraph: ['Иван']",
-        "name not in paragraph: ['iMessage']",
-        "name not in paragraph: ['Émile']",
-    ]
+    for text, name in (
+        ("Émile sent REYES a message from Item 1.", "Émile"),
+        ("Иван sent REYES a message from Item 1.", "Иван"),
+        ("PETROV sent REYES a message from Item 1 on iMessage.", "iMessage"),
+        ("Émile sent REYES a message at 9:05 p.m.", "Émile"),
+    ):
+        assert names_not_in(text, NAMED.text) == [name]
 
 
 def test_names_written_in_the_paragraph_in_the_same_script_are_kept():
@@ -462,3 +465,95 @@ def test_a_wrong_phone_letter_or_item_number_is_dropped():
         "name not in paragraph: ['Phone C']",
         "name not in paragraph: ['Item 2']",
     ]
+
+
+# ---------------------------------------------------------------- the re-test of 2026-12-24
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "According to the report, PETROV sent REYES a message.",
+        "Among the messages, PETROV sent REYES one from the Item 1 phone.",
+        "Despite that, PETROV sent REYES a message.",
+        "Throughout March, PETROV sent REYES a message.",
+    ],
+)
+def test_a_common_word_opening_a_claim_is_not_a_name(text):
+    """The re-test dropped "According to ..." and "Among the ..." as invented names."""
+    assert names_not_in(text, NAMED.text) == []
+
+
+def test_record_words_match_in_singular_and_plural_but_names_never_do():
+    one = "PETROV sent REYES an iMessage and an SMS."
+    many = "PETROV sent REYES two iMessages and several SMSes."
+    assert names_not_in("PETROV sent REYES iMessages.", one) == []
+    assert names_not_in("PETROV sent REYES an iMessage and an SMS.", many) == []
+    assert names_not_in("PETROV sent REYES Texts.", "PETROV sent REYES a text.") == []
+    assert names_not_in("PETROV called William.", "PETROV called Williams.") == ["William"]
+    assert names_not_in("PETROV called Williams.", "PETROV called William.") == ["Williams"]
+    assert names_not_in("PETROV sent REYES an iMessage.", "PETROV sent REYES a text.") == [
+        "iMessage"
+    ]
+
+
+def test_a_footnote_mark_after_a_name_does_not_hide_the_name():
+    """NFKC turns "REYES²" into "REYES2", so REYES looked unwritten and @north_star was
+    dropped as an invented account."""
+    para = NAMED.model_copy(update={"text": "7. PETROV sent REYES² a message from @north_star¹."})
+    kept = "PETROV sent REYES a message from @north_star."
+    ex, _ = extractor(_claims(kept, span="PETROV sent"))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    assert names_not_in(kept, para.text) == []
+
+
+QUOTED = NAMED.model_copy(
+    update={
+        "text": '7. PETROV wrote as "lena.ost," then "not home rn" and "are you home?" and "ok..."'
+        " and \"it's 1,000. bring it\" to REYES. He wrote 'pay me by friday,' too."
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("said", "stored"),
+    [
+        ('PETROV used "lena.ost."', 'PETROV used "lena.ost".'),
+        ('PETROV wrote "not home rn," to REYES.', 'PETROV wrote "not home rn", to REYES.'),
+        ('PETROV wrote "not home rn." to REYES.', 'PETROV wrote "not home rn" to REYES.'),
+        ('PETROV wrote "not home rn.".', 'PETROV wrote "not home rn".'),
+        ("PETROV wrote “not home rn.”", "PETROV wrote “not home rn”."),
+        ("PETROV wrote 'pay me by friday.'", "PETROV wrote 'pay me by friday'."),
+    ],
+)
+def test_a_closing_stop_or_comma_moves_outside_the_quote(said, stored):
+    """The re-test dropped seven true claims a pass whose quote ended in the claim's own full
+    stop where the paragraph has a comma, or none. The stored quote is the document's words."""
+    ex, _ = extractor(_claims(said, span="PETROV wrote as"))
+    assert [c.text for c in ex.extract([QUOTED])] == [stored]
+    assert quotes_in(stored, QUOTED.text)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        'PETROV wrote "are you home."',  # the document asked
+        'PETROV wrote "not home rn?"',  # and here it did not
+        'PETROV wrote "not home rn!"',
+        'PETROV wrote "ok,"',  # the document trails off
+        'PETROV wrote "not home, rn."',  # a mark inside the quote
+        'PETROV wrote "not at home."',
+        'PETROV wrote "it\'s 1."',  # cut from 1,000
+        'PETROV wrote "not home rn.."',
+    ],
+)
+def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
+    ex, _ = extractor(_claims(said, span="PETROV wrote as"))
+    assert ex.extract([QUOTED]) == []
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+    assert settle_quote_ends(said, QUOTED.text) == said
+
+
+def test_a_quote_the_document_ends_the_same_way_is_left_alone():
+    said = 'PETROV wrote as "lena.ost," to REYES.'
+    assert settle_quote_ends(said, QUOTED.text) == said
