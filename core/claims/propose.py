@@ -5,6 +5,10 @@ a claim: the expert accepts, edits or removes each one (core/review/actions.py).
 that already has a claim of any status (the expert's own, or an earlier proposal, even a
 removed one) is skipped, so proposing again never duplicates or revives a claim.
 
+A sentence the reader found cut (core/ingest/govdoc.cut_ends) is not sent to the model: half of
+"none of the messages was sent" says the opposite of the whole. The rest of its paragraph is
+sent, and the audit-log entry says where the sentence stands, for the expert to read by hand.
+
 Everything is stored in one transaction: the ModelRun, every model call (kept or dropped),
 the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
 code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
@@ -21,16 +25,27 @@ from datetime import UTC, datetime
 
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
 from core.claims.places import PLACE_RULES_VERSION
-from core.claims.safe_type import TYPE_RULES_VERSION
+from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
-from core.ingest.govdoc import whole_paragraphs
+from core.ingest.govdoc import CutEnds, cut_ends, ends_in_abbreviation, whole_paragraphs
 from core.pipeline import claim_digest
 from core.review import audit_log
+from core.timeline.stated import sentences
 
 PROPOSE_ACTION = "claims.proposed"
 PROPOSER = "system:claim-extractor"
 
 Clock = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class CutSentence:
+    """A sentence of which the paragraph holds only a part: text[start:end] of the paragraph read
+    whole."""
+
+    paragraph_id: str
+    start: int
+    end: int
 
 
 @dataclass
@@ -40,6 +55,7 @@ class ProposeResult:
     drops: list[ClaimDrop] = field(default_factory=list)
     retypes: list[Retype] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
+    cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
 
 
 def load_paragraphs(
@@ -58,6 +74,47 @@ def load_paragraphs(
         raise ValueError(f"no such paragraph: {', '.join(unknown)}")
     wanted = {owner[i] for i in ids}
     return [p for p in paras if p.id in wanted]
+
+
+def without_cut_sentences(
+    paragraph: GovDocParagraph, cut: CutEnds
+) -> tuple[GovDocParagraph, list[CutSentence]]:
+    """The paragraph (read whole) without the sentence it opens or ends in the middle of, and
+    those sentences. What is left is still the document's own words, in one piece; it is empty
+    when nothing but the cut sentence and a printed number was there."""
+    text = paragraph.text
+    # a stop after "Det." or "10." ends no sentence, so what stands before it goes too
+    spans: list[tuple[int, int]] = []
+    for s, e in sentences(text):
+        if spans and ends_in_abbreviation(text[slice(*spans[-1])]):
+            s = spans.pop()[0]
+        spans.append((s, e))
+    if len(spans) > 1 and text[slice(*spans[0])].strip().rstrip(".").isdigit():
+        spans[:2] = [(spans[0][0], spans[1][1])]
+    out: list[CutSentence] = []
+    if cut.opens and spans:
+        out.append(CutSentence(paragraph.id, *spans.pop(0)))
+    if cut.ends and spans:
+        out.append(CutSentence(paragraph.id, *spans.pop()))
+    if not out:
+        return paragraph, []
+    kept = text[spans[0][0] : spans[-1][1]] if spans else ""
+    return paragraph.model_copy(update={"text": kept}), out
+
+
+def _blanked(paragraph: GovDocParagraph, cut: Sequence[CutSentence]) -> GovDocParagraph:
+    """The paragraph with those sentences as spaces, so that every other word keeps its place."""
+    text = paragraph.text
+    for c in cut:
+        text = text[: c.start] + " " * (c.end - c.start) + text[c.end :]
+    return paragraph.model_copy(update={"text": text}) if cut else paragraph
+
+
+def _cut_ends_of(
+    conn: sqlite3.Connection, paragraphs: Sequence[GovDocParagraph]
+) -> dict[str, CutEnds]:
+    cuts = {d: cut_ends(conn, d) for d in {p.govdoc_id for p in paragraphs}}
+    return {p.id: cuts[p.govdoc_id].get(p.para_no, CutEnds()) for p in paragraphs}
 
 
 def has_claims(conn: sqlite3.Connection, paragraph_id: str) -> bool:
@@ -93,9 +150,17 @@ def propose_claims(
         else:
             todo.append(p)
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
-    doc = load_paragraphs(conn) if todo and extractor.takes_place else ()
+    doc = load_paragraphs(conn)
+    # from every paragraph, not only the ones read now: a label is defined once, for them all
+    extractor.labels = defined_labels(p.text for p in doc)
+    cuts = _cut_ends_of(conn, doc)
+    # the earlier place is never looked for in half a sentence either
+    read = [_blanked(p, without_cut_sentences(p, cuts[p.id])[1]) for p in doc]
     for p in todo:
-        result.claims.extend(extractor.extract_paragraph(p, doc))
+        readable, cut = without_cut_sentences(p, cuts[p.id])
+        result.cut.extend(cut)
+        if readable.text.strip():
+            result.claims.extend(extractor.extract_paragraph(readable, read))
     sent = [(p.id, extractor.places[p.id]) for p in todo if p.id in extractor.places]
     result.drops = extractor.drops[before:]
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
@@ -155,6 +220,10 @@ def propose_claims(
                 "claim_sha256": {c.id: claim_digest(conn, c.id) for c in result.claims},
                 "paragraphs": [p.id for p in todo],
                 "skipped_paragraphs": result.skipped,
+                "cut_sentences": [
+                    {"paragraph_id": c.paragraph_id, "start": c.start, "end": c.end}
+                    for c in result.cut
+                ],
                 "drops": [
                     {"paragraph_id": d.paragraph_id, "index": d.index, "reason": d.reason}
                     for d in result.drops

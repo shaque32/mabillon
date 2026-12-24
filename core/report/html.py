@@ -262,7 +262,12 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-REPORT_VERSION = "0.45.2"
+# 0.45.3 (claim type rules): a claim whose type the examiner set back after the audit says so, in
+#   place of "The claim text changed".
+# 0.45.4 (reader govdoc-pdf/6, after 0.45.3 of #383): a paragraph that opens mid-sentence, or that
+#   may be the rest of the numbered paragraph on the page before, says so beside its place
+#   (govdoc.page_break_note).
+REPORT_VERSION = "0.45.4"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1179,7 +1184,8 @@ def _claim_block(
         )
     out += [f"<p>{e(step)}</p>" for step in st.confirm_steps()]
     if st.edited_after_run:
-        out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
+        what = "type" if st.type_changed else "text"
+        out.append(f"<p><strong>The claim {what} changed after this audit.</strong> Re-run it.</p>")
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away

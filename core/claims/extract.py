@@ -76,6 +76,43 @@ _ODD_MARKS = str.maketrans(dict.fromkeys("«»„‟‹›「」『』＂", '"')
 _TWO_SINGLES = re.compile(r"(?<!\w)(?:``|''|‘‘)([^'`‘’]+)(?:''|’’)")
 
 
+# a word the page parts at a line's end: "counter-" / "feit" ("\x02" is that hyphen as reader
+# versions up to govdoc-pdf/5 stored it)
+_PARTED = re.compile(r"([^\W_](?:[\w'’-]*\w)?)([-\x02])[ \t]*\n\s*([^\W_][\w'’]*)")
+
+
+_PART = "\u2060"  # stands for the line break inside a parted word, so the word is one token
+
+
+def _whole_words(paragraph: str) -> str:
+    """The plain paragraph with each word parted at a line's end in one piece."""
+    return _plain(_PARTED.sub(rf"\1\2{_PART}\3", paragraph))
+
+
+def _as_printed(text: str, paragraph: str) -> str:
+    """The text with each word the paragraph parts at a line's end parted the same way, however
+    the model joined it: "counterfeit" and "counter-feit" are both "counter-" / "feit". Only
+    letters are ever joined without the hyphen, never digits."""
+    for left, mark, right in dict.fromkeys(_PARTED.findall(paragraph)):
+        digits = left[-1].isdigit() or right[0].isdigit()
+        joint = r"[-\x02]\s*" if digits else r"(?:[-\x02]\s*)?"
+        word = rf"(?<![\w-]){re.escape(left)}{joint}{re.escape(right)}(?!\w)"
+        text = re.sub(word, lambda _, w=f"{left}{mark}{_PART}{right}": w, text)
+    return text
+
+
+def span_pattern(span: str, paragraph: str) -> str:
+    """A regular expression for the span's words in the paragraph, any run of white space for
+    any other, a word parted at a line's end joined or not. It matches nothing for no words."""
+
+    def words(s: str) -> str:
+        return r"\s+".join(map(re.escape, s.split())).replace(_PART, r"[ \t]*\n\s*")
+
+    if not span.split():
+        return r"(?!)"
+    return "|".join(dict.fromkeys((words(span), words(_as_printed(span, paragraph)))))
+
+
 def _quote_marks(s: str) -> str:
     s = _TWO_SINGLES.sub(r'"\1"', s.translate(_ODD_MARKS))
     return re.sub(r"(?<!\d)″", '"', s).replace("`", "'")
@@ -118,6 +155,13 @@ def _token_bounds(para: str) -> tuple[set[int], set[int]]:
     return starts, ends
 
 
+def _quoted_ends(q: str, paragraph: str) -> list[int]:
+    """Where a claim's quote ends in the plain paragraph, a word the page parts at a line's end
+    read either way (`_as_printed`)."""
+    para = _whole_words(paragraph)
+    return _quote_ends(_plain(q), para) or _quote_ends(_plain(_as_printed(q, paragraph)), para)
+
+
 def _quote_ends(q: str, para: str) -> list[int]:
     """Where the quote ends in the (plain) paragraph, each place it stands there whole."""
     starts, ends = _token_bounds(para)
@@ -141,16 +185,16 @@ def settle_quote_ends(text: str, paragraph: str) -> str:
     there, the quote is not the document's words and the account would be read as "lena.ost.".
     In the middle of a sentence a full stop is taken out instead. Nothing else is touched: a
     quote with any other difference is left as it is, for quotes_in to refuse."""
-    para = _plain(paragraph)
+    para = _whole_words(paragraph)
 
     def settle(m: re.Match[str]) -> str:
         whole, words = m.group(0), m.group(1)
         core, mark = words[:-1], words[-1:]
         if mark not in (".", ",") or core[-1:] in ("", ".", ",", "?", "!", "…", " "):
             return whole
-        if _quote_ends(_plain(words), para):
+        if _quoted_ends(words, paragraph):
             return whole
-        if not any(_PLAIN_END.match(para, end) for end in _quote_ends(_plain(core), para)):
+        if not any(_PLAIN_END.match(para, end) for end in _quoted_ends(core, paragraph)):
             return whole
         after = m.string[m.end() :]
         if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):
@@ -174,13 +218,13 @@ def quotes_in(text: str, paragraph: str) -> bool:
     quote capitalizes): a claim never quotes words the document did not write. Double quotes
     must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
     checked too (a shorter one may be no quote at all: names_not_in marks it)."""
-    para = _plain(_quote_marks(paragraph))
+    paragraph = _quote_marks(paragraph)
     text = " ".join(_quote_marks(text).split())
     if len(_DOUBLE_MARKS.findall(text)) % 2:
         return False
     spans = [m.group(1) for m in _CLAIM_QUOTE.finditer(text)]
     spans += [m.group(1) for m in _SINGLE_QUOTE.finditer(_CLAIM_QUOTE.sub(" ", text))]
-    return all(_quote_ends(_plain(q), para) for q in spans)
+    return all(_quoted_ends(q, paragraph) for q in spans)
 
 
 # "@lena.ost", "@north-star", an email address, "$GRaff77", "#general", "u/lena"
@@ -411,7 +455,6 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
     text_out, plain, para = _name_texts(text, paragraph)
     _, rest = _anchors_and_rest(text_out, para)
     _, weak, rest = _labels(rest, plain)
-    whole = _plain(_quote_marks(paragraph))
     names = [
         word
         for word, at in _capital_words(rest)
@@ -428,7 +471,7 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
                 *weak,
                 *(m.group(1) for m in _ACCOUNT_NAMED.finditer(rest) if not _written(m[1], para)),
                 *written.unwritten_values(rest, plain),
-                *(q for q in quoted if not _quote_ends(_plain(q), whole)),
+                *(q for q in quoted if not _quoted_ends(q, _quote_marks(paragraph))),
                 *raised,
             ]
         )
@@ -439,11 +482,9 @@ def span_in(span: str, paragraph: str) -> bool:
     """True if the span's words appear in the paragraph in order, character for character,
     with any run of whitespace in one matching any run in the other. A paragraph read from a PDF
     keeps the page's line breaks, and a model copying a span across one writes a space. The
-    span only locates the claim; it is never stored or cited as evidence."""
-    words = span.split()
-    if not words:
-        return False
-    return re.search(r"\s+".join(map(re.escape, words)), paragraph) is not None
+    span only locates the claim; it is never stored or cited as evidence. A word the page parts at
+    a line's end may be joined (`span_pattern`)."""
+    return re.search(span_pattern(span, paragraph), paragraph) is not None
 
 
 _BREAK = "\n\u241e\n"  # no quote or number runs across it
@@ -566,10 +607,13 @@ class LocalClaimExtractor:
         self.retypes: list[Retype] = []
         self.takes_place = PLACE in required_placeholders(self.template)
         self.places: dict[str, Place] = {}  # by paragraph id: what was sent beside it
+        # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
+        self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
     def extract(self, paragraphs: list[GovDocParagraph]) -> list[Claim]:
+        self.labels = safe_type.defined_labels(p.text for p in paragraphs)
         claims: list[Claim] = []
         for p in paragraphs:
             claims.extend(self.extract_paragraph(p, paragraphs))
@@ -651,7 +695,7 @@ class LocalClaimExtractor:
                 continue
             seen.add(text)
             claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
-            if (moved := safe_type.rests_outside(text, kind)) is not None:
+            if (moved := safe_type.rests_outside(text, kind, self.labels)) is not None:
                 self.retypes.append(Retype(claim_id, kind, *moved))
                 kind = moved[0]
             out.append(

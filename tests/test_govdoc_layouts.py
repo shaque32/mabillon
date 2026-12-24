@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from core.claims.propose import load_paragraphs
@@ -19,8 +21,11 @@ from core.db import apply_schema
 from core.ingest.govdoc import (
     _SHORT_FORMS,
     _TITLES,
+    PARSER_VERSION,
     GovDocIngestResult,
     PdfGovDocIngester,
+    _build_page,
+    cut_ends,
     page_break_note,
 )
 from eval.synthetic import govdocs as syn
@@ -807,7 +812,7 @@ def test_the_report_heading_names_the_pages_and_the_page_break_note(tmp_path, co
     html = render_report(conn)
     assert "pages 1 to 2, paragraph 2 (" in html
     assert "running on from page 1 to page 2" in html
-    assert REPORT_VERSION == "0.45.2"  # a clash with main or #289 fails here until renumbered
+    assert REPORT_VERSION == "0.45.4"  # a clash with main or #289 fails here until renumbered
 
 
 def test_the_filler_reads_the_whole_paragraph_not_its_first_page_part(tmp_path, conn):
@@ -850,3 +855,371 @@ def test_the_filler_reads_the_whole_paragraph_not_its_first_page_part(tmp_path, 
     para = filler.paragraph_text(claim)
     assert first[1] in para and second[1] in para
     assert stated_part_day(text, para) is None
+
+
+# ---------------------------------------------------------------- govdoc-pdf/6: footnote marks
+# written as superscript characters, and the other ways a layout cut a sentence in two
+
+MET = "1. The two men met on August 9, 2026, at the tavern."
+CALLS = ("2. The log shows four missed calls from (555) 555-0101,", " all of them after noon.")
+CUT = "Notably, none of"
+REST = "the 212 messages was sent or received between 11:35 PM and 7:10 AM."
+RETURNED = "3. The phone was returned."
+NOTE = "The same call log shows that the last call took place on June 28, 2026,"
+NOTE_END = "and lasted 3 minutes 12 seconds."
+WHOLE = [MET, f"{CALLS[0]}{CALLS[1]} {CUT} {REST}", RETURNED]
+
+
+def _run(x: float, y: float, *parts: tuple[str, float, float]) -> list[T]:
+    """Runs set one after another on a line: (text, size, raised by)."""
+    out = []
+    for text, size, rise in parts:
+        out.append(T(x, y, text, size, rise))
+        x += stringWidth(text, "Times-Roman", size) + 0.5
+    return out
+
+
+def _marked(mark: str, raised: bool) -> list[T]:
+    if raised:
+        return _run(72, 104, (CALLS[0], 11, 0), (mark, 7, 4.5), (CALLS[1], 11, 0))
+    return [T(72, 104, f"{CALLS[0]}{mark}{CALLS[1]}")]
+
+
+def _note(opening: list[tuple[str, float, float]], y: float = 644, size: float = 8.5) -> list[T]:
+    return [*_run(72, y, *opening), T(72, y + 10, NOTE_END, size)]
+
+
+def _cut_at_a_footnote(marked: list[T], note: list[T]) -> list[list[T]]:
+    """The layout of a re-test document of 2026-12-24: 'Notably, none of' at the foot of the
+    page, its footnote, and 'the 212 messages was sent' on the next page."""
+    p1 = [T(72, 90, MET), *marked, T(72, 118, CUT), *note]
+    return [p1, body([REST, RETURNED], pitch=14)]
+
+
+SMALL = 8.5
+NOTE_OPENINGS = {
+    "\u00b2 Text": [(f"\u00b2 {NOTE}", SMALL, 0.0)],
+    "\u00b2Text": [(f"\u00b2{NOTE}", SMALL, 0.0)],
+    "raised 2": [("2", 6.0, 3.5), (f" {NOTE}", SMALL, 0.0)],
+    "raised 2, no space": [("2", 6.0, 3.5), (NOTE, SMALL, 0.0)],
+    "plain 2": [(f"2 {NOTE}", SMALL, 0.0)],
+    "2.": [(f"2. {NOTE}", SMALL, 0.0)],
+    "(2)": [(f"(2) {NOTE}", SMALL, 0.0)],
+}
+
+
+@pytest.mark.parametrize("opening", NOTE_OPENINGS)
+@pytest.mark.parametrize(("mark", "raised"), [("\u00b2", False), ("2", True)])
+def test_a_sentence_runs_on_past_a_footnote_however_the_mark_is_written(
+    tmp_path, conn, mark, raised, opening
+):
+    pages = _cut_at_a_footnote(_marked(mark, raised), _note(NOTE_OPENINGS[opening]))
+    path = write(tmp_path / "marks.pdf", pages)
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(path, conn)
+    *paras, note = whole(r.paragraphs).values()
+    assert paras == WHOLE
+    assert note.endswith(f"{NOTE} {NOTE_END}")
+    assert r.marks == ((1, mark),)  # listed as left out, as printed
+    assert cut_ends(conn, r.govdoc.id) == {}
+
+
+def test_the_reader_version_names_the_changed_parse():
+    assert PARSER_VERSION == "govdoc-pdf/6"
+
+
+def _raw(*lines: tuple[float, str, float]) -> list[list]:
+    """Segments as PDFium gives them: x0, y0, x1, y1, text, size."""
+    return [[72.0, y, 72.0 + 5 * len(t), y + size, t, size] for y, t, size in lines]
+
+
+@pytest.mark.parametrize(
+    "mark", ["\u2070", "\u00b9", *"\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079"]
+)
+@pytest.mark.parametrize("space", ["", " "])
+def test_every_superscript_digit_is_a_mark(mark, space):
+    """One class of characters: Unicode keeps 1 to 3 apart from the rest."""
+    page = _build_page(
+        1,
+        792.0,
+        _raw(
+            (90, f"1. The log shows four calls,{mark} all after noon.", 11.0),
+            (104, "2. None was answered.", 11.0),
+            (640, f"{mark}{space}Times are local.", 8.5),
+        ),
+        ocr=False,
+        width=612.0,
+    )
+    assert page.lines[0].text == "1. The log shows four calls, all after noon."
+    assert page.marks == (mark,)
+
+
+def test_two_marks_and_two_digit_marks(tmp_path):
+    p1 = [
+        T(72, 90, MET),
+        T(
+            72,
+            104,
+            "2. The log shows four calls\u00b9\u00b2 and two texts.\u00b9\u00b3 Notably, none of",
+        ),
+        T(72, 644, "\u00b9\u00b2 Times are local.", 8.5),
+        T(72, 654, "\u00b9\u00b3 Two of", 8.5),
+        T(72, 664, "13 calls are listed twice.", 8.5),  # a wrapped line, not note 13 again
+    ]
+    r = parse(write(tmp_path / "two.pdf", [p1, body([REST, RETURNED], pitch=14)]))
+    assert list(whole(r.paragraphs).values()) == [
+        MET,
+        f"2. The log shows four calls and two texts. Notably, none of {REST}",
+        RETURNED,
+        "\u00b9\u00b2 Times are local.",
+        "\u00b9\u00b3 Two of 13 calls are listed twice.",
+    ]
+
+
+VALUES = "1. The room is 20 m\u00b2, x\u00b2 is 10\u00b2 and the crate is 5 ft\u00b3."
+
+
+def test_superscripts_that_are_no_marks_stay_in_the_text(tmp_path):
+    lines = [VALUES, "2. The log shows four calls,\u00b9 all after noon."]
+    r = parse(write(tmp_path / "values.pdf", [body(lines)]))
+    assert list(whole(r.paragraphs).values()) == lines  # no footnote on the page
+    assert r.marks == ()
+
+
+def test_values_stay_when_a_footnote_opens_with_the_same_number(tmp_path):
+    p = [
+        *body([VALUES, "2. The log shows four calls,\u00b2 all after noon."]),
+        *_run(72, 126, ("3. The distance was 10", 11, 0), ("2", 7, 4.5), (" meters.", 11, 0)),
+        T(72, 644, "\u00b2 Times are local.", 8.5),
+    ]
+    r = parse(write(tmp_path / "values-note.pdf", [p]))
+    assert list(whole(r.paragraphs).values()) == [
+        VALUES,
+        "2. The log shows four calls, all after noon.",
+        "3. The distance was 10 2 meters.",
+        "\u00b2 Times are local.",
+    ]
+    assert r.marks == ((1, "\u00b2"),)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        pytest.param(
+            _note([(f"\u00b2 {NOTE}", 11.0, 0.0)], size=11.0), id="note as large as the text"
+        ),
+        pytest.param(_note([(f"\u00b2 {NOTE}", SMALL, 0.0)], y=135), id="right under a full page"),
+        pytest.param(
+            [T(72, 632, "_" * 30), *_note([(f"\u00b2 {NOTE}", SMALL, 0.0)])], id="under a rule"
+        ),
+        pytest.param(
+            [*_note([(f"\u00b2 {NOTE}", SMALL, 0.0)]), T(280, 700, "- 1 -", 9.0)],
+            id="above a page number set high",
+        ),
+    ],
+)
+def test_a_footnote_set_off_in_another_way_is_still_one(tmp_path, note):
+    path = write(tmp_path / "note.pdf", _cut_at_a_footnote(_marked("\u00b2", False), note))
+    r = parse(path)
+    assert list(whole(r.paragraphs).values()) == [*WHOLE, f"\u00b2 {NOTE} {NOTE_END}"]
+    if any(set(t.text) == {"_"} for t in note):
+        assert (1, "_" * 30) in r.furniture  # listed, not dropped silently
+
+
+def test_a_footnote_that_runs_on_to_the_next_page_is_one_paragraph(tmp_path):
+    p1, p2 = _cut_at_a_footnote(_marked("\u00b2", False), [T(72, 654, f"\u00b2 {NOTE}", SMALL)])
+    r = parse(write(tmp_path / "long-note.pdf", [p1, [*p2, T(72, 654, NOTE_END, SMALL)]]))
+    assert list(whole(r.paragraphs).values()) == [*WHOLE, f"\u00b2 {NOTE} {NOTE_END}"]
+
+
+def test_the_rows_of_a_small_table_are_not_footnotes(tmp_path):
+    rows = [f"{i} 03/0{i}/2026 9:14 PM outgoing" for i in range(1, 5)]
+    p = [*body(["1. The calls are:"]), *(T(72, 200 + 10 * i, t, 8.5) for i, t in enumerate(rows))]
+    r = parse(write(tmp_path / "rows.pdf", [p, body(["2. The phone was returned."])]))
+    assert list(whole(r.paragraphs).values()) == [
+        "1. The calls are:", " ".join(rows), "2. The phone was returned."
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.25, 0.8])
+def test_a_number_beside_a_raised_mark_is_neither_lost_nor_added(tmp_path, gap):
+    """'lasted', a raised 2, then '3' at the end of the line: PDFium gave the '3' the size of a
+    space it had put in itself, so the reader took it for the mark of footnote 3 and the call
+    lasted 'minutes'. And a mark set tight against the next word was read with it as well: 'He
+    called from 4 an iPhone'."""
+    pdfmetrics.registerFont(TTFont("Vera", "Vera.ttf"))  # comes with reportlab
+    c = canvas.Canvas(str(tmp_path / "beside.pdf"), pagesize=(W, H), invariant=1)
+
+    def draw(y: float, text: str, mark: str, rest: str) -> None:
+        x = 72 + stringWidth(text, "Vera", 11) + gap
+        for at, up, size, s in ((72, 0, 11, text), (x, 4.5, 7, mark), (x + 4 + gap, 0, 11, rest)):
+            c.setFont("Vera", size)
+            c.drawString(at, H - y + up, s)
+
+    draw(90, "1. It rang and the call lasted", "2", " 3")
+    draw(104, "minutes.", "3", "")
+    draw(118, "2. He called from", "4", " an iPhone.")
+    for y, text in ((644, "2 Times are local."), (654, "3 Two rang."), (664, "4 One is listed.")):
+        c.setFont("Vera", 8.5)
+        c.drawString(72, H - y, text)
+    c.showPage()
+    c.save()
+    r = parse(tmp_path / "beside.pdf")
+    assert list(whole(r.paragraphs).values())[:2] == [
+        "1. It rang and the call lasted 3 minutes.",
+        "2. He called from an iPhone.",
+    ]
+    assert r.marks == ((1, "2"), (1, "3"), (1, "4"))
+
+
+# ---------------------------------------------------------------- headers, footers, stamps
+
+
+def _pages_with(header: list[str], at: float, x: float = 72.0) -> list[list[T]]:
+    pages = [body([MET, "2. None of"]), body(["the calls was answered.", RETURNED])]
+    pages += [body([f"{n}. The phone rang."]) for n in range(4, 2 + len(header))]
+    return [[*p, *([T(x, at, h, 8.0)] if h else [])] for p, h in zip(pages, header, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("header", "at"),
+    [
+        (["", "Affidavit of J. Doe, Page 2"], 40.0),  # on the second page only
+        (["", "Affidavit of J. Doe", "", "Affidavit of J. Doe"], 40.0),  # on every other page
+        (["State v. Doe", "State v. Doe"], 66.0),  # lower than the margin
+        (["Page 1 of 2", "Page 2 of 2"], 715.0),  # higher than the margin
+        (["Affidavit page 1 of 2", "Affidavit page 2 of 2"], 715.0),
+        (["1", "2"], 715.0),
+        (["GOV-000123", "GOV-000124"], 720.0),  # a Bates stamp
+    ],
+)
+def test_a_header_footer_or_stamp_does_not_cut_a_sentence(tmp_path, header, at):
+    r = parse(write(tmp_path / "edge.pdf", _pages_with(header, at), footer=False))
+    paras = list(whole(r.paragraphs).values())
+    assert paras[:3] == [MET, "2. None of the calls was answered.", RETURNED]
+    assert [t for _, t in r.furniture] == [h for h in header if h]
+
+
+def test_a_sentence_or_a_log_row_in_one_place_on_two_pages_is_kept(tmp_path):
+    """The same words at the same height on two pages are a running line only when set off from
+    the text, and rows of a call log only share their shape."""
+    same = "between 11:35 PM on August 9 and 7:10 AM on August 10, 2026."
+    pages = [
+        body(["1. None was sent", "or received"], top=655),
+        body([same, "2. None was opened", "or received"], top=90),
+        body([same, "3. The last paragraph."], top=90),
+    ]
+    r = parse(write(tmp_path / "same.pdf", pages, footer=False))
+    assert r.furniture == ()
+    row = "03/0{0}/2026 9:1{0} PM (555) 555-010{0} Outgoing"
+    logs = [[T(72, 70, row.format(a), 8.5), *body([f"Log {a} goes on."])] for a in (1, 5, 2)]
+    r = parse(write(tmp_path / "log.pdf", logs, footer=False))
+    assert r.furniture == ()
+
+
+# ---------------------------------------------------------------- sentences across a page break
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "noted"),
+    [
+        ("2. The message was sent by Mr.", "Diaz on March 3.", True),
+        ("2. None was sent at 3:03 p.m.", "on March 3.", True),
+        ("2. The phone holds no calls;", "it holds two texts.", True),
+        ("2. DIAZ wrote:", '"need u to grab 4."', True),
+        ("2. DIAZ sent the following:", "two photographs and a video.", True),
+        ("2. The phone received a call from (919)", "205-9852 that lasted four minutes.", True),
+        ('2. The user "DFIR Two"', "Diaz knew wrote back.", True),
+        (_to_the_margin("They were reviewed by Det."), "Ruiz on March 3.", True),
+        ("2. None of", "the calls was answered.", False),
+    ],
+)
+def test_a_sentence_is_read_across_a_page_break(tmp_path, conn, before, after, noted):
+    before = before if before.startswith("2.") else f"2. {before}"
+    pages = [body([MET, before]), body([after, RETURNED])]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "b.pdf", pages), conn)
+    assert list(whole(r.paragraphs).values()) == [MET, f"{before} {after}", RETURNED]
+    note = page_break_note(conn, r.paragraphs[1].id)
+    assert (note is not None and "running on from page 1 to page 2" in note) == noted
+
+
+def test_a_page_break_between_two_sentences_is_noted(tmp_path, conn):
+    """Nothing printed tells whether page 2 opens a new paragraph or goes on with paragraph 2, so
+    the text stays apart and says so. No sentence is cut."""
+    pages = [
+        body([MET, "2. The phone holds two texts."]),
+        body(["Neither names DIAZ.", RETURNED]),
+    ]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "s.pdf", pages), conn)
+    by_text = {flat(p.text): page_break_note(conn, p.id) for p in r.paragraphs}
+    assert by_text.pop("Neither names DIAZ.") == (
+        "has no number of its own at the top of page 2 and may be the rest of paragraph 2;"
+        " check the printed pages"
+    )
+    assert set(by_text.values()) == {None}
+    assert cut_ends(conn, r.govdoc.id) == {}
+
+
+def test_a_double_spaced_sentence_is_not_cut_on_a_page_with_single_spaced_text(tmp_path):
+    """Re-test document d6, paragraphs 21 and 22: the signature block set the page's usual pitch,
+    so each double-spaced line became a paragraph."""
+    words = "Because its targets are not aware of the investigation, I ask the Court"
+    first = f"2. {_to_the_margin(words)}"
+    block = [f"{w} ______________" for w in ("Name", "Title", "Office", "Date", "Judge", "Seal")]
+    p = [
+        *body(
+            [MET, first, "that this affidavit be sealed until further order.", RETURNED], pitch=26
+        ),
+        *body(block, top=230, pitch=13),
+    ]
+    r = parse(write(tmp_path / "double.pdf", [p]))
+    assert list(whole(r.paragraphs).values())[:3] == [
+        MET, f"{first} that this affidavit be sealed until further order.", RETURNED
+    ]  # fmt: skip
+
+
+def test_a_line_in_capitals_inside_a_sentence_is_no_heading(tmp_path):
+    full = f"2. {_to_the_margin('The only words the phone sent that day were the')}"
+    caps = '"DONT CALL ME AGAIN OR ELSE" AND "WHO IS THIS I DONT KNOW YOU" AND'
+    lines = [MET, full, caps, "nothing else at all.", RETURNED]
+    r = parse(write(tmp_path / "caps-mid.pdf", [body(lines)]))
+    assert list(whole(r.paragraphs).values()) == [MET, " ".join(lines[1:4]), RETURNED]
+
+
+# ---------------------------------------------------------------- what the reader cannot join
+
+
+def _notes(conn, r: GovDocIngestResult) -> dict[str, str | None]:
+    return {flat(p.text): page_break_note(conn, p.id) for p in r.paragraphs}
+
+
+def test_both_halves_of_a_cut_sentence_say_so(tmp_path, conn):
+    """A header the reader cannot tell from text stands between the halves."""
+    pages = [body([MET, "2. None of"]), [T(72, 40, "Affidavit of J. Doe"), *body(["the calls was"
+             " answered.", RETURNED])]]  # fmt: skip
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "h.pdf", pages, footer=False), conn
+    )
+    cut = cut_ends(conn, r.govdoc.id)
+    assert {n: (c.opens, c.ends) for n, c in cut.items()} == {2: (False, True), 3: (True, False)}
+    notes = _notes(conn, r)
+    assert "ends mid-sentence on page 2" in (notes["Affidavit of J. Doe"] or "")
+    assert (notes["the calls was answered."] or "").startswith("opens mid-sentence on page 2")
+    assert notes[MET] is None and notes[RETURNED] is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["2. The phone holds two calls; and", "b. two texts."],
+        ["2. The phones are:", "a black iPhone;", "a gray Pixel."],
+        ["2. The phones are:", "\u2022 a black iPhone", "\u2022 a gray Pixel"],
+        ["2. The calls are:", "09:14 outgoing 0:12", "09:20 incoming 1:03"],
+        ["2. The phone was returned.", "iMessage was not in use."],
+        ["THE PEOPLE,", "v.", "CALEB PRYCE,", "Defendant."],
+        ["2. The phone was returned.", "PROBABLE CAUSE", "The phone rang."],
+    ],
+)
+def test_lists_names_and_headings_are_no_cut_sentences(tmp_path, conn, lines):
+    runs = [T(72, 90 + 40 * i, t) for i, t in enumerate([MET, *lines])]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "l.pdf", [runs]), conn)
+    assert cut_ends(conn, r.govdoc.id) == {}

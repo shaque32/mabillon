@@ -27,6 +27,8 @@ from core import pipeline
 from core.casework import cases, jobs
 from core.casework.model_check import check_model
 from core.claims import extract
+from core.claims.left_out import Alone
+from core.claims.limits import Limit
 from core.contracts import (
     GoldClaim,
     ModelRun,
@@ -44,6 +46,7 @@ from eval import run_pipeline
 from eval.run_eval import load_jsonl
 from ui import upload
 from ui.app import App, Request
+from ui.pages import _claim_marks
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = load_jsonl(ROOT / "eval/gold/case01/gold.jsonl", GoldClaim)
@@ -916,15 +919,48 @@ def test_a_claim_that_drops_its_paragraphs_limit_is_marked_and_waits(app, inputs
     row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
     assert "Its paragraph says \u201cNone of\u201d, and this claim does not." in row
     assert "<details class='claim-para' open>" in row
-    assert "1 leaves out a limit its paragraph gives and waits for you one by one." in setup
+    assert (
+        "1 leaves out or changes a limit its paragraph gives and waits for you one by one." in setup
+    )
     n = len(before)
     assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
     post(app, "/claims/accept_all", claims=",".join([*before, "claim:named"]), next="/setup")
     note = flash(app)
     assert "1 left for you to decide one by one: claim:named" in note
-    assert "Each leaves out a limit its paragraph gives. Accept it as written" in note
+    assert "Each leaves out or changes a limit its paragraph gives. Accept it as written" in note
     left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
     assert left == ["claim:named"]
+
+
+def test_a_claim_with_several_marks_lists_them_and_a_vague_one_says_so():
+    """One mark is a line. Several are a list under one lead, so none reads as part of another."""
+
+    def plain(why: Alone) -> str:
+        return html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", _claim_marks(why)))
+
+    vague = "It does not say which message, call or other record it means."
+    assert plain(Alone(unclear=True)).startswith(f"<p class='unwritten'>{vague}")
+    several = plain(
+        Alone(
+            unclear=True,
+            points=("that night",),
+            limits=(Limit("lost", "about"), Limit("added", "only")),
+            names=("Wickr",),
+        )
+    )
+    assert "<p class='unwritten'>Check 4 things against the paragraph:</p><ul" in several
+    assert re.findall(r"<li>(.*?)</li>", several) == [
+        "Its paragraph says \u201cabout\u201d, and this claim does not.",
+        "This claim says \u201conly\u201d, and its paragraph does not.",
+        "\u201cthat night\u201d points to something this claim does not say.",
+        "\u201cWickr\u201d is not in this paragraph as written.",
+    ]
+    assert vague not in several  # the words it points with say it
+    cut = plain(Alone(limits=(Limit("quote", "i did not take it"),)))
+    assert cut == (
+        "<p class='unwritten'>This claim quotes part of \u201ci did not take it\u201d. The words it"
+        " leaves out can change what the message says.</p>"
+    )
 
 
 def test_set_up_says_what_a_vague_claim_points_to_and_why_a_type_changed(app, inputs):
@@ -949,13 +985,68 @@ def test_set_up_says_what_a_vague_claim_points_to_and_why_a_type_changed(app, in
 
     setup = rows()
     assert (
-        "The model called this a timing claim. It says \u201cbefore the raid\u201d, which the"
-        " phone's records cannot settle, so it is listed as event and checks alone can never"
-        " support it."
+        "Listed as event, not timing as the model had it: it says \u201cbefore the raid\u201d,"
+        " which the phone's records alone cannot settle."
     ) in setup
+    assert "List it as timing again" in setup
     row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
     points = "\u201cdescribed in paragraph 4\u201d points to something this claim does not say."
     assert points in row
+
+
+def test_the_examiner_sets_a_changed_type_back_in_one_step(app, inputs):
+    """One button in the claim's row, one post, one log entry under their name; only the model's
+    own type, only for a claim code retyped, and never while an audit runs."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    text = 'Item 1 has a contact saved as "Marc Garage" from an hour before the raid.'
+
+    def types(prompt: str) -> str:
+        if "Marc Garage" not in prompt:
+            return json.dumps({"claims": []})
+        good = json.loads(proposes(prompt))["claims"]
+        plain = {**good[0], "text": 'Item 1 contains a contact named "Marc Garage".'}
+        return json.dumps({"claims": [{**good[0], "text": text, "claim_type": "timing"}, plain]})
+
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=types))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    stored = "SELECT text, claim_type, status, paragraph_id, model_run_id FROM claims WHERE id = ?"
+    cid, other = (
+        conn.execute("SELECT id FROM claims WHERE claim_type = ?", (t,)).fetchone()[0]
+        for t in ("event", "identity")
+    )
+    before = tuple(conn.execute(stored, (cid,)).fetchone())
+
+    def row() -> str:
+        page = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+        return re.search(rf"<tr id='claim-{re.escape(cid)}'>.*?</tr>", page, re.S).group(0)
+
+    assert re.search("action=.?/claim/type", row()) and "List it as timing again" in row()
+
+    post(app, "/claim/type", claim=other, next="/setup")
+    assert "nothing to set back" in flash(app)
+    running = jobs.Job("audit", case.db)
+    app.jobs.current = running
+    post(app, "/claim/type", claim=cid, next="/setup")
+    assert tuple(conn.execute(stored, (cid,)).fetchone()) == before
+    app.jobs.current = None
+
+    post(app, "/claim/type", claim=cid, type="count", next="/setup")  # no other type can be asked
+    assert "is listed as timing again" in flash(app)
+    after = tuple(conn.execute(stored, (cid,)).fetchone())
+    assert after == (before[0], "timing", *before[2:])
+    (actor, payload), *more = conn.execute(
+        "SELECT actor, payload_json FROM audit_log WHERE action = 'claim.type'"
+    ).fetchall()
+    assert not more and actor == app.actor and actor.startswith("expert:")
+    assert json.loads(payload) == {
+        "claim_id": cid, "claim_type": "timing", "was": "event", "words": "before the raid"
+    }  # fmt: skip
+    assert "List it as" not in row()
+    assert "set it back from event" in row()
+    post(app, "/claim/type", claim=cid, next="/setup")
+    assert "already timing" in flash(app)
 
 
 def test_set_up_names_what_the_proposal_left_out(app, inputs):
@@ -1049,3 +1140,30 @@ def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, input
     disposition = saved.header("Content-Disposition") or ""
     assert "mabillon-report-united-states-v-petrov-synthetic-" in disposition
     assert "Save this report" not in saved.text  # the saved copy has no screen links
+
+
+def test_set_up_names_the_half_sentences_the_model_was_not_sent(app, inputs):
+    """A half sentence held back from the model is named on the page, not only counted in the
+    job's message, and nothing in it is markup."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    pid, text = conn.execute(
+        "SELECT id, text FROM govdoc_paragraphs WHERE text LIKE '%Marc Garage%' LIMIT 1"
+    ).fetchone()
+    half = "On March 14, 2026, the phone was sent a photograph <b>of the"
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (f"{text} {half}", pid))
+    conn.commit()
+    app.extractor_for = lambda c: extract.create(
+        c, model=FakeModel(name="f", respond=lambda _: json.dumps({"claims": []}))
+    )
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    assert "1 half sentence was not sent to the model" in app.jobs.current.message
+    page = get(app, "/setup").text
+    raw = re.search(r"<details class='fold' id='left-out'>.*?</details>", page, re.S).group(0)
+    assert "<b>" not in raw
+    box = html.unescape(re.sub(r"</?(?:span|bdi)[^>]*>", "", raw))
+    assert "1 half sentence not sent to the model" in box
+    assert "<h3>Half sentences not sent to the model</h3>" in box
+    part = box.split("Half sentences not sent to the model</h3>")[1].split("<h3>")[0]
+    assert half in part and "add the claim yourself" in part

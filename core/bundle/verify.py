@@ -28,7 +28,8 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    pipeline rewrites it, and its quote is found word for word in the record. Each AI review
    naming a stored reviewer answer says what that answer said; each expert review is on the
    item, by the expert, at the time its evidence.decide entry names; each claim is the one the
-   latest entry recording it logged or what logged claim.status changes made of it.
+   latest entry recording it logged or what logged claim.status and claim.type changes made of
+   it.
 9. Model calls: compared with the digests the audit log recorded for them (pipeline.claim's
    model_calls; cloud.received's raw_sha256 for the hosted answers those digests name).
 10. Stipulations and identity links: each is what the logged actions left. The challenge
@@ -73,10 +74,12 @@ from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
 from core.bundle import export, sealed
 from core.claims import propose as claims_propose
+from core.claims import safe_type
 from core.contracts import (
     CONTRACTS_VERSION,
     Claim,
     ClaimStatus,
+    ClaimType,
     EvidenceStatus,
     ProvenanceTier,
     Stance,
@@ -1302,8 +1305,8 @@ def _claim_origins(log: list) -> tuple[dict[str, tuple[int, str | dict]], set[st
 def _claims(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
     """Each claim, audited or not, is the one the latest entry recording it logged (the audit's
     pipeline.claim, the proposer's claims.proposed or the expert's claim.add), or what the
-    expert's logged changes since then (claim.status) made of it; and no claim the log names
-    is missing."""
+    expert's logged changes since then (claim.status, claim.type) made of it; and no claim the log
+    names is missing."""
     log = _log(conn)
     origins, logged = _claim_origins(log)
     for seq, _a, _c, act, p in log:  # a removed file's proposed claims went with it
@@ -1312,6 +1315,12 @@ def _claims(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
                 if origins.get(cid, (-1,))[0] < seq:
                     origins.pop(cid, None)
                     logged.discard(cid)
+    code_types = {
+        str(r.get("claim_id")): (r.get("to"), r.get("from"))
+        for _s, _a, _c, act, p in log
+        if act == claims_propose.PROPOSE_ACTION
+        for r in p.get("retyped") or []
+    }
     bad = unbound = edited = 0
     stored = pipeline._stored(conn, "claims", "1 = 1 ORDER BY id", ())
     for row in (dict(r) for r in stored):
@@ -1337,6 +1346,30 @@ def _claims(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
                     continue
                 row["text"] = later[0]["was_text"]  # the text the entry recorded
             row["status"] = later[0].get("was")
+        back = [
+            (actor, p)
+            for s, _a, actor, act, p in log
+            if act == safe_type.TYPE_BACK_ACTION and s > seq and p.get("claim_id") == claim_id
+        ]
+        if back:
+            # the expert set a type code changed back to the model's, once: the only logged write
+            # to a claim's type (core/review/actions.set_type_back)
+            actor, p = back[0]
+            told = (p.get("was"), p.get("claim_type"))
+            if (
+                len(back) > 1
+                or not str(actor).startswith("expert:")
+                or told != code_types.get(claim_id)
+                or row["claim_type"] != told[1]
+            ):
+                out.add(
+                    FAIL,
+                    "claims",
+                    f"{claim_id}: its type is not what the expert's logged change left",
+                )
+                bad += 1
+                continue
+            row["claim_type"] = told[0]  # the type the entry recorded
         if isinstance(want, dict):
             want = {**want, "claim_type": want["claim_type"] or row["claim_type"]}
             same = want == row
@@ -1893,10 +1926,20 @@ def _repair_answer(conn: sqlite3.Connection, call_id: str | None) -> list[dict[s
         return e.reason
 
 
+def _typed_as(claim: Claim, log: list, after: int) -> Claim:
+    """The claim with the type it had at seq `after`: a type the expert set back later
+    (claim.type) is undone from the entry's own record of it."""
+    for seq, _at, _c, act, p in log:
+        if act == safe_type.TYPE_BACK_ACTION and p.get("claim_id") == claim.id and seq > after:
+            return claim.model_copy(update={"claim_type": ClaimType(p.get("was"))})
+    return claim
+
+
 def _claim_as_tried(claim: Claim, log: list, after: int) -> Claim:
     """The claim as it stood when the testability step tried it, its tries logged up to seq
-    after: an expert's later edit or removal (claim.status, the only write to a claim's row) is
-    undone from the first such entry's own record of the row."""
+    after: an expert's later edit or removal (claim.status) and change of type (claim.type), the
+    only writes to a claim's row, are undone from the first such entry's own record of the row."""
+    claim = _typed_as(claim, log, after)
     for seq, _at, _c, act, p in log:
         if act == "claim.status" and p.get("claim_id") == claim.id and seq > after:
             return claim.model_copy(
@@ -2220,6 +2263,7 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
         if claim is None or claim_id not in positions:
             out.add(FAIL, "verdicts", f"{claim_id}: the claim or its log entry is missing")
             continue
+        claim = _typed_as(claim, log, positions[claim_id])
         statuses = _statuses_at(conn, log, positions[claim_id], items["evidence"])
         evidence = [
             e.model_copy(update={"status": statuses[e.id]})
