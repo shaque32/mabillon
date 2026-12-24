@@ -14,6 +14,9 @@ The shapes are a closed list. Anything else shows nothing:
 3. A call between the same two sides that began in the minute the claim states, or the minute
    before or after it, off by 1 hour, 12 hours, 1 day or the zone's UTC offset. Not when any
    other call on the phone fits the claim's own time.
+4. The one call between the same two sides that began in the minute the claim states, when the
+   other side placed it (caller check 1.2.0; rules draft 3, Arsh, 2026-12-24). Another call in
+   the claim's time range may be the one it means, so those placed as claimed are named beside it.
 
 When the difference is the time, it may be the zone Mabillon reads the claim in and not the
 claim's error. So shapes 2 (time) and 3 are given only when the extraction itself records the
@@ -59,6 +62,7 @@ from core.audit.checks._common import (
     tied_people,
     window_str,
 )
+from core.audit.checks.caller import CallerCheck
 from core.contracts import (
     Assumption,
     AssumptionParams,
@@ -401,6 +405,43 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     )
 
 
+def _other_way(data: CaseData, a: Assumption) -> _Found | None:
+    """Shape 4: the call that began in the stated minute, placed by the other side."""
+    p = a.params
+    read = CallerCheck().other_way(p, data)
+    if read is None or p.window is None:
+        return None
+    named, as_claimed = read
+    ids = {x for side in parties(data, p) for x in data.account_ids(side.keys)}
+    calls = {r.id: r for r in calls_for_accounts(data, ids)}
+    if not set(named) <= set(calls):
+        return None
+    first, *more = (calls[i] for i in named)
+    said = [
+        f"One call began in the minute the claim states: {_at(data, first)}",
+        "It was placed by the other side",
+    ]
+    if more:
+        said.append(
+            f"{', '.join(_at(data, r) for r in more)} began in the same minute and was placed the "
+            "same way, so it may be this call stored twice"
+        )
+    if as_claimed:
+        n = len(as_claimed)
+        said.append(
+            f"{n} other call{'' if n == 1 else 's'} in the claim's time range "
+            f"{'was' if n == 1 else 'were'} placed as the claim says, so the claim may mean "
+            f"{'that one' if n == 1 else 'one of those'}: "
+            + ", ".join(_at(data, calls[i]) for i in as_claimed)
+        )
+    return _Found(
+        first,
+        f"Calls between the two sides in {', '.join(data.sources_for(p.device_ids))}; "
+        f"window {window_str(p.window)}",
+        said,
+    )
+
+
 def _stated(w: TimeWindow) -> datetime | None:
     """The one minute the claim's words state ("at approximately 1:40 p.m."), in the claim's
     zone, when the window holds it; None for a range, several times or a time in words."""
@@ -438,7 +479,8 @@ class NearestRecordCheck:
     passing check would unsettle it, so it exists only where every check stayed open."""
 
     name: ClassVar[str] = "nearest_record"
-    version: ClassVar[str] = "1.0.0"
+    # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
+    version: ClassVar[str] = "1.1.0"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
@@ -478,6 +520,8 @@ class NearestRecordCheck:
                 found = _quoted(data, a, claim)
             elif "time" in names:
                 found = _call(data, a)
+            elif "caller" in names:
+                found = _other_way(data, a)
             else:
                 found = None
             # who first wrote a forwarded message's words is not recorded, so it is no one's
