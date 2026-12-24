@@ -63,9 +63,14 @@ def test_the_signed_prompt_has_no_slot_so_nothing_changes():
 
 def test_only_the_place_is_sent_beside_the_paragraph():
     _, prompt, _ = _extract(2)
-    assert prompt == WITH_PLACE.replace("{paragraph}", UNDATED).replace("{place}", DATED)
+    assert prompt == WITH_PLACE.replace("{paragraph}", UNDATED).replace(
+        "{place}", f"The day: {DATED}"
+    )
     _, prompt, _ = _extract(5)
-    assert f"Earlier place:\n{ROWS.replace(chr(10) + ROWS.splitlines()[1], '')}\nJSON" in prompt
+    assert (
+        f"Earlier place:\nTable 2: {ROWS.replace(chr(10) + ROWS.splitlines()[1], '')}\nJSON"
+        in prompt
+    )
     _, prompt, _ = _extract(1)
     assert "Earlier place:\nnone\nJSON" in prompt
 
@@ -84,6 +89,21 @@ def test_a_claim_may_take_the_date_but_not_the_words_of_a_dated_sentence():
         "numbers not in paragraph",
         "quote not verbatim in paragraph",
     ]
+
+
+def test_a_message_the_paragraph_names_by_its_time_may_be_quoted_from_the_dated_sentence():
+    own = 'In the 3:10 p.m. message "bags" means drugs. He called at 3:40 p.m.'
+    said = 'In the message VANN sent at 3:10 p.m. on May 4, 2026, "running late, 9 bags", bags are'
+    for text, kept in (
+        (own, True),
+        (own.replace("the 3:10 p.m. message", "another message"), False),
+    ):
+        doc = _doc([("1", DATED), ("2", text)])
+        claim = _claim(f"{said} drugs.", '"bags" means drugs', "content_meaning")
+        ex = LocalClaimExtractor(FakeModel({"claims": [claim]}), template=WITH_PLACE)
+        ex.day_finder = _days(tie="He called")
+        assert len(ex.extract_paragraph(doc[1], doc)) == kept
+        assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"] * (not kept)
 
 
 def test_the_place_gives_one_day_only():
@@ -148,15 +168,15 @@ def test_the_case_keeps_which_place_was_sent_and_the_claim_waits(tmp_path):
         ("para:gd1:5", "para:gd1:4", "row"),
     ]
     why = why_alone(conn, "para:gd1:2", CALL, ClaimType.COMMUNICATION)
-    assert why and why.place is not None
-    assert (why.place.name, why.place.words) == ("paragraph 1", DATED)
+    assert why and len(why.places) == 1
+    assert (why.places[0].name, why.places[0].words) == ("paragraph 1", DATED)
     assert why.names == ()  # the date is not called unwritten: the line names where it stands
 
 
 @pytest.mark.parametrize("text", ['ROSS texted VANN "come over".', "ROSS called VANN at 3:40 p.m."])
 def test_a_claim_that_takes_nothing_from_the_place_says_nothing_of_it(tmp_path, text):
     conn = _case(tmp_path, _claim(text, "ROSS called VANN"))
-    assert why_alone(conn, "para:gd1:2", text, ClaimType.COMMUNICATION).place is None
+    assert why_alone(conn, "para:gd1:2", text, ClaimType.COMMUNICATION).places == ()
 
 
 def test_with_the_signed_prompt_the_log_entry_is_what_it_was(tmp_path):

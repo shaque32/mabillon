@@ -24,7 +24,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -50,6 +50,7 @@ from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, Model
 
 if TYPE_CHECKING:
     from core.claims.days import DayFinder
+    from core.claims.links import LinkFinder
 
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
@@ -439,7 +440,8 @@ def anchors_not_in(text: str, paragraph: str) -> list[str]:
     an invented one passed extraction and the Accept all guard)."""
     text, plain, para = _name_texts(text, paragraph)
     out, rest = _anchors_and_rest(text, para)
-    return list(dict.fromkeys([*out, *_labels(rest, plain)[0]]))
+    defined = written.defined_labels(unicodedata.normalize("NFKC", paragraph))
+    return list(dict.fromkeys([*out, *(x for x in _labels(rest, plain)[0] if x not in defined)]))
 
 
 def names_not_in(text: str, paragraph: str) -> list[str]:
@@ -494,15 +496,17 @@ def span_in(span: str, paragraph: str) -> bool:
 _BREAK = "\n\u241e\n"  # no quote or number runs across it
 
 
-def source(paragraph: str, place: Place | None) -> str:
+def source(paragraph: str, sent: Sequence[Place]) -> str:
     """The document's words a claim's names, numbers and dates may come from."""
-    return paragraph if place is None else f"{paragraph}{_BREAK}{place.words}"
+    return _BREAK.join([paragraph, *(p.words for p in sent)])
 
 
-def quotable(paragraph: str, place: Place | None) -> str:
-    """The document's words a claim may quote: the paragraph's, and a cited table row or
-    paragraph that was sent, never a sentence sent only for its date."""
-    return paragraph if place is None or place.kind == "date" else source(paragraph, place)
+def quotable(paragraph: str, sent: Sequence[Place]) -> str:
+    """The document's words a claim may quote: the paragraph's and those of each place sent, but of
+    a sentence sent for its date only when the paragraph names its record by the time ("the
+    9:15 p.m. message")."""
+    ok = [p for p in sent if p.kind != "date" or places.names_a_record_of(paragraph, p.words)]
+    return source(paragraph, ok)
 
 
 def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
@@ -511,12 +515,15 @@ def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
     return out if quotes_in(text, quoted) else out | {'"'}
 
 
-def takes_from(text: str, paragraph: str, place: Place | None) -> bool:
-    """True if the claim writes something its paragraph does not and the place does."""
-    if place is None:
-        return False
-    both = _not_in(text, source(paragraph, place), quotable(paragraph, place))
-    return bool(_not_in(text, paragraph, paragraph) - both)
+def takes_from(text: str, paragraph: str, sent: Sequence[Place]) -> tuple[Place, ...]:
+    """Each place that writes something the claim says and its paragraph does not; a sentence sent
+    twice, for its date and for a record, once."""
+    own = _not_in(text, paragraph, paragraph) if sent else set()
+    used = [
+        p for p in sent if own - _not_in(text, source(paragraph, [p]), quotable(paragraph, [p]))
+    ]
+    linked = {(p.paragraph_id, p.spans) for p in used if p.kind != "date"}
+    return tuple(p for p in used if p.kind != "date" or (p.paragraph_id, p.spans) not in linked)
 
 
 CLAIMS_SCHEMA: dict[str, object] = {
@@ -610,9 +617,10 @@ class LocalClaimExtractor:
         self.drops: list[ClaimDrop] = []
         self.retypes: list[Retype] = []
         self.takes_place = PLACE in required_placeholders(self.template)
-        self.places: dict[str, Place] = {}  # by paragraph id: what was sent beside it
+        self.places: dict[str, tuple[Place, ...]] = {}  # by paragraph id: what was sent beside it
         # names a paragraph's day when an earlier one writes it (core/claims/days.py)
         self.day_finder: DayFinder | None = None
+        self.link_finder: LinkFinder | None = None
         # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
         self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
@@ -624,6 +632,21 @@ class LocalClaimExtractor:
         for p in paragraphs:
             claims.extend(self.extract_paragraph(p, paragraphs))
         return claims
+
+    def _sent(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> tuple[Place, ...]:
+        """The earlier places that go beside the paragraph: at most one that code picked or that
+        gives its day, then those its words point back to."""
+        day = self.day_finder.day(own, doc) if self.day_finder else None
+        first = places.pick(own, doc, day)
+        out = [first] if first else []
+        for link in self.link_finder.places(own, doc) if self.link_finder else ():
+            out.append(link)
+            if link.kind == "record" and self.day_finder and not places._days(link.words):
+                # the record's own paragraph has its day from an earlier one
+                there = next(p for p in doc if p.id == link.paragraph_id)
+                if its := self.day_finder.day(there, doc):
+                    out.append(replace(its, kind="record", said=link.said, day=""))
+        return tuple(out)
 
     def extract_paragraph(
         self, paragraph: GovDocParagraph, doc: Sequence[GovDocParagraph] = ()
@@ -637,14 +660,13 @@ class LocalClaimExtractor:
             self.drops.append(ClaimDrop(paragraph.id, None, "model has no run id", None))
             return []
         values = {"paragraph": paragraph.text}
-        place = None
+        sent: tuple[Place, ...] = ()
         if self.takes_place:
-            day = self.day_finder.day(paragraph, doc) if self.day_finder else None
-            place = places.pick(paragraph, doc, day)
-            values[PLACE] = place.words if place else NO_PLACE
-        if place:
-            self.places[paragraph.id] = place
-        written_in, may_quote = source(paragraph.text, place), quotable(paragraph.text, place)
+            sent = self._sent(paragraph, doc)
+            values[PLACE] = places.shown(sent) if sent else NO_PLACE
+        if sent:
+            self.places[paragraph.id] = sent
+        written_in, may_quote = source(paragraph.text, sent), quotable(paragraph.text, sent)
         prompt = fill_prompt(self.template, values)
         try:
             items, call = run_json_call(
@@ -687,13 +709,15 @@ class LocalClaimExtractor:
                 )
                 continue
             missing = anchors_not_in(text, written_in)
+            if self.takes_place:
+                missing += written.apps_not_in(_unquoted(text), written_in)
             if missing:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
             invented = digit_runs(text) - digit_runs(written_in)
-            if not invented and place is not None:
-                invented = set(places.stray_days(text, paragraph.text, place))
+            if not invented and sent:
+                invented = set(places.stray_days(text, paragraph.text, sent))
             if invented:
                 reason = f"numbers not in paragraph: {sorted(invented)}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
@@ -746,7 +770,9 @@ def create(
     extractor = LocalClaimExtractor(opened.port, template=template, recorder=opened.recorder)
     extractor.model_runs = (opened.run,)
     if extractor.takes_place:
-        from core.claims import days  # noqa: PLC0415 - days reads this module
+        from core.claims import days, links  # noqa: PLC0415 - they read this module
 
-        extractor.day_finder = days.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
+        on = {"reuse": reuse, "cloud": cloud, "cloud_model": cloud_model}
+        extractor.day_finder = days.create(conn, **on)
+        extractor.link_finder = links.create(conn, **on)
     return extractor

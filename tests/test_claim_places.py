@@ -107,3 +107,40 @@ def test_two_different_places_are_none():
         'The call in row 2 of Table 2 came after "my guy" in the message described in paragraph 1.'
     )
     assert _pick(("1", CITED), *TABLE, ("2", text)) is None
+
+
+FULL = "On Feb. 20, 2026, at 9:14 p.m., VANN texted ROSS."
+
+
+@pytest.mark.parametrize(
+    ("rows", "day"),
+    [
+        ([FULL, "Later in the evening of Feb. 20, at 11:02 p.m., ROSS replied."], "Feb. 20, 2026"),
+        ([FULL, "On February 20, and again on Feb. 20, ROSS replied."], "Feb. 20, 2026"),
+        ([FULL.replace("2026", "2025"), FULL, "On Feb. 20 ROSS replied."], None),  # two years
+        ([FULL, "On Feb. 21 ROSS replied."], None),  # no year is worked out
+        ([FULL, "On Feb. 20 and Feb. 21 ROSS replied."], None),  # it would fit one of the two
+        ([FULL, "On Feb. 20, 2026, ROSS replied; on Feb. 20 he called."], None),
+        (["VANN had it from Feb. 18-20, 2026.", "On Feb. 20 ROSS replied."], None),
+        (['VANN wrote "due Feb. 20, 2026".', "On Feb. 20 ROSS replied."], None),
+        (["On Feb. 20 VANN texted ROSS.", "On Feb. 20 ROSS replied."], None),
+        ([FULL, "On Friday, Feb. 20, ROSS replied."], "Feb. 20, 2026"),
+        ([FULL, "On Monday, Feb. 20, ROSS replied."], None),  # that was another year
+        ([FULL, "On Feb. 20 (Monday) ROSS replied."], None),
+    ],
+)  # fmt: skip
+def test_a_day_without_its_year_gets_the_sentence_that_writes_both(rows, day):
+    got = _pick(*rows)
+    assert (got and got.day) == day
+    if got:
+        assert (got.kind, got.name, got.words) == ("date", "paragraph 1", FULL)
+        assert places.stray_days("ROSS replied on Feb. 20, 2025.", rows[-1], [got]) == [
+            "Feb. 20, 2025"
+        ]
+        assert places.stray_days("ROSS replied on Feb. 20, 2026.", rows[-1], [got]) == []
+
+
+def test_no_year_when_a_later_paragraph_gives_the_day_another_one():
+    rows = [FULL, "On Feb. 20 ROSS replied.", "VANN was born on Feb. 20, 1990."]
+    assert _pick(*rows, n=2) is None
+    assert _pick(*rows[:2], n=2) is not None

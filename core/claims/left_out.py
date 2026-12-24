@@ -113,9 +113,9 @@ class LeftOut:
     withheld: tuple[Withheld, ...] = ()
 
 
-def place_sent(conn: sqlite3.Connection, paragraph_id: str) -> Place | None:
-    """The earlier place that went to the model beside the paragraph (core/claims/places.py), from
-    the latest proposal that read it; its words are read from the document again."""
+def places_sent(conn: sqlite3.Connection, paragraph_id: str) -> tuple[Place, ...]:
+    """The earlier places that went to the model beside the paragraph (core/claims/places.py), from
+    the latest proposal that read it; their words are read from the document again."""
     for (payload,) in conn.execute(
         "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
         " ORDER BY seq DESC",
@@ -124,23 +124,25 @@ def place_sent(conn: sqlite3.Connection, paragraph_id: str) -> Place | None:
         entry = json.loads(payload)
         if paragraph_id not in entry.get("paragraphs", ()):
             continue
+        out = []
         for x in entry.get("places", ()):
             text = whole_text(conn, x["from"]) if x["paragraph_id"] == paragraph_id else None
             if text is not None:
                 spans = tuple((s, e) for s, e in x["spans"])
                 words = "\n".join(text[s:e] for s, e in spans)
-                return Place(x["kind"], x["from"], x["name"], spans, words, x["day"])
-        return None
-    return None
+                said = x.get("said", "")
+                out.append(Place(x["kind"], x["from"], x["name"], spans, words, x["day"], said))
+        return tuple(out)
+    return ()
 
 
 def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> list[str]:
     """The words in capitals and numbers the claim writes and neither its whole paragraph nor the
-    place sent beside it does (extract.names_not_in); empty for a paragraph that is not there."""
+    places sent beside it do (extract.names_not_in); empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
     if paragraph is None:
         return []
-    return extract.names_not_in(text, extract.source(paragraph, place_sent(conn, paragraph_id)))
+    return extract.names_not_in(text, extract.source(paragraph, places_sent(conn, paragraph_id)))
 
 
 @dataclass(frozen=True)
@@ -152,10 +154,10 @@ class Alone:
     points: tuple[str, ...] = ()  # its words that point to something it does not hold
     limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
     names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
-    place: Place | None = None  # the earlier place it took a date, a row or a name from
+    places: tuple[Place, ...] = ()  # the earlier places it took a date, a row or a name from
 
     def __bool__(self) -> bool:
-        return self.unclear or bool(self.limits or self.names or self.place)
+        return self.unclear or bool(self.limits or self.names or self.places)
 
 
 def why_alone(
@@ -164,10 +166,10 @@ def why_alone(
     """The reasons one proposed claim waits, read from its words and its whole paragraph."""
     paragraph = whole_text(conn, paragraph_id)
     found: list[limits.Limit] = []
-    place = place_sent(conn, paragraph_id)
+    sent = places_sent(conn, paragraph_id)
     kind = claim_type  # the model's own type when code changed it: the safe type asks for less
     if paragraph is not None:
-        quotable = extract.quotable(paragraph, place)
+        quotable = extract.quotable(paragraph, sent)
         span, model_type = _proposed_as(conn, paragraph_id, quotable, text)
         kind = model_type or claim_type
         found = limits.lost_limits(text, paragraph, kind, span)
@@ -176,7 +178,7 @@ def why_alone(
         points=tuple(guard.points_elsewhere(text)),
         limits=tuple(found),
         names=tuple(unwritten_names(conn, paragraph_id, text)),
-        place=place if extract.takes_from(text, paragraph or "", place) else None,
+        places=extract.takes_from(text, paragraph or "", sent),
     )
 
 

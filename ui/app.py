@@ -1085,7 +1085,7 @@ class App:
                 vague += why.unclear
                 limited += bool(why.limits)
                 unwritten += bool(why.names)
-                elsewhere += why.place is not None
+                elsewhere += bool(why.places)
                 continue
             actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)

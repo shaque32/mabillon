@@ -295,6 +295,10 @@ NO_DAYS = (
     " The model did not say which day the undated paragraphs are about, so claims from them give"
     " no date: add it where the document does."
 )
+NO_LINKS = (
+    " The model did not say what words such as \u201cthe same number\u201d point back to, so"
+    " claims that use them say no more than their own paragraph does."
+)
 
 
 def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
@@ -320,7 +324,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
             proposed = dropped = cut = 0
-            no_days = False
+            no_days = no_links = False
             with keep_awake() as how:
                 job.awake = how
                 for p in todo:
@@ -336,6 +340,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
                     cut += len(r.cut)
                     no_days |= r.days_failed
+                    no_links |= r.links_failed
                     job.done += 1
             job.end(
                 "done",
@@ -352,7 +357,8 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     if cut
                     else ""
                 )
-                + (NO_DAYS if no_days else ""),
+                + (NO_DAYS if no_days else "")
+                + (NO_LINKS if no_links else ""),
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)

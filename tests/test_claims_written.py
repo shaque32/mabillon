@@ -200,3 +200,18 @@ def test_a_count_after_a_label_is_checked():
 def test_a_claim_may_cite_its_own_paragraph_by_number():
     assert names_not_in("The texts described in paragraph 7 were sent to PETROV.", PARA) == []
     assert names_not_in("PETROV sent 7 texts.", PARA) == ["7"]
+
+
+def test_a_label_may_be_put_together_from_the_words_that_define_it():
+    para = "There are three phones in this case and I will call them A, B and C. A was old."
+    assert anchors_not_in("Phone A and Phone B are old.", para) == []
+    assert anchors_not_in("Phone D is old.", para) == ["Phone D"]
+    assert anchors_not_in("Phone A is old.", "Two phones were found. A and B are sectors.") == [
+        "Phone A"
+    ]  # noqa: E501
+    table = "Exhibit  Device  Received from\n3A  Apple iPhone 15  VANN\n3B  Galaxy A54  ROSS"
+    assert anchors_not_in("Exhibit 3A and Exhibit 3B are phones.", table) == []
+    assert anchors_not_in("Exhibit 3C is a phone.", table) == ["Exhibit 3C"]
+    assert anchors_not_in("Device 3A is a phone.", table) == ["Device 3A"]
+    prose = "Exhibit list of the court.\n3A was the room number."
+    assert anchors_not_in("Exhibit 3A is a phone.", prose) == ["Exhibit 3A"]

@@ -4,7 +4,8 @@ Claim proposal reads one paragraph at a time, so a claim could not give the day 
 nor a row of a table, when it stands in an earlier paragraph. Before the call at most one place
 there is chosen: the cited rows of a table or the sentences of a cited paragraph that the citing
 words name, both picked here by code, or the dated sentence that gives the paragraph's day
-(core/claims/days.py: a model names it and code checks it). The claim model may copy from the
+(core/claims/days.py: a model names it and code checks it) or, for a day written without its year,
+the sentence that writes the same day with it. The claim model may copy from the
 place and nothing else (core/claims/extract.py checks each claim).
 
 A wrong place can become a wrong "Contradicted", so none is better than a doubtful one. With two
@@ -19,13 +20,14 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 from core.claims import guard, pointers, written
 from core.contracts import GovDocParagraph
 from core.timeline import stated
 
-PLACE_RULES_VERSION = "2.0.0"
+PLACE_RULES_VERSION = "2.1.0"
 
 Span = tuple[int, int]
 DayKey = tuple[object, ...]
@@ -33,12 +35,13 @@ DayKey = tuple[object, ...]
 
 @dataclass(frozen=True)
 class Place:
-    kind: Literal["date", "row", "paragraph"]
+    kind: Literal["date", "row", "paragraph", "name", "record"]
     paragraph_id: str  # where it stands
     name: str  # "paragraph 5", "Table 1"
     spans: tuple[Span, ...]  # in that paragraph's whole text
     words: str  # the document's own, a line for each span: exactly what is sent
     day: str = ""  # for a date: the one date a claim may take from it
+    said: str = ""  # for a name or a record: the paragraph's words that mean it (links.py)
 
     @property
     def parts(self) -> list[str]:
@@ -169,11 +172,12 @@ def _statement(text: str, at: int) -> Span:
 
 
 def _place(
-    kind: Literal["date", "row", "paragraph"],
+    kind: Literal["date", "row", "paragraph", "name", "record"],
     p: GovDocParagraph,
     spans: Sequence[Span],
     name: str = "",
     day: str = "",
+    said: str = "",
 ) -> Place:
     trimmed = []
     for s, e in sorted(set(spans)):
@@ -182,7 +186,7 @@ def _place(
         trimmed.append((s, s + len(part.strip())))
     name = name or (f"paragraph {p.label}" if p.label else f"page {p.page}")
     words = "\n".join(p.text[s:e] for s, e in trimmed)
-    return Place(kind, p.id, name, tuple(trimmed), words, " ".join(day.split()))
+    return Place(kind, p.id, name, tuple(trimmed), words, " ".join(day.split()), said)
 
 
 def _date_place(p: GovDocParagraph, span: Span, day: _Day) -> Place:
@@ -195,6 +199,14 @@ _RECORD_AT = (
     r"\s+(?:hours\s+|hrs\s+)?(?:[\w-]+\s+){0,2}?"
     r"(?:messages?|texts?|imessages?|calls?|repl(?:y|ies)|e-?mails?|photographs?|photos?)\b"
 )
+
+
+def names_a_record_of(own: str, sentence: str) -> bool:
+    """True when the paragraph names a record by the only time the sentence gives: "the 9:15 p.m.
+    message"."""
+    named = {c.at for c in _named_clocks(pointers._unquoted(own), _clocks(own) or [])}
+    theirs = _clocks(sentence) or []
+    return len(theirs) == 1 and theirs[0].at in named
 
 
 def _named_clocks(plain: str, clocks: Sequence[_Clock]) -> list[_Clock]:
@@ -347,6 +359,55 @@ def _no_values(text: str) -> str:
     return out
 
 
+# ---------------------------------------------------------------- the year of a day
+
+_WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+_WEEKDAY_BY = re.compile(
+    rf"(?P<w>{'|'.join(_WEEKDAYS)})\W*$|^\W*(?P<w2>{'|'.join(_WEEKDAYS)})\b", re.I
+)
+
+
+def _fits(text: str, day: _Day, year: int) -> bool:
+    """The weekday written beside the day, if any, is the one it was in that year."""
+    beside = [
+        *re.findall("|".join(_WEEKDAYS), text[day.s : day.e].casefold()),
+        *(
+            (m.group("w") or m.group("w2")).casefold()
+            for part in (text[max(0, day.s - 15) : day.s], text[day.e : day.e + 15])
+            for m in _WEEKDAY_BY.finditer(part)
+        ),
+    ]
+    month, n = int(str(day.key[0])), int(str(day.key[1]))
+    try:
+        there = date(year, month, n).weekday()
+    except ValueError:  # Feb. 29
+        return False
+    return all(_WEEKDAYS[there] == w for w in beside)
+
+
+def _year(own: GovDocParagraph, doc: Sequence[GovDocParagraph], at: int) -> Place | None:
+    """For a paragraph whose one day has no year: the latest earlier sentence that writes that same
+    day with its year. None unless every mention of the day in the whole document that has a year
+    has that one, and a weekday beside the paragraph's day fits it. No year is worked out."""
+    mine = _days(own.text)
+    keys = {d.key for d in mine}
+    if len(keys) != 1 or len(key := keys.pop()) != 3 or key[2] is not None:
+        return None
+    hits = [
+        (i, p, d)
+        for i, p in enumerate(doc)
+        for d in _days(p.text)
+        if len(d.key) == 3 and d.key[:2] == key[:2] and d.key[2] is not None
+    ]
+    years = {int(str(d.key[2])) for _, _, d in hits}
+    if len(years) != 1 or not all(_fits(own.text, d, min(years)) for d in mine):
+        return None
+    for i, p, d in reversed(hits):
+        if i < at and sum(other.s == d.s for other in _days(p.text)) == 1:  # not "Feb. 18-20"
+            return _date_place(p, _statement(p.text, d.s), d)
+    return None
+
+
 # ---------------------------------------------------------------- the one place
 
 
@@ -364,15 +425,52 @@ def pick(
     cited = list(dict.fromkeys(_cited(own, before)))
     rows = _rows(own, before)
     found = cited + ([rows] if rows else [])
-    if not found and day is not None:  # the words that cite a place come first
-        found.append(day)
+    if not found:  # the words that cite a place come first
+        found = [p for p in (day or _year(own, doc, at),) if p is not None]
     return found[0] if len(found) == 1 else None
 
 
-def stray_days(text: str, paragraph: str, place: Place) -> list[str]:
-    """Each date the claim writes that is neither its paragraph's nor the one day the place was
-    picked for."""
-    if place.kind != "date":
-        return []
-    have = [d.key for d in (*_days(paragraph), *_days(place.day))]
-    return [text[d.s : d.e] for d in _days(text) if not any(_same(d.key, k) for k in have)]
+def shown(found: Sequence[Place]) -> str:
+    """What stands in the prompt's slot: each place with what it is there for."""
+    head = {"date": "The day", "name": '"{}"', "record": '"{}"'}
+    return "\n".join(
+        head.get(p.kind, p.name[:1].upper() + p.name[1:]).format(" ".join(p.said.split()))
+        + f": {p.words}"
+        for p in found
+    )
+
+
+def _same_record(text: str, places: Sequence[Place]) -> bool:
+    """True when the claim is about the record these sentences tell of: it writes the words that
+    point to it, quotes the message, or gives its time."""
+    words = "\n".join(p.words for p in places)
+    said = {" ".join(p.said.split()).casefold() for p in places}
+    folded = " ".join(text.split()).casefold()
+    if any(s in folded for s in said):
+        return True
+    held = [_words_of(q.text) for q in stated.quotes(words)]
+    if any(_has(_words_of(q.text), h) for q in stated.quotes(text) for h in held):
+        return True
+    theirs = {c.at for c in _clocks(words) or []}
+    return bool(theirs & {c.at for c in _clocks(text) or []})
+
+
+def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
+    """Each date the claim writes that it may not: not its paragraph's, not the one day a place was
+    picked for, and not of a cited or linked record the claim is about."""
+    given = [d.key for p in found if p.kind == "date" for d in _days(p.day)]
+    for p in found:
+        if p.kind in ("row", "paragraph"):
+            given += [d.key for d in _days(p.words)]
+            if p.kind == "row":
+                return []  # its columns hold dates in any form
+        elif p.kind == "record":
+            if _same_record(text, [q for q in found if q.kind == "record" and q.said == p.said]):
+                given += [d.key for d in _days(p.words)]
+    have = [d.key for d in _days(paragraph)]
+    have = [
+        k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
+    ]
+    return [
+        text[d.s : d.e] for d in _days(text) if not any(_same(d.key, k) for k in (*have, *given))
+    ]

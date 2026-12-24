@@ -899,7 +899,7 @@ def test_a_claim_that_takes_its_date_from_an_earlier_paragraph_shows_it_and_wait
     app.extractor_for = extractor
     post(app, "/claims/propose", next="/setup")
     wait(app.jobs.current)  # type: ignore[arg-type]
-    assert f"{then}\nPLACE: {first}" in prompts
+    assert f"{then}\nPLACE: The day: {first}" in prompts
     cid = conn.execute("SELECT id FROM claims").fetchone()[0]
     page = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
     row = re.search(rf"<tr id='claim-{cid}'>.*?</tr>", page, re.S).group(0)

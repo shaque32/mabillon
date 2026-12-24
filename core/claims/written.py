@@ -52,6 +52,47 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
             yield noun, k, f"{noun.casefold()} {k.casefold()}"
 
 
+_NAMES_THEM = re.compile(
+    rf"\b(?P<noun>(?i:{LABEL_NOUNS}))s\b[^.;]*?\b(?:call|name|label|mark|refer\s+to)(?:ed|led|s)?\s+"
+    rf"(?:them|these|those)\s+(?:as\s+)?(?P<marks>(?:{_MARK})(?:{_JOIN}(?:{_MARK}))+)(?!\w)"
+)
+_COLUMNS = re.compile(rf"[ \t]*(?P<noun>(?i:{LABEL_NOUNS}))[ \t]{{2,}}\S.*[ \t]{{2,}}\S")
+
+
+def defined_labels(paragraph: str) -> set[str]:
+    """Labels the paragraph defines without writing the noun beside each mark: "three phones ...
+    I will call them A, B and C", and the first column of a table under its heading ("Exhibit",
+    then "3A"). Written as a claim writes them ("Phone A", "Exhibit 3A")."""
+    out = {
+        f"{m.group('noun').capitalize()} {k}"
+        for m in _NAMES_THEM.finditer(paragraph)
+        for k in _ONE_MARK.findall(m.group("marks"))
+    }
+    lines = paragraph.splitlines()
+    for i, line in enumerate(lines):
+        if head := _COLUMNS.match(line):
+            for row in lines[i + 1 :]:
+                if cell := re.match(rf"[ \t]*({_MARK})[ \t]{{2,}}\S", row):
+                    out.add(f"{head.group('noun').capitalize()} {cell.group(1)}")
+    return out
+
+
+# ---------------------------------------------------------------- apps
+
+_APP = re.compile(
+    r"\b(?:WhatsApp|Signal|Telegram|iMessage|Instagram|Snapchat|Facebook|Messenger|Wickr|WeChat"
+    r"|Viber|Threema|Kik|Discord|FaceTime|Skype|TikTok)(?=s?\b)"
+)
+
+
+def apps_not_in(text: str, paragraph: str) -> list[str]:
+    """Each app the claim names and the document's words it was given do not."""
+    have = paragraph.casefold()
+    return [
+        a for a in dict.fromkeys(_APP.findall(text)) if not re.search(rf"\b{a.casefold()}", have)
+    ]
+
+
 # ---------------------------------------------------------------- numbers
 
 _OWN_NUMBER = re.compile(r"\s*(\d{1,3})[.)]\s")  # the paragraph's own number is not a count

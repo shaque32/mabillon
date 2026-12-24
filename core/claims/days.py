@@ -101,8 +101,8 @@ def _validate(obj: dict[str, Any]) -> list[_DayOut]:
 
 
 @dataclass(frozen=True)
-class DayDrop:
-    """A day the model named that code did not keep."""
+class NotKept:
+    """A day or a link the model named that code did not keep."""
 
     paragraph_id: str | None  # None when the whole answer was unusable
     reason: str
@@ -191,36 +191,48 @@ def numbered(doc: Sequence[GovDocParagraph]) -> str:
     return "\n".join(f"[{i}] {' '.join(p.text.split())}" for i, p in enumerate(doc, 1))
 
 
-class DayFinder:
-    """One call for each document; its answers are kept for the paragraphs read after it."""
+class DocumentJob[Answer: BaseModel]:
+    """One call for each document, before any claim of it is proposed. Its checked answers are kept
+    for the paragraphs read after it."""
+
+    schema: dict[str, object]
 
     def __init__(
         self, model: JsonModel, template: str, recorder: CallRecorder | None = None
     ) -> None:
         if "document" not in required_placeholders(template):
-            raise ValueError("the days prompt lacks the {document} placeholder")
+            raise ValueError("the prompt lacks the {document} placeholder")
         self.model = model
         self.template = template
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()
-        self.drops: list[DayDrop] = []
+        self.drops: list[NotKept] = []
         self.failed: set[str] = set()  # documents whose call failed or gave nothing usable
-        self._found: dict[str, dict[str, Place]] = {}
+        self._found: dict[str, dict[str, tuple[Place, ...]]] = {}
 
-    def day(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> Place | None:
+    def needed(self, doc: Sequence[GovDocParagraph]) -> bool:
+        raise NotImplementedError
+
+    def read(self, obj: dict[str, Any]) -> list[Answer]:
+        raise NotImplementedError
+
+    def kept(
+        self, answers: Sequence[Answer], doc: Sequence[GovDocParagraph]
+    ) -> list[tuple[str, Place | str]]:
+        """By paragraph id: each place code keeps, or why it does not."""
+        raise NotImplementedError
+
+    def places(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> tuple[Place, ...]:
         doc = [p for p in doc if p.govdoc_id == own.govdoc_id and p.text.strip()]
         if own.govdoc_id not in self._found:
-            self._found[own.govdoc_id] = self._read(doc)
-        return self._found[own.govdoc_id].get(own.id)
+            self._found[own.govdoc_id] = self._ask(doc) if self.needed(doc) else {}
+        return self._found[own.govdoc_id].get(own.id, ())
 
-    def _read(self, doc: Sequence[GovDocParagraph]) -> dict[str, Place]:
-        dated = [bool(places._days(p.text)) for p in doc]
-        if True not in dated or all(dated[dated.index(True) :]):
-            return {}  # no date, or none missing after the first one
+    def _ask(self, doc: Sequence[GovDocParagraph]) -> dict[str, tuple[Place, ...]]:
         run_id = model_run_id(self.model)
         if run_id is None:
             self.failed.add(doc[0].govdoc_id)
-            self.drops.append(DayDrop(None, "model has no run id", None))
+            self.drops.append(NotKept(None, "model has no run id", None))
             return {}
         prompt = fill_prompt(self.template, {"document": numbered(doc)})
         try:
@@ -230,44 +242,72 @@ class DayFinder:
                 run_id,
                 (doc[0].govdoc_id,),
                 prompt,
-                DAYS_SCHEMA,
-                _validate,
+                self.schema,
+                self.read,
             )
         except BadModelOutput as e:
             self.failed.add(doc[0].govdoc_id)
-            self.drops.append(DayDrop(None, e.reason, e.call.id if e.call is not None else None))
+            self.drops.append(NotKept(None, e.reason, e.call.id if e.call is not None else None))
             return {}
-        found: dict[str, Place] = {}
-        for pid, got in check(answers, doc).items():
+        found: dict[str, tuple[Place, ...]] = {}
+        for pid, got in self.kept(answers, doc):
             if isinstance(got, Place):
-                found[pid] = got
+                found[pid] = (*found.get(pid, ()), got)
             else:
-                self.drops.append(DayDrop(pid, got, call.id))
+                self.drops.append(NotKept(pid, got, call.id))
         return found
 
 
-def create(
+class DayFinder(DocumentJob[_DayOut]):
+    schema = DAYS_SCHEMA
+
+    def needed(self, doc: Sequence[GovDocParagraph]) -> bool:
+        """False without a date, or when no paragraph after the first one lacks it."""
+        dated = [bool(places._days(p.text)) for p in doc]
+        return True in dated and not all(dated[dated.index(True) :])
+
+    def read(self, obj: dict[str, Any]) -> list[_DayOut]:
+        return _validate(obj)
+
+    def kept(
+        self, answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]
+    ) -> list[tuple[str, Place | str]]:
+        return list(check(answers, doc).items())
+
+    def day(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> Place | None:
+        return next(iter(self.places(own, doc)), None)
+
+
+def opened(
     conn: sqlite3.Connection,
+    job: type[DocumentJob[Any]],
+    purpose: str,
+    prompt_file: str,
     *,
     reuse: bool = True,
     cloud: Any = None,
     cloud_model: Any = None,
-) -> DayFinder | None:
-    """The job on the case's cloud model; None on a local one or while its prompt is not signed."""
+) -> Any:
+    """The job on the case's cloud model; None on a local one or while its prompt is not signed.
+    Each job has its own prompt file, so one can be left out without the other."""
     if cloud is None and cloud_model is None:
         return None
-    if not (PROMPTS_DIR / PROMPT_FILE).is_file():
+    if not (PROMPTS_DIR / prompt_file).is_file():
         return None
-    template = load_prompt(PROMPT_FILE)
-    opened = open_job_run(
+    template = load_prompt(prompt_file)
+    run = open_job_run(
         conn,
-        PURPOSE,
+        purpose,
         template,
         cloud=cloud,
         cloud_model=cloud_model,
-        schema=DAYS_SCHEMA,
+        schema=job.schema,
         reuse=reuse,
     )
-    finder = DayFinder(opened.port, template, opened.recorder)
-    finder.model_runs = (opened.run,)
+    finder = job(run.port, template, run.recorder)
+    finder.model_runs = (run.run,)
     return finder
+
+
+def create(conn: sqlite3.Connection, **on: Any) -> DayFinder | None:
+    return opened(conn, DayFinder, PURPOSE, PROMPT_FILE, **on)

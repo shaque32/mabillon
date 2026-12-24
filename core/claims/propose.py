@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 
 from core.claims.days import DAY_RULES_VERSION
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
+from core.claims.links import LINK_RULES_VERSION
 from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
@@ -37,6 +38,7 @@ from core.timeline.stated import sentences
 
 PROPOSE_ACTION = "claims.proposed"
 PROPOSER = "system:claim-extractor"
+JOB_VERSIONS = {"day": DAY_RULES_VERSION, "link": LINK_RULES_VERSION}
 
 Clock = Callable[[], datetime]
 
@@ -60,6 +62,7 @@ class ProposeResult:
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
     cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
     days_failed: bool = False  # the call for these paragraphs' days failed (core/claims/days.py)
+    links_failed: bool = False  # the call for what they point back to failed (core/claims/links.py)
 
 
 def load_paragraphs(
@@ -153,8 +156,11 @@ def propose_claims(
             result.skipped.append(p.id)
         else:
             todo.append(p)
-    finder = getattr(extractor, "day_finder", None)
-    days_before = len(finder.drops) if finder else 0
+    # the calls that read the whole document, each run without the other (days.py, links.py)
+    jobs = {
+        k: j for k in ("day", "link") if (j := getattr(extractor, f"{k}_finder", None)) is not None
+    }
+    not_kept = {k: len(j.drops) for k, j in jobs.items()}
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
     doc = load_paragraphs(conn)
     # from every paragraph, not only the ones read now: a label is defined once, for them all
@@ -167,13 +173,14 @@ def propose_claims(
         result.cut.extend(cut)
         if readable.text.strip():
             result.claims.extend(extractor.extract_paragraph(readable, read))
-    sent = [(p.id, extractor.places[p.id]) for p in todo if p.id in extractor.places]
+    sent = [(p.id, x) for p in todo for x in extractor.places.get(p.id, ())]
     result.drops = extractor.drops[before:]
-    result.days_failed = bool(finder and finder.failed & {p.govdoc_id for p in todo})
+    failed = {k for k, j in jobs.items() if j.failed & {p.govdoc_id for p in todo}}
+    result.days_failed, result.links_failed = "day" in failed, "link" in failed
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 
     with conn:
-        for m in (*runs, *(finder.model_runs if finder else ())):
+        for m in (*runs, *(m for j in jobs.values() for m in j.model_runs)):
             conn.execute(
                 "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
                 " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
@@ -190,7 +197,10 @@ def propose_claims(
                     _iso(m.started_at_utc),
                 ),
             )
-        for call in (*extractor.recorder.calls, *(finder.recorder.calls if finder else ())):
+        for call in (
+            *extractor.recorder.calls,
+            *(c for j in jobs.values() for c in j.recorder.calls),
+        ):
             conn.execute(
                 "INSERT OR IGNORE INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
                 " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -255,6 +265,7 @@ def propose_claims(
                                 "name": x.name,
                                 "spans": [list(s) for s in x.spans],
                                 "day": x.day,
+                                **({"said": x.said} if x.said else {}),
                             }
                             for pid, x in sent
                         ],
@@ -263,17 +274,14 @@ def propose_claims(
                     if sent
                     else {}
                 ),
-                **(
-                    {
-                        "days_not_kept": [
-                            {"paragraph_id": d.paragraph_id, "reason": d.reason}
-                            for d in finder.drops[days_before:]
-                        ],
-                        "day_rules_version": DAY_RULES_VERSION,
-                    }
-                    if finder
-                    else {}
-                ),
+                **{
+                    f"{k}s_not_kept": [
+                        {"paragraph_id": d.paragraph_id, "reason": d.reason}
+                        for d in j.drops[not_kept[k] :]
+                    ]
+                    for k, j in jobs.items()
+                },
+                **{f"{k}_rules_version": JOB_VERSIONS[k] for k in jobs},
             },
         )
     return result

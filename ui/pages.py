@@ -4731,13 +4731,13 @@ def setup_page(
         for n, cid in enumerate(order, 1):
             c = claims[cid]
             place = _where_short(conn, c.paragraph_id)
-            sent = a.place if (a := why.get(cid)) else None
+            sent = {x.paragraph_id for x in a.places} if (a := why.get(cid)) else set()
             points = _points(
                 conn,
                 tuple(
                     p
                     for p in pointers(c.text, c.paragraph_id, doc, entered)
-                    if sent is None or p.paragraph_id != sent.paragraph_id  # shown already
+                    if p.paragraph_id not in sent  # shown already
                 ),
             )
             out.append(
@@ -5623,16 +5623,16 @@ def _claim_marks(why: Alone | None) -> str:
             " paragraph, or edit the claim to give the date with the time, number, account or"
             " exact words."
         )
-    taken = ""
-    if place := why.place:  # last, so that its words stand right under it
-        what = {"date": "Date", "row": "Row"}.get(place.kind, "Detail")
-        marks.append(f"{what} taken from {q(place.name)}:")
-        taken = f"<blockquote class='points'>{'<br>'.join(map(q, place.parts))}</blockquote>"
-    if len(marks) < 2:
-        return "".join(f"<p class='unwritten'>{m}</p>" for m in marks) + taken
+    lines = [(m, "") for m in marks]
+    for p in why.places:  # last, each with its words right under it
+        what = {"date": "Date", "row": "Row"}.get(p.kind, "Detail")
+        words = f"<blockquote class='points'>{'<br>'.join(map(q, p.parts))}</blockquote>"
+        lines.append((f"{what} taken from {q(p.name)}:", words))
+    if len(lines) < 2:
+        return "".join(f"<p class='unwritten'>{m}</p>{words}" for m, words in lines)
     return (
-        f"<p class='unwritten'>Check {len(marks)} things against the paragraph:</p>"
-        f"<ul class='unwritten'>{''.join(f'<li>{m}</li>' for m in marks)}</ul>{taken}"
+        f"<p class='unwritten'>Check {len(lines)} things against the paragraph:</p>"
+        f"<ul class='unwritten'>{''.join(f'<li>{m}{words}</li>' for m, words in lines)}</ul>"
     )
 
 
