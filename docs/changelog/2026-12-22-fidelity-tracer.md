@@ -17,18 +17,19 @@
 - Where: PR #376
 - Verified: free replays of the three public development cases (v5's two phones, Android 13, iOS
   15; $0, cloud container). On main 906655e3, 2026-12-24: 0 mismatches of any kind on the 1,463
-  pages, and 3,531 of 3,532 faults planted with a new seed caught page by page. The one missed was a
-  record a lead in the report gave twice: the whole run catches it, by holding the report to the
-  claim's page, and the report alone now does too. On 2026-12-22, on main 5fce26e6 with #370, #371 and #372 merged locally: 0 mismatches,
-  every planted fault caught, 25 or more of each of 48 kinds on each case (1,228 on v5, 1,225 on
-  Android 13, 1,226 on iOS 15), the 258 faults 0.4.0 missed, planted again in 830 places, all
-  caught, and one number in every form of words on every kind of page, raised by one, all caught
-  (456, 514 and 564 forms). Another session re-ran that build with its own faults, 5 of the 18
-  kinds in its second set never shown to the tracer's author: 864 of 864 and 780 of 780 caught, and
-  its separate check found 0 wrong of 76,425 facts shown. What a changed word can still get past is
-  a form's label shown several times on a page, and no claim about a record. On main d3821161 the
-  wrong facts were 41 false check sentences on 11 claims, one name in lower case and two wrong
-  counts, which #370 and #372 fixed.
+  pages, and 3,531 of 3,532 faults planted with a new seed caught page by page. The one missed was
+  a record a lead in the report gave twice: the whole run catches it, by holding the report to the
+  claim's page, and the report alone now does too. On main eca12685, with the new app look (#373),
+  2026-12-24: 0 mismatches on the same 1,463 pages. On 2026-12-22, on main 5fce26e6 with #370,
+  #371 and #372 merged locally: 0 mismatches, every planted fault caught, 25 or more of each of 48
+  kinds on each case (1,228 on v5, 1,225 on Android 13, 1,226 on iOS 15), the 258 faults 0.4.0
+  missed, planted again in 830 places, all caught, and one number in every form of words on every
+  kind of page, raised by one, all caught (456, 514 and 564 forms). Another session re-ran that
+  build with its own faults, 5 of the 18 kinds in its second set never shown to the tracer's
+  author: 864 of 864 and 780 of 780 caught, and its separate check found 0 wrong of 76,425 facts
+  shown. What a changed word can still get past is a form's label shown several times on a page,
+  and no claim about a record. On main d3821161 the wrong facts were 41 false check sentences on
+  11 claims, one name in lower case and two wrong counts, which #370 and #372 fixed.
 - Open: a reworded page sentence now fails the run until the tracer is taught it, which is meant;
   it already reads the Claims headline of #373. The reader knows the pages of LEAPP and UFDR cases
   with no review decision. On other pages (Excel reports, a case after a review) it reports unread
