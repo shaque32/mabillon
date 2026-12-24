@@ -3,7 +3,8 @@
 The re-test of 2026-12-24 lost true claims to this package's own checks, and the app said only how
 many proposals were dropped. This module says where: each paragraph where a proposal was dropped,
 each sentence no proposed claim came from (which also covers what the model itself missed), each
-part of a sentence that the claims from it do not say, each half sentence held back from the
+part of a sentence that the claims from it do not say, the words of a claim that stand for something
+said earlier in the document (core/claims/back.py), each half sentence held back from the
 model because the reader found only part of it, and each paragraph the model never read.
 It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
 number its paragraph does not write, a detail taken from the earlier place that was sent beside
@@ -29,6 +30,7 @@ from dataclasses import dataclass, replace
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.claims import extract, guard, limits
+from core.claims.back import points_back
 from core.claims.places import Place
 from core.claims.propose import PROPOSE_ACTION, has_claims
 from core.claims.safe_type import TYPE_BACK_ACTION
@@ -100,6 +102,14 @@ class Withheld:
 
 
 @dataclass(frozen=True)
+class PointsBack:
+    """Claims from the paragraph use words that stand for something said earlier (back.py)."""
+
+    paragraph_id: str
+    words: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Unread:
     paragraph_id: str
     has_claim: bool  # the expert had given it a claim, so the proposal passed over it
@@ -112,6 +122,7 @@ class LeftOut:
     partly: tuple[PartlyClaimed, ...] = ()
     unread: tuple[Unread, ...] = ()
     withheld: tuple[Withheld, ...] = ()
+    back: tuple[PointsBack, ...] = ()
 
 
 def places_sent(conn: sqlite3.Connection, paragraph_id: str) -> tuple[Place, ...]:
@@ -384,6 +395,7 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
     partly: list[PartlyClaimed] = []
     unread: list[Unread] = []
     withheld: list[Withheld] = []
+    back: list[PointsBack] = []
     for whole in whole_paragraphs(conn):
         pid, text = whole.first.id, whole.text
         read = [i for i in whole.part_ids if i in latest]
@@ -403,6 +415,8 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
                 kept += _kept(answers.get(i, ""), {n for n, _ in gone if n is not None})
         if why:
             drops.append(DroppedIn(pid, tuple(why)))
+        if said_back := dict.fromkeys(w for _, claim in kept for w in points_back(claim)):
+            back.append(PointsBack(pid, tuple(said_back)))
         # logged against the whole text, under the first part's id
         cut = latest[pid].cut if pid in read else []
         halves = tuple(" ".join(text[s:e].split()) for s, e in cut if text[s:e].strip())
@@ -425,4 +439,11 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
             unclaimed.append(Unclaimed(pid, tuple(rest)))
         if some:
             partly.append(PartlyClaimed(pid, tuple(some)))
-    return LeftOut(tuple(drops), tuple(unclaimed), tuple(partly), tuple(unread), tuple(withheld))
+    return LeftOut(
+        tuple(drops),
+        tuple(unclaimed),
+        tuple(partly),
+        tuple(unread),
+        tuple(withheld),
+        tuple(back),
+    )

@@ -4,20 +4,25 @@ and what a claim may take from the sentence."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from core.claims import links, places
+from core.audit._llm_json import load_prompt
+from core.claims import days, extract, links, places
 from core.claims.extract import LocalClaimExtractor
 from core.claims.left_out import why_alone
 from core.claims.links import LinkFinder
 from core.claims.places import Place
 from core.contracts import ClaimType
+from core.db import connect
 from tests.fake_model import FakeModel
 from tests.test_claim_days import _finder as _days
 from tests.test_claim_places_sent import WITH_PLACE, _case
 from tests.test_claim_pointers import _at, _doc
+from tests.test_cloud import FakeCloud
 
 PROMPT = "Links.\n{document}\nJSON only."
 NUMBER = "VOSS lost a key on May 2, 2026. His number is (555) 555-0186."
@@ -249,6 +254,27 @@ def test_a_failed_call_leaves_the_document_without_links(tmp_path):
     assert finder.failed == {"gd1"} and len(finder.model.prompts) == 1
 
 
-def test_the_job_runs_only_on_the_cloud_model_and_only_once_signed():
-    assert links.create(None) is None  # type: ignore[arg-type] - a local case: never opened
-    assert links.create(None, cloud_model=FakeModel({})) is None  # type: ignore[arg-type]
+def test_the_app_never_runs_the_links(tmp_path, monkeypatch):
+    """Off since 1 of 267 links was wrong on the last unseen test; only the eval may run them. Even
+    with every prompt there and a cloud model, the product's extractor has none."""
+    assert links.create(None, PROMPT) is None  # type: ignore[arg-type] - no cloud: never opened
+    for name, text in {
+        "claims.md": "{paragraph} {place}",
+        "claim_days.md": "{document}",
+        "claim_links.md": "{document}",
+    }.items():
+        (tmp_path / name).write_text(f"<!-- prompt starts -->\n{text}")
+    signed = lambda name, d=tmp_path: load_prompt(name, d)  # noqa: E731
+    monkeypatch.setattr(extract, "load_prompt", signed)
+    monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
+    conn = connect(tmp_path / "case.db")
+    made = extract.create(conn, cloud_model=FakeCloud([]))
+    assert made.day_finder is not None and made.link_finder is None
+    root = Path(extract.__file__).parents[2]
+    users = [
+        p.relative_to(root).as_posix()
+        for top in ("core", "ui", "cli")
+        for p in (root / top).rglob("*.py")
+        if re.search(r"claims import .*\blinks\b|claims\.links\b", p.read_text())
+    ]
+    assert users == ["core/claims/extract.py", "core/claims/propose.py"]  # a type, a version

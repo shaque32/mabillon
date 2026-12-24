@@ -778,9 +778,7 @@ def create(
     extractor = LocalClaimExtractor(opened.port, template=template, recorder=opened.recorder)
     extractor.model_runs = (opened.run,)
     if extractor.takes_place:
-        from core.claims import days, links  # noqa: PLC0415 - they read this module
+        from core.claims import days  # noqa: PLC0415 - it reads this module
 
-        on = {"reuse": reuse, "cloud": cloud, "cloud_model": cloud_model}
-        extractor.day_finder = days.create(conn, **on)
-        extractor.link_finder = links.create(conn, **on)
+        extractor.day_finder = days.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
     return extractor

@@ -20,9 +20,10 @@ sentence that tells of a record, and only when the claim is about that record. A
 that writes no date brings the one that gives its own paragraph's day. Whatever a claim takes, the
 claim page shows with the paragraph it stands in, and Accept all leaves the claim to the examiner.
 
-The job runs only when its signed prompt is there, and only in a case on the cloud model. When the
-call fails, the document goes on without links and the end of the proposal says so. It is apart
-from the days (core/claims/days.py): either runs without the other.
+OFF IN THE APP, with no setting that turns it on. On its last unseen test (2026-12-24) 1 of 267
+links was wrong, and the bar was 0. Only the eval runs it, with a prompt of its own, to see what it
+does on the product's model. When the call fails, the document goes on without links and the end of
+the proposal says so. It is apart from the days (core/claims/days.py), which run without it.
 """
 
 from __future__ import annotations
@@ -42,7 +43,6 @@ from core.claims.places import Place
 from core.contracts import GovDocParagraph
 
 LINK_RULES_VERSION = "1.0.0"
-PROMPT_FILE = "claim_links.md"
 PURPOSE = "claim links"
 MAX_LINKS = 800
 MAX_EACH = 8  # links kept for one paragraph
@@ -203,5 +203,6 @@ class LinkFinder(days.DocumentJob[_LinkOut]):
         return check(answers, doc)
 
 
-def create(conn: sqlite3.Connection, **on: Any) -> LinkFinder | None:
-    return days.opened(conn, LinkFinder, PURPOSE, PROMPT_FILE, **on)
+def create(conn: sqlite3.Connection, template: str, **on: Any) -> LinkFinder | None:
+    """For the eval, which brings its own prompt; nothing in the app calls this."""
+    return days.opened(conn, LinkFinder, PURPOSE, template, **on)

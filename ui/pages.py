@@ -5690,10 +5690,10 @@ def _points(conn: sqlite3.Connection, found: tuple[Pointer, ...]) -> str:
 def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py), folded under the claims: the
     paragraphs where a proposal was dropped, the paragraphs never read, each half sentence the
-    model was not sent, each sentence no proposed claim came from, and each sentence whose
-    claims leave part of it out. The dropped proposals' own words are not shown: they failed
-    their check against the document."""
-    if not (left.dropped or left.unclaimed or left.partly or left.unread or left.withheld):
+    model was not sent, the words of a claim that stand for something said earlier, each sentence
+    no proposed claim came from, and each sentence whose claims leave part of it out. The dropped
+    proposals' own words are not shown: they failed their check against the document."""
+    if left == LeftOut():
         return ""
     n_drop = sum(len(d.why) for d in left.dropped)
     n_said = sum(len(u.sentences) for u in left.unclaimed)
@@ -5703,6 +5703,7 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
         *([f"{_n(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{_n(len(left.unread), 'paragraph')} not read"] if left.unread else []),
         *([f"{_n(n_half, 'half sentence')} not sent to the model"] if n_half else []),
+        *([f"{_n(len(left.back), 'paragraph')} pointing back"] if left.back else []),
         *([f"{_n(n_said, 'sentence')} with no proposed claim"] if n_said else []),
         *([f"{_n(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
@@ -5749,6 +5750,19 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
                 + "".join(f"<blockquote>{q(s)}</blockquote>" for s in w.sentences)
                 + "</li>"
                 for w in left.withheld
+            )
+            + "</ul>"
+        )
+    if left.back:
+        out.append(
+            "<h3>Claims that point back without a name</h3><p class='muted'>A proposed claim uses "
+            "these words, and the number, day or message they stand for is not in it. The document "
+            "may give it earlier. Look there, and add it to the claim.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, b.paragraph_id))}: "
+                + ", ".join(f"\u201c{q(w)}\u201d" for w in b.words)
+                + "</li>"
+                for b in left.back
             )
             + "</ul>"
         )

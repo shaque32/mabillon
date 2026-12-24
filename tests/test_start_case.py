@@ -1092,6 +1092,26 @@ def test_set_up_names_what_the_proposal_left_out(app, inputs):
     assert "Sentences with no proposed claim" in box and "<blockquote>" in box
 
 
+def test_set_up_lists_claims_that_point_back_without_a_name(app, inputs):
+    _make_case(app, inputs)
+
+    def points(prompt: str) -> str:
+        if "Marc Garage" not in prompt:
+            return json.dumps({"claims": []})
+        claim = json.loads(proposes(prompt))["claims"][0]
+        claim["text"] = "Item 1 holds the number of Marc <Garage>."
+        return json.dumps({"claims": [claim]})
+
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=points))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    setup = get(app, "/setup").text
+    box = re.search(r"<details class='fold' id='left-out'>.*?</details>", setup, re.S).group(0)
+    assert re.search(r"\d paragraphs? pointing back", box)
+    assert "Claims that point back without a name" in box
+    assert re.search(r"\u201c(<[^>]*>)?the number of Marc(<[^>]*>)?\u201d", box)
+
+
 def test_set_up_names_the_part_of_a_sentence_no_claim_says_and_escapes_it(app, inputs):
     """A sentence that gave one claim was never listed, whatever else it said."""
     case = _make_case(app, inputs)

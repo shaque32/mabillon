@@ -331,3 +331,18 @@ def test_a_later_proposal_replaces_what_was_withheld(tmp_path):
     ex = extract.create(conn, model=FakeModel(respond=lambda _: '{"claims": []}'), reuse=False)
     propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
     assert left_out(conn).withheld == ()
+
+
+def test_words_that_stand_for_something_said_earlier_are_listed_by_paragraph(tmp_path):
+    """Most true claims missed on practice documents without links (2026-12-24) were proposed, with
+    "VOSS's number" and no number. The list is a place to look: the claim is not held back."""
+    text = "REYES's number called PETROV at 9:05 p.m. on March 12, 2026."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES's number called PETROV")], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (P3.replace("REYES called", "REYES's number called"),),
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(b.paragraph_id, b.words) for b in got.back] == [("para:gd1:1", ("REYES's number",))]
+    assert not waits_alone(conn, "para:gd1:1", text, ClaimType.COMMUNICATION)

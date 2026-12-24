@@ -282,19 +282,15 @@ def opened(
     conn: sqlite3.Connection,
     job: type[DocumentJob[Any]],
     purpose: str,
-    prompt_file: str,
+    template: str | None,
     *,
     reuse: bool = True,
     cloud: Any = None,
     cloud_model: Any = None,
 ) -> Any:
-    """The job on the case's cloud model; None on a local one or while its prompt is not signed.
-    Each job has its own prompt file, so one can be left out without the other."""
-    if cloud is None and cloud_model is None:
+    """The job on the case's cloud model; None on a local one, or without a prompt."""
+    if template is None or (cloud is None and cloud_model is None):
         return None
-    if not (PROMPTS_DIR / prompt_file).is_file():
-        return None
-    template = load_prompt(prompt_file)
     run = open_job_run(
         conn,
         purpose,
@@ -310,4 +306,7 @@ def opened(
 
 
 def create(conn: sqlite3.Connection, **on: Any) -> DayFinder | None:
-    return opened(conn, DayFinder, PURPOSE, PROMPT_FILE, **on)
+    """None while the days prompt is not signed: its file is then not there."""
+    signed = (PROMPTS_DIR / PROMPT_FILE).is_file()
+    template = load_prompt(PROMPT_FILE, PROMPTS_DIR) if signed else None
+    return opened(conn, DayFinder, PURPOSE, template, **on)

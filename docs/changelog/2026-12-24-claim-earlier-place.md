@@ -1,24 +1,38 @@
-## 2026-12-24: Claim proposal can send the one earlier place a paragraph points to
-- Changed: a paragraph can leave out its date ("At 4:04 p.m."), or cite a table row or an earlier
-  paragraph. `core/claims/places.py` (code, before the call) picks at most one earlier place that
-  gives it, and picks none when two could be meant. It is sent only when the claims prompt has a
-  `{place}` slot. The signed v1.1 has none, so nothing is sent and nothing changes until v1.2 is
-  signed. A claim may use dates, names and numbers from the place exactly as written, and may quote
-  a cited row or paragraph but not a sentence sent for its date. Set up marks such a claim ("Date
-  taken from paragraph 5") with the sentence, and "Accept all" leaves it to the examiner. The
-  `claims.proposed` audit-log entry says where the place stands; its words are in the logged prompt.
-- Where: local only (branch local/prompt-v12)
-- Verified: `tests/test_claim_places.py`, `tests/test_claim_places_sent.py` and one page test.
-  With v1.1, a $0 replay of the stored answers of 2026-12-15 and 2026-12-24 gives the same
-  prompts, claims and drops as before (1,772 kept). 17 of 345 paragraphs of d1-d6, x4a, x4b and
-  case03-06 (development data) get a place. With each paragraph's own date hidden, a day was
-  picked for 2 of 64, both right. `make eval` not run on this branch.
-- Open: prompt v1.2 is not signed and has not been run on any model; the picks have not been judged
-  blind. No place for a day named by an event the document does not define, for a night, for "the
-  next day", or for several cited messages. A paragraph with no date takes the day of the one just
-  before it when its times go on within an hour, which is an inference.
-- Affects: capabilities, privacy (once v1.2 is signed)
-- Status doc: pending: once claims prompt v1.2 is signed, in the claim proposal entry add "Claim
-  proposal sends one paragraph and, when it leaves out a date or cites a table row or an earlier
-  paragraph, the earlier sentences or rows that give it (picked by code); a claim that uses them is
-  marked and left to the examiner."
+## 2026-12-24: Claim proposal can send the day an earlier paragraph gives; "Not covered" lists words that point back
+- Changed, once claims prompt v1.2 and the days prompt are signed (they are not in this PR, so
+  nothing below in this item runs yet):
+  - Many paragraphs give a time and no date. `core/claims/days.py` sends the case's cloud model the
+    whole document once and asks which earlier paragraph writes the day. Code keeps an answer only
+    when the date stands there word for word as one calendar day, the paragraph writes none, and the
+    words that tie them are its own. A date like 2/3/2026 is refused: day and month could be
+    swapped. A day written without its year gets none.
+  - `core/claims/places.py` (code) also finds a cited table row or paragraph. What is found goes
+    beside the paragraph. A claim may take from it only what stands there. Set up shows it under
+    the claim with its paragraph, and "Accept all" leaves the claim to the examiner.
+  - A failed days call does not stop the proposal: it goes on without days, and its end says so.
+- Changed now:
+  - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
+    said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
+    claim back.
+  - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
+    claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
+    (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
+- Off: `core/claims/links.py` names the earlier sentence words such as "his number" mean. It missed
+  its bar, so the app never creates it and has no setting for it. Only the eval may run it.
+- Where: branch claude/project-thread-hpp3hd-prompt
+- Verified, with Claude Code stand-ins and not the product's model, two blind graders:
+  - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
+    given, 65 of 70 found. An earlier set failed (1 wrong of 102, and 16 of 27 years from a code step
+    that is now deleted). Both sets: 1 wrong of 193 given, upper 95% limit 2.4%.
+  - Links, same set: 1 wrong of 267 (bar 0), 66 of 67 found.
+  - 11 development documents, 528 claims to find: 91.3% found with days and without links, 97.2%
+    with both; the lowest document 70% and 92%. Of 670 claims proposed there, none had a wrong date.
+  - The new list names 21 of the 29 misses in the two lowest documents, on which it was also
+    written, and 3 more were already listed as left out. Of 19 paragraphs it lists in all 11, 4 had
+    nothing missing.
+  - $0 replay of 1,842 stored answers to the signed v1.1: the same claims and types, none dropped.
+- Open: prompts v1.2 and days are unsigned and have not run on claude-opus-5-5. Affidavits that
+  name a phone or person once and refer back later will still get claims with a gap.
+- Affects: capabilities now; privacy once signed (a request then holds the whole document's text)
+- Status doc: pending: in the claim proposal entry add "'Not covered' also lists paragraphs whose
+  claims point back to something said earlier without naming it (code only)."
