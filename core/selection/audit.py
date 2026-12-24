@@ -34,7 +34,8 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections import Counter, defaultdict
+from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import combinations, groupby
@@ -339,7 +340,7 @@ class _Built:
     source_id: str
     first_pos: int
     picks: tuple[Facts, ...]
-    bodies: Counter[str]  # the exchange's messages, by text
+    messages: tuple[Facts, ...]  # every message of the exchange
 
 
 def _cut(positions: list[int], keep: int, from_end: bool) -> tuple[list[int], int]:
@@ -492,7 +493,7 @@ def _passage(
         source_id,
         i0,
         tuple(msgs[i].facts for i in picks),
-        Counter(msgs[i].facts.body for i in range(a, b + 1)),
+        tuple(msgs[i].facts for i in range(a, b + 1)),
     )
 
 
@@ -547,6 +548,21 @@ def _copies(x: _Built, p: _Built) -> bool:
     )
 
 
+def not_copied(here: Sequence[Facts], there: Sequence[Facts]) -> tuple[int, int]:
+    """How many messages of each of two exchanges have no copy in the other (`same_message`),
+    each message the copy of one at most. Pairs are made in time order, the earliest message
+    still free first, which leaves the fewest over: two blank messages half an hour apart are
+    two, and "ok" sent twice on both phones is two copies even when one clock is a minute off."""
+    free = sorted((m for m in there if m.utc is not None), key=lambda m: m.utc or _LAST)
+    copied = 0
+    for m in sorted(here, key=lambda m: m.utc or _LAST):
+        twin = next((k for k, x in enumerate(free) if same_message(m, x)), None)
+        if twin is not None:
+            del free[twin]
+            copied += 1
+    return len(here) - copied, len(there) - copied
+
+
 def _merged(spans: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
     """Spans in order, overlapping or touching ones joined: two quotes can share words."""
     out: list[tuple[int, int]] = []
@@ -592,13 +608,9 @@ def _unit_passages(
         if first is None:
             primaries.append(x)
             continue
+        here, there = not_copied(x.messages, first.messages)
         copies[first.passage.id].append(
-            replace(
-                x.passage,
-                copy_of=first.passage.id,
-                only_here=sum((x.bodies - first.bodies).values()),
-                only_there=sum((first.bodies - x.bodies).values()),
-            )
+            replace(x.passage, copy_of=first.passage.id, only_here=here, only_there=there)
         )
     return [q for p in primaries for q in (p.passage, *copies.get(p.passage.id, []))]
 

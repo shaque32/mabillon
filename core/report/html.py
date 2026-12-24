@@ -260,7 +260,9 @@ from core.zones import given_zones
 #   'SMS'"; schema 0.10.0).
 # 0.45.1 (#372): wording only: the lines on what an import did not read agree with their counts, and
 #   "Other explanations" counts the records it lists.
-REPORT_VERSION = "0.45.1"
+# 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
+#   exchange by the words and the time, not the words alone.
+REPORT_VERSION = "0.45.2"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
