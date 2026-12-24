@@ -1,4 +1,4 @@
-## 2026-12-24: Claim pages and the report open faster on a large phone (#PRNUM)
+## 2026-12-24: Claim pages and the report open faster on a large phone (#381)
 - Changed: speed only; no result, page, report or bundle changes. (1) Name and quote matching
   (`core/restore/match.py`) rules a message out on a quick fold of its text (`core/restore/fold.py`
   `folded_text`) and folds with positions only the messages that hold the words; where a quote was
@@ -12,7 +12,7 @@
   still working. (4) `python -m eval.large_phone` builds a synthetic phone of 200,000 messages,
   20,000 calls and 3,000 people in a temporary folder and prints how long the pages, the report and
   the audit take, plain and encrypted. No model, key or network; not part of `make check`.
-- Where: PR #PRNUM
+- Where: PR #381
 - Verified: on that phone, one step at a time in a fresh process, 2026-12-24, 4-core cloud Linux
   container, first / second opening in seconds. Plain: untested claim
   41.0 / 1.0 to 3.6 / 0.5; tested claim 40.4 / 2.7 to 3.3 / 0.9; Selection 38.7 / 4.6 to 8.8 / 5.9;
