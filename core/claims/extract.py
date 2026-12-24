@@ -12,9 +12,10 @@ any number, date or time it does not write whole (names_not_in), does not drop t
 up page marks it and Accept all leaves it to the expert. The model's type is only a proposal: a
 claim that rests on something off the phone never keeps a type code checks alone may settle
 (core/claims/safe_type.py). When the prompt has a slot for it, the one earlier place the paragraph
-points to (core/claims/places.py) goes beside it, and a claim may take dates, names and numbers
-from there exactly as written (`source`). A paragraph whose whole output is unusable yields no
-claims and a ClaimDrop, so the CLI can tell the expert that paragraph needs claims by hand.
+points to (core/claims/places.py; for its day, core/claims/days.py) goes beside it, and a claim may
+take dates, names and numbers from there exactly as written (`source`). A paragraph whose whole
+output is unusable yields no claims and a ClaimDrop, so the CLI can tell the expert that paragraph
+needs claims by hand.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
@@ -46,6 +47,9 @@ from core.audit._local_model import LocalModel, open_job_run
 from core.claims import guard, places, safe_type, written
 from core.claims.places import Place
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
+
+if TYPE_CHECKING:
+    from core.claims.days import DayFinder
 
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
@@ -607,6 +611,8 @@ class LocalClaimExtractor:
         self.retypes: list[Retype] = []
         self.takes_place = PLACE in required_placeholders(self.template)
         self.places: dict[str, Place] = {}  # by paragraph id: what was sent beside it
+        # names a paragraph's day when an earlier one writes it (core/claims/days.py)
+        self.day_finder: DayFinder | None = None
         # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
         self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
@@ -631,8 +637,10 @@ class LocalClaimExtractor:
             self.drops.append(ClaimDrop(paragraph.id, None, "model has no run id", None))
             return []
         values = {"paragraph": paragraph.text}
-        place = places.pick(paragraph, doc) if self.takes_place else None
+        place = None
         if self.takes_place:
+            day = self.day_finder.day(paragraph, doc) if self.day_finder else None
+            place = places.pick(paragraph, doc, day)
             values[PLACE] = place.words if place else NO_PLACE
         if place:
             self.places[paragraph.id] = place
@@ -737,4 +745,8 @@ def create(
     )
     extractor = LocalClaimExtractor(opened.port, template=template, recorder=opened.recorder)
     extractor.model_runs = (opened.run,)
+    if extractor.takes_place:
+        from core.claims import days  # noqa: PLC0415 - days reads this module
+
+        extractor.day_finder = days.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
     return extractor

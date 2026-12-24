@@ -24,9 +24,11 @@ from pathlib import Path
 import pytest
 
 from core import pipeline
+from core.audit._local_model import open_job_run
 from core.casework import cases, jobs
 from core.casework.model_check import check_model
-from core.claims import extract
+from core.claims import extract, propose
+from core.claims.days import PURPOSE, DayFinder
 from core.claims.left_out import Alone
 from core.claims.limits import Limit
 from core.contracts import (
@@ -50,6 +52,7 @@ from ui.pages import _claim_marks
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = load_jsonl(ROOT / "eval/gold/case01/gold.jsonl", GoldClaim)
+
 PORT = 8765
 HOST = {"host": f"127.0.0.1:{PORT}"}
 NOW = datetime(2026, 10, 12, tzinfo=UTC)
@@ -882,7 +885,18 @@ def test_a_claim_that_takes_its_date_from_an_earlier_paragraph_shows_it_and_wait
         return json.dumps({"claims": [claim] if ok else []})
 
     monkeypatch.setattr(extract, "load_prompt", lambda _name: "{paragraph}\nPLACE: {place}")
-    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=answer))
+
+    def extractor(c):
+        ex = extract.create(c, model=FakeModel(name="f", respond=answer))
+        at = [p.text for p in propose.load_paragraphs(c) if p.text.strip()].index(first) + 1
+        day = {"paragraph": at + 1, "from": at, "date": "March 5, 2026", "tie": "At 3:40 p.m."}
+        said = FakeModel(name="d", respond=lambda _: json.dumps({"days": [day]}))
+        run = open_job_run(c, PURPOSE, "{document}", model=said)
+        ex.day_finder = DayFinder(run.port, "{document}", run.recorder)
+        ex.day_finder.model_runs = (run.run,)
+        return ex
+
+    app.extractor_for = extractor
     post(app, "/claims/propose", next="/setup")
     wait(app.jobs.current)  # type: ignore[arg-type]
     assert f"{then}\nPLACE: {first}" in prompts

@@ -13,7 +13,9 @@ Everything is stored in one transaction: the ModelRun, every model call (kept or
 the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
 code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
 When the prompt takes one, the entry also says where the earlier place sent beside each paragraph
-stands (core/claims/places.py); its words are in the document and in the logged prompt.
+stands (core/claims/places.py); its words are in the document and in the logged prompt. The call
+that names the days of undated paragraphs (core/claims/days.py) is stored the same way, with the
+days code did not keep.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from core.claims.days import DAY_RULES_VERSION
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
 from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
@@ -56,6 +59,7 @@ class ProposeResult:
     retypes: list[Retype] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
     cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
+    days_failed: bool = False  # the call for these paragraphs' days failed (core/claims/days.py)
 
 
 def load_paragraphs(
@@ -149,6 +153,8 @@ def propose_claims(
             result.skipped.append(p.id)
         else:
             todo.append(p)
+    finder = getattr(extractor, "day_finder", None)
+    days_before = len(finder.drops) if finder else 0
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
     doc = load_paragraphs(conn)
     # from every paragraph, not only the ones read now: a label is defined once, for them all
@@ -163,10 +169,11 @@ def propose_claims(
             result.claims.extend(extractor.extract_paragraph(readable, read))
     sent = [(p.id, extractor.places[p.id]) for p in todo if p.id in extractor.places]
     result.drops = extractor.drops[before:]
+    result.days_failed = bool(finder and finder.failed & {p.govdoc_id for p in todo})
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 
     with conn:
-        for m in runs:
+        for m in (*runs, *(finder.model_runs if finder else ())):
             conn.execute(
                 "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
                 " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
@@ -183,7 +190,7 @@ def propose_claims(
                     _iso(m.started_at_utc),
                 ),
             )
-        for call in extractor.recorder.calls:
+        for call in (*extractor.recorder.calls, *(finder.recorder.calls if finder else ())):
             conn.execute(
                 "INSERT OR IGNORE INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
                 " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -254,6 +261,17 @@ def propose_claims(
                         "place_rules_version": PLACE_RULES_VERSION,
                     }
                     if sent
+                    else {}
+                ),
+                **(
+                    {
+                        "days_not_kept": [
+                            {"paragraph_id": d.paragraph_id, "reason": d.reason}
+                            for d in finder.drops[days_before:]
+                        ],
+                        "day_rules_version": DAY_RULES_VERSION,
+                    }
+                    if finder
                     else {}
                 ),
             },

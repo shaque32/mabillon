@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from core.audit._llm_json import load_prompt
+from core.claims.days import DayFinder
 from core.claims.extract import LocalClaimExtractor
 from core.claims.left_out import why_alone
 from core.claims.propose import PROPOSE_ACTION, load_paragraphs, propose_claims
@@ -34,10 +35,17 @@ def _claim(text: str, span: str, kind: str = "communication") -> dict[str, objec
     return {"text": text, "claim_type": kind, "span": span}
 
 
+def _days(date: str = "May 4, 2026", tie: str = "At 3:40 p.m.") -> DayFinder:
+    """A day job whose model says paragraph 2 is on the date paragraph 1 writes."""
+    day = {"paragraph": 2, "from": 1, "date": date, "tie": tie}
+    return DayFinder(FakeModel({"days": [day]}, run_id="run:fake:days"), "Days: {document}")
+
+
 def _extract(n: int, *claims: dict[str, object], template: str = WITH_PLACE):
     """What the extractor makes of the model's claims for paragraph n, its prompt and its drops."""
     model = FakeModel({"claims": list(claims)})
     ex = LocalClaimExtractor(model, template=template)
+    ex.day_finder = _days()
     doc: list[GovDocParagraph] = _doc(DOC)
     got = [c.text for c in ex.extract_paragraph(doc[n - 1], doc)]
     return got, model.prompts[0], [d.reason for d in ex.drops]
@@ -91,6 +99,7 @@ def test_the_place_gives_one_day_only():
     texts = [f"They met between 20:31 and 20:44 on May {d}, 2026." for d in (4, 5)]
     model = FakeModel({"claims": [_claim(t, "They met", "event") for t in texts]})
     ex = LocalClaimExtractor(model, template=WITH_PLACE)
+    ex.day_finder = _days(tie="They met")
     assert [c.text for c in ex.extract_paragraph(doc[1], doc)] == texts[:1]
     assert [d.reason for d in ex.drops] == ["numbers not in paragraph: ['May 5, 2026']"]
 
@@ -117,6 +126,8 @@ def _case(tmp_path, *answers: dict[str, object], template: str = WITH_PLACE):
         lambda prompt: json.dumps({"claims": list(answers) if f":\n{UNDATED}" in prompt else []})
     )
     ex = LocalClaimExtractor(model, template=template)
+    if template == WITH_PLACE:  # extract.create gives none to a prompt that has no slot
+        ex.day_finder = _days()
     for p in load_paragraphs(conn):  # one at a time, as the app does
         propose_claims(conn, ex, [p], lambda: NOW)
     return conn
@@ -151,3 +162,18 @@ def test_a_claim_that_takes_nothing_from_the_place_says_nothing_of_it(tmp_path, 
 def test_with_the_signed_prompt_the_log_entry_is_what_it_was(tmp_path):
     conn = _case(tmp_path, template="P:\n{paragraph}")
     assert all("places" not in e for e in _logged(conn))
+
+
+def test_the_case_keeps_the_call_that_named_the_day_and_what_code_refused(tmp_path, monkeypatch):
+    conn = _case(tmp_path, _claim(CALL, "ROSS called VANN"))
+    kept = conn.execute(
+        "SELECT subject_json, prompt, outcome FROM model_calls WHERE model_run_id = 'run:fake:days'"
+    ).fetchall()
+    assert len(kept) == 1 and kept[0][0] == '["gd1"]' and UNDATED in kept[0][1]
+    assert {tuple(e["days_not_kept"]) for e in _logged(conn)} == {()}
+    monkeypatch.setitem(globals(), "_days", lambda: DayFinder(FakeModel("no"), "Days: {document}"))
+    (tmp_path / "2").mkdir()
+    conn = _case(tmp_path / "2", _claim(CALL, "ROSS called VANN"))
+    refused = [d for e in _logged(conn) for d in e["days_not_kept"]]
+    assert len(refused) == 1 and refused[0]["paragraph_id"] is None
+    assert [p["kind"] for e in _logged(conn) for p in e.get("places", ())] == ["row"]

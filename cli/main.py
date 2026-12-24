@@ -268,6 +268,7 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
     from core.audit._llm_json import ModelUnavailable, PromptMissingError
     from core.audit._local_model import ModelConfigError
     from core.casework import cloud as cloud_policy
+    from core.casework.jobs import NO_DAYS
     from core.claims import extract
     from core.claims.propose import load_paragraphs, propose_claims
     from core.llm import cloud as cloud_llm
@@ -304,6 +305,8 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
             " the document reader found cut; read it in the document",
             file=sys.stderr,
         )
+    if r.days_failed:
+        print(f"note:{NO_DAYS}", file=sys.stderr)
     print(
         f"{len(r.claims)} claims proposed; {len(r.skipped)} paragraphs skipped (already have"
         f" claims); {len(r.drops)} proposals dropped. Accept, edit or remove each with"

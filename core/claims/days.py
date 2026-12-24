@@ -1,0 +1,273 @@
+"""The day of a paragraph that writes none: a model names the earlier sentence, code checks it.
+
+"At 9:14 p.m. he texted ROSS" stands in one paragraph and its date in an earlier one. Word lists
+cannot tell whether that date is this paragraph's day: strict enough to be never wrong, they found
+one day in four (2026-12-24). So the case's model reads the document once, before any claim is
+proposed, and names for such a paragraph the earlier paragraph that writes its day, the date, and
+the words that tie the two.
+
+Code keeps an answer only when
+- the paragraph writes no date itself, and is named once;
+- the other one stands before it in the same document and writes that date word for word, outside
+  quoted words, as a single day: not one end of a stretch of days, not "before" or "about" it;
+- the tie is the paragraph's own words;
+- the paragraph does not move to another day ("the next day", "two days later"); and
+- no time of the paragraph may be past the midnight of an evening told of there.
+Everything else is dropped, and the claim then says no day. The dated sentence goes to the claim
+model as the paragraph's one earlier place (core/claims/places.py). That model may still leave the
+date out, and the claim page names the paragraph a date came from.
+
+The job runs only when its signed prompt is there, and only in a case on the cloud model: no local
+model has passed the test for it. When the call fails, the document goes on without days and the
+end of the proposal says so. It never proposes, changes or judges a claim.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
+
+from core.audit._llm_json import (
+    PROMPTS_DIR,
+    BadModelOutput,
+    CallRecorder,
+    JsonModel,
+    fill_prompt,
+    load_prompt,
+    model_run_id,
+    required_placeholders,
+    run_json_call,
+)
+from core.audit._local_model import open_job_run
+from core.claims import places, pointers
+from core.claims.extract import span_in, span_pattern
+from core.claims.places import Place
+from core.contracts import GovDocParagraph, ModelRun
+
+DAY_RULES_VERSION = "1.0.0"
+PROMPT_FILE = "claim_days.md"
+PURPOSE = "claim days"
+MAX_DAYS = 400
+
+DAYS_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "days": {
+            "type": "array",
+            "maxItems": MAX_DAYS,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "paragraph": {"type": "integer"},
+                    "from": {"type": "integer"},
+                    "date": {"type": "string", "minLength": 1, "maxLength": 60},
+                    "tie": {"type": "string", "minLength": 1, "maxLength": 300},
+                },
+                "required": ["paragraph", "from", "date", "tie"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["days"],
+    "additionalProperties": False,
+}
+
+
+class _DayOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    paragraph: StrictInt
+    source: StrictInt = Field(alias="from")
+    date: StrictStr = Field(min_length=1, max_length=60)
+    tie: StrictStr = Field(min_length=1, max_length=300)
+
+
+class _DaysOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    days: list[_DayOut] = Field(max_length=MAX_DAYS)
+
+
+def _validate(obj: dict[str, Any]) -> list[_DayOut]:
+    try:
+        return _DaysOut.model_validate(obj).days
+    except ValidationError as e:
+        raise BadModelOutput(f"wrong shape: {e.errors(include_url=False)}", None) from None
+
+
+@dataclass(frozen=True)
+class DayDrop:
+    """A day the model named that code did not keep."""
+
+    paragraph_id: str | None  # None when the whole answer was unusable
+    reason: str
+    model_call_id: str | None
+
+
+_HEDGED = re.compile(
+    r"\b(?:before|after|since|until|through|from|by|prior\s+to|about|around|approximately|than)\s+"
+    r"(?:the\s+(?:day|night|evening|morning)\s+of\s+)?$",
+    re.IGNORECASE,
+)
+_RANGE = re.compile(
+    rf"\s*(?:,\s*)?(?:{places._JOIN})\s+(?:(?:on|about|approximately|late|early)\s+)*$",
+    re.IGNORECASE,
+)
+
+
+def _single_day(text: str, date: str) -> places._Day | str:
+    """Where the text writes that date as one day, or why it does not."""
+    spans = [m.span() for m in re.finditer(span_pattern(date, text), text)]
+    if not spans:
+        return "date not written in the earlier paragraph"
+    days = places._days(text)
+    here = [d for d in days if any(s < d.e and d.s < e for s, e in spans)]
+    if len({d.key for d in here}) != 1 or len(here[0].key) == 1:
+        return "not one calendar day"
+    ends = set()
+    for a, b in zip(days, days[1:], strict=False):
+        if a.s == b.s or _RANGE.fullmatch(text[a.e : b.s]):
+            ends |= {a.s, b.s}
+    sure = [d for d in here if d.s not in ends and not _HEDGED.search(text[max(0, d.s - 40) : d.s])]
+    return sure[0] if sure else "the date is an end of a period or an estimate"
+
+
+_MOVES_ON = re.compile(
+    r"\b(?:next|following|previous|preceding)\s+(?:day|night|morning|evening|afternoon|week|month"
+    r"|year)s?\b|\b(?:days?|nights?|weeks?|months?|years?)\s+(?:later|after|before|earlier|ago"
+    r"|prior)\b|\b(?:tomorrow|yesterday|overnight)\b",
+    re.IGNORECASE,
+)
+
+
+def _past_midnight(own: str, source: str) -> bool:
+    """A time after midnight in an account that began in the evening: it may be the next day."""
+    evening = 18 * 60
+    mine = [c.at for c in places._clocks(own) or []]
+    theirs = [c.at for c in places._clocks(source) or []]
+    night = re.search(r"\b(?:night|evening)\b", pointers._unquoted(source), re.IGNORECASE)
+    late = night is not None or any(t >= evening for t in (*theirs, *mine))
+    return late and any(t < 6 * 60 for t in mine)
+
+
+def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[str, Place | str]:
+    """By paragraph id: the dated sentence, or why the model's answer is not kept."""
+    out: dict[str, Place | str] = {}
+    named = [a.paragraph for a in answers]
+    for a in answers:
+        if not 1 <= a.paragraph <= len(doc):
+            continue
+        own = doc[a.paragraph - 1]
+        if named.count(a.paragraph) > 1:
+            out[own.id] = "named more than once"
+        elif not 1 <= a.source < a.paragraph:
+            out[own.id] = "not an earlier paragraph"
+        elif places._days(own.text) or pointers._dated(own.text):
+            out[own.id] = "the paragraph writes a date itself"
+        elif not span_in(a.tie, own.text):
+            out[own.id] = "tie not verbatim in paragraph"
+        elif _MOVES_ON.search(pointers._unquoted(own.text)):
+            out[own.id] = "the paragraph tells of another day"
+        elif _past_midnight(own.text, doc[a.source - 1].text):
+            out[own.id] = "a time may be past midnight"
+        else:
+            source = doc[a.source - 1]
+            day = _single_day(source.text, a.date)
+            if isinstance(day, str):
+                out[own.id] = day
+            else:
+                out[own.id] = places._date_place(source, places._statement(source.text, day.s), day)
+    return out
+
+
+def numbered(doc: Sequence[GovDocParagraph]) -> str:
+    """The document as the prompt shows it. The numbers in brackets are code's own: printed ones
+    can be missing or repeat."""
+    return "\n".join(f"[{i}] {' '.join(p.text.split())}" for i, p in enumerate(doc, 1))
+
+
+class DayFinder:
+    """One call for each document; its answers are kept for the paragraphs read after it."""
+
+    def __init__(
+        self, model: JsonModel, template: str, recorder: CallRecorder | None = None
+    ) -> None:
+        if "document" not in required_placeholders(template):
+            raise ValueError("the days prompt lacks the {document} placeholder")
+        self.model = model
+        self.template = template
+        self.recorder = recorder if recorder is not None else CallRecorder()
+        self.model_runs: tuple[ModelRun, ...] = ()
+        self.drops: list[DayDrop] = []
+        self.failed: set[str] = set()  # documents whose call failed or gave nothing usable
+        self._found: dict[str, dict[str, Place]] = {}
+
+    def day(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> Place | None:
+        doc = [p for p in doc if p.govdoc_id == own.govdoc_id and p.text.strip()]
+        if own.govdoc_id not in self._found:
+            self._found[own.govdoc_id] = self._read(doc)
+        return self._found[own.govdoc_id].get(own.id)
+
+    def _read(self, doc: Sequence[GovDocParagraph]) -> dict[str, Place]:
+        dated = [bool(places._days(p.text)) for p in doc]
+        if True not in dated or all(dated[dated.index(True) :]):
+            return {}  # no date, or none missing after the first one
+        run_id = model_run_id(self.model)
+        if run_id is None:
+            self.failed.add(doc[0].govdoc_id)
+            self.drops.append(DayDrop(None, "model has no run id", None))
+            return {}
+        prompt = fill_prompt(self.template, {"document": numbered(doc)})
+        try:
+            answers, call = run_json_call(
+                self.model,
+                self.recorder,
+                run_id,
+                (doc[0].govdoc_id,),
+                prompt,
+                DAYS_SCHEMA,
+                _validate,
+            )
+        except BadModelOutput as e:
+            self.failed.add(doc[0].govdoc_id)
+            self.drops.append(DayDrop(None, e.reason, e.call.id if e.call is not None else None))
+            return {}
+        found: dict[str, Place] = {}
+        for pid, got in check(answers, doc).items():
+            if isinstance(got, Place):
+                found[pid] = got
+            else:
+                self.drops.append(DayDrop(pid, got, call.id))
+        return found
+
+
+def create(
+    conn: sqlite3.Connection,
+    *,
+    reuse: bool = True,
+    cloud: Any = None,
+    cloud_model: Any = None,
+) -> DayFinder | None:
+    """The job on the case's cloud model; None on a local one or while its prompt is not signed."""
+    if cloud is None and cloud_model is None:
+        return None
+    if not (PROMPTS_DIR / PROMPT_FILE).is_file():
+        return None
+    template = load_prompt(PROMPT_FILE)
+    opened = open_job_run(
+        conn,
+        PURPOSE,
+        template,
+        cloud=cloud,
+        cloud_model=cloud_model,
+        schema=DAYS_SCHEMA,
+        reuse=reuse,
+    )
+    finder = DayFinder(opened.port, template, opened.recorder)
+    finder.model_runs = (opened.run,)
+    return finder
