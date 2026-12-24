@@ -365,6 +365,10 @@ def test_the_second_arm_sends_only_what_links_change(tmp_path: Path, monkeypatch
         params = SimpleNamespace(endpoint="test", as_record=lambda: {"where": "cloud"})
         sent: list[str] = []
 
+        def generate_json(self, prompt, schema, params=None):  # noqa: ANN001, ANN201
+            self.answer = lambda: json.dumps({schema["required"][0]: []})
+            return super().generate_json(prompt, schema, params)
+
         def request(self, prompt, schema):  # noqa: ANN001, ANN201
             self.sent.append(prompt)
             return {"prompt": prompt}
@@ -373,10 +377,10 @@ def test_the_second_arm_sends_only_what_links_change(tmp_path: Path, monkeypatch
     first, second = tmp_path / "a", tmp_path / "b"
     first.mkdir()
     second.mkdir()
-    model = Model(lambda: '{"claims": []}')
+    model = Model(None)
     one = ce.propose_pdf(model, "n0", pdf, first)
     assert one["usage"]["calls"] == len(model.sent) >= 1
-    links = Model(lambda: '{"links": []}')
+    links = Model(None)
     its = ce.Reused(links, first / "n0.db")
     two = ce.propose_pdf(its, "n0", pdf, second, "Links of\n{document}")
     assert its.reused == one["usage"]["calls"]

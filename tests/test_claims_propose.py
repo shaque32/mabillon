@@ -131,7 +131,7 @@ def test_half_a_sentence_never_goes_to_the_model(tmp_path):
     conn = _halves(tmp_path)
     model = FakeModel(respond=lambda _: json.dumps({"claims": []}))
     r = propose_claims(conn, extract.create(conn, model=model), load_paragraphs(conn))
-    sent = [c.split("Paragraph:\n", 1)[1].split("\n\nAn atomic claim")[0] for c in model.calls]
+    sent = [c.split("Paragraph:\n", 1)[1].split("\n\nEarlier sentences")[0] for c in model.calls]
     assert sent == [
         "1. The phone holds 212 messages. I reviewed each of them with Det. Ruiz.",
         "The unit found two calls.",

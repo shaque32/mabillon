@@ -54,11 +54,11 @@ def _extract(n: int, *claims: dict[str, object], template: str = WITH_PLACE):
 CALL = "At 3:40 p.m. on May 4, 2026, ROSS called VANN."
 
 
-def test_the_signed_prompt_has_no_slot_so_nothing_changes():
+def test_a_prompt_without_the_slot_is_sent_no_place():
     got, prompt, drops = _extract(2, _claim(CALL, "ROSS called VANN"), template="P: {paragraph}")
     assert prompt == f"P: {UNDATED}" and got == []
     assert drops == ["numbers not in paragraph: ['2026', '4']"]
-    assert "{place}" not in load_prompt("claims.md")
+    assert "{place}" in load_prompt("claims.md")  # signed v1.2
 
 
 def test_only_the_place_is_sent_beside_the_paragraph():
