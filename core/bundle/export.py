@@ -780,11 +780,14 @@ def _build(
     mem = load(files)
     try:
         facts = derived(mem, run, scope.withheld)
-        report = report_html.render_report(mem, logged, scope.scope(), left_out=left_out)
+        # its words are checked against the whole case, before any name gets quotation marks: the
+        # report may name a record this bundle's scope leaves out
+        report = report_html.render_report(
+            mem, logged, scope.scope(), left_out=left_out, whole_case=conn
+        )
     finally:
         mem.close()
-    # against the whole case: the report may name a record this bundle's scope leaves out
-    invariants.check_report_text(report, conn)
+    invariants.check_report_text(report, conn)  # and once more as it is written
     files[REPORT] = report.encode("utf-8")
     if inputs_dir is not None:
         _case_copies(facts["inputs"], inputs_dir)

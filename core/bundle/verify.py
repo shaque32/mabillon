@@ -67,7 +67,7 @@ from pathlib import Path
 from typing import Any
 
 from core import db, encryption, pipeline
-from core.audit import case_events, challenge, quotes, rules, stance, testability
+from core.audit import case_events, challenge, invariants, quotes, rules, stance, testability
 from core.audit import review as review_mod
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
@@ -2507,15 +2507,19 @@ def _report(
             f"{commit or 'the one in bundle.json'}.",
         )
         return
-    rendered = report_html.render_report(
-        conn,
-        export.logged_timeline(conn),
-        None
-        if scope == export.FULL
-        else report_html.BundleScope(
-            tuple(scope["included"]), dict(scope["left_out"]), export.withheld_log(withheld)
-        ),
-    )
+    try:
+        rendered = report_html.render_report(
+            conn,
+            export.logged_timeline(conn),
+            None
+            if scope == export.FULL
+            else report_html.BundleScope(
+                tuple(scope["included"]), dict(scope["left_out"]), export.withheld_log(withheld)
+            ),
+        )
+    except invariants.InvariantViolation as err:  # an export never writes such a report
+        out.add(FAIL, "report", f"these tables do not render a report Mabillon prints: {err}")
+        return
     if rendered.encode("utf-8") != zf.read(export.REPORT):
         out.add(FAIL, "report", "the report in the bundle is not the one these tables render")
         return

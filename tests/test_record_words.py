@@ -11,6 +11,7 @@ import io
 import re
 import sqlite3
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -22,12 +23,12 @@ from core import pipeline
 from core.audit.invariants import WORDS, InvariantViolation, check_report_text
 from core.audit.record_words import RecordWords
 from core.bundle import export
-from core.bundle.verify import PASS, verify_bundle
+from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import EvidenceStatus
-from core.report.fmt import e, q
+from core.report.fmt import e, q, said
 from core.report.html import write_report
 from core.report.own_names import quote_names
-from core.review import actions
+from core.review import actions, activity
 from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval.simulated_expert import GoldKey
@@ -302,6 +303,83 @@ def test_a_name_gets_quotation_marks_only_where_a_page_prints_it_as_a_name(conn)
             check_report_text(page, conn)
 
 
+def test_words_on_both_sides_of_a_citation_are_one_text(conn):
+    """The check leaves a cited span out and reads what stands around it as one text, so a name
+    that looks alone between two tags is not (Claude duet on PR 380)."""
+    typed = ["the leader"]
+    records = RecordWords(conn, WORDS, typed)
+    for page in (
+        f"<p>REYES is {q('x')}the leader</p>",
+        f"<p>REYES is {q('x')} the leader</p>",
+        f"<p>the leader{said('x')} is REYES</p>",
+    ):
+        assert quote_names(page, conn, typed, records) == page
+        with pytest.raises(InvariantViolation):
+            check_report_text(page, records=records)
+    alone = "<td>the leader</td>"  # the name and nothing else
+    check_report_text(alone, records=records)
+    assert quote_names(alone, conn, typed, records) == "<td>\u201cthe leader\u201d</td>"
+
+
+OWN = "SUBJECT-1 is the leader and the chat was deleted; he is not guilty, nor innocent."
+
+
+@pytest.mark.parametrize(
+    "field", ["check_results.detail", "check_results.searched", "assumptions.text"]
+)
+def test_no_output_prints_a_line_of_mabillons_that_says_the_words(
+    audited, only_word_refusals, tmp_path, monkeypatch, field
+):
+    """Every record field holds the same words, and quotation marks change nothing: the report
+    leaves the claim out, a page is withheld, and a bundle that leaves records out is refused."""
+    monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))
+    path = tmp_path / "case01.db"
+    table, column = field.split(".")
+    said_there = re.compile(r"is\W+the leader|was\W+deleted|not\W+guilty|nor\W+innocent")
+    with sqlite3.connect(path) as conn:
+        audited.backup(conn)
+        for n, value in enumerate(("the leader", "was deleted", "not guilty", "nor innocent")):
+            _one(conn, f"UPDATE contacts SET name = '{value}' WHERE rowid % 4 = {n}")  # noqa: S608
+            _one(conn, f"UPDATE messages SET body = 'x {value} y' WHERE rowid % 9 = {n}")  # noqa: S608
+        _one(conn, f"UPDATE {table} SET {column} = coalesce({column}, '') || ' {OWN}'")  # noqa: S608
+        write_report(conn, tmp_path / "report.html", left_out={})
+        outputs = [(tmp_path / "report.html").read_text("utf-8")]
+        for include in ("all", None):
+            out = tmp_path / f"{include}.zip"
+            try:
+                export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include=include)
+            except InvariantViolation:
+                assert include is None and not out.exists()
+                continue
+            with zipfile.ZipFile(out) as z:
+                outputs.append(z.read(export.REPORT).decode("utf-8"))
+        claims = [c for (c,) in conn.execute("SELECT id FROM claims ORDER BY id")]
+    app = App(path, "Dana Reyes", 8765, model_check=None)
+    answers = [get(app, "/claim", id=c) for c in claims]
+    assert any(r.status == 500 for r in answers)
+    outputs += [r.body.decode("utf-8") for r in answers if r.status == 200]
+    for page in outputs:
+        own = re.sub(r'<span class="(?:q|said)">[^<]*</span>', "", page)
+        assert not said_there.search(html.unescape(re.sub(r"<[^>]*>", "", own)))
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader"])
+def test_the_examiner_activity_names_any_examiner(conn, only_word_refusals, tmp_path, name):
+    path = tmp_path / "case01.db"
+    with sqlite3.connect(path) as copy:
+        conn.backup(copy)
+    app = App(path, name, 8765, model_check=None)
+    for url in ("/", "/claims"):
+        assert get(app, url).status in (200, 303)
+    claim = conn.execute("SELECT min(id) FROM claims").fetchone()[0]
+    assert get(app, "/claim", id=claim).status == 200
+    with sqlite3.connect(path) as case:
+        activity.set_in_report(case, datetime.now(UTC), f"expert:{name}", True)
+        for page in _exports(case, tmp_path)[:2]:  # the scoped bundle leaves the page views out
+            assert f'by <span class="said">{name}</span>, from ' in page
+    assert get(app, "/report").status == 200
+
+
 REASONS = (
     'Fits: the owner "deleted" the thread first, so the sender is the "leader".',  # a record's
     "Fits: PETROV is the leader of the group.",  # a contact's name, with no quotation marks
@@ -420,6 +498,20 @@ def test_a_bundle_with_such_names_renders_the_same_report_again(
     export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include=include)
     (found,) = [f for f in verify_bundle(out) if f.check == "report"]
     assert (found.level, found.detail[:21]) == (PASS, "the report is exactly")
+
+
+def test_a_bundle_whose_report_mabillon_would_not_print_fails_verification(
+    conn, only_word_refusals, tmp_path, monkeypatch
+):
+    out = tmp_path / "b.zip"
+    export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include="all")
+
+    def refuse(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise InvariantViolation("report says 'leader'")
+
+    monkeypatch.setattr("core.report.html.render_report", refuse)
+    (found,) = [f for f in verify_bundle(out) if f.check == "report"]
+    assert found.level == FAIL and "report says 'leader'" in found.detail
 
 
 def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):

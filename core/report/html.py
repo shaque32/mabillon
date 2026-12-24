@@ -1181,12 +1181,17 @@ class _Printed:
     def quoted(self, page: str) -> str:
         return self.names.quote(page) if invariants.FORBIDDEN_WORDS.search(page) else page
 
+    def check(self, page: str) -> None:
+        """Raise on a word of Mabillon's own."""
+        if invariants.FORBIDDEN_WORDS.search(page):
+            invariants.check_report_text(page, records=self._records)
+
     def section(self, st: ClaimState, section: str, instead: str) -> str:
         """One claim's part of the report, or `instead`, which names it as not shown."""
         if not self._whole or not invariants.FORBIDDEN_WORDS.search(section):
             return section
         try:  # as it stands: no name has its quotation marks yet
-            invariants.check_report_text(section, records=self._records)
+            self.check(section)
         except invariants.InvariantViolation as err:
             self.left_out.setdefault(st.name, str(err))
             return instead
@@ -1567,11 +1572,17 @@ def render_report(
     scope: BundleScope | None = None,
     header: Header | None = None,
     left_out: dict[str, str] | None = None,
+    whole_case: sqlite3.Connection | None = None,
 ) -> str:
     """timeline: the case's timeline settings (core/timeline/settings.py); defaults if None.
     scope: set when rendering a scoped reproducibility bundle's rows (core/bundle/export.py).
     header: the case, examiner and time, for a report made on the screen.
-    left_out: takes each claim that could not be shown, by name, and why (`left_out_line`)."""
+    left_out: takes each claim that could not be shown, by name, and why (`left_out_line`).
+    whole_case: for a scoped bundle, whose own rows cannot tell whose words the report holds.
+    Without it that report's words are not checked: verify-bundle renders the report again from the
+    bundle alone, to compare it with the one the export checked.
+
+    Raises InvariantViolation when a part outside the claims says a word Mabillon never prints."""
     srcs = sources(conn)
     run = pipeline.view_run(conn)
     govdocs = [r[0] for r in conn.execute("SELECT title FROM govdocs ORDER BY id")]
@@ -1808,7 +1819,12 @@ def render_report(
         )
         if left_out is not None:
             left_out |= printed.left_out
-    return printed.quoted("".join(parts))
+    page = "".join(parts)
+    if whole_case is not None:  # as it stands: no name has its quotation marks yet
+        invariants.check_report_text(page, whole_case)
+    elif scope is None:
+        printed.check(page)
+    return printed.quoted(page)
 
 
 def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None) -> str:
@@ -1841,7 +1857,7 @@ def activity_section(conn: sqlite3.Connection, scope: BundleScope | None = None)
         return "".join(out)
     out.append(
         f"<p>{total['views']} page views in {total['sessions']} screen session"
-        f"{'s' if total['sessions'] != 1 else ''} by {e(', '.join(total['examiners']))}, from "
+        f"{'s' if total['sessions'] != 1 else ''} by {said(', '.join(total['examiners']))}, from "
         f"{e(total['first_at'])} to {e(total['last_at'])}, recorded in the audit log above. "
         "Time on page runs from opening a page to the next page opened on the same screen; the "
         "screen runs no scripts, so it does not show what was read. Stretches over "

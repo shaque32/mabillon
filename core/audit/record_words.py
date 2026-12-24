@@ -292,7 +292,8 @@ class RecordWords:
         return "".join(out)
 
     def stands(self, text: str, start: int, stop: int) -> bool:
-        """Whether each of the words in this part of the text is a record's own as it stands there,
+        """`text`: one piece of Mabillon's own as the check reads it, unescaped. Whether each of the
+        words in this part of it is a record's own as it stands there,
         with no quotation marks: only such a name may be given them (core/report/own_names.py), so
         the marks never turn Mabillon's word into a record's."""
         if _spaced(text) in self._alone:

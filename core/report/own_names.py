@@ -23,7 +23,13 @@ import re
 import sqlite3
 from collections.abc import Iterable
 
-from core.audit.invariants import FORBIDDEN_WORDS, WORDS
+from core.audit.invariants import (
+    EXPERT_SPAN,
+    FORBIDDEN_WORDS,
+    QUOTED_SPAN,
+    WITHHELD_WORD,
+    WORDS,
+)
 from core.audit.record_words import NAME_FIELDS, TEXT_FIELDS, RecordWords, ordinary
 
 _NAMES = (
@@ -46,6 +52,7 @@ _SAID = re.compile(r"<span class=['\"]said['\"]>")  # what a person typed: as th
 _CALL = re.compile(
     r"\A(?:incoming|outgoing|missed|unknown)(?: \S+){0,3}? call from \S.* to \S", re.I | re.S
 )
+_LEFT_OUT = (QUOTED_SPAN, EXPERT_SPAN, WITHHELD_WORD)  # what the word check does not read
 _TAG_NAME = re.compile(r"</?([a-zA-Z0-9]+)")
 _LEAVE = frozenset({"blockquote", "textarea", "script", "style"})  # as they are
 _CLOSE = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
@@ -70,6 +77,33 @@ def _held(conn: sqlite3.Connection, select: str, table: str, column: str) -> lis
 def _folded(text: str) -> str:
     """With each run of spaces and line breaks as one space, as a page may print a quote."""
     return " ".join(text.split())
+
+
+def _own_text(parts: list[str]) -> dict[int, tuple[str, int]]:
+    """For each text between tags that is Mabillon's own: the text the word check reads there and
+    where this one starts in it. The check leaves out a cited or typed span whole, tags and all, so
+    the texts on both sides of it are one."""
+    out: dict[int, tuple[str, int]] = {}
+    here: list[tuple[int, str]] = []
+
+    def close() -> None:
+        text, at = "".join(t for _, t in here), 0
+        for index, piece in here:
+            out[index] = (text, at)
+            at += len(piece)
+        here.clear()
+
+    at = 0
+    while at < len(parts):  # texts at the even places, tags at the odd ones
+        if at % 2 == 0:
+            here.append((at, html.unescape(parts[at])))
+        elif any(p.fullmatch("".join(parts[at : at + 3])) for p in _LEFT_OUT):
+            at += 2
+        else:
+            close()
+        at += 1
+    close()
+    return out
 
 
 def _only_the_word(name: str) -> bool:
@@ -137,9 +171,12 @@ class OwnNames:
         self._own = _any_of(names | {v for v in plain if ordinary(v) and not _only_the_word(v)})
         self._called = _any_of(names)
 
-    def _marked(self, text: str, names: re.Pattern[str] | None, cited: bool = False) -> str:
-        """Each whole name in the text, outside quotation marks. In Mabillon's own text (not
-        `cited`) only where the word check takes it for the record's as it stands."""
+    def _marked(
+        self, text: str, names: re.Pattern[str] | None, own: tuple[str, int] | None = None
+    ) -> str:
+        """Each whole name in the text, outside quotation marks. In Mabillon's own text (`own`: the
+        text the word check reads there, and where this one starts in it) only where the check
+        takes the name for the record's as it stands."""
         if names is None or not FORBIDDEN_WORDS.search(text):
             return text
         plain = html.unescape(text)
@@ -148,7 +185,7 @@ class OwnNames:
         def mark(m: re.Match[str]) -> str:
             if any(a <= m.start() and m.end() <= b for a, b in quoted):
                 return m[0]
-            if not cited and not self._records.stands(plain, m.start(), m.end()):
+            if own and not self._records.stands(own[0], own[1] + m.start(), own[1] + m.end()):
                 return m[0]
             return f"\u201c{m[0]}\u201d"
 
@@ -164,7 +201,7 @@ class OwnNames:
         if (plain in self._parties or _CALL.match(plain)) and not any(
             _folded(plain) in t for t in self._texts
         ):
-            return self._marked(text, self._called, cited=True)
+            return self._marked(text, self._called)
         return text
 
     def quote(self, page: str) -> str:
@@ -174,7 +211,9 @@ class OwnNames:
         out: list[str] = []
         leave = 0
         before, span = "", None
-        for part in _TOKEN.split(page):
+        parts = _TOKEN.split(page)
+        own = _own_text(parts)
+        for at, part in enumerate(parts):
             if part.startswith("<"):
                 tag = _TAG_NAME.match(part)
                 if tag and tag[1].lower() in _LEAVE:
@@ -186,7 +225,9 @@ class OwnNames:
                 shown = part
                 if not leave and span is not _SAID:
                     shown = (
-                        self._in_citation(part, before) if span else self._marked(part, self._own)
+                        self._in_citation(part, before)
+                        if span
+                        else self._marked(part, self._own, own.get(at, (html.unescape(part), 0)))
                     )
                 before = part
                 part = shown

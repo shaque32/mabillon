@@ -19,7 +19,8 @@
     Mabillon writes for a cited call, and for any stored value of ordinary words. The words of a
     message are never changed. The marks go only where the check already takes the words for the
     record's (beside an app or a number, or another place where a page prints a name), so they
-    never let a word through: with a contact named "the leader", a line of Mabillon's that says
+    never let a word through, and every page, the whole report and a bundle's report are checked
+    before any marks are added: with a contact named "the leader", a line of Mabillon's that says
     "he is the leader of it" is still refused.
   - The AI reviewer's reason is a model's text, so it is checked by itself, as a stance rationale
     is. One that uses such a word is not shown, also when a record holds the word or the model put
@@ -35,17 +36,19 @@
   Planted between two of Mabillon's own words in every stored check line, search line and link note,
   while every one of those fields holds the word too: all refused. With every named account of case01
   called "Deleted Account", no claim page and no part of the report prints it bare outside a
-  contact's own line. The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06,
-  two seeds each): no claim left out, no page refused. `make eval` is unchanged.
+  contact's own line. A line of Mabillon's that says the four words, planted in every check and
+  every assumption of case01 while records hold the same words, reaches no report, page or bundle.
+  The overseer's probe (22 awkward names and 12 texts on case01, case04 and case06, two seeds each): no claim left out, no page refused. `make eval` is unchanged.
 - Open: a word of Mabillon's own inside quotation marks counts as the record's if a record holds those
-  quoted words. A contact's own line ("name: number") prints the name as the record's text has it. One message that holds
-  the words of such a name (a chat app's own notice is enough) turns the marks off wherever a cited
-  span is only the name, since that may be a quote; a call's line keeps them. A bundle that leaves
-  records out is still refused as a whole, not claim by claim. A file name that is only the word and
-  an ending ("deleted.zip") counts as a name.
+  quoted words. A contact's own line ("name: number") prints the name as the record's text has it.
+  One message that holds the words of such a name (a chat app's own notice is enough) turns the marks
+  off wherever a cited span is only the name, since that may be a quote; a call's line keeps them. A
+  bundle that leaves records out is still refused as a whole, not claim by claim. A file name that is
+  only the word and an ending ("deleted.zip") counts as a name.
 - Affects: capabilities (the report, the claim pages and the bundles open for cases they refused). No
   verdict, check, quote or time changes. A page that opened before changes only where it prints such
-  a name, and the activity page marks the examiners' names as typed by a person.
+  a name, and the activity page and the report's activity part mark the examiners' names as typed by a
+  person.
 - Status doc: pending: in the report's description, add "a record's or a person's own words never
   block the report; if one of Mabillon's own lines ever held a word it never prints, that claim is
   named as not shown and the rest is written (report 0.46.0)."

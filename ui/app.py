@@ -755,7 +755,10 @@ class App:
                 return self._redirect("/cases")
             made = self.clock()
             header = ReportHeader(case.name, self.expert, made)
-            body = render_report(conn, timeline=self._timeline(), header=header)
+            try:
+                body = render_report(conn, timeline=self._timeline(), header=header)
+            except InvariantViolation as err:
+                return self._plain(500, f"page withheld: {err}")
             download = req.query.get("download") == "1" or p == "/report.html"
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
