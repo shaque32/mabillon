@@ -1,10 +1,10 @@
-## 2026-12-22: The citation tracer accounts for every word of a page and fails on what it cannot read (0.5.0) (#376)
+## 2026-12-22: The citation tracer accounts for every word of the pages it reads and fails on what it cannot read (0.5.0) (#376)
 - Changed: since the redesign (#346, #350) the tracer (`eval/fidelity/trace_citations.py`) read no
   message bubble on a claim page and still reported "0 wrong". Version 0.4.0 taught it the new
   cards, the check sentences (`check_statements.py`) and the counts (`check_counts.py`,
   `check_totals.py`), and another session's own planted errors then got past it (258 of 780): it
   only checked what it looked for. So 0.5.0 turns that round. Every visible text of every page
-  must be a field of the record it belongs to (compared as a whole row, with its side, direction
+  it reads must be a field of the record it belongs to (compared as a whole row, with its side, direction
   and order), a fixed sentence of Mabillon's with each slot checked, words of the document, or a
   model's or examiner's stored words. Text that is none of these is "unread text" and fails the
   run; so do "wrong text", "missing text" (a sentence, row, block or whole page that should be
@@ -13,7 +13,7 @@
   against its original row, not only the cited ones, with its direction and its parties' names. A
   UFDR is read as a stream: 1.9 GB of memory for Android 13, not 6.9. The planter
   (`plant_faults.py`, and `plant_words.py`, new, which knows nothing of how a page is built) has 50
-  kinds of fault on every kind of page and fails when a kind has nowhere to be planted.
+  kinds of fault on every kind of page it reads and fails when a kind has nowhere to be planted.
 - Where: PR #376
 - Verified: free replays of the three public development cases (v5's two phones, Android 13, iOS
   15; $0, cloud container). On main 906655e3, 2026-12-24: 0 mismatches of any kind on the 1,463
@@ -30,13 +30,13 @@
   shown. What a changed word can still get past is a form's label shown several times on a page,
   and no claim about a record. On main d3821161 the wrong facts were 41 false check sentences on
   11 claims, one name in lower case and two wrong counts, which #370 and #372 fixed.
-- Open: a reworded page sentence now fails the run until the tracer is taught it, which is meant;
-  it already reads the Claims headline of #373. The reader knows the pages of LEAPP and UFDR cases
-  with no review decision. On other pages (Excel reports, a case after a review) it reports unread
-  text, which fails the run and is not a wrong fact. The length of the audit log is checked as a
-  range and for agreement within a page, since the log grows as pages are opened. "About 17
-  minutes before" inside a model's rationale is the model's own and is only compared with the
-  stored rationale.
+- Open: the Set up, Exhibits, Audit log, Activity and Help pages are not traced. A reworded page
+  sentence now fails the run until the tracer is taught it, which is meant; it already reads the
+  Claims headline of #373. The reader knows the pages of LEAPP and UFDR cases with no review
+  decision. On other pages (Excel reports, a case after a review) it reports unread text, which
+  fails the run and is not a wrong fact. The length of the audit log is checked as a range and for
+  agreement within a page, since the log grows as pages are opened. "About 17 minutes before"
+  inside a model's rationale is the model's own and is only compared with the stored rationale.
 - Affects: none (evaluation only)
 - Status doc: pending: in the header's "Verified on" list and in the version list, "citation tracer
   0.3.0" becomes "citation tracer 0.5.0", with this PR's number added after #331.
