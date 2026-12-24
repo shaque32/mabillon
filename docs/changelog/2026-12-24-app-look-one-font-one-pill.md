@@ -16,7 +16,7 @@
   (the step list now says "Steps: N of 5 done" to a screen reader), the sparkle icon on
   "Assumptions proposed by agent", and the number on an Already decided card that holds one
   decision. No word on any screen changed, and nothing under `core/` or in the report.
-- Where: PR #373
+- Where: main (#373, merged 2026-12-24)
 - Verified: tests/test_design_system.py (tokens updated; new test that only the wordmark is in
   the serif), the app page tests touched, ruff. Every main page of the scripted demo on
   synthetic case01 looked at in Chromium at 1440 and 390 px; the five screens of the approved
