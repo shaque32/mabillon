@@ -790,7 +790,7 @@ counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.m
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
 Open on 2026-12-24:
 #336 (LEAPP zone sources), #376 (citation tracer 0.5.0, eval only); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3); Dependabot #242. None
+#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3), #377 (records nearest an untested claim); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
