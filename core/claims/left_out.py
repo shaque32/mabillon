@@ -3,8 +3,9 @@
 The re-test of 2026-12-24 lost true claims to this package's own checks, and the app said only how
 many proposals were dropped. This module says where: each paragraph where a proposal was dropped,
 each sentence no proposed claim came from (which also covers what the model itself missed), and
-each paragraph the model never read. It also names the words in capitals that a proposed claim
-writes and its paragraph does not.
+each paragraph the model never read. It also gathers why a proposed claim waits for the expert on
+its own (`why_alone`): words in capitals its paragraph does not write, a limit of its paragraph it
+leaves out (core/claims/limits.py), or no way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
 model's answers (model_calls) and the drops in its audit-log entry (core/claims/propose.py). A
@@ -22,9 +23,9 @@ import sqlite3
 from dataclasses import dataclass
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
-from core.claims import extract, guard
+from core.claims import extract, guard, limits
 from core.claims.propose import PROPOSE_ACTION, has_claims, load_paragraphs
-from core.contracts import ClaimType
+from core.contracts import ClaimType, canonical_json
 from core.ingest.govdoc import whole_text
 from core.timeline.stated import sentences
 
@@ -75,14 +76,79 @@ def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> l
     return extract.names_not_in(text, paragraph) if paragraph is not None else []
 
 
+@dataclass(frozen=True)
+class Alone:
+    """Why "Accept all" leaves a proposed claim for the expert to decide on its own. False when
+    it does not."""
+
+    unclear: bool = False  # it does not say which record it means (core/claims/guard.py)
+    points: tuple[str, ...] = ()  # its words that point to something it does not hold
+    limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
+    names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
+
+    def __bool__(self) -> bool:
+        return self.unclear or bool(self.limits or self.names)
+
+
+def why_alone(
+    conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
+) -> Alone:
+    """The reasons one proposed claim waits, read from its words and its whole paragraph."""
+    paragraph = whole_text(conn, paragraph_id)
+    found: list[limits.Limit] = []
+    kind = claim_type  # the model's own type when code changed it: the safe type asks for less
+    if paragraph is not None:
+        span, model_type = _proposed_as(conn, paragraph_id, paragraph, text)
+        kind = model_type or claim_type
+        found = limits.lost_limits(text, paragraph, kind, span)
+    return Alone(
+        unclear=guard.waits(text, kind),
+        points=tuple(guard.points_elsewhere(text)),
+        limits=tuple(found),
+        names=tuple(unwritten_names(conn, paragraph_id, text)),
+    )
+
+
 def waits_alone(
     conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
 ) -> bool:
-    """True for a proposed claim "Accept all" leaves for the expert to decide on its own: it names
-    no record (core/claims/guard.py), or it writes a word in capitals its paragraph does not."""
-    return guard.names_no_record(text, claim_type) or bool(
-        unwritten_names(conn, paragraph_id, text)
-    )
+    """True for a proposed claim "Accept all" leaves for the expert to decide on its own."""
+    return bool(why_alone(conn, paragraph_id, text, claim_type))
+
+
+def _proposed_as(
+    conn: sqlite3.Connection, paragraph_id: str, paragraph: str, text: str
+) -> tuple[str, str | None]:
+    """The paragraph's words the model said a claim came from, and the type it gave it, from its
+    latest answer for the paragraph; nothing when the claim is not in it."""
+    row = conn.execute(
+        "SELECT c.raw_output FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
+        " WHERE r.purpose = 'claims' AND c.subject_json = ? ORDER BY c.rowid DESC LIMIT 1",
+        (canonical_json([paragraph_id]),),
+    ).fetchone()
+    if row is None:
+        return "", None
+    try:
+        items = extract._validate_list(parse_json_object(row[0]))
+    except BadModelOutput:
+        return "", None
+    for item in items:
+        if extract.settle_quote_ends(str(item.get("text", "")).strip(), paragraph) == text:
+            kind = item.get("claim_type")
+            return str(item.get("span", "")), kind if kind in set(ClaimType) else None
+    return "", None
+
+
+def retyped(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Each claim whose type code changed when it was proposed: the model's type, and the
+    claim's words that no phone record settles (core/claims/safe_type.py)."""
+    return {
+        r["claim_id"]: (r["from"], r["words"])
+        for (payload,) in conn.execute(
+            "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
+        )
+        for r in json.loads(payload).get("retyped", ())
+    }
 
 
 def _why(reason: str, whole: bool) -> str:

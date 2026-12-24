@@ -83,8 +83,20 @@ unencrypted-backup warning stay on the closed rows.
    of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
-   up or down: the audit runs them in that order. A proposal that writes a name its paragraph
-   does not is marked with the name, and "Accept all" leaves it to be decided on its own. "Not
+   up or down: the audit runs them in that order. "Accept all" leaves three kinds of proposal
+   to be decided one by one, each with its paragraph open and a line saying why:
+   - it does not say on its own which message, call or other record it means: it points to
+     something it does not hold ("the message described in paragraph 4", "later that night"), or
+     it gives no quote, file name, or date with a time, number or account;
+   - it leaves out a limit its paragraph gives ("about", "at least", "only", "not", "none of",
+     "during the review period"), or says "not" where its paragraph never does;
+   - it writes a name its paragraph does not.
+
+   These marks are reading aids, not findings: the claim may be right, and a claim with no mark
+   can still be wrong. When a claim typed as a communication, timing or count rests on something
+   the phone's records cannot settle ("before the raid", "at the shop", who a person is), code
+   lists it under a type that the records alone can never support, and the row names the model's
+   type and the words behind the change. The claim's own words are never changed. "Not
    covered", folded under the claims, names each paragraph where the checks left a proposal out,
    each paragraph that was not read, and each sentence no proposed claim came from. The audit
    cannot start while a proposal is undecided. After a finished audit with nothing left to decide, the claims table folds under
