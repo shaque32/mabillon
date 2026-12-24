@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import sys
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +41,9 @@ FONT, SIZE, LEADING = "Helvetica", 10.0, 13.0
 UNICODE_FONT, UNICODE_FONT_FILE = "DejaVuSans", Path(__file__).with_name("fonts") / "DejaVuSans.ttf"
 WRAP = 92  # characters per line at 10pt Helvetica inside the margins
 PARA_GAP = 8.0
+
+Wrap = Callable[[str, int], list[str]]
+Draw = Callable[[canvas.Canvas, list[tuple[float, float, str]]], None]
 
 HEADER = "SYNTHETIC TEST DOCUMENT - Case No. 26-CR-0417-SYN - NOT A REAL CASE"
 
@@ -186,11 +190,11 @@ SCANNED: tuple[Para, ...] = (
 )
 
 
-def _lines(p: Para) -> list[tuple[float, str]]:
+def _lines(p: Para, wrap: Wrap = textwrap.wrap) -> list[tuple[float, str]]:
     """(x, text) for each printed line of a paragraph."""
     if p.number is not None:
         label = f"{p.number}."
-        wrapped = textwrap.wrap(p.text, WRAP - 6)
+        wrapped = wrap(p.text, WRAP - 6)
         return [(LEFT, f"{label}  {wrapped[0]}")] + [(LEFT + 24, w) for w in wrapped[1:]]
     return [(LEFT, w) for w in textwrap.wrap(p.text, WRAP)]
 
@@ -250,6 +254,7 @@ def _layout(
     split_para: int | None = None,
     split_after_lines: int = 3,
     keep_together: bool = False,
+    wrap: Wrap = textwrap.wrap,
 ) -> list[list[tuple[float, float, str]]]:
     """Place lines on pages. Returns, per page, (x, baseline_y, text).
 
@@ -258,11 +263,12 @@ def _layout(
     split_after_lines of its lines.
     keep_together: a paragraph that would run off the page starts the next one instead (one
     longer than a page still splits).
+    wrap: breaks a numbered paragraph's text into lines of at most so many characters.
     """
     pages: list[list[tuple[float, float, str]]] = [[]]
     y = TOP
     for i, p in enumerate(paras):
-        lines = _indented_lines(p) if indent_style else _lines(p)
+        lines = _indented_lines(p) if indent_style else _lines(p, wrap)
         too_long = keep_together and y > TOP and y + (len(lines) - 1) * LEADING > BOTTOM
         if (i == page_break_before or too_long) and pages[-1]:
             pages.append([])
@@ -278,11 +284,13 @@ def _layout(
     return pages
 
 
-def _write(pages: list[list[tuple[float, float, str]]], path: Path, title: str) -> None:
+def _write(
+    pages: list[list[tuple[float, float, str]]], path: Path, title: str, draw: Draw = _draw_lines
+) -> None:
     c = _canvas(str(path), title, "baker synthetic")
     for n, lines in enumerate(pages, start=1):
         _furniture(c, n, len(pages))
-        _draw_lines(c, lines)
+        draw(c, lines)
         c.showPage()
     c.save()
 
