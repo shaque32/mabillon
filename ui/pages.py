@@ -18,10 +18,12 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 from urllib.parse import quote as urlquote
 
 from core import pipeline
 from core.audit import challenge, testability
+from core.audit.assumption_filler import NATIVE_CALL_APP
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
 from core.contracts import (
@@ -42,7 +44,7 @@ from core.enrich.records import KIND_BY_PREFIX
 from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
-from core.report import why
+from core.report import records_shown, why
 from core.report.fmt import e, q
 from core.report.html import (
     COVERAGE,
@@ -2714,6 +2716,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     elif st.unlabeled:
         ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
     if st.untested:
+        ev.append(_near_records(conn, st))
         ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
             ev.append(
@@ -2958,6 +2961,112 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
                 for o in same
             )
             + ". Their records may answer this one.</p>"
+        )
+    return "".join(out)
+
+
+def _near_records(conn: sqlite3.Connection, st: ClaimState) -> str:
+    """For an untested claim: the records closest to what the claim names, what was looked for,
+    and every word of the claim that was not used (core/report/records_shown.py). Display only:
+    worked out on each view, stored nowhere, and no part of any check or verdict."""
+    near = records_shown.find(conn, st.claim)
+    if near is None:
+        return ""
+
+    def app_of(app: str) -> str:
+        return q(app) if app != NATIVE_CALL_APP else "an app the file does not name"
+
+    sources = screen_records.Sources(conn)
+    rows = screen_records.record_rows(conn, near.record_ids, strip=True, sources=sources)
+    # one app is said once above the table only when every row is a message from it: over a call
+    # or a contact it would say where that came from, and the row's own text does
+    one_app = len({r.app for r in rows}) == 1
+    files = records_shown.file_names(conn, [r.record_id for r in rows])
+    blank = q("")
+
+    def seen(r: screen_records.Row) -> screen_records.Row:
+        """A row that says its app where the rows differ, and what a message with no words is."""
+        named = "".join(
+            f"<br><span class='muted'>file</span> {q(n)}" for n in files.get(r.record_id, ())
+        )
+        if r.what == blank:
+            what = named.removeprefix("<br>") or "<span class='muted'>no text in the file</span>"
+        else:
+            what = r.what + named
+        app = "" if one_app or not r.app else f"<br><span class='muted'>on {app_of(r.app)}</span>"
+        return replace(r, who=r.who + app, what=what)
+
+    rows = [seen(r) for r in rows]
+    looked = "".join(
+        f"<p><b>{e(what)}</b> <span>{'; '.join(q(x) for x in words)}</span></p>"
+        for what, words in near.looked_for
+    )
+    unread = "; ".join(q(w) for w in near.not_used)
+    held = ", ".join(q(sources.get(s)[0]) for s in near.source_ids)
+    where = f"messages, calls and saved contacts in {held}"
+    out = ["<h3>Records near this claim</h3>"]
+    if rows:
+        out.append(
+            "<p>Mabillon has not tested this claim. A separate, looser search found these records, "
+            "the closest to what the claim names. They decide nothing by themselves, and the "
+            "search does not check who sent or called whom. Read them against the claim.</p>"
+        )
+    if looked:
+        out.append(f"<p>What it looked for:</p><div class='near'>{looked}</div>")
+    if unread:
+        out.append(f"<p><b>Words in the claim this search did not use:</b> {unread}</p>")
+    if near.quotes_missed:
+        words = "; ".join(q(x) for x in near.quotes_missed)
+        out.append(
+            f"<p><b>Quoted words not found word for word in the messages searched:</b> {words}<br>"
+            "That does not mean they were never sent.</p>"
+        )
+    if rows:
+        same = screen_records.shared(rows, sources)
+        said = " ".join(
+            x
+            for x in (
+                f"From {same.words}." if same.words else "",
+                f"App: {app_of(same.app)}." if same.app and one_app else "",
+                f"Tier: {e(same.tier.value)}." if same.tier else "",
+                screen_records.note(rows, sources),
+            )
+            if x
+        )
+        out.append(f"<p class='muted'>{said}</p>")
+        out.append(
+            screen_records.table(
+                rows,
+                sources,
+                href=lambda r: (
+                    link("/selection/context", id=r.record_id)
+                    if r.record_id.startswith("msg:")
+                    else None
+                ),
+                same=same,
+                href_title="Open in its conversation",
+            )
+        )
+        out += [
+            f"<p>A record above is with {q(name)} ({q(ident)}), an account not tied to "
+            f"{q(written)} in this case. It may be someone else.</p>"
+            for written, name, ident in near.namesakes
+        ]
+        copies = " Second stored copies of a message are left out." if near.copies else ""
+        out.append(
+            f"<p class='muted'>Searched {where}. At most {records_shown.SHOWN} records are shown, "
+            f"and others may bear on the claim.{copies}</p>"
+        )
+    elif near.searched:
+        out.append(
+            f"<p>Searched {where}, and found nothing close enough to show. This does not mean it "
+            "did not happen: the search is a loose one, and a file holds only what was "
+            "extracted.</p>"
+        )
+    else:
+        out.append(
+            "<p>The claim gives no person with an account, number, time or quoted words that "
+            "could pick out a record, so no record is shown.</p>"
         )
     return "".join(out)
 
