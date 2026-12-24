@@ -133,9 +133,12 @@ def test_a_word_the_page_parts_at_a_line_end_is_still_the_documents_word():
     assert not quotes_in('REYES wrote "feits to".', para)  # never part of a word
     assert not quotes_in('REYES wrote "bring the known counterfeits".', para)
     assert not quotes_in('REYES wrote "to 5550142".', para)  # digits are never run together
-    assert settle_quote_ends('REYES wrote "the well-known counterfeits."', para) == (
-        'REYES wrote "the well-known counterfeits".'
+    whole = "the well-known counterfeits to 555-0142"
+    assert settle_quote_ends(f'REYES wrote "{whole}," then called.', para) == (
+        f'REYES wrote "{whole}", then called.'
     )
+    cut = 'REYES wrote "the well-known counterfeits."'  # the message goes on
+    assert settle_quote_ends(cut, para) == cut
     # reader versions up to govdoc-pdf/5 stored that hyphen as a control character
     assert span_in("refers to counterfeit", "refers to counter\x02\nfeit oxycodone")
     # a hyphen inside a line, and a dash that closes a line, part nothing
@@ -575,6 +578,11 @@ def test_a_closing_stop_or_comma_moves_outside_the_quote(said, stored):
         'PETROV wrote "not at home."',
         'PETROV wrote "it\'s 1."',  # cut from 1,000
         'PETROV wrote "not home rn.."',
+        'PETROV wrote "not home."',  # the document's quote goes on
+        'PETROV wrote "are you."',
+        'PETROV wrote "not."',
+        "PETROV wrote 'pay me by.'",
+        'PETROV wrote "it\'s 1,000,"',  # and past a mark of its own
     ],
 )
 def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
@@ -582,6 +590,14 @@ def test_any_other_mismatch_in_a_quote_still_drops_the_claim(said):
     assert ex.extract([QUOTED]) == []
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
     assert settle_quote_ends(said, QUOTED.text) == said
+
+
+@pytest.mark.parametrize("words", ["I did not take it", "I did, not that it matters"])
+def test_a_quote_cut_short_never_loses_the_documents_not(words):
+    para = NAMED.model_copy(update={"text": f'7. PETROV wrote "{words}" to REYES.'})
+    ex, _ = extractor(_claims('PETROV wrote "I did."', span="PETROV wrote"))
+    assert ex.extract([para]) == []
+    assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
 
 
 def test_a_quote_the_document_ends_the_same_way_is_left_alone():

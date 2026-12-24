@@ -16,7 +16,7 @@
   Set up says what changed and why, and one button sets the model's type back: logged as
   `claim.type` under the expert's name, only for a claim code retyped, once, refused while an audit
   runs; after an audit the case asks for a new one. `verify-bundle` accepts that logged change and
-  no other, and the report says "The claim type changed after this audit" (report 0.45.3). (2)
+  no other, and the report says "The claim type changed after this audit" (report 0.51.0). (2)
   `core/claims/limits.py`: a proposed claim that drops a limit of the sentence it came from (about,
   at least, only, not, none of, according to, the period or app of an absence), or adds a "not",
   "only", "at least", "exactly" or "at most" that its paragraph does not have, is marked on Set up
@@ -67,8 +67,8 @@
   missing words change it without one of the listed words. The share of vague proposals itself is
   unchanged; that is the prompt's job.
 - Affects: capabilities
-- Status doc: pending: in "Report version", change "0.45.2 on main" to "0.45.3 on main" and add
-  "0.45.3 a claim whose type the examiner set back after the audit says so"; in "Other versions
+- Status doc: pending: in "Report version", change the number on main to "0.51.0 on main" and add
+  "0.51.0 a claim whose type the examiner set back after the audit says so"; in "Other versions
   (main)", change "claim proposal guard 1.1.0
   (`core/claims/guard.py`, #301)" to "claim proposal guard 1.2.0 (`core/claims/guard.py`), claim
   type rules 1.2.0 (`core/claims/safe_type.py`)"; in the "4. Claims" row, replace the sentence

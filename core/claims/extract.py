@@ -178,9 +178,24 @@ def _quote_ends(q: str, para: str) -> list[int]:
     ]
 
 
-# what may follow a quote's last word in the paragraph when only the claim's own closing full stop
-# or comma differs: never "?" or "!" and never a run of stops, which are the writer's own marks
-_PLAIN_END = re.compile(r"(?![^\s]*(?:[?!…]|\.\.))")
+# Only the claim's own closing full stop or comma differs when the document's quote ends where the
+# claim's does: at a closing quote mark or the paragraph's end, after one plain mark at most. Never
+# "?", "!" or a run of stops, which are the writer's own marks, and never more words: "I did." cut
+# from "I did not take it" says the opposite (Claude duet review on #379).
+_CLOSED = re.compile(r"[.,;:]?(?:([\"“”«»])|(')(?!\w)|$)")
+# a single quote mark still open: an apostrophe closes nothing ("the boys' car")
+_OPEN_SINGLE = re.compile(r"(?<!\w)'(?:[^']|(?<=\w)'(?=\w))*$")
+# outside the document's own quote marks the claim quotes its prose: one plain mark ends the words
+_PROSE_END = re.compile(r"[.,;:](?![.\w])")
+
+
+def _ends_there(para: str, end: int) -> bool:
+    """True if the document's own words end at this place in the (plain) paragraph."""
+    closed = _CLOSED.match(para, end)
+    if closed and (not closed.group(2) or _OPEN_SINGLE.search(para[:end])):
+        return True
+    quoted = len(re.findall(r"[\"“”«»]", para[:end])) % 2 or _OPEN_SINGLE.search(para[:end])
+    return not quoted and bool(_PROSE_END.match(para, end))
 
 
 def settle_quote_ends(text: str, paragraph: str) -> str:
@@ -199,7 +214,7 @@ def settle_quote_ends(text: str, paragraph: str) -> str:
             return whole
         if _quoted_ends(words, paragraph):
             return whole
-        if not any(_PLAIN_END.match(para, end) for end in _quoted_ends(core, paragraph)):
+        if not any(_ends_there(para, end) for end in _quoted_ends(core, paragraph)):
             return whole
         after = m.string[m.end() :]
         if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):
@@ -248,7 +263,7 @@ _CLOCK_WORD = re.compile(r"\d*[AP]M")  # "9PM" is a time (core/claims/written.py
 # an account or user name written without "@": "the account zorbax". The word after it is checked
 # like a name, unless the claim goes on with a word of its own ("the account that", "belongs")
 _ACCOUNT_NAMED = re.compile(
-    r"\b(?:account|username|user name|handle|screen name|display name|nickname|alias)"
+    r"\b(?:account|username|user name|user|handle|screen name|display name|nickname|alias)"
     r"(?: (?:named|called|name|is|was))? ([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)"
 )
 _OPENS = re.compile(r"(?:^|[.!?:;]\s+)$")

@@ -740,6 +740,34 @@ def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inpu
     assert row.fetchone() == ("accepted", vague, "timing")
 
 
+def test_accept_all_leaves_a_quote_cut_before_its_not_for_one_by_one(app, inputs):
+    """ "I did" from "I did not take it" is the document's words and says the opposite of the
+    message (Claude duet review of #379): the claim waits for the examiner."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    pid, run = conn.execute(
+        "SELECT paragraph_id, model_run_id FROM claims WHERE status = 'proposed' LIMIT 1"
+    ).fetchone()
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ? WHERE id = ?",
+            (' PETROV wrote "I did not take it" to REYES.', pid),
+        )
+        for cid, quote in (("claim:cut", "I did"), ("claim:whole", "I did not take it")):
+            conn.execute(
+                "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
+                " VALUES (?, ?, ?, 'communication', 'proposed', ?)",
+                (cid, pid, f'PETROV wrote "{quote}" to REYES.', run),
+            )
+    proposed = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    post(app, "/claims/accept_all", claims=",".join(proposed), next="/setup")
+    assert "1 left for you to decide one by one: claim:cut" in flash(app)
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:cut"]
+
+
 def test_claims_table_shows_each_proposed_claims_paragraph_open_when_held(app, inputs):
     """Claim extraction check X6: a claim right for its own words can be narrower than its
     paragraph, so the Claims table folds the paragraph as printed under each proposed claim,
