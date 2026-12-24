@@ -9,7 +9,7 @@ it from Mabillon's own words, and the word check (core/audit/record_words.py) wo
 
 No other name changes, and nothing inside a quoted message does: when a message, a translation, a
 claim or the document holds a name's words, a cited span that is just those words may be a quote, so
-it is printed as it is."""
+it is printed as it is. A call's line is marked unless such a text holds that whole line."""
 
 from __future__ import annotations
 
@@ -98,7 +98,8 @@ class OwnNames:
         plain = {n for n in typed if FORBIDDEN_WORDS.search(n)}
         names: set[str] = set()
         self._parties: set[str] = set()  # "number (name)", as a page prints a party
-        self._cited: set[str] = set()
+        self._texts: list[str] = []  # what may be quoted, where it holds one of the words
+        self._cited: set[str] = set()  # the names no such text holds
         if conn is not None:
             names = {v for t, c in _NAMES for (v,) in _held(conn, c, t, c)}
             plain |= {v for t, c in NAME_FIELDS for (v,) in _held(conn, c, t, c)}
@@ -106,14 +107,15 @@ class OwnNames:
             for table, number, name in _NUMBERED:
                 rows = _held(conn, f"{number}, {name}", table, name)
                 self._parties |= {f"{ident} ({shown})" for ident, shown in rows}
-            texts = [v for t, c in TEXT_FIELDS for (v,) in _held(conn, c, t, c)] if names else []
+            if names:
+                self._texts = [v for t, c in TEXT_FIELDS for (v,) in _held(conn, c, t, c)]
             self._cited = {
                 n
                 for n in names
-                if not any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", t) for t in texts)
+                if not any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", t) for t in self._texts)
             }
         self._own = _any_of(names | {v for v in plain if ordinary(v) and not _only_the_word(v)})
-        self._called = _any_of(self._cited)
+        self._called = _any_of(names)
 
     @staticmethod
     def _marked(text: str, names: re.Pattern[str] | None) -> str:
@@ -140,7 +142,9 @@ class OwnNames:
         if plain in self._parties:
             number, _, name = text.partition(" (")
             return f"{number} (\u201c{name[:-1]}\u201d)"
-        return self._marked(text, self._called) if _CALL.search(plain) else text
+        if _CALL.search(plain) and not any(plain in t for t in self._texts):
+            return self._marked(text, self._called)
+        return text
 
     def quote(self, page: str) -> str:
         """The page with such names in quotation marks; any other page comes back as it is."""

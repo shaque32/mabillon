@@ -34,9 +34,11 @@
 - Open: a word of Mabillon's own inside quotation marks counts as the record's if a record holds those
   quoted words, and a sentence of Mabillon's that holds a stored value of ordinary words ("not
   guilty") word for word is printed with those words in quotation marks, not refused. A contact's own
-  line ("name: number") prints the name as the record's text has it. In a case where a message holds
-  the words of such a name, a cited span that is only the name is printed with no marks. A bundle that leaves records out is still refused as a whole, not claim by claim. A
-  file name that is only the word and an ending ("deleted.zip") counts as a name.
+  line ("name: number") prints the name as the record's text has it. One message that holds
+  the words of such a name (a chat app's own notice is enough) turns the marks off wherever a cited
+  span is only the name, since that may be a quote; a call's line keeps them. A bundle that leaves
+  records out is still refused as a whole, not claim by claim. A file name that is only the word and
+  an ending ("deleted.zip") counts as a name.
 - Affects: capabilities (the report, the claim pages and the bundles open for cases they refused). No
   verdict, check, quote or time changes. A page that opened before changes only where it prints such
   a name, and the activity page marks the examiners' names as typed by a person.

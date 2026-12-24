@@ -491,8 +491,12 @@ def test_a_message_that_is_just_the_name_is_cited_word_for_word(closed_account):
     conn, _ = closed_account
     with sqlite3.connect(":memory:") as copy:
         conn.backup(copy)
-        _one(copy, f"UPDATE messages SET body = 'It says {NAME} now' WHERE rowid = 1")  # noqa: S608
-        for cited in (q(NAME), q(f"a call from {NAME} came")):
+        body = f"a call from {NAME} came"
+        _one(copy, f"UPDATE messages SET body = '{body}' WHERE rowid = 1")  # noqa: S608
+        for cited in (q(NAME), q(body)):
             assert quote_names(f"<p>{cited}</p>", copy) == f"<p>{cited}</p>"
+        # no message holds the line Mabillon writes for a call, so it is still marked
+        line = f"Incoming call from 5551234 ({NAME}) to unknown, 5 s"
+        assert quote_names(q(line), copy) == q(line.replace(NAME, f"\u201c{NAME}\u201d"))
         # in Mabillon's own sentence it is still a name
         assert quote_names(f"<p>By {NAME}.</p>", copy) == f"<p>By \u201c{NAME}\u201d.</p>"
