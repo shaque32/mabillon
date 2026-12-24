@@ -200,6 +200,13 @@ def test_a_claim_read_from_half_a_sentence_is_named() -> None:
         ("REYES wrote 'i took the bag' to PETROV.",
          "REYES wrote PETROV, 'if i took the bag u would know'",
          "if i took the bag u would know"),
+        # cut inside a quotation of its own (Claude duet review on #379)
+        ("PETROV wrote \"she said 'I took it\".",
+         "PETROV wrote \"she said 'I took it' but that was a lie\" to REYES.",
+         "she said 'I took it' but that was a lie"),
+        ("PETROV wrote \"she said ‘I took it\".",
+         "PETROV wrote “she said ‘I took it’ but that was a lie” to REYES.",
+         "she said ‘I took it’ but that was a lie"),
         # a bare number is a message's words, not a label
         ('REYES wrote "1200".', 'REYES wrote, "1400 each, dont go under 1200"',
          "1400 each, dont go under 1200"),
