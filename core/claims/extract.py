@@ -5,17 +5,15 @@ edit claims by hand. `mabillon claims propose` (core/claims/propose.py) runs it 
 starts from a proposed list. Fails closed per claim: a proposed claim is dropped unless it quotes a
 span of the paragraph verbatim (line breaks aside, see span_in), every double-quoted span in its
 text is in the paragraph as written (quotes_in), and every handle, account, file, label and number
-in its text appears in the paragraph as written (anchors_not_in). A full stop or comma the model
-put just inside a closing quote mark is moved outside it first, so the stored quote is the
-document's words (settle_quote_ends). Any other word in capitals the paragraph never writes, and
-any number, date or time it does not write whole (names_not_in), does not drop the claim: the Set
-up page marks it and Accept all leaves it to the expert. The model's type is only a proposal: a
-claim that rests on something off the phone never keeps a type code checks alone may settle
-(core/claims/safe_type.py). When the prompt has a slot for it, the one earlier place the paragraph
-points to (core/claims/places.py; for its day, core/claims/days.py) goes beside it, and a claim may
-take dates, names and numbers from there exactly as written (`source`). A paragraph whose whole
-output is unusable yields no claims and a ClaimDrop, so the CLI can tell the expert that paragraph
-needs claims by hand.
+in its text appears in the paragraph as written (anchors_not_in). Any other word in capitals the
+paragraph never writes, and any number, date or time it does not write whole (names_not_in), does
+not drop the claim: the Set up page marks it and Accept all leaves it to the expert. The model's
+type is only a proposal: a claim that rests on something off the phone never keeps a type code
+checks alone may settle (core/claims/safe_type.py). When the prompt has a slot for it, the one
+earlier place the paragraph points to (core/claims/places.py; for its day, core/claims/days.py)
+goes beside it, and a claim may take dates, names and numbers from there exactly as written
+(`source`). A paragraph whose whole output is unusable yields no claims and a ClaimDrop, so the CLI
+can tell the expert that paragraph needs claims by hand.
 """
 
 from __future__ import annotations
@@ -176,95 +174,6 @@ def _quote_ends(q: str, para: str) -> list[int]:
         for i in (m.start() for m in re.finditer(f"(?={re.escape(v)})", para))
         if i in starts and i + len(v) in ends
     ]
-
-
-_OPENED_BY = {'"': '"', "”": "“", "»": "«"}
-
-
-def _quotations(para: str) -> list[str]:
-    """The words of each quotation in the (plain) paragraph, its marks paired by nesting so that
-    an inner quotation's closing mark never ends the outer one. None at all when the double marks
-    do not pair up. Where a mark may be something else its words are left out: a straight double
-    mark after a digit may be inches, and single marks may be apostrophes ("the boys' car",
-    "'em"), so those inside one quotation, or outside all, count only when they open and close by
-    turns and each closing one stands after a comma, a stop or the like."""
-    para = para.translate(_SUPERSCRIPTS)  # a footnote's raised mark is no part of a word
-    out: list[str] = []
-    # each double quotation still open: its mark, its first word's place, the single marks in it
-    level: list[tuple[str, int, list[tuple[str, int]]]] = [("", 0, [])]
-
-    def singles() -> None:
-        marks = level[-1][2]
-        turns = "".join(kind for kind, _ in marks)
-        if turns == "oc" * (len(marks) // 2):
-            out.extend(para[marks[k][1] + 1 : marks[k + 1][1]] for k in range(0, len(marks), 2))
-
-    for m in re.finditer("[\"“”«»']", para):
-        ch, i = m.group(0), m.start()
-        before, after = para[i - 1 : i], para[i + 1 : i + 2]
-        opens = not re.match(r"\w", before) and bool(re.match(r"\S", after))
-        closes = bool(re.match(r"\S", before)) and not re.match(r"\w", after)
-        if ch == "'":
-            if opens or closes:  # not inside a word
-                sure = closes and before in ".,;:!?…"
-                level[-1][2].append(("c" if sure else "?" if closes else "o", i))
-        elif ch in _OPENED_BY and level[-1][0] == _OPENED_BY[ch]:
-            if not closes:
-                return []
-            singles()
-            _, at, _ = level.pop()
-            if ch != '"' or not before.isdigit():
-                out.append(para[at:i])
-        elif ch in "”»" or not opens:
-            return []
-        else:
-            level.append((ch, i + 1, []))
-    if len(level) > 1:
-        return []
-    singles()
-    return out
-
-
-def _whole_quotation(words: str, para: str) -> bool:
-    """True if the words are the whole of one quotation in the (plain) paragraph, but for one
-    plain mark at its end and the case of its first letter."""
-    same = (words, words[:1].swapcase() + words[1:])
-    return any(q in same or (q[-1:] in tuple(".,;:") and q[:-1] in same) for q in _quotations(para))
-
-
-def settle_quote_ends(text: str, paragraph: str) -> str:
-    """The claim with a full stop or comma that stands just inside a closing quote mark, and is
-    not the document's, moved outside it ('used "lena.ost."' where the paragraph has
-    "lena.ost,"). Only where the claim quotes the whole of one quotation: "I did." cut from "I did
-    not take it" says the opposite (Claude duet reviews on #379). American typesetting puts the
-    claim's own full stop inside the quote; left there, the quote is not the document's words and
-    the account would be read as "lena.ost.". In the middle of a sentence a full stop is taken out
-    instead. Nothing else is touched: a quote with any other difference is left as it is, for
-    quotes_in to refuse."""
-    para = _whole_words(paragraph)
-
-    def settle(m: re.Match[str]) -> str:
-        whole, words = m.group(0), m.group(1)
-        core, mark = words[:-1], words[-1:]
-        if mark not in (".", ",") or core[-1:] in ("", ".", ",", "?", "!", "…", " "):
-            return whole
-        if _quoted_ends(words, paragraph):
-            return whole
-        printed = (_plain(core), _plain(_as_printed(core, paragraph)))
-        if not any(_whole_quotation(w, para) for w in printed):
-            return whole
-        after = m.string[m.end() :]
-        if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):
-            mark = ""  # the sentence has its own mark, or runs on
-        return whole[: 1 + len(core)] + whole[-1] + mark
-
-    text = _CLAIM_QUOTE.sub(settle, text)
-    # single quotes are looked for outside the double-quoted spans, as quotes_in does
-    out, at = [], 0
-    for m in _CLAIM_QUOTE.finditer(text):
-        out += [_SINGLE_QUOTE.sub(settle, text[at : m.start()]), m.group(0)]
-        at = m.end()
-    return "".join([*out, _SINGLE_QUOTE.sub(settle, text[at:])])
 
 
 def quotes_in(text: str, paragraph: str) -> bool:
@@ -758,7 +667,6 @@ class LocalClaimExtractor:
                     ClaimDrop(paragraph.id, i, "span not verbatim in paragraph", call.id)
                 )
                 continue
-            text = settle_quote_ends(text, may_quote)
             if not quotes_in(text, may_quote):
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
