@@ -354,3 +354,45 @@ def test_a_case_that_is_not_that_run_reviewed_is_refused(
     with pytest.raises(SystemExit, match=why):
         _score(scored, tmp_path, case, monkeypatch)
     assert not (tmp_path / "out" / "score.json").exists()
+
+
+PLANTED = {
+    "trigger": """
+        CREATE TRIGGER planted AFTER INSERT ON verdicts WHEN NEW.claim_id = 'C01' BEGIN
+          UPDATE verdicts SET verdict = 'supported', supported_basis = 'confirmed',
+            cited_json = json_object('checks', json('[]'), 'evidence', json_array(
+              (SELECT id FROM evidence_items WHERE id LIKE 'ev:asm:C01:%'
+               AND stance = 'supports' LIMIT 1)), 'stipulations', json('[]'))
+          WHERE id = NEW.id; END;""",
+    "view": """
+        DROP VIEW evidence_status;
+        CREATE VIEW evidence_status AS
+          SELECT id AS evidence_id, 'accepted' AS status FROM evidence_items;""",
+    "index": "CREATE INDEX planted ON verdicts(verdict);",
+    "verdicts": "UPDATE verdicts SET verdict = 'supported', supported_basis = 'confirmed';",
+}
+
+
+@pytest.mark.parametrize("how", PLANTED)
+def test_nothing_planted_in_the_returned_file_moves_a_verdict(
+    scored, tmp_path, monkeypatch, case, how
+) -> None:
+    """Only the logged decisions are taken from it, entered again on the run's own case (duet
+    review on #367)."""
+    plain = _score(scored, tmp_path / "a", case, monkeypatch)["after_review"]["examiner"]
+    with closing(sqlite3.connect(case)) as conn:
+        conn.executescript(PLANTED[how])
+    e = _score(scored, tmp_path / "b", case, monkeypatch)["after_review"]["examiner"]
+    assert e["after_review"] == plain["after_review"]
+    assert e["after_review"]["missed_supported"]["k"] == 1  # C01, which nobody accepted
+    assert e["wrong_support_accepted"] == plain["wrong_support_accepted"]
+    assert e["never_reviewed"] == plain["never_reviewed"]
+
+
+def test_a_changed_mind_is_scored_by_the_last_decision(scored, tmp_path, monkeypatch, case) -> None:
+    """Accepted, then dismissed: the decisions are entered again in the order they were made."""
+    assert _review(case, "C01", EvidenceStatus.ACCEPTED, Stance.SUPPORTS)
+    assert _review(case, "C01", EvidenceStatus.DISMISSED, Stance.SUPPORTS)
+    e = _score(scored, tmp_path, case, monkeypatch)["after_review"]["examiner"]
+    assert e["after_review"]["missed_supported"]["k"] == 1
+    assert "C01" not in e["never_reviewed"]

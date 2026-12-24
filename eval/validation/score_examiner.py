@@ -12,8 +12,10 @@ B. A blind examiner on a fixed sample: they review the run's own case in the app
    the case database. The claims are taken in a hash order of their ids until SAMPLE_SIZE of them
    have an item the run labeled (examiner_sample), so nobody chooses them. The examiner reviews
    those; the claims passed on the way have nothing to accept or dismiss and keep the run's
-   verdict. The rules decide again on a private copy of what comes back, and the sample is scored
-   whole, beside the same claims before the review, and again over the reviewable claims only.
+   verdict. Their logged accepts and dismissals are entered again on a private copy of the run's own
+   case and the rules decide there, so nothing else in the returned file (a trigger, a view, a row
+   of another table) can move a verdict. The sample is scored whole, beside the same claims before
+   the review, and again over the reviewable claims only.
 
 `python -m eval.validation.score_examiner results.zip` prints the claims to review. It reads no key.
 
@@ -46,9 +48,9 @@ from typing import Any
 
 from core.audit import rules, testability
 from core.bundle import verify
-from core.contracts import GoldClaim, SupportedBasis, Verdict
+from core.contracts import EvidenceStatus, GoldClaim, Verdict
 from core.pipeline import RUN_ACTION
-from core.review import audit_log
+from core.review import actions, audit_log
 from core.review.redecide import CARRY_ACTION
 from eval.validation.card import build_card, rate
 from eval.validation.hickman_run import SQLITE_SIDECARS, stamped_build
@@ -270,17 +272,6 @@ def _reviews(conn: sqlite3.Connection) -> dict[str, tuple]:
     }
 
 
-def _run_stipulations(before: sqlite3.Connection, after: sqlite3.Connection) -> None:
-    """Put the scored run's stipulations back on the private copy, so one the examiner confirmed
-    or withdrew, which the plan does not allow, is listed and never moves a scored verdict."""
-    rows = before.execute("SELECT * FROM stipulations").fetchall()
-    with after:
-        after.execute("DELETE FROM stipulations")
-        if rows:
-            marks = ", ".join("?" * len(rows[0]))
-            after.executemany(f"INSERT INTO stipulations VALUES ({marks})", rows)  # noqa: S608
-
-
 def _reviewers(conn: sqlite3.Connection, before: sqlite3.Connection) -> list[str]:
     was = {r[0] for r in before.execute("SELECT id FROM evidence_reviews")}
     return sorted(
@@ -292,18 +283,36 @@ def _reviewers(conn: sqlite3.Connection, before: sqlite3.Connection) -> list[str
     )
 
 
-@dataclass(frozen=True)
-class _Final:
-    """One claim after the review, with what build_card reads of a Prediction."""
-
-    claim_id: str
-    verdict: Verdict
-    supported_basis: SupportedBasis | None
+def _enter_decisions(before: sqlite3.Connection, after: sqlite3.Connection, name: str) -> None:
+    """Enter the examiner's logged accepts and dismissals on `before`, a private copy of the
+    scored run's case, as the app stores them. Only the returned log is read for them, and the
+    result must be the decisions the returned case shows."""
+    entries = after.execute(
+        "SELECT at_utc, actor, payload_json FROM audit_log"
+        " WHERE action = 'evidence.decide' AND seq > ? ORDER BY seq",
+        (len(_log(before)),),
+    ).fetchall()
+    for at, actor, payload in entries:
+        p = json.loads(payload)
+        when = datetime.fromisoformat(at)
+        try:
+            actions.decide_evidence(
+                before,
+                p["evidence_id"],
+                EvidenceStatus(p["status"]),
+                actor,
+                p["reason"],
+                lambda when=when: when,
+            )
+        except (actions.ReviewError, KeyError, ValueError) as e:
+            raise SystemExit(f"{name}: a logged decision cannot be entered again ({e})") from None
+    if _reviews(before) != _reviews(after):
+        raise SystemExit(f"{name}: its decisions are not the ones its log gives")
 
 
 def _overridden(before: sqlite3.Connection, after: sqlite3.Connection) -> set[str]:
-    """The claims the examiner overrode. Read from the log: an override to Supported lapses when
-    the rules decide again, so the new verdicts alone would not show it."""
+    """The claims the examiner overrode, from the returned log. They are only listed: the scored
+    verdicts are decided on the run's own case, which holds no override."""
     start = len(_log(before))
     ids = [
         json.loads(payload).get("verdict_id")
@@ -327,12 +336,17 @@ def examiner_step(
     examiner handed back. Neither is written to."""
     from core import pipeline
     from core.db import connect
-    from core.review.redecide import _priors, redecide
+    from core.review.redecide import redecide
     from core.review.status import AWAITING_EXPERT, claim_states
 
+    returned = _copy(reviewed, work / "after.db")
+    # of the copy, before it is opened: what is scored, even if the app still writes the original
+    returned_sha = hashlib.sha256(returned.read_bytes()).hexdigest()
+    returned_journals = _journals(returned)
     with (
         closing(connect(_copy(case, work / "before.db"))) as before,
-        closing(connect(_copy(reviewed, work / "after.db"))) as after,
+        closing(connect(_copy(case, work / "scored.db"))) as scored,
+        closing(connect(returned)) as after,
     ):
         run = pipeline.last_run(before)
         if run is None:
@@ -345,7 +359,7 @@ def examiner_step(
         other = _same_case(before, after, reviewed.name)
         outside = _other_actions(before, after)
         reviewers = _reviewers(after, before)
-        _run_stipulations(before, after)
+        _enter_decisions(scored, after, reviewed.name)
         first_states = claim_states(before, run=run)
         drawn = examiner_sample([g.claim_id for g in mapped], _reviewable(first_states), size)
         sample = drawn.claims
@@ -355,24 +369,16 @@ def examiner_step(
         first = [p for p in pipeline.predictions(before) if p.claim_id in set(sample)]
 
         now = datetime.now(UTC)
-        again = redecide(after, SCORER, lambda: now)
+        again = redecide(scored, SCORER, lambda: now)
         missing = [c for c in sample if c in again.skipped]
         if missing:
             raise SystemExit(
                 f"{reviewed.name}: the rules skip {', '.join(missing)}"
                 f" ({again.skipped[missing[0]]})"
             )
-        states = {s.claim.id: s for s in claim_states(after)}
-        priors = _priors(after, again.run_id)
+        states = {s.claim.id: s for s in claim_states(scored)}
+        final = [p for p in pipeline.predictions(scored) if p.claim_id in set(sample)]
         overridden = sorted(_overridden(before, after) & set(sample))
-        final = []
-        for c in sample:
-            p = priors[c]
-            # an override replaced the stored basis, so the rules' own is not known for it
-            basis = p.basis if p.verdict == p.rules_verdict else None
-            final.append(
-                _Final(c, Verdict(p.rules_verdict), SupportedBasis(basis) if basis else None)
-            )
         undecided = [c for c in drawn.review if states[c].expert_decided == 0]
     got = {p.claim_id: p.verdict for p in final}
     wrong = {g.claim_id for g in gold if g.gold_verdict is not Verdict.SUPPORTED}
@@ -381,12 +387,12 @@ def examiner_step(
     return {
         "sample": sample,
         "to_review": drawn.review,
-        "reviewed_sha256": hashlib.sha256(reviewed.read_bytes()).hexdigest(),
-        "reviewed_journals_sha256": _journals(reviewed),
+        "reviewed_sha256": returned_sha,
+        "reviewed_journals_sha256": returned_journals,
         "reviewers": reviewers,
-        "after_review": build_card(gold, final),  # type: ignore[arg-type]
+        "after_review": build_card(gold, final),
         "before_review": build_card(gold, first),
-        "after_review_asked": build_card(asked, final),  # type: ignore[arg-type]
+        "after_review_asked": build_card(asked, final),
         "before_review_asked": build_card(asked, first),
         # claims shown as support found whose key verdict is not Supported, and those of them
         # the review made Supported
