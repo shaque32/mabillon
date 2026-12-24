@@ -16,7 +16,8 @@ record, an examiner or a case is called (Claude duet on PR 380).
   replaced wherever it stands.
 - A name of ordinary words ("the leader") or of the word alone ("Leader") is replaced only in the
   places where Mabillon prints names (`_BESIDE`, `_TYPED`, beside an app or a number), so a sentence
-  that says "he is the leader" of its own is still refused.
+  that says "he is the leader" of its own is still refused. The examiner's name is mostly marked
+  as a name where the line is written (`typed`), and `_TYPED` holds the plain sentences.
 - A quote in one of Mabillon's own lines ("the whole message reads '...'") becomes a cited span, but
   only where Mabillon writes such a quote (`_LEADS`, `_FOLLOWS`) and only when a message, a
   translation, a paragraph or a claim holds it word for word.
@@ -123,26 +124,14 @@ _BESIDE = (
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.
-# What Mabillon says somebody did, before "by" and the name. Of a leader it would say "by the
-# leader", and "he was told by Leader" is none of its lines.
-_ACTS = (
-    *("accepted", "acknowledged", "added", "attested", "confirmed", "decided", "dismissed"),
-    *("linked", "overridden", "pasted", "proposed", "rejected", "reopened", "requested"),
-    *("shown", "stipulated", "stopped", "withdrawn"),
-)
-_BY = tuple(f"{verb} by {{}}" for act in _ACTS for verb in (act, act.capitalize()))
 _TYPED = (
     "Already acknowledged, by {}.",
     "by {} (audit log entry",
-    "by an expert: {}",
     "Verdict confirmed by {}",
     "Verdict overridden by {}",
-    "Accepted by {}:",
-    "Dismissed by {}:",
-    "Reopened by {}:",
-    "Accepted by {}.",
-    "Rejected by {}.",
-    "Stipulated by {}",
+    "nothing it rests on changed) by {},",
+    "later rejected by {}",
+    "for every model step, attested by {} on",
     "examiner ({})",
     "Reviewing as {}.",
     "Reviewing as {} (was",
@@ -315,8 +304,7 @@ class RecordNames:
             return
         if telling(name):
             self._put("", name, "", kind)
-        ordinary = " " in name.strip() and not telling(name)
-        self._places(_TYPED if ordinary else (*_BY, *_TYPED), name, kind)
+        self._places(_TYPED, name, kind)
 
     def _accounts(self, conn: sqlite3.Connection) -> None:
         """An account as Mabillon prints it: its app, its number or handle, and its name."""

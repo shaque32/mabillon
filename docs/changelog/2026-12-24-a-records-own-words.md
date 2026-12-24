@@ -15,8 +15,9 @@
     are left out of it, as before. So a name can take one of the words out of a sentence, and none
     can let the word through. A name of ordinary words or of the word alone ("the leader",
     "Leader") is replaced only next to the words Mabillon prints beside a name: an app or a number,
-    "Accepted by", or one fixed line. A name that could not be ordinary words ("Team Leader",
-    "Deleted Account") is replaced wherever it stands.
+    or one fixed line. The examiner's name after "Accepted by", "Confirmed by" and the like is
+    marked as a name where the line is written, and prints as typed. A name that could not be
+    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands.
   - A test reads every string in `core`, `ui`, `cli` and `account`: none that Mabillon prints in a
     sentence holds one of the words, so a sentence can hold one only through a name or a quote.
   - A quote in a check's line ("the whole message reads '...'") becomes a cited span when a message,

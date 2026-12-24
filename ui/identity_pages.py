@@ -17,7 +17,7 @@ import sqlite3
 from core import pipeline
 from core.identity import aliases
 from core.identity import links as L
-from core.report.fmt import value
+from core.report.fmt import typed, value
 from ui import records as screen_records
 from ui.icons import icon
 from ui.pages import Page, _folded, _select, e, link, q
@@ -87,7 +87,7 @@ def _decided(row: dict) -> str:
         return ""
     return (
         f"<p class='muted'>{e(STATUS_LABEL[row['status']])} by "
-        f"{e(screen_records.by(row['decided_by']))}, "
+        f"{typed(screen_records.by(row['decided_by']))}, "
         f"{screen_records.stamp(row['decided_at_utc'])}.</p>"
     )
 

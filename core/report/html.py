@@ -513,7 +513,7 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     kind, who, status, reason = r
     if kind == "expert":
         what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-        return f"{what} by {e(who)}: {said(reason)}"
+        return f"{what} by {typed(who)}: {said(reason)}"
     if kind == "counsel":
         # a lawyer's review is work product: it never reads as an expert's (the report raised
         # KeyError on it; fidelity validation 2026-12-15). `who` is "counsel:<name>", as an
@@ -523,9 +523,10 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         words = f": \u201c{said(reason)}\u201d" if reason and str(reason).strip() else ""
         if status == "counsel_accepted":
             return (
-                f"Accepted by {e(who)} (counsel's work product, not confirmed by an expert){words}"
+                f"Accepted by {typed(who)} (counsel's work product, not confirmed by an expert)"
+                f"{words}"
             )
-        return f"Reopened by {e(who)}{words}"
+        return f"Reopened by {typed(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {ai_reason(reason)}{tail}"
@@ -566,11 +567,11 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             "dismissed": "Expert dismissed",
             "open": "Expert reopened",
         }[status]
-        return f"{what}: {e(who)}{later}"
+        return f"{what}: {typed(who)}{later}"
     if kind == "counsel":  # a lawyer's work product, never an expert's or the AI's decision
         if status == "counsel_accepted":
-            return f"Counsel accepted: {e(who)}; not confirmed by an expert{later}"
-        return f"Counsel reopened: {e(who)}; no expert has decided it{later}"
+            return f"Counsel accepted: {typed(who)}; not confirmed by an expert{later}"
+        return f"Counsel reopened: {typed(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
         return f"Local AI reviewer accepted; not confirmed by an expert{later}"
     return f"Local AI reviewer dismissed; no expert has decided it{later}"

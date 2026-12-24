@@ -15,7 +15,7 @@ import re
 import sqlite3
 import zipfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -29,11 +29,18 @@ from core.audit.checks.identity import ContactCheck
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS, InvariantViolation, check_report_text
 from core.bundle import export
 from core.bundle.verify import FAIL, PASS, verify_bundle
-from core.contracts import AssumptionParams, CheckOutcome, EvidenceStatus
+from core.contracts import (
+    AssumptionParams,
+    CheckOutcome,
+    EvidenceStatus,
+    ExcerptSplit,
+    IdentityLinkStatus,
+)
 from core.report.fmt import e, q, said
 from core.report.html import write_report
 from core.report.record_names import NAME_FIELDS, Labels, RecordNames
-from core.review import actions, activity
+from core.restore.store import add_exhibit
+from core.review import actions, activity, flags
 from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval.simulated_expert import GoldKey
@@ -854,23 +861,91 @@ def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):
             assert not _pages(app, each=1)[1]
 
 
-@pytest.mark.parametrize("name", ["Leader", "leader", "the leader"])
-def test_the_claims_an_examiner_of_that_name_signed_are_all_shown(conn, tmp_path, name):
-    who = f"expert:{name}"
+def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
+    """One examiner did all there is to do in a case, then ran the rules again over it."""
+    conn.execute("DELETE FROM case_events")  # `_case` writes it straight in, with no log entry
     for (item,) in conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 12").fetchall():
         actions.decide_evidence(conn, item, EvidenceStatus.ACCEPTED, who, "seen")
+    links = [r[0] for r in conn.execute("SELECT id FROM identity_links ORDER BY id")]
+    for lid, status in zip(links, IdentityLinkStatus, strict=False):
+        if status != IdentityLinkStatus.PROPOSED:
+            actions.decide_identity_link(conn, lid, status, who, "seen")
+    account, person = conn.execute(
+        "SELECT a.id, p.id FROM accounts a, persons p WHERE NOT EXISTS (SELECT 1 FROM"
+        " identity_links l WHERE l.account_id = a.id AND l.person_id = p.id) ORDER BY 1, 2"
+    ).fetchone()
+    actions.link_account(conn, account, person, who, "as the subpoena says")
+    actions.add_person(conn, "Quentin Vale", who)
+    device = conn.execute("SELECT id FROM devices ORDER BY id").fetchone()[0]
+    actions.name_device(conn, device, ["ITEM 9"], who)
+    add_exhibit(conn, "Exhibit 4", "see you there", ExcerptSplit.LINE, who)
     redecide(conn, who)
-    for (claim,) in conn.execute("SELECT DISTINCT claim_id FROM verdicts").fetchall():
+    claims = [r[0] for r in conn.execute("SELECT DISTINCT claim_id FROM verdicts")]
+    for claim in claims:
         actions.confirm_verdict(conn, claim, who)
+    flags.add_flag(conn, claims[0], flags.VERDICT, who, note="not so")
+    kept = redecide(conn, who, lambda: datetime.now(UTC) + timedelta(hours=1)).carried
+    assert kept, "no sign-off was kept, so its line is not on a page"
     conn.commit()
-    path = tmp_path / "case.db"
+
+
+@pytest.mark.parametrize("name", ["Leader", "leader", "the leader", "Team Leader"])
+def test_every_page_of_a_case_an_examiner_of_that_name_decided_opens(conn, tmp_path, name):
+    _decide_everything(conn, f"expert:{name}")
+    path = tmp_path / "case01.db"
     with sqlite3.connect(path) as copy:
         conn.backup(copy)
     copy.close()
-    write_report(conn, tmp_path / "report.html")  # raises if a claim is left out
-    for reader in ("Dana Reyes", name):
-        app = App(path, reader, 8765, model_check=None)
-        assert not _pages(app, each=1)[1]
+    app = App(path, "Dana Reyes", 8765, model_check=None)
+    assert not _pages(app, each=1)[1]
+    text = "".join(_open_everywhere(sqlite3.connect(path), tmp_path, name))
+    for line in ("nothing it rests on changed) by", "Confirmed by the expert by", "Pasted by"):
+        assert line in text
+
+
+# Where a name stands in a plain sentence, so it can't be marked there: a page prints the sentence
+# later. Each has its place in `_TYPED`.
+IN_WORDS = {
+    ("core/casework/cloud.py", "choose"): "for every model step, attested by {} on 2026-12-24; if",
+    ("core/audit/testability.py", "mark"): "accepted by examiner ({})",
+    ("core/audit/testability.py", "used_repairs"): "later rejected by {}, so the next audit",
+    ("core/review/status.py", "signoff"): (
+        "Verdict confirmed by {}, 2026. Verdict overridden by {}. Verdict confirmed (kept from the "
+        "earlier run: nothing it rests on changed) by {}, 2026-12-24 10:00 UTC."
+    ),
+    ("ui/records.py", "by"): "",  # the name for the pages that call it, which mark it
+}
+
+
+def test_every_line_that_names_who_did_something_marks_the_name():
+    """The stored form ("expert:Leader") is found wherever it stands. Without its role a name is
+    found only where it is marked (`typed`) or in a place of `_TYPED`."""
+    root, bare = Path(__file__).parents[1], set()
+    for path in (p for d in ("core", "ui", "cli") for p in (root / d).rglob("*.py")):
+        if "case02" in path.name:
+            continue
+        name, todo = path.relative_to(root).as_posix(), [(ast.parse(path.read_text("utf-8")), "")]
+        while todo:
+            node, function = todo.pop()
+            if isinstance(node, ast.FunctionDef):
+                function = node.name
+            if isinstance(node, ast.Call):
+                called = ast.unparse(node.func)
+                if called in ("typed", "said"):
+                    continue
+                strips = called.endswith(".removeprefix") and ast.unparse(node.args[0]) in (
+                    "'expert:'",
+                    "'counsel:'",
+                )
+                if strips or called == "screen_records.by":
+                    bare.add((name, function))
+            todo += [(child, function) for child in ast.iter_child_nodes(node)]
+    assert bare == set(IN_WORDS)
+    for name in ("Leader", "the leader", "Team Leader"):
+        labels = Labels(RecordNames(None, typed=[(name, "examiner")]))
+        for line in IN_WORDS.values():
+            new = labels.write(f"<p>{line.format(*[name] * 3)}</p>")[0]
+            assert new == f"<p>{line.format(*['[examiner 1]'] * 3)}</p>"
 
 
 def _headers() -> dict[str, str]:

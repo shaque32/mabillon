@@ -15,7 +15,7 @@ from __future__ import annotations
 import html
 import sqlite3
 
-from core.report.fmt import value
+from core.report.fmt import typed, value
 from core.report.letter import needs_request, request_letter
 from core.report.restore import context_table, exhibit_section, match_notes
 from core.restore.store import (
@@ -200,7 +200,7 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             out.append(
                 f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
                 f"<td class='n'>{found} of {total}</td>"
-                f"<td class='meta'>{e(screen_records.by(ex.added_by))}, "
+                f"<td class='meta'>{typed(screen_records.by(ex.added_by))}, "
                 f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
                 + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
                 + "</tr>"

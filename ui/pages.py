@@ -744,7 +744,7 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     for dev_id, label, model, source_id in devices:
         st = stips.get(dev_id)
         if st is not None and st.status == StipulationStatus.CONFIRMED:
-            by = e(screen_records.by(st.decided_by))
+            by = typed(screen_records.by(st.decided_by))
             who = f"{q(st.statement)}<br><span class='muted'>Stipulated by {by}</span>"
             withdraw = page.form(
                 "/stipulation/withdraw",
@@ -1478,10 +1478,10 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if kind == "counsel":
         # work product for the lawyer, never an expert's acceptance
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        name = e(str(who).removeprefix("counsel:"))
+        name = typed(str(who).removeprefix("counsel:"))
         return f"{what} by counsel {name}, not an expert{words}"
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by {e(str(who).removeprefix('expert:'))}{words}"
+    return f"{what} by {typed(str(who).removeprefix('expert:'))}{words}"
 
 
 def _neighbours(lines: list[ContextLine]) -> int:
@@ -1948,7 +1948,7 @@ def _flags_section(page: Page, items: list[F.Flag], back: str, run_id: str | Non
         rows.append(
             f"<li><strong>{e(F.KINDS[f.kind])}</strong>: "
             + _flag_target(f)
-            + f".{note} <span class='muted'>{e(screen_records.by(f.actor))}, "
+            + f".{note} <span class='muted'>{typed(screen_records.by(f.actor))}, "
             + screen_records.stamp(f.at_utc)
             + (", made on an earlier run" if f.at_flag.get("run_id") != run_id else "")
             + "</span>"
@@ -2212,9 +2212,9 @@ def _decided_by(conn: sqlite3.Connection, item: EvidenceItem) -> tuple[str, str]
     words = f"\u201c{said(reason)}\u201d" if reason and reason.strip() else ""
     if kind == "counsel":
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        return f"{what} by counsel {e(str(who).removeprefix('counsel:'))}, not an expert", words
+        return f"{what} by counsel {typed(str(who).removeprefix('counsel:'))}, not an expert", words
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by an expert: {e(str(who).removeprefix('expert:'))}", words
+    return f"{what} by an expert: {typed(str(who).removeprefix('expert:'))}", words
 
 
 def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -> str:
@@ -3272,7 +3272,7 @@ def _agent_card(
         form = page.form("/testability/decide", fields + accept + reject, back=back, anchor="agent")
     else:
         action, actor = x.decided
-        who = e(screen_records.by(actor))
+        who = typed(screen_records.by(actor))
         if action == testability.ACCEPT_ACTION:
             state = (
                 f"<p><strong>Accepted by {who}.</strong> The next audit tests the claim with "
