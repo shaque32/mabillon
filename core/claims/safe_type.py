@@ -155,7 +155,8 @@ _AT = re.compile(
 )
 _TO = re.compile(r"\bto\s+(?:his|her|their|an?|the)\s+([a-z]+(?:\s+[a-z]+){0,2})")
 _NOT_A_PLACE = _w(
-    "group inbox outbox folder album gallery library log direction order extraction extractions "
+    "group channel inbox outbox folder album "
+    "gallery library log direction order extraction extractions "
     "report reports evidence affidavit document sentence paragraph table "
     "row data database backup roll list phone phones device devices number numbers account "
     "accounts app application case bail paperwork custody contacts total least most once first "
@@ -239,7 +240,8 @@ _ENDED = re.compile(
 )
 # What a person said, unless it is a record or a part of the document that says it.
 _SAYS = re.compile(
-    r"\b(?:according\s+to|per|as\s+(?:told|stated|said|described|reported)\s+(?:by|to))\b", re.I
+    r"\b(?:according\s+to|per|by\s+(?:his|her|their)\s+own\s+(?:account|words)|as\s+(?:told|stated|said|described|reported)\s+(?:by|to))\b",
+    re.I,
 )
 _PAPERS = _CALENDAR | _w(
     "report reports footnote table data extraction database list bill bills exhibit"
@@ -289,7 +291,7 @@ _ORDER_AND_TIME = _w(
     "longest short shorter shortest brief briefly ago daily nightly weekly hourly local standard "
     "daylight eastern central mountain pacific zone zones offset clock o'clock hrs hr min mins "
     "sec secs span spans spanned spanning spread lasting lasted lasts last duration durations "
-    "length lengths gap gaps apart elapsed elapse passed passes pass immediately soon shortly "
+    "length lengths gap gaps apart elapsed elapse immediately soon shortly "
     "midway midday date dated dates dating time times timed timing starts start started starting "
     "begin begins began begun beginning end ends ended ending runs stretch "
     "stretches stretched continue continued continues continuing continuous continuously pause "
@@ -388,7 +390,8 @@ _THINGS = _w(
     "transcripts transcription trash junk spam archive hit hits result results match matches "
     "chat chats channel channels window windows app's log's phone's device's "
     "group's thread's message's chat's text's call's contact's account's user's sender's "
-    "accompanied accompanies accompanying timestamped cancelled canceled snap snaps subscriber's "
+    "accompanied accompanies accompanying timestamped cancelled "
+    "canceled snap snaps subscriber's subscriber nowhere "
     "subscribers statistics downloading chatted chatting volume oldest newest "
     "smartphone smartphones tablet multimedia attachment attachments connection connections log "
     "logs portion slot menu button tone beep greeting"
@@ -478,6 +481,8 @@ _PHRASES = re.compile(
     r"|(?:photo|photograph|picture|image|video|screenshot)s?\b[^.;,]{0,60}?\b(?:was|were)\s+taken"
     r"(?=\s+(?:at|on|between|with|from)\b)|(?:are|is|were|was)\s+given\s+(?=(?:in|as)\b)"
     r"|moved\s+to(?=\s+(?:the\s+)?(?:\w+\s+)?(?:folder|album|trash|archive|recently\s+deleted)\b)"
+    r"|(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+passed\b"
+    r"|(?:phones?|devices?|handsets?|extractions?)\s+(?:identified|designated)(?=\s+(?:as\b|[A-Z\d]))"
     r"|fall\s+(?=(?:within|between|inside|on)\b)|drew(?=\s+(?:an?|no)\s+(?:reply|response|answer)\b)|live\s+photos?|short\s+codes?|heard\s+back(?=\s+from\b)|picks?\s+up\s+again|goes\s+back\s+to|cut\s+off"
     r"|on\s+the\s+line(?=\s+with\b)|went\s+out(?=\s+to\b)|changed\s+hands"
     rf"|(?:got|gets?)\s+(?=(?:an?|the|one|two|three|four|five|\d+)\s+(?:[\w-]+\s+){{0,3}}?"

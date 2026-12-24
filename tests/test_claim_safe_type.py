@@ -282,6 +282,8 @@ def test_proposing_reads_labels_from_every_paragraph(tmp_path) -> None:
         ("The package was delivered to REYES at 9:05 p.m., per the messages.", C, "package"),
         ("PETROV texted REYES in code at 9:05 p.m.", C, "in code"),
         ("A voicemail left at 9:05 p.m. is in the voice of REYES.", C, "voice of"),
+        ("PETROV passed the code to REYES in a text at 9:05 p.m.", C, "passed"),
+        ("By her own account, REYES received 11 calls on May 4, 2026.", N, "own account"),
         ('REYES texted PETROV "it is done" at 9:05 p.m., but it was not.', C, "but it was not"),
         (
             'PETROV texted REYES "be there" at 9:05 p.m., but REYES was late.',
@@ -318,6 +320,7 @@ def test_any_word_no_record_holds_moves_the_claim(text, kind, word) -> None:
         ("PETROV's calls to REYES numbered three on Monday and none on Tuesday.", N),
         ("PETROV reacted to REYES's 9:05 p.m. message with a thumbs-up emoji.", C),
         ("PETROV called REYES at 9:05 p.m., but the call was not answered.", C),
+        ("The device designated Item 7 received a text from REYES at 9:05 p.m.", C),
         ("Agents identified a WhatsApp call from PETROV to REYES at 9:05 p.m.", C),
         ("A review of the phone showed that PETROV texted REYES at 9:05 p.m.", C),
         ("The seized phone received a text from REYES at 9:05 p.m.", C),
