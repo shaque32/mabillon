@@ -40,8 +40,11 @@ The definitions below are what an expert would need to reproduce a citation by h
   footnote block on the same page opens with that mark, in either form; otherwise it stays in the
   line (a raised number joined with a space), since it may be part of a value. A superscript
   character after a digit, a unit or a single letter (10³, m², x²) always stays, and
-  so does a raised number there when the page has another mark for that footnote. Left-out marks
-  are listed with the furniture (and in GovDocIngestResult.marks).
+  so does a raised number there when the page has another mark for that footnote. A raised number
+  whose footnote is printed on the page before or after is left out when it is the next one due
+  in the document's count of marks (_far_marks). Left-out marks are listed with the furniture (and
+  in GovDocIngestResult.marks). A raised number that stays, and is no power (10³), is listed in
+  the import's audit-log entry, and page_break_note says that it stands in a sentence.
 - OCR. A page is OCR'd only when its text layer is nearly empty and an image covers most of
   it (a scan, possibly with a Bates stamp on top). OCR text is not verbatim source text; its
   paragraphs carry ocr=True, and the pages are listed in GovDocIngestResult.ocr_pages and in
@@ -64,7 +67,7 @@ import shutil
 import sqlite3
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from itertools import groupby
 from pathlib import Path
@@ -87,6 +90,7 @@ from core.ingest import rows_digest
 from core.ingest.source_file import require_sha256
 
 PARSER_VERSION = "govdoc-pdf/6"
+RAISED = "raised_numbers"  # the import's audit-log entry lists them under this name
 
 OCR_MAX_TEXT_CHARS = 50  # a page with fewer text-layer characters than this may be a scan
 OCR_MIN_IMAGE_COVER = 0.5  # ...if images cover at least this share of the page
@@ -236,6 +240,19 @@ class Line:
 
 
 @dataclass(frozen=True)
+class RaisedNumber:
+    """A number set smaller and raised after text, not left out as a footnote's mark though it
+    may be one (a power, as after '76 m' or '10', is none and is not listed)."""
+
+    text: str  # as printed: '12', or '2,3'
+    line: int  # index in the page's lines
+    segment: int  # which of the page's pieces of text it is
+    after: int  # how many of the page's left-out marks stand before it
+    value: bool  # it stands after a digit, a unit or a single letter
+    in_body: bool  # it stands in no footnote, header or footer
+
+
+@dataclass(frozen=True)
 class PageText:
     page: int  # 1-based
     text: str
@@ -245,6 +262,8 @@ class PageText:
     marks: tuple[str, ...] = ()  # footnote marks left out of the body text, in reading order
     width: float = 0.0  # page width in points; 0 when not known
     rules: tuple[float, ...] = ()  # heights of short lines drawn at the left, as over footnotes
+    raised: tuple[RaisedNumber, ...] = ()  # raised numbers that stay in the text
+    far_marks: frozenset[str] = frozenset()  # the marks whose footnote stands on another page
 
 
 @dataclass(frozen=True)
@@ -256,6 +275,7 @@ class GovDocIngestResult:
     ocr_pages: tuple[int, ...]
     furniture: tuple[tuple[int, str], ...]  # (page, text) left out: header/footer, then marks
     marks: tuple[tuple[int, str], ...] = ()  # (page, mark): the footnote marks among them
+    raised: tuple[tuple[int, int, str], ...] = ()  # (page, para_no, number) that stay in the text
 
 
 # ---------------------------------------------------------------- reading
@@ -437,6 +457,7 @@ class _Marks:
 
     opened: frozenset[str]  # the marks its footnotes open with
     clear: frozenset[str]  # the marks that stand in the text after something other than a value
+    far: frozenset[int]  # the segments that are marks of a footnote on another page
 
 
 def _glue(before: str, r: list, size: float | None) -> str:
@@ -450,31 +471,49 @@ def _glue(before: str, r: list, size: float | None) -> str:
     return "" if same or text[0] in ".,;:!?)]\"'”’" or ordinal else " "
 
 
+@dataclass(frozen=True)
+class _Raised:
+    """A raised number or symbol after text, as _merge_baselines found it."""
+
+    line: int  # its line's index
+    mark: str
+    segment: int  # its index among the page's segments
+    value: bool  # it follows a value
+    power: bool  # it is part of a value whatever footnotes there are
+    left_out: bool
+
+
 def _merge_baselines(
     raw: list[list], known: _Marks | None = None
-) -> tuple[list[list], list[tuple[int, str, bool]]]:
+) -> tuple[list[list], list[_Raised]]:
     """Segments on one baseline become one line. A raised footnote mark is left out of the line
-    (and returned: its line's index, the mark, and whether it follows a value), so the text on
-    its either side stays one line and one sentence. With `known`, only a mark that a footnote
-    of the page opens with is left out; any other raised number or symbol stays in the line,
+    (and returned, as is one that stays), so the text on its either side stays one line and one
+    sentence. With `known`, only a mark that a footnote of the page opens with is left out, or
+    one of `known.far`; any other raised number or symbol stays in the line,
     joined with a space, because it may be part of a printed value ('$25' and a raised '00',
     '10' and a raised '3'). After a value even an opened mark stays when the page has a clearer
     place for that mark."""
     merged: list[list] = []
-    marks: list[tuple[int, str, bool]] = []
-    for r in raw:
+    marks: list[_Raised] = []
+    for i, r in enumerate(raw):
         prev = merged[-1] if merged else None
         if prev is not None and _raised_mark(prev, r):
             mark = r[4].strip()
             each = set(_marks_in(mark))
             superscript = mark[0] in _SUPERSCRIPTS
             value = _value_before(prev[4])
-            if known is None or (
-                each <= known.opened
-                and not (value and (superscript or each & known.clear))
-                and not _takes_a_power(prev[4])
-            ):
-                marks.append((len(merged) - 1, mark, value))
+            power = _takes_a_power(prev[4])
+            left_out = (
+                known is None
+                or i in known.far
+                or (
+                    each <= known.opened
+                    and not (value and (superscript or each & known.clear))
+                    and not power
+                )
+            )
+            marks.append(_Raised(len(merged) - 1, mark, i, value, power, left_out))
+            if left_out:
                 continue
             prev[4] = f"{prev[4]}{'' if superscript else ' '}{mark}"
             prev[2] = max(prev[2], r[2])
@@ -511,24 +550,33 @@ def _build_page(
     width: float = 0.0,
     rules: tuple[float, ...] = (),
     margins: frozenset[tuple[float, str]] = frozenset(),
+    far: frozenset[int] = frozenset(),
 ) -> PageText:
-    """`margins`: the place and words of the page's headers and footers, once they are known."""
+    """`margins`: the place and words of the page's headers and footers, once they are known.
+    `far`: the segments that are marks of a footnote on another page (_far_marks)."""
     merged, raised = _merge_baselines(raw)
     lines, parts = _lines_of(merged)
     marks: list[str] = []
+    kept: list[RaisedNumber] = []
+    opened: frozenset[str] = frozenset()
     if raised or any(c in _SUPERSCRIPTS for _, _, _, _, text, *_ in merged for c in text):
         # A mark is left out only when a footnote block on this page opens with it, so the
         # block is looked for first, and then the page is read again.
-        found = frozenset(m for _, mark, _ in raised for m in _marks_in(mark))
+        found = frozenset(m for r in raised for m in _marks_in(r.mark))
         opened = frozenset(_opening_marks(_page_notes(lines, height, found, rules, margins)))
-        clear = {m for _, mark, value in raised if not value for m in _marks_in(mark)}
+        clear = {m for r in raised if not r.value for m in _marks_in(r.mark)}
         clear |= {m for ln in lines for _, m, value in _superscripts_in(ln.text) if not value}
         clear |= {m for ln in lines for m in _BRACKET_MARK.findall(ln.text)}
-        merged, raised = _merge_baselines(raw, _Marks(opened, frozenset(clear)))
+        merged, raised = _merge_baselines(raw, _Marks(opened, frozenset(clear), far))
         lines, _ = _lines_of(merged)
         in_notes = {id(ln) for n in _page_notes(lines, height, found, rules, margins) for ln in n}
         for k, ln in enumerate(lines):
-            marks += [mark for at, mark, _ in raised if at == k]
+            body = id(ln) not in in_notes and (ln.y0, ln.text) not in margins
+            for r in (r for r in raised if r.line == k):
+                if r.left_out:
+                    marks.append(r.mark)
+                elif r.mark[0].isdecimal() and not r.power:
+                    kept.append(RaisedNumber(r.mark, k, r.segment, len(marks), r.value, body))
             if id(ln) not in in_notes:
                 merged[k][4], left_out = _without_marks(ln.text, opened)
                 marks += left_out
@@ -545,8 +593,12 @@ def _build_page(
             order = sorted(range(len(merged)), key=lambda k: aside[k])
             merged = [merged[k] for k in order]
             lines, parts = _lines_of(merged)
+            kept = [replace(n, line=order.index(n.line)) for n in kept]
     text = "\n".join(parts)
-    return PageText(number, text, tuple(lines), height, ocr, tuple(marks), width, rules)
+    far_marks = frozenset(m for r in raised if r.segment in far for m in _marks_in(r.mark)) - opened
+    return PageText(
+        number, text, tuple(lines), height, ocr, tuple(marks), width, rules, tuple(kept), far_marks
+    )
 
 
 def _page_notes(
@@ -722,13 +774,68 @@ def extract_pages(pdf: pdfium.PdfDocument, ocr: Tesseract) -> tuple[PageText, ..
     # A page's footnotes, and with them its marks, are found for certain only once the document's
     # headers and footers are known: one in reach of the text hides where the notes end.
     furniture = find_furniture(tuple(pages))
+    margins = [
+        frozenset((ln.y0, ln.text) for k, ln in enumerate(p.lines) if (p.page, k) in furniture)
+        for p in pages
+    ]
     for i, (raw, scanned, width, height, rules) in enumerate(read):
-        lines = pages[i].lines
-        margins = frozenset(
-            (ln.y0, ln.text) for k, ln in enumerate(lines) if (i + 1, k) in furniture
-        )
-        pages[i] = _build_page(i + 1, height, raw, scanned, width, rules, margins)
+        pages[i] = _build_page(i + 1, height, raw, scanned, width, rules, margins[i])
+    for i, far in _far_marks(pages, margins).items():
+        raw, scanned, width, height, rules = read[i]
+        pages[i] = _build_page(i + 1, height, raw, scanned, width, rules, margins[i], far)
     return tuple(pages)
+
+
+def _far_marks(
+    pages: list[PageText], margins: list[frozenset[tuple[float, str]]]
+) -> dict[int, frozenset[int]]:
+    """The raised numbers still in the text that are marks of a footnote on the page before or
+    after, as a typesetter puts a note that does not fit under its mark: page index -> segments.
+    A footnote there must open with the number, and have no mark on its own page; and the number
+    must be the next one due where the document's marks count 1, 2, 3 ... in reading order. After
+    a value it also must be the only raised number of its kind on these pages."""
+    if not any(p.raised for p in pages):
+        return {}
+    own = [frozenset(m for mark in p.marks for m in _marks_in(mark)) for p in pages]
+    notes = [
+        frozenset(_opening_marks(_page_notes(list(p.lines), p.height, own[i], p.rules, margins[i])))
+        for i, p in enumerate(pages)
+    ]
+    # every mark in reading order: a number left out already, or a raised one that could be a mark
+    order: list[tuple[int, RaisedNumber | None, list[int]]] = []
+    for i, p in enumerate(pages):
+        kept = [n for n in p.raised if n.in_body]
+        for at in range(len(p.marks) + 1):
+            order += [(i, n, [int(m) for m in _marks_in(n.text)]) for n in kept if n.after == at]
+            order += [
+                (i, None, [int(m)])
+                for mark in p.marks[at : at + 1]
+                for m in _marks_in(mark)
+                if m.isdecimal()
+            ]
+    found: dict[int, frozenset[int]] = {}
+    last = 0
+    for k, (i, number, values) in enumerate(order):
+        if number is None:
+            last = values[-1]
+            continue
+        beside = [j for j in (i - 1, i + 1) if 0 <= j < len(pages)]
+        near = frozenset(m for j in beside for m in notes[j] - own[j])
+        following = next((v[0] for _, n, v in order[k + 1 :] if n is None), None)
+        again = any(
+            n is not None and n is not number and set(v) & set(values) and abs(j - i) <= 2
+            for j, n, v in order
+        )
+        if (
+            values == list(range(last + 1, last + 1 + len(values)))
+            and any(str(v) in near for v in values)
+            and all(str(v) in near | notes[i] for v in values)
+            and (following is None or following > values[-1])
+            and not (number.value and again)
+        ):
+            found[i] = found.get(i, frozenset()) | {number.segment}
+            last = values[-1]
+    return found
 
 
 # ---------------------------------------------------------------- page furniture
@@ -1484,8 +1591,8 @@ def _opening_marks(notes: list[list[Line]]) -> list[str]:
 
 
 def _known_marks(page: PageText) -> frozenset[str]:
-    """The marks left out of the page's text."""
-    return frozenset(m for mark in page.marks for m in _marks_in(mark))
+    """The marks left out of the page's text, less those whose footnote is on another page."""
+    return frozenset(m for mark in page.marks for m in _marks_in(mark)) - page.far_marks
 
 
 def _called(above: list[Line], known: frozenset[str]) -> frozenset[str]:
@@ -1509,10 +1616,16 @@ def _is_list(notes: list[list[Line]]) -> bool:
     )
 
 
+def _counts_on(note: list[Line], mark: str) -> bool:
+    last = (_opening_marks([note]) or [""])[0]
+    return last.isdecimal() and mark.isdecimal() and int(mark) == int(last) + 1
+
+
 def _split_notes(block: list[Line], called: frozenset[str]) -> list[list[Line]]:
     """One line list per footnote. A wrapped line can open with a number too ('and lasted' / '3
     minutes'), so when the first note's mark stands in the text, every other must as well, and
-    after a superscript the others are superscripts."""
+    after a superscript the others are superscripts. A raised number that counts on from the last
+    note opens one even if its mark is on another page."""
     first = _opening_marks([block])
     strict = bool(first) and first[0] in called
     superscript = block[0].text.lstrip()[0] in _SUPERSCRIPTS
@@ -1520,7 +1633,9 @@ def _split_notes(block: list[Line], called: frozenset[str]) -> list[list[Line]]:
     for ln in block[1:]:
         mark = (_opening_marks([[ln]]) or [None])[0]
         opens = mark is not None and (
-            mark in called if strict else _opening_mark(ln.text) is not None
+            mark in called or (ln.raised and _counts_on(notes[-1], mark))
+            if strict
+            else _opening_mark(ln.text) is not None
         )
         if superscript and ln.text.lstrip()[0] not in _SUPERSCRIPTS:
             opens = False
@@ -1915,7 +2030,15 @@ class PdfGovDocIngester:
             )
             + marks
         )
-        return GovDocIngestResult(source, govdoc, paragraphs, pages, ocr_pages, dropped, marks)
+        raised = tuple(
+            (r.page, r.para_no, n.text)
+            for r in rows
+            for n in pages[r.page - 1].raised
+            if r.start <= pages[r.page - 1].lines[n.line].start < r.end
+        )
+        return GovDocIngestResult(
+            source, govdoc, paragraphs, pages, ocr_pages, dropped, marks, raised
+        )
 
     def ingest_full(self, path: Path, conn: sqlite3.Connection) -> GovDocIngestResult:
         """Parse and write sources, govdocs and govdoc_paragraphs in one transaction.
@@ -1940,6 +2063,7 @@ class PdfGovDocIngester:
                 result.ocr_pages,
                 result.furniture,
                 result.marks,
+                result.raised,
             )
         s = result.source
         with conn:
@@ -1984,8 +2108,10 @@ class PdfGovDocIngester:
                     for p in result.paragraphs
                 ],
             )
-            # The document's rows, bound to the audit log, so a bundle can check them.
-            rows_digest.log(conn, s.imported_at_utc, s.id)
+            # The document's rows, bound to the audit log, so a bundle can check them, with the
+            # raised numbers that stay in the text, which the stored text cannot show.
+            raised = [{"page": p, "para_no": n, "number": t} for p, n, t in result.raised]
+            rows_digest.log(conn, s.imported_at_utc, s.id, **({RAISED: raised} if raised else {}))
         return result
 
 
@@ -2227,12 +2353,24 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
     return {n: CutEnds(n in opens, n in ends) for n in sorted(opens | ends)}
 
 
+def _raised_numbers(conn: sqlite3.Connection, govdoc_id: str, para_no: int) -> dict[int, list[str]]:
+    """page -> the raised numbers in the paragraph's text there, as its import logged them."""
+    row = conn.execute("SELECT source_id FROM govdocs WHERE id = ?", (govdoc_id,)).fetchone()
+    logged = rows_digest.entry(conn, row[0]) if row else None
+    out: dict[int, list[str]] = {}
+    for n in (logged or {}).get(RAISED, []):
+        if n["para_no"] == para_no and n["number"] not in out.setdefault(n["page"], []):
+            out[n["page"]].append(n["number"])
+    return out
+
+
 def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
     """A warning for a paragraph whose reading is a layout guess: parts joined across a page
     break by anything but a sentence running on in lower case; a paragraph that opens or ends
-    mid-sentence (cut short, perhaps, by a page break or a misread line); or one with no number
+    mid-sentence (cut short, perhaps, by a page break or a misread line); one with no number
     at the top of a page, after a numbered paragraph that ended a sentence at the foot of the
-    page before, which may be the rest of it. None when none of these."""
+    page before, which may be the rest of it; or one that holds a raised number, which reads as a
+    number of the sentence and may be a footnote's mark. None when none of these."""
     row = conn.execute(
         "SELECT govdoc_id, para_no FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()
@@ -2276,5 +2414,14 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
         notes.append(
             f"ends mid-sentence on page {parts[-1][0]} and may be incomplete;"
             " check the printed page"
+        )
+    for page, numbers in _raised_numbers(conn, *row).items():
+        *others, n = numbers
+        notes.append(
+            f"raised numbers, {', '.join(others)} and {n}, stand in sentences on page {page} and"
+            " may be footnotes' marks; check the printed page"
+            if others
+            else f"a raised number, {n}, stands in a sentence on page {page} and may be a"
+            " footnote's mark; check the printed page"
         )
     return "; ".join(notes) or None
