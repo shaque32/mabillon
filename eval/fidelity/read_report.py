@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import datetime, timedelta
 
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
@@ -72,6 +73,7 @@ EXTRACTION = {
     "not_applicable": "Not applicable",
     "unknown": "Not known",
 }
+DRAWN = timedelta(seconds=10)  # the most a report takes to draw: 5 s on the three public phones
 UNREADABLE = "(this tracer cannot read a case with {})"
 
 
@@ -156,12 +158,13 @@ def _build(run: dict) -> str:
 
 
 def _made(r: PageReader, logged: list[tuple[int, str, str, str, str, str]]) -> str:
-    """The minute the report was made: drawn after the log's entry before it and before its own,
-    a second or two apart, which may be in two minutes."""
-    first, last = (f"{x[1][:10]} {x[1][11:16]}" for x in (logged[0], logged[-1]))
+    """The minute the report was made: its log entry's, or the minute it was begun in, which is at
+    most DRAWN before that entry and never before the entry in front of it."""
+    first, last = (datetime.fromisoformat(x[1]) for x in (logged[0], logged[-1]))
+    due = [f"{t:%Y-%m-%d %H:%M}" for t in (last, max(first, last - DRAWN))]
     line = r.root.find("p", "made")
     m = re.search(r" · made ([\d-]{10} [\d:]{5}) UTC", r.said(line[0]) if line else "")
-    return m[1] if m and first <= m[1] <= last else last
+    return m[1] if m and m[1] in due else due[0]
 
 
 def _opening(r: PageReader) -> list[Part]:

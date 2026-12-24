@@ -15,7 +15,7 @@ import shutil
 import sqlite3
 import urllib.parse
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,17 +120,37 @@ def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
     assert not said("item1 Call[1]", "item1 Call[2]")
 
 
-def test_a_report_made_just_before_its_log_entry_is_not_a_wrong_time(reader):
-    """Drawn at 08:13:59 and logged at 08:14:00."""
+@pytest.mark.parametrize(
+    ("before", "logged", "right", "wrong"),
+    [
+        ("08:13:58.1", "08:14:00.8", ("08:13", "08:14"), ("08:12", "08:15", "09:14")),
+        ("08:00:00", "08:14:00.8", ("08:13", "08:14"), ("08:12", "08:05", "08:00")),
+        ("08:00:00", "08:14:30", ("08:14",), ("08:13", "08:00")),
+        ("08:14:00.1", "08:14:00.8", ("08:14",), ("08:13",)),
+    ],
+)
+def test_a_reports_time_is_its_log_entrys_or_seconds_before(reader, before, logged, right, wrong):
+    """However long ago the log's entry before the report's was."""
 
     def made(shown: str) -> str:
         reader.root = parse(f"<p class='made'>Case x · made 2026-12-24 {shown} UTC</p>")
-        times = ("2026-12-24T08:13:58.1Z", "2026-12-24T08:14:00.8Z")
+        times = (f"2026-12-24T{before}Z", f"2026-12-24T{logged}Z")
         return _made(reader, [(1, t, "", "", "", "") for t in times])
 
-    assert made("08:13") == "2026-12-24 08:13"
-    for other in ("08:14", "08:12", "08:15", "09:14"):
-        assert made(other) == "2026-12-24 08:14"
+    for shown in right:
+        assert made(shown) == f"2026-12-24 {shown}"
+    for shown in wrong:
+        assert made(shown) == f"2026-12-24 {logged[:5]}"
+
+
+def test_a_report_dated_minutes_early_is_a_wrong_time(case, reader):
+    page = case[1]["report.html"]
+    shown = re.search(r" · made ([\d-]{10} [\d:]{5}) UTC", page)
+    assert shown
+    early = f"{datetime.fromisoformat(shown[1]) - timedelta(minutes=9):%Y-%m-%d %H:%M}"
+    wrong = page[: shown.start(1)] + early + page[shown.end(1) :]
+    new = _faults(reader, "report.html", wrong) - _faults(reader, "report.html", page)
+    assert any(kind == "wrong text" and early in said for kind, said, _ in new)
 
 
 STRAY = "The defendant deleted the messages at 3:02 AM."
@@ -168,6 +188,12 @@ def test_no_element_of_a_page_takes_a_word_unread(case, reader):
                 got = pw.planted(kind, page, "", words, rng)
                 assert got is not None
                 assert _faults(reader, name, got[0]) != before, f"{name}: {got[1]}"
+
+
+def test_a_stray_element_among_the_strips_is_named(reader, case):
+    page = re.sub(r"(<div class=.strips.[^>]*>)", r"\1<b>stray</b>", case[1]["gaps.html"], count=1)
+    kinds = {k for k, _, _ in _faults(reader, "gaps.html", page)}
+    assert "wrong text" in kinds or "unread text" in kinds
 
 
 def test_a_case_with_no_verdict_fails_every_page(case, tmp_path):

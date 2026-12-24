@@ -522,9 +522,8 @@ def _strip(r: PageReader, n: Node, source: str) -> None:
         g for g in r.quotes.counts.stretches(r.hours) if g.source == source and g.scope == "app"
     ]
     for x, app, held in zip(kids[1:], apps, bars, strict=False):
-        shaded = [
-            k for k, b in enumerate(x.find("div", "bars")[0].find("span")) if "g" in b.classes
-        ]
+        drawn = [b for box in x.find("div", "bars")[:1] for b in box.find("span")]
+        shaded = [k for k, b in enumerate(drawn) if "g" in b.classes]
         ends = [(day(g.start), day(g.end)) for g in quiet if g.app == app]
         due = [
             k

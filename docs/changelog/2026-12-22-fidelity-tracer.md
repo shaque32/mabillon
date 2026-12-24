@@ -23,7 +23,10 @@
   kind on the 1,463 pages; 3,682 of 3,683 planted faults caught page by page, 50 kinds, 25 or more
   of each where the pages have the place for it (the one missed is a form's label "Reason" beside an
   identical one); and 6,850 stray sentences and 7,425 stray labels put inside elements picked at
-  random on those pages, each one a fault. An earlier state of this PR, on main 906655e3,
+  random on those pages, each one a fault. The minute the report says it was made must be its log
+  entry's, or the minute 10 seconds or less before that entry, since the report is begun before it
+  is logged: 26 stored reports of these cases keep to that, and 182 times 1 to 60 minutes early,
+  planted in them, were each a fault. An earlier state of this PR, on main 906655e3,
   2026-12-24: 0 mismatches of any kind on the 1,463 pages, and 3,531 of 3,532 faults planted with a
   new seed caught page by page. The one missed was a record a lead in the report gave twice: the
   whole run catches it, by holding the report to the claim's page, and the report alone now does
