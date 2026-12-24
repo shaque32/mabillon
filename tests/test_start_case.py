@@ -14,6 +14,7 @@ import html
 import io
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -737,8 +738,6 @@ def test_claims_table_shows_each_proposed_claims_paragraph_open_when_held(app, i
     """Claim extraction check X6: a claim right for its own words can be narrower than its
     paragraph, so the Claims table folds the paragraph as printed under each proposed claim,
     the same text and place as the claim page; open for a claim Accept all leaves out."""
-    import re
-
     from core.review.status import _where
 
     case = _make_case(app, inputs)
@@ -776,6 +775,75 @@ def test_claims_table_shows_each_proposed_claims_paragraph_open_when_held(app, i
     post(app, "/claim/edit", claim=cid, status="accepted", next="/setup")
     row = re.search(rf"<tr id='claim-{re.escape(cid)}'>.*?</tr>", get(app, "/setup").text, re.S)
     assert "claim-para" not in row.group(0)  # only proposed claims carry the fold
+
+
+def _propose_one_more(conn, text: str, cid: str = "claim:named") -> None:  # noqa: ANN001
+    """A second proposed claim on the paragraph the model gave one for."""
+    pid, run = conn.execute(
+        "SELECT paragraph_id, model_run_id FROM claims WHERE status = 'proposed' LIMIT 1"
+    ).fetchone()
+    with conn:
+        conn.execute(
+            "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
+            " VALUES (?, ?, ?, 'identity', 'proposed', ?)",
+            (cid, pid, text, run),
+        )
+
+
+def test_a_claim_with_a_name_its_paragraph_never_writes_is_marked_and_waits(app, inputs):
+    """The name check no longer drops a claim (re-test of 2026-12-24): the claim is marked with
+    the name on Set up, and Accept all leaves it for the examiner."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    before = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    _propose_one_more(conn, 'Item 1 contains a Wickr contact named "Marc Garage".')
+    setup = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+    row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
+    assert "\u201cWickr\u201d is not in this paragraph." in row
+    assert "<details class='claim-para' open>" in row
+    assert setup.count("not in this paragraph.") == 1
+    assert "1 writes a name its paragraph does not and waits for you one by one." in setup
+    n = len(before)
+    assert f"Accept all {n} proposed claim{'s' if n != 1 else ''} as written" in setup
+    post(app, "/claims/accept_all", claims=",".join([*before, "claim:named"]), next="/setup")
+    note = flash(app)
+    assert "1 left for you to decide one by one: claim:named" in note
+    assert "Each has a name its paragraph does not write. Accept it as written" in note
+    assert "no quote" not in note
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:named"]
+    post(app, "/claim/edit", claim="claim:named", status="accepted", next="/setup")
+    assert "is not in this paragraph" not in get(app, "/setup").text  # the examiner decided
+
+
+def test_set_up_names_what_the_proposal_left_out(app, inputs):
+    """One total and "the audit log says why" let true claims go missing in silence."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    assert "id='left-out'" not in get(app, "/setup").text  # nothing proposed yet
+
+    def wrong(prompt: str) -> str:
+        if "Marc Garage" not in prompt:
+            return json.dumps({"claims": []})
+        good = json.loads(proposes(prompt))["claims"]
+        bad = {**good[0], "text": 'Item 1 contains 977 contacts named "Marc Garage".'}
+        return json.dumps({"claims": [*good, bad]})
+
+    app.extractor_for = lambda c: extract.create(c, model=FakeModel(name="f", respond=wrong))
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    n = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
+    assert f"{n} left out by the claim checks (step 2 names each paragraph)" in (
+        app.jobs.current.message  # type: ignore[union-attr]
+    )
+    setup = html.unescape(get(app, "/setup").text)
+    box = re.search(r"<details class='fold' id='left-out'>.*?</details>", setup, re.S).group(0)
+    assert f"Not covered: {n} proposed claim{'s' if n != 1 else ''} left out, " in box
+    assert "1 left out because it gives a number the paragraph does not write." in box
+    assert "977" not in box  # the proposal's own words failed their check
+    assert "Sentences with no proposed claim" in box and "<blockquote>" in box
 
 
 def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, inputs):

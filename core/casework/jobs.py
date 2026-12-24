@@ -331,7 +331,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 "done",
                 f"{proposed} claims proposed from {job.total} paragraphs"
                 + (
-                    f"; {dropped} proposals dropped by the claim checks (the audit log says why)"
+                    f"; {dropped} left out by the claim checks (step 2 names each paragraph)"
                     if dropped
                     else ""
                 )

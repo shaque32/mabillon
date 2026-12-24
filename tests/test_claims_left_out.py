@@ -1,0 +1,142 @@
+"""What a claim proposal left out, named on the Set up page (core/claims/left_out.py)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+from core.claims import extract
+from core.claims.left_out import left_out, unwritten_names
+from core.claims.propose import load_paragraphs, propose_claims
+from core.contracts import ClaimStatus, ClaimType
+from core.llm.runtime import FakeModel
+from core.review import actions
+from tests.test_claims_propose import _db
+
+NOW = datetime(2026, 12, 24, tzinfo=UTC)
+
+P3 = (
+    'On March 12, 2026, PETROV wrote to @northstar: "need 2 more by friday". '
+    "REYES called PETROV at 9:05 p.m. that night. "
+    "Neither of them wrote again."
+)
+
+
+def _claim(text: str, span: str, kind: str = "communication") -> dict:
+    return {"text": text, "claim_type": kind, "span": span}
+
+
+def _case(tmp_path, *answers: object):
+    """A case with paragraph 1 = P3 and paragraph 2 = 'I believe ...', and a model that gives
+    `answers` in order."""
+    conn = _db(tmp_path)
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (P3,))
+    conn.commit()
+    given = iter(answers)
+
+    def respond(_prompt: str) -> str:
+        a = next(given)
+        return a if isinstance(a, str) else json.dumps({"claims": a})
+
+    return conn, extract.create(conn, model=FakeModel(respond=respond), reuse=False)
+
+
+QUOTE = 'On March 12, 2026, PETROV wrote to @northstar "need 2 more by friday".'
+CALL = "REYES called PETROV at 9:05 p.m."
+
+
+def test_nothing_is_listed_before_a_proposal(tmp_path):
+    conn, _ = _case(tmp_path)
+    got = left_out(conn)
+    assert not got.dropped and not got.unclaimed and not got.unread
+
+
+def test_a_sentence_no_claim_came_from_is_listed(tmp_path):
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(p.paragraph_id, p.sentences) for p in got.unclaimed] == [
+        (
+            "para:gd1:1",
+            ("REYES called PETROV at 9:05 p.m. that night.", "Neither of them wrote again."),
+        ),
+        ("para:gd1:2", ("I believe there is probable cause.",)),
+    ]
+    assert not got.dropped and not got.unread
+
+
+def test_a_dropped_proposal_names_its_paragraph_and_its_sentence_stays_listed(tmp_path):
+    """The re-test lost true claims in silence: the app gave one total. A dropped proposal
+    claims no sentence, so its sentence is on the list as well."""
+    wrong = "REYES called PETROV at 9:07 p.m."
+    conn, ex = _case(
+        tmp_path,
+        [
+            _claim(wrong, "REYES called PETROV at 9:05 p.m."),
+            _claim(QUOTE, "PETROV wrote to @northstar"),
+            _claim(QUOTE, "PETROV wrote to @northstar"),  # a repeat loses nothing: not named
+        ],
+        "not json",
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(d.paragraph_id, d.why) for d in got.dropped] == [
+        ("para:gd1:1", ("it gives a number the paragraph does not write",)),
+        ("para:gd1:2", ("the model's whole answer could not be used",)),
+    ]
+    assert "REYES called PETROV at 9:05 p.m. that night." in got.unclaimed[0].sentences
+    assert wrong not in str(got)  # never the model's unverified words
+
+
+def test_a_quote_counts_the_sentence_it_was_read_from(tmp_path):
+    conn, ex = _case(
+        tmp_path, [_claim(QUOTE, "On March 12, 2026"), _claim(CALL, "REYES called PETROV")], []
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).unclaimed[0].sentences == ("Neither of them wrote again.",)
+
+
+def test_a_short_span_that_stands_in_two_sentences_counts_only_the_nearer_one(tmp_path):
+    """'PETROV' is in both sentences: only the sentence that shares the claim's words counts, so
+    the other is not hidden."""
+    conn, ex = _case(tmp_path, [_claim(CALL, "PETROV")], [])
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    first, last = left_out(conn).unclaimed[0].sentences
+    assert first.startswith("On March 12") and last == "Neither of them wrote again."
+
+
+def test_a_paragraph_never_read_is_named(tmp_path):
+    """One the expert had already given a claim, and one a stopped run did not reach."""
+    conn, ex = _case(tmp_path, [])
+    actions.add_claim(
+        conn, "C01", "para:gd1:2", "It is so.", ClaimType.EVENT, "expert:Test", lambda: NOW
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(u.paragraph_id, u.has_claim) for u in got.unread] == [("para:gd1:2", True)]
+
+
+def test_only_the_latest_proposal_of_a_paragraph_counts(tmp_path):
+    conn, ex = _case(tmp_path, "not json", [], [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    paras = load_paragraphs(conn)
+    propose_claims(conn, ex, paras, lambda: NOW)
+    assert left_out(conn).dropped
+    propose_claims(conn, ex, paras, lambda: NOW)
+    got = left_out(conn)
+    assert not got.dropped and len(got.unclaimed[0].sentences) == 2
+
+
+def test_removing_a_claim_does_not_list_its_sentence(tmp_path):
+    """The expert read that sentence's claim and removed it: it was not left out in silence."""
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    before = left_out(conn)
+    actions.set_claim_status(conn, c.id, ClaimStatus.REMOVED, "expert:Test")
+    assert left_out(conn) == before
+
+
+def test_unwritten_names_reads_the_whole_paragraph(tmp_path):
+    conn, _ = _case(tmp_path)
+    assert unwritten_names(conn, "para:gd1:1", "PETROV wrote on Signal.") == ["Signal"]
+    assert unwritten_names(conn, "para:gd1:1", CALL) == []
+    assert unwritten_names(conn, "para:none", CALL) == []
