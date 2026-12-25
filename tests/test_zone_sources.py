@@ -377,12 +377,18 @@ def test_a_zone_table_keyed_in_another_case_is_read(tmp_path: Path, key: str) ->
     lv.add("Turbo_Battery", **{"Timestamp": "2024-03-05T00:00:00Z", "Timezone": CHI})
     src = lv.write_zip(tmp_path / "a.zip")
     out = tmp_path / "p.zip"
+    renamed = False
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item)
-            if item.filename.endswith(".json"):
-                data = json.dumps(json.loads(data)).replace('"Turbo_Battery"', f'"{key}"').encode()
+            # the manifest is _lava_data.lava (CodeRabbit on #388: a .json name matched nothing)
+            if item.filename.endswith("_lava_data.lava"):
+                text = json.dumps(json.loads(data))
+                assert '"Turbo_Battery"' in text
+                data = text.replace('"Turbo_Battery"', f'"{key}"').encode()
+                renamed = True
             zout.writestr(item, data)
+    assert renamed
     conn = _db()
     LeappImporter(source_id="p").import_source(out, conn)
     assert _zone(conn) is None
@@ -607,16 +613,19 @@ def test_a_change_log_keyed_in_another_case_is_read(tmp_path: Path) -> None:
     _travel_log(lv)
     src = lv.write_zip(tmp_path / "a.zip")
     out = tmp_path / "p.zip"
+    renamed = False
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item)
-            if item.filename.endswith(".json"):
-                data = (
-                    json.dumps(json.loads(data))
-                    .replace('"samsung_wellbeing_timezone"', '"Samsung_Wellbeing_Timezone"')
-                    .encode()
-                )
+            if item.filename.endswith("_lava_data.lava"):  # the manifest (CodeRabbit on #388)
+                text = json.dumps(json.loads(data))
+                assert '"samsung_wellbeing_timezone"' in text
+                data = text.replace(
+                    '"samsung_wellbeing_timezone"', '"Samsung_Wellbeing_Timezone"'
+                ).encode()
+                renamed = True
             zout.writestr(item, data)
+    assert renamed
     conn = _db()
     LeappImporter(source_id="p").import_source(out, conn)
     assert _zone(conn) is None
@@ -872,3 +881,97 @@ def test_a_zone_source_the_manifest_names_no_table_for_blocks_the_zone(
         assert _zone(conn) is None
         assert device["zone_tables_not_read"] == {"X": "the manifest names no table for it"}
         assert "leapp_zone_table_not_read" in _codes(conn)
+
+
+def _given(conn: sqlite3.Connection, zone: str) -> str | None:
+    from core.review import actions
+
+    (did,) = conn.execute("SELECT id FROM devices").fetchone()
+    return actions.set_device_zone(conn, did, zone, "expert:Test")
+
+
+def _sms(lv: Lava, at: str) -> None:
+    lv.add("get_sms_mms", **{"Date": at, "Type": "Received", "Address": "+19195550100",
+                             "Body": "hi", "MSG ID": at})  # fmt: skip
+
+
+def test_one_clock_names_beside_an_unreadable_value_are_no_change_of_zone(
+    tmp_path: Path,
+) -> None:
+    # #364 review on #336: Asia/Calcutta and Asia/Kolkata are one clock at every record, so the
+    # phone did not change zone because a third value could not be read; the value stays set
+    # aside and listed, no one zone is set, and an expert may give one, as on main
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": "Asia/Calcutta"})
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-05T00:00:00Z",
+                                      "Timezone": "Asia/Kolkata"})  # fmt: skip
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-07T00:00:00Z", "Timezone": "America"})
+    _sms(lv, "2024-03-03T12:00:00Z")
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert "zone_spans" not in device
+    assert device["zones_not_read"] == {"America": 1}
+    s = coverage.summary(conn, "p")
+    assert s is not None
+    assert "America" in " ".join(i.plain for i in s.items)  # shown, never dropped
+    assert _given(conn, "Asia/Kolkata") == "Asia/Kolkata"
+
+
+def test_two_names_that_differ_beside_an_unreadable_value_still_changed_zone(
+    tmp_path: Path,
+) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-05T00:00:00Z", "Timezone": CHI})
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-07T00:00:00Z", "Timezone": "America"})
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert "zone_spans" in device
+    assert device["zones_not_read"] == {"America": 1}
+    from core.review.actions import ReviewError
+
+    with pytest.raises(ReviewError):
+        _given(conn, NY)
+
+
+@pytest.mark.parametrize(("sms_at", "changed"), [("2024-01-20T12:00:00Z", False),
+                                                  ("2024-07-20T12:00:00Z", True)])  # fmt: skip
+def test_names_are_one_clock_only_at_every_record_of_the_phone(
+    tmp_path: Path, sms_at: str, changed: bool
+) -> None:
+    # overseer on the #336 fix: America/Phoenix and America/Denver keep one offset in winter
+    # only, so a phone with a summer record recorded two clocks
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-01-10T00:00:00Z", "Timezone": "America/Phoenix"})
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-01-15T00:00:00Z",
+                                      "Timezone": "America/Denver"})  # fmt: skip
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-01-17T00:00:00Z", "Timezone": "America"})
+    _sms(lv, sms_at)
+    _conn, device = _import(tmp_path, lv)
+    assert ("zone_spans" in device) is changed
+
+
+def test_bug_reports_with_no_report_name_never_share_a_value(tmp_path: Path) -> None:
+    # CodeRabbit on #388: a report with an empty Source File may not take another unnamed
+    # report's recorded zone property
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "", "none: the report records no usable time zone", "2024-03-05 15:00:00")
+    lv.add("bugreport_device_facts", **{"Fact": "persist.sys.timezone", "Value": "Europe/Paris",
+                                        "Origin": "getprop", "Source File": ""})  # fmt: skip
+    lv.add("get_battery_usage_v4", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    conn, device = _import(tmp_path, lv)
+    assert "Europe/Paris" not in [z["zone"] for z in device["zones_seen"]]
+    assert _zone(conn) is None
+
+
+def test_an_agreeing_log_counts_its_rows_and_dates_in_the_zone(tmp_path: Path) -> None:
+    # CodeRabbit on #388: the coverage line states what the zone rests on
+    lv = Lava(leapp="ALEAPP")
+    _bugreport(lv, "r.zip", CHI, "2024-03-09 15:00:00")
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": CHI, "New Timezone": CHI}
+    lv.add("samsung_wellbeing_timezone", **row)
+    _conn, device = _import(tmp_path, lv)
+    (z,) = device["zones_seen"]
+    assert z["rows"] == 2
+    assert z["first"] == "2024-03-02T00:00:00Z"
+    assert "samsung_wellbeing_timezone" in z["tables"]
