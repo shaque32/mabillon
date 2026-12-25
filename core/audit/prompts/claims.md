@@ -1,6 +1,6 @@
 # Claim extraction prompt (HUMAN-OWNED, Arsh)
 
-DRAFT v1.2 (round 3), 2026-12-24, not signed. v1.1 signed by Arsh on 2026-12-15; v1.0 signed 2026-10-07.
+v1.2, signed by Arsh on 2026-12-25. v1.1 signed 2026-12-15; v1.0 signed 2026-10-07.
 v1.2 adds the earlier sentences that give a missing date, table row, name, number or message, makes
 each claim stand alone, keeps limits and beliefs with every claim they cover, and says plainly
 what each type is (failures of the 2026-12-24 re-test).

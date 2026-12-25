@@ -1,5 +1,7 @@
-## 2026-12-24: Claim proposal can send the day an earlier paragraph gives; "Not covered" lists words that point back
-- Changed: some of this works now, some waits for signed prompts. Now:
+## 2026-12-24: Claim proposal sends the day an earlier paragraph gives; "Not covered" lists words that point back
+- Changed: claims prompt v1.2, the days prompt v1.0 and the links prompt v1.0 (eval only) are
+  signed: Arsh approved their exact text, the privacy wording below and one paid re-test on
+  2026-12-25. By code alone:
   - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
     said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
     claim back.
@@ -9,8 +11,7 @@
   - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
     claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
     (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
-  Once claims prompt v1.2 and the days prompt are signed (they are not in this PR, so none of
-  this runs yet):
+  With the signed prompts:
   - Many paragraphs give a time and no date. `core/claims/days.py` sends the case's cloud model the
     whole document once and asks which earlier paragraph writes the day. Code keeps an answer only
     when the date stands there word for word as one calendar day, the paragraph writes none, and the
@@ -28,7 +29,10 @@
   - Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records
     each prompt's sha256, and can run a second arm with links (`--links-from`), for information only.
     The next re-measure's eight PDFs are allowed by hash.
-- Where: branch claude/project-thread-hpp3hd-prompt
+  - Privacy wording, approved with the prompts: `docs/SECURITY_PRIVACY.md`, the explanation of Fast
+    on Set up and `site/privacy.html` now say that the government document's whole text is sent
+    once. The one text that did not go out before: a paragraph that already has claims.
+- Where: PR #385
 - Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
     given, 65 of 70 found. An earlier set failed (1 wrong of 102, and 16 of 27 years from a code step
@@ -42,9 +46,14 @@
     nothing missing.
   - $0 replay of 1,842 stored answers to the signed v1.1: the same claims and types as #384, 16
     dropped, each for a full stop or comma inside a closing quote mark (as on main).
-- Open: prompts v1.2 and days are unsigned and have not run on claude-opus-5-5. Affidavits that
+- Open: prompts v1.2 and days have not run on claude-opus-5-5 (one paid re-test follows), and v1.2
+  has not been tried on the local model. The replacement for the dropped full-stop quotes is a pull
+  request of its own; the coverage above was measured with that step in. Affidavits that
   name a phone or person once and refer back later will still get claims with a gap.
-- Affects: capabilities now; privacy once signed (a request then holds the whole document's text)
+- Affects: capabilities; privacy (one request holds the whole document's text); customer-facing
+  privacy wording
 - Status doc: pending: in the claim proposal entry add "'Not covered' also lists paragraphs whose
-  claims point back to something said earlier without naming it (code only)." In "Failure handling", after "Timeout 120 s", add "(600 s for the
-  document's days call, once its prompt is signed)".
+  claims point back to something said earlier without naming it (code only)." In "Signed prompts on
+  main", change claims v1.1 to "claims v1.2 (signed 2026-12-25, #385)" and add "claim days v1.0
+  (cloud cases only, signed 2026-12-25, #385)", with "no result on the product's model yet". In
+  "Failure handling", after "Timeout 120 s", add "(600 s for the document's days call)".

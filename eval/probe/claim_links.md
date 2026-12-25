@@ -1,6 +1,6 @@
 # Claim links prompt (HUMAN-OWNED, Arsh)
 
-DRAFT v1.0, 2026-12-24, not signed. One call for each document, before claims are proposed.
+v1.0, signed by Arsh on 2026-12-25. One call for each document, before claims are proposed.
 Code checks every answer (core/claims/links.py).
 Only the text after the next line is sent to the model.
 
