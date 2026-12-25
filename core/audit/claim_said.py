@@ -339,7 +339,7 @@ class Said:
             )
             if why:
                 return why
-        return "" if reports else claim_against.problem_of_part(p.words, texts)
+        return ""
 
     def rest_of(self, claim: str, p: Part, rows: Sequence[Any]) -> str | None:
         """What a part says beside the words it reports, when the message holds those just as they

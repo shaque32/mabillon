@@ -33,6 +33,7 @@ _ITS_OWN = re.compile(
     r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b\W*)*",
     re.I,
 )
+_ANOTHER = re.compile(r"\band an?\b|[.;]\s")  # "at 1:00 p.m. and a 65-second call"
 _CALL_AT = re.compile(
     r"[ -]*(?:(?:phone|telephone|voice|video|incoming|outgoing) )?call(?: (?:to|from|with))?\s+"
     r"(?:on\s+)?(?:at|about|around|approximately)?(?: (?:about|around|approximately))?\s+",
@@ -58,7 +59,8 @@ def of_two_calls(check: AnswerCheck, claim: str, p: Part) -> str:
     clocks = list(ca._CLOCK.finditer(blank))  # noqa: SLF001
     for x in long:
         m = next((m for m in reversed(clocks) if m.end() <= x.at), None)
-        if not m or not _ITS_OWN.fullmatch(bare[m.end() : x.at]):  # "a 65-second call at 1 p.m."
+        own = bare[m.end() : x.at] if m else ""
+        if not _ITS_OWN.fullmatch(own) or _ANOTHER.search(own) or not m:
             m = next((m for m in clocks if m.start() >= x.end), None)
             if not m or not _CALL_AT.fullmatch(bare[x.end : m.start()]):
                 continue

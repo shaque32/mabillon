@@ -300,6 +300,8 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
                     now = sent.hour * 60 + sent.minute
                     hours = {min(hours, key=lambda h: (h - now) % 1440)}
                 out.minutes.update(hours)
+        for m in ca._CLOCK.finditer(text):  # "1pm-3pm"
+            out.minutes.update(ca._minutes(m))
         for m in re.finditer(r"\b(?:(noon|midday)|(midnight))\b", low):
             out.minutes.add(720 if m[1] else 0)
         if sent is None:
@@ -639,7 +641,10 @@ class Days:
             if self._told(*m.span()) or _IT.match(t, m.end()) or _TO_A_CLOCK.match(t, m.end()):
                 continue
             b = self._under_end(m)
-            if self._acts(m.end(), b) and not re.match(rf" (?:the )?(?:{_MON}|\d)", t[m.end() : b]):
+            # "two days after Christmas to ask for work": nothing was sent or made there
+            to = re.search(r" to [a-z]+\b", t[m.end() : b])
+            acts = self._acts(m.end(), m.end() + to.start() if to else b)
+            if acts and not re.match(rf" (?:the )?(?:{_MON}|\d)", t[m.end() : b]):
                 under.append((m.start(), b))
         if not self._acts(0, len(t)):
             return [Clause([(0, len(t))])]
@@ -798,9 +803,7 @@ class Days:
     def _in_order(self, first: Sequence[Any], then: Sequence[Any], word: str) -> str:
         """Why some records do not stand before some others, or ""."""
         pairs = [(a, b) for a in first for b in then if self._different(a, b)]
-        if not pairs:
-            return f"{word!r} sets two records in an order: cite both, or that word is open"
-        if any((b.ts - a.ts).total_seconds() >= -2 for a, b in pairs):
+        if not pairs or any((b.ts - a.ts).total_seconds() >= -2 for a, b in pairs):
             return ""
         a, b = pairs[0]
         return f"{word!r} puts {a.id} before {b.id}, and it came after it"
@@ -835,8 +838,10 @@ class Days:
                     and re.match(r" to\b", t[m.end() :])
                 ):
                     continue
-                rows = self._rows_at(m.start(), c)
-                out.append(Reading(m.start(), m.end(), self._in_order(prior.rows, rows, m[0])))
+                rows, before = self._rows_at(m.start(), c), prior.rows
+                if rx is _REPLIED:  # it may answer any record that is cited
+                    rows, before = self._own(m.start()), self.every
+                out.append(Reading(m.start(), m.end(), self._in_order(before, rows, m[0])))
         return out
 
     def _precedes(self) -> list[Reading]:
@@ -1035,7 +1040,6 @@ class Days:
             if not (m["same"] or m["w"] or t[m.start() :][:4] == "that"):
                 continue
             if self._told(*m.span()):
-                out += self._told_day(m, 0)
                 continue
             c = self._clause(m.start())
             r = self._count(m.start(), m.end(), "later", 0, 0)
@@ -1313,7 +1317,6 @@ class Days:
             ]
             pairs = [(a, b) for a, b in pairs if a.ts <= b.ts]
             if not pairs:
-                out.append(Reading(*m.span(), f"{word!r} follows another record: cite both"))
                 continue
             kind = m["kind"]
             calls, texts = (

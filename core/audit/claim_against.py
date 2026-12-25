@@ -173,7 +173,6 @@ def problem(t: _Report, others: Sequence[Any]) -> str:
         or _measured(t.text, own)
         or _timed(t.text, own)
         or _whose(t, own)
-        or _unheld(t, own, others)
     )
 
 
@@ -202,33 +201,6 @@ _ASKED = re.compile(
 
 
 _DOES = re.compile(r"\b(?:can|could|will|would|did|do|am|is|was|have|had)\b", re.I)
-_DOUBT = re.compile(r"\b(?:maybe|might|perhaps|possibly|unless|if (?:you|u|ya))\b", re.I)
-_HEDGED = re.compile(  # any word of a claim that may stand for such a doubt
-    r"\b(?:maybe|might|perhaps|possib\w+|prob\w*|likely|if|unless|provided|depend\w*|condition\w*"
-    r"|hop\w+|think\w*|thought|guess\w*|could|may|unsure|seem\w*|appear\w*|tr(?:y|ied|ying)"
-    r"|suppos\w*|consider\w*|whether|once|when|until|tentativ\w*|in (?:return|exchange))\b",
-    re.I,
-)
-
-
-def _in_doubt(text: str, own: list[str]) -> str:
-    """The message says "maybe" or "if you" of what the claim reports as settled."""
-    if _HEDGED.search(text):
-        return ""
-    held = [
-        (cs._content(x), _DOUBT.search(x))
-        for y in own
-        for x in re.split(r"[.!?\n]+", y)
-        if x.strip()
-    ]
-    stems = cs._content(text)
-    most = max((len(stems & x) for x, _ in held), default=0)
-    here = [m for x, m in held if len(stems & x) == most]
-    if most and all(here):
-        return f"the message it cites says it with {here[0][0]!r}"  # type: ignore[index]
-    return ""
-
-
 _FINAL = re.compile(
     r"\b(?:settled|landed|compromised|closed|shook hands) (?:up)?(?:on|at)\b[^.;,\d]{0,20}?\$?"
     r"(?P<n>\d+)",
@@ -280,17 +252,6 @@ def beside_report(claim: str, words: str, rows: Sequence[Any], near: Sequence[An
     return ""
 
 
-def problem_of_part(words: str, rows: Sequence[Any]) -> str:
-    """The same of a part whose telling is not read ("According to QUILL's message, the lamp was
-    fixed"): only what is safe when its other words are not told from the reported ones."""
-    own = [cs._plain(r.text) for r in rows if r.group and r.text.strip()]
-    words = cs._plain(words)
-    if not own or re.search(r'["“”]', words) or _ASKED.search(words) or cs._LESS.search(words):
-        return ""
-    why = "" if cs._NO.search(words) else _denies_it(words, own, False) or _in_doubt(words, own)
-    return why or _measured(words, own) or _timed(words, own)
-
-
 def _denies_it(text: str, own: list[str], told: bool = True) -> str:
     """The clauses that come nearest to a report all deny it: "he never called"."""
     held = [c for x in own for c in cs._clauses(x)]
@@ -320,7 +281,7 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
         return ""
     if cs._ASKS.match(t.verb):
         return ""
-    if why := _denies_it(text, own) or _in_doubt(text, own):
+    if why := _denies_it(text, own):
         return why
     if cs._LESS.search(text):
         return ""
@@ -437,20 +398,3 @@ def _whose(t: _Report, own: list[str]) -> str:
         if of == {"my"}:
             return f"the message it cites says 'my {m[2]}', its sender's own"
     return ""
-
-
-def _unheld(t: _Report, own: list[str], others: Sequence[Any]) -> str:
-    """No word of a report stands in its message, nor in what that answers."""
-    texts = [*own, *(cs._plain(r.text) for r in others)]
-    held = [w.casefold() for x in texts for w in _WORD.findall(x)]
-    if not _own_words(t.text) or not any(len(w) > 2 for x in own for w in _WORD.findall(x)):
-        return ""
-    if figures_in(t.text) & set().union(*map(figures_in, texts)):
-        return ""
-    told = [w.casefold() for w in _WORD.findall(cs._plain(t.text))]
-    told = [w for w in told if w.replace("'", "") not in cs._EMPTY]
-    if any(
-        min(len(a), len(b)) > 2 and a[:2] == b[:2] or stem(a) == stem(b) for a in told for b in held
-    ):
-        return ""
-    return f"no word of {t.text.strip()[:60]!r} stands in the message it cites"
