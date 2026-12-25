@@ -1,4 +1,4 @@
-## 2026-12-25: Enter in a reason box no longer records a decision
+## 2026-12-25: Enter in a reason box no longer records a decision (#386)
 - Changed: pressing Enter in a form pressed the form's first button. In an evidence item's reason
   box that was Accept (or Confirm contradiction, or Accept these assumptions), so an examiner who
   typed a reason for a dismissal and pressed Enter recorded an acceptance. Every form that records
@@ -11,7 +11,7 @@
   `evidence.decide` lines of the Audit log, and look for an acceptance whose reason argues against
   the item. "Change your decision" on that item corrects it; the log keeps both. Nothing is
   corrected automatically.
-- Where: local only
+- Where: PR #386
 - Verified: `tests/test_enter_key.py` walks the pages of an audited synthetic case and fails on any
   form where Enter would reach a button that records something; it fails without the change. The
   scripted demo in Chromium (2026-12-25, Linux), before and after: Enter in every kind of box of
