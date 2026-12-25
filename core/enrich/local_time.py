@@ -6,6 +6,7 @@ The phone's zone is devices.timezone. The offset printed in a report can be a di
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -20,6 +21,24 @@ def parse_utc(value: str | None) -> datetime | None:
     if dt.utcoffset() is None:
         return None  # stored times are always aware; refuse to guess
     return dt.astimezone(UTC)
+
+
+_EPOCH_RE = re.compile(r"\s*-?\d{1,12}(?:\.\d+)?\s*")
+
+
+def epoch_note(raw: str | None, utc: datetime | str | None) -> str:
+    """ " (UTC epoch seconds)" when the time as the source holds it is a bare count of seconds that
+    gives this UTC time (LEAPP's tables), else "": a number no reader can take for a time. It goes
+    beside the raw value, outside its quotes, since the source does not say it. `utc` may be the
+    stored text; one that cannot be read gives no note."""
+    if isinstance(utc, str):
+        try:
+            utc = parse_utc(utc)
+        except (ValueError, OverflowError):
+            return ""
+    if raw is None or utc is None or not _EPOCH_RE.fullmatch(raw):
+        return ""
+    return " (UTC epoch seconds)" if abs(float(raw) - utc.timestamp()) < 1 else ""
 
 
 def device_zone(conn: sqlite3.Connection, device_id: str | None) -> ZoneInfo | None:

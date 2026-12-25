@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from core.audit.context import context_ids
 from core.contracts import ExhibitMatch, ProvenanceTier
-from core.enrich.local_time import device_zone, format_local, parse_utc
+from core.enrich.local_time import device_zone, epoch_note, format_local, parse_utc
 
 WINDOW = 20  # messages either side of the matched message
 RELATED_CAP = 40  # messages shown per related thread
@@ -41,6 +41,7 @@ class Line:
     body: str
     tier: ProvenanceTier  # observed for every message line
     is_target: bool = False
+    raw_note: str = ""  # what the raw value is, when it is a bare number of seconds (epoch_note)
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
                 body=body,
                 tier=ProvenanceTier.OBSERVED,
                 is_target=rid == target,
+                raw_note=epoch_note(ts_raw, ts_utc),
             )
         )
     return out

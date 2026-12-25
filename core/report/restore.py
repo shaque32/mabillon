@@ -149,7 +149,8 @@ def context_table(lines: tuple[Line, ...] | list[Line]) -> str:
         body = q(ln.body) + (f"<br><strong class='warn'>{e(label)}</strong>" if label else "")
         out.append(
             f"<tr{cls}><td class='t'>{e(ln.utc)}</td><td class='t'>{e(ln.local)}</td>"
-            f"<td>{q(ln.raw or 'not given')}</td><td>{who}</td><td>{e(ln.direction)}</td>"
+            f"<td>{q(ln.raw or 'not given')}{e(ln.raw_note)}</td><td>{who}</td>"
+            f"<td>{e(ln.direction)}</td>"
             f"<td>{body}</td><td>{e(ln.tier.value)}</td>"
             f"<td class='mono'>{e(ln.source_id)} {e(ln.locator)}</td></tr>"
         )
