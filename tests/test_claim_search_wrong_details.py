@@ -152,12 +152,16 @@ def test_a_none_a_first_and_a_last_rest_on_a_search_that_shows_it():
     claim = "ADEYEMI sent QUILL no messages after March 5, 2026."
     assert "rests on no search" not in _shown(p, claim, searches=[none])
     assert "rests on no search that finds nothing" in _shown(p, claim, a, searches=[all_])
-    assert _shown(p, "ADEYEMI's last message to QUILL.", b, searches=[all_]) == ""
-    assert "also holds later ones" in _shown(
-        p, "ADEYEMI's last message to QUILL.", a, searches=[all_]
-    )
-    assert "also holds earlier ones" in _shown(p, "QUILL got a first message.", b, searches=[all_])
+    got = _shown(p, "ADEYEMI's last message to QUILL.", b, searches=[all_])
+    assert "speaks for more than the records it cites" in got
     assert "rests on no search" in _shown(p, "ADEYEMI's last message to QUILL.", b)
+    p.message("02-20 10:00", HI), p.message("04-01 10:00", HI)
+    days = used(p, "messages", app="SMS", after="2026-03-03", before="2026-03-06")
+    last = "ADEYEMI's last message to QUILL between March 3 and March 6, 2026."
+    assert _shown(p, last, b, searches=[days]) == ""
+    assert "also holds later ones" in _shown(p, last, a, searches=[days])
+    first = "QUILL's first message from ADEYEMI between March 3 and March 6, 2026."
+    assert "also holds earlier ones" in _shown(p, first, b, searches=[days])
 
 
 def test_the_time_between_two_records():

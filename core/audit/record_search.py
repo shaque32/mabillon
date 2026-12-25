@@ -33,7 +33,7 @@ from core.identity.aliases import person_names
 from core.review import account_names, device_names
 from core.zones import device_zones, given_zones
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 FILTERS: dict[str, tuple[str, ...]] = {
     "messages": (
         "text",
@@ -1021,6 +1021,35 @@ class RecordSearch:
                 out |= _called(set(names))
         return out
 
+    def called(self, aid: str) -> set[str]:
+        """Every name and number the case has for an account."""
+        return self._account_called(aid)
+
+    def chat_account(self, r: _Row) -> str | None:
+        """The other side's account where the record itself stores it as the id of its chat: an
+        app that keeps a chat of two under the account it is with. Never read from who else wrote
+        there, nor from a title."""
+        app, _, key = r.group.partition(":chat:")
+        if not key:
+            return None
+        aid = self._chat_accounts.get((r.source_id, namespace(r.app), key))
+        return None if aid is None or self._own(aid, r.device_id) else aid
+
+    @cached_property
+    def _chat_accounts(self) -> dict[tuple[str, str, str], str]:
+        rows = self.conn.execute("SELECT id, source_id, app, identifier FROM accounts")
+        return {(s, namespace(app), ident): aid for aid, s, app, ident in rows}
+
+    @cached_property
+    def apps(self) -> set[str]:
+        """The apps whose messages or calls these files hold."""
+        return {r.app for r in (*self._messages, *self._calls)}
+
+    def gaps(self, search: str, filters: Mapping[str, Any]) -> tuple[str, ...]:
+        """Why a search over messages or calls would not have found every record of its kind;
+        empty when it would."""
+        return self._absence_gaps(search, filters)
+
     def who(self, r: _Row) -> tuple[set[str], set[str]]:
         """Every name and number the case has for who sent a record, and for who got it: empty
         when the record does not say. A phone's name stands for its user, and the other way."""
@@ -1166,6 +1195,12 @@ class RecordSearch:
             to = [self._owner_side(others[0] if others else None, r.device_id)]
         sender = (self._owner_side if sent else self._side)(first, r.device_id)
         shown = ", ".join(to) if len(to) < 3 else f"{len(to)} members of the chat"
+        if (not others if sent else first is None) and r.direction != "unknown":
+            if peer := self.chat_account(r):  # the record's own chat id is the other side's account
+                kept = (
+                    f"(not in the record; its chat is kept under {self._side(peer, r.device_id)})"
+                )
+                sender, shown = (sender, kept) if sent else (kept, shown)
         title = " ".join((self._titles.get(r.group) or "").split())
         title = title if len(title) <= 80 else title[:80] + "..."
         body = r.text if whole or len(r.text) <= MAX_BODY else r.text[:MAX_BODY] + " [cut here]"
@@ -1338,6 +1373,11 @@ class RecordSearch:
                 " search is not known"
             )
         gaps = () if groups else self._absence_gaps(what, a)
+        if groups and a.get("after") and a.get("before") and not self._absence_gaps(what, a):
+            self._asides.append(
+                f"these files hold every such record of the period, so a first, a last or an only"
+                f" one of these {what} can rest on this search"
+            )
         out = self._list(head, _Lines(groups, line), a, note, [r.id for r in rows], gaps)
         return replace(out, least=max(0, least), unnamed=len(unnamed))
 

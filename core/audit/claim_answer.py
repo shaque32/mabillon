@@ -21,11 +21,12 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.audit.claim_grounds import not_found, only_who, reaches, stranger, uncounted, unnamed_side
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 
 class _Strict(BaseModel):
@@ -243,6 +244,13 @@ _REPORTED = re.compile(
     r"\b(?:wrote|writing|said|saying|told|telling|ask(?:ed|ing)|answer(?:ed|ing)|repl(?:ied|ying)"
     r"|texted|texting|stat(?:ed|ing)|announc(?:ed|ing)|know|inform(?:ed|ing)|warn(?:ed|ing))\b"
     r"[^.]*?(\b(?:(?<!after )that|whether|about|if|not to)\b[^.]*)",
+    re.I,
+)
+_CONTENT = re.compile(
+    r"\b(?:ask|offer(?:ed|ing)?|comment(?:ed)?|remark(?:ed)?|statement|added|explain(?:ed|ing)"
+    r"|not(?:ed|ing)|mention(?:ed|ing)|report(?:ed|ing)|promis(?:ed|ing)|advis(?:ed|ing)"
+    r"|suggest(?:ed|ing)|proposed|warned|notice|reading|joked|complained|admitted|observed)\b"
+    r"[^.\0]{0,40}?(\b(?:(?<!after )that|whether|if|to (?=[a-z]+\b))[^.]*)",
     re.I,
 )
 # One event: such a claim speaks of one record, the one with its quoted words or at its time.
@@ -688,7 +696,7 @@ class AnswerCheck:
             out += self._none_period(claim, p, again) + self._writer(p)
             if out or not ids:
                 return out
-        out += self._confirm(claim, p)
+        out += self._grounds(claim, p) + self._confirm(claim, p)
         return out or self._details(claim, p, ids)
 
     def _read_into(self, p: Part) -> str:
@@ -761,6 +769,14 @@ class AnswerCheck:
                 " or it is open"
             ]
         ids = [r.id for r in p.records]
+        rows = [r for i in ids if (r := self.search.row(i))]
+        if not _APP_NAMED.search(p.words) and only_who(
+            self.search, self._own_words(claim, p, "\0"), rows
+        ):
+            return [
+                f"{ids[0]} names nobody on that side, so it cannot differ from who the claim says"
+                " it was: open"
+            ]
         chosen = all(self.search.curated(i) for i in ids)
         if chosen and all(i.startswith("contact:") for i in ids):
             return [
@@ -939,11 +955,68 @@ class AnswerCheck:
                     )
         return ""
 
+    def _grounds(self, claim: str, p: Part) -> list[str]:
+        """The two rules of core/audit/claim_grounds.py: who is on a side comes from the record
+        itself, and what a part says beyond its records only from a search that would have found
+        the others."""
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
+        bare = self._own_words(claim, p, " ", True)
+        if why := unnamed_side(self.search, bare, rows, _plain):
+            return [why]
+        if name := stranger(self.search, bare, rows):
+            return [
+                f"no record it cites names {name!r} as a side: that it was this one is a part of"
+                " its own, open or to confirm"
+            ]
+        found = [
+            r
+            for s in p.searches
+            if s.search in ("messages", "calls")
+            for i in self.search.run(s.search, s.filters).ids
+            if (r := self.search.row(i))
+        ]
+        if _COUNTED.search(_countable(p.words)) or _BY_WAY.search(p.words):
+            if lost := uncounted(self.search, _plain(_blank(claim)), [*rows, *found]):
+                return [
+                    f"{len(set(lost))} of the records it counts (such as {lost[0]}) name nobody on"
+                    " the other side, so how many were with one person is open"
+                ]
+        word, never = reaches(_blank(claim), self._own_words(claim, p, "\0", True), rows)
+        word = word or not_found(_blank(p.why))
+        if not word:
+            return []
+        if never:
+            return [f"no file can show {word!r}: it speaks of more than any records hold; open"]
+        lacks: list[str] = []
+        for s in p.searches:
+            if s.search not in ("messages", "calls"):
+                continue
+            if gaps := self.search.gaps(s.search, s.filters):
+                lacks += gaps
+            elif not self._outside(claim, p, [s]):
+                return []
+            else:
+                lacks.append("the claim does not name the start and the end of the period searched")
+        return [
+            f"{word!r} speaks for more than the records it cites, and"
+            + (
+                " its search would not have found every other one: " + "; ".join(lacks[:3])
+                if lacks
+                else " it rests on no search that would have found the others"
+            )
+            + "; so it is open, a part of its own"
+        ]
+
     def _none_period(self, claim: str, p: Part, again: list[Found]) -> list[str]:
         """A "none" is carried only over a period the claim itself names from end to end: files
         cannot show what came before their first record or after their last one."""
         if not _NONE.search(_blank(p.words)):
             return []
+        empty = [s for s, f in zip(p.searches, again, strict=False) if not f.total]
+        return self._outside(claim, p, empty)
+
+    def _outside(self, claim: str, p: Part, searches: list[SearchUsed]) -> list[str]:
+        """Why a search does not keep to a period the claim names from end to end."""
         plain = _blank(claim)
         days = list(_DAY.finditer(plain))
         named = [x for d in days if (x := _date(d, _year_near(days, d)))]
@@ -963,9 +1036,7 @@ class AnswerCheck:
         for m in _SPAN.finditer(plain):  # "in the ten days after March 4", "the week of March 4"
             n = _number(m[1] or "a") * {"d": 1, "w": 7}[m[2][0].lower()]
             ends |= {e + k * n for e in list(ends) for k in (1, -1)}
-        for s, f in zip(p.searches, again, strict=False):
-            if f.total:
-                continue
+        for s in searches:
             for k in ("after", "before"):
                 try:
                     d = date.fromisoformat(s.filters.get(k, "").strip()[:10]).toordinal()
@@ -1242,11 +1313,13 @@ class AnswerCheck:
         return []
 
     @staticmethod
-    def _own_words(claim: str, p: Part, quote: str) -> str:
-        """A part without what it quotes and what it reports somebody as saying."""
+    def _own_words(claim: str, p: Part, quote: str, content: bool = False) -> str:
+        """A part without what it quotes and what it reports somebody as saying; with `content`,
+        also without what it says somebody offered, noted or asked for."""
         at = claim.find(p.words)
         text = _QUOTED.sub(lambda m: "\0" * len(m[0]), claim)
-        text = _REPORTED.sub(lambda m: m[0][: m.start(1) - m.start()] + "\1" * len(m[1]), text)
+        for rx in (_REPORTED, _CONTENT) if content else (_REPORTED,):
+            text = rx.sub(lambda m: m[0][: m.start(1) - m.start()] + "\1" * len(m[1]), text)
         return re.sub("\0+", quote, text[at : at + len(p.words)].replace("\1", ""))
 
     def _meant(self, claim: str, p: Part) -> list[Any]:

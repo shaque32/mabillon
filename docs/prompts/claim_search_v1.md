@@ -105,7 +105,11 @@ Who
 - When the part's own point is who an account is ("the user X is SUBJECT-2", "SUBJECT-2 operates both accounts"), it is
   "open", never "confirm": that is the very thing nobody has confirmed. Say what points to it.
 - A person the claim names only as a saved contact ("the contact SHEP", "saved as") needs no confirming.
-- A missing side that is not the phone's own may be read from the chat's other messages; say so in "why".
+- Who sent, got or made a record comes from that record and nothing else. Where it prints "(not in the record)" for a side,
+  or its direction is unknown, who was on that side is "open", never "shown" or "differs", even in a chat of two whose other
+  side is easy to guess: give the words that say who their own part. What it says, when, and in which app can still be
+  "shown". Only where it prints that its chat is kept under an account does that account stand for the missing side. A count
+  for one person that takes in such records is "open".
 When
 - "About" and "approximately" allow a few minutes. "The evening of" is about 5 p.m. to midnight; "the night of" may run past it.
 - Where a phone's zone is not known, its times print in UTC. A clock time is then "confirm" with the zone the records point
@@ -175,7 +179,12 @@ How many, none, first
 - When the output says that other records name no other side, a count for one person or number is not settled by the records
   that do: a claim of more "entries" or "voicemails" than you find is "open", and so is one of exactly as many "voicemails".
 - That a phone lacks a record the claim says it holds ("as both phones show") is "open": a missing record is not a wrong one.
-- A first or a last is "shown" when the claim speaks of the records or names a period, and the records show it.
+- A part may say more than the records you cite hold: that something was the first, the last or the only one, that it began,
+  stopped or went on until a day, that all or most were so. That rests on every record you did not find, so it is "shown" only
+  when the claim names a period with a start and an end, your search named the phone, the app and that period, and its answer
+  says these files hold every such record. Otherwise it is "open", also when the claim speaks of a log or a report.
+  "Ever", "always", "usually", "regularly" and the like are never "shown". One record against any of these is "differs".
+- "The first came at 9:20, the last at 10:03" only puts in order the records the claim has just counted: cite them.
 All of it
 - One wrong detail makes that part "differs" even when the rest is right. But read the claim fairly first: when its words can
   be read in a way the records fit, that is what it says, and nothing "differs".
