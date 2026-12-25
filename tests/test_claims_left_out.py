@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 
 from core.claims import extract
-from core.claims.left_out import left_out, unwritten_names
+from core.claims.left_out import Retyped, left_out, retyped, unwritten_names, waits_alone, why_alone
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import ClaimStatus, ClaimType
 from core.llm.runtime import FakeModel
@@ -241,3 +241,108 @@ def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_p
             {"paragraphs": ["para:gd1:1"], "drops": []},
         )
     assert left_out(conn).dropped == ()
+
+
+def test_why_a_claim_waits_reads_its_paragraph_and_the_models_own_answer(tmp_path):
+    conn, ex = _case(
+        tmp_path,
+        [
+            _claim(QUOTE, "PETROV wrote to @northstar"),
+            _claim("PETROV or REYES wrote again.", "Neither of them wrote again.", "event"),
+            _claim("PETROV called REYES that night.", "REYES called PETROV at 9:05 p.m."),
+        ],
+        [],
+    )
+    quote, again, night = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+
+    def why(c):
+        return why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+
+    assert not why(quote)
+    assert not waits_alone(conn, quote.paragraph_id, quote.text, quote.claim_type)
+    assert [x.words for x in why(again).limits] == ["Neither of"]
+    assert why(night).unclear
+    assert why(night).points == ("that night",)
+
+
+def test_a_claim_whose_type_code_changed_still_names_its_record(tmp_path):
+    """The safe type asks for less than a communication claim must give, so the model's own type
+    is the one read: a changed type never lets a claim past "Accept all"."""
+    text = "On March 12, 2026, REYES called PETROV before the raid."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV at 9:05 p.m.")], [])
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.claim_type is ClaimType.EVENT
+    assert retyped(conn) == {c.id: Retyped("communication", "event", "before the raid")}
+    assert why_alone(conn, c.paragraph_id, c.text, c.claim_type).unclear
+
+
+# ---------------------------------------------------------------- half sentences not sent
+
+
+def _cut_case(tmp_path):
+    """Paragraph 1 stops inside a sentence and paragraph 2 opens in the middle of one."""
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    for pid, text in (
+        ("para:gd1:1", P3 + " On March 14, 2026, REYES sent PETROV a photograph of the"),
+        ("para:gd1:2", "truck and its plate.\nI believe there is probable cause."),
+    ):
+        conn.execute("UPDATE govdoc_paragraphs SET text = ?, label = 1 WHERE id = ?", (text, pid))
+    conn.execute("UPDATE govdoc_paragraphs SET label = NULL WHERE id = 'para:gd1:2'")
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    return conn
+
+
+def test_a_half_sentence_the_model_was_not_sent_is_listed_on_its_own(tmp_path):
+    """It was in the job's message only, as a count."""
+    got = left_out(_cut_case(tmp_path))
+    assert [(w.paragraph_id, w.sentences) for w in got.withheld] == [
+        ("para:gd1:1", ("On March 14, 2026, REYES sent PETROV a photograph of the",)),
+        ("para:gd1:2", ("truck and its plate.",)),
+    ]
+
+
+def test_a_withheld_half_is_not_also_a_sentence_the_model_passed_over(tmp_path):
+    """'No proposed claim' says the model read the sentence and gave nothing; it never had it."""
+    got = left_out(_cut_case(tmp_path))
+    listed = [s for u in got.unclaimed for s in u.sentences]
+    assert "I believe there is probable cause." in listed
+    assert not any("photograph" in s or "truck" in s for s in listed)
+
+
+def test_a_paragraph_that_was_withheld_whole_is_listed(tmp_path):
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")])
+    text = "and was sent to the other phone."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (text,))
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert ("para:gd1:2", (text,)) in [(w.paragraph_id, w.sentences) for w in got.withheld]
+    assert "para:gd1:2" not in [u.paragraph_id for u in got.unclaimed + got.unread]
+
+
+def test_a_later_proposal_replaces_what_was_withheld(tmp_path):
+    conn = _cut_case(tmp_path)
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (P3,))
+    whole = "I believe there is probable cause."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (whole,))
+    conn.execute("DELETE FROM claims")
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _: '{"claims": []}'), reuse=False)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).withheld == ()
+
+
+def test_words_that_stand_for_something_said_earlier_are_listed_by_paragraph(tmp_path):
+    """Most true claims missed on practice documents without links (2026-12-24) were proposed, with
+    "VOSS's number" and no number. The list is a place to look: the claim is not held back."""
+    text = "REYES's number called PETROV at 9:05 p.m. on March 12, 2026."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES's number called PETROV")], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (P3.replace("REYES called", "REYES's number called"),),
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(b.paragraph_id, b.words) for b in got.back] == [("para:gd1:1", ("REYES's number",))]
+    assert not waits_alone(conn, "para:gd1:1", text, ClaimType.COMMUNICATION)

@@ -4,6 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
+from core.claims.written import only_a_title, without_row_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -207,3 +208,39 @@ def test_a_count_after_a_label_is_checked():
 def test_a_claim_may_cite_its_own_paragraph_by_number():
     assert names_not_in("The texts described in paragraph 7 were sent to PETROV.", PARA) == []
     assert names_not_in("PETROV sent 7 texts.", PARA) == ["7"]
+
+
+def test_a_label_may_be_put_together_from_the_words_that_define_it():
+    para = "There are three phones in this case and I will call them A, B and C. A was old."
+    assert anchors_not_in("Phone A and Phone B are old.", para) == []
+    assert anchors_not_in("Phone D is old.", para) == ["Phone D"]
+    assert anchors_not_in("Phone A is old.", "Two phones were found. A and B are sectors.") == [
+        "Phone A"
+    ]  # noqa: E501
+    table = "Exhibit  Device  Received from\n3A  Apple iPhone 15  VANN\n3B  Galaxy A54  ROSS"
+    assert anchors_not_in("Exhibit 3A and Exhibit 3B are phones.", table) == []
+    assert anchors_not_in("Exhibit 3C is a phone.", table) == ["Exhibit 3C"]
+    assert anchors_not_in("Device 3A is a phone.", table) == ["Device 3A"]
+    prose = "Exhibit list of the court.\n3A was the room number."
+    assert anchors_not_in("Exhibit 3A is a phone.", prose) == ["Exhibit 3A"]
+
+
+def test_a_claim_may_count_the_row_it_tells_of():
+    table = 'Date  From  Message\nJan. 22  9:15 p.m.  tk  "got 30"\nJan. 29  1:02 a.m.  pp  "bad"'
+    right = "Row 2 of the table shows that pp wrote at 1:02 a.m."
+    assert without_row_numbers(right, table) == right.replace("Row 2", "row")
+    for wrong in (
+        "Row 1 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 3 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 2 of the table shows that pp wrote.",  # nothing to check the count by
+    ):
+        assert without_row_numbers(wrong, table) == wrong
+
+
+def test_a_claim_that_only_gives_a_tables_title_is_no_claim():
+    assert only_a_title("Table 1 lists selected Telegram messages from Target Phone 1.")
+    assert only_a_title("The table lists the calls and texts of Phone A with (555) 555-0118.")
+    assert not only_a_title("Table 1 lists every call between TN1 and TN2 on July 7, 2026.")
+    assert not only_a_title("The table lists an outgoing call at 1304 on April 11, 2026.")
+    assert not only_a_title('The table lists an incoming text with the words "how heavy".')
+    assert not only_a_title("Table 1 shows that TN1 and TN2 were in contact eight times.")

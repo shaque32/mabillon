@@ -115,7 +115,15 @@ def digest(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
     return {"source_id": source_id, "tables": tables}
 
 
-def log(conn: sqlite3.Connection, at_utc: datetime, source_id: str) -> None:
+def log(conn: sqlite3.Connection, at_utc: datetime, source_id: str, **also: Any) -> None:
     """Log the source's row digest. Call inside the import's write transaction, after its
-    last write."""
-    audit_log.append(conn, at_utc, "system", ACTION, digest(conn, source_id))
+    last write. `also`: what the import found that no table has a place for."""
+    audit_log.append(conn, at_utc, "system", ACTION, {**also, **digest(conn, source_id)})
+
+
+def entry(conn: sqlite3.Connection, source_id: str) -> dict[str, Any] | None:
+    """The payload of the source's last import, None when none is logged."""
+    rows = conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq DESC", (ACTION,)
+    )
+    return next((p for (j,) in rows if (p := json.loads(j)).get("source_id") == source_id), None)

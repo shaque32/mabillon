@@ -300,6 +300,14 @@ def _numeric_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
     return out
 
 
+def date_spans(text: str) -> list[tuple[int, int]]:
+    """Where the text writes a date outside quoted words, in reading order: a day of a month, or
+    digits, whether or not code can tell which day it is ("3/5/2026", "Feb. 20")."""
+    quoted = [(q.start, q.end) for q in quotes(text)]
+    found = sorted(_named_dates(text, quoted) + _numeric_dates(text, quoted), key=lambda d: d.s)
+    return [(d.s, d.e) for d in _drop_overlaps(found)]
+
+
 def _try_date(y: int, mo: int, d: int) -> date | None:
     try:
         return date(y, mo, d)

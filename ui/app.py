@@ -55,8 +55,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
-from core.claims import guard as claim_guard
-from core.claims.left_out import unwritten_names, waits_alone
+from core.claims.left_out import why_alone
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -136,6 +135,7 @@ MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 # What each action needs: an open case, and no background job of these kinds running.
 NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/claim/edit": ("audit",),
+    "/claim/type": ("audit", "propose"),
     "/claim/add": ("audit", "propose"),
     "/claims/move": ("audit",),
     "/claims/accept_all": ("audit", "propose"),
@@ -803,6 +803,7 @@ class App:
             "/verdict": lambda: self._verdict(conn, f),  # type: ignore[arg-type]
             "/rationale/acknowledge": lambda: self._acknowledge(conn, f),  # type: ignore[arg-type]
             "/claim/edit": lambda: self._edit_claim(conn, f),  # type: ignore[arg-type]
+            "/claim/type": lambda: self._set_type_back(conn, f),  # type: ignore[arg-type]
             "/claims/accept_all": lambda: self._accept_all(conn, f),  # type: ignore[arg-type]
             "/claim/add": lambda: self._add_claim(conn, f),  # type: ignore[arg-type]
             "/claims/move": lambda: self._move_claim(conn, f),  # type: ignore[arg-type]
@@ -1071,12 +1072,17 @@ class App:
         actions.set_claim_status(conn, f.get("claim", ""), status, self.actor, text)
         return f"Claim {_named(conn, f.get('claim', ''))} is {status.value}."
 
+    def _set_type_back(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        cid = f.get("claim", "")
+        back = actions.set_type_back(conn, cid, self.actor).value.replace("_", " ")
+        return f"{_named(conn, cid)} is listed as {back} again. Its words are unchanged."
+
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits), except a communication
-        or timing claim that names no record of its own (core/claims/guard.py) and a claim that
-        writes a name or number its paragraph does not (core/claims/left_out.py), which wait to
-        be decided one by one."""
+        proposed after the page was drawn was not read, so it waits), except each claim that
+        does not say which record it means, leaves out or changes a limit its paragraph gives,
+        writes a name or number its paragraph does not, or takes a detail from the earlier place
+        sent with it (core/claims/left_out.py), which wait to be decided one by one."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
@@ -1086,17 +1092,19 @@ class App:
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
-        vague = unwritten = 0
+        vague = limited = unwritten = elsewhere = 0
         for cid in shown:
             if cid not in still:
                 continue
             text, kind, para = conn.execute(
                 "SELECT text, claim_type, paragraph_id FROM claims WHERE id = ?", (cid,)
             ).fetchone()
-            if waits_alone(conn, para, text, kind):
+            if why := why_alone(conn, para, text, kind):
                 held.append(cid)
-                vague += claim_guard.names_no_record(text, kind)
-                unwritten += bool(unwritten_names(conn, para, text))
+                vague += why.unclear
+                limited += bool(why.limits)
+                unwritten += bool(why.names)
+                elsewhere += bool(why.places)
                 continue
             actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)
@@ -1107,16 +1115,31 @@ class App:
                 f" {len(held)} left for you to decide one by one:"
                 f" {', '.join(_named(conn, c) for c in held)}."
             )
-            if vague:
-                out += (
-                    f" {_of(vague, len(held))} no quote,"
-                    " clock time, telephone number, account or file name of its own to say which"
-                    " record it means."
-                )
-            if unwritten:
-                out += (
-                    f" {_of(unwritten, len(held))} a name or number its paragraph does not write."
-                )
+            for n, one, many in (
+                (
+                    vague,
+                    "does not say on its own which message, call or other record it means",
+                    "do not say on their own which message, call or other record they mean",
+                ),
+                (
+                    limited,
+                    "leaves out or changes a limit its paragraph gives",
+                    "leave out or change a limit their paragraph gives",
+                ),
+                (
+                    unwritten,
+                    "has a name or number its paragraph does not write",
+                    "have a name or number their paragraph does not write",
+                ),
+                (
+                    elsewhere,
+                    "takes a detail from an earlier paragraph or a table",
+                    "take a detail from an earlier paragraph or a table",
+                ),
+            ):
+                if n:
+                    who = "Each" if n == len(held) else str(n)
+                    out += f" {who} {one if who in ('Each', '1') else many}."
             out += " Accept it as written, edit it, or remove it."
         if (newer := left - len(held)) > 0:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
@@ -2179,11 +2202,6 @@ UPDATES = "This page updates itself."
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:
     """A claim as messages name it ("¶6.2", as on screen), not by its internal id."""
     return (claim_names(conn, [claim_id]) or [claim_id])[0]
-
-
-def _of(n: int, total: int) -> str:
-    """How many of the claims just listed a reason holds for: "Each has", "1 has", "2 have"."""
-    return "Each has" if n == total else f"{n} {'has' if n == 1 else 'have'}"
 
 
 def _when(iso_utc: str) -> str:

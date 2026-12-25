@@ -139,12 +139,12 @@ def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def parse_json_object(raw: object) -> dict[str, Any]:
+def parse_json_object(raw: object, max_chars: int = MAX_OUTPUT_CHARS) -> dict[str, Any]:
     """Exactly one JSON object, nothing around it (whitespace aside), no duplicate keys."""
     if not isinstance(raw, str):
         raise BadModelOutput("model output is not text", None)
-    if len(raw) > MAX_OUTPUT_CHARS:
-        raise BadModelOutput("model output too long", raw[:MAX_OUTPUT_CHARS])
+    if len(raw) > max_chars:
+        raise BadModelOutput("model output too long", raw[:max_chars])
     try:
         obj = json.loads(raw, object_pairs_hook=_no_duplicate_keys)
     except (ValueError, RecursionError) as e:
@@ -155,7 +155,7 @@ def parse_json_object(raw: object) -> dict[str, Any]:
 
 
 def call_model(
-    model: JsonModel, prompt: str, schema: Mapping[str, Any]
+    model: JsonModel, prompt: str, schema: Mapping[str, Any], max_chars: int = MAX_OUTPUT_CHARS
 ) -> tuple[str, dict[str, Any]]:
     """Run the model and parse its output; returns (raw text, object). Any exception from
     the model becomes BadModelOutput, so callers have one failure path."""
@@ -168,7 +168,7 @@ def call_model(
         raise BadModelOutput(reason, None, kind="error") from e
     if raw == "":  # core.llm's port returns '' on a runtime error
         raise BadModelOutput("model returned nothing", raw, kind="error")
-    return raw, parse_json_object(raw)
+    return raw, parse_json_object(raw, max_chars)
 
 
 def model_run_id(model: JsonModel) -> str | None:
@@ -233,12 +233,13 @@ def run_json_call(
     prompt: str,
     schema: Mapping[str, Any],
     validate: Callable[[dict[str, Any]], Any],
+    max_chars: int = MAX_OUTPUT_CHARS,
 ) -> tuple[Any, ModelCall]:
     """Call the model, validate, and record the call either way. Returns (validated, call)
     or raises BadModelOutput carrying `.call` with the recorded failure."""
     raw: str | None = None
     try:
-        raw, obj = call_model(model, prompt, schema)
+        raw, obj = call_model(model, prompt, schema, max_chars)
         value = validate(obj)
     except BadModelOutput as e:
         raw_out = raw if raw is not None else e.raw

@@ -3,9 +3,13 @@
 The re-test of 2026-12-24 lost true claims to this package's own checks, and the app said only how
 many proposals were dropped. This module says where: each paragraph where a proposal was dropped,
 each sentence no proposed claim came from (which also covers what the model itself missed), each
-part of a sentence that the claims from it do not say, and each paragraph the model never read.
-It also names the words in capitals, and the numbers, that a proposed claim writes and its
-paragraph does not.
+part of a sentence that the claims from it do not say, the words of a claim that stand for something
+said earlier in the document (core/claims/back.py), each half sentence held back from the
+model because the reader found only part of it, and each paragraph the model never read.
+It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
+number its paragraph does not write, a detail taken from the earlier place that was sent beside
+its paragraph (core/claims/places.py), a limit of its paragraph it leaves out
+(core/claims/limits.py), or no way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
 model's answers (model_calls) and the drops in its audit-log entry (core/claims/propose.py). A
@@ -22,12 +26,15 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
-from core.claims import extract, guard
+from core.claims import extract, guard, limits
+from core.claims.back import points_back
+from core.claims.places import Place
 from core.claims.propose import PROPOSE_ACTION, has_claims
-from core.contracts import ClaimType
+from core.claims.safe_type import TYPE_BACK_ACTION
+from core.contracts import ClaimType, canonical_json
 from core.ingest.govdoc import whole_paragraphs, whole_text
 from core.timeline.stated import sentences
 
@@ -39,6 +46,7 @@ _WHY = (
     ("quote not verbatim", "it quotes words the paragraph does not have"),
     ("name not in paragraph", "it names something the paragraph does not write"),
     ("numbers not in paragraph", "it gives a number the paragraph does not write"),
+    ("only a table's title", "it only says what a table lists"),
 )
 _UNUSABLE = "it was not in a form that could be used"
 _WHOLE = "the model's whole answer could not be used"
@@ -86,6 +94,22 @@ class PartlyClaimed:
 
 
 @dataclass(frozen=True)
+class Withheld:
+    """Half sentences the model was not sent (propose.without_cut_sentences)."""
+
+    paragraph_id: str
+    sentences: tuple[str, ...]  # as read, line breaks folded
+
+
+@dataclass(frozen=True)
+class PointsBack:
+    """Claims from the paragraph use words that stand for something said earlier (back.py)."""
+
+    paragraph_id: str
+    words: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Unread:
     paragraph_id: str
     has_claim: bool  # the expert had given it a claim, so the proposal passed over it
@@ -97,23 +121,137 @@ class LeftOut:
     unclaimed: tuple[Unclaimed, ...] = ()
     partly: tuple[PartlyClaimed, ...] = ()
     unread: tuple[Unread, ...] = ()
+    withheld: tuple[Withheld, ...] = ()
+    back: tuple[PointsBack, ...] = ()
+
+
+def places_sent(conn: sqlite3.Connection, paragraph_id: str) -> tuple[Place, ...]:
+    """The earlier places that went to the model beside the paragraph (core/claims/places.py), from
+    the latest proposal that read it; their words are read from the document again."""
+    for (payload,) in conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
+        " ORDER BY seq DESC",
+        (PROPOSE_ACTION, json.dumps(paragraph_id)),
+    ):
+        entry = json.loads(payload)
+        if paragraph_id not in entry.get("paragraphs", ()):
+            continue
+        out = []
+        for x in entry.get("places", ()):
+            text = whole_text(conn, x["from"]) if x["paragraph_id"] == paragraph_id else None
+            if text is not None:
+                spans = tuple((s, e) for s, e in x["spans"])
+                words = "\n".join(text[s:e] for s, e in spans)
+                said = x.get("said", "")
+                out.append(Place(x["kind"], x["from"], x["name"], spans, words, x["day"], said))
+        return tuple(out)
+    return ()
 
 
 def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> list[str]:
-    """The words in capitals and numbers the claim writes and its whole paragraph does not
-    (extract.names_not_in); empty for a paragraph that is not there."""
+    """The words in capitals and numbers the claim writes and neither its whole paragraph nor the
+    places sent beside it do (extract.names_not_in); empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
-    return extract.names_not_in(text, paragraph) if paragraph is not None else []
+    if paragraph is None:
+        return []
+    return extract.names_not_in(text, extract.source(paragraph, places_sent(conn, paragraph_id)))
+
+
+@dataclass(frozen=True)
+class Alone:
+    """Why "Accept all" leaves a proposed claim for the expert to decide on its own. False when
+    it does not."""
+
+    unclear: bool = False  # it does not say which record it means (core/claims/guard.py)
+    points: tuple[str, ...] = ()  # its words that point to something it does not hold
+    limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
+    names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
+    places: tuple[Place, ...] = ()  # the earlier places it took a date, a row or a name from
+
+    def __bool__(self) -> bool:
+        return self.unclear or bool(self.limits or self.names or self.places)
+
+
+def why_alone(
+    conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
+) -> Alone:
+    """The reasons one proposed claim waits, read from its words and its whole paragraph."""
+    paragraph = whole_text(conn, paragraph_id)
+    found: list[limits.Limit] = []
+    sent = places_sent(conn, paragraph_id)
+    kind = claim_type  # the model's own type when code changed it: the safe type asks for less
+    if paragraph is not None:
+        quotable = extract.quotable(paragraph, sent)
+        span, model_type = _proposed_as(conn, paragraph_id, quotable, text)
+        kind = model_type or claim_type
+        found = limits.lost_limits(text, paragraph, kind, span)
+    return Alone(
+        unclear=guard.waits(text, kind),
+        points=tuple(guard.points_elsewhere(text)),
+        limits=tuple(found),
+        names=tuple(unwritten_names(conn, paragraph_id, text)),
+        places=extract.takes_from(text, paragraph or "", sent),
+    )
 
 
 def waits_alone(
     conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
 ) -> bool:
-    """True for a proposed claim "Accept all" leaves for the expert to decide on its own: it names
-    no record (core/claims/guard.py), or it writes a name or number its paragraph does not."""
-    return guard.names_no_record(text, claim_type) or bool(
-        unwritten_names(conn, paragraph_id, text)
-    )
+    """True for a proposed claim "Accept all" leaves for the expert to decide on its own."""
+    return bool(why_alone(conn, paragraph_id, text, claim_type))
+
+
+def _proposed_as(
+    conn: sqlite3.Connection, paragraph_id: str, paragraph: str, text: str
+) -> tuple[str, str | None]:
+    """The paragraph's words the model said a claim came from, and the type it gave it, from its
+    latest answer for the paragraph; nothing when the claim is not in it."""
+    row = conn.execute(
+        "SELECT c.raw_output FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
+        " WHERE r.purpose = 'claims' AND c.subject_json = ? ORDER BY c.rowid DESC LIMIT 1",
+        (canonical_json([paragraph_id]),),
+    ).fetchone()
+    if row is None:
+        return "", None
+    try:
+        items = extract._validate_list(parse_json_object(row[0]))
+    except BadModelOutput:
+        return "", None
+    for item in items:
+        if str(item.get("text", "")).strip() == text:
+            kind = item.get("claim_type")
+            return str(item.get("span", "")), kind if kind in set(ClaimType) else None
+    return "", None
+
+
+@dataclass(frozen=True)
+class Retyped:
+    """A claim whose type code changed when it was proposed (core/claims/safe_type.py)."""
+
+    model: str  # the type the model gave
+    code: str  # the type code gave instead
+    words: str  # the claim's words that no phone record settles
+    back_by: str = ""  # the expert who set it back to the model's type, or ""
+
+
+def retyped(conn: sqlite3.Connection) -> dict[str, Retyped]:
+    """Each claim whose type code changed, from the latest proposal that stored the claim (a file
+    removed and added again gives the same ids), and who set the type back since."""
+    out: dict[str, Retyped] = {}
+    for actor, action, payload in conn.execute(
+        "SELECT actor, action, payload_json FROM audit_log WHERE action IN (?, ?) ORDER BY seq",
+        (PROPOSE_ACTION, TYPE_BACK_ACTION),
+    ):
+        p = json.loads(payload)
+        if action == TYPE_BACK_ACTION:
+            if (was := out.get(p["claim_id"])) is not None:
+                out[p["claim_id"]] = replace(was, back_by=actor)
+            continue
+        for cid in p.get("claims", ()):
+            out.pop(cid, None)
+        for r in p.get("retyped", ()):
+            out[r["claim_id"]] = Retyped(r["from"], r["to"], r["words"])
+    return out
 
 
 def repeats_a_kept_claim(reason: str) -> bool:
@@ -154,7 +292,7 @@ def _used(
         said = set(_WORD.findall(claim.casefold()))
         places = [
             [i for i, (s, e) in enumerate(parts) if s < m.end() and m.start() < e]
-            for m in re.finditer(r"\s+".join(map(re.escape, span.split())) or r"(?!)", text)
+            for m in re.finditer(extract.span_pattern(span, text), text)
         ]
         places = [p for p in places if p]
         its: set[int] = set()
@@ -208,16 +346,33 @@ def _unsaid(sentence: str, claims: list[str]) -> tuple[tuple[str, ...], bool]:
     return tuple(out), some
 
 
-def _latest(conn: sqlite3.Connection) -> dict[str, tuple[int, list[tuple[int | None, str]]]]:
-    """By paragraph row: the latest proposal that read it (its place in the log) and its drops."""
-    out: dict[str, tuple[int, list[tuple[int | None, str]]]] = {}
+@dataclass(frozen=True)
+class _Read:
+    """The latest proposal that read a paragraph row."""
+
+    seq: int  # its place in the log
+    drops: list[tuple[int | None, str]]
+    cut: list[tuple[int, int]]  # where the half sentences it did not send stand in the text
+
+
+def _latest(conn: sqlite3.Connection) -> dict[str, _Read]:
+    """By paragraph row."""
+    out: dict[str, _Read] = {}
     for seq, payload in conn.execute(
         "SELECT seq, payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
     ):
         entry = json.loads(payload)
         drops = entry.get("drops", ())
         for pid in (*entry.get("paragraphs", ()), *(d["paragraph_id"] for d in drops)):
-            out[pid] = (seq, [(d["index"], d["reason"]) for d in drops if d["paragraph_id"] == pid])
+            out[pid] = _Read(
+                seq,
+                [(d["index"], d["reason"]) for d in drops if d["paragraph_id"] == pid],
+                [
+                    (c["start"], c["end"])
+                    for c in entry.get("cut_sentences", ())  # none in an older case's log
+                    if c["paragraph_id"] == pid
+                ],
+            )
     return out
 
 
@@ -239,6 +394,8 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
     unclaimed: list[Unclaimed] = []
     partly: list[PartlyClaimed] = []
     unread: list[Unread] = []
+    withheld: list[Withheld] = []
+    back: list[PointsBack] = []
     for whole in whole_paragraphs(conn):
         pid, text = whole.first.id, whole.text
         read = [i for i in whole.part_ids if i in latest]
@@ -248,17 +405,24 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
             continue
         # a case from before paragraphs were read whole logged each part on its own; a later
         # reading of the whole stands under the first part's id and replaces them
-        read = [i for i in read if latest[i][0] >= latest[read[0]][0]]
+        read = [i for i in read if latest[i].seq >= latest[read[0]].seq]
         why: list[str] = []
         kept: list[tuple[str, str]] = []
         for i in read:
-            gone = [(n, r) for n, r in latest[i][1] if not repeats_a_kept_claim(r)]
+            gone = [(n, r) for n, r in latest[i].drops if not repeats_a_kept_claim(r)]
             why += [_why(r, n is None) for n, r in gone]
             if all(n is not None for n, _ in gone):
                 kept += _kept(answers.get(i, ""), {n for n, _ in gone if n is not None})
         if why:
             drops.append(DroppedIn(pid, tuple(why)))
-        parts = sentences(text)
+        if said_back := dict.fromkeys(w for _, claim in kept for w in points_back(claim)):
+            back.append(PointsBack(pid, tuple(said_back)))
+        # logged against the whole text, under the first part's id
+        cut = latest[pid].cut if pid in read else []
+        halves = tuple(" ".join(text[s:e].split()) for s, e in cut if text[s:e].strip())
+        if halves:
+            withheld.append(Withheld(pid, halves))
+        parts = [(s, e) for s, e in sentences(text) if not any(a <= s and e <= b for a, b in cut)]
         used = _used(text, parts, kept)
         rest: list[str] = []
         some: list[tuple[str, tuple[str, ...]]] = []
@@ -275,4 +439,11 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
             unclaimed.append(Unclaimed(pid, tuple(rest)))
         if some:
             partly.append(PartlyClaimed(pid, tuple(some)))
-    return LeftOut(tuple(drops), tuple(unclaimed), tuple(partly), tuple(unread))
+    return LeftOut(
+        tuple(drops),
+        tuple(unclaimed),
+        tuple(partly),
+        tuple(unread),
+        tuple(withheld),
+        tuple(back),
+    )

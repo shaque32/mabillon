@@ -52,6 +52,80 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
             yield noun, k, f"{noun.casefold()} {k.casefold()}"
 
 
+_NAMES_THEM = re.compile(
+    rf"\b(?P<noun>(?i:{LABEL_NOUNS}))s\b[^.;]*?\b(?:call|name|label|mark|refer\s+to)(?:ed|led|s)?\s+"
+    rf"(?:them|these|those)\s+(?:as\s+)?(?P<marks>(?:{_MARK})(?:{_JOIN}(?:{_MARK}))+)(?!\w)"
+)
+_COLUMNS = re.compile(rf"[ \t]*(?P<noun>(?i:{LABEL_NOUNS}))[ \t]{{2,}}\S.*[ \t]{{2,}}\S")
+
+
+def defined_labels(paragraph: str) -> set[str]:
+    """Labels the paragraph defines without writing the noun beside each mark: "three phones ...
+    I will call them A, B and C", and the first column of a table under its heading ("Exhibit",
+    then "3A"). Written as a claim writes them ("Phone A", "Exhibit 3A")."""
+    out = {
+        f"{m.group('noun').capitalize()} {k}"
+        for m in _NAMES_THEM.finditer(paragraph)
+        for k in _ONE_MARK.findall(m.group("marks"))
+    }
+    lines = paragraph.splitlines()
+    for i, line in enumerate(lines):
+        if head := _COLUMNS.match(line):
+            for row in lines[i + 1 :]:
+                if cell := re.match(rf"[ \t]*({_MARK})[ \t]{{2,}}\S", row):
+                    out.add(f"{head.group('noun').capitalize()} {cell.group(1)}")
+    return out
+
+
+_ROW = re.compile(r"\brow\s+(\d{1,3})(?!\w)", re.IGNORECASE)
+_ROW_TIME = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?!\d)")
+
+
+def without_row_numbers(text: str, paragraph: str) -> str:
+    """The claim without each "row 3" that is right: counted from under the line of column names,
+    that line of the table holds every time the claim gives. A table seldom numbers its rows."""
+    rows = [line for line in paragraph.splitlines() if line.strip()]
+    if rows and not re.search(r"\d", rows[0]):
+        rows = rows[1:]
+    times = _ROW_TIME.findall(text)
+
+    def right(m: re.Match[str]) -> str:
+        n = int(m.group(1))
+        fits = times and 1 <= n <= len(rows) and all(t in rows[n - 1] for t in times)
+        return "row" if fits else m.group(0)
+
+    return _ROW.sub(right, text)
+
+
+_TITLE = re.compile(r"\s*(?:The\s+table|Table\s+\w+)\s+(?:lists|sets\s+out)\b", re.IGNORECASE)
+_SAYS_MORE = re.compile(
+    r"\b(?:every|all|each|only|no|not|none|any|noon|midnight|at\s+\d+)\b|\d:\d\d|\b\d{4}\s+h|[\"“]",
+    re.IGNORECASE,
+)
+
+
+def only_a_title(text: str) -> bool:
+    """True when the claim only says what a table lists ("Table 1 lists selected Telegram
+    messages"): no record can settle that. "Lists every call" is a claim."""
+    return bool(_TITLE.match(text)) and not _SAYS_MORE.search(text)
+
+
+# ---------------------------------------------------------------- apps
+
+_APP = re.compile(
+    r"\b(?:WhatsApp|Signal|Telegram|iMessage|Instagram|Snapchat|Facebook|Messenger|Wickr|WeChat"
+    r"|Viber|Threema|Kik|Discord|FaceTime|Skype|TikTok)(?=s?\b)"
+)
+
+
+def apps_not_in(text: str, paragraph: str) -> list[str]:
+    """Each app the claim names and the document's words it was given do not."""
+    have = paragraph.casefold()
+    return [
+        a for a in dict.fromkeys(_APP.findall(text)) if not re.search(rf"\b{a.casefold()}", have)
+    ]
+
+
 # ---------------------------------------------------------------- numbers
 
 _OWN_NUMBER = re.compile(r"\s*(\d{1,3})[.)]\s")  # the paragraph's own number is not a count
@@ -153,10 +227,17 @@ _MONTH = (
     r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
 )
+_MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
     rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    re.IGNORECASE,
+)
+# "11 November 2025", "3 and 4 May"
+_DAY_FIRST = re.compile(
+    rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)"
+    rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
 # words that name a day, an hour or a part, whatever their case; "may" and "march" are also plain
@@ -169,7 +250,7 @@ _DAY_WORDS = re.compile(
 
 
 def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
-    for m in _DATE.finditer(text):
+    for m in (*_DATE.finditer(text), *_DAY_FIRST.finditer(text)):
         for d in re.findall(r"\d+", m.group("days")):
             yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
 
