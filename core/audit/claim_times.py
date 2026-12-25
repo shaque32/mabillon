@@ -37,6 +37,9 @@ _OPENS = re.compile(
 # "proposed coffee at 9:00": the hour is the coffee's
 _PROPOSED = re.compile(r"\b(?:propos|suggest|offer|request)\w* (?:[a-z]+ ){1,3}(?:at|for) $", re.I)
 _AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
+# "proposed Thursday", "offered to meet Friday": the day is that of what was proposed
+_PROPOSED_DAY = re.compile(r"\b(?:propos|suggest|offer)\w* (?:[a-z]+ ){0,2}?(?:on |for )?$", re.I)
+_A_DAY = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", re.I)
 _ABOUT = re.compile(r"\b(?:about|concerning|regarding|on the subject of|for)\b", re.I)
 # "for Sunday", "a shipment expected on March 12"
 _FOR = re.compile(r"\b(?:for|to|until) (?:the |this |next )?$", re.I)
@@ -50,6 +53,12 @@ _BACK = re.compile(  # what goes back from the words told to an event: ", and LI
     r"[,;] (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
 )
 
+
+# "and that evening he wrote" says when; "wrote that morning was better" is told
+_THAT = re.compile(r"\bthat (?:same |very )?$", re.I)
+_PART_OF_DAY = re.compile(
+    r"(?:morning|afternoon|evening|night|day)\b(?! (?:was|is|would|will|works?|worked)\b)", re.I
+)
 
 Span = tuple[int, int]
 
@@ -67,10 +76,14 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     if not (telling := _TELLING.search(head)):
         return False
     since = head[telling.end() :]
+    if _PART_OF_DAY.match(claim, a):
+        since = _THAT.sub("", since)
     opened = list(_OPENS.finditer(since))
     if opened and not _BACK.search(since, opened[-1].end()):
         return True
     if _PROPOSED.search(head) and _AN_HOUR.match(claim, a):
+        return True
+    if _PROPOSED_DAY.search(head) and _A_DAY.match(claim, a):
         return True
     if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
         return False

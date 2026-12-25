@@ -29,6 +29,7 @@ from core.audit import (
     claim_events,
     claim_quotes,
     claim_reach,
+    claim_said,
     claim_times,
     claim_who,
 )
@@ -1329,6 +1330,10 @@ class AnswerCheck:
             cited = [self.search.row(c.id) for c in p.records]
             if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
                 out.append(why)
+            if not out and all(cited):
+                near = [r for i in beside if (r := self.search.row(i))]
+                why = claim_said.Said(self).unlike(claim, p, cited, near)
+                out += [why] if why else []
         meant = {r.id for r in self._meant(claim, p)}
         if meant and meant != {c.id for c in p.records if self.search.row(c.id)}:
             ids = meant
