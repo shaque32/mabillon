@@ -48,7 +48,7 @@
   claim page and the report say that a raised number stands in a sentence and may be a footnote's
   mark. A footnote whose raised number counts on from the one above it is a footnote of its own even
   if its mark is on another page.
-- Where: PR #NNN, in place of #384
+- Where: PR #396, in place of #384
 - Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
   attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
   the "Not covered" list. The comparison below is by that agent, not by the author. It then fixed

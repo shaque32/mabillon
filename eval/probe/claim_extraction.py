@@ -853,6 +853,22 @@ def _paid_before(model: Any, out: Path, name: str) -> Reused:
     return Reused(model, *sorted(out.glob(f"{name}.db.aborted*")), unusable=True)
 
 
+def _alone(spend: Path) -> Any:
+    """Holds the run's --spend for as long as the returned file is open, also past a crash: two runs
+    counting in one file would each have the whole cap."""
+    held = spend.with_name(spend.name + ".lock").open("w")
+    try:
+        import fcntl
+    except ImportError:  # Windows, where no paid run is done
+        return held
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        held.close()
+        raise SystemExit(f"{spend}: another run is still going on with it") from None
+    return held
+
+
 def _spent_before(out: Path, spend: Path | None, header: dict[str, Any]) -> float:
     """What the stopped run in `out` had spent, by its --spend file. Refused when it ran with
     another model or other prompts."""
@@ -1023,6 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
                   "max_usd": args.max_usd, "prompts": prompts(links_prompt)}  # fmt: skip
         if args.links_from is not None:
             header["links_from"] = str(args.links_from)
+        held = _alone(args.spend) if args.spend is not None else None
         spent, done = 0.0, set()
         if args.resume:
             spent = _spent_before(args.out, args.spend, header)
@@ -1045,6 +1062,10 @@ def main(argv: list[str] | None = None) -> int:
                 record(args.out, header, name, {**entry, "pdf_sha256": FRESH_DOCS[name]})
         finally:
             usage = model.usage()
+            if args.resume:  # the cost is the whole run's, the counts only this part's
+                usage["counts_since"] = "the last --resume"
+            if held is not None:
+                held.close()
             print(json.dumps(usage), file=sys.stderr)
         path = args.out / "run.json"
         res = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

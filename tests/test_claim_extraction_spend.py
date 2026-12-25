@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -321,6 +322,11 @@ def test_a_stopped_run_goes_on_without_paying_again(tmp_path, monkeypatch, pdf) 
         ce.main([*args("a")[:-1], str(tmp_path / "other.spend"), "--resume"])
 
     stop_at[0] = 0
+    if sys.platform != "win32":  # a second run beside one that is still going
+        other = ce._alone(tmp_path / "a.spend")
+        with pytest.raises(SystemExit, match="another run"):
+            ce.main(args("a", "--resume"))
+        other.close()
     assert ce.main(args("a", "--resume")) == 0
     assert len(set(map(str, sent))) == len(sent)  # nothing was sent twice
     whole = len(sent)

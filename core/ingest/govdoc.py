@@ -3291,6 +3291,13 @@ def _raised_numbers(conn: sqlite3.Connection, govdoc_id: str, para_no: int) -> d
     return out
 
 
+def _by_label(label: str | None, unknown: str) -> str:
+    """The paragraph by its number. A label with no digit in it is not one Mabillon would print in
+    a sentence of its own."""
+    known = label is not None and len(label) <= 8 and re.search(r"\d", label)
+    return f"paragraph {label}" if known else unknown
+
+
 def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
     """A warning for a paragraph whose reading is a layout guess: parts joined across a page
     break by anything but a sentence running on in lower case; a paragraph that opens or ends
@@ -3328,14 +3335,14 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
         ):
             notes.append(
                 f"has no number of its own at the top of page {here.first_page} and may be the"
-                f" rest of paragraph {before.label}; check the printed pages"
+                f" rest of {_by_label(before.label, 'the one before it')}; check the printed pages"
             )
     twice = [p for p in body if at is not None and p.label and p.label == body[at].label]
     others_at = sorted({p.first_page for p in twice if p.para_no != row[1]})
     if others_at:
         notes.append(
-            f"another paragraph, on page {' and '.join(map(str, others_at))}, has the number"
-            f" {body[at or 0].label} too; check the printed pages"
+            f"another paragraph, on page {' and '.join(map(str, others_at))}, is also"
+            f" {_by_label(body[at or 0].label, 'numbered the same')}; check the printed pages"
         )
     for (p1, t1), (p2, t2) in zip(parts, parts[1:], strict=False):
         if not _joined_for_sure(t1, t2):

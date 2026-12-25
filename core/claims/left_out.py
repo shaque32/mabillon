@@ -135,6 +135,7 @@ class Proposals:
         """Of one paragraph, or of them all."""
         self.entries: dict[str, list[dict]] = {}  # by paragraph, the latest first
         self.answers: dict[str, str] = {}  # by paragraph: the model's latest
+        self.of_run: dict[tuple[str, str], str] = {}  # by paragraph and model run
         sql, of = "SELECT payload_json FROM audit_log WHERE action = ?", [PROPOSE_ACTION]
         if paragraph_id is not None:
             sql, of = f"{sql} AND instr(payload_json, ?) > 0", [*of, canonical_json(paragraph_id)]
@@ -145,16 +146,16 @@ class Proposals:
                 self.entries.setdefault(pid, []).append(entry)
         sql, of = (
             (
-                "SELECT c.subject_json, c.raw_output FROM model_calls c JOIN model_runs r"
-                " ON r.id = c.model_run_id WHERE r.purpose = 'claims'"
+                "SELECT c.subject_json, c.raw_output, c.model_run_id FROM model_calls c"
+                " JOIN model_runs r ON r.id = c.model_run_id WHERE r.purpose = 'claims'"
             ),
             [],
         )
         if paragraph_id is not None:
             sql, of = f"{sql} AND c.subject_json = ?", [canonical_json([paragraph_id])]
-        for subject, raw in conn.execute(f"{sql} ORDER BY c.rowid", of):
+        for subject, raw, run in conn.execute(f"{sql} ORDER BY c.rowid", of):
             for pid in json.loads(subject):
-                self.answers[pid] = raw
+                self.answers[pid] = self.of_run[pid, run] = raw
 
 
 def places_sent(
@@ -412,6 +413,7 @@ class _Read:
     """The latest proposal that read a paragraph row."""
 
     seq: int  # its place in the log
+    run: str | None  # the model run its answers are stored under
     drops: list[tuple[int | None, str]]
     cut: list[tuple[int, int]]  # where the half sentences it did not send stand in the text
 
@@ -451,6 +453,7 @@ def _latest(conn: sqlite3.Connection) -> dict[str, _Read] | None:
                 continue
             out[pid] = _Read(
                 seq,
+                entry.get("model_run_id"),
                 [(d["index"], d["reason"]) for d in drops if d["paragraph_id"] == pid],
                 [
                     (c["start"], c["end"])
@@ -468,7 +471,7 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
     latest = _latest(conn)
     if latest is None:
         return LeftOut()
-    answers = Proposals(conn).answers
+    log = Proposals(conn)
     drops: list[DroppedIn] = []
     unclaimed: list[Unclaimed] = []
     partly: list[PartlyClaimed] = []
@@ -491,7 +494,9 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
             gone = [(n, r) for n, r in latest[i].drops if not repeats_a_kept_claim(r)]
             why += [_why(r, n is None) for n, r in gone]
             if all(n is not None for n, _ in gone):
-                kept += _kept(answers.get(i, ""), {n for n, _ in gone if n is not None})
+                # not the answer of a later proposal that stopped before its claims were stored
+                raw = log.of_run.get((i, latest[i].run or ""), log.answers.get(i, ""))
+                kept += _kept(raw, {n for n, _ in gone if n is not None})
         if why:
             drops.append(DroppedIn(pid, tuple(why)))
         if said_back := dict.fromkeys(w for _, claim in kept for w in points_back(claim)):

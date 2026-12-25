@@ -1,0 +1,41 @@
+## 2026-12-25: The claim-reading changes joined, with the faults found in review fixed (#396)
+- Changed: #383, #384, #385 and the quote-end marks are one pull request, on top of #388. Two code
+  reviews, three fresh reviewers and two generators of made-up documents and claims, written by
+  agents who had not seen the fixes, found faults in them. Fixed, each with a test:
+  - Days: a day is taken from an earlier paragraph only when each word that could speak of time or
+    doubt is on a closed list (`core/claims/day_words.py`), no nearer paragraph tells of the same
+    record on another day, and no length or reply crosses midnight. Table rows are found only by
+    their printed number.
+  - Facts of another record: a date, time, length, count or number that the paragraph says of another
+    record, of another row of a table, or only inside a quoted message is marked on Set up, and
+    "Accept all" leaves the claim. So is a lost or added "not", "only", bound or "once".
+  - Right claims kept: "Table 2 lists ..." is marked, not dropped; so is an app spelled another way
+    ("Face Time"). An app name or word parted at a line's end is read whole. A quote between double
+    primes that ends in a digit, and "Items 01 and 03" of "Items 01 through 03", are kept (both
+    were lost in #388). An account, address or file parted at a line's end keeps its hyphen.
+  - Reader: no crash on a page without text after footnotes; body text, table rows, list items
+    and quoted messages at the foot of a page stay in the body; Roman and bracketed page numbers are
+    page numbers; a nested list does not take the document's paragraph numbers, and a number that
+    stands twice says so on the claim page and in the report (report 0.54.0).
+  - Each paid answer is stored as it comes, so a proposal that stops goes on without paying again.
+    The re-test tool gets `--resume`; its spend cap counts every send at the product's 600 seconds,
+    and two runs cannot share one cap.
+- Where: PR #396
+- Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
+  PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
+  header inside a paragraph 557 on main, 3 here. 10,080 claims, days and table rows (main has no day
+  step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
+  of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
+  only by meaning (another person's event); there the model decides, not this code, and the
+  examiner sees every day taken. The shapes were known to the fixers from other seeds, so these
+  are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped. Cloud
+  container, 2026-12-25. No model was run.
+- Open: an unusual wording can still pass the day check. Swapped people, "respectively" lists and
+  a table whose date stands only in its heading are not marked. Paragraphs with no number and
+  hardly any space between them are joined without a note, as on main. A long log reads about five
+  times slower than on main (8 seconds for 421 pages).
+- Affects: capabilities (claim proposal, Set up, the affidavit reader). No verdict path. Privacy:
+  as in the entry for #385.
+- Status doc: pending: in the claim proposal entry add "Set up marks a date, time, length, count or
+  number that the paragraph gives for another record or only inside a quoted message, and a stopped
+  proposal goes on without paying again (#396)".

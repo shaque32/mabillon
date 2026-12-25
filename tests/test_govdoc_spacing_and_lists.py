@@ -256,9 +256,7 @@ def test_a_number_on_two_paragraphs_is_noted(tmp_path):
     assert read(draw(tmp_path / "a.pdf", listed(want, gap=8))) == want
     said = notes(tmp_path, "a.pdf")
     assert [n for n, note in said.items() if note] == [3, 4]
-    assert said[3] == (
-        "another paragraph, on page 1, has the number 3 too; check the printed pages"
-    )
+    assert said[3] == ("another paragraph, on page 1, is also paragraph 3; check the printed pages")
 
 
 # ---------------------------------------------------------------- small type at a page's foot

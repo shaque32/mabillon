@@ -1246,7 +1246,7 @@ def _done(bare: str) -> str | None:
 _DONE_TO_IT = re.compile(
     r"\b(?P<done>[a-z]+ed|reset|shut\s+(?:off|down)|took|gave|got|sold|bought|hid|broke|lost|left|kept|lent)\s+"
     r"(?:the|a|an|his|her|their|its|that|this)\s+(?:number\s+of\s+(?:the|his|her|their)\s+)?"
-    r"(?:[\w-]+\s+){0,2}?(?P<it>(?:cell\s*|smart|i)?phone|handset|device|sim\s+card|account|passcode)\b"
+    r"(?:[\w-]+\s+){0,2}?(?P<it>(?:cell\s*|smart|i)?phone|handset|device|sim\s+card|account|passcode)\b(?!['\u2019]s)"
     r"(?!\s+(?:call|number|book|log|record|contact|message)s?\b|\s+(?:a|an|\w+)\s+(?:voicemail|message|text)s?\b)"
 )
 _TO_IT_BY = re.compile(
@@ -1257,7 +1257,8 @@ _TO_IT_BY = re.compile(
 _REACHES_IT = _w(
     "called texted messaged emailed phoned dialed redialed facetimed contacted used reached "
     "replied responded answered extracted examined imaged searched analyzed processed identified "
-    "listed showed recorded logged displayed matched named included"
+    "listed showed recorded logged displayed matched named included connected telephoned rung "
+    "pinged forwarded rejected declined"
 )
 _FILMED = re.compile(
     r"\b(?:recorded|filmed|videotaped|photographed)\s+(?:him|her|them|(?-i:[A-Z][\w'\u2019-]+))\b"

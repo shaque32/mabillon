@@ -371,3 +371,66 @@ def test_the_note_on_a_claims_type_is_true_after_an_edit(tmp_path):
     edited = "REYES called PETROV at 9:05 p.m."
     actions.set_claim_status(conn, c.id, ClaimStatus.EDITED, "expert:X", edited)
     assert "before you edited it, it said \u201cfrom the garage\u201d" in note()
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim", "kept"),
+    [
+        ("wrote to the account @lena-\nost on Signal.", "wrote to @lena-ost on Signal.", True),
+        # the page can't say whether the hyphen is the name's own, so the form without it is
+        # another account
+        ("wrote to the account @lena-\nost on Signal.", "wrote to @lenaost on Signal.", False),
+        ("wrote to mary-\njones@mail.com.", "wrote to maryjones@mail.com.", False),
+        ("sent DIAZ the file chat-\nlog.db.", "sent DIAZ the file chatlog.db.", False),
+        ("sent DIAZ a counter-\nfeit bill.", "sent DIAZ a counterfeit bill.", True),
+    ],
+)
+def test_an_account_parted_at_a_line_end_keeps_its_hyphen(paragraph, claim, kept):
+    assert (not extract.anchors_not_in(AT + claim, AT + paragraph)) is kept
+
+
+def test_a_bare_account_name_parted_at_a_line_end_is_marked_without_its_hyphen():
+    para = AT + "wrote to the account lena-\nost, a friend."
+    assert names_not_in(AT + "wrote to the account lena-ost, a friend.", para) == []
+    assert names_not_in(AT + "wrote to the account lenaost, a friend.", para) == ["lenaost"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The call connected the phone to 555-0142 for 45 seconds.",
+        "555-0142 forwarded the phone a photo.",
+        "REYES rejected the phone's call from DIAZ.",
+    ],
+)
+def test_a_record_that_reaches_the_phone_is_no_act_done_to_it(text):
+    assert rests_outside(text, ClaimType.COMMUNICATION) is None
+
+
+def test_an_apostrophe_that_never_closes_is_read_fast():
+    para = "REYES called DIAZ in the '90s" + " and they talked about work" * 700
+    start = time.perf_counter()
+    limits._spoken(para)
+    assert time.perf_counter() - start < 2
+
+
+def test_a_stopped_proposal_does_not_hide_what_has_no_claim(tmp_path):
+    """Its paid answers are stored, its claims are not."""
+    conn = _db(tmp_path)
+    paras = load_paragraphs(conn)
+    none = extract.create(conn, model=FakeModel(respond=lambda _: '{"claims": []}'), reuse=False)
+    propose_claims(conn, none, paras, lambda: NOW)
+    before = left_out.left_out(conn).unclaimed
+    assert len(before) == len(paras)
+    n = []
+
+    def respond(_prompt: str) -> str:
+        n.append(1)
+        if len(n) == len(paras):
+            raise CloudPaused("down")
+        return json.dumps({"claims": [_claim(paras[len(n) - 1].text, paras[len(n) - 1].text[:30])]})
+
+    ex = extract.create(conn, model=FakeModel(respond=respond), reuse=False)
+    with pytest.raises(CloudPaused):
+        propose_claims(conn, ex, paras, lambda: NOW)
+    assert left_out.left_out(conn).unclaimed == before

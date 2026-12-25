@@ -33,7 +33,7 @@
   - Privacy wording, approved with the prompts: `docs/SECURITY_PRIVACY.md`, the explanation of Fast
     on Set up and `site/privacy.html` now say that the government document's whole text is sent
     once. The one text that did not go out before: a paragraph that already has claims.
-- Where: PR #NNN, in place of #385
+- Where: PR #396, in place of #385
 - Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
     given, 65 of 70 found. An earlier set failed (1 wrong of 102, and 16 of 27 years from a code step

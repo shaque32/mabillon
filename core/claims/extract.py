@@ -118,17 +118,19 @@ def _as_printed(text: str, paragraph: str) -> str:
 def _with_whole_words(paragraph: str) -> str:
     """The paragraph, and after it each word it parts at a line's end in one piece, with the hyphen
     and, between letters, without: a claim that writes "Snapchat" or "@lena-ost" writes a name the
-    paragraph has."""
+    paragraph has. An account, an address or a file is given with the hyphen alone: without it
+    "@lenaost" is another account, and the page can't say which is meant."""
     out = [paragraph]
     for m in _PARTED.finditer(paragraph):
         left, _, right = m.groups()
         before = re.search(r"\S*$", paragraph[max(0, m.start() - 60) : m.start()])
         after = re.match(r"\S*", paragraph[m.end() : m.end() + 60])
         digits = left[-1].isdigit() or right[0].isdigit()
-        for joint in ("-",) if digits else ("-", ""):
-            out.append(
-                f"{before[0] if before else ''}{left}{joint}{right}{after[0] if after else ''}"
-            )
+        head = f"{before[0] if before else ''}{left}"
+        tail = f"{right}{after[0] if after else ''}"
+        named = _NAMES_ACCOUNT.search(paragraph[max(0, m.start() - 60) : m.start()])
+        exact = digits or named or re.search(r"[@_/$#]|\w[.:]\w", f"{head}-{tail}")
+        out += [f"{head}{joint}{tail}" for joint in (("-",) if exact else ("-", ""))]
     return "\n.\n".join(dict.fromkeys(out))
 
 
@@ -154,8 +156,10 @@ def _quote_marks(s: str) -> str:
 # not a quote mark, so a mark counts only with no letter or digit on its outer side
 # an apostrophe between two letters inside the span ("don’t") is part of a word, not a mark
 _IN_QUOTE = r"(?:[^'‘’\n]|(?<=\w)['’](?=\w))"
-_SINGLE_QUOTE = re.compile(
-    rf"(?<![\w])['‘]({_IN_QUOTE}*?\s{_IN_QUOTE}*?\s{_IN_QUOTE}*?)['’](?![\w])"
+_NO_SPACE = r"(?:[^'‘’\s]|(?<=\w)['’](?=\w))"
+_SINGLE_QUOTE = re.compile(  # over two line ends at most, and never tried twice from one mark
+    rf"(?<![\w])['‘](?={_NO_SPACE}*\s{_NO_SPACE}*\s)"
+    rf"({_IN_QUOTE}*(?:\n{_IN_QUOTE}*){{0,2}})['’](?![\w])"
 )
 _SHORT_SINGLE = re.compile(rf"(?<![\w])['‘]({_IN_QUOTE}+?)['’](?![\w])")
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
@@ -271,10 +275,12 @@ _WORD = re.compile(r"(?<!\w)(?=\d*[^\W\d_])\w[\w-]*(?:[.'’][^\W\d_][\w-]*)*")
 _CLOCK_WORD = re.compile(r"\d*[AP]M")  # "9PM" is a time (core/claims/written.py), not a name
 # an account or user name written without "@": "the account zorbax". The word after it is checked
 # like a name, unless the claim goes on with a word of its own ("the account that", "belongs")
-_ACCOUNT_NAMED = re.compile(
+_ACCOUNT_WORD = (
     r"\b(?:account|username|user name|user|handle|screen name|display name|nickname|alias)"
-    r"(?: (?:named|called|name|is|was))? ([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)"
+    r"(?:\s(?:named|called|name|is|was))?\s"
 )
+_NAMES_ACCOUNT = re.compile(rf"{_ACCOUNT_WORD}\s*[\"“'‘]?$")
+_ACCOUNT_NAMED = re.compile(rf"{_ACCOUNT_WORD}([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)")
 _OPENS = re.compile(r"(?:^|[.!?:;]\s+)$")
 _SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|\(\s*)$")
 # words a claim may open a sentence with in capitals though its paragraph never writes them;

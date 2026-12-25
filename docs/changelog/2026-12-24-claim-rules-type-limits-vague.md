@@ -29,7 +29,7 @@
   account is an anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions,
   as it does an unwritten name. Several marks on one claim show as a list, and a claim that names no
   record now says so in its own row.
-- Where: PR #NNN, in place of #383
+- Where: PR #396, in place of #383
 - Verified: tests/test_claim_safe_type.py, test_claim_type_events.py, test_claim_type_back.py,
   test_claim_deleted_count.py, test_claim_limits.py, test_claim_guard.py, test_claims_left_out.py,
   test_start_case.py, test_screen_log_words.py. Counted on the stored, graded proposals (no model
