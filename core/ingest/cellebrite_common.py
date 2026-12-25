@@ -59,7 +59,10 @@ from core.review import audit_log
 # direction another column states (`_says_nothing`), and every Direction, Type and Status column
 # is read for a call's direction, not only the first of each (`_direction_values`). A notice
 # whose party cell holds "System Message" twice, as identifier and name, is one too.
-IMPORTER_VERSION = "0.5.2"
+# 0.5.3: a further Direction or Type with a word not read ('Cancelled', 'Busy') leaves an incoming
+# call's direction unknown and is listed, in any column order; one naming the network or the
+# device ('Phone') says nothing in any column (`_CALL_LABELS`).
+IMPORTER_VERSION = "0.5.3"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -626,7 +629,7 @@ _IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
 _SERVICES_ONLY_RE = re.compile(r"i[\s_\-]*message|sms|mms|rcs|and|[\s_\-/\\,;&+|()]")
 _APP_ID_RE = re.compile(r"[a-z][\w\-]*(?:\.[\w\-]+)+", re.I)
 SERVICE_FIELDS = ("service", "type")
-# "kind": every Direction, Type and Status value of a UFDR or AXIOM call (`_direction_values`)
+# "kind": every Direction and Type value of a UFDR or AXIOM call (`_direction_values`)
 KIND_FIELDS = ("direction", "type", "kind", "status")
 
 
@@ -859,6 +862,18 @@ _CALL_KINDS = frozenset(
         "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
     }
 )  # fmt: skip
+# What a Direction or Type may name beside those: the network, the device or the sort of call.
+# None says which way a call went or how it ended, so each is skipped in whichever column it
+# stands. A list of what is known to say nothing: any other word ('Cancelled', 'Busy') is read,
+# and leaves an incoming call's direction UNKNOWN (duet review of #394).
+_CALL_LABELS = frozenset(
+    {
+        "phone", "phonecall", "telephone", "telephonecall", "telephony", "cell", "cellphone",
+        "cellularcall", "cellularvoice", "cellularvoicecall", "mobile", "mobilecall", "gsm",
+        "voipcall", "voltecall", "wifi", "internetcall", "facetimecall", "thirdparty",
+        "thirdpartyapp", "call", "groupcall", "conference", "conferencecall",
+    }
+)  # fmt: skip
 
 
 # What a column's word says a call was (contracts 0.10.0, CallKind). 'FaceTime', 'Cellular',
@@ -940,40 +955,27 @@ def call_kind_unread(row: Row) -> bool:
 def _says_nothing(field: str, value: str) -> bool:
     """A Status of "Unknown", whole: the tool did not know how the call went, which says no more
     than a blank Status (overseer, 2026-12-25). Only the Status: a Direction or Type of "Unknown"
-    is read as before."""
-    return field == "status" and _squeezed(value) == "unknown"
+    is read as before. In a Direction or Type, a label that names no direction (`_CALL_LABELS`)."""
+    v = _squeezed(value)
+    return v == "unknown" if field == "status" else v in _CALL_LABELS
 
 
 def _not_answered(value: str) -> bool:
     return _squeezed(value).startswith(_NOT_ANSWERED)
 
 
-def _call_word(value: str) -> bool:
-    """Whether a value is one the direction rule reads: a direction, or a status saying the call
-    was not answered, not put through or connected."""
-    v = _squeezed(value)
-    return (
-        _CALL_DIR.get(_first_word(value)) is not None
-        or _not_answered(value)
-        or v.startswith(_NOT_PUT_THROUGH)
-        or v in _CONNECTED
-        or _says_connected(value)
-    )
-
-
 def _direction_values(row: Row) -> list[str]:
-    """What a call's columns say about its direction: its Direction and Type, every Status, and
-    any further Direction or Type column ('Call Type' beside 'Type', a field written twice;
-    `kind` holds a UFDR's and AXIOM's) whose value is one the rule reads (`_call_word`), so no
-    column hides what another one says (review of #394). A further value it does not read
-    ('Phone', 'Cellular call') is no statement about direction. A call kind and a Status of
-    "Unknown" are skipped (`_CALL_KINDS`, `_says_nothing`)."""
+    """What a call's columns say about its direction: every Direction, Type and Status, a further
+    one included ('Call Type' beside 'Type', a field written twice; `kind` holds a UFDR's and
+    AXIOM's), so no column hides what another one says and their order says nothing (reviews of
+    #394). A call kind, a label ('Phone', 'Cellular call') and a Status of "Unknown" are skipped
+    (`_CALL_KINDS`, `_says_nothing`)."""
     said = [("direction", row.text("direction")), ("type", row.text("type"))]
     said += [("status", v) for v in row.texts("status")]
-    further = [v for v in row.texts("direction", "type", "kind") if _call_word(v)]
+    said += [("type", v) for v in row.texts("direction", "type", "kind")]
     return [
         v
-        for f, v in [*said, *(("type", v) for v in further)]
+        for f, v in said
         if v is not None and _squeezed(v) not in _CALL_KINDS and not _says_nothing(f, v)
     ]
 

@@ -89,7 +89,8 @@ IMPORTER_NAME = "axiom"
 # 0.4.2: a call's Status "Unknown" no longer clears the direction it states, and every
 # Direction, Call Type and Status is read for one: Incoming beside Call Type Missed is missed
 # (shared mapper, cellebrite 0.5.2).
-IMPORTER_VERSION = "0.4.2"
+# 0.4.3: a Call Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
+IMPORTER_VERSION = "0.4.3"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -964,7 +965,7 @@ class _Mapper:
                 "direction": get("direction"),
                 **self._every("status", _CALL_FIELDS["status"], loc, hit),
                 "deleted": get("deleted"),
-                **self._every("kind", _KIND_NAMES, loc, hit),
+                **self._every("kind", _CALL_FIELDS["direction"], loc, hit),
                 **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),
             }
             raw = get("duration")

@@ -346,7 +346,9 @@ MAX_PROPOSALS = 8
 #      ("DIAZ was in Miami"), and a heading's or a cite's date is no act's. "During June 2"
 #      and "in the period from June 2 to June 9, inclusive" are read. A length is read only in a
 #      few whole shapes.
-FILLER_VERSION = "38"
+#  39: a zone after a time written without dots or a space ("9:22pm, UTC+3", "1:22pm CT") is read
+#      or refused as after "9:22 p.m.": it was passed over, and the time read in the phone's zone.
+FILLER_VERSION = "39"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -913,7 +915,7 @@ _ZONE = (
     r"(?:(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST|[ECMP]T)"
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
-_CLOCK_END = r"(?:\b[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
+_CLOCK_END = r"(?:(?:\b|(?<=\d))[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
 # "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
 # "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
 # "in" or in brackets.

@@ -134,9 +134,10 @@ and the row that now decides each:
 ## Calls
 
 The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
-a call kind such as Voice is skipped, and so is a Status that is only "Unknown"). Every Status is
-read, and a further Direction or Type ("Call Type" beside "Type", a field written twice) whenever it
-holds a word about direction, an answer or a voicemail, so none hides what another says. "Owner's mark" is IsPhoneOwner true; "marked not" is
+a call kind such as Voice is skipped, and so are a Direction or Type that names the network, the
+device or the sort of call, such as Phone, and a Status that is only "Unknown"). Every Direction,
+Type and Status is read ("Call Type" beside "Type", a field written twice), so none hides what
+another says and their order says nothing. "Owner's mark" is IsPhoneOwner true; "marked not" is
 IsPhoneOwner false. "Owner known": a party of the call carries the owner's mark, or a
 UserAccount names the owner on the call's app (read before any call); without it, "marked not"
 says only "not identified as the owner", as for messages (M12').

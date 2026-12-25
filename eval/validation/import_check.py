@@ -82,7 +82,7 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.4.2"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.4.3"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
 # 1.3.2: LEAPP raw times with nothing added, and texts with the spaces at their ends
 # 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
@@ -90,6 +90,7 @@ VERSION = "1.4.2"  # 1.3.0: LEAPP app chat and call tables join I1 by locator an
 # 1.4.1: an app's own notice with no stated direction is direction unknown (sides M11')
 # 1.4.2: a call's Status "Unknown" says nothing, as a blank one does, and every Direction, Type and
 # Status a call writes is read for its direction
+# 1.4.3: so is a further Direction or Type with a word not read; only a listed label is skipped
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
