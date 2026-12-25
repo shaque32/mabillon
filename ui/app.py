@@ -191,6 +191,10 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
 }
 # What a refused form says it did not do, where that is not "Not recorded"
 NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet"}
+# What the audit's two buttons answer. Both lead to Audit progress, which says it itself, so the
+# message shows only when the examiner opens another page first.
+AUDIT_STARTED = "The audit has started."
+AUDIT_STOPPING = "The audit stops after the claim it reads now. Finished claims are kept."
 NO_CASE_GET = {"/cases", account_page.HERE}
 HELP_GET = {"/help", "/help/bug-report.json"}  # with or without a case open
 NO_CASE_POST = {"/expert", "/case/new", "/case/open"}
@@ -762,11 +766,13 @@ class App:
         # the card a conversation was opened from is the screen's way back, not part of the
         # view: it is neither stored nor counted as a field the page does not read
         # the same holds for `claims` on Set up, which a form in the folded claims table comes
-        # back with so the table is drawn open: a view of /setup is stored as before
+        # back with so the table is drawn open: a view of /setup is stored as before; and for
+        # `open` on Audit progress, the folds its page keeps open
         query = {
             k: v
             for k, v in req.query.items()
-            if (req.path, k) not in (("/selection/context", "from"), ("/setup", "claims"))
+            if (req.path, k)
+            not in (("/selection/context", "from"), ("/setup", "claims"), ("/run", "open"))
         }
         key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()
@@ -848,13 +854,14 @@ class App:
         if job is not None and job.running:
             busy = job.kind == "audit"
             what = {
-                "audit": f"The audit is running: {job.done} of {job.total} claims finished."
-                + ("" if self.path == "/run" else " <a href='/run'>See its progress</a>."),
+                "audit": f"The audit is running: {job.done} of {job.total} claims finished. "
+                "<a href='/run'>See its progress</a>.",
                 "propose": f"The model is proposing claims: {job.done} of {job.total} "
                 "paragraphs. <a href='/setup'>See the claims</a>.",
                 "model_check": "Checking the model. <a href='/setup'>See the result</a>.",
             }
-            notice = what[job.kind]
+            # Audit progress is about the audit: it says all of this itself
+            notice = "" if busy and self.path == "/run" else what[job.kind]
         return pages.Page(
             self.token,
             self.expert,
@@ -890,7 +897,7 @@ class App:
                 self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
             )
         if p == "/run":
-            return self._html(self._run(conn))
+            return self._html(self._run(conn, req.query.get("open", "")))
         page = self._page()
         if p == "/":
             cloud = self._cloud_choice(conn)
@@ -2161,12 +2168,9 @@ class App:
         if todo:
             raise ReviewError("not ready: " + " ".join(r.text for r in todo))
         order = cases.claim_order(case, conn)
-        spc, _ = jobs.seconds_per_call()
         job = jobs.Job("audit", case.db, total=len(order))
         choice = self._cloud_choice(conn)
         job.cloud = choice.use
-        cloud_spc = jobs.CLOUD_SECONDS_PER_CALL if choice.use else None
-        job.estimate_seconds = jobs.estimate_seconds(len(order), spc, cloud_spc)
         check = self.model_check
         components_for = self.components_for
         if components_for is _real_components:
@@ -2191,69 +2195,29 @@ class App:
                 challenge=f.get("no_challenge") != "1",
             ),
         )
-        where = (
-            f" Every model step runs on the cloud model ({choice.config.model}); if it stops "
-            "answering, the audit pauses."
-            if choice.use and choice.config is not None
-            else ""
-        )
-        attempt = pipeline.latest_attempt(conn)
-        reused = len(attempt["manifest"]) if attempt is not None else 0
-        what = f"{len(order)} claims"
-        if reused:
-            # A resume reuses finished claims' stored outputs; the estimate is for the rest.
-            left = max(len(order) - reused, 0)
-            job.estimate_seconds = jobs.estimate_seconds(left, spc, cloud_spc)
-            what = f"the {left} claims left ({reused} already finished are reused)"
-        first = (
-            f"Checking the model first; if it passes, the audit runs on {what}"
-            if check is not None and not choice.use
-            else f"The audit started on {what}"
-        )
-        return (
-            f"{first}, {jobs.duration(job.estimate_seconds)} by a rough estimate.{where} Each "
-            "claim appears for review as soon as it is labeled."
-        )
+        return AUDIT_STARTED
 
     def _stop_audit(self) -> str:
         job = self._job("audit")
         if job is None or not job.running:
             raise ReviewError("no audit is running")
         job.stop.set()
-        return "Stopping after the claim being labeled now. Finished claims are kept."
+        return AUDIT_STOPPING
 
-    def _run(self, conn: sqlite3.Connection) -> str:
-        page = self._page()
-        job = self._job("audit")
-        run = None
-        for r in conn.execute(
-            "SELECT id, started_at_utc, status, note, config_json FROM pipeline_runs"
-            " ORDER BY started_at_utc DESC, id DESC"
-        ):
-            if '"mode":"rules_only"' not in r[4]:
-                run = {"id": r[0], "started_at_utc": r[1], "status": r[2], "note": r[3]}
-                break
-        rows: list[tuple] = []
-        if run is not None:
-            rows = list(
-                conn.execute(
-                    "SELECT position, claim_id, state, candidates_total, candidates_labeled,"
-                    " model_calls FROM run_claims WHERE pipeline_run_id = ? ORDER BY position",
-                    (run["id"],),
-                )
-            )
-        left = ""
-        if job is not None and job.running:
-            spc = job.seconds_per_call() or jobs.seconds_per_call()[0]
-            remaining = max(job.total - job.done, 0)
-            elapsed = (datetime.now(UTC) - job.started_at).total_seconds()
-            togo = jobs.duration(jobs.estimate_seconds(remaining, spc))
-            left = (
-                f"Running for {jobs.duration(elapsed)}; {togo} left by a rough estimate "
-                f"({spc:.0f} s per model call"
-                + (", measured in this run)." if job.seconds_per_call() else ").")
-            )
-        return run_page.run_page(conn, page, run=run, rows=rows, job=job, left=left)
+    def _run(self, conn: sqlite3.Connection, opened: str) -> str:
+        page, case, cloud = self._page(), self._open(), self._cloud_choice(conn)
+        if page.flash is not None and page.flash[0] in (AUDIT_STARTED, AUDIT_STOPPING):
+            page.flash = None  # the page says it, and how far that has come by now
+        return run_page.run_page(
+            conn,
+            page,
+            job=self._job("audit"),
+            order=cases.claim_order(case, conn),
+            cloud=cloud,
+            ready=cases.readiness(case, conn, cloud),
+            opened=opened,
+            now=self.clock(),
+        )
 
     # -- upload
 

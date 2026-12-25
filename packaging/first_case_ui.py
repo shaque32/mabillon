@@ -335,33 +335,34 @@ def step_audit(w: Walk) -> None:
     w.page.goto(w.base + "/setup")
     w.submit(w.form("/audit/start"))
 
-    def ended(b: str) -> bool:
+    def ended(b: str) -> bool:  # what Audit progress says over an audit that is over
         ends = (
-            "The audit finished",
-            "did not start",
-            "Paused after",
-            "stopped after",
-            "Stopped after",
+            "The audit is finished",
+            "The audit did not start",
+            "The audit is paused",
+            "stopped the audit",
+            "The audit stopped",
         )
         return any(x in b for x in ends)
 
     body = w.wait_for("/run", ended, 600, "the audit")
-    if "Paused after" in body:
+    paused = re.search(r"The audit is paused [^.]+", body)  # after how many claims
+    if paused:
         need(w.expect_pause, "the audit paused: " + body[:600])
-        need(
-            "No claim was labeled by another model" in body,
-            "the pause does not say the case kept one model",
-        )
-        w.step.notes.append(re.search(r"Paused after \d+ of \d+ claims", body).group(0))
+        need("No other AI filled in" in body, "the pause does not say the case kept one model")
+        w.step.notes.append(paused.group(0))
         w.expect_pause = False
-        w.click(w.page.get_by_role("link", name="Resume it"))
-        w.submit(w.form("/audit/start"))
+        w.submit(w.form("/audit/start"))  # Resume the audit
         body = w.wait_for("/run", ended, 600, "the resumed audit")
-        need("Paused after" not in body, "the resumed audit paused again: " + body[:600])
+        need("The audit is paused" not in body, "the resumed audit paused again: " + body[:600])
     need(not w.expect_pause, "the stand-in was to pause the audit, and it did not")
-    m = re.search(r"The audit finished all (\d+) claims \(([^)]*)\)", body)
-    need(m, "the audit did not finish: " + body[:600])
-    w.step.notes.append(f"{m.group(1)} claims audited ({m.group(2)})")
+    m = re.search(r"Where the (\d+) claims stand", body)
+    need("The audit is finished" in body and m, "the audit did not finish: " + body[:600])
+    stand = [
+        f"{x.locator('.n').inner_text()} {x.locator('.verdict').inner_text()}"
+        for x in w.page.locator("main .rn-stand > li").all()
+    ]
+    w.step.notes.append(f"{m.group(1)} claims audited ({', '.join(stand)})")
 
 
 REVIEW_CLAIM = 'contains a contact named "Marc Garage"'  # one record supports it (case01 C01)

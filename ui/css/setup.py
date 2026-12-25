@@ -1,4 +1,4 @@
-"""Set up and run (/setup, /run).
+"""Set up and run (/setup).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py).
 """
@@ -405,44 +405,4 @@ ul.ready li.todo::before { border-color: var(--accent); }
   border-radius: var(--radius); cursor: pointer; }
 details.options { margin: 0 0 var(--s3); }
 details.options > summary { color: var(--muted); }
-
-/* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
-   the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
-/* the audit's progress (/run): the head and the claims table in one column */
-.pg-run .inline-actions { margin: var(--s4) 0; }
-.pg-run .inline-actions a.button { padding: 0 var(--s5); }
-.pg-run table.runlist td:nth-child(2) { font-weight: 600; }
-.pg-run table.runlist td:nth-child(2) a { text-decoration: none; }
-.pg-run table.runlist td:first-child, .pg-run table.runlist td:nth-child(3) {
-  color: var(--muted); }
-progress.run { display: block; width: 100%; max-width: var(--measure); height: var(--s2);
-  margin: 0 0 var(--s4); border: 0; border-radius: var(--radius-pill); background: var(--sunk);
-  color: var(--accent); -webkit-appearance: none; appearance: none; overflow: hidden; }
-progress.run::-webkit-progress-bar { background: var(--sunk); }
-progress.run::-webkit-progress-value { background: var(--accent); }
-progress.run::-moz-progress-bar { background: var(--accent); }
-
-/* On a phone the audit's progress table stacks. */
-@media (max-width: 600px) {
-  /* Audit progress: the claim and its finding first, so the finding is never off-screen;
-     the state and counts on a small line under it, each count named by its data-label. */
-  table.runlist, table.runlist tbody { display: block; }
-  table.runlist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); }
-  table.runlist tbody tr { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr);
-    gap: var(--s1) var(--s3); padding: var(--s3) var(--s4);
-    border-bottom: 1px solid var(--line); }
-  table.runlist tbody tr:last-child { border-bottom: 0; }
-  table.runlist tbody td { display: block; padding: 0; border: 0; grid-row: 2;
-    font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
-  table.runlist tbody td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; }
-  table.runlist tbody td:nth-child(2) { grid-column: 2; grid-row: 1; }
-  table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }
-  table.runlist tbody td:nth-child(2), table.runlist tbody td:nth-child(6) {
-    font-size: var(--t2); line-height: var(--l2); color: var(--ink); }
-  /* a long claim id wraps instead of pushing the finding past the edge */
-  table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-  /* an empty cell (a claim not labeled yet) shows no label with nothing after it */
-  table.runlist tbody td[data-label]:not(:empty)::before { content: attr(data-label) " "; }
-}
 """

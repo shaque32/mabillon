@@ -8,12 +8,13 @@ import re
 
 import pytest
 
-from core.casework import cases
+from core.casework import cases, jobs
+from core.casework.model_check import ModelCheck
 from core.llm import cloud
 from eval import demo
 from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
 from tests.test_read_more_setup import in_view, step, step_kind
-from ui import cases_page, pages, run_page, setup_page
+from ui import cases_page, pages, setup_page
 from ui.app import App, Request
 
 KEY = "sk-ant-test-0123456789abcdef"
@@ -150,55 +151,63 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch
 # ---------------------------------------------------------------- audit progress
 
 
-def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F811
-    from ui.css import setup as setup_css
+def test_on_a_phone_the_audits_list_shows_each_finding_on_a_line_of_its_own(app: App):  # noqa: F811
+    from ui.css import run as run_css
 
     page = get(app, "/run")
-    table = page.split("<table class='runlist'>", 1)[1].split("</table>", 1)[0]
+    table = page.split("<table class='rn-table'>", 1)[1].split("</table>", 1)[0]
     row = re.findall(r"<tr><td>.*?</tr>", table, re.S)[0]
     # the counts say what they count when the header row is hidden
-    assert "<td data-label='Labeled'>" in row and "<td data-label='New model calls'>" in row
-    phone = setup_css.CSS.split("@media (max-width: 600px)", 1)[1]
-    assert "table.runlist thead" in phone and "clip-path: inset(50%)" in phone
-    assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
-    desktop = setup_css.CSS.split("@media")[0]
-    # (Set up's own stacked tables name their cells at every width; the run table only here)
-    assert "attr(data-label)" in phone and "table.runlist tbody td[data-label]" not in desktop
-    # a claim not labeled yet has an empty cell: no "Labeled" with nothing after it
-    assert "td[data-label]:not(:empty)::before" in phone
+    assert "<td data-label='Questions asked'>" in row and "<td data-label='New calls'>" in row
+    # the finding is the last of the row's six cells, and that cell takes the whole width
+    assert re.search(r"<td class='k-plain'><span class='verdict (?:(?!<td).)*</tr>$", row)
+    assert len(re.findall(r"<t[dh][ >]", row)) == 6
+    # the list stacks as soon as its six columns no longer fit: half a screen, and a phone
+    narrow = run_css.CSS.split("@media (max-width: 960px)", 1)[1]
+    assert ".rn-table thead" in narrow and "clip-path: inset(50%)" in narrow
+    assert ".rn-table :is(td:nth-child(3), td:nth-child(6)) { grid-column: 2 / -1; }" in narrow
+    desktop = run_css.CSS.split("@media")[0]
+    assert "attr(data-label)" in narrow and "attr(data-label)" not in desktop
+    # a claim still to come has an empty cell: no "Questions asked" with nothing after it
+    assert "td[data-label]:not(:empty)::before" in narrow
+
+
+def _solid(page: str) -> list[tuple[str, str]]:
+    """Every solid button of the page that is a link: where it leads and what it says."""
+    return re.findall(r"<a class='button primary' href='([^']*)'>([^<]*)</a>", page)
 
 
 def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
     page = get(app, "/run")
-    button = "<a class='button primary' href='/claims'>Review the claims</a>"
-    assert button in page
-    assert page.index(button) < page.index("<table class='runlist'>")  # above the long table
+    # the next claim that needs the examiner, and beside it the way to all of them
+    ((href, words),) = _solid(page)
+    assert href.startswith("/claim?id=") and words == "Review D03"
+    every = "<a href='/claims'>See all claims</a>"
+    assert page.index(words) < page.index(every) < page.index("<table class='rn-table'>")
+    # nothing is left to wait for: no bar, no question being asked, no reload
+    assert "rn-strip" not in page.split("</style>")[-1] and "<progress" not in page
+    assert "http-equiv='refresh'" not in page
 
 
 def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app: App, monkeypatch):  # noqa: F811
     """An earlier audit finished, a new one did not start: the next step is the model, so the
-    solid Review the claims button is not drawn under "The audit did not start"."""
-    from types import SimpleNamespace
-
-    failed = SimpleNamespace(
-        running=False,
-        state="failed",
-        check=SimpleNamespace(ok=False, lines=[("fail", "The model file is missing.")]),
-    )
-    real = run_page.run_page
-    monkeypatch.setattr(
-        run_page, "run_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job": failed})
-    )
+    solid button that reviews a claim is not drawn under "The audit did not start"."""
+    failed = jobs.Job("audit", app.case.db, state="failed")
+    failed.check = ModelCheck(ok=False, lines=[("fail", "The model file is missing.")])
+    monkeypatch.setattr(app.jobs, "current", failed)
     page = get(app, "/run")
-    assert "The audit did not start: the model failed its check." in page
-    assert "Review the claims" not in page
+    assert "The audit did not start." in page and "failed its check" in page
+    assert "The model file is missing." in page
+    assert _solid(page) == [("/setup?open=model#model", "Go to step 2, Where the AI runs")]
     # nor under a start that failed for another reason before it wrote a run (missing parts,
     # the model's settings): the run on the page is the earlier audit, the message is new
     failed.check, failed.message = None, "The audit did not start: no API key is set."
     page = get(app, "/run")
-    assert "no API key is set" in page and "Review the claims" not in page
-    failed.state = "done"
-    assert "Review the claims" in get(app, "/run")
+    assert "No API key is set" in page
+    assert _solid(page) == [("/setup?open=model#model", "Go to step 2, Where the AI runs")]
+    assert "The audit before this one" in page  # what is below it belongs to that one
+    monkeypatch.setattr(app.jobs, "current", None)
+    assert [words for _, words in _solid(get(app, "/run"))] == ["Review D03"]
 
 
 # ---------------------------------------------------------------- cases

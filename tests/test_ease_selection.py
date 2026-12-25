@@ -282,12 +282,12 @@ def test_a_selection_of_only_examiner_tags_still_gets_the_list_and_the_key():
 
 
 def test_long_lists_of_claims_and_long_claim_ids_wrap_at_phone_width():
+    from ui.css import run as run_css
     from ui.css import selection as selection_css
-    from ui.css import setup as setup_css
 
     jump = selection_css.CSS.split(".pg-selection nav.sel-jump li > .muted {", 1)[1].split("}")[0]
     assert "nowrap" not in jump and "overflow-wrap: anywhere" in jump
-    assert (
-        "table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }"
-        in setup_css.CSS
-    )
+    narrow = run_css.CSS.split("@media (max-width: 960px)", 1)[1]  # half a screen, and a phone
+    cell = narrow.split(".pg-run .rn-table tbody :is(td, th) {", 1)[1].split("}")[0]
+    assert "min-width: 0" in cell and "overflow-wrap: anywhere" in cell
+    assert "white-space: normal" in cell  # the theme keeps a heading cell on one line

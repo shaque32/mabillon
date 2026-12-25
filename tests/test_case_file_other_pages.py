@@ -44,16 +44,22 @@ def test_the_icon_pill_and_the_chips_are_shared_and_only_an_earned_verdict_is_gr
 
 
 def test_the_audits_progress_shows_each_finding_as_its_drawing_and_its_words(app):  # noqa: F811
-    page = get(app, "/run")
-    assert "<div class='pg-run'><h1>Audit progress</h1>" in page
-    pills = re.findall(r"<span class='verdict ([^']*)'>(<svg.*?</svg>)<span class='w'>", page)
+    page = get(app, "/run").split("<div class='pg-run'>", 1)[1]
+    assert "<h1>Audit progress</h1>" in page
+    pill = r"<span class='verdict ([^']*)'>(<svg.*?</svg>)<span class='w'>([^<]*)</span>"
+    statuses, claims_table = page.split("<table class='rn-table'>", 1)
+    # every claim's finding in the list of all claims, and each finding once above it
+    pills = re.findall(pill, claims_table)
     assert len(pills) == 23
-    for cls, drawing in pills:
+    above = re.findall(pill, statuses)
+    assert sorted(w for _, _, w in above) == sorted({w for _, _, w in pills})
+    for cls, drawing, _ in pills + above:
         # the tick in a ring is only an expert-confirmed Supported that earned the green
         ticked = drawing == icon("check-ring")
         assert ticked == (cls.split() == ["v-sup", "v-earned"]), cls
     # the label is whole, not the Claims list's short form
-    assert "<span class='w'>Supported (expert-confirmed)</span>" in page
+    for part in (statuses, claims_table):
+        assert "<span class='w'>Supported (expert-confirmed)</span>" in part
 
 
 def test_a_timeline_status_keeps_the_reports_chip_and_gains_a_drawing(app):  # noqa: F811

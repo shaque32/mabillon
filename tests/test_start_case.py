@@ -414,7 +414,7 @@ def test_audit_runs_in_the_background_in_the_experts_order(app, inputs):
         for st in states.values()
     )
     page = get(app, "/run").text
-    assert "Finished" in page and LABELING_INCOMPLETE not in page
+    assert "The audit is finished" in page and LABELING_INCOMPLETE not in page
     queue_page = get(app, "/claims").text
     assert "Support found: do you agree?" in queue_page
     # Untested is said, with why, not shown as a plain unproven.
@@ -572,9 +572,11 @@ def test_a_missing_model_says_what_to_do_on_this_computer(tmp_path, inputs):
     assert 'class="flash toast err"' in first and "flash toast" not in again
     assert "the model failed its check" in again
     post(app, "/audit/start", next="/run")
+    # the page says at once that nothing is read yet, or already why it did not start
     started = html.unescape(get(app, "/run").text)
-    assert "Checking the model first" in started or "No usable model" in started
+    assert "Getting ready to read the first claim" in started or "No usable model" in started
     wait(app.jobs.current)  # type: ignore[arg-type]
+    assert "No usable model" in html.unescape(get(app, "/run").text)
     assert conn.execute("SELECT COUNT(*) FROM pipeline_runs").fetchone()[0] == 0
 
 

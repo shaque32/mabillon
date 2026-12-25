@@ -10,17 +10,17 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from core.audit.context import build_context, render_context
 from core.bundle import verify
+from core.casework import jobs
+from core.casework.model_check import ModelCheck
 from core.db import apply_schema, connect
 from core.review import audit_log
 from core.review.status import claim_sort_key
 from eval import run_pipeline
-from ui import run_page
 from ui.app import App, Request
 
 HOST = {"host": "127.0.0.1:8765"}
@@ -105,30 +105,55 @@ def test_outgoing_messages_say_who_they_went_to_on_screen_only(tmp_path):
 
 
 def test_the_run_page_never_says_no_audit_under_a_running_one(app):
-    conn = connect(app.case.db)  # type: ignore[union-attr]
-    page = app._page()
-    job = SimpleNamespace(running=True, done=0, total=3, message="", hashed=None, awake="")
-    text = run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
-    assert "No audit has run" not in text
-    check = SimpleNamespace(ok=False, lines=[("fail", "No usable model is set up. To fix it.")])
-    failed = SimpleNamespace(running=False, state="failed", message="The audit did not start. "
-                             "No usable model is set up. To fix it.", check=check)  # fmt: skip
-    text = run_page.run_page(conn, page, run=None, rows=[], job=failed, left="")
+    assert "No audit has run" in get(app, "/run").text
+    job = app.jobs.current = jobs.Job("audit", app.case.db, total=3)  # type: ignore[union-attr]
+    text = get(app, "/run").text
+    assert "The audit has started." in text and "No audit has run" not in text
+    job.check = ModelCheck(ok=False, lines=[("fail", "No usable model is set up. To fix it.")])
+    job.end("failed", f"The audit did not start. {job.check.summary}")
+    text = get(app, "/run").text
     assert text.count("No usable model is set up") == 1 and "No audit has run" not in text
 
 
-def test_the_run_page_shows_a_running_audit_as_a_bar(app):
-    """The count of claims finished, also as a plain bar (ui/css/setup.py, progress.run); none
-    while nothing is counted yet, and none once the audit is over."""
+def test_the_run_page_shows_a_running_audit_as_a_bar(app, tmp_path):
+    """The count of claims finished, also as a plain bar with a piece for each claim (ui/css/run.py,
+    rn-strip); nothing counted on a claim before its questions are. (No bar once the audit is
+    over: tests/test_ease_setup.py.)"""
+    para = _paragraph(app, tmp_path)
+    for n in (1, 2, 3):
+        post(app, "/claim/add", id=f"C0{n}", paragraph=para, type="event", text=f"Claim {n}.")
     conn = connect(app.case.db)  # type: ignore[union-attr]
-    page = app._page()
-    job = SimpleNamespace(running=True, done=2, total=3, message="", hashed=None, awake="")
-    text = run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
-    assert "<progress class='run' max='3' value='2' aria-label='Claims finished'>" in text
-    job.total = 0
-    assert "<progress" not in run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
-    over = SimpleNamespace(running=False, state="done", message="Finished.", check=None)
-    assert "<progress" not in run_page.run_page(conn, page, run=None, rows=[], job=over, left="")
+    app.jobs.current = jobs.Job("audit", app.case.db, total=3)  # type: ignore[union-attr]
+    text = get(app, "/run").text
+    assert "0 of 3 claims done" in text
+    assert text.count("<li><span title='C0") == 3 and "<progress" not in text
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    conn.execute(
+        "INSERT INTO pipeline_runs (id, started_at_utc, status, baker_version, contracts_version,"
+        " rule_version, config_json) VALUES ('run:x', ?, 'running', '0', '0', '0', '{}')",
+        (now,),
+    )
+    conn.executemany(
+        "INSERT INTO run_claims (pipeline_run_id, claim_id, position, state, candidates_total,"
+        " candidates_labeled, finished_at_utc) VALUES ('run:x', ?, ?, ?, ?, ?, ?)",
+        [
+            ("C01", 1, "done", 5, 5, now),
+            ("C02", 2, "done", 0, 0, now),
+            ("C03", 3, "labeling", None, 0, None),
+        ],
+    )
+    conn.commit()
+    text = get(app, "/run").text
+    assert "2 of 3 claims done" in text
+    strip = text.split("<ol class='rn-strip'", 1)[1].split("</ol>", 1)[0]
+    assert strip.count("<li class='done'>") == 2 and strip.count("<li class='now'") == 1
+    # its records are still being looked up: the piece is there, with nothing counted on it
+    assert "<progress max='1' value='0' aria-hidden='true'></progress>" in strip
+    counted = "UPDATE run_claims SET candidates_total = 8, candidates_labeled = 3"
+    conn.execute(f"{counted} WHERE claim_id = 'C03'")
+    conn.commit()
+    text = get(app, "/run").text
+    assert "<progress max='8' value='3' aria-label='Questions asked for C03'>" in text
 
 
 def _db(tmp_path: Path):  # noqa: ANN202
