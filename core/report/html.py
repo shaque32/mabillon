@@ -292,6 +292,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   #389: an exhibit's count of quoted messages leaves out the names and times it prints beside
 #   them and says how many; where no related thread is listed, what that means; the draft request
 #   (letter 1.2.0) says only what the case shows.
+#   #364: the note on an app that holds iMessages and SMS together no longer says its records do
+#   not say which: a record whose service is stored says so on its line.
 REPORT_VERSION = "0.53.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -1093,7 +1095,7 @@ def forwarded_warning(conn: sqlite3.Connection, st: ClaimState) -> str:
 def mixed_app_note(conn: sqlite3.Connection, st: ClaimState) -> str:
     """A note when the claim's assumptions name, or its records come from, an app that holds
     more than one kind of message (assumption_filler.WIDER_APPS). Whatever word the claim uses,
-    a record from it may be either kind: the records do not say which."""
+    a record from it may be either kind unless its line gives a stored service (record_line)."""
     apps = {ch for a in st.assumptions for ch in a.params.channels}
     ids = [r for r in claim_record_ids(st) if r.startswith("msg:")]
     if ids:
@@ -1111,8 +1113,8 @@ def mixed_app_note(conn: sqlite3.Connection, st: ClaimState) -> str:
             named.setdefault(app.casefold(), app)
     return "".join(
         f"<p class='warn mixed-app'><strong>{e(app)} holds {e(WIDER_APPS[key])} "
-        f"together.</strong> Its records do not say which kind a message is, so a record from "
-        f"{e(app)} may be either, whatever word the claim uses.</p>"
+        f"together.</strong> Unless a record's own line says which service it was stored as, it "
+        f"may be either, whatever word the claim uses.</p>"
         for key, app in named.items()
     )
 

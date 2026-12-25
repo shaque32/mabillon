@@ -93,7 +93,9 @@ class SenderCheck(TemplateCheck):
     # 1.4.1: wording only: a copy that may name one phone line twice is said to, not to have
     # no recorded sender
     # (fidelity check, 2026-12-22).
-    version = "1.4.1"
+    # 1.4.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    version = "1.4.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)

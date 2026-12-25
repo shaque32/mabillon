@@ -22,9 +22,11 @@ from enum import StrEnum
 from core import db
 from core.contracts import (
     CallDirection,
+    CallKind,
     ExtractionType,
     Fidelity,
     MessageDirection,
+    MessageService,
     Source,
     SourceKind,
     Timestamp,
@@ -49,7 +51,11 @@ from core.review import audit_log
 # disagree is stored with direction unknown and no side, and counted; a Status alone sets a
 # direction only beside an owner mark saying the same; a sender marked not the owner's makes
 # the message incoming; parties with no role are placed by the owner's mark (G1).
-IMPORTER_VERSION = "0.4.4"
+# 0.5.0: each message's service and each call's kind, where a column of the record states it
+# (`stated_service`, `stated_call_kind`; contracts and schema 0.10.0).
+# 0.5.1: an app notice (its sender is the tool's "System Message", no one's account) with no
+# stated direction has direction unknown, no longer incoming (`app_notice`).
+IMPORTER_VERSION = "0.5.1"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -270,6 +276,7 @@ _MSG = {
     "body": ["body", "message", "text", "content", "message body", "body text", "message text"],
     "direction": ["direction", "message direction"],
     "type": ["type", "message type"],
+    "service": ["message service"],
     "folder": ["folder"],
     "status": ["status"],
     "owner_account": ["account", "owner account"],
@@ -310,6 +317,7 @@ FIELD_ALIASES: dict[RecordKind, dict[str, list[str]]] = {
         "type": ["type", "call type"],
         "status": ["status"],
         "duration": ["duration", "call duration", "duration (hh:mm:ss)", "duration (seconds)"],
+        "video_call": ["video call", "videocall"],
     },
     RecordKind.CONTACTS: {
         **_COMMON,
@@ -400,13 +408,26 @@ class HeaderMap:
     fields: dict[str, int]  # field -> column index; the first matching column wins
     attachments: list[int]
     unknown: list[str]  # header names Mabillon does not know
-    duplicates: list[tuple[str, str]]  # (column, field) for a field already mapped; not read
+    # (column, field) for a field already mapped; not read, but for _EVERY_COLUMN
+    duplicates: list[tuple[str, str]]
     offsets: dict[str, int]  # time field -> fixed offset stated in its header
     qualifiers: dict[str, str]  # time field -> zone named in its header, not applied
+    # columns read beside the one their field is read from, for a service or kind (_EVERY_COLUMN)
+    beside: set[str] = field(default_factory=set)
+
+    def also(self, f: str, i: int, raw: str) -> None:
+        """Map one more column of `f`: 'f', else 'f#2', 'f#3' ..."""
+        name, n = f, 2
+        while name in self.fields:
+            name, n = f"{f}#{n}", n + 1
+        self.fields[name] = i
+        self.beside.add(raw)
 
     @property
     def hits(self) -> int:
-        return len(self.fields) + len(self.duplicates) + (1 if self.attachments else 0)
+        # 'type#2' is among the duplicates, and a Service column is the app's
+        mapped = sum(1 for f in self.fields if "#" not in f and f != "service")
+        return mapped + len(self.duplicates) + (1 if self.attachments else 0)
 
 
 def _split_header(n: str, aliases: dict[str, str]) -> tuple[str, int | None, str | None]:
@@ -421,6 +442,16 @@ def _split_header(n: str, aliases: dict[str, str]) -> tuple[str, int | None, str
     if q and aliases.get(q.group("base")) in TIME_FIELDS:
         return q.group("base"), None, q.group("q").strip()
     return n, None, None
+
+
+# Fields read from every column of theirs, for the message's service or the call's kind: a second
+# one ('Message Type' beside 'Type', 'Call Direction' beside 'Direction') is mapped as 'type#2',
+# 'type#3' ..., never read for anything else, so a disagreement is never stored (Row.texts).
+_EVERY_COLUMN = {
+    RecordKind.CHATS: ("type", "service"),
+    RecordKind.SMS: ("type", "service"),
+    RecordKind.CALLS: ("direction", "type", "status", "video_call"),
+}
 
 
 def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
@@ -438,10 +469,15 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
         aliases = {**aliases, "date": "ts_date", "time": "ts_time"}
     hm = HeaderMap({}, [], [], [], {}, {})
     for i, raw, n, offset, qualifier in parsed:
+        if n == "service" and "service" in _EVERY_COLUMN.get(kind, ()):
+            # read as the app too, below, as it always was: 'Service' may hold either
+            hm.also("service", i, raw)
         if n in aliases:
             f = aliases[n]
             if f in hm.fields:
                 hm.duplicates.append((raw, f))
+                if f in _EVERY_COLUMN.get(kind, ()):
+                    hm.also(f, i, raw)
                 continue
             hm.fields[f] = i
             if offset is not None:
@@ -571,6 +607,77 @@ _CALL_DIR = {
 }
 
 
+# What a record's own column says a message went by (contracts 0.10.0, MessageService), compared
+# whole, with case, spaces, dashes and underscores set aside. A UFDR writes it in the message's
+# Type: 'Sms', 'Mms' or 'IMessage' for a phone's own messages, 'AppMessage' for a chat app's
+# (Reader 7.48, three public phones). Any other value is stored as no service, never guessed
+# from the app, the sheet title or the record's shape.
+_SERVICES = {
+    "imessage": MessageService.IMESSAGE,
+    "sms": MessageService.SMS,
+    "mms": MessageService.MMS,
+    "rcs": MessageService.RCS,
+}
+_IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
+_SERVICES_ONLY_RE = re.compile(r"i[\s_\-]*message|sms|mms|rcs|and|[\s_\-/\\,;&+|()]")
+_APP_ID_RE = re.compile(r"[a-z][\w\-]*(?:\.[\w\-]+)+", re.I)
+SERVICE_FIELDS = ("service", "type")
+# "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
+KIND_FIELDS = ("direction", "type", "kind", "status")
+
+
+def read_service(value: str | None) -> MessageService | None:
+    return _SERVICES.get(_squeezed(value)) if value is not None else None
+
+
+def _service_values(row: Row, app: str) -> list[str]:
+    """Every value of the service and type columns, but the app's own name ('Native Messages',
+    'GO SMS Pro' in a Service column) unless it is made only of services ('SMS', 'SMS/MMS'), and
+    any package or bundle id ('com.android.mms'): that names an app too."""
+    return [
+        v
+        for v in row.texts(*SERVICE_FIELDS)
+        if not _APP_ID_RE.fullmatch(v.strip())
+        and (norm(v) != norm(app) or not _SERVICES_ONLY_RE.sub("", v.lower()))
+    ]
+
+
+def stated_service(row: Row, app: str) -> tuple[tuple[MessageService, str] | None, bool]:
+    """(the service the record's own columns state and the value as written, else None; whether
+    they disagree, which is stored as none). Every service or type column is read. One states a
+    service only as its whole value; one that names another service inside other words ('SMS/MMS'
+    beside 'iMessage') disagrees with it."""
+    values = _service_values(row, app)
+    said = [(s, v) for v in values if (s := read_service(v))]
+    if not said:
+        return None, False
+    named = {s for s, _v in said}.union(*(_services_named(v) for v in values))
+    return (said[0], False) if len(named) == 1 else (None, True)
+
+
+def _services_named(value: str) -> set[MessageService]:
+    """The services a value names anywhere in it ('Incoming SMS', 'SMS/MMS'). iMessage only where
+    no letter runs into it: 'Emoji Message' and 'Multi Message' name none."""
+    v = value.lower()
+    named = {s for word, s in _SERVICES.items() if word in v and s is not MessageService.IMESSAGE}
+    if _IMESSAGE_RE.search(v):
+        named.add(MessageService.IMESSAGE)
+    return named | ({whole} if (whole := read_service(value)) else set())
+
+
+def service_unread(row: Row, app: str) -> bool:
+    """Whether a message with no service stored has a value about one that Mabillon does not
+    read, so its service is never lost without a word: a service named inside other words
+    ('SMS/MMS', 'Incoming SMS') on any app, or, on the phone's own messaging, any service or
+    type value that is no direction ('Text') nor the app's own name. A chat app's own Type is no
+    service."""
+    own = norm(app) in PHONE_TEXT_APPS
+    return any(
+        _services_named(v) or (own and _first_word(v) not in _MSG_IN | _MSG_OUT)
+        for v in _service_values(row, app)
+    )
+
+
 def _first_word(value: str) -> str:
     return norm(value).split(" ")[0] if value.strip() else ""
 
@@ -592,8 +699,8 @@ def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | N
             ins = True
         elif w in words_out:
             outs = True
-        elif f != "status":
-            unmapped = unmapped or v
+        elif f != "status" and not (f == "type" and read_service(v)):
+            unmapped = unmapped or v  # a Type of 'SMS' is the message's service, read as such
     if ins and outs:
         return MessageDirection.UNKNOWN, None
     if ins or outs:
@@ -625,6 +732,23 @@ def sender_owner(row: Row, app: str | None = None) -> str | None:
     if s.owner or (s.identifier is not None and any(same_party(p, s, app) for p in members)):
         return "yes"
     return None
+
+
+# What a tool writes as the sender of a notice the app itself put in a chat ("You called.",
+# "X created the group"): Cellebrite writes "System Message" or "System message", and GroupMe's
+# own account is "system".
+_NOTICE_SENDERS = frozenset({"system message", "system"})
+
+
+def app_notice(senders: list[Party]) -> bool:
+    """The record's sender is the app, not a person: by its identifier, or by its name when it
+    has none (a person may take the name "System"; an account named by another id is that
+    account's)."""
+    if not senders:
+        return False
+    s = senders[0]
+    said = s.identifier if s.identifier is not None else s.name
+    return said is not None and " ".join(said.split()).casefold() in _NOTICE_SENDERS
 
 
 def status_only(row: Row) -> bool:
@@ -720,8 +844,8 @@ def _says_connected(value: str) -> bool:
 # 'Video', 'FaceTime Audio'): skipped when the direction is read, so it neither states nor
 # contradicts one (overseer on #297: clearing the direction for it would leave most calls of
 # such an export with none). Compared whole, with spaces, dashes and underscores removed, so
-# 'Wi-Fi Call Missed' is not a kind. Not yet stored: call kinds wait for contracts/schema
-# 0.10.0 (#289).
+# 'Wi-Fi Call Missed' is not a kind. The ones that say voice or video are stored as the call's
+# kind (`stated_call_kind`).
 _CALL_KINDS = frozenset(
     {
         "voice", "video", "audio", "voicecall", "videocall", "audiocall", "facetime",
@@ -730,8 +854,80 @@ _CALL_KINDS = frozenset(
 )  # fmt: skip
 
 
+# What a column's word says a call was (contracts 0.10.0, CallKind). 'FaceTime', 'Cellular',
+# 'VoIP' and the like name a service or a network, which carries both, so they say none.
+_CALL_KIND_WORDS = {
+    "voice": CallKind.VOICE,
+    "voicecall": CallKind.VOICE,
+    "audio": CallKind.VOICE,
+    "audiocall": CallKind.VOICE,
+    "facetimeaudio": CallKind.VOICE,
+    "video": CallKind.VIDEO,
+    "videocall": CallKind.VIDEO,
+    "facetimevideo": CallKind.VIDEO,
+}
+_VIDEO_CALL_VALUES = {
+    "true": CallKind.VIDEO,
+    "yes": CallKind.VIDEO,
+    "false": CallKind.VOICE,
+    "no": CallKind.VOICE,
+}
+# The app a UFDR gives a call it could not tie to one. It writes VideoCall False on every one of
+# them (34 of 34 on the public iOS 15 phone, beside app records stating no kind), so there a
+# False says nothing about the call; LEAPP gives its 'Third-Party App' rows no kind either.
+_NO_APP_NAMED = "unspecified app call"
+
+
 def _squeezed(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", value.lower())
+
+
+def stated_call_kind(row: Row, app: str) -> tuple[tuple[CallKind, str] | None, bool]:
+    """(the call's kind its own columns state and the value as written, else None; whether they
+    disagree, which is stored as none). Every Direction, Type, Call Type, Status and Video Call
+    column is read. One states a kind only as its whole value; one that names another kind
+    inside other words ('Missed Video Call', 'Visual Voicemail') disagrees with it.
+    - Voicemail: a value of 'Voicemail' with every other one blank, 'Unknown' or a call-kind
+      word, as an Android call log's voicemail row reads. Beside a direction, or a word saying
+      how the call ended ('Rejected', 'Answered'), it may be a call that was sent to voicemail
+      (`not_put_through`), so no kind is stored; one stating voice too disagrees.
+    - Voice or video: a word for one (`_CALL_KIND_WORDS`), or a Video Call of yes or no."""
+    columns, video = row.texts(*KIND_FIELDS), row.texts("video_call")
+    said = [(k, v) for v in columns if (k := _CALL_KIND_WORDS.get(_squeezed(v)))]
+    said += [
+        (k, v)
+        for v in video
+        if (k := _VIDEO_CALL_VALUES.get(_squeezed(v)))
+        and not (k is CallKind.VOICE and norm(app) == _NO_APP_NAMED)
+    ]
+    mail = [v for v in columns if _squeezed(v) == "voicemail"]
+    if not said and not mail:
+        return None, False
+    named = {k for k, _v in said}.union(*(_kinds_named(v) for v in (*columns, *video)))
+    if mail:
+        if CallKind.VIDEO in named:
+            return None, True
+        if any(_squeezed(v) not in _CALL_KINDS | {"voicemail", "unknown"} for v in columns):
+            return None, bool(said)
+        return (CallKind.VOICEMAIL, mail[0]), False
+    return (said[0], False) if len(named) == 1 else (None, True)
+
+
+def _kinds_named(value: str) -> set[CallKind]:
+    """The kinds a value names anywhere in it ('Incoming Video', 'Voicemail (new)')."""
+    v = _squeezed(value)
+    words = {"voice": CallKind.VOICE, "audio": CallKind.VOICE, "video": CallKind.VIDEO}
+    out = {k for word, k in words.items() if word in v.replace("voicemail", "")}
+    return out | ({CallKind.VOICEMAIL} if "voicemail" in v else set())
+
+
+def call_kind_unread(row: Row) -> bool:
+    """Whether a call with no kind stored holds a value about one that Mabillon does not read: a
+    Video Call that is not yes or no, or a kind named inside other words."""
+    return any(_squeezed(v) not in _VIDEO_CALL_VALUES for v in row.texts("video_call")) or any(
+        _kinds_named(v) and _squeezed(v) not in _CALL_KIND_WORDS and _squeezed(v) != "voicemail"
+        for v in row.texts(*KIND_FIELDS)
+    )
 
 
 def _not_answered(value: str) -> bool:
@@ -1251,6 +1447,12 @@ class Row:
     def text(self, f: str) -> str | None:
         return text(self.get(f))
 
+    def texts(self, *names: str) -> list[str]:
+        """The non-blank value of every column of these fields, a further one of the same field
+        ('type#2', map_headers) included."""
+        cols = [c for n in names for c in self.fields if c.split("#", 1)[0] == n]
+        return [v for c in cols if (v := self.text(c)) is not None]
+
     def has(self, f: str) -> bool:
         return f in self.fields
 
@@ -1273,8 +1475,11 @@ class Row:
 
     def empty_in_known_columns(self) -> bool:
         """True when every mapped column and attachment column is blank (a footer such as
-        'Total: 45', or a value only in a column Mabillon does not read)."""
-        cols = [*self.fields.values(), *self.attachment_cols]
+        'Total: 45', or a value only in a column Mabillon does not read). A column read only for
+        the kind of a call or a message's service makes no record."""
+        aside = ("video_call", "service")
+        kept = (i for f, i in self.fields.items() if "#" not in f and f not in aside)
+        cols = [*kept, *self.attachment_cols]
         return all(text(self.cells[i]) is None for i in cols if i < len(self.cells))
 
 
@@ -1790,6 +1995,7 @@ class _OwnerPending:
     owner_named: bool = True  # a party of the record or its chat is marked the owner's
     app_slug: str | None = None
     status_in: bool = False  # only Status states it, and says received (row M8)
+    notice: bool = False  # its sender is the app itself (`app_notice`, rows M8' and M11')
 
 
 def _sms_key(parties: list[Party], locator: str) -> str:
@@ -1805,11 +2011,13 @@ def _sms_key(parties: list[Party], locator: str) -> str:
 
 _OWNER_CLASH = "messages_owner_marks_disagree"
 _OWNER_UNNAMED = "messages_not_owner_mark_without_known_owner"
+_APP_NOTICE = "messages_app_notice_without_direction"
 # counters of rows settled after the last record whose records are listed, with their flag
 _SETTLED_LISTED = {
     "messages_direction_only_in_status": "direction_only_in_status",
     _OWNER_CLASH: "owner_marks_disagree",
     _OWNER_UNNAMED: "not_owner_mark_without_known_owner",
+    _APP_NOTICE: "app_notice_without_direction",
 }
 
 
@@ -1824,6 +2032,7 @@ def _owner_direction(
     w: _Writer, owner_said: str | None, to_owner: bool, status_out: bool,
     sender: str | None, recipients: tuple[str, ...] | list[str],
     owner_named: bool = True, app_slug: str | None = None, status_in: bool = False,
+    notice: bool = False,
 ) -> tuple[MessageDirection, str]:  # fmt: skip
     """Rows M7 and M11-M14 of docs/ingest/sides.md, with the owner's accounts as `w` holds
     them: (direction, the counter it is counted under). A sender marked not the owner's counts
@@ -1834,9 +2043,14 @@ def _owner_direction(
     stored with no side (Claude review on #325). With `status_in` (only Status says received,
     row M8) the direction is incoming only beside a mark saying the same: the sender marked not
     the owner's where the owner is known, a To this record marks the owner's, or a receiver
-    that is a known owner account while the sender is none; else unknown, counted and listed."""
+    that is a known owner account while the sender is none; else unknown, counted and listed.
+    A `notice` of the app (row M11') was sent by no one, so neither a "not the owner" mark on
+    its sender nor the owner among its receivers says which way it went: unknown, counted and
+    listed. With `status_in` they are no second word for the Status either (row M8')."""
     if status_in:
         alone = MessageDirection.UNKNOWN, "messages_direction_only_in_status"
+        if notice and not w.is_owner(sender):
+            return alone  # no mark on a notice says which way it went (row M8')
         if owner_said == "no":
             if not (owner_named or _owner_known_for(w, app_slug)):
                 return alone
@@ -1854,8 +2068,9 @@ def _owner_direction(
         if not (owner_named or _owner_known_for(w, app_slug)):
             # with only Status saying sent, that is row M7's (M4 needs the owner known)
             return MessageDirection.UNKNOWN, (
-                "messages_direction_only_in_status" if status_out else _OWNER_UNNAMED
-            )
+                "messages_direction_only_in_status" if status_out
+                else _APP_NOTICE if notice else _OWNER_UNNAMED
+            )  # fmt: skip
         if w.is_owner(sender):
             return MessageDirection.UNKNOWN, _OWNER_CLASH
     if owner_said == "yes" or w.is_owner(sender):
@@ -1863,6 +2078,8 @@ def _owner_direction(
             "direction_stated" if status_out else "direction_derived_from_owner")  # fmt: skip
     if status_out:
         return MessageDirection.UNKNOWN, "messages_direction_only_in_status"
+    if notice:
+        return MessageDirection.UNKNOWN, _APP_NOTICE
     if owner_said == "no" or (sender and (to_owner or any(w.is_owner(a) for a in recipients))):
         # marked not the owner's: the phone did not send it, so it received it
         return MessageDirection.INCOMING, "direction_derived_from_owner"
@@ -1896,11 +2113,12 @@ def stash_owner_pending(w: _Writer) -> None:
         f"CREATE TABLE IF NOT EXISTS {_PENDING_TABLE} (mid TEXT, tbl TEXT, locator TEXT,"
         " sender TEXT, recipients TEXT, counterpart TEXT, owner_said TEXT, to_owner INTEGER,"
         " status_out INTEGER, direction TEXT, counter TEXT, sms_app TEXT, sms_title TEXT,"
-        " sms_out TEXT, sms_in TEXT, owner_named INTEGER, app_slug TEXT, status_in INTEGER)"
+        " sms_out TEXT, sms_in TEXT, owner_named INTEGER, app_slug TEXT, status_in INTEGER,"
+        " notice INTEGER)"
     )
     w.conn.executemany(
         f"INSERT INTO {_PENDING_TABLE} VALUES"  # noqa: S608
-        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 p.mid,
@@ -1921,6 +2139,7 @@ def stash_owner_pending(w: _Writer) -> None:
                 p.owner_named,
                 p.app_slug,
                 p.status_in,
+                p.notice,
             )
             for p in w.owner_pending
         ],  # fmt: skip
@@ -1938,11 +2157,11 @@ def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
     # read as a stream (the updates below touch other tables only)
     for row in w.conn.execute(f"SELECT * FROM {_PENDING_TABLE}"):  # noqa: S608
         (mid, tbl, loc, sender, recips, counterpart, said, to_owner, status_out, way, counter,
-         *sms, named, slug, status_in) = row  # fmt: skip
+         *sms, named, slug, status_in, notice) = row  # fmt: skip
         yield _OwnerPending(mid, tbl, loc, sender, tuple(r for r in recips.split(_SEP) if r),
                             counterpart, said, bool(to_owner), bool(status_out),
                             MessageDirection(way), counter, *sms, bool(named), slug,
-                            bool(status_in))  # fmt: skip
+                            bool(status_in), bool(notice))  # fmt: skip
 
 
 def apply_deferred_owner_marks(w: _Writer) -> None:
@@ -1985,7 +2204,7 @@ def settle_owner_directions(w: _Writer) -> int:
     for p in _all_pending(w):
         direction, counter = _owner_direction(
             w, p.owner_said, p.to_owner, p.status_out, p.sender, p.recipients,
-            p.owner_named, p.app_slug, p.status_in,
+            p.owner_named, p.app_slug, p.status_in, p.notice,
         )  # fmt: skip
         if p.owner_said == "no" and (p.app_slug, p.sender, p.owner_named) in w.owner_withheld:
             direction, counter = MessageDirection.UNKNOWN, _OWNER_CLASH  # row M2
@@ -2179,6 +2398,7 @@ def _messages(
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
         alone = not disagree and direction is not None and status_only(r)
+        notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
         pending: tuple[MessageDirection, str] | None = None
         if disagree:
@@ -2195,7 +2415,7 @@ def _messages(
             # too, beside a receiver the owner's (Claude review on #325)
             direction, counter = _owner_direction(
                 w, owner_said, to_owner, status_out, sender_id, recip_ids,
-                owner_named, _slug(app), alone and not status_out,
+                owner_named, _slug(app), alone and not status_out, notice,
             )  # fmt: skip
             cov.counters[counter] += 1
             pending = (direction, counter)
@@ -2258,7 +2478,14 @@ def _messages(
                 mid, tc.name, r.locator, base_sender, tuple(base_recips), counterpart_id,
                 owner_said, to_owner, status_out, *pending,
                 *(sms_keys or (None, None, None, None)), owner_named, _slug(app),
-                alone and not status_out))  # fmt: skip
+                alone and not status_out, notice))  # fmt: skip
+        service, disagree_service = stated_service(r, app)
+        if service is not None:
+            w.message_services.append((mid, service[0].value, service[1]))
+        elif disagree_service:
+            w.flag(tc, "service_columns_disagree", r.locator)
+        elif service_unread(r, app):
+            w.flag(tc, "service_not_read", r.locator)
         if r.locator in tc.numbered_copies:
             cov.numbered_copy_records.append(mid)
         if is_forwarded_label(r.text("label")):
@@ -2373,6 +2600,13 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             cov.counters["calls_with_no_party"] += 1
         if len(frm) > 1 or len(to) > 1:
             cov.counters["calls_with_extra_parties_dropped"] += 1
+        kind, disagree_kind = stated_call_kind(r, app)
+        if kind is not None:
+            w.call_kinds.append((f"call:{w.src}:{r.locator}", kind[0].value, kind[1]))
+        elif disagree_kind:
+            w.flag(tctx.tc, "call_kind_columns_disagree", r.locator)
+        elif call_kind_unread(r):
+            w.flag(tctx.tc, "call_kind_not_read", r.locator)
         ts = _row_time(r, tctx, cov)
         w.calls.append(
             (
@@ -2532,6 +2766,8 @@ def _table_rows(
     tc.unknown_columns = hm.unknown
     tc.duplicate_columns = [
         {"column": col, "field": f, "used": str(headers[hm.fields[f]]).strip()}
+        # read for the service or kind alone (_EVERY_COLUMN), as coverage says
+        | ({"read_for": "kind"} if col in hm.beside else {})
         for col, f in hm.duplicates
     ]
     tc.header_offsets = {str(headers[hm.fields[f]]).strip(): o for f, o in hm.offsets.items()}

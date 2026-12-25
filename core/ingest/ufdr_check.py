@@ -52,7 +52,10 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.5.0: the sides table (docs/ingest/sides.md): a message or call whose statements about its
 # sides disagree is checked as direction unknown with no side; parties with no role are placed
 # by the owner's mark.
-CHECK_VERSION = "0.5.0"
+# 0.6.0: the message service a Type states and the call kind VideoCall, Type and Status state,
+# read apart from the importer (package_service, package_call_kind).
+# 0.6.1: an app notice with no stated direction is checked as direction unknown (row M11').
+CHECK_VERSION = "0.6.1"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -160,6 +163,10 @@ class _Frame:
     locator: str | None
     top: bool
     fields: dict[str, str] = field(default_factory=dict)  # lowercased name -> first value
+    # lowercased name -> the values after the first, of a field written twice
+    more: dict[str, list[str]] = field(default_factory=dict)
+    child: int = 0  # how many direct children have opened, and the last one a value came from
+    valued: int = 0
     parties: dict[str, list[tuple[str | None, str | None, str, bool]]] = field(default_factory=dict)
     # (named, path, file_id): a file_id is resolved through taggedFiles once the read ends
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
@@ -245,6 +252,8 @@ class MessageRec:
     # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
     # importer's _kind reads it)
     kind: str = ""
+    service: str | None = None  # the message service it states (package_service)
+    service_said: tuple[str, ...] = ()  # all it says about one, read or not
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -293,6 +302,9 @@ class CallRec:
     sender_ident: str | None = None
     recipient_ident: str | None = None
     app: str | None = None  # its Source as written
+    app_not_named: bool = False  # 'Unspecified App Call', or a service id with no Source
+    video: tuple[str, ...] = ()  # each VideoCall it writes, and each Direction, Type and Status
+    words: tuple[str, ...] = ()  # (_word)
 
 
 @dataclass
@@ -456,6 +468,7 @@ class Tally:
             return
 
         if frame is not None and depth == frame.depth + 1:  # a direct child of a model
+            frame.child += 1
             kind = self.kinds[frame.key]
             if local in ("field", "multiField", "modelField", "multiModelField") or "name" in attrs:
                 kind.fields[f"{attrs.get('name', '')} ({local})"] += 1
@@ -472,8 +485,10 @@ class Tally:
             kind = self.kinds[frame.key]
             kind.value_types[f"{fname}: {attrs.get('type', '')}"] += 1
             kind.value_attributes.update(attrs.keys())
-            if fname.lower() not in frame.fields and self._capture is None:
+            # the first value of each field, one written twice included
+            if self._capture is None and frame.valued != frame.child:
                 self._capture = (frame, fname, [])
+                frame.valued = frame.child
             return
         if (
             frame is not None
@@ -511,8 +526,11 @@ class Tally:
         if self._capture is not None and local == "value":
             frame, fname, parts = self._capture
             if len(self.path) == frame.depth + 1:
-                frame.fields.setdefault(fname.lower(), "".join(parts))
-                self._observe(frame, fname, "".join(parts))
+                if fname.lower() in frame.fields:
+                    frame.more.setdefault(fname.lower(), []).append("".join(parts))
+                else:
+                    frame.fields[fname.lower()] = "".join(parts)
+                    self._observe(frame, fname, "".join(parts))
                 self._capture = None
             return
         if local == "item" and self._tagged is not None:
@@ -732,6 +750,8 @@ class Tally:
             kind=(_text(f.fields.get("type")) or (f.type if f.type in ("SMS", "MMS") else ""))
             .strip()
             .lower(),
+            service=package_service(_written(f, "type", "messagetype")),
+            service_said=tuple(sorted(set(_every(f, "type", "messagetype")))),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)
@@ -806,6 +826,11 @@ class Tally:
             sender_ident=frm[0][0] if frm else None,
             recipient_ident=to[0][0] if to else None,
             app=_text(f.fields.get("source")),
+            app_not_named=(_text(f.fields.get("source")) or "").lower() == "unspecified app call"
+            or not _text(f.fields.get("source"))
+            and bool(_text(f.fields.get("serviceidentifier"))),
+            video=tuple(_every(f, "videocall")),
+            words=tuple(_every(f, "direction", "type", "status")),
         )
 
     # driving -------------------------------------------------------------
@@ -853,7 +878,8 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             _first_raw(f.fields, ("source",)),
             _first_raw(f.fields, CALL_TS),
             _first_raw(f.fields, ("duration",)),
-            tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status")),
+            tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status", "videocall")),
+            tuple(_every(f, "direction", "type", "status", "videocall")),
             # each side in the order written: the mapper takes the first party on each
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("from", [])),
             tuple((p[0], p[1], p[3], p[4]) for p in ps.get("to", [])),
@@ -1091,6 +1117,12 @@ def status_alone(x: MessageRec) -> bool:
         if (value or "").strip().lower().split(" ")[0] in words:
             return False
     return (x.status or "").strip().lower().split(" ")[0] in _STATUS_WORDS
+
+
+def from_the_app(x: MessageRec) -> bool:
+    """The sender written is the tool's word for the app itself, no person (row M11' of
+    docs/ingest/sides.md), read apart from the importer: "System Message", or "system"."""
+    return re.fullmatch(r"\s*system(\s+message)?\s*", x.sender or "", re.IGNORECASE) is not None
 
 
 def message_direction(x: MessageRec) -> str | None:
@@ -1362,6 +1394,7 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and app == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x, k)
+        and x.service_said == k.service_said  # one that says more about its service is kept
         # an app's own message number, or a match with no id on one side (by its words, as the
         # import's text key), holds only within one conversation (Claude review on #297)
         and (
@@ -1389,6 +1422,7 @@ def _said(x: MessageRec) -> tuple[object, ...]:
         x.body_written,
         x.ts_raw,
         x.meta_written,
+        x.service_said,
         x.parties_written,
         x.state,
         x.att_written,
@@ -1566,6 +1600,81 @@ def sides_disagree(t: Tally, x: MessageRec) -> bool:
     return stated == "incoming" and owner == "yes" and not x.recipient_owner
 
 
+def _word(value: str | None) -> str:
+    """A value as compared for a service or a call kind: lower case, no spaces, dashes or
+    underscores."""
+    return re.sub(r"[\s_\-]+", "", value or "").lower()
+
+
+def _written(f: _Frame, *names: str) -> list[str]:
+    """Each filled value of these fields as written, one written twice included."""
+    return [v for n in names for v in (f.fields.get(n), *f.more.get(n, ())) if v and _word(v)]
+
+
+def _every(f: _Frame, *names: str) -> list[str]:
+    """The same, as compared (_word)."""
+    return [_word(v) for v in _written(f, *names)]
+
+
+# iMessage inside a longer value, where no letter runs into it ('Emoji Message' names none)
+_IMESSAGE_IN = re.compile(r"(?:^|[^a-z])i[\s_\-]*message", re.I)
+
+
+def package_service(values: list[str]) -> str | None:
+    """The message service a message's Type and MessageType values name: iMessage, SMS, MMS or
+    RCS, however it is spaced or cased; None for any other value (AppMessage, a content kind) or
+    none, or when between them they name two, even inside other words. An app's package id
+    ('com.android.mms') names none."""
+    values = [v for v in values if "." not in v.strip(". ") or re.search(r"\s", v.strip())]
+    whole = {_word(v) for v in values} & {"imessage", "sms", "mms", "rcs"}
+    named = whole | {s for s in ("sms", "mms", "rcs") for v in values if s in v.lower()}
+    if any(_IMESSAGE_IN.search(v) for v in values):
+        named.add("imessage")
+    return named.pop() if len(named) == 1 and whole else None
+
+
+def package_call_kind(x: CallRec) -> str | None:
+    """What a call record says it was: a voicemail (its Direction, Type or Status says so and
+    none says a direction or how the call ended), else a video call or not (VideoCall, or one of
+    the three naming voice or video). None when nothing says, when any of them names a second
+    kind, even inside other words, or when VideoCall False sits on a call the package ties to no
+    app ('Unspecified App Call')."""
+    stated = set()
+    for w in x.words:
+        if w in ("video", "videocall", "facetimevideo"):
+            stated.add("video")
+        elif w in ("voice", "voicecall", "audio", "audiocall", "facetimeaudio"):
+            stated.add("voice")
+        elif w == "voicemail":
+            stated.add("voicemail")
+    if {"true", "yes"} & set(x.video):
+        stated.add("video")
+    if {"false", "no"} & set(x.video) and not x.app_not_named:
+        stated.add("voice")
+    if not stated:
+        return None
+    named = set(stated)
+    for w in (*x.words, *x.video):
+        rest = w.replace("voicemail", "")
+        named |= {"voicemail"} if rest != w else set()
+        named |= {"video"} if "video" in rest else set()
+        named |= {"voice"} if "voice" in rest or "audio" in rest else set()
+    if "voicemail" in stated:
+        # any other word (a direction, or how the call ended) says it was a call
+        plain = all(w in _BESIDE_VOICEMAIL for w in x.words)
+        return "voicemail" if plain and "video" not in named else None
+    return named.pop() if len(named) == 1 else None
+
+
+_BESIDE_VOICEMAIL = frozenset(
+    {
+        "", "voicemail", "unknown", "voice", "video", "audio", "voicecall", "videocall",
+        "audiocall", "facetime", "facetimeaudio", "facetimevideo", "cellular", "voip",
+        "wificall", "vowifi", "volte",
+    }
+)  # fmt: skip
+
+
 def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], list[Check]]:
     checks: list[Check] = []
 
@@ -1612,6 +1721,14 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     state = check("messages", "record_state", "deleted_state Intact or Deleted/Trash")
     att = check("messages", "attachments", "number of attachments with a name or a file")
     att_files = check("messages", "attachment_files_hashed", "attachment files in the package")
+    service = check("messages", "service", "Type naming iMessage, SMS, MMS or RCS, else none")
+    services = dict(
+        conn.execute(
+            "SELECT s.message_id, s.service FROM message_services s"
+            " JOIN messages m ON m.id = s.message_id WHERE m.source_id = ?",
+            (src,),
+        )
+    )
     db_msgs: set[str] = set()
     for mid, loc, b, raw, utc, flag, dirn, ident, _dev in rows:
         if ufdr.EMBEDDED_STEP in loc:
@@ -1624,6 +1741,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         if x is None:
             continue
         body.see(_digest(b) == x.body, loc)
+        service.see(services.get(mid) == x.service, loc)
         ts_raw.see(_same_raw(raw, x.ts_raw), loc)
         want = iso_utc(x.ts_raw)
         if want is not None:
@@ -1659,6 +1777,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             not disagree and (stated is None or (alone and stated == "incoming")) and owner == "no"
         )
         unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
+        # the app's own notice, with no direction stated (M11') or only Status saying received (M8')
+        notice = from_the_app(x) and (stated is None or (alone and stated == "incoming"))
         clash = unstated_no and known and not unnamed
         if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
@@ -1684,23 +1804,30 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             agrees = (
                 owner == "yes" or known
                 if stated == "outgoing"
-                else owner == "no"
-                or x.recipient_owner
-                or (
-                    owner != "yes"
-                    and not known
-                    and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                else not notice  # the marks beside a notice say nothing of its way (M8')
+                and (
+                    owner == "no"
+                    or x.recipient_owner
+                    or (
+                        owner != "yes"
+                        and not known
+                        and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                    )
                 )
             )
             stated = stated if agrees else "unknown"
         if disagree or clash or unnamed:
             direction.see(dirn == "unknown", loc)
-        elif marked_elsewhere and (alone or stated is None):
+        elif (sender_marked_elsewhere if notice else marked_elsewhere) and (
+            alone or stated is None
+        ):
             direction.not_checked += 1
         elif stated is not None:
             direction.see(dirn == stated, loc)
         elif owner == "yes" or (x.sender is not None and known):
             direction.see(dirn == "outgoing", loc)
+        elif notice:
+            direction.see(dirn == "unknown", loc)  # the app's own notice (M11')
         elif owner == "no" or (
             x.sender is not None
             and (x.recipient_owner or any((slug, r) in t.owner_keys for r in x.recipient_idents))
@@ -1723,9 +1850,10 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     # calls -----------------------------------------------------------------
     crow = conn.execute(
         "SELECT c.locator, c.ts_raw, c.ts_utc, c.duration_s, c.direction, c.deleted_flag,"
-        " f.identifier, t.identifier FROM calls c"
+        " f.identifier, t.identifier, k.kind FROM calls c"
         " LEFT JOIN accounts f ON f.id = c.from_account_id"
-        " LEFT JOIN accounts t ON t.id = c.to_account_id WHERE c.source_id = ?",
+        " LEFT JOIN accounts t ON t.id = c.to_account_id"
+        " LEFT JOIN call_kinds k ON k.call_id = c.id WHERE c.source_id = ?",
         (src,),
     ).fetchall()
     c_raw = check("calls", "time_as_written", "time value kept exactly as written")
@@ -1741,13 +1869,19 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
     c_from = check("calls", "caller", "stated caller's identifier (else name)")
     c_to = check("calls", "callee", "stated callee's identifier (else name)")
     c_state = check("calls", "record_state", "deleted_state Intact or Deleted/Trash")
+    c_kind = check(
+        "calls",
+        "kind",
+        "voicemail by Type or Status, else video or voice by VideoCall or Type, else none",
+    )
     db_calls: set[str] = set()
-    for loc, raw, utc, dur, dirn, flag, fid, tid in crow:
+    for loc, raw, utc, dur, dirn, flag, fid, tid, kind in crow:
         db_calls.add(loc)
         x = t.calls.get(loc)
         if x is None:
             continue
         c_raw.see(_same_raw(raw, x.ts_raw), loc)
+        c_kind.see(kind == package_call_kind(x), loc)
         want = iso_utc(x.ts_raw)
         if want is not None:
             c_utc.see(_same_utc(want, utc), loc)

@@ -100,7 +100,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.1: wording only: held rows are named each with its own reason, and calls are
     # called calls
     # (fidelity check, 2026-12-22).
-    version = "1.6.1"
+    # 1.6.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    version = "1.6.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
