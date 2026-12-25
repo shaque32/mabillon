@@ -4,11 +4,12 @@
   name matched in any sentence, and a line of Mabillon's that said "PETROV is the leader of it" was
   shown with "[account name 1]" instead of being refused. The same held for a blank number, a blank
   tool name or version, and a crafted bundle's list. `RecordNames._put`
-  (`core/report/record_names.py`) now keeps such a name only for a place that holds more than spaces
-  and brackets. Found by the Claude duet after #388. No importer read so far stores a blank app:
-  each writes "unknown".
+  (`core/report/record_names.py`) now keeps such a name only for a place that holds a letter or a
+  digit, or one Mabillon writes itself ("- <exhibit>: "); some exports print "-" for a blank field
+  (overseer's probe). Found by the Claude duet after #388. No importer read so far stores a blank
+  app: each writes "unknown".
 - Where: PR #394
-- Verified: `tests/test_record_words.py`, on synthetic case01: three names, four kinds of blank and
+- Verified: `tests/test_record_words.py`, on synthetic case01: three names, ten kinds of blank and
   seven pairs of fields, a bundle's list, and a report whose claim is left out. The new tests fail
   without the change.
 - Open: an account with a blank app and such a name is refused, not labeled, in a line that prints

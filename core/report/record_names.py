@@ -169,6 +169,7 @@ _LEFT_OUT = (QUOTED_SPAN, EXPERT_SPAN, WITHHELD_WORD)  # what the word check doe
 _PAIRS = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
 _LONGEST_QUOTE = 20_000  # how far a quotation mark is looked for
 _SPACES = re.compile(r"\s+")
+_LETTER = re.compile(r"[^\W_]")
 _ENDS = " .,;:!?'\"\u2019\u201d"
 _CURLY = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
@@ -196,6 +197,18 @@ def _plain(text: str) -> tuple[str, list[int]]:
         out.append(one)
         places.append(at)
     return "".join(out), [*places, len(text)]
+
+
+# Mabillon's own places for a name: some hold no letter ("- {}: ", "\u00b6{}").
+_FIXED = frozenset(
+    tuple(_plain(side)[0].strip() for side in place.split("{}"))
+    for place in (*(p for *_, places in _BESIDE for p in places), *_TYPED)
+)
+
+
+def _is_place(before: str, after: str) -> bool:
+    """Whether what stands around a name, as compared, tells it from the words of a sentence."""
+    return bool(_LETTER.search(before + after)) or (before.strip(), after.strip()) in _FIXED
 
 
 def telling(value: str) -> bool:
@@ -287,8 +300,9 @@ class RecordNames:
         self, before: str, value: str, after: str, kind: str = "", anywhere: bool = False
     ) -> None:
         """A name in one place: what stands right before it and right after it. A name of ordinary
-        words is not kept for a place that is only spaces and brackets, as an account with a blank
-        app or number gives: it would match in any sentence (Claude duet after PR 388)."""
+        words is not kept for a place with no letter or digit in it, as an account whose app or
+        number is blank or "-" gives: it would match in any sentence (Claude duet after PR 388).
+        Mabillon's own places (`_FIXED`) are kept as they are."""
         if before:  # a value may be stored with spaces around it
             before += value[: len(value) - len(value.lstrip())]
         if after:
@@ -298,7 +312,7 @@ class RecordNames:
         word = FORBIDDEN_WORDS.search(name)
         if word is None:
             return
-        if not (anywhere or (lead + then).strip(" ()") or telling(value)):
+        if not (anywhere or _is_place(lead, then) or telling(value)):
             return
         left = lead + name[: word.start()]
         self._forms.setdefault(left, set()).add((name[word.start() :], then, len(lead), value))

@@ -529,14 +529,15 @@ def test_double_quotes_in_a_name_are_no_mark(conn):
                     check_report_text(new + labels.listing(names))
 
 
-BLANK = ("", " ", "   ", "\u00a0")
+BLANK = ("", " ", "   ", "\u00a0", "-", ",", "\u2014", "--", ".", "_")
 
 
 @pytest.mark.parametrize("name", ["the leader", "Leader", "not guilty"])
 def test_a_blank_field_beside_a_name_is_no_place_for_it(conn, name):
     """An account with a blank app put its name after a space, so any sentence that said the words
     was read as that name (Claude duet after PR 388). The same for a number, a tool or a version."""
-    own = f"<p>{e(f'PETROV is {name} of it, he said ({name}) and {name} again.')}</p>"
+    said = f"PETROV - {name} - is {name}, he said ({name}), {name}. -- {name} \u2014 {name}"
+    own = f"<p>{e(said)}</p>"
     with pytest.raises(InvariantViolation):
         check_report_text(own)
     for blank in BLANK:
