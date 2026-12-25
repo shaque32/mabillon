@@ -904,6 +904,7 @@ class AnswerCheck:
         if (
             said := self._read_as_utc(claim, p)
             or self._another_length(claim, p, rows)
+            or self._second_entry(claim, rows)
             or self._another_fits(claim, p)
             or claim_events.another_day(self, claim, p)
             or self._same(claim, p)
@@ -944,6 +945,22 @@ class AnswerCheck:
                 " them all as missed, so a count of missed calls is open"
             ]
         return []
+
+    def _second_entry(self, claim: str, rows: list[Any]) -> str:
+        """Why an app does not differ: a call may stand twice on one phone, once in its log and
+        once from the app, and the other entry of a cited one is of the app the claim names."""
+        for r in (r for r in rows if not r.group and r.ts):
+            named = claim_counts.apps_named(self.search.apps, _flat(claim)) - {r.app}
+            day = r.ts.date()
+            for o in self.search.during(False, day, day, {}) if named else ():
+                near = o.ts and abs(o.ts - r.ts) <= timedelta(seconds=(r.duration_s or 0) + 60)
+                same = o.device_id == r.device_id and o.direction == r.direction
+                if near and same and o.app in named and o.duration_s == r.duration_s:
+                    return (
+                        f"{o.id} is of {o.app}, stands at the time of {r.id} and ran as long, so"
+                        " it may be the same call or the one the claim means: judge by it"
+                    )
+        return ""
 
     def _another_length(self, claim: str, p: Part, rows: list[Any]) -> str:
         """Why a length does not differ: the claim gives no time of day, and another call between

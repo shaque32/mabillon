@@ -1004,7 +1004,8 @@ class _Wide:
 
     def readings(self, c: Count, base: Sequence[Any], when: Period) -> list[list[Any]]:
         """The records to count, once for each fair reading of the words: all that fit, those of
-        the phone's own log when the claim speaks of it, those of no group chat."""
+        the phone's own log when the claim speaks of it, those of no group chat, those that are no
+        voicemail."""
         search = self.counter.search
         more = self.rows(c, base, when)
         rows = list({r.id: r for r in (*base, *(more or ()))}.values())
@@ -1015,6 +1016,11 @@ class _Wide:
             alone = [r for r in rows if not r.group or not search.is_group(r)]
             if len(alone) < len(rows):
                 out.append(alone)
+        if not _VOICEMAIL.search(self.claim[slice(*c.scope)] + c.said):
+            # "called twice and left a voicemail": it is an entry of its own, and may be no call
+            spoken = [r for r in rows if r.group or search.kind_of(r) != "voicemail"]
+            if len(spoken) < len(rows) and any(not r.group for r in rows):
+                out.append(spoken)
         return out
 
     def rows(self, c: Count, base: Sequence[Any], when: Period) -> list[Any] | None:
@@ -1030,6 +1036,8 @@ class _Wide:
             return [r for g in got.groups for r in g] or None
         words = [self.flat[x[0] : x[1]] for x in (c.scope, c.head)]
         said = " ".join(words)
+        if when.silent and _THOSE.search(self.claim[max(0, c.at - 8) : c.at]):
+            when = replace(when, silent=False)  # "two of the four messages": told of elsewhere
         filters = [f for _, f in self.asked]
         times = [{k: f[k] for k in ("after", "before") if f.get(k)} for f in filters]
         if when.silent:  # the search alone names days: count over all there are
