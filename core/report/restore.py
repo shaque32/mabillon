@@ -27,7 +27,6 @@ from core.restore.match import MAX_MATCHES, omitted
 from core.restore.store import (
     FIDELITY_WORDS,
     Tally,
-    known_label,
     load_excerpts,
     load_exhibits,
     load_matches,
@@ -36,7 +35,7 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
-from core.selection.audit import reworded
+from core.selection.audit import label_unsure, reworded
 from core.selection.picks import Lookup
 
 REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
@@ -177,7 +176,7 @@ def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
         + (
             f" In at least one, {shown(lk.before)} in front of the words was not compared: "
             "Mabillon cannot tell whether it is part of what the exhibit quotes."
-            if lk.before and not known_label(conn, lk.before)
+            if label_unsure(conn, lk)
             else ""
         )
         + "</p><ul class='notes'>"

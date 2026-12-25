@@ -42,7 +42,9 @@ exhibit whose search is out of date shows no count until it is searched again.
 
 A line not found word for word, whose words are in a message with other punctuation (or that has
 one stray quotation mark), is not counted as found. The exhibit's section says so and names the
-message, and the request letter does not list the line as not located. `reworded` in
+message, and the request letter does not list the line as not located. A bracketed note in the
+letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
+quote that were not compared, so counsel can ask for those too. `reworded` in
 `core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was

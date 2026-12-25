@@ -46,7 +46,7 @@ from core import encryption
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index
-from core.restore.store import load_excerpts, load_matches, searched_statement, tally
+from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
 from core.selection.picks import (
     MAX_PLACES,
@@ -667,6 +667,12 @@ def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
             if lk.loose and not lk.found:
                 out[x.id] = lk
     return out
+
+
+def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
+    """Some message holds only the words after text that is more than a time and a known name, so
+    that text may be part of what the exhibit quotes (as Tally.unsure, for a line reworded)."""
+    return bool(lk.before) and not known_label(conn, lk.before)
 
 
 @dataclass(frozen=True)

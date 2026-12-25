@@ -27,7 +27,7 @@ from core.restore.fold import fold
 from core.restore.match import WORD_RE, Index, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.review import audit_log
-from core.selection.audit import reworded
+from core.selection.audit import label_unsure, reworded
 from core.selection.picks import exhibit_lookups, look_up
 from eval import run_pipeline
 from tests.test_restore_match import _found, _index
@@ -334,7 +334,9 @@ def test_generated_lines_read_the_same_in_all_three_places(conn) -> None:
     assert seen > 50
     missing = t.missing - len(other)
     assert f"Exhibit 4: {missing} of {t.quoted} quoted messages not located" in letter
-    assert f"{len(other)} quoted messages are not listed as not located" in letter
+    apart = [i for i, lk in other.items() if label_unsure(conn, lk)]
+    assert f"{len(other) - len(apart)} quoted messages are not listed as not located. The" in letter
+    assert f"({len(apart) + len(t.unsure)} in Exhibit 4), but the exhibit prints" in letter
 
 
 @pytest.mark.parametrize(
@@ -352,6 +354,8 @@ def test_the_same_words_with_other_marks_are_said_as_such(conn, db, line, warned
     locator = conn.execute("SELECT locator FROM messages WHERE id = ?", (rid,)).fetchone()[0]
     letter = request_letter(conn)
     assert "Exhibit 4:" not in letter and "1 quoted message is not listed as not" in letter
+    assert ("(1 in Exhibit 4), but the exhibit prints words" in letter) is warned
+    assert ("a message holds the same words" in letter) is not warned
     app = _app(db)
     for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
         check_report_text(page)
@@ -360,6 +364,32 @@ def test_the_same_words_with_other_marks_are_said_as_such(conn, db, line, warned
         assert "Not found in the messages searched" not in page.split("Exhibit text as pasted")[0]
         assert locator in page
         assert ("in front of the words was not compared" in page) is warned
+
+
+@pytest.mark.parametrize("words", ["need 2 more by friday", "need 2 more, by friday"])
+@pytest.mark.parametrize(
+    ("before", "warned"),
+    [
+        ("he will bring the gun tonight: ", True),
+        ("bring the gun tonight - ", True),
+        ("", False),
+        ("Petrov: ", False),
+        ("3/12/2026 8:03 PM Petrov: ", False),
+        ("(212) 555-0111: ", False),
+    ],
+)
+def test_words_not_compared_are_never_silent_in_the_letter(conn, words, before, warned) -> None:
+    _add(conn, before + words)
+    letter = request_letter(conn)
+    check_report_text(letter)
+    assert ("(1 in Exhibit 4), but the exhibit prints words or a time" in letter) is warned
+
+
+def test_a_time_not_compared_is_said_and_a_name_mabillon_never_prints_is_not(conn) -> None:
+    _add(conn, "need 2 more by friday 8:03 PM", label="Deleted messages")
+    check_report_text(render_report(conn))
+    letter = request_letter(conn)
+    assert "(1 in an exhibit whose name is not repeated here)" in letter
 
 
 # ---------------------------------------------------------------- 2. the request letter

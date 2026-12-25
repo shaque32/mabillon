@@ -24,12 +24,13 @@
     searched", and the letter counted it as not located, while the Selection audit said the same
     words were in a message. All three now read one lookup: the line is not found word for word,
     the message is named, and the letter leaves the line out and tells counsel so.
+    Where the exhibit prints words or a time beside a quote that were not compared, a note in the
+    letter tells counsel, by exhibit, to ask for them too if they are part of the message.
   - Related threads printed a person's internal id ("person:subject-2"); they print the name.
 - Where: PR #389
 - Verified: tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the
   same in the exhibit's section, the Selection audit and the letter).
-- Open: the request letter lists only messages not located, so it does not name text a match does
-  not cover. A contact's name that the case does not hold, alone on its line, still counts as a quoted
+- Open: a contact's name that the case does not hold, alone on its line, still counts as a quoted
   message not found. An exhibit added before this change asks to be searched again once.
 - Affects: capabilities (exhibit matching); customer-facing claims: none. No verdict reads any of it.
 - Status doc: pending: in the versions list, Context Restore matcher 1.1.0 and request letter 1.2.0

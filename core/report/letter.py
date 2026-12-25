@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import html
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from core.audit.invariants import FORBIDDEN_WORDS
 from core.report.fmt import q
 from core.restore.store import load_exhibits, stale_reason, tally
-from core.selection.audit import reworded
+from core.selection.audit import label_unsure, reworded
 
 # 1.1.0: the draft names the product Mabillon (formerly Baker). Nothing else changed.
 # 1.2.0: says only what the case shows. The files listed are part of the evidence produced, not
@@ -24,7 +25,8 @@ from core.selection.audit import reworded
 # state its coverage is said to not state it; the request leaves out what was already produced;
 # an exhibit's names and times are not counted as messages, and counsel is told of an
 # exhibit still to be searched, which is not counted, and of a line whose words are in a message
-# with other punctuation, which is not listed as not located.
+# with other punctuation, or beside words that were not compared, which is not listed as not
+# located.
 LETTER_VERSION = "1.2.0"
 
 
@@ -63,22 +65,50 @@ def has_evidence(conn: sqlite3.Connection) -> bool:
     return bool(_evidence_sources(conn))
 
 
-def _exhibits_not_found(
-    conn: sqlite3.Connection,
-) -> tuple[list[tuple[str, int, int]], int, int]:
-    """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss,
-    how many quoted messages are not misses because a message holds the same words with other
-    punctuation, and how many exhibits have no current search, which says nothing of a miss."""
-    missing, other, due = [], 0, 0
+@dataclass
+class _Quoted:
+    """What the case's exhibits quote, as far as the request must speak of it."""
+
+    # exhibit label, quoted messages not found, quoted messages: each exhibit with a miss
+    missing: list[tuple[str, int, int]] = field(default_factory=list)
+    other: int = 0  # not misses, because a message holds the same words with other punctuation
+    # exhibit label, quoted messages found, or found with other punctuation, beside words or a
+    # time that were not compared and may be part of the message
+    unsure: list[tuple[str, int]] = field(default_factory=list)
+    due: int = 0  # exhibits with no current search, which says nothing of a miss
+
+
+def _quoted(conn: sqlite3.Connection) -> _Quoted:
+    out = _Quoted()
     for ex in load_exhibits(conn):
         if stale_reason(conn, ex.id) or not (t := tally(conn, ex.id)).searched:
-            due += 1
-        elif t.missing:
-            same = len(reworded(conn, ex.id))
-            other += same
-            if t.missing > same:
-                missing.append((ex.label, t.missing - same, t.quoted))
-    return missing, other, due
+            out.due += 1
+            continue
+        same = reworded(conn, ex.id).values()
+        apart = sum(label_unsure(conn, lk) for lk in same)
+        out.other += len(same) - apart
+        if t.missing > len(same):
+            out.missing.append((ex.label, t.missing - len(same), t.quoted))
+        if n := len(t.unsure) + apart:
+            out.unsure.append((ex.label, n))
+    return out
+
+
+def _named(label: str) -> str:
+    """An exhibit in Mabillon's own sentence, which may not hold a word Mabillon never prints."""
+    return "an exhibit whose name is not repeated here" if FORBIDDEN_WORDS.search(label) else label
+
+
+def _unsure_note(unsure: list[tuple[str, int]]) -> str:
+    n = sum(k for _label, k in unsure)
+    where = "; ".join(f"{k} in {_named(label)}" for label, k in unsure)
+    it = "it" if n == 1 else "them"
+    return (
+        f"[Before sending: {n} quoted message{' is' if n == 1 else 's are'} not listed as not "
+        f"located ({where}), but the exhibit prints words or a time beside {it} that Mabillon did "
+        "not compare with the phone records. If those are part of the message, ask for it too. The "
+        "exhibit's page shows them.]"
+    )
 
 
 def _items(ns: list[int], total: int) -> str:
@@ -172,8 +202,9 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             + (" (UTC)" if s.extracted_at_utc else ""),
             f"     SHA-256 of the file received: {s.sha256}",
         ]
-    missing, other, due = _exhibits_not_found(conn)
-    if missing:
+    quoted = _quoted(conn)
+    other, due = quoted.other, quoted.due
+    if quoted.missing:
         lines += [
             "",
             "In addition, some messages quoted in the government's exhibits could not be "
@@ -183,7 +214,7 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         ]
         lines += [
             f"  - {label}: {m} of {n} quoted message{'' if n == 1 else 's'} not located"
-            for label, m, n in missing
+            for label, m, n in quoted.missing
         ]
         lines += [
             "",
@@ -198,6 +229,8 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             f"{'it' if other == 1 else 'them'} word for word, but a message holds the same words "
             "with different punctuation. The exhibit's page shows which.]",
         ]
+    if quoted.unsure:
+        lines += ["", _unsure_note(quoted.unsure)]
     if due:  # no names: the Exhibits page marks each one
         lines += [
             "",
