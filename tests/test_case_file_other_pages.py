@@ -1,7 +1,8 @@
 """The "Case file" look on every page but Claims, one claim and Set up (2026-12-20): cards,
 status pills with a drawing, quiet metadata, and nothing a page said or did changed. Pages of
-the open case run on the scripted demo; the pages the demo cannot reach (Account, the error
-pages, a case list with locked cases) are drawn from their functions with made-up names."""
+the open case run on the scripted demo; the pages the demo cannot reach (Settings with a
+sign-in, the error pages, a case list with locked cases) are drawn from their functions with
+made-up names."""
 
 from __future__ import annotations
 
@@ -140,28 +141,36 @@ def test_the_case_list_draws_an_open_padlock_while_any_of_a_case_is_readable():
     assert "name='passphrase2'" in page and "name='encrypt' value='1' checked" in page
 
 
-def test_the_account_page_draws_as_cards_with_its_state_and_actions():
+def test_settings_draws_the_sign_in_as_one_sheet_with_its_state_and_actions():
+    """While sign-in is on, how the license stands is the page's first line, with what to do
+    about it beside it; the sheet under it holds each subject once."""
+
     def draw(state: str, message: str, note: str | None = None) -> str:
         page = _page(account=True, path="/account", many_cases=True)
-        return account_page.account_page(page, lic.Status(state=state, message=message), note)
+        signin = account_page.SignIn(lic.Status(state=state, message=message), note=note)
+        return account_page.settings_page(
+            page, "/synthetic/cases", account_page.Key(None), signin=signin
+        )
 
     out = draw("signed_out", "Not signed in.")
-    assert "<div class='pg-help'><h1>Account</h1>" in out
-    assert out.count("<section class='hs'>") == 4
-    assert "<p class='flash' role='status'>Not signed in.</p>" in out
-    assert "action='/signin/start'" in out and ">Sign in</button>" in out
+    assert "<div class='pg-settings'><header class='k-head'>" in out
+    assert "<h1>Settings</h1>" in out
+    subjects = re.findall(r"<section id='([a-z]+)'", out)
+    assert subjects == ["signin", "name", "where", "key"]
+    assert "<p class=k-you>You are not signed in, so a new audit cannot start.</p>" in out
+    assert 'action="/signin/start"' in out and ">Sign in</button>" in out
+    assert 'action="/signout"' not in out
     assert "<a href='/account' class='help on'>Account</a>" in out  # its tab is marked
     expired = draw("expired", "The license expired.", "Renewal was last tried today.")
-    assert "<p class='flash err' role='status'>The license expired.</p>" in expired
+    assert "<p class=k-you>The license expired.</p>" in expired
     assert ">Sign in again</button>" in expired and ">Sign out</button>" in expired
-    assert "<p class='muted'>Renewal was last tried today.</p>" in expired
+    assert "<small>Renewal was last tried today.</small>" in expired
     for page in (out, expired):
         assert " style=" not in page and "<script" not in page and "<img" not in page
-    # the cards are the Help page's: one rule, so the two pages cannot drift. A card is a
-    # hairline and the one corner, with no shadow under it.
-    card = _rule(PAGE_CSS, ".pg-help section.hs")
-    assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
-    assert "shadow" not in card
+    # one sheet: a hairline and the one corner, with no shadow under it
+    sheet = _rule(PAGE_CSS, ".pg-settings .st-sheet")
+    assert "border: 1px solid var(--line)" in sheet and "border-radius: var(--radius)" in sheet
+    assert "shadow" not in sheet
 
 
 def test_the_error_pages_say_what_happened_and_have_one_solid_way_back():

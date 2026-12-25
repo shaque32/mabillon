@@ -86,6 +86,7 @@ from core.support import bug_report
 from core.support import errors as support_errors
 from core.timeline import settings as timeline_settings
 from ui import (
+    account_page,
     activity_page,
     cases_page,
     claim_new_page,
@@ -107,7 +108,6 @@ from ui import (
     timeline_pages,
     upload,
 )
-from ui.account_page import account_page, settings_page
 
 if TYPE_CHECKING:
     from account.session import SignIn
@@ -189,12 +189,13 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/case/lock": ("audit", "propose", "model_check"),
     "/case/backup": ("audit", "propose", "model_check"),
 }
-NO_CASE_GET = {"/cases"}
+NO_CASE_GET = {"/cases", account_page.HERE}
 HELP_GET = {"/help", "/help/bug-report.json"}  # with or without a case open
 NO_CASE_POST = {"/expert", "/case/new", "/case/open"}
 # Sign-in (account/session.py): answered with or without a case, and only while sign-in is on
-ACCOUNT_GET = {"/account"}
 ACCOUNT_POST = {"/signin/start", "/signout"}
+# The key's forms. Settings has them for every case on this computer, Set up for the open case
+KEY_POST = {"/cloud/key", "/cloud/key/remove"}
 # Posts that must not have the case database open while they run: encrypting replaces the
 # database file (Windows cannot replace an open file), and locking forgets its key.
 OWN_DB_POST = {"/case/encrypt", "/case/lock", "/case/recovery/done", "/case/backup"}
@@ -332,6 +333,7 @@ class App:
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
+        self._refused: account_page.Refused | None = None  # what Settings just refused
         self.components_for = components_for or _real_components
         self.extractor_for = extractor_for or self._case_extractor
         self.model_check = model_check
@@ -484,10 +486,7 @@ class App:
     # -- identity
 
     def set_expert(self, name: str) -> None:
-        name = " ".join(name.split())
-        if not name or len(name) > 60 or any(not ch.isprintable() for ch in name):
-            raise ReviewError("enter your name (up to 60 characters)")
-        self.expert = name
+        self.expert = _person_name(name)
 
     @property
     def actor(self) -> str:
@@ -527,10 +526,11 @@ class App:
         if req.method == "POST":
             self._last_view = None  # whatever the post did, the next page is a new view
             self._keep_typed(req.form)
-        if (req.method, req.path) in {("GET", p) for p in ACCOUNT_GET} | {
-            ("POST", p) for p in ACCOUNT_POST
-        }:
+            self._refused = None
+        if req.method == "POST" and req.path in ACCOUNT_POST:
             return self._account(req)
+        if req.method == "POST" and req.path in KEY_POST and _from_settings(req.form):
+            return self._post(None, req)  # no case is read or changed, whichever one is open
         if req.method == "GET" and req.path in HELP_GET:
             if self._opened_here(req):
                 self._last_view = None  # the examiner left the case pages
@@ -548,7 +548,7 @@ class App:
                 self.flash = ("Open or make a case first.", True)
                 return self._redirect("/cases")
             if req.method == "GET":
-                return self._cases()
+                return self._settings(None) if req.path == account_page.HERE else self._cases()
             return self._post(None, req)
         if protect.is_locked(self.case):
             self.case = None
@@ -874,6 +874,8 @@ class App:
         p = req.path
         if p == "/cases":
             return self._cases()
+        if p == account_page.HERE:
+            return self._settings(conn)
         if p == "/setup":
             return self._html(
                 self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
@@ -1007,8 +1009,9 @@ class App:
         back = f.get("next", "")
         if not back.startswith("/") or back.startswith("//"):
             back = "/"
+        settings = _from_settings(f)
         handlers: dict[str, Callable[[], str]] = {
-            "/expert": lambda: self._set_expert(conn, f),
+            "/expert": lambda: (self._save_name if settings else self._set_expert)(conn, f),
             "/case/new": lambda: self._new_case(f),
             "/case/open": lambda: self._open_case(f),
             "/case/encrypt": lambda: self._encrypt(f),
@@ -1047,8 +1050,8 @@ class App:
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
             "/audit/stop": lambda: self._stop_audit(),
             "/cloud/case": lambda: self._cloud_case(conn, f),  # type: ignore[arg-type]
-            "/cloud/key": lambda: self._cloud_key(f),
-            "/cloud/key/remove": lambda: self._cloud_key_remove(),
+            "/cloud/key": lambda: (self._save_key if settings else self._cloud_key)(f),
+            "/cloud/key/remove": self._remove_key if settings else self._cloud_key_remove,
             "/exhibit/add": lambda: self._add_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/remove": lambda: self._remove_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/rematch": lambda: self._rematch(conn, f),  # type: ignore[arg-type]
@@ -1093,6 +1096,8 @@ class App:
             *db.IntegrityError,
         ) as err:
             verb = "Not opened" if req.path == "/case/open" else "Not recorded"
+            if settings:
+                verb = "Not removed" if req.path == "/cloud/key/remove" else "Not saved"
             self.flash = (f"{verb}: {err}", True)
             if (
                 isinstance(err, audit_log.ChainBroken)
@@ -1153,28 +1158,39 @@ class App:
 
     def _set_expert(self, conn: sqlite3.Connection | None, f: dict[str, str]) -> str:
         before = self.expert
-        self.set_expert(f.get("name", ""))
-        if self.name_file is not None:
-            try:
-                self.name_file.parent.mkdir(parents=True, exist_ok=True)
-                self.name_file.write_text(json.dumps({"name": self.expert}), encoding="utf-8")
-            except OSError:
-                pass  # remembered for this launch only
+        self._take_name(conn, f.get("name", ""))
         if before is not None and before != self.expert and conn is not None:
-            # A change of name mid-case is on the record: decisions before and after it carry
-            # different names, and the log says they came from one screen.
-            cases._logged(
-                conn,
-                self.clock(),
-                self.actor,
-                "reviewer.rename",
-                {"from": f"expert:{before}", "to": self.actor, "session": self.session},
-            )
             return (
                 f"Reviewing as {self.expert} (was {before}). The change is in the audit log; "
                 "decisions from now on carry the new name."
             )
         return f"Reviewing as {self.expert}. Your name is recorded with every decision."
+
+    def _take_name(self, conn: sqlite3.Connection | None, typed: str) -> bool:
+        """The name decisions carry from now on, remembered on this computer. False when it could
+        not be written there, so it holds for this launch only."""
+        name, before = _person_name(typed), self.expert
+        if before is not None and before != name and conn is not None:
+            # A change of name mid-case is on the record: decisions before and after it carry
+            # different names, and the log says they came from one screen. It is logged first, so
+            # a name the log could not take is not used either.
+            who = f"expert:{name}"
+            cases._logged(
+                conn,
+                self.clock(),
+                who,
+                "reviewer.rename",
+                {"from": f"expert:{before}", "to": who, "session": self.session},
+            )
+        self.expert = name
+        if self.name_file is None:
+            return True
+        try:
+            self.name_file.parent.mkdir(parents=True, exist_ok=True)
+            self.name_file.write_text(json.dumps({"name": name}), encoding="utf-8")
+        except OSError:
+            return False
+        return True
 
     def _decide(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         status = EvidenceStatus(f.get("status", ""))
@@ -1905,9 +1921,10 @@ class App:
     def _cloud_key(self, f: dict[str, str]) -> str:
         _ = self.actor  # a named expert sets the key
         key = f.get("api_key", "").strip()
-        if not key.startswith("sk-ant-"):
+        fault = _key_fault(key)
+        if fault == "kind":
             raise ReviewError("that does not look like an Anthropic API key (it starts sk-ant-)")
-        if len(key) < 20 or any(c.isspace() for c in key):
+        if fault:
             raise ReviewError("that key is too short or has a space in it: paste the whole key")
         case_db = self.case.db if self.case is not None else None
         # An encrypted case asks where the key goes; every case on this computer is the default,
@@ -1933,6 +1950,119 @@ class App:
             "Saved the key on this computer, readable by your user account only. Every case"
             " without a key of its own uses it."
         )
+
+    # -- settings: the name and the key for every case on this computer
+
+    def _settings(self, conn: sqlite3.Connection | None) -> Response:
+        """Settings (ui/account_page.py), with or without a case open."""
+        signin = None
+        if self.signin is not None and self.signin.on:
+            note = self.signin.renew_if_due()
+            signin = account_page.SignIn(self.signin.status(), self.signin.waiting, note)
+        key, case = self._computer_key(), None
+        if conn is not None:
+            choice, own_key = self._cloud_choice(conn), self._cloud_key_source() == "case"
+            unread = bool(key.problem) and not key.source and not own_key  # saving one mends it
+            case = account_page.open_case(
+                conn,
+                self.expert,
+                choice,
+                no_key=cloud_llm.NO_KEY in choice.why or unread,
+                own_key=own_key,
+            )
+        refused, self._refused = self._refused, None
+        place = self.home or (self.single.db if self.single is not None else "")
+        return self._html(
+            account_page.settings_page(self._page(), str(place), key, case, signin, refused)
+        )
+
+    def _computer_key(self) -> account_page.Key:
+        """The key for every case on this computer: where it is and why it cannot be used, never
+        the key. A key kept inside the open case is not this one."""
+        job, source, problem = self.jobs.current, None, ""
+        try:
+            source = cloud_llm.key_source(self.cloud_config)
+            cloud_llm.load_config(self.cloud_config)
+        except (cloud_llm.CloudConfigError, OSError) as err:
+            problem = "" if str(err).startswith(cloud_llm.NO_KEY) else str(err)
+        held = job is not None and job.running and job.kind in NEEDS_NO_JOB["/cloud/key"]
+        return account_page.Key(
+            source,
+            cloud_llm.key_env_in_use() if source == "environment" else "",
+            problem,
+            job.kind if job is not None and held else "",
+        )
+
+    def _refuse(self, field: str, why: str, mend: str, typed: str = "") -> ReviewError:
+        """Settings' answer to a form it refuses: why, in the message; under the field, why and
+        how to put it right. typed: the name as typed. A key is never handed over."""
+        self._refused = account_page.Refused(field, f"{why[:1].upper()}{why[1:]} {mend}", typed)
+        return ReviewError(why)
+
+    def _save_name(self, conn: sqlite3.Connection | None, f: dict[str, str]) -> str:
+        """The name decisions carry. A name refused is told apart by its fault and goes back in
+        the field as typed."""
+        typed = " ".join(f.get("name", "").split())
+        seen = "".join(ch for ch in typed if ch.isprintable())
+        if not typed:
+            raise self._refuse("name", "the name is empty.", "Type it in full.")
+        if seen != typed:  # copied along from another program; nobody can see it to remove it
+            mend = "It is left out here: check the name, then save it again."
+            raise self._refuse("name", "the name held a hidden character.", mend, seen)
+        if len(typed) > 60:
+            why = f"the name has {len(typed)} characters."
+            raise self._refuse("name", why, "Use 60 or fewer.", typed)
+        try:
+            kept = self._take_name(conn, typed)
+        except db.Error:  # an audit held the log too long, or the disk is full
+            why = "the case's audit log could not take the change."
+            self._refuse("name", why, "Press Save name again.", typed)
+            raise
+        said = f"Decisions from now on are recorded as {self.expert}."
+        if kept:
+            return f"Name saved. {said}"
+        return (
+            "Name saved until you close Mabillon: this computer did not let it write its settings "
+            f"file. {said}"
+        )
+
+    def _save_key(self, f: dict[str, str]) -> str:
+        """It needs no open case and no name: it is kept on this computer, not in a case, and no
+        audit log records a key. One kept inside the open case stays there."""
+        key = f.get("api_key", "").strip()
+        fault = _key_fault(key)
+        if fault:
+            why = (
+                "that is not an Anthropic key: one starts with sk-ant-."
+                if fault == "kind"
+                else "that key is too short, or has a space in it."
+            )
+            raise self._refuse("key", why, "Copy the whole key and paste it again.")
+        try:
+            cloud_llm.save_key(key, self.cloud_config)
+        except cloud_llm.CloudConfigError as err:
+            raise ReviewError(str(err)) from err
+        except OSError as err:
+            raise self._refuse("key", _not_written(err), "Then save the key again.") from err
+        return "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on."
+
+    def _remove_key(self) -> str:
+        """Remove the key saved on this computer. One kept inside the open case stays there."""
+        if cloud_llm.key_from_environment():
+            raise ReviewError(
+                f"the key in use comes from {cloud_llm.key_env_in_use()}. Unset it there."
+            )
+        try:
+            gone = cloud_llm.remove_key(self.cloud_config)
+        except OSError as err:
+            raise ReviewError(_not_written(err)) from err
+        if gone is None:
+            raise ReviewError("no AI key is saved on this computer.")
+        return (
+            "AI key removed from this computer. Cases that used it wait until you save a key again."
+        )
+
+    # -- the audit
 
     def _start_audit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         case = self._open()
@@ -2270,21 +2400,17 @@ class App:
         return self.signin is not None and self.signin.on
 
     def _account(self, req: Request) -> Response:
-        """Settings and, while sign-in is on, its two buttons. Nothing here touches a case, so it
-        works with or without one open."""
+        """Settings' two buttons while sign-in is on. Nothing here touches a case, so they work
+        with or without one open."""
         signin = self.signin
         if signin is None or not signin.on:
-            if req.method == "GET":
-                return self._html(settings_page(self._page()))
             return self._not_found(self._page(), "no such page")
-        if req.method == "GET":
-            note = signin.renew_if_due()
-            return self._html(account_page(self._page(), signin.status(), note))
         if req.path == "/signin/start":
-            self.flash = (signin.start(), False)
+            said = signin.start()
+            self.flash = (said, not signin.waiting)  # nothing waits when no browser opened
         else:
             self.flash = (signin.sign_out(), False)
-        return self._redirect("/account")
+        return self._redirect(account_page.HERE)
 
     def _help(self, path: str) -> Response:
         previewed = getattr(self, "_previewed_report", None)
@@ -2404,6 +2530,36 @@ class App:
             message.encode("utf-8"),
             [("Content-Type", "text/plain; charset=utf-8"), *self._security_headers()],
         )
+
+
+def _from_settings(form: dict[str, str]) -> bool:
+    """A name or a key sent from Settings. Other pages have the same two forms: there the name
+    is asked for before something else, and the key is for the open case."""
+    return form.get("next", "").partition("#")[0] == account_page.HERE
+
+
+def _not_written(err: OSError) -> str:
+    """Why the file that holds the key could not be written. It leaves out the file's path."""
+    return (
+        f"this computer did not let Mabillon write the file that holds the key ({err.strerror}). "
+        "Check the free disk space and who may write in your user folder."
+    )
+
+
+def _person_name(typed: str) -> str:
+    """An examiner's name as every decision carries it, or ReviewError."""
+    name = " ".join(typed.split())
+    if not name or len(name) > 60 or any(not ch.isprintable() for ch in name):
+        raise ReviewError("enter your name (up to 60 characters)")
+    return name
+
+
+def _key_fault(key: str) -> str:
+    """Why this is no Anthropic key: "kind" (another key or another text), "whole" (cut short, or
+    with a space in it), or "" when it can be one."""
+    if not key.startswith("sk-ant-"):
+        return "kind"
+    return "whole" if len(key) < 20 or any(c.isspace() for c in key) else ""
 
 
 def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:

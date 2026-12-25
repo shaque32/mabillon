@@ -77,14 +77,17 @@ class SignIn:
             return False, "Sign in on the Account page to start a new audit. " + lic.ALWAYS
         return False, s.message
 
+    @property
+    def waiting(self) -> bool:
+        """Whether a sign-in started on this screen waits to be finished in the browser."""
+        return self.flow.waiting
+
     def start(self) -> str:
-        """Open the sign-in page in the system browser. Returns what to tell the examiner."""
+        """Open the sign-in page in the system browser. Returns what to tell the examiner;
+        Settings lists what to do there for as long as the sign-in waits."""
         url = self.flow.start(self.version)
         if self.open_browser(url):
-            return (
-                "Your browser opened Mabillon's sign-in page. Enter your work email there and "
-                "click the link we send. You come back here signed in."
-            )
+            return "Your browser opened Mabillon's sign-in page."
         self.flow.cancel()
         return "Mabillon could not open your browser. Try again, or use a license file."
 
