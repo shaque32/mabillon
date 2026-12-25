@@ -205,20 +205,29 @@ def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app:
 
 
 def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_path):  # noqa: F811
-
     page = pages.Page("t", "Dana Reyes")
-    one = cases_page.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)
-    assert one.count("class='primary'") == 1
-    assert "<button type='submit' class='primary'>Open</button>" in one  # the demo's first click
-    assert "<button type='submit'>Make the case</button>" in one
-    none = cases_page.cases_page(page, tmp_path, [], None)
-    assert "<button type='submit' class='primary'>Make the case</button>" in none
-    two = [("a", "A", "Audited.", "plain"), ("b", "B", "New.", "plain")]
-    assert "class='primary'" not in cases_page.cases_page(page, tmp_path, two, None)
-    locked = cases_page.cases_page(page, tmp_path, [("a", "A", "Locked.", "locked")], None)
-    assert "class='primary'" not in locked  # its button unlocks: the passphrase comes first
-    assert "Mabillon cannot recover a lost passphrase" in visible(one)  # the warning stays
-    assert get(app, "/cases").count("class='primary'") == 1
+
+    def solid(*rows: cases_page.Row, **more) -> list[str]:  # noqa: ANN003
+        """The cases whose button is solid. "New case", above them, never is."""
+        head, *drawn = cases_page.cases_page(page, tmp_path, rows, **more).split("<li class='cs-")
+        assert "primary" not in head.split("</style>")[-1]
+        return [re.search(r'class="q">(.*?)<', li)[1] for li in drawn if "primary" in li]  # type: ignore[index]
+
+    one, last = cases_page.Row("a", "A", used=1.0), cases_page.Row("b", "B", used=2.0)
+    locked = cases_page.Row("c", "C", lock="locked", used=3.0)
+    shut = cases_page.Row("d", "D", opens=False, used=4.0)
+    assert solid(one) == ["A"]  # the demo's first click
+    assert solid(one, last) == ["B"]  # the case used last
+    assert solid(one, last, locked) == ["C"]
+    assert solid(one, shut) == ["A"] and solid(shut) == []  # nothing opens it: no button
+    assert solid(one, last, open_now="a") == ["A"]  # the case that is open
+    refused = cases_page.NotOpened("c", "That does not open this case.")
+    assert solid(one, last, locked, open_now="a", not_opened=refused) == ["C"]
+    first = cases_page.new_case_page(page, tmp_path, first=True)
+    assert "<button type='submit' class='primary'><span>Make the case<" in first
+    assert first.split("</style>")[-1].count("primary") == 1
+    assert "Mabillon cannot recover a lost passphrase" in visible(first)  # the warning stays
+    assert get(app, "/cases").split("</style>")[-1].count("primary") == 1
 
 
 # ---------------------------------------------------------------- the rail

@@ -229,7 +229,7 @@ def _stipulate(app: App) -> None:
 def test_no_case_open_sends_the_expert_to_the_case_list(app):
     r = get(app, "/")
     assert r.status == 303 and r.header("Location") == "/cases"
-    assert "New case" in get(app, "/cases").text
+    assert "Start your first case" in get(app, "/cases").text
     post(app, "/case/new", name="X")  # no name yet: nothing is made
     assert app.case is None and not list((app.home or Path()).glob("*/case.db"))
 
@@ -694,8 +694,9 @@ def test_before_the_audit_each_page_names_the_next_step(app, inputs):
     # The Cases list says the stage and the next step.
     post(app, "/case/new", name="Second case")
     cases_page = html.unescape(get(app, "/cases").text)
-    assert "Not audited. Next: Import the government document." in cases_page
-    assert "Not audited. Next: 1 proposed claim(s) still need your decision" in cases_page
+    said = re.sub(r"<[^>]+>", "", cases_page)
+    assert "Set-up not finished. Next: import the government's document." in said
+    assert "Set-up not finished. Next: check 1 proposed claim." in said
 
 
 def test_accept_all_leaves_a_claim_that_names_no_record_for_one_by_one(app, inputs):
@@ -892,7 +893,8 @@ def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, input
     r = post(app, "/case/open", case=case.folder.name)
     assert r.header("Location") == "/"
     listed = html.unescape(get(app, "/cases").text)
-    assert "Audited 20" in listed and ("need you" in listed or "Nothing waits" in listed)
+    assert re.search(r"Audited [A-Z][a-z]{2} \d{1,2}, 20\d\d", listed)
+    assert re.search(r"\d+ claims? needs? you", listed)
     setup = html.unescape(get(app, "/setup").text)
     assert "Run the full audit again" in setup and "was audited on" in setup
     # The verdict sign-off is named, with its time, on the claim page and in the report.

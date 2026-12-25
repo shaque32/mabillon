@@ -239,7 +239,8 @@ def test_screen_lists_a_broken_case_as_blocked_and_will_not_open_it(tmp_path):
     app = App(home=home, port=PORT, model_check=None)  # a fresh screen on the same folder
     post(app, "/expert", name="Test Expert")
     listing = get(app, "/cases").text
-    assert "Review blocked" in listing and "broken at entry 1" in listing
+    assert "Review blocked" in listing and "Its audit log breaks at entry 1" in listing
+    assert 'action="/case/open"' not in listing  # no button that could only refuse
     before = case.db.read_bytes()
     post(app, "/case/open", case=case.folder.name)
     assert app.case is None
@@ -342,7 +343,8 @@ def test_screen_blocks_a_case_whose_log_was_cut_short(tmp_path):
 
     fresh = App(home=home, port=PORT, model_check=None)
     post(fresh, "/expert", name="Test Expert")
-    assert f"Review blocked: the audit log has no entry {newest}" in get(fresh, "/cases").text
+    listing = get(fresh, "/cases").text
+    assert "Review blocked" in listing and f"The audit log has no entry {newest}" in listing
     post(fresh, "/case/open", case=case.folder.name)
     assert fresh.case is None
     assert "removed from the end of the log" in get(fresh, "/cases").text
@@ -506,7 +508,10 @@ def test_a_new_case_that_cannot_be_anchored_leaves_the_open_case_alone(tmp_path,
     post(app, "/case/new", name="Synthetic case B")
     assert app.case == first  # case A stays open
     assert [c.name for c in cases.list_cases(home)] == ["Synthetic case A"]  # B was not kept
-    assert "the case was not made" in (app.flash or ("", False))[0]
+    said = (app.flash or ("", False))[0]
+    assert said.startswith("Not made yet: Mabillon cannot write case.db.anchors.jsonl")
+    page = get(app, "/cases", new="1").text  # back on its own form, with the name kept
+    assert app.case == first and "value='Synthetic case B'" in page
 
 
 # ---------------------------------------------------------------- the expert's typed reason

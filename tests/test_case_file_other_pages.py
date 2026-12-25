@@ -7,6 +7,7 @@ made-up names."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from account import license as lic
 from tests.test_read_more import app, get, visible  # noqa: F401
@@ -117,28 +118,25 @@ def test_a_page_one_level_down_links_back_behind_an_arrow(app):  # noqa: F811
 
 
 def test_the_case_list_draws_an_open_padlock_while_any_of_a_case_is_readable():
-    rows = [
-        ("alpha", "Synthetic case alpha", "Not audited yet.", "plain"),
-        ("beta", "Synthetic case beta", "Not audited yet.", "locked"),
-        ("gamma", "Synthetic case gamma", "Not audited yet.", "open"),
-        ("delta", "Synthetic case delta", "Not audited yet.", "partial"),
-    ]
-    page = cases_page.cases_page(
-        _page(many_cases=True, path="/cases"), "/synthetic/cases", rows, None
-    )
-    for lock, drawing in (
-        ("plain", "unlock"),
-        ("locked", "lock"),
-        ("open", "lock"),
-        ("partial", "unlock"),
-    ):
-        cell = f"<td class='lock lock-{lock}'>{icon(drawing)}{cases_page.LOCK_LABEL[lock]}</td>"
-        assert cell in page
-    # the locked case still asks for its passphrase in its own row, and the new case form is
-    # one card that posts as before
-    assert "placeholder='Passphrase or recovery key'" in page
-    assert '<form method="post" action="/case/new" class="box sheet">' in page
-    assert "name='passphrase2'" in page and "name='encrypt' value='1' checked" in page
+    home = Path("/synthetic/cases")
+    drawn = {
+        "plain": ("unlock", "Not encrypted"),
+        "locked": ("lock", "Encrypted, locked"),
+        "open": ("lock", "Encrypted"),
+        "partial": ("unlock", "Partly encrypted"),
+        "partial-locked": ("unlock", "Partly encrypted, locked"),
+    }
+    rows = [cases_page.Row(lock, f"Synthetic case {lock}", lock=lock) for lock in drawn]
+    page = cases_page.cases_page(_page(many_cases=True, path="/cases"), home, rows)
+    for drawing, words in drawn.values():
+        assert f"<span>{icon(drawing)}{words}</span>" in page
+    # each locked case asks for its passphrase in its own row, and no other does
+    assert page.count("name='passphrase'") == page.count(">Unlock and open</button>") == 2
+    assert page.count(">Open this case</button>") == 3
+    # the new case form is one card that posts as before
+    new = cases_page.new_case_page(_page(many_cases=True, path="/cases"), home, first=False)
+    assert '<form method="post" action="/case/new" class="k-card cs-form">' in new
+    assert "name='passphrase2'" in new and "name='encrypt' value='1' checked" in new
 
 
 def test_settings_draws_the_sign_in_as_one_sheet_with_its_state_and_actions():

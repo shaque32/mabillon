@@ -4,7 +4,7 @@
 
 The steps are the ones docs/PILOT_ONBOARDING.md section 4 gives an examiner, in its order:
 
- 1. name       enter a name on the cases screen
+ 1. name       enter a name on the first page, in the form that makes the case
  2. new-case   make an encrypted case; the recovery key is shown once, then hidden
  3. files      import the government document (PDF) and the two phone reports
  4. cloud      choose Fast (cloud AI) with the attestation, and paste a key
@@ -215,10 +215,8 @@ class Walk:
 
 
 def step_name(w: Walk) -> None:
-    f = w.form("/expert")
-    w.fill(f.locator("input[name=name]"), EXPERT)
-    w.submit(f)
-    w.says(EXPERT, "New case")
+    w.says("Start your first case", "Your name")
+    w.fill(w.form("/case/new").locator("input[name=expert]"), EXPERT)
 
 
 def step_new_case(w: Walk) -> None:
@@ -227,7 +225,8 @@ def step_new_case(w: Walk) -> None:
     need(f.locator("input[name=encrypt]").is_checked(), "Encrypt is not ticked by default")
     w.fill(f.locator("input[name=passphrase]"), PASSPHRASE)
     w.fill(f.locator("input[name=passphrase2]"), PASSPHRASE)
-    w.submit(f)
+    w.submit(f)  # saves the name too
+    w.says(EXPERT, CASE)
     key = re.search(r"\b(?:[A-Z2-7]{4}-){7}[A-Z2-7]{4}\b", w.text())
     need(key, "no recovery key shown after making the encrypted case")
     w.recovery_key = key.group(0)

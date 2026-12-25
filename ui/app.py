@@ -189,6 +189,8 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/case/lock": ("audit", "propose", "model_check"),
     "/case/backup": ("audit", "propose", "model_check"),
 }
+# What a refused form says it did not do, where that is not "Not recorded"
+NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet"}
 NO_CASE_GET = {"/cases", account_page.HERE}
 HELP_GET = {"/help", "/help/bug-report.json"}  # with or without a case open
 NO_CASE_POST = {"/expert", "/case/new", "/case/open"}
@@ -334,6 +336,11 @@ class App:
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
         self._refused: account_page.Refused | None = None  # what Settings just refused
+        # a refused form of the Cases page, said again at its field the next time only
+        self._not_opened: cases_page.NotOpened | None = None
+        self._not_made: cases_page.NotMade | None = None
+        # each case as the list last read it, by what `_stamp` said then
+        self._listed: dict[Path, tuple[tuple[object, ...] | None, cases_page.Row]] = {}
         self.components_for = components_for or _real_components
         self.extractor_for = extractor_for or self._case_extractor
         self.model_check = model_check
@@ -548,7 +555,9 @@ class App:
                 self.flash = ("Open or make a case first.", True)
                 return self._redirect("/cases")
             if req.method == "GET":
-                return self._settings(None) if req.path == account_page.HERE else self._cases()
+                if req.path == account_page.HERE:
+                    return self._settings(None)
+                return self._cases(req.query.get("new") == "1")
             return self._post(None, req)
         if protect.is_locked(self.case):
             self.case = None
@@ -647,9 +656,9 @@ class App:
         """The link back to the page a form was on, by its name; a claim by its own."""
         back = self._came_from(req)
         path = re.split("[?#]", back)[0]
-        if path in NO_CASE_GET:
+        if path == "/cases":
             return error_pages.to_cases(page)
-        if not back or (self.case is None and path not in ACCOUNT_GET | HELP_GET):
+        if not back or (self.case is None and path not in NO_CASE_GET | HELP_GET):
             return error_pages.home(page)
         name = error_pages.PAGES[path]
         if path == "/claim":
@@ -873,7 +882,7 @@ class App:
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:
         p = req.path
         if p == "/cases":
-            return self._cases()
+            return self._cases(req.query.get("new") == "1")
         if p == account_page.HERE:
             return self._settings(conn)
         if p == "/setup":
@@ -1010,6 +1019,11 @@ class App:
         if not back.startswith("/") or back.startswith("//"):
             back = "/"
         settings = _from_settings(f)
+        # refused, these two come back to their own form, never to the case that is open
+        back = {"/case/open": "/cases", "/case/new": "/cases?new=1"}.get(req.path, back)
+        verb = NOT_DONE.get(req.path, "Not recorded")
+        if settings:
+            verb = "Not removed" if req.path == "/cloud/key/remove" else "Not saved"
         handlers: dict[str, Callable[[], str]] = {
             "/expert": lambda: (self._save_name if settings else self._set_expert)(conn, f),
             "/case/new": lambda: self._new_case(f),
@@ -1095,10 +1109,10 @@ class App:
             ValueError,
             *db.IntegrityError,
         ) as err:
-            verb = "Not opened" if req.path == "/case/open" else "Not recorded"
-            if settings:
-                verb = "Not removed" if req.path == "/cloud/key/remove" else "Not saved"
-            self.flash = (f"{verb}: {err}", True)
+            said = str(err)
+            if req.path == "/case/new":
+                self._not_made, said = cases_page.not_made(f, err)
+            self.flash = (f"{verb}: {said}", True)
             if (
                 isinstance(err, audit_log.ChainBroken)
                 and self.case is not None
@@ -1107,7 +1121,7 @@ class App:
                 self._close_broken(self.case)  # e.g. encrypting a case blocked since it opened
                 back = "/cases"
         except db.OperationalError as err:  # the audit held the database too long
-            self.flash = (f"Not recorded, the case database was busy ({err}). Try again.", True)
+            self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
 
     def _guard(self, path: str) -> None:
@@ -1498,57 +1512,95 @@ class App:
 
     # -- cases
 
-    def _cases(self) -> Response:
+    def _cases(self, new: bool = False) -> Response:
+        """The list of cases, or the form that makes one: asked for (`new`), or there is no case
+        yet."""
         page = self._page()
+        page.notice = page.stand_in = ""  # its case's own row says what runs and what is scripted
+        job = self.jobs.current if self.jobs.busy() else None
+        not_opened, self._not_opened = self._not_opened, None
+        not_made, self._not_made = self._not_made, None
         if self.home is None:
-            single = self.single
-            locked = single is not None and protect.is_locked(single)
-            blocked = None
-            if single is not None and not locked and self.case is None:
-                blocked = _chain_problem(single)
+            case = self.single or self._open()
+            row = self._row(case, job)
             return self._html(
-                cases_page.cases_page(
-                    page, None, [], str(single.db if single else ""), locked, blocked
+                cases_page.single_page(
+                    page, case.db, row, open_now=self.case is not None, not_opened=not_opened
                 )
             )
-        rows = []
-        for c in cases.list_cases(self.home):
-            try:
-                lock = _lock_state(c)
-                if lock in ("locked", "partial-locked"):
-                    state = "locked"
-                else:
-                    conn = connect_existing(c.db)
-                    try:
-                        try:
-                            audit_log.require_intact(conn, audit_log.anchors_path(c.db))
-                            state = _stage(c, conn)
-                        except audit_log.ChainBroken as err:
-                            state = f"Review blocked: {err.problem}"
-                    finally:
-                        conn.close()
-            except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
-                lock, state = "plain", f"cannot read: {err}"
-            rows.append((c.folder.name, c.name, state, lock))
-        return self._html(cases_page.cases_page(page, self.home, rows, None))
+        listed = cases.list_cases(self.home)
+        waits = ""
+        if job is not None:
+            waits = cases_page.waits_for(job, next((c.name for c in listed if c.db == job.db), ""))
+        if new or not listed:
+            return self._html(
+                cases_page.new_case_page(
+                    page, self.home, first=not listed, waits=waits, refused=not_made
+                )
+            )
+        return self._html(
+            cases_page.cases_page(
+                page,
+                self.home,
+                [self._row(c, job) for c in listed],
+                open_now="" if self.case is None else self.case.folder.name,
+                waits=waits,
+                not_opened=not_opened,
+            )
+        )
+
+    def _row(self, case: cases.Case, job: jobs.Job | None = None) -> cases_page.Row:
+        """One case of the list. Reading a case goes through every claim it has, so one that is
+        not open is read again only when a file of it has changed. The list decides nothing:
+        opening a case checks its audit log again."""
+        here = self.case is not None and self.case.db == case.db
+        key_shown = self.recovery is not None and self.recovery[0] == case.db
+        job = job if job is not None and job.db == case.db else None
+        stamp = None if here or key_shown or job is not None else self._stamp(case)
+        seen = self._listed.get(case.db)
+        if stamp is not None and seen is not None and seen[0] == stamp:
+            return seen[1]
+        row = cases_page.read(
+            case,
+            lambda: cloud_llm.load_config(self.cloud_config, case_db=case.db),
+            here=here,
+            job=job,
+            key_shown=key_shown,
+        )
+        if row.opens or row.blocked:  # why another did not open can end with no file changed
+            self._listed[case.db] = (stamp, row)
+        return row
+
+    def _stamp(self, case: cases.Case) -> tuple[object, ...] | None:
+        """What a case's row rests on: each file of its folder and the cloud settings, by date
+        and size, and whether its key is in memory. None when they cannot be read."""
+        settings = self.cloud_config or cloud_llm.config_path()
+        try:
+            seen = {f.name: f.stat() for f in case.folder.iterdir()}
+            if settings.is_file():
+                seen["settings"] = settings.stat()
+        except OSError:
+            return None
+        files = sorted((name, st.st_mtime_ns, st.st_size) for name, st in seen.items())
+        return (*files, encryption.is_unlocked(case.db))
 
     def _new_case(self, f: dict[str, str]) -> str:
         if self.home is None:
             raise ReviewError("this screen was started on one case database")
-        passphrase = None
-        if f.get("encrypt") == "1":
-            passphrase = f.get("passphrase", "")
-            if passphrase != f.get("passphrase2", ""):
-                raise ReviewError("the two passphrases do not match")
-        case = cases.create_case(self.home, f.get("name", ""), self.actor, passphrase=passphrase)
+        before = self.expert
         try:
-            self.open_case(case)
-        except audit_log.ChainBroken as err:  # e.g. its anchor file cannot be written
-            cases.recovery_key_for(case)  # drop the key from memory with the case
-            if protect.state(case) != "plain":
-                protect.lock(case)
-            shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
-            raise ReviewError(f"the case was not made, because {err.problem}") from err
+            if "expert" in f:  # the form asks for the examiner's name while none is given
+                try:
+                    self.set_expert(f["expert"])
+                except ReviewError as err:
+                    said = "Enter your name, in up to 60 characters."
+                    raise cases_page.FormRefused(str(err), "expert", said) from err
+            case = self._make_case(self.home, f)
+        except BaseException:
+            self.expert = before  # nothing was made, so the form asks for the name again
+            raise
+        if "expert" in f:
+            self._set_expert(None, {"name": f["expert"]})  # remembered on this computer
         key = cases.recovery_key_for(case)
         if key is not None:
             self.recovery = (case.db, key)
@@ -1557,6 +1609,24 @@ class App:
                 "top of this page."
             )
         return f"Made the case {case.name}. Import its files below."
+
+    def _make_case(self, home: Path, f: dict[str, str]) -> cases.Case:
+        """The new case, open, or nothing: a case that cannot be opened is not kept."""
+        passphrase = cases_page.check_new_case(f)
+        try:
+            case = cases.create_case(home, f.get("name", ""), self.actor, passphrase=passphrase)
+        except (OSError, *db.OperationalError) as err:  # no right to write there, a full disk
+            why = getattr(err, "strerror", None) or err
+            raise ReviewError(f"Mabillon cannot make a case in {home} ({why})") from err
+        try:
+            self.open_case(case)
+        except audit_log.ChainBroken as err:  # e.g. its anchor file cannot be written
+            cases.recovery_key_for(case)  # drop the key from memory with the case
+            if protect.state(case) != "plain":
+                protect.lock(case)
+            shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
+            raise ReviewError(err.problem) from err
+        return case
 
     def _next_step(self, conn: sqlite3.Connection) -> str | None:
         """Before the first audit, the setup step that comes next, in its own words."""
@@ -1588,17 +1658,30 @@ class App:
                 raise ReviewError("no such case")
             target = match[0]
         unlocked = False
+        folder = target.folder.name
         if protect.is_locked(target):
+            secret = f.get("passphrase", "")
             try:
-                encryption.unlock(target.db, f.get("passphrase", ""))
+                encryption.unlock(target.db, secret)
             except encryption.WrongSecret as err:
-                raise ReviewError(str(err)) from err
+                if not secret.strip():
+                    said = "Type this case's passphrase or its recovery key."
+                    self._not_opened = cases_page.NotOpened(folder, said)
+                    raise ReviewError("enter the case's passphrase or recovery key") from err
+                self._not_opened = cases_page.NotOpened(folder, cases_page.WRONG_SECRET)
+                # no message holds a name with a word Mabillon never prints: the row shows it
+                name = "this case" if FORBIDDEN_WORDS.search(target.name) else target.name
+                raise ReviewError(f"that passphrase or recovery key does not open {name}.") from err
             unlocked = True
         try:
             self.open_case(target)
-        except audit_log.ChainBroken:
+        except audit_log.ChainBroken as err:
             if unlocked:
                 protect.lock(target)  # not opened, so its key does not stay in memory
+                if not isinstance(err, audit_log.AnchorUnwritable):
+                    # a locked case is not read for its row, which says this until a file changes
+                    row = cases_page.broken(self._row(target), err)
+                    self._listed[target.db] = (self._stamp(target), row)
             raise
         return f"Unlocked and opened {target.name}." if unlocked else f"Opened {target.name}."
 
@@ -2627,21 +2710,6 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return None
 
 
-def _chain_problem(case: cases.Case) -> str | None:
-    """Why this (unlocked) case cannot be opened for review, or None when its chain verifies."""
-    try:
-        conn = connect_existing(case.db)
-    except (*db.Error, CaseLocked) as err:
-        return f"cannot read: {err}"
-    try:
-        audit_log.require_intact(conn, audit_log.anchors_path(case.db))
-    except (audit_log.ChainBroken, *db.Error) as err:
-        return str(err)
-    finally:
-        conn.close()
-    return None
-
-
 UPDATES = "This page updates itself."
 
 
@@ -2697,31 +2765,9 @@ def _report_file_name(case_name: str, made: datetime) -> str:
     return f"mabillon-report-{slug}-{made.strftime('%Y-%m-%d')}.html"
 
 
-def _stage(case: cases.Case, conn: sqlite3.Connection) -> str:
-    """The Cases list's line for a case: its stage, what waits on the expert, what is next."""
-    if pipeline.view_run(conn) is None:
-        return cases.stage_line(case, conn)
-    states = claim_states_now(conn)
-    waiting = sum(1 for st in states if pages.needs_you(st))
-    stale = any(st.decision is not None and st.stale for st in states)
-    return cases.stage_line(case, conn, needs_you=waiting, stale=stale)
-
-
 def _case_key(case: cases.Case) -> str:
     """Names a case in its forms: its folder in a cases folder, else its database file."""
     return case.folder.name if case.db.name == cases.DB_NAME else case.db.name
-
-
-def _lock_state(case: cases.Case) -> str:
-    """plain, locked, open, or for an encryption that did not finish (part of the case still
-    readable on disk) partial-locked or partial."""
-    st = protect.state(case)
-    if st == "plain":
-        return "plain"
-    locked = protect.is_locked(case)
-    if st == "partial":
-        return "partial-locked" if locked else "partial"
-    return "locked" if locked else "open"
 
 
 def _drain(stream: BinaryIO, n: int) -> None:

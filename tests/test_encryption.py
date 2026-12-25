@@ -557,7 +557,8 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
     assert post(app, "/case/lock").header("Location") == "/cases"
     assert app.case is None and protect.is_locked(case)
     listing = get(app, "/cases").text
-    assert "Encrypted, locked" in listing and "Passphrase or recovery key" in listing
+    assert "Locked. Unlock it to see what needs you." in listing
+    assert "Passphrase or recovery key" in listing
     post(app, "/case/open", case=case.folder.name, passphrase="not the passphrase at all")
     assert app.case is None
     assert "does not open this case" in get(app, "/cases").text

@@ -671,7 +671,7 @@ def test_the_same_forms_sent_from_other_pages_keep_their_own_messages(screen):
     page = screen.open("/setup")
     assert "Not recorded: that does not look like an Anthropic API key" in reads(page)
     # what Set up refused is not said on Settings
-    assert "aria-invalid" not in screen.open()
+    assert "aria-invalid" not in screen.open().split("<main", 1)[1]
 
 
 # ---------------------------------------------------------------- sign-in
