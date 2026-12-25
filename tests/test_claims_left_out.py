@@ -6,11 +6,19 @@ import json
 from datetime import UTC, datetime
 
 from core.claims import extract
-from core.claims.left_out import Retyped, left_out, retyped, unwritten_names, waits_alone, why_alone
+from core.claims.left_out import (
+    LeftOut,
+    Retyped,
+    left_out,
+    retyped,
+    unwritten_names,
+    waits_alone,
+    why_alone,
+)
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import ClaimStatus, ClaimType
 from core.llm.runtime import FakeModel
-from core.review import actions
+from core.review import actions, audit_log
 from tests.test_claims_propose import _db
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -208,8 +216,6 @@ def test_a_long_span_does_not_hide_a_sentence_its_claim_does_not_say(tmp_path):
 def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_path):
     """Before paragraphs were read across a page break, a proposal was logged under the id of
     each part; only the first part's was read here, so a drop on the second was lost."""
-    from core.review import audit_log
-
     conn, _ = _case(tmp_path)
     g, n = conn.execute(
         "SELECT govdoc_id, para_no FROM govdoc_paragraphs WHERE id = 'para:gd1:1'"
@@ -274,6 +280,49 @@ def test_a_claim_whose_type_code_changed_still_names_its_record(tmp_path):
     assert c.claim_type is ClaimType.EVENT
     assert retyped(conn) == {c.id: Retyped("communication", "event", "before the raid")}
     assert why_alone(conn, c.paragraph_id, c.text, c.claim_type).unclear
+
+
+def test_a_claim_moved_to_absence_is_asked_what_the_data_covers(tmp_path):
+    text = "REYES stopped texting PETROV at 9:05 p.m. on March 3, 2026."
+    conn, ex = _case(tmp_path, [_claim(text, text)], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (text + " The extraction data ends on March 5, 2026.",),
+    )
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.claim_type is ClaimType.ABSENCE
+    assert retyped(conn)[c.id].model == "communication"
+    why = why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+    assert [x.words for x in why.limits] == ["extraction data ends on March 5"]
+
+
+def test_a_document_added_again_is_not_read_until_it_is_proposed_again(tmp_path):
+    """The same file gets the same paragraph ids, so what was read of the copy taken out was shown
+    as what was read of the new one."""
+    wrong = _claim("REYES called PETROV at 9:07 p.m.", "REYES called PETROV")
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote"), wrong], [], [], [])
+    conn.execute(
+        "INSERT INTO govdocs (id, source_id, title, doc_kind)"
+        " VALUES ('gd1', 'src:1', 'Affidavit', 'affidavit')"
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).dropped
+
+    def take_out(source: str) -> None:
+        with conn:
+            audit_log.append(conn, NOW, "expert:T", "case.remove_file", {"source_id": source})
+
+    before = left_out(conn)
+    take_out("src:2")  # another file
+    assert left_out(conn) == before
+    conn.execute("DELETE FROM claims")
+    take_out("src:1")
+    got = left_out(conn)
+    assert [u.paragraph_id for u in got.unread] == ["para:gd1:1", "para:gd1:2"]
+    assert got == LeftOut(unread=got.unread)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert not got.unread and not got.dropped and len(got.unclaimed[0].sentences) == 3
 
 
 # ---------------------------------------------------------------- half sentences not sent

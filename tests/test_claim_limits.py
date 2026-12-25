@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.claims.limits import lost_limits
+from core.claims.limits import lost_limits, number_value
 from core.contracts import ClaimType
 
 
@@ -65,6 +65,136 @@ def test_a_limit_the_paragraph_never_gives_is_named(text, paragraph, words) -> N
     assert ("added", words) in said(text, paragraph, "count", paragraph.split(".")[0])
 
 
+AT = "at 9:05 p.m. on March 3, 2026"
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        # a denial of something else in the same sentence
+        (f"REYES did not text DIAZ {AT}.", f"REYES missed a call and texted DIAZ {AT}."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES texted DIAZ {AT} from an unregistered phone."),
+        (f"REYES did not text PETROV {AT}.", f"REYES did not call DIAZ and texted PETROV {AT}."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES texted DIAZ {AT} and got no answer."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES not only called DIAZ but texted DIAZ {AT}."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES did not say why he texted DIAZ {AT}."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES's text to DIAZ {AT} was not read."),
+        (f"REYES did not text DIAZ {AT}.", f"DIAZ denied that REYES texted DIAZ {AT}."),
+        ("Item 1 recorded no calls.", "Item 1 recorded 9 calls and no texts."),
+        ("Item 1 recorded no outgoing calls.", "Item 1 recorded no incoming calls."),
+        ("The log does not show that it was sent.", "The log shows that it was sent and not read."),
+        # of another person, or another time
+        (f"DIAZ did not text REYES {AT}.", f"REYES did not call DIAZ, and DIAZ texted REYES {AT}."),
+        (f"DIAZ did not text REYES {AT}.", f"REYES did not text DIAZ, and DIAZ texted REYES {AT}."),
+        (f"REYES did not text DIAZ {AT}.", f"REYES and not PETROV texted DIAZ {AT}."),
+        ("REYES sent no texts to DIAZ.", "REYES received no texts from DIAZ."),
+        (f"REYES did not text DIAZ {AT}.",
+         "REYES did not text DIAZ at 9:15 p.m. but texted her at 9:05 p.m. on March 3, 2026."),
+        # the claim denies in other words
+        ("DIAZ missed the 9:05 p.m. call.", "DIAZ answered the 9:05 p.m. call."),
+        ("REYES stopped texting DIAZ on March 3.", "REYES texted DIAZ on March 3."),
+    ],
+)  # fmt: skip
+def test_a_not_the_paragraph_says_of_something_else_is_named(text, paragraph) -> None:
+    assert [k for k, _ in said(text, paragraph, span=paragraph)] == ["added"]
+
+
+def test_a_not_until_loses_its_until() -> None:
+    para = "REYES did not text DIAZ until 9:05 p.m. on March 3, 2026."
+    assert said(para, para, span=para) == []
+    ((kind, words),) = said(f"REYES did not text DIAZ {AT}.", para, span=para)
+    assert kind == "lost" and words.startswith("until 9:05 p.m.")
+
+
+def test_a_not_lost_beside_another_is_named() -> None:
+    para = "REYES did not call DIAZ and did not text PETROV."
+    assert said("REYES did not call DIAZ and texted PETROV.", para) == [("lost", "not")]
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("REYES never texted DIAZ.", "REYES did not text DIAZ."),
+        ("REYES did not text DIAZ.", "REYES never called, texted or emailed DIAZ."),
+        ("REYES did not text DIAZ.", "REYES sent no texts to DIAZ."),
+        ("DIAZ did not text PETROV.", "Neither REYES nor DIAZ texted PETROV."),
+        ("DIAZ did not answer the 9:05 p.m. call.", "DIAZ missed the 9:05 p.m. call from REYES."),
+        ("The 9:05 p.m. call was unanswered.", "REYES called at 9:05 p.m. It was not answered."),
+        ("Item 1 recorded no texts.", "Item 1 recorded 9 calls and no texts."),
+        ("No calls were recorded on Item 1.", "Item 1 did not record any calls."),
+        ("REYES did not text DIAZ after March 3.", "REYES had no contact with DIAZ after March 3."),
+        ("DIAZ did not respond to REYES.", "REYES texted DIAZ, and DIAZ did not reply."),
+        ("No texts were dated before May 4.", "It holds 28 texts, and none dated before May 4."),
+    ],
+)  # fmt: skip
+def test_a_not_the_paragraph_says_in_other_words_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph, span=paragraph) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "words"),
+    [
+        ("They sent five messages.", "They sent approximately 5 messages.", "approximately 5"),
+        ("They sent 5 messages.", "They sent approximately five (5) messages.",
+         "approximately five"),
+        ("They sent 1200 messages.", "They sent at least 1,200 messages.", "at least 1,200"),
+        ("They sent 23 messages.", "They sent about twenty-three messages.", "about twenty-three"),
+        ("They sent 120 messages.", "They sent over one hundred and twenty messages.",
+         "over one hundred and twenty"),
+        ("They sent 5 messages.", "They sent five or more messages.", "five or more"),
+        ("It lasted 30 minutes.", "It lasted about half an hour.", "about half an hour"),
+        ("REYES called at 9:00 p.m.", "REYES called at approximately 9 p.m.",
+         "approximately 9 p.m."),
+        ("REYES called on 3/3/2026.", "REYES called on or about March 3, 2026.",
+         "on or about March 3"),
+        ("REYES paid five thousand dollars.", "REYES paid approximately $5,000.",
+         "approximately $5,000"),
+        # a different bound, the first true of exactly five where the second is not
+        ("They sent more than 5 messages.", "They sent at least 5 messages.", "at least 5"),
+        ("They sent under five messages.", "They sent up to 5 messages.", "up to 5"),
+        ("They sent fewer than 5 messages.", "They sent no more than 5 messages.",
+         "no more than 5"),
+        ("The call lasted less than two minutes.", "The call was no longer than two minutes.",
+         "no longer than two"),
+        # the number stands in the sentence twice, and the claim's own words say which it means
+        ("They sent 5 messages.", "They made 5 calls and sent about 5 messages.", "about 5"),
+    ],
+)  # fmt: skip
+def test_a_bound_is_named_however_the_number_is_written(text, paragraph, words) -> None:
+    assert ("lost", words) in said(text, paragraph, "count", paragraph)
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("They sent at least five messages.", "They sent 5 or more messages."),
+        ("They sent 5 messages.", "They sent exactly five messages."),
+        ("They made five calls.", "They made 5 calls and sent about 5 messages."),
+        ("Item 5 sent about 6 messages.", "Item 5 sent approximately six messages."),
+        ("At 9:05 p.m. he left.", "At 9:05 p.m., about two hours later, he left."),
+        ("The call lasted 125 seconds.", "The call lasted 2 minutes and 5 seconds."),
+    ],
+)
+def test_a_bound_that_is_kept_or_said_of_another_number_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph, "count", paragraph) == []
+
+
+@pytest.mark.parametrize(
+    ("words", "value"),
+    [("1,200", 1200), ("$5,000", 5000), ("5k", 5000), ("twenty-three", 23), ("a dozen", 12),
+     ("twelve hundred", 1200), ("one thousand two hundred and five", 1205), ("2.5", 2.5),
+     ("several", None)],
+)  # fmt: skip
+def test_a_number_is_read_by_value(words, value) -> None:
+    assert number_value(words) == value
+
+
+def test_what_the_data_covers_is_named_for_any_claim_that_denies() -> None:
+    para = f"REYES did not text DIAZ {AT}. The extraction data ends on March 5, 2026."
+    text = f"REYES did not text DIAZ {AT}."
+    assert said(text, para, span=text) == [("lost", "extraction data ends on March 5")]
+
+
 def test_a_not_is_read_against_the_sentence_the_claim_came_from() -> None:
     para = "On May 4, 2026, REYES called PETROV. PASHA did not reply to PETROV's text."
     span = "REYES called PETROV"
@@ -82,7 +212,8 @@ def test_a_not_is_read_against_the_sentence_the_claim_came_from() -> None:
     [
         ("Item 1 recorded only one call.", "Item 1 recorded a single call."),
         ("The call lasted more than 40 seconds.", "The call lasted over 40 seconds."),
-        ("The call lasted less than two minutes.", "The call was no longer than two minutes."),
+        ("The call lasted at most two minutes.", "The call was no longer than two minutes."),
+        ("They sent less than 9 messages.", "They sent fewer than nine messages."),
         ("They sent at least 9 messages.", "They sent a minimum of nine messages."),
         ("They sent exactly 9 messages.", "They sent precisely 9 messages."),
         ("No calls came after these.", "These are the last calls between them."),

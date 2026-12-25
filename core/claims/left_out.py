@@ -29,6 +29,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 
 from core.audit._llm_json import BadModelOutput, parse_json_object
+from core.casework.remove import ACTION as REMOVE_ACTION
 from core.claims import extract, guard, limits
 from core.claims.back import points_back
 from core.claims.places import Place
@@ -179,16 +180,18 @@ def why_alone(
     paragraph = whole_text(conn, paragraph_id)
     found: list[limits.Limit] = []
     sent = places_sent(conn, paragraph_id)
-    kind = claim_type  # the model's own type when code changed it: the safe type asks for less
+    # code may have changed the model's type. The safe type asks for less of the record a claim
+    # names, but an absence asks for more of its limits, so those are read under both
+    kinds = [ClaimType(claim_type)]
     if paragraph is not None:
         quotable = extract.quotable(paragraph, sent)
         span, model_type = _proposed_as(conn, paragraph_id, quotable, text)
-        kind = model_type or claim_type
-        found = limits.lost_limits(text, paragraph, kind, span)
+        kinds = list(dict.fromkeys([ClaimType(model_type or claim_type), *kinds]))
+        found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
     return Alone(
-        unclear=guard.waits(text, kind),
+        unclear=guard.waits(text, kinds[0]),
         points=tuple(guard.points_elsewhere(text)),
-        limits=tuple(found),
+        limits=tuple(dict.fromkeys(found)),
         names=tuple(unwritten_names(conn, paragraph_id, text)),
         places=extract.takes_from(text, paragraph or "", sent),
     )
@@ -355,15 +358,39 @@ class _Read:
     cut: list[tuple[int, int]]  # where the half sentences it did not send stand in the text
 
 
-def _latest(conn: sqlite3.Connection) -> dict[str, _Read]:
-    """By paragraph row."""
-    out: dict[str, _Read] = {}
+def _removed(conn: sqlite3.Connection) -> dict[str, int]:
+    """By paragraph row, where the log last says its document was taken out of the case. The same
+    file imported again gets the same ids, and nothing read before that is about it now."""
+    gone: dict[str, int] = {}
+    for seq, payload in conn.execute(
+        "SELECT seq, payload_json FROM audit_log WHERE action = ? ORDER BY seq", (REMOVE_ACTION,)
+    ):
+        gone[json.loads(payload).get("source_id", "")] = seq
+    if not gone:
+        return {}
+    return {
+        pid: gone[source]
+        for pid, source in conn.execute(
+            "SELECT p.id, g.source_id FROM govdoc_paragraphs p JOIN govdocs g ON g.id = p.govdoc_id"
+        )
+        if source in gone
+    }
+
+
+def _latest(conn: sqlite3.Connection) -> dict[str, _Read] | None:
+    """By paragraph row, for the copy of its document that is in the case now; None when no claims
+    were ever proposed."""
+    removed = _removed(conn)
+    out: dict[str, _Read] | None = None
     for seq, payload in conn.execute(
         "SELECT seq, payload_json FROM audit_log WHERE action = ? ORDER BY seq", (PROPOSE_ACTION,)
     ):
         entry = json.loads(payload)
         drops = entry.get("drops", ())
         for pid in (*entry.get("paragraphs", ()), *(d["paragraph_id"] for d in drops)):
+            out = {} if out is None else out
+            if seq < removed.get(pid, 0):
+                continue
             out[pid] = _Read(
                 seq,
                 [(d["index"], d["reason"]) for d in drops if d["paragraph_id"] == pid],
@@ -378,9 +405,10 @@ def _latest(conn: sqlite3.Connection) -> dict[str, _Read]:
 
 def left_out(conn: sqlite3.Connection) -> LeftOut:
     """What the latest proposal of each paragraph left out, in document order; all empty when no
-    claims were ever proposed."""
+    claims were ever proposed. A document removed and added again is not read until claims are
+    proposed from it again."""
     latest = _latest(conn)
-    if not latest:
+    if latest is None:
         return LeftOut()
     answers: dict[str, str] = {}
     for subject, raw in conn.execute(
